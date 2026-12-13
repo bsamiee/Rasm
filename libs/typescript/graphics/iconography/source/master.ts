@@ -93,10 +93,10 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 Effect.transposeOption,
             );
         const [viewBox, width, height, preserveAspectRatio] = yield* Effect.all([
-            decodeAttribute('viewBox', Schema.decodeUnknownResult(ViewBox)),
-            decodeAttribute('width', Schema.decodeUnknownResult(Dimension)),
-            decodeAttribute('height', Schema.decodeUnknownResult(Dimension)),
-            decodeAttribute('preserveAspectRatio', Schema.decodeUnknownResult(Transform.PreserveAspectRatio)),
+            decodeAttribute('viewBox', decodeViewBox),
+            decodeAttribute('width', decodeDimension),
+            decodeAttribute('height', decodeDimension),
+            decodeAttribute('preserveAspectRatio', decodeAspectRatio),
         ]);
         const size = yield* Effect.fromOption(Length.natural({ width, height, viewBox }), IconographyError.from({ _tag: 'Attribute', name: 'viewBox' }, subject));
         const elements = Master.descendants(root);
@@ -122,7 +122,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             ...(size.width === size.height ? [] : [Finding.cases.NonSquare.make(size)]),
             ...Option.toArray(
                 sourcePath.pipe(
-                    Option.flatMap((file) => Schema.decodeUnknownOption(MasterFile.Name)(basename(file))),
+                    Option.flatMap((file) => decodeMasterName(basename(file))),
                     Option.flatMap(Struct.get('size')),
                     Option.filter((expected) => expected !== size.width),
                     Option.map((expected) => Finding.cases.OpticalSize.make({ expected, received: size.width })),
@@ -141,7 +141,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 ...(Option.exists(Xml.attribute(element, '', 'class'), String.hasNonWhitespace)
                     ? []
                     : Array.filterMap(declarations, ({ property, value, paint }) =>
-                          Schema.decodeUnknownResult(PaintAttribute)(String.toLowerCase(property)).pipe(
+                          decodePaintAttribute(String.toLowerCase(property)).pipe(
                               Result.filterOrFail(() => Paint.$is('Fixed')(paint), Function.constVoid),
                               Result.map((attribute) => Finding.cases.FixedColor.make({ attribute, value: generate(value) })),
                           ),
@@ -149,7 +149,7 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
                 ...(element.localName === 'image' || element.localName === 'feImage'
                     ? Array.getSomes([Xml.attribute(element, '', 'href'), Xml.attribute(element, 'http://www.w3.org/1999/xlink', 'href')])
                           .map(String.trim)
-                          .filter((href) => String.isNonEmpty(href) && Option.match(Option.fromNullOr(URL.parse(href)), { onNone: () => !URL.canParse(href, 'about:blank'), onSome: ({ protocol }) => !Option.exists(Schema.decodeUnknownOption(Scheme)(protocol), ([scheme]) => scheme === 'data') }))
+                          .filter((href) => String.isNonEmpty(href) && Option.match(Option.fromNullOr(URL.parse(href)), { onNone: () => !URL.canParse(href, 'about:blank'), onSome: ({ protocol }) => !Option.exists(decodeScheme(protocol), ([scheme]) => scheme === 'data') }))
                           .map((href) => Finding.cases.ExternalImage.make({ href }))
                     : []),
             ]),
@@ -246,7 +246,7 @@ const repaint = ({ value, paint }: Declaration): Value => (Paint.$is('Fixed')(pa
 
 const executableScheme = (value: string): Option.Option<string> =>
     Option.fromNullOr(URL.parse(value)).pipe(
-        Option.flatMap((url) => Schema.decodeUnknownOption(Scheme)(url.protocol).pipe(Option.filter(([scheme]) => ACTIVE[scheme](url)))),
+        Option.flatMap((url) => decodeScheme(url.protocol).pipe(Option.filter(([scheme]) => ACTIVE[scheme](url)))),
         Option.map(([scheme]) => scheme),
     );
 
@@ -272,11 +272,19 @@ const REPAINT: Record.ReadonlyRecord<string, (raw: string) => string> = {
     style: (raw) =>
         Match.value(parse(raw, { context: 'declarationList' })).pipe(
             Match.when({ type: 'DeclarationList' }, (list) =>
-                generate({ ...list, children: list.children.map((node) => (node.type === 'Declaration' && node.value.type === 'Value' && Schema.is(PaintAttribute)(String.toLowerCase(node.property)) ? { ...node, value: repaint(declaration(node.property, node.value)) } : node)) }),
+                generate({ ...list, children: list.children.map((node) => (node.type === 'Declaration' && node.value.type === 'Value' && isPaintAttribute(String.toLowerCase(node.property)) ? { ...node, value: repaint(declaration(node.property, node.value)) } : node)) }),
             ),
             Match.orElse(() => raw),
         ),
 };
+
+const decodeViewBox = Schema.decodeUnknownResult(ViewBox);
+const decodeDimension = Schema.decodeUnknownResult(Dimension);
+const decodeAspectRatio = Schema.decodeUnknownResult(Transform.PreserveAspectRatio);
+const decodeMasterName = Schema.decodeUnknownOption(MasterFile.Name);
+const decodePaintAttribute = Schema.decodeUnknownResult(PaintAttribute);
+const decodeScheme = Schema.decodeUnknownOption(Scheme);
+const isPaintAttribute = Schema.is(PaintAttribute);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

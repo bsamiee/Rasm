@@ -13,24 +13,24 @@ const NAMES = { tool: 'survey', agent: 'surveyor' } as const;
 const Dispatch = Schema.Struct({ subagent_type: Schema.String });
 const Launched = Schema.Struct({ result: Schema.Struct({ agentId: Schema.String }) });
 const Survey = Schema.Struct({ question: Schema.String });
+const decodeDispatch = Schema.decodeUnknownOption(Dispatch);
+const decodeLaunched = Schema.decodeUnknownOption(Launched);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Runs extends Context.Service<Runs>()('@rasm/sazandeh/skills/mod-ui/templates/runner-tool/Runs', {
     make: SubscriptionRef.make<Record.ReadonlyRecord<string, { readonly agent: string; readonly status: 'running' | AgentReportInput['status'] }>>({}),
-}) {
-    static readonly layer = Layer.effect(Runs, Runs.make);
-}
+}) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 function register(on: On) {
     mount(on, {
-        layer: Runs.layer,
+        layer: Layer.effect(Runs, Runs.make),
         hooks: {
             'tool.check': (e, next) =>
                 Engine.use(({ plugin: { tools, agents } }) =>
-                    Option.contains(Record.get(tools, NAMES.tool), e.tool) || (e.tool === 'Agent' && Option.exists(Schema.decodeUnknownOption(Dispatch)(e.input), ({ subagent_type }) => Option.contains(Record.get(agents, NAMES.agent), subagent_type))) ? Effect.succeed({ decision: 'allow' as const }) : next(e),
+                    Option.contains(Record.get(tools, NAMES.tool), e.tool) || (e.tool === 'Agent' && Option.exists(decodeDispatch(e.input), ({ subagent_type }) => Option.contains(Record.get(agents, NAMES.agent), subagent_type))) ? Effect.succeed({ decision: 'allow' as const }) : next(e),
                 ),
             'agent.report': (e, next) => Effect.andThen(Runs.use(SubscriptionRef.update(Record.map((run) => (run.agent === e.agentId ? { ...run, status: e.status } : run)))), next(e)),
         },
@@ -44,7 +44,7 @@ function register(on: On) {
                         const [engine, held] = yield* Effect.all([Engine, Runs]);
                         const agent = yield* Effect.fromOption(Record.get(engine.plugin.agents, NAMES.agent));
                         const called = yield* engine.callTool({ tool: 'Agent', input: { subagent_type: agent, description: question.slice(0, 40), prompt: question }, ...Struct.pick(e, ['agentId']) });
-                        return yield* Option.match(Schema.decodeUnknownOption(Launched)(called), {
+                        return yield* Option.match(decodeLaunched(called), {
                             onNone: () => Effect.succeed({ deny: `${NAMES.tool}: refused, ${called.deny ?? called.text ?? 'Agent tool started no agent'}` }),
                             onSome: ({ result: { agentId } }) => held.pipe(SubscriptionRef.update(Record.set(e.tool_use_id, { agent: agentId, status: 'running' as const })), Effect.as({ result: `started ${NAMES.agent}\n  agent: ${agentId}` })),
                         });
@@ -65,13 +65,12 @@ function register(on: On) {
         render: {
             state: Stream.unwrap(Runs.useSync(SubscriptionRef.changes)),
             ToolUse: (e, runs, next) =>
-                Record.get(runs, e.props.tool_use_id).pipe(
-                    Option.filter(() => e.props.isExpanded !== true),
-                    Option.match({
-                        onNone: () => next(),
-                        onSome: ({ agent, status }) => Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${NAMES.agent} ${agent} ${status}` }] })),
-                    }),
-                ),
+                e.props.isExpanded === true
+                    ? next()
+                    : Option.match(Record.get(runs, e.props.tool_use_id), {
+                          onNone: next,
+                          onSome: ({ agent, status }) => Effect.map(next(), (row): Element => ({ _tag: 'Box', flexDirection: 'column', children: [row, { _tag: 'Text', dimColor: true, children: `  ⎿ ${NAMES.agent} ${agent} ${status}` }] })),
+                      }),
         },
     });
 }

@@ -184,7 +184,7 @@ const references = {
                   )
                 : Option.none();
         return at.pipe(
-            Option.map((at) => Option.some<Node>(Content.make({ page: at, mcid, stream: Option.liftPredicate(reference.get('Stm'), (stream) => stream.isIndirect()).pipe(Option.map((stream) => stream.asIndirect())) }))),
+            Option.map((resolvedPage) => Option.some<Node>(Content.make({ page: resolvedPage, mcid, stream: Option.liftPredicate(reference.get('Stm'), (stream) => stream.isIndirect()).pipe(Option.map((stream) => stream.asIndirect())) }))),
             Result.fromOption(() => PdfError.of(MALFORMED, `structure marked content ${mcid}`)),
         );
     },
@@ -198,7 +198,7 @@ const references = {
                   )
                 : Option.none();
         return at.pipe(
-            Option.map((at) => Option.some<Node>(Referenced.make({ page: at, object }))),
+            Option.map((resolvedPage) => Option.some<Node>(Referenced.make({ page: resolvedPage, object }))),
             Result.fromOption(() => PdfError.of(MALFORMED, `structure object ${object}`)),
         );
     },
@@ -375,7 +375,13 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
     );
     const mappings = Array.dedupe(
         elements.flatMap(({ name, namespace, role: resolved }) =>
-            Option.isSome(typed(name)) ? [] : resolved.pipe(Option.flatMap(tryEncodeRoleName), Option.map((target) => ({ name, namespace, target })), Option.toArray),
+            Option.isSome(typed(name))
+                ? []
+                : resolved.pipe(
+                      Option.flatMap(tryEncodeRoleName),
+                      Option.map((target) => ({ name, namespace, target })),
+                      Option.toArray,
+                  ),
         ),
     );
     yield* Array.findFirst(mappings, (entry, index) => mappings.some((other, at) => at !== index && other.name === entry.name && Equal.equals(other.namespace, entry.namespace))).pipe(

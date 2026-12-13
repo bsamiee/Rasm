@@ -236,8 +236,18 @@ const endCall = (state: ServerState, { row, callEnd }: { readonly row: TxSubscri
             const after = { ...before, ...change };
             yield* TxRef.set(callEnd, after);
             yield* Match.value({ ...after, fresh: Option.isNone(before.exit) || Option.isNone(before.detached) }).pipe(
-                Match.when({ exit: Option.exists((exit: CallExit) => Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))), detached: Option.isSome, fresh: true }, ({ detached }) => TxSubscriptionRef.update(row, removeRunning(detached.value.call))),
-                Match.when({ exit: Option.isSome, detached: Option.isSome, fresh: true }, ({ exit, detached }) => Effect.flatMap(state.nextSequence, (sequence) => TxSubscriptionRef.update(row, recordCompletion({ limit: state.limit, sequence, call: detached.value.call, tool: detached.value.tool, exit: exit.value })))),
+                Match.when(
+                    { exit: Option.isSome, detached: Option.isSome, fresh: true },
+                    ({
+                        exit,
+                        detached: {
+                            value: { call, tool },
+                        },
+                    }) =>
+                        Exit.isFailure(exit.value) && exit.value.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))
+                            ? TxSubscriptionRef.update(row, removeRunning(call))
+                            : Effect.flatMap(state.nextSequence, (sequence) => TxSubscriptionRef.update(row, recordCompletion({ limit: state.limit, sequence, call, tool, exit: exit.value }))),
+                ),
                 Match.when({ exit: Option.isNone, detached: Option.isSome }, ({ detached }) => TxSubscriptionRef.update(row, (slot) => (slot.running.includes(detached.value) ? slot : { ...slot, running: [...slot.running, detached.value] }))),
                 Match.orElse(() => Effect.void),
             );
@@ -511,10 +521,7 @@ const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof ope
                 Record.map(
                     Record.filterMap(snapshots, (slot) => Result.fromOption(Record.get(slot.pending, stored), Function.constVoid)),
                     (json) =>
-                        Schema.decodeEffect(codec)(json).pipe(
-                            Effect.provideContext(context),
-                            Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', error).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome }),
-                        ),
+                        Schema.decodeEffect(codec)(json).pipe(Effect.provideContext(context), Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', error).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome })),
                 ),
             );
             yield* Effect.all(
@@ -577,8 +584,7 @@ const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof ope
     });
     return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Server.Implementation, state.implementation));
 }, Layer.effectContext);
-const stdioLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) =>
-    buildServerOptions(manifest, settings, app).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
+const stdioLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) => buildServerOptions(manifest, settings, app).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
 const httpLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
     const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
     const bound = Host.formatHostPort(address);

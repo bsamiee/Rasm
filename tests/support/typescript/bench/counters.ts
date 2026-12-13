@@ -1,5 +1,5 @@
 import { pid } from 'node:process';
-import { Processes } from '@rasm/darwin/processes';
+import { Processes, processesLayer } from '@rasm/darwin/processes';
 import { Array, Cause, Effect } from 'effect';
 import { Sampler } from '#/bench/sampler';
 
@@ -33,9 +33,9 @@ const probe =
                 });
             const samples = yield* subject.phase(Effect.forEach(Array.range(1, SAMPLES), () => Effect.zipWith(retired(subject.cycle), retired(Sampler.empty(subject.cycle.mode)), (work, floor) => Math.max(work - floor, 0) / ops)));
             return [value, { host: { pCoreRatio }, metrics: { instructions: { samples, unit: 'count', polarity: 'lower' as const, budget: 'instructions' as const } } }] as const;
-        }).pipe(Effect.provide(Processes.layer));
+        }).pipe(Effect.provide(processesLayer));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 const Counters = {
     probe,

@@ -133,11 +133,7 @@ const Applications = {
                             ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }),
                             maps: mapped.pipe(Result.getOrElse(Record.empty<string, InterfaceMap>), Record.map(Struct.get('coverage'))),
                             instances: target.matching(instances)(row).matched,
-                            unread: [
-                                ...row.unread,
-                                ...(Option.contains(row.scriptable, true) ? dictionary.pipe(Option.flatMap(Result.getFailure), Option.toArray) : []),
-                                ...mapped.pipe(Result.getFailure, Option.toArray),
-                            ],
+                            unread: [...row.unread, ...(Option.contains(row.scriptable, true) ? dictionary.pipe(Option.flatMap(Result.getFailure), Option.toArray) : []), ...mapped.pipe(Result.getFailure, Option.toArray)],
                         } satisfies Listed;
                     }),
                     onUndefined: Effect.fnUntraced(function* () {

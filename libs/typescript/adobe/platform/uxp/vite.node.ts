@@ -34,6 +34,7 @@ const TONES = Array.groupBy(Struct.keys(UxpManifest.themes), (theme): string => 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeManifest = Schema.decodeEffect(UxpManifest.Json);
 const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg')) }: { readonly link?: { readonly config: URL; readonly server: string } | undefined; readonly mark?: string | undefined } = {}): UserConfig => {
     const linked = Array.fromNullishOr(link).map(({ config, server }) => ({ config, server, file: fileURLToPath(config) }));
     return {
@@ -96,7 +97,7 @@ const uxpConfig = ({ link, mark = fileURLToPath(import.meta.resolve('#/mark.svg'
                                 ),
                             );
                             const source = yield* fs.readFileString(path.join(root, UxpManifest.file));
-                            const { host, entrypoints } = yield* Schema.decodeEffect(UxpManifest.Json)(source);
+                            const { host, entrypoints } = yield* decodeManifest(source);
                             const entry = yield* Effect.fromOption(
                                 Array.findFirst(Record.values(bundle), (chunk) => chunk.type === 'chunk' && chunk.isEntry),
                                 () => new Cause.NoSuchElementError('UXP bundle emits no entry chunk'),

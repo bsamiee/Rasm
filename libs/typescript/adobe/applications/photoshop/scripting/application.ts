@@ -10,8 +10,8 @@ import type { Document } from 'photoshop/dom/Document';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Identified = Schema.Struct({ id: Schema.Int });
-const Rejected = Schema.Struct({ _tag: Schema.Union(Record.collect({ Cancelled: 2, Unavailable: 9 } as const, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' }));
-const Refusal = Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int });
+const decodeRejected = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Union(Record.collect({ Cancelled: 2, Unavailable: 9 } as const, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' })));
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }));
 const Hosted = Schema.Struct({ hostName: Schema.NonEmptyString });
 const ActiveTool = Schema.Struct({ key: Schema.String, title: Schema.String, classId: Schema.String });
 
@@ -38,11 +38,10 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
     static readonly play = (commands: ActionDescriptor[]) =>
         Effect.flatMap(Effect.tryPromise({ try: () => action.batchPlay(commands, {}), catch: ObjectModelError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) }), (replies) =>
             Option.match(
-                Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(Schema.decodeUnknownOption(Refusal)(reply), ObjectModelError.refused(command))),
+                Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(decodeRefusal(reply), ObjectModelError.refused(command))),
                 { onNone: () => Effect.succeed(replies), onSome: Effect.fail },
             ),
         );
@@ -59,7 +58,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
         const [services, outcome] = yield* Effect.all([Effect.context<R>(), Deferred.make<A, E | ObjectModelError>()]);
         yield* Effect.tryPromise({
             try: (signal) => core.executeAsModal((context) => Effect.runPromiseWith(services)(Effect.raceFirst(body(context), Photoshop.#cancelled(context)).pipe(Deferred.into(outcome)), { signal }), { commandName }),
-            catch: (cause) => Option.match(Schema.decodeUnknownOption(Rejected)(cause), { onNone: () => ObjectModelError.refused(commandName)(cause), onSome: (reason) => ObjectModelError.from(reason, commandName)(cause) }),
+            catch: (cause) => Option.match(decodeRejected(cause), { onNone: () => ObjectModelError.refused(commandName)(cause), onSome: (reason) => ObjectModelError.from(reason, commandName)(cause) }),
         }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
         return yield* Deferred.await(outcome);
     });
@@ -88,6 +87,10 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
         );
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const photoshopLayer = Layer.effect(Photoshop, Photoshop.make);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Photoshop };
+export { Photoshop, photoshopLayer };

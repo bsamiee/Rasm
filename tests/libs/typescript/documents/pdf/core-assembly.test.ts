@@ -44,7 +44,7 @@ const runQpdf = (bytes: Uint8Array, args: readonly string[]) =>
         });
         qpdf.FS.writeFile('input.pdf', bytes);
         const code = qpdf.callMain(['input.pdf', ...args]);
-        return { code, stdout: Chunk.toReadonlyArray(MutableRef.get(stdout)) };
+        return { code, stdout: stdout.pipe(MutableRef.get, Chunk.toReadonlyArray) };
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -122,7 +122,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
 
     static readonly build = Effect.fn('IconComposer.build')(function* (icon: Icon, { extent, stroke, theme, background }: { readonly extent: number; readonly stroke: number; readonly theme?: Theme | typeof Theme.Schemes.Type; readonly background?: Color | { readonly light: Color; readonly dark: Color } }) {
         const subject = Master.subject(icon.largest);
-        yield* Schema.decodeEffect(Weights)({ extent, stroke }).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: Number.isFinite(extent) && extent > 0 ? 'stroke' : 'extent', value: `${Number.isFinite(extent) && extent > 0 ? stroke : extent}` }, subject)));
+        yield* decodeWeights({ extent, stroke }).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: Number.isFinite(extent) && extent > 0 ? 'stroke' : 'extent', value: `${Number.isFinite(extent) && extent > 0 ? stroke : extent}` }, subject)));
         const ink = yield* (yield* Renderer).ink(icon);
         const scale = extent / ink.canvas.width;
         const widths = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map(({ stroke: { width } }) => width));
@@ -151,7 +151,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
                 Stream.pipeThroughChannel(Xml.encode()),
                 Stream.mkUint8Array,
                 Effect.orDie,
-                Effect.zip(Schema.encodeEffect(MasterFile.Name)(MasterFile.make({ stem, size: Option.none() })).pipe(Effect.orDie)),
+                Effect.zip(encodeMasterName(MasterFile.make({ stem, size: Option.none() })).pipe(Effect.orDie)),
                 Effect.map(([bytes, file]) => ({ stem, file, tone: Array.headNonEmpty(run).tone, bytes })),
             );
         });
@@ -176,8 +176,8 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
     static readonly decode = Effect.fn('IconComposer.decode')(function* (files: Record.ReadonlyRecord<string, Uint8Array>) {
         const malformed = IconographyError.from({ _tag: 'Malformed', format: 'icon' }, DOCUMENT);
         const json = yield* Effect.fromOption(Record.get(files, DOCUMENT), IconographyError.from({ _tag: 'Missing', names: [DOCUMENT] }, DOCUMENT));
-        const document = yield* Effect.try({ try: () => DECODER.decode(json), catch: malformed }).pipe(Effect.flatMap((text) => Schema.decodeEffect(Json)(text).pipe(Effect.mapError(malformed))));
-        const assets = Record.fromEntries(Array.filterMap(Record.toEntries(files), ([path, bytes]) => Result.map(Schema.decodeUnknownResult(AssetPath)(path), ([, name]) => [name, bytes] as const)));
+        const document = yield* Effect.try({ try: () => DECODER.decode(json), catch: malformed }).pipe(Effect.flatMap((text) => decodeIconDocument(text).pipe(Effect.mapError(malformed))));
+        const assets = Record.fromEntries(Array.filterMap(Record.toEntries(files), ([path, bytes]) => Result.map(decodeAssetPath(path), ([, name]) => [name, bytes] as const)));
         const named = document.groups.flatMap(({ layers }) => layers.flatMap((layer) => [...Option.toArray(Option.fromUndefinedOr(layer['image-name'])), ...(layer['image-name-specializations'] ?? []).map(Struct.get('value'))]));
         yield* Option.some(Array.dedupe(named).filter((name) => !Record.has(assets, name))).pipe(
             Option.filter(Array.isArrayNonEmpty),
@@ -190,7 +190,7 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
     // --- [SERIALIZATION]
 
     files(): Effect.Effect<Record.ReadonlyRecord<string, Uint8Array>> {
-        return Schema.encodeEffect(Json)(this.document).pipe(
+        return encodeIconDocument(this.document).pipe(
             Effect.orDie,
             Effect.map((json) => ({ [DOCUMENT]: ENCODER.encode(json), ...Record.mapKeys(this.assets, (name) => `${ASSETS}${name}`) })),
         );
@@ -205,6 +205,12 @@ const fills = ({ light, dark }: Schemed<Color>): Pick<Layer, 'fill' | 'fill-spec
     fill: { solid: light },
     ...Option.match(dark, { onNone: () => ({}), onSome: (color) => ({ 'fill-specializations': [{ appearance: 'dark' as const, value: { solid: color } }] }) }),
 });
+
+const decodeWeights = Schema.decodeEffect(Weights);
+const encodeMasterName = Schema.encodeEffect(MasterFile.Name);
+const decodeIconDocument = Schema.decodeEffect(Json);
+const decodeAssetPath = Schema.decodeUnknownResult(AssetPath);
+const encodeIconDocument = Schema.encodeEffect(Json);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

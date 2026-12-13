@@ -54,14 +54,17 @@ public static partial class ErrorDiagnostics {
 
     extension(ILogger logger) {
         public Unit Failed(Error error, [CallerMemberName] string member = "") {
-            if (error.IsCancellation) {
-                Canceled(logger, member);
-                return unit;
-            }
-            (Option<Exception> thrown, string stated) = Parts(error);
-            Marked(Activity.Current, error);
-            if (stated.Length is 0) Threw(logger, member, ErrorType(error), thrown.ValueUnsafe());
-            else Failure(logger, member, ErrorType(error), stated, thrown.ValueUnsafe());
+            Action<ILogger, string, Error> record = error.IsCancellation
+                ? static (log, name, _) => Canceled(log, name)
+                : static (log, name, failure) => {
+                    (Option<Exception> thrown, string stated) = Parts(failure);
+                    Marked(Activity.Current, failure);
+                    Action<ILogger, string, string, string, Exception?> emit = stated.Length is 0
+                        ? static (target, operation, errorType, _, exception) => Threw(target, operation, errorType, exception)
+                        : Failure;
+                    emit(log, name, ErrorType(failure), stated, thrown.ValueUnsafe());
+                };
+            record(logger, member, error);
             return unit;
         }
     }

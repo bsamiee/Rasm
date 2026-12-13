@@ -10,9 +10,9 @@ const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web'
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
-const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/typescript/rule.ts', options: OPTIONS });
-assert(resolved !== null, String(unresolved));
-const checked = reported(resolved.ruleModule, OPTIONS);
+const loaded = await resolveRule({ rule: './tools/conformance/typescript/rule.ts', options: OPTIONS });
+assert(loaded.data !== null, String(loaded.error));
+const checked = reported(loaded.data.ruleModule, OPTIONS);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

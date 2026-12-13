@@ -3,7 +3,7 @@ import type { Invocation } from '@rasm/shell/analysis/invocation';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Layer, Match, Option, Path, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/dialects';
+import { Dialects, dialectsLayer } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,9 +35,9 @@ const rec = Layer.effect(
     }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(Dialects.layer, { excludeTestServices: true })('walk', (suite) => {
+it.layer(dialectsLayer, { excludeTestServices: true })('walk', (suite) => {
     suite.effect.each([
         { shell: 'bash', source: 'x=/safe; y=/safe; for i in 1 2 3; do rec -rf "$y"; y=$x; x=/; done', wrapper: '' },
         { shell: 'zsh', source: 'x="a b"; rec $x', wrapper: '' },

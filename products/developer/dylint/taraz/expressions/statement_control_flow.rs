@@ -1,11 +1,13 @@
 use core::iter;
 
+use clippy_utils::is_from_proc_macro;
 use clippy_utils::res::MaybeResPath as _;
 use itertools::Itertools as _;
 use rustc_hir::{Expr, ExprKind, HirId, LoopSource, Node, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
-use rustc_span::{Span, Symbol};
+use rustc_span::Symbol;
+use rustc_span::hygiene::DesugaringKind;
 
 use crate::{emit, expanded_externally};
 
@@ -20,16 +22,23 @@ enum Statement {
 }
 
 impl Statement {
-    fn report(self, cx: &LateContext<'_>, node: HirId, span: Span) {
-        let (message, help) = match self {
-            Self::Loop(source) =>
-                (format!("`{}` loop runs statements", source.name()), "restate the loop as an iterator or stream chain over `map`, `filter`, `fold`, `try_fold`, or `for_each`".to_owned()),
-            Self::Conditional => ("`if` without `else` runs a statement".to_owned(), "restate the branch with `bool::then` or `Option::filter`".to_owned()),
-            Self::Exit => ("`return` exits before the tail".to_owned(), "restate the exit with `?` or a tail `match`".to_owned()),
-            Self::Assignment(name) => (format!("`{name}` is reassigned"), format!("bind each value of `{name}` once with `let`")),
+    fn report<'tcx>(self, cx: &LateContext<'tcx>, expr: &Expr<'tcx>) {
+        let authored = match (self, expr.span.desugaring_kind()) {
+            (_, None) => Some(expr.span),
+            (Self::Loop(LoopSource::ForLoop), Some(DesugaringKind::ForLoop)) => expr.span.parent_callsite(),
+            (_, Some(_)) => None,
         };
-        emit(cx, STATEMENT_CONTROL_FLOW, node, span, message, |diag| {
-            diag.help(help);
+        authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, expr))).into_iter().for_each(|span| {
+            let (message, help) = match self {
+                Self::Loop(source) =>
+                    (format!("`{}` loop runs statements", source.name()), "restate the loop as an iterator or stream chain over `map`, `filter`, `fold`, `try_fold`, or `for_each`".to_owned()),
+                Self::Conditional => ("`if` without `else` runs a statement".to_owned(), "restate the branch with `bool::then` or `Option::filter`".to_owned()),
+                Self::Exit => ("`return` exits before the tail".to_owned(), "restate the exit with `?` or a tail `match`".to_owned()),
+                Self::Assignment(name) => (format!("`{name}` is reassigned"), format!("bind each value of `{name}` once with `let`")),
+            };
+            emit(cx, STATEMENT_CONTROL_FLOW, expr.hir_id, span, message, |diag| {
+                diag.help(help);
+            });
         });
     }
 }
@@ -61,20 +70,19 @@ fn tail(tcx: TyCtxt<'_>, exit: HirId) -> bool {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let found = match expr.kind {
-            ExprKind::Loop(_, _, source, _) => Some((Statement::Loop(source), expr.span.desugaring_kind().and_then(|_| expr.span.parent_callsite()).unwrap_or(expr.span))),
-            ExprKind::Ret(_) if !tail(cx.tcx, expr.hir_id) => Some((Statement::Exit, expr.span)),
-            ExprKind::Assign(target, ..) | ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| (Statement::Assignment(cx.tcx.hir_name(local)), expr.span)),
+            ExprKind::Loop(_, _, source, _) => Some(Statement::Loop(source)),
+            ExprKind::Ret(_) if !tail(cx.tcx, expr.hir_id) => Some(Statement::Exit),
+            ExprKind::Assign(target, ..) | ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(cx.tcx.hir_name(local))),
             _ => None,
         };
-        found.filter(|&(_, span)| !expanded_externally(cx, span)).into_iter().for_each(|(statement, span)| statement.report(cx, expr.hir_id, span));
+        found.into_iter().for_each(|statement| statement.report(cx, expr));
     }
 
     fn check_stmt(&mut self, cx: &LateContext<'tcx>, stmt: &'tcx Stmt<'tcx>) {
         if let StmtKind::Semi(expr) | StmtKind::Expr(expr) = stmt.kind
             && let ExprKind::If(_, _, None) = expr.kind
-            && !expanded_externally(cx, expr.span)
         {
-            Statement::Conditional.report(cx, expr.hir_id, expr.span);
+            Statement::Conditional.report(cx, expr);
         }
     }
 }

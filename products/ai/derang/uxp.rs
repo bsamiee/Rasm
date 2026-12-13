@@ -7,6 +7,7 @@ use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::pin::pin;
 use core::time::Duration;
+use core::iter;
 use std::error::Report;
 use std::io;
 use std::path::PathBuf;
@@ -189,17 +190,17 @@ struct Connecting {
 
 impl Connecting {
     fn heard(self, frame: Option<Frame>, wanted: &[String], boot: Boot) -> ControlFlow<Result<u64, Vec<String>>, Self> {
-        match (frame, boot) {
-            (Some(Frame::DidAddRuntimeClient { id, app }), _) if wanted.contains(&app.app_id) && self.confirmed => ControlFlow::Break(Ok(id)),
-            (Some(Frame::DidAddRuntimeClient { id, app }), _) if wanted.contains(&app.app_id) => ControlFlow::Continue(Self { selected: self.selected.or(Some(id)), ..self }),
-            (Some(Frame::DidAddRuntimeClient { app, .. }), _) => ControlFlow::Continue(Self { connected: self.connected.into_iter().chain([app.app_id]).collect(), ..self }),
-            (Some(Frame::DidCompleteConnection), Boot::Running) => ControlFlow::Break(self.selected.ok_or(self.connected)),
-            (Some(Frame::DidCompleteConnection), Boot::Started) => match self.selected {
-                Some(id) => ControlFlow::Break(Ok(id)),
-                None => ControlFlow::Continue(Self { confirmed: true, ..self }),
+        match frame {
+            Some(Frame::DidAddRuntimeClient { id, app }) if wanted.contains(&app.app_id) =>
+                if self.confirmed { ControlFlow::Break(Ok(id)) } else { ControlFlow::Continue(Self { selected: self.selected.or(Some(id)), ..self }) },
+            Some(Frame::DidAddRuntimeClient { app, .. }) => ControlFlow::Continue(Self { connected: iter::chain(self.connected, [app.app_id]).collect(), ..self }),
+            Some(Frame::DidCompleteConnection) => match (self.selected, boot) {
+                (Some(id), Boot::Running | Boot::Started) => ControlFlow::Break(Ok(id)),
+                (None, Boot::Running) => ControlFlow::Break(Err(self.connected)),
+                (None, Boot::Started) => ControlFlow::Continue(Self { confirmed: true, ..self }),
             },
-            (Some(Frame::Reply { .. } | Frame::Other), _) => ControlFlow::Continue(self),
-            (None, _) => ControlFlow::Break(Err(self.connected)),
+            Some(Frame::Reply { .. } | Frame::Other) => ControlFlow::Continue(self),
+            None => ControlFlow::Break(Err(self.connected)),
         }
     }
 }

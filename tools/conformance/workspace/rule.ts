@@ -30,6 +30,9 @@ const Metadata = Schema.Struct({
     host: Schema.optionalKey(Schema.NonEmptyString),
 });
 
+const decodeMetadata = Schema.decodeUnknownResult(Metadata, { errors: 'all' });
+const decodeCollectionEntry = Schema.decodeUnknownResult(CollectionEntry);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const NX_VALIDATOR = new Ajv({ strict: false, allErrors: true });
@@ -89,7 +92,7 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 ...(VALIDATE_NX(nxJson) ? [] : [{ file: 'nx.json', message: NX_VALIDATOR.errorsText(VALIDATE_NX.errors, { dataVar: 'nx.json' }) }]),
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => tags.filter((tag) => !allowedTags.has(tag)).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` }))),
-                ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(Schema.decodeUnknownResult(Metadata, { errors: 'all' })(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
+                ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
                 ...collections.flatMap(({ name, field, file }) =>
                     Option.fromNullishOr(tree.read(file, 'utf-8')).pipe(
                         Result.fromOption(() => `${field} names a missing collection`),
@@ -98,7 +101,7 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                             onFailure: (message) => [{ sourceProject: name, file, message }],
                             onSuccess: (parsed) =>
                                 Record.collect(
-                                    Record.filterMap(parsed[field] ?? {}, (value) => Schema.decodeUnknownResult(CollectionEntry)(value)),
+                                    Record.filterMap(parsed[field] ?? {}, decodeCollectionEntry),
                                     (entry, { schema }) => ({ entry, schema: joinPathFragments(posix.dirname(file), schema) }),
                                 )
                                     .filter(({ schema }) => !tree.exists(schema))

@@ -3,7 +3,7 @@ import { EventSource } from '@rasm/http/event-source';
 import { MessageSignature } from '@rasm/http/message/signature';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Duration, Effect, Layer, Option, Record, Stream } from 'effect';
+import { Array, Duration, Effect, type Layer, Option, Record, Stream } from 'effect';
 import { Mac, Signature } from 'effect/crypto';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';

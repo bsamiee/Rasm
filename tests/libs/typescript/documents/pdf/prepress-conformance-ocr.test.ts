@@ -372,15 +372,17 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
                             Text.extract({ document: doc, index: 0 }).pipe(
                                 Effect.map((layout) => {
                                     const glyphCounts = MutableRef.make(Chunk.empty<number>());
-                                    doc.findPage(0).get('Resources', 'Font').forEach((font) => {
-                                        assert.strictEqual(font.get('Subtype').asName(), 'Type3');
-                                        MutableRef.update(glyphCounts, Chunk.append(font.get('Encoding', 'Differences').length - 1));
-                                    });
+                                    doc.findPage(0)
+                                        .get('Resources', 'Font')
+                                        .forEach((font) => {
+                                            assert.strictEqual(font.get('Subtype').asName(), 'Type3');
+                                            MutableRef.update(glyphCounts, Chunk.append(font.get('Encoding', 'Differences').length - 1));
+                                        });
                                     const streams = doc.findPage(0).get('Contents');
                                     const content = Array.makeBy(streams.length, (index) => DECODER.decode(streams.get(index).readStream().asUint8Array())).join('\n');
                                     return {
                                         words,
-                                        glyphCounts: Chunk.toReadonlyArray(MutableRef.get(glyphCounts)),
+                                        glyphCounts: glyphCounts.pipe(MutableRef.get, Chunk.toReadonlyArray),
                                         content,
                                         hasFirstGlyph: layout.text().includes(Array.getUnsafe(bmpGlyphs, 0)),
                                         hasOverflowGlyph: layout.text().includes(Array.getUnsafe(bmpGlyphs, 260)),

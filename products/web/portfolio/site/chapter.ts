@@ -48,6 +48,8 @@ const ChapterEvents = UiSchema.TaggedEnum({
 
 const LazyOverview = Component.lazy('Overview', () => import('#/site/overview').then((module) => module.Overview));
 
+const encodeAnchor = Schema.encodeSync(SiteNavigation.Anchor);
+
 const slideOf = (entry: (typeof Portfolio.Entry)['Type'], selected: (typeof Portfolio.Composition)['Type']['id'] | undefined) => Array.findFirstIndex(entry.compositions, ({ id }) => id === selected).pipe(Option.getOrElse(() => 0));
 
 const selection = ({ entry }: ChapterProps, from: number, to: number) => (from === to ? [] : [ChapterEvents.SelectedComposition({ project: entry.id, composition: entry.compositions[to]?.id })]);
@@ -81,7 +83,7 @@ const Chapter = Html.component({
         const meta = [entry.year, entry.location].filter(Predicate.isNotUndefined).join(' / ');
         return h.section
             .class('chapter')
-            .attrs({ id: Schema.encodeSync(SiteNavigation.Anchor)(entry.id), 'aria-labelledby': headingId })
+            .attrs({ id: encodeAnchor(entry.id), 'aria-labelledby': headingId })
             .onMount(HtmlMount.OnScreen({ rootMargin: '700px 0px' }).pipe(Mount.map((near) => ChapterMessage.ChangedNear({ near }))))
             .children(
                 h.div.class('chapter-heading').children(

@@ -31,8 +31,8 @@ public sealed class FaultsTests {
             Assert.Equal("1.5 must be positive at index 3", Fault.Of(SampleReason.Invalid, 1.5d, index: 3).Message);
             Assert.Equal("at index 0", new Fault<SampleReason>(Subject: null, None, Index: 0).Message);
             Assert.Equal("", new Fault<SampleReason>(Subject: null, None).Message);
-            Assert.Equal("raw note", Fault<SampleReason>.Create("raw note").Message);
-            Assert.Equal("\"\"", Fault<SampleReason>.Create("").Message);
+            Assert.Equal("raw note", new Fault<SampleReason>("raw note", None).Message);
+            Assert.Equal("\"\"", new Fault<SampleReason>("", None).Message);
         } finally {
             CultureInfo.CurrentCulture = previous;
         }

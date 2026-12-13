@@ -24,6 +24,9 @@ const ApicurioFrame = Schema.Struct({
     payload: Schema.Uint8Array,
 });
 
+const decodeConfluentId = Schema.decodeResult(ConfluentId);
+const decodeApicurioFrame = Schema.decodeUnknownResult(ApicurioFrame);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const headerId = Match.type<unknown>().pipe(
@@ -42,7 +45,7 @@ const Framing = {
         payload: Parameters<SchemaIdSerializerFunc>[2],
         { schemaId, serdeType = SerdeType.VALUE, schemaIdSerializer = PrefixSchemaIdSerializer, headers = {} }: { readonly schemaId: SchemaId; readonly serdeType?: SerdeType; readonly schemaIdSerializer?: SchemaIdSerializerFunc; readonly headers?: Record<string, unknown> },
     ) =>
-        Schema.decodeResult(ConfluentId)(schemaId).pipe(
+        decodeConfluentId(schemaId).pipe(
             Result.flatMap(() => Result.try(() => ({ payload: schemaIdSerializer(topic, serdeType, payload, schemaId, headers), headers }))),
             Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
         ),
@@ -53,7 +56,7 @@ const Framing = {
     ) => {
         const schemaId = new SchemaId(schemaType);
         return Result.try(() => payload.subarray(DualSchemaIdDeserializer(topic, serdeType, payload, schemaId, headers))).pipe(
-            Result.flatMap((rest) => Result.map(Schema.decodeResult(ConfluentId)(schemaId), () => ({ schemaId, payload: rest }))),
+            Result.flatMap((rest) => Result.map(decodeConfluentId(schemaId), () => ({ schemaId, payload: rest }))),
             Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
         );
     },
@@ -79,7 +82,7 @@ const Framing = {
                 ),
             ),
             Result.fromOption(() => new Schema.SchemaError(new SchemaIssue.InvalidValue({ expected: 'Apicurio magic byte or header' }, undefined))),
-            Result.flatMap(Schema.decodeUnknownResult(ApicurioFrame)),
+            Result.flatMap(decodeApicurioFrame),
             Result.mapError(SchemaRegistryError.from({ _tag: 'Serialization' }, topic)),
         ),
 };

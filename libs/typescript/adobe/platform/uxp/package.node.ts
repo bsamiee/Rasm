@@ -34,10 +34,11 @@ const installId = Schema.decodeEffect(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const adobeFolder = Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)));
+const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* Effect.catchReason(fs.readFileString(file), 'PlatformError', 'NotFound', () => Effect.succeed('{"plugins":[]}'));
-    const { plugins } = yield* Effect.mapError(Schema.decodeEffect(PluginsInfo)(text), ObjectModelError.refused(`plugins array of ${file}`));
+    const { plugins } = yield* Effect.mapError(decodePluginsInfo(text), ObjectModelError.refused(`plugins array of ${file}`));
     return { text, plugins };
 });
 

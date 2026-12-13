@@ -64,13 +64,11 @@ declare const hostName: string;`,
         });
         return { check, catalog: yield* catalog, model: yield* model };
     }),
-}) {
-    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provide(layer));
-}
+}) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(PressDeclarations.layer)('TypeScriptDeclarations', (methods) => {
+it.layer(PressDeclarations.make.pipe(Layer.effect(PressDeclarations), Layer.provide(layer)))('TypeScriptDeclarations', (methods) => {
     methods.effect(
         'catalog indexes exported types and namespace classes while excluding ambient value declarations',
         Effect.fnUntraced(function* () {

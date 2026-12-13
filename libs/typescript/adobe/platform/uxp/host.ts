@@ -18,9 +18,9 @@ const BUNDLE = /(?<=\.app)(?:\/.*)?$|(?<=[^/])$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ImageSize = Schema.Struct({ width: Schema.Int, height: Schema.Int });
-const GlobalRequire = Schema.Struct({ require: HostObject.Callable });
-const HostApplication = Schema.Struct({ applicationPath: Schema.NonEmptyString });
+const decodeImageSize = Schema.decodeEffect(Schema.Struct({ width: Schema.Int, height: Schema.Int }));
+const decodeGlobalRequire = Schema.decodeUnknownEffect(Schema.Struct({ require: HostObject.Callable }));
+const decodeHostApplication = Schema.decodeUnknownEffect(Schema.Struct({ applicationPath: Schema.NonEmptyString }));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -35,35 +35,11 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         }),
     );
 
-    // --- [LAYER]
-
-    static readonly layer = (modules: UxpHost['Service']) =>
-        Layer.mergeAll(
-            Effect.map(Clock.Clock, (base) => {
-                const nanos = {
-                    currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
-                    monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
-                };
-                return {
-                    ...nanos,
-                    currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
-                    currentTimeMillis: base.currentTimeMillis,
-                    sleep: base.sleep.bind(base),
-                    currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
-                    monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
-                };
-            }).pipe(Layer.effect(Clock.Clock)),
-            Layer.succeed(UxpHost, modules),
-            Layer.succeed(Logger.LogToStderr, true),
-            Path.layer,
-            Socket.layerWebSocketConstructorGlobal,
-        );
-
     // --- [OPERATIONS]
 
     static readonly require = Effect.fnUntraced(function* <S extends Schema.Top>(module: string, schema: S) {
         const refusal = ObjectModelError.refused(`require('${module}')`);
-        const host = yield* Schema.decodeUnknownEffect(GlobalRequire)(globalThis).pipe(Effect.mapError(refusal));
+        const host = yield* decodeGlobalRequire(globalThis).pipe(Effect.mapError(refusal));
         return yield* Effect.try({ try: (): unknown => host.require(module), catch: refusal }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(schema)));
     });
     static readonly listen = <Args extends readonly unknown[]>(subject: string, { add, remove }: Record.ReadonlyRecord<'add' | 'remove', (listener: (...args: Args) => void) => unknown>) =>
@@ -76,7 +52,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         });
     static readonly application = Effect.gen(function* () {
         const [{ uxp }, path] = yield* Effect.all([UxpHost, Path.Path]);
-        const { applicationPath } = yield* Schema.decodeUnknownEffect(HostApplication)(uxp.host);
+        const { applicationPath } = yield* decodeHostApplication(uxp.host);
         return yield* path.toFileUrl(`${applicationPath}/`);
     });
     static readonly exists = (path: string) =>
@@ -132,7 +108,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
         yield* write(file);
         const image = yield* Effect.try({ try: () => new Uint8Array(fs.readFileSync(file.nativePath)), catch: ObjectModelError.refused(`read of ${file.nativePath}`) });
         const size = yield* Effect.try({ try: () => imageSize(image), catch: ObjectModelError.refused(`image size of ${file.nativePath}`) });
-        return { image, ...(yield* Schema.decodeEffect(ImageSize)(size)) };
+        return { image, ...(yield* decodeImageSize(size)) };
     }, Effect.scoped);
     static readonly restore = (target: object, snapshot: Record.ReadonlyRecord<string, unknown>) =>
         Effect.validate(Record.toEntries(snapshot), ([key, value]) => Effect.try({ try: () => Object.assign(target, { [key]: value }), catch: ObjectModelError.refused(`restore of ${key}`) }), { discard: true }).pipe(Effect.orDie);
@@ -144,6 +120,30 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
     };
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const uxpHostLayer = (modules: UxpHost['Service']) =>
+    Layer.mergeAll(
+        Effect.map(Clock.Clock, (base) => {
+            const nanos = {
+                currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
+                monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
+            };
+            return {
+                ...nanos,
+                currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
+                currentTimeMillis: base.currentTimeMillis,
+                sleep: base.sleep.bind(base),
+                currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
+                monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
+            };
+        }).pipe(Layer.effect(Clock.Clock)),
+        Layer.succeed(UxpHost, modules),
+        Layer.succeed(Logger.LogToStderr, true),
+        Path.layer,
+        Socket.layerWebSocketConstructorGlobal,
+    );
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { UxpHost };
+export { UxpHost, uxpHostLayer };

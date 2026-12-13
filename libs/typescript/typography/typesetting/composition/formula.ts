@@ -218,10 +218,7 @@ const row = (scope: Scope, elements: readonly Element[]): Laid => {
     const operator = Option.flatMap(Option.liftPredicate(solid, Predicate.isTupleOf(1)), ([only]) => Array.getUnsafe(laids, only).operator);
     const [end, parts] = Array.mapAccum(laids, { offset: 0, italic: 0 }, (state, laid) => {
         const italic = Option.match(laid.operator, { onNone: () => laid.italic, onSome: () => 0 });
-        const { lspace, rspace } = laid.operator.pipe(
-            Option.filter(() => Option.isNone(operator)),
-            Option.getOrElse(() => ({ lspace: 0, rspace: 0 })),
-        );
+        const { lspace, rspace } = Option.getOrElse(Option.isNone(operator) ? laid.operator : Option.none(), () => ({ lspace: 0, rspace: 0 }));
         const x = state.offset + (italic === 0 ? state.italic : 0) + lspace;
         return [
             { offset: x + laid.width + rspace, italic },
@@ -374,8 +371,7 @@ const lay = (element: Element, scope: Scope): Laid =>
             };
             const plain = token(scope, text);
             const axisHeight = read(scope, 'AXIS_HEIGHT');
-            const laid = lone(plain.glyphs).pipe(
-                Option.filter(() => single),
+            const laid = (single ? lone(plain.glyphs) : Option.none()).pipe(
                 Option.match({
                     onNone: () => plain,
                     onSome: (glyph) =>

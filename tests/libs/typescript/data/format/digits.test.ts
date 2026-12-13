@@ -4,7 +4,6 @@ import { Effect, Option, Result, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DecimalSystem = Schema.Literals(['latn', 'arab', 'arabext', 'deva', 'beng', 'thai']);
 const DigitString = Schema.String.check(Schema.isPattern(/^[0-9]{1,12}$/u));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -30,7 +29,7 @@ it('transliterates directly between non-Latin decimal numbering systems', () => 
 
 it.prop(
     'decimal system format and fold form a bijection over ASCII digit strings',
-    { system: DecimalSystem, digits: DigitString },
+    { system: Schema.Literals(['latn', 'arab', 'arabext', 'deva', 'beng', 'thai']), digits: DigitString },
     ({ system, digits }) => {
         const script = Option.getOrThrow(Digits.of(system));
         const formatted = script.format(digits);

@@ -10,19 +10,7 @@ const MILLIS = Schema.decodeUnknownOption(Schema.String.check(Schema.isPattern(/
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError }) {
-    static readonly server = (options?: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined }) => {
-        const bounds = { fallback: Duration.fromInputUnsafe(options?.default ?? Duration.infinity), cap: Duration.fromInputUnsafe(options?.max ?? Duration.infinity) };
-        return Layer.succeed(Deadline, (effect, { headers, rpc }) => Effect.flatMap(limit(headers, bounds, rpc._tag), (duration) => bound(effect, duration, rpc._tag)));
-    };
-
-    static readonly client = (timeout: Duration.Input) => {
-        const configured = Duration.fromInputUnsafe(timeout);
-        return RpcMiddleware.layerClient(Deadline, ({ rpc, request, next }) =>
-            Effect.flatMap(limit(request.headers, { fallback: configured, cap: configured }, rpc._tag), (duration) => bound(next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request), duration, rpc._tag)),
-        );
-    };
-}
+class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,6 +25,20 @@ const limit = (headers: Headers.Headers, { fallback, cap }: { readonly fallback:
 
 const bound = <A, E, R>(effect: Effect.Effect<A, E, R>, duration: Duration.Duration, subject: string) => Effect.timeoutOrElse(effect, { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, subject) });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layerDeadline = (options?: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined }) => {
+    const bounds = { fallback: Duration.fromInputUnsafe(options?.default ?? Duration.infinity), cap: Duration.fromInputUnsafe(options?.max ?? Duration.infinity) };
+    return Layer.succeed(Deadline, (effect, { headers, rpc }) => Effect.flatMap(limit(headers, bounds, rpc._tag), (duration) => bound(effect, duration, rpc._tag)));
+};
+
+const layerDeadlineClient = (timeout: Duration.Input) => {
+    const configured = Duration.fromInputUnsafe(timeout);
+    return RpcMiddleware.layerClient(Deadline, ({ rpc, request, next }) =>
+        Effect.flatMap(limit(request.headers, { fallback: configured, cap: configured }, rpc._tag), (duration) => bound(next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request), duration, rpc._tag)),
+    );
+};
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Deadline };
+export { Deadline, layerDeadline, layerDeadlineClient };

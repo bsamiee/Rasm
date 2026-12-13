@@ -36,34 +36,7 @@ class OsCounters extends Context.Service<
               >
             | undefined;
     }
->()('@rasm/telemetry/metrics/os-counters/OsCounters') {
-    static readonly linux = Layer.effect(
-        OsCounters,
-        FileSystem.FileSystem.useSync((files) => ({
-            interfaces: ignoreMissing(files.readFileString('/proc/net/dev')).pipe(
-                Effect.map(Function.flow(Option.toArray, Array.flatMap(String.split('\n')), Array.map(String.split(':')), Array.filter(Predicate.isTupleOf(2)))),
-                Effect.map(
-                    Array.filterMap(([name, counters]) =>
-                        Schema.decodeUnknownResult(ProcNetRow)(counters.trim().split(/\s+/u)).pipe(
-                            Result.map((row) => ({ name: name.trim(), traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] }, [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] } } })),
-                        ),
-                    ),
-                ),
-            ),
-            memory: readProcFields(files, '/proc/vmstat', ProcVmStat).pipe(Effect.map((paging) => ({ paging: Option.getOrUndefined(paging) }))),
-            process: Effect.all([readProcFields(files, '/proc/self/status', ProcStatus), readProcFields(files, '/proc/self/io', ProcDiskIo), ignoreMissing(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' }).pipe(
-                Effect.map(([status, disk, entries]) => ({
-                    ...Option.getOrUndefined(status),
-                    descriptors: entries.pipe(
-                        Option.map((list) => Math.max(0, list.length - 1)),
-                        Option.getOrUndefined,
-                    ),
-                    disk: Option.getOrUndefined(disk),
-                })),
-            ),
-        })),
-    );
-}
+>()('@rasm/telemetry/metrics/os-counters/OsCounters') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -85,6 +58,35 @@ const readProcFields = <A>(files: FileSystem.FileSystem, path: string, schema: S
         ),
     );
 
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const linuxCountersLayer = Layer.effect(
+    OsCounters,
+    FileSystem.FileSystem.useSync((files) => ({
+        interfaces: ignoreMissing(files.readFileString('/proc/net/dev')).pipe(
+            Effect.map(Function.flow(Option.toArray, Array.flatMap(String.split('\n')), Array.map(String.split(':')), Array.filter(Predicate.isTupleOf(2)))),
+            Effect.map(
+                Array.filterMap(([name, counters]) =>
+                    Schema.decodeUnknownResult(ProcNetRow)(counters.trim().split(/\s+/u)).pipe(
+                        Result.map((row) => ({ name: name.trim(), traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] }, [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] } } })),
+                    ),
+                ),
+            ),
+        ),
+        memory: readProcFields(files, '/proc/vmstat', ProcVmStat).pipe(Effect.map((paging) => ({ paging: Option.getOrUndefined(paging) }))),
+        process: Effect.all([readProcFields(files, '/proc/self/status', ProcStatus), readProcFields(files, '/proc/self/io', ProcDiskIo), ignoreMissing(files.readDirectory('/proc/self/fd'))], { concurrency: 'unbounded' }).pipe(
+            Effect.map(([status, disk, entries]) => ({
+                ...Option.getOrUndefined(status),
+                descriptors: entries.pipe(
+                    Option.map((list) => Math.max(0, list.length - 1)),
+                    Option.getOrUndefined,
+                ),
+                disk: Option.getOrUndefined(disk),
+            })),
+        ),
+    })),
+);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { OsCounters };
+export { OsCounters, linuxCountersLayer };

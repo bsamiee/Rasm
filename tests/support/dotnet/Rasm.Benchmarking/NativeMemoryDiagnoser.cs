@@ -47,7 +47,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private bool _stable;
     private (Footprint Footprint, long CommittedHeap) _before;
-    private CaseReading _reading = CaseReading.Empty;
+    private CaseReading _reading = new();
 
     public void Initialize(string? serializedConfig) => _stable = serializedConfig is NativeMemoryDiagnoser.StableFootprint;
 
@@ -75,7 +75,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
         (long retained, long peak) = Sample()
             .Map(after => (after.CurrentBytes - _before.Footprint.CurrentBytes - (CommittedHeap() - _before.CommittedHeap), after.IntervalPeakBytes - _before.Footprint.CurrentBytes))
             .ThrowIfFail();
-        _reading = CaseReading.Empty.Total("footprint_growth_bytes", retained).Total("footprint_bytes", peak);
+        _reading = new CaseReading().Total("footprint_growth_bytes", retained).Total("footprint_bytes", peak);
         return (_stable, retained) switch {
             (true, > 0L) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
                 $"Case in category {NativeMemoryDiagnoser.StableFootprint} retained {retained} native bytes across its actual stage.")),
@@ -105,5 +105,9 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
             _ => held,
         })).Run();
 
-    private static long Kibibytes(string field) => long.Parse(field.AsSpan().Trim()[..^"kB".Length].Trim(), CultureInfo.InvariantCulture) * Kibibyte;
+    private static long Kibibytes(string field) =>
+        field.AsSpan().Trim() is var quantity && quantity.EndsWith("kB", StringComparison.Ordinal)
+            && long.TryParse(quantity[..^"kB".Length].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long count)
+            ? checked(count * Kibibyte)
+            : throw new InvalidDataException($"Invalid process memory reading '{field}' in {Status}.");
 }

@@ -1,4 +1,4 @@
-import { Array, DateTime, Equal, Option, pipe, Record, Schema, String, Struct } from 'effect';
+import { Array, DateTime, Equal, Option, pipe, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
 import type { ValidationProfile } from 'page-validation-wasm';
 
@@ -70,9 +70,7 @@ const designation = (standard: typeof Literals.Type) => {
     const { family, part, conformance } = facts[standard];
     const name = `PDF/${family}-${part}${Option.getOrElse(conformance, () => '')}`;
     const { editions, properties } = FAMILIES[family];
-    return Record.values<string, keyof typeof ROLES>(properties).includes('Revision')
-        ? name
-        : Option.match(Option.fromUndefinedOr(editions.get(part)), { onNone: () => name, onSome: (year) => `${name}:${year}` });
+    return Record.values<string, keyof typeof ROLES>(properties).includes('Revision') ? name : UndefinedOr.match(editions.get(part), { onUndefined: () => name, onDefined: (year) => `${name}:${year}` });
 };
 
 const identification = (standard: typeof Literals.Type) => {

@@ -1,15 +1,15 @@
 import { events } from '@rasm/premierepro/events';
 import { render } from '@rasm/premierepro/render';
-import { PremierePro } from '@rasm/premierepro/scripting/application';
+import { PremierePro, premiereProLayer } from '@rasm/premierepro/scripting/application';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpPlugin } from '@rasm/uxp/plugin';
+import { UxpPlugin, dial } from '@rasm/uxp/plugin';
 import { Layer } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 UxpPlugin.serve({
-    layer: UxpPlugin.dial({
+    layer: dial({
         application: UxpHost.application,
         group: UxpPeer.Evaluate.merge(UxpPeer.Render),
         handlers: Layer.merge(
@@ -17,5 +17,5 @@ UxpPlugin.serve({
             UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
         ),
         events,
-    }).pipe(Layer.provide(PremierePro.layer)),
+    }).pipe(Layer.provide(premiereProLayer)),
 });

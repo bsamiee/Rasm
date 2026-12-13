@@ -5,7 +5,7 @@ import { Tree } from '@rasm/shell/syntax/tree';
 import { Array, Effect, Option } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/dialects';
+import { dialectsLayer } from '#/dialects';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,9 +21,9 @@ const field = Effect.fnUntraced(function* (word: string) {
 const known = (value: string) => field(`'${value}'`);
 const symbolic = (prefix: string, suffix: string) => field(`"${prefix}$$${suffix}"`);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(Dialects.layer)('field transformations', (suite) => {
+it.layer(dialectsLayer)('field transformations', (suite) => {
     suite.effect.each([
         { directory: '/work/art', value: '../ink/./red', expected: '/work/ink/red' },
         { directory: '/', value: '../../paper', expected: '/paper' },

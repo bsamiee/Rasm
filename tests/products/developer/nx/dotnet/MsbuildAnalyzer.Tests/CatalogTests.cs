@@ -32,11 +32,13 @@ public sealed class CatalogTests : IDisposable {
             .Write("Workspace.slnx", """<Solution><Project Path="app/app.csproj" /></Solution>""")
             .Write("feed/.keep", "")
             .Write("app/app.csproj", TempWorkspace.Project("""<ItemGroup><PackageReference Include="Fake.A" /><PackageReference Include="Fake.B" /><PackageReference Include="Fake.C" /><PackageReference Include="Fake.D" /></ItemGroup>"""));
-        foreach ((string id, string version) in from id in (string[])["Fake.A", "Fake.B", "Fake.C", "Fake.D"] from version in (string[])["1.0.0", "1.2.0", "1.10.0", "2.0.0"] select (id, version)) {
+        string[] ids = ["Fake.A", "Fake.B", "Fake.C", "Fake.D"];
+        string[] versions = ["1.0.0", "1.2.0", "1.10.0", "2.0.0"];
+        Array.ForEach(ids, id => Array.ForEach(versions, version => {
             using ZipArchive archive = ZipFile.Open(_workspace.Located($"feed/{id}.{version}.nupkg"), ZipArchiveMode.Create);
             using StreamWriter nuspec = new(archive.CreateEntry($"{id}.nuspec").Open());
             nuspec.Write($"""<?xml version="1.0"?><package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd"><metadata><id>{id}</id><version>{version}</version><authors>t</authors><description>t</description></metadata></package>""");
-        }
+        }));
         return this;
     }
 

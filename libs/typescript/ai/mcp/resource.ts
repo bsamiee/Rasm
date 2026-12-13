@@ -70,30 +70,6 @@ const registerStatic = Effect.fnUntraced(function* <A, E extends Error, R>({ con
     const { descriptor, read } = yield* track({ ...options, uri });
     yield* McpServer.registerResource({ ...descriptor, uri, content: read(uri, content) });
 });
-const registerTemplate = <const Schemas extends readonly Schema.Codec<unknown, unknown>[]>(path: TemplateStringsArray, schemas: Schemas) =>
-    Effect.fnUntraced(function* <A, E extends Error, R>({ content, completion, ...options }: TemplateOptions<Schemas, A, E, R>) {
-        const [server, { descriptor, provide, read }] = yield* Effect.all([Server, track(options)]);
-        const prefixUri = ([head = '', ...tail]: readonly string[]) => [server.uri(head), ...tail];
-        const empty: Partial<Params<Schemas>> = {};
-        const decodeGiven = Schema.decodeUnknownEffect(
-            Schema.Struct(Record.fromEntries(Array.map(schemas, (each: Schema.Codec<unknown, unknown>, index) => Tuple.make(McpSchema.isParam(each) ? each.name : `param${index}`, each.pipe(Schema.toCodecStringTree, Schema.optionalKey, Schema.catchDecoding(Function.constant(Effect.succeedNone))))))),
-        );
-        yield* McpServer.registerResource(
-            Object.assign(prefixUri(path), { raw: prefixUri(path.raw) }),
-            ...schemas,
-        )({
-            ...descriptor,
-            completion: Record.map(
-                { ...completion },
-                (complete: NonNullable<TemplateOptions<Schemas, A, E, R>['completion']>[keyof Params<Schemas>]) => (input: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
-                    decodeGiven(context?.arguments ?? {}).pipe(
-                        Effect.flatMap((given) => complete?.(input, { ...empty, ...given }) ?? Effect.succeed([])),
-                        provide,
-                    ),
-            ),
-            content: (at, ...params) => read(at, content(at, ...params)),
-        });
-    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -103,7 +79,31 @@ function register<const Schemas extends readonly Schema.Codec<unknown, unknown>[
     ...schemas: Schemas
 ): <A, E extends Error, R>(options: TemplateOptions<Schemas, A, E, R>) => Effect.Effect<void, never, McpServer.McpServer | Server | Scope.Scope | R | McpServer.ResourceTemplateRequirements<[...Schemas], never, Record<never, never>>>;
 function register<A, E extends Error, R, const Schemas extends readonly Schema.Codec<unknown, unknown>[]>(first: StaticOptions<A, E, R> | TemplateStringsArray, ...schemas: Schemas) {
-    return 'raw' in first ? registerTemplate(first, schemas) : registerStatic(first);
+    return 'raw' in first
+        ? Effect.fnUntraced(function* <Value, Failure extends Error, Services>({ content, completion, ...options }: TemplateOptions<Schemas, Value, Failure, Services>) {
+              const [server, { descriptor, provide, read }] = yield* Effect.all([Server, track(options)]);
+              const prefixUri = ([head = '', ...tail]: readonly string[]) => [server.uri(head), ...tail];
+              const empty: Partial<Params<Schemas>> = {};
+              const decodeGiven = Schema.decodeUnknownEffect(
+                  Schema.Struct(Record.fromEntries(Array.map(schemas, (each: Schema.Codec<unknown, unknown>, index) => Tuple.make(McpSchema.isParam(each) ? each.name : `param${index}`, each.pipe(Schema.toCodecStringTree, Schema.optionalKey, Schema.catchDecoding(Function.constant(Effect.succeedNone))))))),
+              );
+              yield* McpServer.registerResource(
+                  Object.assign(prefixUri(first), { raw: prefixUri(first.raw) }),
+                  ...schemas,
+              )({
+                  ...descriptor,
+                  completion: Record.map(
+                      { ...completion },
+                      (complete: NonNullable<TemplateOptions<Schemas, Value, Failure, Services>['completion']>[keyof Params<Schemas>]) => (input: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
+                          decodeGiven(context?.arguments ?? {}).pipe(
+                              Effect.flatMap((given) => complete?.(input, { ...empty, ...given }) ?? Effect.succeed([])),
+                              provide,
+                          ),
+                  ),
+                  content: (at, ...params) => read(at, content(at, ...params)),
+              });
+          })
+        : registerStatic(first);
 }
 const Resource = { register };
 

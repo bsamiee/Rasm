@@ -6,8 +6,6 @@ namespace Rasm.Benchmarking;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record CaseReading {
-    public static CaseReading Empty { get; } = new();
-
     public ImmutableSortedDictionary<string, double> Totals {
         get;
         init => field = value.WithComparers(StringComparer.Ordinal);
@@ -37,7 +35,7 @@ internal sealed record CaseReading {
         };
 
     private static ImmutableSortedDictionary<string, T> Joined<T>(ImmutableSortedDictionary<string, T> held, ImmutableSortedDictionary<string, T> launch, Func<T, T, T> join) =>
-        launch.Aggregate(held, (joined, entry) => joined.SetItem(entry.Key, joined.TryGetValue(entry.Key, out T prior) ? join(prior, entry.Value) : entry.Value));
+        launch.Aggregate(held, (joined, entry) => joined.SetItem(entry.Key, joined.TryGetValue(entry.Key, out var prior) ? join(prior, entry.Value) : entry.Value));
 
     // --- [CODEC]
 
@@ -49,7 +47,7 @@ internal sealed record CaseReading {
 
 internal sealed record SampleEntry(ImmutableSortedDictionary<string, ImmutableArray<double>> Series, ImmutableSortedDictionary<string, double> Host, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
 [JsonSerializable(typeof(CaseReading))]
 [JsonSerializable(typeof(ImmutableSortedDictionary<string, SampleEntry>), TypeInfoPropertyName = "SampleFile")]
 internal sealed partial class ReadingJson : JsonSerializerContext;

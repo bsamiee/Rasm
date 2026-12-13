@@ -276,7 +276,7 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
-    ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'], // Fixtures hold the defects the oxlint benchmark lints
+    ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'], // The benchmark runs its own rules over a pinned corpus
 
     // --- [OVERRIDES]
 

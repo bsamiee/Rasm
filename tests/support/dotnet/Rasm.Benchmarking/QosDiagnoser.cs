@@ -54,7 +54,7 @@ public sealed class QosHandler : EngineListener, IInProcessDiagnoserHandler {
         return ValueTask.CompletedTask;
     }
 
-    public string SerializeResults() => string.Empty;
+    public string SerializeResults() => "";
 
     protected override void OnEventWritten(EventWrittenEventArgs eventData) =>
         _applied = eventData.Opcode is EventOpcode.Start ? _applied.Bind(static _ => DarwinKernel.Interactive()) : _applied;

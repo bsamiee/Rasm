@@ -145,7 +145,6 @@
     // --- [OXC] -------------------------------------------------------------------------
 
     "[css][html][javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
-    "oxc.configPath": ".config/oxlint.config.ts",
 
     // --- [RUFF] ------------------------------------------------------------------------
 

@@ -8,9 +8,12 @@ import { Asset } from '#/model/asset';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isPdf = Schema.is(Asset.Stored.cases.pdf.fields.mime);
+const decodeAsset = Schema.decodeUnknownEffect(Asset.Stored);
+
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
     const { mime } = Asset.Stored.cases.image.fields.renditions.schema.value.fields;
-    const { asset, encoded, original } = yield* Schema.is(Asset.Stored.cases.pdf.fields.mime)(file.type)
+    const { asset, encoded, original } = yield* isPdf(file.type)
         ? Effect.tryPromise({ try: () => import('@rasm/pdf/viewer/pdfjs'), catch: MediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
               Effect.flatMap(({ Pdfjs }) => Pdfjs.pages(file, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),
@@ -28,7 +31,7 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
           );
     return {
         original,
-        asset: yield* Schema.decodeUnknownEffect(Asset.Stored)({
+        asset: yield* decodeAsset({
             ...asset,
             id,
             name: file.name,

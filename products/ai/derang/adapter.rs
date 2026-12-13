@@ -411,8 +411,12 @@ impl Environment {
                     }
                     (None, Some(environment)) => {
                         let environment = Utf8PathBuf::try_from(Path::new(environment).to_owned()).map_err(FromPathBufError::into_io_error)?;
-                        let workspace = OptionFuture::from(environment.is_relative().then_some(async { Invocation::new("uv", ["workspace", "dir"]).run(self).await })).await.transpose()?;
-                        vec![Cow::Owned(Utf8PathBuf::from(workspace.unwrap_or_default()).join(environment).into_string())]
+                        let installation = if environment.is_relative() {
+                            Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(self).await?).join(environment)
+                        } else {
+                            environment
+                        };
+                        vec![Cow::Owned(installation.into_string())]
                     }
                     (None, None) => Vec::new(),
                 };

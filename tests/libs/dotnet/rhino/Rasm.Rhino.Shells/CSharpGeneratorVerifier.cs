@@ -40,22 +40,26 @@ file sealed class StaticAnalyzerConfigOptionsProvider(FrozenDictionary<string, s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class CSharpGeneratorVerifier<TGenerator> where TGenerator : IIncrementalGenerator, new() {
+internal static class CSharpGeneratorVerifier {
     public static GeneratorRun Run(
+        IIncrementalGenerator generator,
         Seq<(string Path, string Source)> sources,
         Map<string, string> globalOptions,
         ImmutableArray<MetadataReference> extraReferences = default,
         string assemblyName = "GeneratorTest",
-        LanguageVersion languageVersion = LanguageVersion.Preview,
         CancellationToken cancellationToken = default) {
-        CSharpParseOptions parseOptions = new(languageVersion, DocumentationMode.Parse);
+        CSharpParseOptions parseOptions = new(LanguageVersion.Preview, DocumentationMode.Parse);
         ImmutableArray<SyntaxTree> trees = [.. sources.Map(entry => CSharpSyntaxTree.ParseText(entry.Source, parseOptions, entry.Path, cancellationToken: cancellationToken))];
+        string runtime = RuntimeEnvironment.GetRuntimeDirectory();
+        string trusted = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string paths
+            ? paths
+            : throw new InvalidOperationException("The runtime supplied no trusted platform assemblies.");
         CSharpCompilation compilation = CSharpCompilation.Create(
             assemblyName,
             trees,
             [
-                .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-                    .Where(static path => path.StartsWith(RuntimeEnvironment.GetRuntimeDirectory(), StringComparison.Ordinal))
+                .. trusted.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+                    .Where(path => path.StartsWith(runtime, StringComparison.Ordinal))
                     .Select(static path => MetadataReference.CreateFromFile(path)),
                 .. extraReferences.IsDefault ? [] : extraReferences,
             ],
@@ -63,7 +67,7 @@ public static class CSharpGeneratorVerifier<TGenerator> where TGenerator : IIncr
         StaticAnalyzerConfigOptionsProvider optionsProvider = new(
             globalOptions.Pairs.ToFrozenDictionary(static pair => pair.Key, static pair => pair.Value, StringComparer.OrdinalIgnoreCase));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            generators: [new TGenerator().AsSourceGenerator()],
+            generators: [generator.AsSourceGenerator()],
             parseOptions: parseOptions,
             optionsProvider: optionsProvider,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));

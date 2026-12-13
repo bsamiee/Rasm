@@ -10,9 +10,9 @@ import { Photoshop } from '#/scripting/application';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Exportable = Schema.declare((input: unknown) => input instanceof app.Document || input instanceof app.Layer);
-const Stored = Schema.declare((input: unknown): input is globalThis.File => Schema.is(UxpHost.Entry)(input));
-const Closing = Schema.Struct({ registerAutoCloseDocument: Schema.declare((input: unknown): input is (documentID: number) => Promise<void> => Predicate.isFunction(input)) });
+const isExportable = Schema.is(Schema.declare((input: unknown) => input instanceof app.Document || input instanceof app.Layer));
+const decodeStored = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is globalThis.File => Schema.is(UxpHost.Entry)(input)));
+const isClosing = Schema.is(Schema.Struct({ registerAutoCloseDocument: Schema.declare((input: unknown): input is (documentID: number) => Promise<void> => Predicate.isFunction(input)) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,12 +25,12 @@ const isolate = (layers: readonly Document['layers'][number][], id: number, abov
     );
 const render = Effect.fnUntraced(function* (target: Specifier, file: File) {
     const { containment } = yield* Photoshop;
-    const [found, stored] = yield* Effect.all([containment.resolve(target).pipe(Effect.filterOrFail(Schema.is(Exportable), () => SearchError.of({ subject: 'document, layer, or artboard', query: Option.some(target.path) }))), Effect.orDie(Schema.decodeUnknownEffect(Stored)(file))]);
+    const [found, stored] = yield* Effect.all([containment.resolve(target).pipe(Effect.filterOrFail(isExportable, () => SearchError.of({ subject: 'document, layer, or artboard', query: Option.some(target.path) }))), Effect.orDie(decodeStored(file))]);
     return yield* Photoshop.modal(
         `Render ${target.leaf}`,
         Effect.fnUntraced(function* ({ hostControl }) {
             const { document, placed } = found instanceof app.Layer ? { document: found.document, placed: [found] } : { document: found, placed: [] };
-            const closing = yield* Effect.fromOption(Option.liftPredicate(hostControl, Schema.is(Closing)), () => ObjectModelError.refused('registerAutoCloseDocument')());
+            const closing = yield* Effect.fromOption(Option.liftPredicate(hostControl, isClosing), () => ObjectModelError.refused('registerAutoCloseDocument')());
             const copy = yield* Effect.tryPromise({ try: () => document.duplicate(), catch: ObjectModelError.refused(`duplicate of document ${document.id}`) });
             yield* Effect.tryPromise({ try: () => closing.registerAutoCloseDocument(copy.id), catch: ObjectModelError.refused(`registerAutoCloseDocument of document ${copy.id}`) }).pipe(
                 Effect.onError(() => Effect.orDie(Effect.try({ try: () => copy.closeWithoutSaving(), catch: ObjectModelError.refused(`closeWithoutSaving of document ${copy.id}`) }))),

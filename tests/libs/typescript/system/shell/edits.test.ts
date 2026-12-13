@@ -4,7 +4,7 @@ import type { Editor } from '@rasm/shell/syntax/editor';
 import type { Script } from '@rasm/shell/syntax/script';
 import { Array, Effect, Option, Redacted, Struct } from 'effect';
 import type { Node } from 'sh-syntax';
-import { Dialects } from '#/dialects';
+import { Dialects, dialectsLayer } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,9 +18,9 @@ const finder =
     (type, written) =>
         Option.getOrThrow(Array.findFirst(script.tree.nodes(type), (node) => script.source.slice(script.tree.located(node.start), script.tree.located(node.end)) === written));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(Dialects.layer, { excludeTestServices: true })('edits', (suite) => {
+it.layer(dialectsLayer, { excludeTestServices: true })('edits', (suite) => {
     suite.effect.each([
         ...Array.cartesianWith(
             ['bash', 'zsh'] as const,

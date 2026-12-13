@@ -12,13 +12,12 @@ const ROOT = { input: '/input', output: '/output' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Listing = Schema.Array(Schema.String);
 const Entry = Schema.Struct({ mode: Schema.Int });
 const Files = Schema.Record(Schema.String, Schema.Uint8Array);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const decodeListing = Schema.decodeUnknownEffect(Listing);
+const decodeListing = Schema.decodeUnknownEffect(Schema.Array(Schema.String));
 const decodeEntry = Schema.decodeUnknownEffect(Entry);
 const decodeFiles = Schema.decodeEffect(Files);
 

@@ -36,9 +36,7 @@ const Formats = {
         yield* Effect.forEach(
             sources,
             Effect.fnUntraced(function* ({ bytes, media: { essence } }) {
-                const source = yield* Effect.acquireRelease(Effect.try({ try: () => mupdf.Document.openDocument(bytes, essence), catch: (cause) => PdfError.of(isRefusal(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : { _tag: 'Malformed' }, essence, cause) }), (opened) =>
-                    Effect.sync(() => opened.destroy()),
-                );
+                const source = yield* Effect.acquireRelease(Effect.try({ try: () => mupdf.Document.openDocument(bytes, essence), catch: (cause) => PdfError.of(isRefusal(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : { _tag: 'Malformed' }, essence, cause) }), (opened) => Effect.sync(() => opened.destroy()));
                 yield* Effect.when(
                     PdfError.of({ _tag: 'PasswordRequired' }, essence),
                     Effect.sync(() => source.needsPassword()),

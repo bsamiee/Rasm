@@ -19,20 +19,17 @@ const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({
 const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     sharedDuringBuild: true,
-    config: ({ root, cacheDir }) =>
-        (cacheDir === undefined
+    config: ({ root, cacheDir }) => {
+        const build = { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } };
+        return cacheDir === undefined
             ? Effect.gen(function* () {
                   const at = resolve(...Array.fromNullishOr(root));
                   const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(join(at, 'package.json'))));
                   const { name } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(Effect.flatMap(decodeManifest));
-                  return { cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', name) };
-              })
-            : Effect.undefined
-        ).pipe(
-            Effect.map((cache) => ({ ...cache, build: { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } } })),
-            Effect.provide(layer),
-            Effect.runPromise,
-        ),
+                  return { build, cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', name) };
+              }).pipe(Effect.provide(layer), Effect.runPromise)
+            : { build };
+    },
     outputOptions(options) {
         return Match.value(options.sourcemap).pipe(
             Match.when('hidden', () => this.error(`unsupported sourcemap hidden in the ${this.environment.name} environment`)),

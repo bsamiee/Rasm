@@ -90,7 +90,7 @@ function simulate(deficiency: Deficiency, input: Color | Raster): Color | Raster
         const [first = 0, second = 0, third = 0] = map(to(plain, space).coords.map((coord) => coord ?? 0));
         return to({ space, coords: [first, second, third], alpha: plain.alpha }, plain.space);
     };
-    return Schema.is(Raster)(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
+    return isRaster(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
 }
 
 const stimulus = (color: Color): number[] => color.to(LMS).coords.map((coord) => coord ?? 0);
@@ -132,6 +132,8 @@ const operator = Condition.match({
         }),
     Monochromacy: () => ({ space: spaces.XYZ_D65, map: ([, luminance = 0]: number[]) => spaces.XYZ_D65.white.map((channel) => channel * luminance) }),
 });
+
+const isRaster = Schema.is(Raster);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -4,6 +4,8 @@ import { ChatThread } from 'effect/chat';
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
+const isThread = Schema.is(ChatThread.ChatThread);
+
 class ChatDispatchError extends ReasonError.tagged<ChatDispatchError>()('ChatDispatchError', {
     UnknownTenant: { platform: Schema.String, tenantId: Schema.String },
     FollowUpExpired: { command: Schema.String, age: Schema.Duration, limit: Schema.Duration },
@@ -12,7 +14,7 @@ class ChatDispatchError extends ReasonError.tagged<ChatDispatchError>()('ChatDis
     // --- [FORMATTING]
 
     static override describe(value: unknown) {
-        return Schema.is(ChatThread.ChatThread)(value) ? ChatThread.toString(value) : undefined;
+        return isThread(value) ? ChatThread.toString(value) : undefined;
     }
 
     // --- [REPORTING]

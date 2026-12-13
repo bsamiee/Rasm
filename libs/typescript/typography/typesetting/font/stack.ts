@@ -97,7 +97,7 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
                 face,
                 synthesis: Face.Synthesis.make({
                     bold: style.synthesis.weight === 'auto' && style.weight >= THRESHOLDS.bold && weight.max < THRESHOLDS.bold,
-                    slant: Option.filter(shear, () => !sloped.sloped && SHEARS[style.synthesis.style][style.slope._tag]),
+                    slant: !sloped.sloped && SHEARS[style.synthesis.style][style.slope._tag] ? shear : Option.none(),
                 }),
             };
         });
@@ -137,8 +137,7 @@ const slanted =
     (key: 'italic' | 'oblique', sign: number, side: Option.Option<number> = Option.none()) =>
     (search: Search, sloped = true): Stage => ({
         read: (descriptor) =>
-            descriptor[key].pipe(
-                Option.filter(() => !Option.exists(side, (direction) => descriptor.lean * direction < 0)),
+            (!Option.exists(side, (direction) => descriptor.lean * direction < 0) ? descriptor[key] : Option.none()).pipe(
                 Option.map(({ min, max }) => (sign > 0 ? { min, max } : { min: -max, max: -min })),
             ),
         search,
@@ -177,7 +176,7 @@ const resolve = ({ matched, text, emoji, within }: { readonly matched: Array.Non
         const points = Iterator.from(unit).toArray();
         const point = unit.codePointAt(0) ?? 0;
         const tiers: readonly ((face: Face) => boolean)[] = [
-            ...(CodePointSetData.emojiPresentationForChar(point) ? Option.some(PRESENTATIONS[emoji].presented) : Option.filter(PRESENTATIONS[emoji].pictographic, () => CodePointSetData.extendedPictographicForChar(point))).pipe(
+            ...(CodePointSetData.emojiPresentationForChar(point) ? Option.some(PRESENTATIONS[emoji].presented) : (CodePointSetData.extendedPictographicForChar(point) ? PRESENTATIONS[emoji].pictographic : Option.none())).pipe(
                 Option.map((presentation) => (face: Face) => face.covers(unit, presentation)),
                 Option.toArray,
             ),

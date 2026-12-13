@@ -26,6 +26,7 @@ const DISCOVER_RPC = Rpc.make('rpc.discover', {
     success: Schema.Json,
 });
 const DISCOVER_GROUP = RpcGroup.make(DISCOVER_RPC);
+const decodeOpenRpc = Schema.decodeUnknownEffect(Schema.Json);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -106,7 +107,7 @@ class Endpoint<Rpcs extends Rpc.Any> {
         const discoverLayer = DISCOVER_GROUP.toLayer(
             Effect.sync(() => this.openRpc()).pipe(
                 Effect.map(normalizeJson),
-                Effect.flatMap(Schema.decodeUnknownEffect(Schema.Json)),
+                Effect.flatMap(decodeOpenRpc),
                 Effect.orDie,
                 Effect.map((doc) => ({ [DISCOVER_RPC._tag]: Function.constant(Effect.succeed(doc)) })),
             ),

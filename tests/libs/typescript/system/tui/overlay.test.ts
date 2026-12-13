@@ -5,8 +5,8 @@ import { createTestRenderer } from '@opentui/core/testing';
 import { createTestKeymap } from '@opentui/keymap/testing';
 import { TuiError } from '@rasm/tui/errors';
 import { TuiHost } from '@rasm/tui/host';
-import { KeyMap } from '@rasm/tui/keymap';
-import { Overlay } from '@rasm/tui/overlay';
+import { KeyMap, keyMapLayer } from '@rasm/tui/keymap';
+import { Overlay, overlayLayer } from '@rasm/tui/overlay';
 import { Toaster } from '@rasm/tui/overlay/toaster';
 import { Theme } from '@rasm/tui/theme';
 import { Array, Context, Effect, ErrorReporter, Fiber, Function, Layer, Option, Schema } from 'effect';
@@ -77,7 +77,7 @@ const setup = Effect.fnUntraced(function* () {
         Effect.sync(() => createTestKeymap({ defaultKeys: true })),
         (opened) => Effect.sync(() => opened.cleanup()),
     );
-    const context = yield* Layer.build(Overlay.layer({ size: Stage, focused: Function.constNull }).pipe(Layer.provideMerge(KeyMap.layer({ keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid } })), Layer.provideMerge(Layer.mergeAll(AtomRegistry.layer, TestOpenTuiEvents.layer))));
+    const context = yield* Layer.build(overlayLayer({ size: Stage, focused: Function.constNull }).pipe(Layer.provideMerge(keyMapLayer({ keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid } })), Layer.provideMerge(Layer.mergeAll(AtomRegistry.layer, TestOpenTuiEvents.layer))));
     return {
         overlay: Context.get(context, Overlay),
         registry: Context.get(context, AtomRegistry.AtomRegistry),

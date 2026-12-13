@@ -1,15 +1,15 @@
 import { runMain } from '@effect/platform-browser/BrowserRuntime';
 import { layer } from '@effect/platform-browser/BrowserWorkerRunner';
-import { Effect, Function, Layer } from 'effect';
-import { RpcServer } from 'effect/rpc';
+import { Effect, Function } from 'effect';
 import { Document } from '#/document';
 import { PaddleEngine } from '#/ocr/paddle-engine';
-import { layerServer } from '#/worker/document-worker';
+import { DocumentWorker } from '#/worker/document-worker';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 runMain(
-    layerServer({
+    DocumentWorker.serve({
+        runner: layer,
         blob: (blob: Blob, password?: string) =>
             Document.stream({
                 fileSize: () => blob.size,
@@ -21,5 +21,5 @@ runMain(
                 close: Function.constVoid,
             }).pipe(Effect.flatMap((stream) => Document.open(stream, password))),
         paddle: PaddleEngine.layerWeb,
-    }).pipe(Layer.provide(RpcServer.layerProtocolWorkerRunner), Layer.provide(layer), Layer.launch, Effect.ensuring(Effect.sync(() => globalThis.close()))),
+    }).pipe(Effect.ensuring(Effect.sync(() => globalThis.close()))),
 );

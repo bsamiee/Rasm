@@ -26,11 +26,7 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-ru
                 Effect.scopedWith(
                     Effect.fnUntraced(function* (scope) {
                         const { semaphore, active } = yield* RcMap.get(turns, thread).pipe(Scope.provide(scope));
-                        yield* (yield* Ref.get(active)).pipe(
-                            Option.filter(() => options?.cancelPrevious === true),
-                            Option.map((latch) => latch.open),
-                            Effect.transposeOption,
-                        );
+                        yield* options?.cancelPrevious === true ? Ref.get(active).pipe(Effect.flatMap((held) => Option.map(held, (latch) => latch.open).pipe(Effect.transposeOption))) : Effect.void;
                         return yield* semaphore.withPermit(
                             Effect.gen(function* () {
                                 const latch = yield* Latch.make();
@@ -45,12 +41,12 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-ru
             isRunning: (thread: ChatThread.ChatThread) => Effect.map(activeOf(thread), Option.isSome),
         } as const;
     }),
-}) {
-    // --- [CONSTRUCTORS]
+}) {}
 
-    static readonly layer = Layer.effect(ThreadRunner, ThreadRunner.make);
-}
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layerThreadRunner = Layer.effect(ThreadRunner, ThreadRunner.make);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ThreadRunner };
+export { layerThreadRunner, ThreadRunner };

@@ -37,7 +37,7 @@ public sealed class CommitTests {
     [Fact]
     public Task FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord() =>
         RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from refused in IO.lift(static () => Fault<RhinoReason>.Create(nameof(FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord)))
+            from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord), None))
             from failure in IO.liftVAsync(async environment => Expect<Error>.Failed(await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)))
             from checkedState in IO.lift(() => {
                 Assert.Same(refused, failure);
@@ -53,7 +53,7 @@ public sealed class CommitTests {
     [Fact]
     public Task FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite() =>
         RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from refused in IO.lift(static () => Fault<RhinoReason>.Create(nameof(FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite)))
+            from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite), None))
             from kept in Commits.Commit(doc, "Add A", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []))
             from failure in IO.liftVAsync(async environment => Expect<Error>.Failed(await Commits.Commit(doc, "Refused", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("B"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)))
             from checkedState in IO.lift(() => {
@@ -107,7 +107,7 @@ public sealed class CommitTests {
     [InlineData(false)]
     public Task SuppressedRedrawIsRestoredAfterTheBodyFails(bool enabled) =>
         RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from refused in IO.lift(static () => Fault<RhinoReason>.Create(nameof(SuppressedRedrawIsRestoredAfterTheBodyFails)))
+            from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(SuppressedRedrawIsRestoredAfterTheBodyFails), None))
             from set in IO.lift(() => doc.Views.EnableRedraw(enabled, redrawDocument: false, redrawLayers: false))
             from failure in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await Commits.WithinRedraw(doc, new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false), IO.fail<Unit>(refused)).RunSafeAsync(environment)))
             from restored in IO.lift(() => {

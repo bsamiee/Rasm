@@ -140,6 +140,9 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
 }
 const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct({ tables: Schema.Array(PgTable), staged: Schema.Array(PgTable) })) });
 
+const decodeEnvironment = Schema.decodeUnknownEffect(Environment);
+const decodeCatalog = Schema.decodeUnknownEffect(ObservedPg);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [IDENTIFIERS]
@@ -322,7 +325,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                 UNION SELECT f FROM unnest(${filters}::text[]) f WHERE NOT EXISTS (SELECT 1 FROM pg_ts_dict d WHERE d.dictname = f) AND EXISTS (SELECT 1 FROM pg_available_extensions v WHERE v.name = f)) a(name) ORDER BY a.name) AS absent, array_to_json(array(SELECT json_build_object('name', d.name, 'configuration', d.base::regconfig::text, 'configured', d.live IS NOT NULL,
             'drift', array(SELECT json_build_object('tokens', array_agg(k.alias ORDER BY k.tokid), 'dictionaries', k.wanted) FROM tokens k WHERE k.name = d.name AND k.now IS DISTINCT FROM k.wanted GROUP BY k.wanted)) FROM declared d))::text AS configurations`,
             ]);
-            const environment = yield* Option.flatMap(Array.last(prelude), Array.head).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(Environment)), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die));
+            const environment = yield* Option.flatMap(Array.last(prelude), Array.head).pipe(Effect.fromOption, Effect.flatMap(decodeEnvironment), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die));
             const absent = new Set(environment.absent);
             const existing = new Set(environment.configurations.filter(Struct.get('configured')).map(Struct.get('name')));
             const role = Option.match(runtime, { onNone: () => sql.literal('PUBLIC'), onSome: (name) => sql`${sql(name)}` });
@@ -357,7 +360,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             FROM relations r)
         SELECT json_build_object('tables', array(SELECT d.relation FROM described d WHERE NOT d.staged), 'staged', array(SELECT d.relation FROM described d WHERE d.staged))::text AS observed`,
             ]);
-            const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(Schema.decodeUnknownEffect(ObservedPg)), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('observed')));
+            const observed = yield* Array.head(catalogRows).pipe(Effect.fromOption, Effect.flatMap(decodeCatalog), Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('observed')));
             const resolved = compiled.diff(observed.tables);
             const populated = yield* resolved.populated;
             yield* Effect.promise(() => loadModule());
@@ -477,7 +480,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                                 ...added.map(({ definition, row }) => sql`ALTER TABLE ${table} ADD COLUMN ${sql(definition.column.name)} ${sql.literal(row.definition)}`),
                                 ...additions.map(({ name, definition }) => sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql(name)} ${sql.literal(definition)} NOT VALID`),
                                 ...Array.filterMap(expressed, ({ definition, wants, now }) =>
-                                    Option.filter(wants.expression, () => !Equal.equals(now.expression, wants.expression)).pipe(
+                                    (Equal.equals(now.expression, wants.expression) ? Option.none() : wants.expression).pipe(
                                         Option.map((expression) => sql`ALTER TABLE ${table} ALTER COLUMN ${sql(definition.column.name)} SET EXPRESSION AS (${sql.literal(expression)})`),
                                         Result.fromOption(Function.constVoid),
                                     ),

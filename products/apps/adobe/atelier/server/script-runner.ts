@@ -45,6 +45,8 @@ const SHAM = await bundleScript('es5-shim/es5-sham.js');
 const Route = Data.taggedEnum<Route>();
 const ResultJson = Schema.toCodecJson(UxpPeer.Evaluate.Result);
 
+const decodeCompletion = Schema.decodeUnknownEffect(Completion.UriComponent);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bodyLine = (line: number) => Option.liftPredicate(line - 1, (at) => at > 0);
@@ -101,7 +103,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         const label = UxpPeer.Evaluate.formatLabel(code);
         const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
-            const completion = yield* Effect.mapError(Schema.decodeUnknownEffect(Completion.UriComponent)(reply), ObjectModelError.refused(`${row.name} script reply`));
+            const completion = yield* Effect.mapError(decodeCompletion(reply), ObjectModelError.refused(`${row.name} script reply`));
             return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released === undefined ? {} : { released }) };
         });
         const evaluate = (peer: EvaluationPeer) => peer.client.evaluate({ code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label });

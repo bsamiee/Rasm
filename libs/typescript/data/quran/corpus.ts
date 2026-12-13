@@ -44,6 +44,8 @@ class Ayah extends Schema.Class<Ayah, { readonly brand: unique symbol }>('Ayah')
     }
 }
 class Surah extends Schema.Class<Surah, { readonly brand: unique symbol }>('Surah')({ number: Schema.Int, names: Schema.NonEmptyArray(Schema.String), ayahs: Schema.Array(Ayah) }) {}
+const decodeAnnotations = Schema.decodeUnknownEffect(Annotations);
+
 class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Corpus')(
     Schema.Struct({
         riwayah: Schema.OptionFromOptionalKey(Riwayah),
@@ -163,7 +165,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
     // --- [TAJWEED]
 
     static readonly #annotations = Effect.tryPromise({ try: () => import('@quran.ws/tajwid-annotations', { with: { type: 'json' } }), catch: QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations') }).pipe(
-        Effect.flatMap(({ default: annotations }) => Effect.mapError(Schema.decodeUnknownEffect(Annotations)(annotations), QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations'))),
+        Effect.flatMap(({ default: annotations }) => Effect.mapError(decodeAnnotations(annotations), QuranError.from({ _tag: 'Unreadable' }, 'tajweed annotations'))),
         Effect.cached,
         Effect.runSync,
     );

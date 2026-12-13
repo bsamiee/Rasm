@@ -20,7 +20,7 @@ const RuntimeBinding = {
     namespace: Schema.declare((value): value is DurableObjectNamespace => Predicate.hasProperty(value, 'getByName') && Predicate.isFunction(value.getByName), { expected: 'DurableObjectNamespace' }),
     rateLimit: Schema.declare((value): value is RateLimit => Predicate.hasProperty(value, 'limit') && Predicate.isFunction(value.limit), { expected: 'RateLimit' }),
 } as const;
-const ClusterObjects = Schema.Struct(Struct.Record(Record.values(App.clusterObjects), RuntimeBinding.namespace));
+const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(App.clusterObjects), RuntimeBinding.namespace)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ const serve = Function.flow(
                     read: (variable: string): unknown => Reflect.get(env, variable),
                     images: (variable: string) => decode(RuntimeBinding.images, variable),
                     cluster: (binding: Predicate.Refinement.Out<typeof App.clustered>) =>
-                        Schema.decodeUnknownEffect(ClusterObjects)(exports).pipe(
+                        decodeClusterObjects(exports).pipe(
                             Effect.mapBoth({ onFailure: HostingError.from({ _tag: 'Invalid' }, `exports.${binding._tag}`), onSuccess: (objects) => Record.map(App.clusterObjects, (exported) => objects[exported]) }),
                             Effect.flatMap((namespaces) =>
                                 Match.valueTags(binding, {

@@ -99,6 +99,8 @@ const updatePortfolio =
 
 const isPendingUpload = ({ status }: UploadItem): boolean => !UploadStatus.guards.Done(status);
 
+const encodePortfolio = Schema.encodeEffect(Portfolio);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const EditorState = {
@@ -130,7 +132,7 @@ const EditorState = {
     SaveDraft: Command.make('Editor.SaveDraft', { args: Struct.omit(SaveDraftOutcome.cases.Saved.fields, ['_tag']) }, ({ portfolio, assets, revision, publish }) =>
         request(
             (api) =>
-                Schema.encodeEffect(Portfolio)(portfolio).pipe(
+                encodePortfolio(portfolio).pipe(
                     Effect.flatMap((payload) => (publish ? api.documents.publish : api.documents.save)({ payload, headers: { 'if-match': revision } })),
                     Effect.map(({ headers }) => SaveDraftOutcome.Saved({ portfolio, assets, revision: headers['draft-etag'], publish })),
                 ),

@@ -4,7 +4,8 @@ import { Chat, type ChatAdapter, type ChatError } from 'effect/chat';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => Option.liftPredicate(error.reason.cause, Schema.is(SlackChat.SlackAttachFailed));
+const isAttachFailure = Schema.is(SlackChat.SlackAttachFailed);
+const extractAttachFailure = (error: ChatError.ChatError): Option.Option<SlackChat.SlackAttachFailed> => Option.liftPredicate(error.reason.cause, isAttachFailure);
 
 const cleanupAttachFailure = Effect.fn('Slack.cleanupAttachFailure')(function* (failure: SlackChat.SlackAttachFailed) {
     const [chat, api] = yield* Effect.all([Chat.Chat, SlackWebApi.SlackWebApi]);

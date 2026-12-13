@@ -76,8 +76,10 @@ public abstract class Analyzed : IDisposable {
     private readonly Lazy<Report> _report;
 
     protected Analyzed(params ReadOnlySpan<(string Path, string Text)> files) {
-        foreach ((string path, string text) in files) Workspace.Write(path, text);
-        string[] paths = [.. files.ToArray().Select(static file => file.Path)];
+        string[] paths = Array.ConvertAll(files.ToArray(), file => {
+            Workspace.Write(file.Path, file.Text);
+            return file.Path;
+        });
         _report = new(() => Workspace.Analyze(paths));
     }
 
@@ -95,7 +97,5 @@ public abstract class Analyzed : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) {
-        if (disposing) Workspace.Dispose();
-    }
+    protected virtual void Dispose(bool disposing) => (disposing ? Workspace : null)?.Dispose();
 }

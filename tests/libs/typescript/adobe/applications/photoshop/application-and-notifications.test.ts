@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Notifications } from '@rasm/photoshop/notifications';
-import { Photoshop } from '@rasm/photoshop/scripting/application';
+import { Notifications, notificationsLayer } from '@rasm/photoshop/notifications';
+import { Photoshop, photoshopLayer } from '@rasm/photoshop/scripting/application';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Result, Schema, Stream } from 'effect';
 import { vi } from 'vitest';
 import { Host } from '#/host';
@@ -101,7 +101,7 @@ describe('object containment', () => {
             const { containment } = yield* Photoshop;
             assert.strictEqual(yield* containment.resolve(yield* Host.requested('/document[@id=41]/layer[@id=95]')), child);
             assert.deepStrictEqual(containment.reference(child), Option.some({ type: 'Layer', specifier: '/document[@id=41]/layer[@id=95]', name: Option.none(), valid: true }));
-        }).pipe(Effect.provide(Photoshop.layer)),
+        }).pipe(Effect.provide(photoshopLayer)),
     );
 
     it.effect('finds count items by collection index and generates a document reference through their parent collection', () =>
@@ -114,7 +114,7 @@ describe('object containment', () => {
             const { containment } = yield* Photoshop;
             assert.strictEqual(yield* containment.resolve(yield* Host.requested('/document[@id=41]/countItem[0]')), item);
             assert.deepStrictEqual(containment.reference(item), Option.some({ type: 'CountItem', specifier: '/document[@id=41]/countItem[0]', name: Option.some('Marker'), valid: true }));
-        }).pipe(Effect.provide(Photoshop.layer)),
+        }).pipe(Effect.provide(photoshopLayer)),
     );
 
     it.effect('resolves fonts by their PostScript name rather than the display name or list position', () =>
@@ -126,7 +126,7 @@ describe('object containment', () => {
             const { containment } = yield* Photoshop;
             assert.strictEqual(yield* containment.resolve(yield* Host.requested('/textFont[@postScriptName="SourceSerif4-Regular"]')), font);
             assert.deepStrictEqual(containment.reference(font), Option.some({ type: 'TextFont', specifier: '/textFont[@postScriptName="SourceSerif4-Regular"]', name: Option.some('Source Serif'), valid: true }));
-        }).pipe(Effect.provide(Photoshop.layer)),
+        }).pipe(Effect.provide(photoshopLayer)),
     );
 });
 
@@ -144,7 +144,7 @@ describe('notifications', () => {
                 host.emit('save', { documentID: 'invalid' });
                 host.emit('close', { documentID: 41 });
                 return yield* Fiber.join(fiber);
-            }).pipe(Effect.provide(Notifications.layer));
+            }).pipe(Effect.provide(notificationsLayer));
             assert.deepStrictEqual(collected, [
                 { name: 'open', target: Option.some('/document[@id=23]'), detail: Option.none() },
                 { name: 'save', target: Option.none(), detail: Option.none() },
@@ -184,7 +184,7 @@ describe('notifications', () => {
                         assert.deepStrictEqual(yield* Queue.take(observations), [true, expected]);
                     }),
                 );
-            }).pipe(Effect.provide(Notifications.layer));
+            }).pipe(Effect.provide(notificationsLayer));
         }),
     );
 });

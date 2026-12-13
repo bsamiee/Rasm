@@ -8,7 +8,7 @@ import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from
 
 const Class = HostObject({ name: Schema.NonEmptyString }, (value): value is abstract new () => object => Predicate.isFunction(value));
 const Identified = Schema.Struct({ id: Schema.Int });
-const Placed = Schema.Struct({ containingComp: Identified });
+const isPlaced = Schema.is(Schema.Struct({ containingComp: Identified }));
 const Project = HostObject({ items: UxpHost.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
 const Composition = HostObject({ ...Identified.fields, layers: UxpHost.Collection });
 const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
@@ -42,20 +42,23 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
                 items: ({ layers }: typeof Composition.Type) => layers,
                 base: 1,
                 key: Identified,
-                by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => Schema.is(Placed)(layer) && layer.containingComp.id === composition.id)) },
+                by: { id: (composition, id) => Option.getOrUndefined(Option.liftPredicate(app.project.layerByID(id), (layer) => isPlaced(layer) && layer.containingComp.id === composition.id)) },
                 is: Schema.is(Schema.Struct({ ...Identified.fields, containingComp: Schema.instanceOf(CompItem) }))<object>,
                 owner: ({ containingComp }) => containingComp,
             }),
         }),
     })),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
     static readonly #bracket = (subject: string, { begin, end }: Record.ReadonlyRecord<'begin' | 'end', (app: typeof Application.Type) => unknown>) =>
         AfterEffects.use(({ app }) => Effect.acquireRelease(Effect.try({ try: () => begin(app), catch: ObjectModelError.refused(subject) }), () => Effect.orDie(Effect.try({ try: () => end(app), catch: ObjectModelError.refused(subject) }))));
     static readonly suppressDialogs = AfterEffects.#bracket('dialog suppression', { begin: (app) => app.beginSuppressDialogs(), end: (app) => app.endSuppressDialogs(false) });
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => AfterEffects.#bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() }).pipe(Effect.andThen(call), Effect.scoped)));
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const afterEffectsLayer = Layer.effect(AfterEffects, AfterEffects.make);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AfterEffects };
+export { AfterEffects, afterEffectsLayer };

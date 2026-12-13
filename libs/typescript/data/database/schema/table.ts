@@ -138,7 +138,54 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
     readonly #renames = new WeakMap<(name: string) => string, Table<Shape, Capabilities>>([[Function.identity, this]]);
     declare readonly '~capabilities': Capabilities;
     constructor(schema: Schema.Struct<Shape>, spec: { readonly name: string; readonly options: TableOptions<Shape>; readonly rename: (name: string) => string }) {
-        super({ schema, name: spec.rename(spec.name), ...define(schema.fields, spec.options, spec.rename) });
+        const { name, options, rename } = spec;
+        const tableName = rename(name);
+        const fields = schema.fields;
+        const key = Array.map(options.key ?? Array.make('id'), rename);
+        const retired = (options.retired ?? []).map(rename);
+        const retypes = new Set(options.retype);
+        const foreignKeys = (options.references ?? []).map(({ columns, table, onDelete = 'NO ACTION' }): Table['references'][number] => {
+            const referenced = table.rename(rename);
+            return { columns: Array.map(columns, rename), target: referenced.name, key: referenced.key, onDelete };
+        });
+        const explicit = (options.indexes ?? []).map(({ columns, unique = false, include = [], where = {}, method = 'btree' }): Table['indexes'][number] => {
+            const keys = Array.map(columns, (entry) => (Predicate.isString(entry) ? { column: rename(entry), casefold: false } : { column: rename(entry.casefold), casefold: true }));
+            return { keys, unique, include: include.map(rename), where: parseConditions(where, rename), method, parts: [...keys.map(Struct.get('column')), ...Methods[method].suffix] };
+        });
+        const orders = [key, ...explicit.filter(({ method }) => Methods[method].orders).map(({ keys }) => Array.takeWhile(keys, ({ casefold }) => !casefold).map(Struct.get('column')))];
+        const implicit = foreignKeys
+            .filter(({ columns }) => !orders.some((order) => Equal.equals(Array.take(order, columns.length), columns)))
+            .map(({ columns }): Table['indexes'][number] => ({ keys: Array.map(columns, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: columns }));
+        const columns = Record.map<keyof Shape & string, Shape[keyof Shape & string], Column>(fields, (schema, field) => {
+            const name = rename(field);
+            return Column.make(name, schema, {
+                default: options.defaults?.[field],
+                generated: UndefinedOr.map(options.generated?.[field], (spec: { readonly from: keyof Shape & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<Shape> }) =>
+                    'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') }),
+                ),
+                renamedFrom: UndefinedOr.map(options.renamed?.[field], rename),
+                generation: Array.countBy(retired, Equal.equals(name)),
+                retype: retypes.has(field),
+            });
+        });
+        super({
+            schema,
+            name: tableName,
+            renamedFrom: Option.map(Option.fromUndefinedOr(options.renamedFrom), rename),
+            key,
+            columns,
+            indexes: [...explicit, ...implicit],
+            references: foreignKeys,
+            search: Option.map(Option.fromUndefinedOr(options.search), (search) => ({ ...search, columns: Array.map(search.columns, (field) => columns[field]) })),
+            withoutRowid: options.withoutRowid ?? false,
+            tenant: Option.map(Option.fromUndefinedOr(options.tenant), ({ column, setting }) => ({ column: columns[column], setting })),
+            mergeTree: {
+                expires: Option.map(Option.fromUndefinedOr(options.mergeTree?.expires), ({ column, after }) => ({ column: rename(column), after: Duration.fromInputUnsafe(after) })),
+                version: Option.map(Option.fromUndefinedOr(options.mergeTree?.version), rename),
+                codecs: Record.getSomes(Record.mapEntries(columns, ({ name }, field) => [name, Option.fromUndefinedOr(options.mergeTree?.codecs?.[field])])),
+            },
+            retired: { columns: retired, indexes: (options.retiredIndexes ?? []).map((parts) => parts.map(rename)) },
+        });
         this.#spec = spec;
     }
     get #compiled() {
@@ -161,51 +208,6 @@ class Table<const Shape extends Fields = Fields, out Capabilities extends TableC
 
 const parseConditions = (where: Where<Fields>, rename: (name: string) => string): ReturnType<typeof Column.Generated.Where>['where'] =>
     Record.collect(Record.filter(where, Predicate.isNotUndefined), (field, rule) => (rule !== null && 'not' in rule ? { column: rename(field), negated: true, values: Option.fromNullOr(rule.not) } : { column: rename(field), negated: false, values: Option.fromNullOr(rule) }));
-const define = <F extends Fields>(fields: F, options: TableOptions<F>, rename: (name: string) => string) => {
-    const key = Array.map(options.key ?? Array.make('id'), rename);
-    const retired = (options.retired ?? []).map(rename);
-    const retypes = new Set(options.retype);
-    const foreignKeys = (options.references ?? []).map(({ columns, table, onDelete = 'NO ACTION' }): Table['references'][number] => {
-        const referenced = table.rename(rename);
-        return { columns: Array.map(columns, rename), target: referenced.name, key: referenced.key, onDelete };
-    });
-    const explicit = (options.indexes ?? []).map(({ columns, unique = false, include = [], where = {}, method = 'btree' }): Table['indexes'][number] => {
-        const keys = Array.map(columns, (entry) => (Predicate.isString(entry) ? { column: rename(entry), casefold: false } : { column: rename(entry.casefold), casefold: true }));
-        return { keys, unique, include: include.map(rename), where: parseConditions(where, rename), method, parts: [...keys.map(Struct.get('column')), ...Methods[method].suffix] };
-    });
-    const orders = [key, ...explicit.filter(({ method }) => Methods[method].orders).map(({ keys }) => Array.takeWhile(keys, ({ casefold }) => !casefold).map(Struct.get('column')))];
-    const implicit = foreignKeys
-        .filter(({ columns }) => !orders.some((order) => Equal.equals(Array.take(order, columns.length), columns)))
-        .map(({ columns }): Table['indexes'][number] => ({ keys: Array.map(columns, (column) => ({ column, casefold: false })), unique: false, include: [], where: [], method: 'btree', parts: columns }));
-    const columns = Record.map<keyof F & string, F[keyof F & string], Column>(fields, (schema, field) => {
-        const name = rename(field);
-        return Column.make(name, schema, {
-            default: options.defaults?.[field],
-            generated: UndefinedOr.map(options.generated?.[field], (spec: { readonly from: keyof F & string; readonly path: Array.NonEmptyReadonlyArray<string> } | { readonly where: Where<F> }) =>
-                'where' in spec ? Column.Generated.Where({ where: parseConditions(spec.where, rename) }) : Column.Generated.Path({ ...spec, from: rename(spec.from), jsonPath: ['$', ...spec.path.map((segment) => Formatter.formatJson(segment))].join('.') }),
-            ),
-            renamedFrom: UndefinedOr.map(options.renamed?.[field], rename),
-            generation: Array.countBy(retired, Equal.equals(name)),
-            retype: retypes.has(field),
-        });
-    });
-    return {
-        renamedFrom: Option.map(Option.fromUndefinedOr(options.renamedFrom), rename),
-        key,
-        columns,
-        indexes: [...explicit, ...implicit],
-        references: foreignKeys,
-        search: Option.map(Option.fromUndefinedOr(options.search), (search) => ({ ...search, columns: Array.map(search.columns, (field) => columns[field]) })),
-        withoutRowid: options.withoutRowid ?? false,
-        tenant: Option.map(Option.fromUndefinedOr(options.tenant), ({ column, setting }) => ({ column: columns[column], setting })),
-        mergeTree: {
-            expires: Option.map(Option.fromUndefinedOr(options.mergeTree?.expires), ({ column, after }) => ({ column: rename(column), after: Duration.fromInputUnsafe(after) })),
-            version: Option.map(Option.fromUndefinedOr(options.mergeTree?.version), rename),
-            codecs: Record.getSomes(Record.mapEntries(columns, ({ name }, field) => [name, Option.fromUndefinedOr(options.mergeTree?.codecs?.[field])])),
-        },
-        retired: { columns: retired, indexes: (options.retiredIndexes ?? []).map((parts) => parts.map(rename)) },
-    };
-};
 
 // --- [QUERIES]
 

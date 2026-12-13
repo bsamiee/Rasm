@@ -17,11 +17,15 @@ const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ManifestJson = Schema.fromJsonString(Schema.Unknown);
+const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => Layer.merge(layer, Digest.layerWebCrypto))));
+const parseIconName = Schema.decodeUnknownOption(MasterFile.Name);
+const decodeIconName = Schema.decodeUnknownEffect(MasterFile.Name);
+const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
+
 const siteAssets = ({
     scheme,
     fill,
@@ -39,8 +43,9 @@ const siteAssets = ({
     const colors = Record.map(Struct.pick(scheme, ['light', 'dark']), (roles) => ({ fill: roles[fill], background: roles[background] }));
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
     const state: { config?: ResolvedConfig; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
+    const named = parseIconName(iconFile.base);
     const isMaster = (root: string, file: string) =>
-        posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Option.all([Schema.decodeUnknownOption(MasterFile.Name)(iconFile.base), Schema.decodeUnknownOption(MasterFile.Name)(posix.basename(file))]), ([named, changed]) => named.stem === changed.stem);
+        posix.dirname(file) === normalizePath(resolve(root, iconFile.dir)) && Option.exists(Option.flatMap(named, (source) => Option.map(parseIconName(posix.basename(file)), (changed) => source.stem === changed.stem)), Boolean);
     const [built, invalidate] = Effect.runSync(
         Effect.gen(function* () {
             const config = yield* Effect.fromNullishOr(state.config);
@@ -51,13 +56,13 @@ const siteAssets = ({
                 catch: HostingError.from({ _tag: 'Unavailable' }, icon),
             });
             const themes = Record.map(colors, (pair) => Theme.make({ color: pair.fill }));
-            const family = yield* Schema.decodeUnknownEffect(MasterFile.Name)(iconFile.base).pipe(
+            const family = yield* decodeIconName(iconFile.base).pipe(
                 Effect.flatMap(({ stem }) => Icon.fromDirectory(resolve(config.root, iconFile.dir), stem)),
                 Effect.mapError(invalid),
             );
             const web = yield* WebIcons.build(family, { theme: hex.light.fill === hex.dark.fill ? themes.light : themes, background: colors.light.background, sizes: SIZES, base }).pipe(Effect.provide(ResvgRenderer.layer), Effect.mapError(invalid));
             const published = yield* Effect.forEach(Array.fromNullishOr(manifest), (declared) =>
-                Effect.all([Schema.encodeEffect(ManifestJson)({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }), Effect.fromOption(Mime.getType(WEB_MANIFEST))]).pipe(
+                Effect.all([encodeManifest({ short_name: declared.name, display: 'standalone', start_url: base, theme_color: hex.light.background, background_color: hex.light.background, ...declared, icons: web.manifest }), Effect.fromOption(Mime.getType(WEB_MANIFEST))]).pipe(
                     Effect.orDie,
                     Effect.map(([json, type]) => ({ name: WEB_MANIFEST, bytes: new TextEncoder().encode(json), type })),
                 ),
@@ -106,7 +111,6 @@ const siteAssets = ({
         configureServer: ({ middlewares, watcher }) => {
             state.watcher = watcher;
             watcher.add([...state.watched]);
-            const cacheControl = Schema.encodeSync(CacheControl)({ 'no-cache': true });
             middlewares.use((request, response, next) => {
                 const [pathname] = String.split(request.url ?? '', '?');
                 const fiber = Effect.runFork(

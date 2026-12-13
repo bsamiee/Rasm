@@ -33,7 +33,7 @@ class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>
         },
     ) {
         const renderer = yield* Renderer;
-        const sizes = yield* Schema.decodeEffect(Sizes)(request.sizes);
+        const sizes = yield* decodeSizes(request.sizes);
         const { theme, background, base } = request;
         const light = isTheme(theme) ? theme : theme.light;
         const fit = Frame.Fit.cases.Snapped.make({});
@@ -83,6 +83,8 @@ class WebIcons extends Schema.Class<WebIcons, { readonly brand: unique symbol }>
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const dimensions = (sizes: readonly number[]): string => sizes.map((size) => `${size}x${size}`).join(' ');
+
+const decodeSizes = Schema.decodeEffect(Sizes);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

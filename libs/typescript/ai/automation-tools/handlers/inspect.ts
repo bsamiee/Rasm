@@ -19,7 +19,7 @@ const Inspect = {
         const pasteboard = yield* server.pasteboard({ content: true });
         const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, pasteboard.locator)));
         return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.clipboard>;
-    }),
+    }, Effect.scoped),
     run: Effect.fnUntraced(function* ({ in: within, from = 0, wait, find, kind, unopened = false }: Tool.Parameters<typeof Tools.inspect>) {
         const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Server.Handle]);
         const { row, live } = target;

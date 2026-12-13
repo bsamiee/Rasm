@@ -51,11 +51,6 @@ type ThemeEntry = { readonly plugin: string; readonly attributes: Frozen<ThemeSe
 type ThemeObservation = readonly [revision: number, held: Option.Option<ThemeEntry>];
 type ThemeState = { readonly revision: number; readonly over: Option.Option<ThemeEntry>; readonly previews: readonly ThemeEntry[] };
 type Choice<L extends string> = { readonly label: L; readonly description?: string; readonly preview?: string };
-type Question<L extends string> = Required<Pick<AskOptions, 'header'>> &
-    Pick<AskOptions, 'multiSelect'> & {
-        readonly question: string;
-        readonly options: readonly [Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>, Choice<L>];
-    };
 type Answer<L> = Data.TaggedEnum<{
     Picked: { readonly labels: Array.NonEmptyReadonlyArray<L>; readonly other: Option.Option<string>; readonly notes: Option.Option<string> };
     Other: { readonly text: string; readonly notes: Option.Option<string> };
@@ -169,7 +164,13 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
             return revision === local.revision ? local : yield* themeState.pipe(Ref.set(synced), Effect.as(synced));
         });
         const withTheme = <A>(runTheme: (synced: ThemeState) => Effect.Effect<readonly [A, ThemeState], HarnessError>) => Effect.flatMap(syncTheme(), (synced) => Effect.flatMap(runTheme(synced), ([result, next]) => themeState.pipe(Ref.set(next), Effect.as(result)))).pipe(Effect.uninterruptible, themeLock);
-        const ask = Effect.fnUntraced(function* <const L extends string>(question: Question<L>) {
+        const ask = Effect.fnUntraced(function* <const L extends string>(
+            question: Required<Pick<AskOptions, 'header'>> &
+                Pick<AskOptions, 'multiSelect'> & {
+                    readonly question: string;
+                    readonly options: readonly [Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>] | readonly [Choice<L>, Choice<L>, Choice<L>, Choice<L>];
+                },
+        ) {
             const input = { questions: [{ ...question, multiSelect: question.multiSelect ?? false, options: question.options.map((choice) => ({ description: '', ...choice })) }] };
             const called = yield* HostCall.engine('agent.call', 'AskUserQuestion', (signal) => $.agent.call({ tool: 'AskUserQuestion', input }, { signal }));
             const reply = Option.map(decodeAnswered(called.result), ({ answers, annotations }) => ({ text: answers[question.question], ...annotations?.[question.question] }));
@@ -177,9 +178,9 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                 Match.whenOr({ deny: Match.string }, { said: { unanswered: Match.string } }, () => Effect.succeed(Answer.Declined<L>())),
                 Match.when({ isError: true }, ({ text, result }) => HarnessError.of({ _tag: 'Refused', event: 'agent.call', detail: text ?? Formatter.format(result) }, 'AskUserQuestion', result)),
                 Match.when({ said: { text: Match.string } }, ({ said: { text, notes: annotation } }) => {
-                    const { options, multiSelect } = question;
+                    const { multiSelect } = question;
                     const notes = Option.filter(Option.fromUndefinedOr(annotation), Predicate.isTruthy);
-                    const labels = Record.fromIterableWith(options, ({ label }): readonly [string, L] => [label, label]);
+                    const labels = Record.fromIterableWith(question.options, ({ label }): readonly [string, L] => [label, label]);
                     const parts = Array.filter(multiSelect === true ? [...text.matchAll(PARTS)].map(([part]) => part) : [text], Predicate.isTruthy);
                     const [picked, typed] = Array.partition(parts, (part) =>
                         Option.match(Record.get(labels, part), {
@@ -190,14 +191,16 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                             },
                         }),
                     );
-                    return Effect.succeed(Array.match(picked, {
-                        onNonEmpty: (matched) => Answer.Picked({ labels: matched, other: Option.map(Option.liftPredicate(typed, Array.isReadonlyArrayNonEmpty), Array.join(', ')), notes }),
-                        onEmpty: () =>
-                            Array.match(typed, {
-                                onNonEmpty: (other) => Answer.Other({ text: Array.join(other, ', '), notes }),
-                                onEmpty: () => Option.match(notes, { onSome: (noted) => Answer.Noted({ notes: noted }), onNone: () => Answer.Declined() }),
-                            }),
-                    }));
+                    return Effect.succeed(
+                        Array.match(picked, {
+                            onNonEmpty: (matched) => Answer.Picked({ labels: matched, other: Option.map(Option.liftPredicate(typed, Array.isReadonlyArrayNonEmpty), Array.join(', ')), notes }),
+                            onEmpty: () =>
+                                Array.match(typed, {
+                                    onNonEmpty: (other) => Answer.Other({ text: Array.join(other, ', '), notes }),
+                                    onEmpty: () => Option.match(notes, { onSome: (noted) => Answer.Noted({ notes: noted }), onNone: () => Answer.Declined() }),
+                                }),
+                        }),
+                    );
                 }),
                 Match.when({ said: { notes: Match.string } }, ({ said: { notes } }) => Effect.succeed(notes === '' ? Answer.Declined<L>() : Answer.Noted<L>({ notes }))),
                 Match.orElse(({ result }) => HarnessError.of({ _tag: 'InvalidReply', detail: 'no answer' }, question.question, result)),

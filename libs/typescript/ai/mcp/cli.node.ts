@@ -24,6 +24,8 @@ import { httpLayer, Server, stdioLayer } from '#/server';
 
 const Subscription = Schema.Struct({ method: Schema.Literal('subscriptions/listen') });
 const Called = Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) });
+const isCalled = Schema.is(Called);
+const isTextResource = Schema.is(McpSchema.TextResourceContents);
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
 const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
 const schemaOption = <const Name extends string, A, I>(name: Name, { base, schema, fallback }: { readonly base: (flag: Name) => Flag.Flag<I>; readonly schema: Schema.Codec<A, I>; readonly fallback: A }, description: string) =>
@@ -97,7 +99,50 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
             }).pipe(Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? join(root, owner, kind) : join(root, kind)) })));
         });
         const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
-        const call = Command.make('call', { ...CallArguments, address: listenFlag }, runToolCall(name, manifest.version, folders)).pipe(Command.withDescription('Calls a tool of the running server, printing binary result blocks as paths of files holding them'));
+        const call = Command.make(
+            'call',
+            { ...CallArguments, address: listenFlag },
+            Effect.fnUntraced(
+                function* (args: { readonly tool: string; readonly given: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
+                    const { tool: target, given, handle } = args;
+                    const hostPort = yield* Effect.fromOption(args.address, () => CliError.UserError.make({ cause: 'no server address', userMessage: 'No server address, set --listen' }));
+                    const [client, { cache }, files] = yield* Effect.all([connectClient(name, manifest.version)(hostPort), folders, FileSystem.FileSystem]);
+                    const tool = yield* SearchError.single(yield* client.listTools(), { subject: 'tool', query: Option.some(target), names: (each) => [each.name] });
+                    const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
+                    const results = cache(name, 'results');
+                    const save = (data: Uint8Array, mimeType: string | undefined) =>
+                        files.makeDirectory(results, { recursive: true }).pipe(
+                            Effect.andThen(
+                                files.makeTempFile({
+                                    directory: results,
+                                    prefix: `${tool.name}-`,
+                                    suffix: Option.fromUndefinedOr(mimeType).pipe(
+                                        Option.flatMap(Mime.getExtension),
+                                        Option.map((extension) => `.${extension}`),
+                                        Option.getOrUndefined,
+                                    ),
+                                }),
+                            ),
+                            Effect.tap((path) => files.writeFile(path, data)),
+                        );
+                    const printed = (yield* Effect.forEach(
+                        result.content,
+                        Match.type<McpSchema.ContentBlock>().pipe(
+                            Match.discriminatorsExhaustive('type')({
+                                text: ({ text }) => Effect.succeed(text),
+                                image: ({ data, mimeType }) => save(data, mimeType),
+                                audio: ({ data, mimeType }) => save(data, mimeType),
+                                resource: ({ resource }) => (isTextResource(resource) ? Effect.succeed(resource.text) : save(resource.blob, resource.mimeType)),
+                                resource_link: ({ uri }) => Effect.succeed(uri),
+                            }),
+                        ),
+                    )).join('\n');
+                    return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: printed }) : Console.log(printed);
+                },
+                Effect.scoped,
+                Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
+            ),
+        ).pipe(Command.withDescription('Calls a tool of the running server, printing binary result blocks as paths of files holding them'));
         return Effect.gen(function* () {
             const [scheme, environment] = yield* Effect.all([Server.scheme(name), Effect.context<Command.Environment>()]);
             return yield* Command.make(
@@ -168,46 +213,6 @@ const withHomeFallback = <A>(effect: Effect.Effect<A, PlatformError.PlatformErro
         Effect.orDie,
     );
 const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
-const runToolCall = <R>(name: string, version: string, folders: Effect.Effect<Cli['Service'], never, R>) =>
-    Effect.fnUntraced(
-        function* ({ tool: target, given, handle, address }: { readonly tool: string; readonly given: Record.ReadonlyRecord<string, Schema.Json>; readonly handle: Option.Option<string>; readonly address: Option.Option<Host.HostPort> }) {
-            const hostPort = yield* Effect.fromOption(address, () => CliError.UserError.make({ cause: 'no server address', userMessage: 'No server address, set --listen' }));
-            const [client, { cache }, files] = yield* Effect.all([connectClient(name, version)(hostPort), folders, FileSystem.FileSystem]);
-            const tool = yield* SearchError.single(yield* client.listTools(), { subject: 'tool', query: Option.some(target), names: (each) => [each.name] });
-            const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
-            const results = cache(name, 'results');
-            const save = (data: Uint8Array, mimeType: string | undefined) =>
-                files.makeDirectory(results, { recursive: true }).pipe(
-                    Effect.andThen(
-                        files.makeTempFile({
-                            directory: results,
-                            prefix: `${tool.name}-`,
-                            suffix: Option.fromUndefinedOr(mimeType).pipe(
-                                Option.flatMap(Mime.getExtension),
-                                Option.map((extension) => `.${extension}`),
-                                Option.getOrUndefined,
-                            ),
-                        }),
-                    ),
-                    Effect.tap((path) => files.writeFile(path, data)),
-                );
-            const printed = (yield* Effect.forEach(
-                result.content,
-                Match.type<McpSchema.ContentBlock>().pipe(
-                    Match.discriminatorsExhaustive('type')({
-                        text: ({ text }) => Effect.succeed(text),
-                        image: ({ data, mimeType }) => save(data, mimeType),
-                        audio: ({ data, mimeType }) => save(data, mimeType),
-                        resource: ({ resource }) => (Schema.is(McpSchema.TextResourceContents)(resource) ? Effect.succeed(resource.text) : save(resource.blob, resource.mimeType)),
-                        resource_link: ({ uri }) => Effect.succeed(uri),
-                    }),
-                ),
-            )).join('\n');
-            return yield* result.isError === true ? CliError.UserError.make({ cause: result, userMessage: printed }) : Console.log(printed);
-        },
-        Effect.scoped,
-        Effect.provide(layerNodeHttpOptions({ keepAlive: true })),
-    );
 const serveHttp = Effect.fnUntraced(function* <E, R>(
     manifest: Parameters<typeof httpLayer>[0],
     settings: Omit<Parameters<typeof httpLayer>[1], 'draining'>,
@@ -226,7 +231,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
                 const request = yield* HttpServerRequest.HttpServerRequest;
                 const body = yield* request.text;
                 const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => McpSchema.ParseError.make({ message: `${request.method} ${request.url} holds no JSON-RPC message`, data: error }) });
-                const encoded = parser.encode(messages.filter(Schema.is(Called)).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
+                const encoded = parser.encode(messages.filter(isCalled).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
                 return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
             });
             return Effect.andThen(Effect.logError('application failed to start', cause), HttpRouter.toHttpEffect(Layer.mergeAll(HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable))));

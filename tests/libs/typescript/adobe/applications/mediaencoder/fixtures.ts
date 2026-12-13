@@ -1,4 +1,4 @@
-import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
+import { mediaEncoderLayer } from '@rasm/mediaencoder/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
 import { Deferred, Effect, Option, Schema } from 'effect';
@@ -84,7 +84,7 @@ const Fixture = {
             job,
             progressItem,
             preset,
-            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(MediaEncoder.layer), UxpHostFixture.withHostRequire({ mediaencoder: module })),
+            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(mediaEncoderLayer), UxpHostFixture.withHostRequire({ mediaencoder: module })),
         };
     },
     JOB: '/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]',

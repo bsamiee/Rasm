@@ -25,7 +25,7 @@ const ToolOptions = Schema.Struct({ currentToolOptions: ActionObject });
 const Enumerated = Schema.Struct({ _enum: Schema.String, _value: Schema.String });
 const Unit = Schema.Struct({ _unit: Schema.String, _value: Schema.Finite });
 const Rectangle = Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite });
-const Bounded = Schema.declare((input: unknown): input is Bounds => Schema.is(Rectangle)(input));
+const decodeBounded = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is Bounds => Schema.is(Rectangle)(input)));
 const View = Schema.Struct({
     viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Rectangle }) }),
     viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
@@ -57,12 +57,13 @@ const leaf = Match.type<unknown>().pipe(
     })),
     Match.option,
 );
+const isActionObject = Schema.is(ActionObject);
 const controls = ({ _obj: owner, ...held }: ActionObject, path: typeof InterfaceDescription.LocatorPath.Type): InterfaceDescription['containers'][number]['controls'] =>
     Array.flatMap(Record.toEntries(held), ([key, value]): InterfaceDescription['containers'][number]['controls'] => {
         const locator = Array.append(path, [owner, key] as const);
         return Option.match(leaf(value), {
             onSome: (stated) => [{ ...Struct.omit(stated, ['write']), locator, label: { text: key } }],
-            onNone: () => (Schema.is(ActionObject)(value) ? controls(value, locator) : []),
+            onNone: () => (isActionObject(value) ? controls(value, locator) : []),
         });
     });
 const update = ({ _obj: owner, ...held }: ActionObject, [key, ...below]: Array.NonEmptyReadonlyArray<string>, to: unknown): Result.Result<unknown, SearchError | ObjectModelError> => {
@@ -76,7 +77,7 @@ const update = ({ _obj: owner, ...held }: ActionObject, [key, ...below]: Array.N
                       Result.fromOption(() => ObjectModelError.invalid(`option ${key} of ${owner} holds ${Formatter.format(value)}, received ${typeof to}`)()),
                   )
                 : unmatched,
-        onNonEmpty: (deeper) => (Schema.is(ActionObject)(value) ? Result.map(update(value, deeper, to), (inner) => ({ ...value, [Array.headNonEmpty(deeper)]: inner })) : unmatched),
+        onNonEmpty: (deeper) => (isActionObject(value) ? Result.map(update(value, deeper, to), (inner) => ({ ...value, [Array.headNonEmpty(deeper)]: inner })) : unmatched),
     });
 };
 const painting = Schema.is(Schema.Enum(constants.ToolType));
@@ -161,7 +162,7 @@ const toolbar = {
             );
             const [x0, y0] = Array.headNonEmpty(points);
             const [x1, y1] = Array.lastNonEmpty(points);
-            const drawn = { document, points, mode, bounds: yield* Effect.orDie(Schema.decodeUnknownEffect(Bounded)({ left: Math.min(x0, x1), top: Math.min(y0, y1), right: Math.max(x0, x1), bottom: Math.max(y0, y1) })) };
+            const drawn = { document, points, mode, bounds: yield* Effect.orDie(decodeBounded({ left: Math.min(x0, x1), top: Math.min(y0, y1), right: Math.max(x0, x1), bottom: Math.max(y0, y1) })) };
             const { member, carries, run } = yield* Effect.fromOption(
                 Option.firstSomeOf([
                     Option.map(Option.liftPredicate(classId, painting), (tool): Pick<Route, 'member' | 'carries'> & { readonly run: Effect.Effect<void, ObjectModelError> } => ({

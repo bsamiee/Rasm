@@ -460,14 +460,14 @@ impl Core {
                         _ => {}
                     }),
                     Ok(Message::Request(asked)) => {
-                        let started = asked.arguments.clone().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
-                        let refusal = match &started {
-                            Some(Ok(_)) => None,
-                            Some(Err(undecoded)) => Some(format!("undecodable: {}", Report::new(undecoded))),
-                            None => Some(format!("{NAME} answers no {}", asked.command)),
+                        let started = asked.arguments.as_ref().filter(|_| asked.command == requests::StartDebugging::COMMAND).map(serde_path_to_error::deserialize::<_, StartDebuggingRequestArguments>);
+                        let (child_request, refusal) = match started {
+                            Some(Ok(request)) => (Some(request), None),
+                            Some(Err(undecoded)) => (None, Some(format!("undecodable: {}", Report::new(undecoded)))),
+                            None => (None, Some(format!("{NAME} answers no {}", asked.command))),
                         };
                         connection.respond(&asked, refusal).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), command = asked.command, "reverse request unanswered"));
-                        started.and_then(Result::ok).into_iter().for_each(|StartDebuggingRequestArguments { configuration, request }| {
+                        child_request.into_iter().for_each(|StartDebuggingRequestArguments { configuration, request }| {
                             let child = Arc::clone(&owner);
                             owner.tracker.spawn(async move {
                                 let opened = async {

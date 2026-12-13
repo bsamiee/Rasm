@@ -24,7 +24,7 @@ public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Opt
             .. Index.Map(static at => string.Create(CultureInfo.InvariantCulture, $"at index {at}")).ToSeq(),
         ]);
 
-    public static Fault<TReason> Create(string message) => new(message, None);
+    static Fault<TReason> IValidationError<Fault<TReason>>.Create(string message) => new(message, None);
 }
 
 public static class Fault {

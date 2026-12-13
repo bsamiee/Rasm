@@ -11,10 +11,12 @@ import { adjust } from '#/text/adjust';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isLocated = Schema.is(RequestPayloads.Located);
+const isEnumerated = Schema.is(RequestPayloads.Enumerated);
 const native = (value: unknown): ReturnType<ReturnType<typeof Properties.decode>> =>
     Match.value(value).pipe(
-        Match.when(Schema.is(RequestPayloads.Located), ({ specifier }) => InDesign.resolve(specifier)),
-        Match.when(Schema.is(RequestPayloads.Enumerated), ({ type, member }) => Properties.member(type, member)),
+        Match.when(isLocated, ({ specifier }) => InDesign.resolve(specifier)),
+        Match.when(isEnumerated, ({ type, member }) => Properties.member(type, member)),
         Match.when(Array.isArray, Effect.forEach(native)),
         Match.when(Predicate.isObject, (values) => Effect.all(Record.map(values, native))),
         Match.orElse(Effect.succeed),

@@ -116,13 +116,15 @@ const painted = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<
 const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.Element =>
     Match.value(layer).pipe(
         Match.tag('Stroke', ({ path, stroke, paint, opacity }) =>
-            Result.match(Schema.encodeResult(Stroke.Attributes)(stroke), {
+            Result.match(encodeStroke(stroke), {
                 onSuccess: (attributes) => ({ name: 'path', attributes: { d: path.toSvg(precision), fill: 'none', ...painted('stroke', paint), ...attributes, opacity: `${opacity}` }, children: [] }),
                 onFailure: () => element(Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }), precision),
             }),
         ),
         Match.orElse(({ region, paint, opacity }) => ({ name: 'path', attributes: { d: region.path.toSvg(precision), 'fill-rule': region.fillRule, ...painted('fill', paint), opacity: `${opacity}` }, children: [] })),
     );
+
+const encodeStroke = Schema.encodeResult(Stroke.Attributes);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

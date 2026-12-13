@@ -3,7 +3,7 @@ import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Context, Effect, Layer, Option, Record } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { inject } from 'vitest';
-import { Oracle } from '#/oracle';
+import { Oracle, oracleLayer } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -61,9 +61,12 @@ class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/dialects', 
         const [inherited, localized] = yield* Effect.all([named({}), Effect.all(Record.map(Oracle.charsets, named), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
         return { named: Record.map(inherited, dehydrate), localized: Record.map(localized, (group) => Record.map(group, dehydrate)) };
     });
-    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(Oracle.layer))));
 }
+
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const dialectsLayer = Dialects.make.pipe(Layer.effect(Dialects), Layer.provideMerge(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(oracleLayer))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Dialects };
+export { Dialects, dialectsLayer };

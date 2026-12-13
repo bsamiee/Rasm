@@ -338,7 +338,7 @@ describe('Bash session', () => {
     it.effect('sources only the newest shell snapshot before the launched file and numbered hooks', () =>
         Effect.gen(function* () {
             const writes = MutableRef.make(Chunk.empty<{ readonly path: string; readonly text: string }>());
-            const dialectSources = MutableRef.make(Chunk.empty<(string | undefined)>());
+            const dialectSources = MutableRef.make(Chunk.empty<string | undefined>());
             const reads = MutableRef.make(0);
             const home = '/fixture/.claude';
             const files = new Map<string, number>([

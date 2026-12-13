@@ -12,10 +12,27 @@ type AvroOptions = ConfluentCodec & AvroSerdeConfig;
 
 const toSchemaInfo = (input: AvroSchemaInput, options: ConfluentCodec = {}) => ConfluentCodec.toSchemaInfo(AVRO_TYPE)(input, options);
 
-class AvroFormat {
-    static readonly toSchemaInfo = toSchemaInfo;
+function codec<A, RD, RE>(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema: Schema.Codec<A, unknown, RD, RE> }): ReturnType<typeof ConfluentCodec.codec<A, RD, RE, AvroOptions>>;
+function codec(input: AvroSchemaInput, options?: AvroOptions & { readonly domainSchema?: never }): ReturnType<typeof ConfluentCodec.codec<unknown, never, never, AvroOptions>>;
+function codec(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema?: Schema.Top } = {}) {
+    return toSchemaInfo(input, options).pipe(
+        Effect.fromResult,
+        Effect.flatMap((schemaInfo) =>
+            ConfluentCodec.codec({
+                message: options.domainSchema ?? Schema.Unknown,
+                schemaInfo,
+                Serializer: AvroSerializer,
+                Deserializer: AvroDeserializer,
+                options,
+            }),
+        ),
+    );
+}
 
-    static schema<S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: Partial<ForSchemaOptions> & { readonly writerSchema?: AvroSchemaInput; readonly domainSchema?: S } = {}): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> {
+const AvroFormat = {
+    toSchemaInfo,
+    codec,
+    schema<S extends Schema.Top = Schema.Unknown>(input: AvroSchemaInput, options: Partial<ForSchemaOptions> & { readonly writerSchema?: AvroSchemaInput; readonly domainSchema?: S } = {}): Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> {
         const reader = avro.Type.forSchema(input, options);
         const resolver = Option.fromUndefinedOr(options.writerSchema).pipe(
             Option.map((writer) => avro.Type.forSchema(writer, options)),
@@ -35,10 +52,13 @@ class AvroFormat {
                                     MutableRef.update(issues, Chunk.append(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions))));
                                 },
                             });
-                            return MutableRef.get(issues).pipe(Chunk.toReadonlyArray, Array.match({
-                                onEmpty: () => Result.succeed(reader.toBuffer(value)),
-                                onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)),
-                            }));
+                            return MutableRef.get(issues).pipe(
+                                Chunk.toReadonlyArray,
+                                Array.match({
+                                    onEmpty: () => Result.succeed(reader.toBuffer(value)),
+                                    onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)),
+                                }),
+                            );
                         },
                         catch: (cause) => (Schema.isSchemaError(cause) ? cause.issue : new SchemaIssue.InvalidValue({ message: Formatter.format(cause) }, value, parseOptions)),
                     }).pipe(Effect.flatMap(Effect.fromResult));
@@ -46,25 +66,8 @@ class AvroFormat {
             }),
             Schema.decodeTo(options.domainSchema ?? Schema.Unknown),
         );
-    }
-
-    static codec<A, RD, RE>(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema: Schema.Codec<A, unknown, RD, RE> }): ReturnType<typeof ConfluentCodec.codec<A, RD, RE, AvroOptions>>;
-    static codec(input: AvroSchemaInput, options?: AvroOptions & { readonly domainSchema?: never }): ReturnType<typeof ConfluentCodec.codec<unknown, never, never, AvroOptions>>;
-    static codec(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema?: Schema.Top } = {}) {
-        return toSchemaInfo(input, options).pipe(
-            Effect.fromResult,
-            Effect.flatMap((schemaInfo) =>
-                ConfluentCodec.codec({
-                    message: options.domainSchema ?? Schema.Unknown,
-                    schemaInfo,
-                    Serializer: AvroSerializer,
-                    Deserializer: AvroDeserializer,
-                    options,
-                }),
-            ),
-        );
-    }
-}
+    },
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

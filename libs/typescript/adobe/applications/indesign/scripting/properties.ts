@@ -82,8 +82,9 @@ const pickValue: (ast: SchemaAST.AST, value: unknown, skipped?: readonly Propert
     Match.orElse(({ value }) => value),
 );
 const picked = (schema: Schema.Top, value: object, skipped: readonly PropertyKey[] = []): Record.ReadonlyRecord<string, unknown> => Option.getOrElse(Option.liftPredicate(pickValue(SchemaAST.toEncoded(schema.ast), value, skipped), isPlain), Record.empty);
+const isObjectModelError = Schema.is(ObjectModelError);
 const read = <S extends Schema.Top>(schema: S, subject: string, value: () => unknown) =>
-    Effect.try({ try: () => encoded(value()), catch: (cause) => (Schema.is(ObjectModelError)(cause) ? cause : ObjectModelError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
+    Effect.try({ try: () => encoded(value()), catch: (cause) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause)) }).pipe(Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)));
 
 // --- [READS]
 
@@ -162,6 +163,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignDOMObject<unkn
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeOptionalString = Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String));
 const Properties = {
     encoded,
     read,
@@ -189,7 +191,7 @@ const Properties = {
         ),
     file: (owner: InDesignDOMObject<unknown>, field: string) =>
         InDesign.use(({ app, ScriptLanguage }) => Effect.try({ try: (): unknown => app.doScript('var value = resolve(arguments[0])[arguments[1]]; value === null ? null : value.fsName', ScriptLanguage.JAVASCRIPT, [owner.toSpecifier(), field]), catch: ObjectModelError.refused(`${owner.toSpecifier()} ${field}`) })).pipe(
-            Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String)), Effect.orDie)),
+            Effect.flatMap(flow(decodeOptionalString, Effect.orDie)),
         ),
     unavailable,
     member,

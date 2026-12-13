@@ -5,8 +5,9 @@ import { HttpClient } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeEgress = Schema.decodeEffect(Egress);
 const egressOf = ({ connectorUrl, openIdMetadataUrl, loginUrl, connectorHosts, redirectHosts, fileHostSuffixes }: TeamsChat.Cloud) =>
-    Schema.decodeEffect(Egress)({
+    decodeEgress({
         hosts: [...[connectorUrl, openIdMetadataUrl, loginUrl].map((url) => new URL(url).hostname), ...connectorHosts, ...redirectHosts, ...fileHostSuffixes.map((suffix) => suffix.replace(/^\./u, '')).flatMap((domain) => [domain, `.${domain}`])],
     });
 

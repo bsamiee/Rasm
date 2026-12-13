@@ -47,7 +47,7 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
             );
             return { space: this.output, coords: [r, g, b], alpha: plain.alpha };
         };
-        return Schema.is(Raster)(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
+        return isRaster(input) ? input.map(this.output, sample) : Color.fromPlain(sample(input.toPlain()));
     }
 
     toCube(options: Pick<NonNullable<Parameters<typeof cube>[2]>, 'title'> = {}): string {
@@ -59,6 +59,8 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rangeOf = (space: ColorSpace) => Record.values(space.coords).map(({ range = [-Infinity, Infinity] }) => range);
+
+const isRaster = Schema.is(Raster);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

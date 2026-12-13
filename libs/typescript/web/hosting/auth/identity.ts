@@ -57,7 +57,12 @@ const Provider = Schema.TaggedUnion({
         expected: 'distinct ForwardAuth header names',
     }),
 );
-const ProviderJson = Schema.fromJsonString(Provider);
+const encodeProvider = Schema.encodeEffect(Schema.fromJsonString(Provider));
+const decodeProvider = Schema.decodeEffect(Provider);
+const encodeUser = Schema.encodeEffect(UserJson);
+const decodeEgress = Schema.decodeEffect(Egress);
+const encodeEmails = Schema.encodeEffect(Addresses);
+const isNonEmpty = Schema.is(Schema.NonEmptyString);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -79,7 +84,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         const signInPost = Effect.gen(function* () {
             yield* origins.checkCrossOrigin();
             const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
-            const encoded = yield* Effect.orDie(Schema.encodeEffect(UserJson)({ id: email, email: Option.some(email), name: Option.none() }));
+            const encoded = yield* Effect.orDie(encodeUser({ id: email, email: Option.some(email), name: Option.none() }));
             return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
         yield* Option.isNone(configured) && options?.development !== true && allowed.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
@@ -109,7 +114,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             onSome: (provider) =>
                 Provider.match(provider, {
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
-                        const [client, signature, egress] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature, Effect.orDie(Schema.decodeEffect(Egress)({ hosts: [teamDomain.hostname] }))]);
+                        const [client, signature, egress] = yield* Effect.all([HttpClient.HttpClient, Signature.Signature, Effect.orDie(decodeEgress({ hosts: [teamDomain.hostname] }))]);
                         const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provideService(HttpClient.HttpClient, egress.client(client)));
                         const verified = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
@@ -198,8 +203,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
         return {
-            [variables.provider]: yield* Schema.decodeEffect(Provider)(provider).pipe(Effect.flatMap(Schema.encodeEffect(ProviderJson))),
-            ...(allowedEmails === undefined ? {} : { [variables.allowed]: yield* Schema.encodeEffect(Addresses)(allowedEmails) }),
+            [variables.provider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)),
+            ...(allowedEmails === undefined ? {} : { [variables.allowed]: yield* encodeEmails(allowedEmails) }),
         };
     });
 }
@@ -222,7 +227,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
     ),
 );
 const normalizeUser = (raw: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<User> =>
-    Array.findFirst([raw.id, raw.sub, raw.common_name], Schema.is(Schema.NonEmptyString)).pipe(Option.map((id) => ({ id, email: nonEmpty(raw.email), name: nonEmpty(raw.name) })));
+    Array.findFirst([raw.id, raw.sub, raw.common_name], isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(raw.email), name: nonEmpty(raw.name) })));
 const SignInPage = Html.component({
     name: 'SignInPage',
     props: Schema.Struct({ addresses: Schema.Array(Schema.String) }),

@@ -76,8 +76,8 @@ const decodeExport = Effect.fnUntraced(
         const [header = '', ...lines] = (yield* fs.readFileString(join(folder, file))).split('\n');
         const labelled = yield* Effect.fromOption(Record.get(LABELS, UNIT_LABEL.exec(header)?.groups?.['label'] ?? '#'));
         const samples = yield* decodeValues(lines.filter(String.isNonEmpty));
-        const { budget = 'latency', unit } = { ...SUFFIXES[METRIC_SUFFIX.exec(metric)?.groups?.['suffix'] ?? ''], ...METRICS[metric], ...labelled };
-        return { target, name, metric, series: { samples, polarity: Suite.inferPolarity(metric), budget: budget === 'ceiling' && samples.every((value) => value === 0) ? ('zero-tolerance' as const) : budget, ...(unit !== undefined && { unit }) } };
+        const { budget, unit } = { ...SUFFIXES[METRIC_SUFFIX.exec(metric)?.groups?.['suffix'] ?? ''], ...METRICS[metric], ...labelled };
+        return { target, name, metric, series: { samples, polarity: Suite.inferPolarity(metric), ...(budget !== undefined && { budget: budget === 'ceiling' && samples.every((value) => value === 0) ? ('zero-tolerance' as const) : budget }), ...(unit !== undefined && { unit }) } };
     },
     (effect, folder, file) => Effect.mapError(effect, NxError.from({ _tag: 'Undecodable', files: [join(folder, file)] }, file)),
 );

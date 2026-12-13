@@ -12,7 +12,6 @@ const Guided = Schema.Struct({ guid: Schema.Unknown });
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class PremierePro extends Context.Service<PremierePro, premierepro>()('@rasm/premierepro/scripting/application/PremierePro') {
-    static readonly layer = Layer.effect(PremierePro)(UxpHost.require('premierepro', Module));
     static readonly snapshot = Effect.gen(function* () {
         const { Project: projects } = yield* PremierePro;
         const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') }));
@@ -32,6 +31,10 @@ class PremierePro extends Context.Service<PremierePro, premierepro>()('@rasm/pre
     static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => UxpHost.execute(containment, code));
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const premiereProLayer = Layer.effect(PremierePro)(UxpHost.require('premierepro', Module));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PremierePro };
+export { PremierePro, premiereProLayer };

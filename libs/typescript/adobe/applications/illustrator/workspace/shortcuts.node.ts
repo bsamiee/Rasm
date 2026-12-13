@@ -33,7 +33,7 @@ const Key = Schema.Struct({ Modifiers: Schema.FiniteFromString.pipe(Schema.decod
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
-const ShortcutSet = Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schema.Record(Schema.String, Key) })));
+const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schema.Record(Schema.String, Key) }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ const readIllustratorShortcuts = Effect.fnUntraced(function* (product: Parameter
     const install = path.dirname(yield* path.fromFileUrl(product.url));
     const chosen = Array.flatMap(yield* readPreferences(product), ({ folder, plugin }) => Array.map(Array.fromNullishOr(plugin.KBSCShortcutFile), ({ IsPreset, FileName }) => path.join(IsPreset ? path.join(install, 'Presets.localized', path.basename(folder), 'Keyboard Shortcuts') : folder, `${FileName}.kys`)));
     const sets = yield* Effect.filter(chosen, (file) => files.exists(file));
-    const decoded = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), Schema.decodeEffect(ShortcutSet)));
+    const decoded = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), decodeShortcuts));
     return { rows: Array.flatMap(decoded, ({ Tools }) => Record.toEntries(Tools)) };
 });
 

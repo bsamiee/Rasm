@@ -173,7 +173,9 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
         MutableRef.set(connected, false);
         const decodeErrors = MutableRef.make(Chunk.empty<unknown>());
         const parser = serialization.makeUnsafe({
-            onDecodeError: (error) => MutableRef.update(decodeErrors, Chunk.append(error)),
+            onDecodeError: (error) => {
+                MutableRef.update(decodeErrors, Chunk.append(error));
+            },
         });
         MutableRef.set(parserRef, parser);
         const { pull } = yield* socket.reader;
@@ -193,7 +195,9 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
                     Result.match({
                         onFailure: (error) => receive(Result.fail(error)),
                         onSuccess: (messages) =>
-                            Effect.forEach(MutableRef.getAndSet(decodeErrors, Chunk.empty()), writeDefect, { discard: true }).pipe(
+                            decodeErrors.pipe(
+                                MutableRef.getAndSet(Chunk.empty()),
+                                Effect.forEach(writeDefect, { discard: true }),
                                 Effect.andThen(Array.isReadonlyArrayNonEmpty(messages) ? received : Effect.void),
                                 Effect.andThen(
                                     Effect.forEach([...messages.map(Result.succeed), ...(Array.isReadonlyArrayNonEmpty(messages) && serialization.includesFraming ? [Result.try({ try: () => parser.decode(new Uint8Array()), catch: Function.identity })] : []).filter(Result.isFailure)], receive, { discard: true }),

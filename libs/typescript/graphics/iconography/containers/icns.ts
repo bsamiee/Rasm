@@ -129,8 +129,7 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
         const version = yield* versions.length > 1 ? IconographyError.of({ _tag: 'Conflict', key: VersionTag.literal }, subject) : Effect.try({ try: () => Array.head(versions).pipe(Option.map((payload) => Version.decode(payload))), catch: malformed });
         const icns = yield* Schema.decodeUnknownEffect(Icns)({
             entries: listed.map(({ tag, payload }) =>
-                decodeType(tag).pipe(
-                    Option.filter(() => hasPngSignature(payload)),
+                (hasPngSignature(payload) ? decodeType(tag) : Option.none()).pipe(
                     Option.match({
                         onNone: () => ({ _tag: 'Opaque', tag, bytes: payload.slice() }),
                         onSome: (type) => ({ _tag: 'Image', type, png: payload.slice() }),

@@ -26,7 +26,6 @@ class Application extends Schema.Opaque<Application>()(Schema.Struct({ ...Instal
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class ApplicationCatalog extends Context.Service<ApplicationCatalog, Effect.Success<ReturnType<typeof make<Error, never>>>>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog') {
-    static readonly layer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(ApplicationCatalog, make(lister));
     static readonly fromInstallations: Lister<never, never> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() })));
     static readonly Location = Location;
     static readonly Application = Application;
@@ -156,6 +155,10 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
     };
 });
 
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const applicationCatalogLayer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(ApplicationCatalog, make(lister));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ApplicationCatalog };
+export { ApplicationCatalog, applicationCatalogLayer };

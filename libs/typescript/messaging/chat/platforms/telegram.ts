@@ -10,6 +10,9 @@ import { BackingStore } from '#/platforms/backing-store';
 
 class PersistedMigration extends Schema.Opaque<PersistedMigration>()(Schema.Struct({ thread: ChatThread.ChatThread })) {}
 
+const isMigration = Schema.is(TelegramBotApi.TelegramChatMigrated);
+const decodeEgress = Schema.decodeEffect(Egress);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const layerRedactedSecretHeader: Layer.Layer<never> = Headers.CurrentRedactedNames.pipe(
@@ -44,7 +47,7 @@ const Telegram = {
                 );
             const withRemap = Effect.fnUntraced(function* <A, RE>(thread: ChatThread.ChatThread, run: (resolved: ChatThread.ChatThread) => Effect.Effect<A, ChatError.ChatError, RE>): Effect.fn.Return<A, ChatError.ChatError | Persistence.PersistenceError | Schema.SchemaError, RE | RM> {
                 const target = yield* resolve(thread);
-                return yield* run(target).pipe(Effect.catchReason('ChatError', 'NotFound', (reason, error) => (Schema.is(TelegramBotApi.TelegramChatMigrated)(reason.cause) ? record(target, reason.cause.thread).pipe(Effect.andThen(run(reason.cause.thread))) : error)));
+                return yield* run(target).pipe(Effect.catchReason('ChatError', 'NotFound', (reason, error) => (isMigration(reason.cause) ? record(target, reason.cause.thread).pipe(Effect.andThen(run(reason.cause.thread))) : error)));
             });
             return { resolve, record, withRemap };
         }),
@@ -59,7 +62,7 @@ const Telegram = {
                         onNone: () => ({ hosts: [new URL(TelegramBotApi.defaultApiUrl).hostname] }),
                         onSome: ({ hostname }) => ({ hosts: [hostname], protocols: ['https:', 'http:'] as const, allowPrivate: true }),
                     }),
-                    Schema.decodeEffect(Egress),
+                    decodeEgress,
                     Effect.map((egress) => TelegramChat.layer({ token, environment: Option.getOrUndefined(environment), apiUrl: Option.getOrUndefined(apiUrl)?.href, ...rest }).pipe(Layer.updateService(HttpClient.HttpClient, (client) => egress.client(client)))),
                 ),
             ),

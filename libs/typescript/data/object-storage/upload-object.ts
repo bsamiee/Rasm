@@ -15,6 +15,9 @@ const Listing = Schema.Struct({
 }).pipe(Schema.encodeKeys({ truncated: 'IsTruncated', marker: 'NextPartNumberMarker', parts: 'Part' }));
 const Initiated = Schema.Struct({ uploadId: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ uploadId: 'UploadId' }));
 
+const decodeInitiated = Schema.decodeUnknownEffect(Initiated);
+const decodeListing = Schema.decodeUnknownEffect(Listing);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fields = ({ children }: Xml.Element) => Record.fromEntries(Array.filterMap(children, (child) => (Predicate.isString(child) ? Result.failVoid : Result.succeed([child.name, child.children.filter(Predicate.isString).join('').trim()] as const))));
@@ -55,14 +58,14 @@ const uploadObject = Effect.fnUntraced(function* <E = never, R = never>({
               UndefinedOr.match(resume, {
                   onUndefined: () =>
                       send(CreateMultipartUpload.make({ key })).pipe(
-                          Effect.flatMap(answer('InitiateMultipartUploadResult', (element) => Schema.decodeUnknownEffect(Initiated)(fields(element)))),
+                          Effect.flatMap(answer('InitiateMultipartUploadResult', (element) => decodeInitiated(fields(element)))),
                           Effect.map(({ uploadId }) => ({ uploadId, held: Array.empty<Part>() })),
                       ),
                   onDefined: (opened) =>
                       Stream.paginate(undefined, (marker: number | undefined) =>
                           send(ListParts.make({ key, uploadId: opened, partNumberMarker: marker })).pipe(
-                              Effect.flatMap(answer('ListPartsResult', (element) => Schema.decodeUnknownEffect(Listing)({ ...fields(element), Part: Array.filterMap(element.children, (child) => (Predicate.isString(child) || child.name !== 'Part' ? Result.failVoid : Result.succeed(fields(child)))) }))),
-                              Effect.map(({ truncated, marker: next, parts }) => [parts, Option.filter(Option.fromUndefinedOr(next), () => truncated)] as const),
+                              Effect.flatMap(answer('ListPartsResult', (element) => decodeListing({ ...fields(element), Part: Array.filterMap(element.children, (child) => (Predicate.isString(child) || child.name !== 'Part' ? Result.failVoid : Result.succeed(fields(child)))) }))),
+                              Effect.map(({ truncated, marker: next, parts }) => [parts, truncated ? Option.fromUndefinedOr(next) : Option.none()] as const),
                           ),
                       ).pipe(
                           Stream.filter(({ partNumber, size }) => partNumber <= count && size === slice(partNumber).size),

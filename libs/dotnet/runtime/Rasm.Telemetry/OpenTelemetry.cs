@@ -91,28 +91,26 @@ public static class ConfiguredExporterExtensions {
         }
     }
 
-    private static bool Disabled(IServiceCollection services, IConfiguration configuration) =>
-        Optional(configuration["OTEL_SDK_DISABLED"]).Filter(static text => !string.IsNullOrWhiteSpace(text)).Match(
-            Some: text => {
-                if (bool.TryParse(text, out bool disabled))
-                    return disabled;
-                services.AddSingleton(new SettingRejection("OTEL_SDK_DISABLED", text, "true, false"));
-                return false;
-            },
-            None: static () => false);
+    private static bool Disabled(IServiceCollection services, IConfiguration configuration) {
+        const string variable = "OTEL_SDK_DISABLED";
+        Option<string> input = Optional(configuration[variable]).Filter(static text => !string.IsNullOrWhiteSpace(text));
+        Option<bool> disabled = input.Bind(static text => bool.TryParse(text, out bool parsed) ? Some(parsed) : None);
+        input.Filter(_ => disabled.IsNone).Iter(text => services.AddSingleton(new SettingRejection(variable, text, "true, false")));
+        return disabled.IfNone(false);
+    }
 
     private static void ConfigurePropagators(IServiceCollection services, IConfiguration configuration) {
         Seq<(string Name, Option<Option<TextMapPropagator>> Found)> parsed =
             Optional(configuration["OTEL_PROPAGATORS"]).ToSeq().Bind(Tokens).Map(static name => (name, s_propagatorKinds.TryGetValue(name, out Option<TextMapPropagator> found) ? Some(found) : None)).Strict();
         parsed.Filter(static row => row.Found.IsNone).Iter(row => services.AddSingleton(new SettingRejection("OTEL_PROPAGATORS", row.Name, s_acceptedPropagators)));
-        Seq<Option<TextMapPropagator>> valid = parsed.Choose(static row => row.Found).Strict();
-        if (valid.IsEmpty)
-            return;
-        Seq<TextMapPropagator> active = valid.Choose(identity).Strict();
-        Sdk.SetDefaultTextMapPropagator(active switch {
-            [var single] => single,
-            var propagators => new CompositeTextMapPropagator(propagators),
-        });
+        Option<TextMapPropagator> propagator = parsed.Choose(static row => row.Found).Strict() switch {
+            [] => None,
+            var valid => valid.Choose(identity).Strict() switch {
+                [var single] => Some(single),
+                var active => Some<TextMapPropagator>(new CompositeTextMapPropagator(active)),
+            },
+        };
+        propagator.Iter(Sdk.SetDefaultTextMapPropagator);
     }
 
     private static Seq<string> Tokens(string value) =>

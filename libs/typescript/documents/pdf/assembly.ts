@@ -17,11 +17,9 @@ const AGREED = ['Name', 'Creator', 'Intent', 'ListMode'] as const;
 
 class Source extends Schema.Opaque<Source>()(Schema.Struct({ bytes: Schema.Uint8Array, password: Schema.optionalKey(Schema.String), pages: Schema.Int.pipe(Schema.NonEmptyArray, Schema.optionalKey) })) {}
 
-const BaseState = Schema.Literals(Struct.keys(BASE));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeBaseState = Schema.decodeUnknownOption(BaseState);
+const decodeBaseState = Schema.decodeUnknownOption(Schema.Literals(Struct.keys(BASE)));
 
 const numbers = (array: PDFObject): ReadonlySet<number> => new Set(PdfObject.elements(array).map((item) => item.asIndirect()));
 

@@ -2,7 +2,7 @@ import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Cause, Context, Data, Duration, Effect, Equal, Hash, Layer, Match, Number, Option, Pool, Predicate, RcMap, RcRef, Schema, SchemaTransformation, Scope, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcServer, RpcWorker } from 'effect/rpc';
-import { Transferable, type WorkerError } from 'effect/workers';
+import { Transferable, type WorkerError, type WorkerRunner } from 'effect/workers';
 import type { PDFDocument } from 'mupdf';
 import { Inspection } from '#/content/inspection';
 import { Raster } from '#/content/raster';
@@ -94,6 +94,108 @@ class DocumentWorker extends Context.Service<DocumentWorker, { readonly open: (s
 
     static readonly Settings = Settings;
     static readonly spawn = () => new Worker(new URL('@rasm/pdf/worker/runner.worker', import.meta.url), { type: 'module' });
+
+    // --- [RUNNER]
+
+    static readonly serve = (runtime: {
+        readonly runner: Layer.Layer<WorkerRunner.WorkerRunnerPlatform>;
+        readonly blob?: Opener<Blob>;
+        readonly path?: Opener<string>;
+        readonly paddle: (settings: { readonly model: Extract<Option.Option.Value<Settings['recognizer']>, { readonly _tag: 'Paddle' }>['model'] }) => Layer.Layer<Recognizer, PdfError>;
+        readonly vision?: (options: typeof Recognizer.VisionOptions.Type) => Layer.Layer<Recognizer, PdfError>;
+    }) =>
+        RpcServer.layer(Rpcs, { disableFatalDefects: true }).pipe(
+            Layer.provide(
+                Rpcs.toLayer(
+                    Effect.gen(function* () {
+                        const { recognizer } = yield* Settings.pipe(RpcWorker.initialMessage, Effect.orDie);
+                        const recognizers = yield* recognizer.pipe(
+                            Option.map((chosen) =>
+                                RcRef.make({
+                                    acquire: Match.valueTags(chosen, {
+                                        Paddle: ({ model }) => runtime.paddle({ model }),
+                                        Vision: ({ options }) => runtime.vision?.(options) ?? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')).pipe((effect) => Layer.effect(Recognizer, effect)),
+                                    }).pipe(Layer.build, Effect.map(Context.get(Recognizer))),
+                                    idleTimeToLive: Duration.infinity,
+                                }),
+                            ),
+                            Effect.transposeOption,
+                        );
+                        const documents = yield* RcMap.make({
+                            lookup: Effect.fnUntraced(function* ({ id, opening }: Opened) {
+                                const { source, password } = yield* Effect.fromOption(opening, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`));
+                                const document = yield* Match.value(source).pipe(
+                                    Match.when(Predicate.isUint8Array, (bytes) => Document.open(bytes, password)),
+                                    Match.when(Predicate.isString, (path) => runtime.path?.(path, password) ?? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, 'file path source'))),
+                                    Match.orElse((blob) => runtime.blob?.(blob, password) ?? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, 'blob source'))),
+                                );
+                                return { document, lists: yield* RcMap.make({ lookup: (index: number) => Raster.list(document, index), idleTimeToLive: Duration.infinity }) };
+                            }),
+                            idleTimeToLive: Duration.infinity,
+                        });
+                        const held = (id: string) =>
+                            documents.pipe(
+                                RcMap.getOption(new Opened({ id, opening: Option.none() })),
+                                Effect.flatMap((found) => Effect.fromOption(found, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`))),
+                            );
+                        const listed = (id: string, index: number) => Effect.flatMap(held(id), ({ lists }) => RcMap.get(lists, index));
+                        return {
+                            Open: Effect.fnUntraced(function* ({ source, password }) {
+                                const id = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
+                                const key = new Opened({ id, opening: Option.some({ source, password }) });
+                                const { document } = yield* RcMap.get(documents, key).pipe(Effect.tapError(() => RcMap.invalidate(documents, key)));
+                                return { id, pages: document.countPages() };
+                            }, Effect.scoped),
+                            Close: ({ id }) => RcMap.invalidate(documents, new Opened({ id, opening: Option.none() })),
+                            Render: ({ id, index, options }) =>
+                                listed(id, index).pipe(
+                                    Effect.flatMap((list) => Raster.render(list, options)),
+                                    Effect.flatMap(Raster.bitmap),
+                                    Effect.catchTag('SchemaError', Effect.die),
+                                    Effect.scoped,
+                                ),
+                            Encode: ({ id, index, options, format }) =>
+                                listed(id, index).pipe(
+                                    Effect.flatMap((list) => Raster.render(list, options)),
+                                    Effect.flatMap((pixmap) => Raster.encode(pixmap, format)),
+                                    Effect.catchTag('SchemaError', Effect.die),
+                                    Effect.scoped,
+                                ),
+                            Extract: ({ id, index, options }) =>
+                                listed(id, index).pipe(
+                                    Effect.flatMap((list) => Text.extract(list, options)),
+                                    Effect.scoped,
+                                ),
+                            Inspect: ({ id, index }) =>
+                                held(id).pipe(
+                                    Effect.flatMap(({ document }) => Inspection.inventory(document, index)),
+                                    Effect.scoped,
+                                ),
+                            Search: ({ id, query, options }) => Stream.unwrap(held(id).pipe(Effect.map(({ document }) => Text.search(document, query, options)))),
+                            Recognize: ({ id, options }) =>
+                                Option.match(recognizers, {
+                                    onNone: () => Stream.fail(PdfError.of({ _tag: 'Missing' }, 'recognizer')),
+                                    onSome: (recognizing) =>
+                                        Stream.unwrap(
+                                            Effect.gen(function* () {
+                                                const [{ document }, service] = yield* Effect.all([held(id), RcRef.get(recognizing)]);
+                                                return TextLayer.recognize(document, options).pipe(Stream.provideService(Recognizer, service));
+                                            }),
+                                        ).pipe(Stream.catchTag('SchemaError', Stream.die)),
+                                }),
+                            Save: ({ id, options }) =>
+                                held(id).pipe(
+                                    Effect.flatMap(({ document }) => Document.save(document, options)),
+                                    Effect.scoped,
+                                ),
+                        };
+                    }),
+                ).pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+            ),
+            Layer.provide(RpcServer.layerProtocolWorkerRunner),
+            Layer.provide(runtime.runner),
+            Layer.launch,
+        );
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -127,102 +229,6 @@ const layerClient = (sizing: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | 
         }),
     ).pipe(Layer.provide(RpcWorker.layerInitialMessage(Settings, Effect.succeed(settings))));
 
-const layerServer = (runtime: {
-    readonly blob?: Opener<Blob>;
-    readonly path?: Opener<string>;
-    readonly paddle: (settings: { readonly model: Extract<Option.Option.Value<Settings['recognizer']>, { readonly _tag: 'Paddle' }>['model'] }) => Layer.Layer<Recognizer, PdfError>;
-    readonly vision?: (options: typeof Recognizer.VisionOptions.Type) => Layer.Layer<Recognizer, PdfError>;
-}) =>
-    RpcServer.layer(Rpcs, { disableFatalDefects: true }).pipe(
-        Layer.provide(
-            Rpcs.toLayer(
-                Effect.gen(function* () {
-                    const { recognizer } = yield* Settings.pipe(RpcWorker.initialMessage, Effect.orDie);
-                    const recognizers = yield* recognizer.pipe(
-                        Option.map((chosen) =>
-                            RcRef.make({
-                                acquire: Match.valueTags(chosen, {
-                                    Paddle: ({ model }) => runtime.paddle({ model }),
-                                    Vision: ({ options }) => runtime.vision?.(options) ?? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')).pipe((effect) => Layer.effect(Recognizer, effect)),
-                                }).pipe(Layer.build, Effect.map(Context.get(Recognizer))),
-                                idleTimeToLive: Duration.infinity,
-                            }),
-                        ),
-                        Effect.transposeOption,
-                    );
-                    const documents = yield* RcMap.make({
-                        lookup: Effect.fnUntraced(function* ({ id, opening }: Opened) {
-                            const { source, password } = yield* Effect.fromOption(opening, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`));
-                            const document = yield* Match.value(source).pipe(
-                                Match.when(Predicate.isUint8Array, (bytes) => Document.open(bytes, password)),
-                                Match.when(Predicate.isString, (path) => runtime.path?.(path, password) ?? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, 'file path source'))),
-                                Match.orElse((blob) => runtime.blob?.(blob, password) ?? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'mupdf' }, 'blob source'))),
-                            );
-                            return { document, lists: yield* RcMap.make({ lookup: (index: number) => Raster.list(document, index), idleTimeToLive: Duration.infinity }) };
-                        }),
-                        idleTimeToLive: Duration.infinity,
-                    });
-                    const held = (id: string) =>
-                        documents.pipe(
-                            RcMap.getOption(new Opened({ id, opening: Option.none() })),
-                            Effect.flatMap((found) => Effect.fromOption(found, () => PdfError.of({ _tag: 'Missing' }, `document ${id}`))),
-                        );
-                    const listed = (id: string, index: number) => Effect.flatMap(held(id), ({ lists }) => RcMap.get(lists, index));
-                    return {
-                        Open: Effect.fnUntraced(function* ({ source, password }) {
-                            const id = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
-                            const key = new Opened({ id, opening: Option.some({ source, password }) });
-                            const { document } = yield* RcMap.get(documents, key).pipe(Effect.tapError(() => RcMap.invalidate(documents, key)));
-                            return { id, pages: document.countPages() };
-                        }, Effect.scoped),
-                        Close: ({ id }) => RcMap.invalidate(documents, new Opened({ id, opening: Option.none() })),
-                        Render: ({ id, index, options }) =>
-                            listed(id, index).pipe(
-                                Effect.flatMap((list) => Raster.render(list, options)),
-                                Effect.flatMap(Raster.bitmap),
-                                Effect.catchTag('SchemaError', Effect.die),
-                                Effect.scoped,
-                            ),
-                        Encode: ({ id, index, options, format }) =>
-                            listed(id, index).pipe(
-                                Effect.flatMap((list) => Raster.render(list, options)),
-                                Effect.flatMap((pixmap) => Raster.encode(pixmap, format)),
-                                Effect.catchTag('SchemaError', Effect.die),
-                                Effect.scoped,
-                            ),
-                        Extract: ({ id, index, options }) =>
-                            listed(id, index).pipe(
-                                Effect.flatMap((list) => Text.extract(list, options)),
-                                Effect.scoped,
-                            ),
-                        Inspect: ({ id, index }) =>
-                            held(id).pipe(
-                                Effect.flatMap(({ document }) => Inspection.inventory(document, index)),
-                                Effect.scoped,
-                            ),
-                        Search: ({ id, query, options }) => Stream.unwrap(held(id).pipe(Effect.map(({ document }) => Text.search(document, query, options)))),
-                        Recognize: ({ id, options }) =>
-                            Option.match(recognizers, {
-                                onNone: () => Stream.fail(PdfError.of({ _tag: 'Missing' }, 'recognizer')),
-                                onSome: (recognizing) =>
-                                    Stream.unwrap(
-                                        Effect.gen(function* () {
-                                            const [{ document }, service] = yield* Effect.all([held(id), RcRef.get(recognizing)]);
-                                            return TextLayer.recognize(document, options).pipe(Stream.provideService(Recognizer, service));
-                                        }),
-                                    ).pipe(Stream.catchTag('SchemaError', Stream.die)),
-                            }),
-                        Save: ({ id, options }) =>
-                            held(id).pipe(
-                                Effect.flatMap(({ document }) => Document.save(document, options)),
-                                Effect.scoped,
-                            ),
-                    };
-                }),
-            ).pipe(Layer.provide(SecureRandom.layerWebCrypto)),
-        ),
-    );
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { DocumentWorker, layerClient, layerServer };
+export { DocumentWorker, layerClient };

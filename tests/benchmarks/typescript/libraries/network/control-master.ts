@@ -69,7 +69,7 @@ const ControlMaster = {
                 const id = request.u32();
                 const path = request.text();
                 const flags = request.u32();
-                uploads.set(path, (flags & SFTP.truncate) === 0 ? (uploads.get(path) ?? new Map<bigint, Uint8Array>()) : new Map());
+                uploads.set(path, ((flags & SFTP.truncate) === 0 ? uploads.get(path) : undefined) ?? new Map<bigint, Uint8Array>());
                 return frame(Uint8Array.of(SFTP.handle), u32(id), text(path));
             },
             [SFTP.fstat]: (request) => {

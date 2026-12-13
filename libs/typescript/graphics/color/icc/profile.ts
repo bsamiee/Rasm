@@ -96,7 +96,7 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
                             );
                         },
                         catch: ColorError.from({ _tag: 'Profile' }, engine.name),
-                    }).pipe(Result.flatMap((points) => Result.mapError(Schema.decodeUnknownResult(GamutBoundary.Resolution)(points), ColorError.from({ _tag: 'Profile' }, engine.name)))),
+                    }).pipe(Result.flatMap((points) => Result.mapError(decodeResolution(points), ColorError.from({ _tag: 'Profile' }, engine.name)))),
             });
             const levels = Array.makeBy(grid, (step) => step / (grid - 1));
             const cube = Array.makeBy(channels, Function.constant(levels)).reduce<Array.NonEmptyReadonlyArray<readonly number[]>>((faces, axis) => Array.flatMap(faces, (point) => Array.map(axis, (level) => [...point, level])), [[]]);
@@ -129,7 +129,7 @@ const load = Function.memoize((source: IccProfile['source']) => {
 const described = (source: IccProfile['source']) =>
     Result.gen(function* () {
         const engine = yield* load(source);
-        const { header, version } = yield* Schema.decodeUnknownResult(Facts)({
+        const { header, version } = yield* decodeFacts({
             header: { profileClass: engine.header.pClass, dataSpace: engine.colorSpace, pcs: engine.pcs },
             version: Predicate.isString(engine.header.version) ? engine.header.version : `${engine.version}.0.0`,
         }).pipe(Result.mapError(ColorError.from({ _tag: 'Profile' }, engine.name)));
@@ -167,6 +167,9 @@ const measure = (engine: jsColorEngine.Profile, points: Array.NonEmptyReadonlyAr
         },
         catch: ColorError.from({ _tag: 'Profile' }, engine.name),
     });
+
+const decodeResolution = Schema.decodeUnknownResult(GamutBoundary.Resolution);
+const decodeFacts = Schema.decodeUnknownResult(Facts);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

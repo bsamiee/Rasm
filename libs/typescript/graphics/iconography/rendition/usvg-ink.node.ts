@@ -39,7 +39,7 @@ const commandOf = Match.type<tiny_skia.PathSegment>().pipe(
 );
 
 const strokeOf = (style: usvg.Stroke, scale: number, subject: string): Result.Result<Stroke, IconographyError> =>
-    Schema.decodeUnknownResult(Path.Join)({ _tag: String.capitalize(style.linejoin), limit: style.miterlimit }).pipe(
+    decodeJoin({ _tag: String.capitalize(style.linejoin), limit: style.miterlimit }).pipe(
         Result.mapError(IconographyError.from({ _tag: 'Unsupported', format: 'svg', variant: style.linejoin }, subject)),
         Result.map((join) =>
             Stroke.make({
@@ -139,6 +139,8 @@ const inkFromTree = (tree: usvg.Tree, master: Master, paint: Scope['paint']): Re
         );
         return Ink.make({ canvas: master.viewBox, layers: yield* groupLayers(root, { chain: [design], opacity: 1, clips: [], surface: 'Fill', paint, subject }) });
     });
+
+const decodeJoin = Schema.decodeUnknownResult(Path.Join);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

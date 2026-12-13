@@ -6,12 +6,12 @@ import type { Photoshop } from '#/scripting/application';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DocumentEvent = Schema.Struct({ documentID: Schema.Int });
-const ModalState = Schema.Struct({
+const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
+const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({
     level: Schema.Int,
     kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, _value: Schema.String })),
     title: Schema.optionalKey(Schema.String),
-});
+}));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
     make: Effect.gen(function* () {
         const entered = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, string>>({});
         const track = (name: string, descriptor: unknown) =>
-            Schema.decodeUnknownOption(ModalState)(descriptor).pipe(
+            decodeModalState(descriptor).pipe(
                 Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(Option.fromUndefinedOr(kind).pipe(Option.map(Struct.get('_value')), Option.getOrUndefined) ?? title), (operation) => ({ level, operation }))),
                 Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ level, operation }) => entered.pipe(SubscriptionRef.update(level > 0 ? Record.set(name, operation) : Record.remove(name)), Effect.as(Result.failVoid)) }),
             );
@@ -40,7 +40,6 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
         return { events: Stream.filterMap(changes, Function.identity), changes, operations: entered.pipe(SubscriptionRef.get, Effect.map(Record.values)) };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
     static readonly events = Stream.unwrap(Notifications.useSync(Struct.get('events')));
 }
 
@@ -50,11 +49,15 @@ const toEvent = (name: string, descriptor: unknown): Effect.Effect<Result.Result
     Effect.succeed(
         Result.succeed({
             name,
-            target: Option.map(Schema.decodeUnknownOption(DocumentEvent)(descriptor), ({ documentID }) => Specifier.make({ steps: [{ separator: '/', kind: 'document' satisfies keyof Photoshop['Service']['containment']['kinds'], selector: Specifier.Selector.cases.Key.make({ key: 'id', value: documentID }) }] }).path),
+            target: Option.map(decodeDocumentEvent(descriptor), ({ documentID }) => Specifier.make({ steps: [{ separator: '/', kind: 'document' satisfies keyof Photoshop['Service']['containment']['kinds'], selector: Specifier.Selector.cases.Key.make({ key: 'id', value: documentID }) }] }).path),
             detail: Option.none(),
         }),
     );
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const notificationsLayer = Layer.effect(Notifications, Notifications.make);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Notifications };
+export { Notifications, notificationsLayer };

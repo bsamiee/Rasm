@@ -281,8 +281,8 @@ describe('@rasm/color', () => {
                                 ({ concentrations, distance, color }, target) =>
                                     concentrations.length === pigments.length &&
                                     Math.abs(Number.sumAll(concentrations) - 1) < 1e-6 &&
-                                    Math.min(...concentrations) >= 0 &&
-                                    Math.max(...Array.zipWith(concentrations, target.concentrations, (weight, targetWeight) => Math.abs(weight - targetWeight))) < 1e-4 &&
+                                    concentrations.every(Number.isGreaterThanOrEqualTo(0)) &&
+                                    Array.zipWith(concentrations, target.concentrations, (weight, targetWeight) => Math.abs(weight - targetWeight)).every(Number.isLessThan(1e-4)) &&
                                     distance < 1e-4 &&
                                     color.deltaE(target.spectrum.color()) < 1e-4,
                             ).every(Boolean),

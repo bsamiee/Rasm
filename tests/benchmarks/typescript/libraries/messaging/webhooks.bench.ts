@@ -4,7 +4,7 @@ import { Oracle } from '@rasm/testing/bench/oracle';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { Scheme } from '@rasm/webhooks/signing/scheme';
-import { Array, ByteSize, Duration, Effect, Layer, Redacted, Record, Schema } from 'effect';
+import { Array, ByteSize, Cause, Duration, Effect, Layer, Redacted, Record, Schema } from 'effect';
 import { HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
@@ -33,7 +33,7 @@ describe('@rasm/webhooks', () => {
                 const pair = yield* keys;
                 return {
                     receiver: yield* Receiver.make({ endpoint: Endpoint.make({ protocol: Scheme.standard, payload: Delivery, tolerance: Duration.hours(1), maxBodySize: ByteSize.mebibytes(2) }), secrets: [pair.verifying] }),
-                    signing: yield* Effect.filterOrFail(Scheme.standard.loadKey(pair.signing), (key) => key._tag === 'Signing', () => new Error('Expected a signing key')),
+                    signing: yield* Effect.filterOrFail(Scheme.standard.loadKey(pair.signing), (key) => key._tag === 'Signing', () => new Cause.IllegalArgumentError('Expected a signing key')),
                 };
             }).pipe(Effect.provide(context));
             const rows = yield* Effect.forEach(SIZES, (size) =>

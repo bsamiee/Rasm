@@ -4,9 +4,9 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Ffi } from '#/ffi';
-import { CoreFoundation } from '#/frameworks/core-foundation';
-import { Notifications } from '#/notifications';
+import { Ffi, ffiLayer } from '#/ffi';
+import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
+import { Notifications, notificationsLayer } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -198,10 +198,12 @@ class Vision extends Context.Service<Vision>()(MODULE, {
             ),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer, SecureRandom.layerWebCrypto]));
-}
+}) {}
+
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const visionLayer = Layer.effect(Vision, Vision.make).pipe(Layer.provide([coreFoundationLayer, notificationsLayer, ffiLayer, SecureRandom.layerWebCrypto]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Vision };
+export { Vision, visionLayer };

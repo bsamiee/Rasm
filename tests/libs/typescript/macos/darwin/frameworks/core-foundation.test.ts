@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { assert, it } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { CoreFoundation, coreFoundationLayer } from '@rasm/darwin/frameworks/core-foundation';
 import { DateTime, Effect } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -27,9 +27,9 @@ const INTEGER_CASES = [
 
 const CALL = { module: 'CoreFoundationTest', method: 'readDictionary' };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(CoreFoundation.layer)('CoreFoundation property lists', (suite) => {
+it.layer(coreFoundationLayer)('CoreFoundation property lists', (suite) => {
     suite.effect.each(INTEGER_CASES)(
         'preserves integer $input as $expected without rounding',
         Effect.fnUntraced(function* ({ input, expected }) {

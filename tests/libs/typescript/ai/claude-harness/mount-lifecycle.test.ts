@@ -270,7 +270,10 @@ describe('mounted declarations', () => {
 
             expect(refusal.deny).toContain('double');
             expect(yield* Effect.promise(() => h.invoke('tool.run', { ...valid, tool: 'mcp__sample__other' }, { core: toolCore }))).toStrictEqual({ result: { marker: 'unexpected' } });
-            expect({ handled: Chunk.toReadonlyArray(handled.current), registered: Chunk.toReadonlyArray(registered.current) }).toMatchObject({ handled: [13], registered: [{ name: 'double', description: 'Double a count', inputSchema: { type: 'object', required: ['count'], properties: { count: { type: 'integer' } } } }] });
+            expect({ handled: Chunk.toReadonlyArray(handled.current), registered: Chunk.toReadonlyArray(registered.current) }).toMatchObject({
+                handled: [13],
+                registered: [{ name: 'double', description: 'Double a count', inputSchema: { type: 'object', required: ['count'], properties: { count: { type: 'integer' } } } }],
+            });
 
             yield* Effect.promise(() => h.end());
 

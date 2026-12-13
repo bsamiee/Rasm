@@ -18,6 +18,7 @@ import { Sftp } from '#/protocol/sftp';
 
 const posixEnv = { SHELL: undefined };
 const shutdownTimeout = Duration.seconds(5);
+const decodeConfigToken = Schema.decodeEffect(Destination.ConfigToken);
 const dialects = {
     posix: { bin: 'sh', flag: '-c', enter: (place: string) => `cd -- ${place} || exit $?\n`, exec: 'exec ' },
     powershell: { bin: 'powershell', flag: '-Command', enter: (place: string) => `Set-Location -LiteralPath ${place} -ErrorAction Stop; `, exec: '' },
@@ -28,7 +29,7 @@ const dialects = {
 class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient', {
     make: Effect.fnUntraced(function* (folder: string) {
         const [spawner, fs, path, hostLocks, configured, active] = yield* Effect.all([ChildProcessSpawner.ChildProcessSpawner, FileSystem.FileSystem, Path.Path, PartitionedSemaphore.make<string>({ permits: 1 }), TxHashMap.empty<string, Destination>(), TxHashMap.empty<string, Destination>()]);
-        yield* Schema.decodeEffect(Destination.ConfigToken)(folder);
+        yield* decodeConfigToken(folder);
         const mux = (host: Destination, timeout?: Duration.Input) => new Mux({ control: host.controlPath(path, folder), subject: host.name, timeout: timeout ?? Option.getOrElse(host.timeout, () => Duration.infinity) });
         const withHostLock = (host: Destination) => hostLocks.withPermit(host.name);
         const writeConfigUnlocked = Effect.fnUntraced(function* (host: Destination) {
@@ -285,8 +286,6 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         } as const;
     }),
 }) {
-    static readonly layer = (folder: string) => Layer.effect(SshClient, SshClient.make(folder));
-
     static readonly makeScoped = Effect.fn('SshClient.makeScoped')(function* (prefix?: string): Effect.fn.Return<SshClient['Service'], Cause.IllegalArgumentError | PlatformError.PlatformError | Schema.SchemaError, ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope> {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const folder = yield* Result.liftPredicate(
@@ -301,8 +300,6 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
         yield* Effect.addFinalizer(() => fs.readDirectory(folder).pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(new Mux({ control: path.join(folder, name, 'control'), subject: name, timeout: shutdownTimeout }).terminate()), { concurrency: 'unbounded', discard: true })), Effect.ignore));
         return ssh;
     });
-
-    static readonly layerScoped = (prefix?: string) => Layer.effect(SshClient, SshClient.makeScoped(prefix));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -324,14 +321,12 @@ const mapSpawnerError =
             IllegalArgumentError: (illegal) => badArg(illegal.message, illegal),
             CommandLineError: (invalid) => badArg(invalid.message, invalid),
         });
-const exitCodeOf = (exitStatus: Effect.Effect<ChildProcessSpawner.ExitStatus, PlatformError.PlatformError>) =>
-    Effect.flatMap(
-        exitStatus,
-        Match.typeTags<ChildProcessSpawner.ExitStatus>()({
-            Exited: ({ code }) => Effect.succeed(code),
-            Signaled: ({ signal }) => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcessSpawner', method: 'exitCode', description: `Process interrupted due to receipt of signal: '${signal}'` }),
-        }),
-    );
+const exitCodeOf = Effect.flatMap(
+    Match.typeTags<ChildProcessSpawner.ExitStatus>()({
+        Exited: ({ code }) => Effect.succeed(code),
+        Signaled: ({ signal }) => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcessSpawner', method: 'exitCode', description: `Process interrupted due to receipt of signal: '${signal}'` }),
+    }),
+);
 const isStdinConfig = (value: ChildProcess.CommandOptions['stdin']): value is ChildProcess.StdinConfig => Predicate.isObject(value) && !Stream.isStream(value);
 const isOutputConfig = (value: ChildProcess.CommandOptions['stdout']): value is ChildProcess.StdoutConfig => Predicate.isObject(value) && !Sink.isSink(value);
 const resolveOutput = (name: 'stdout' | 'stderr', output: ChildProcess.CommandOptions['stdout']) =>
@@ -370,6 +365,11 @@ const bridge = Effect.fnUntraced(
     Effect.ignore({ log: 'Warn' }),
 );
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layerSshClient = (folder: string) => Layer.effect(SshClient, SshClient.make(folder));
+const layerScopedSshClient = (prefix?: string) => Layer.effect(SshClient, SshClient.makeScoped(prefix));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SshClient };
+export { layerScopedSshClient, layerSshClient, SshClient };

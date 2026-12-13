@@ -12,13 +12,13 @@ const VIRTUAL_ENTRY_PATTERN = new RegExp(`^${RegExp.escape(VIRTUAL_ENTRY)}$`, 'u
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Quoted = Schema.fromJsonString(Schema.String);
+const quoteSpecifier = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bundleScript: (entry: string, name?: string) => Promise<string> = function (this: Pick<MacroContext, 'id'>, entry, name) {
     const importer = this.id;
-    return Schema.encodeEffect(Quoted)(entry).pipe(
+    return quoteSpecifier(entry).pipe(
         Effect.map((specifier) =>
             UndefinedOr.match(name, {
                 onDefined: (global) => ({ input: entry, output: { name: global }, plugins: [] }),

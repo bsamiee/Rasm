@@ -8,9 +8,10 @@ import { reported } from '#/workspace';
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
-const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/workspace/rule.ts' });
-assert(resolved !== null, String(unresolved));
-const checked = reported(resolved.ruleModule, undefined);
+const loaded = await resolveRule({ rule: './tools/conformance/workspace/rule.ts' });
+assert(loaded.data !== null, String(loaded.error));
+const { ruleModule } = loaded.data;
+const checked = reported(ruleModule, undefined);
 
 const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^@/]+$/u, ''), version } }]);
 
@@ -65,7 +66,7 @@ describe('workspace', () => {
     it('honors custom allowedTags ruleOptions over defaults', async () => {
         const expected = [{ sourceProject: 'lib', message: 'carries unapproved tag release, use an allowed tag or project metadata instead' }];
 
-        const violations = await reported(resolved.ruleModule, { allowedTags: ['custom-tag'] })({
+        const violations = await reported(ruleModule, { allowedTags: ['custom-tag'] })({
             files: { 'nx.json': { release: { projects: ['tag:custom-tag'] } } },
             projects: { lib: { tags: ['custom-tag', 'release'] } },
         });
@@ -136,6 +137,6 @@ describe('workspace', () => {
 
         const rejected = await Promise.all(invalidSpecs.map((spec) => resolveRule(spec)));
 
-        expect(rejected.map(({ error }) => error?.message.split('\n')[0])).toStrictEqual(invalidSpecs.map(({ rule: name }) => `The options given to rule "${name}" could not be validated against its schema.`));
+        expect(rejected.map(({ error }) => error?.message.split('\n')[0])).toStrictEqual(invalidSpecs.map(({ rule }) => `The options given to rule "${rule}" could not be validated against its schema.`));
     });
 });

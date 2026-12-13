@@ -40,7 +40,7 @@ class Attributes extends Schema.Opaque<Attributes>()(
     }),
 ) {}
 class Node extends Schema.Opaque<Node>()(Schema.Struct({ name: Schema.String, attributes: Attributes, children: Schema.Array(Schema.Union([Schema.String, Schema.suspend((): Schema.Codec<Node, NodeEncoded> => Node)])) })) {}
-const Dictionary = Schema.Array(Node);
+const decodeDictionary = Schema.decodeUnknownEffect(Schema.Array(Node));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,6 +52,7 @@ const textAt = (node: Node, ...path: readonly string[]) =>
             .map((child) => textOf(child).trim())
             .find(String.isNonEmpty),
     );
+const decodeFinite = Schema.decodeOption(Schema.FiniteFromString);
 const readTyped = (node: Node) => ({
     name: node.attributes.name ?? '',
     description: textAt(node, 'shortdesc'),
@@ -62,8 +63,8 @@ const readTyped = (node: Node) => ({
         ).join(' | '),
         String.isNonEmpty,
     ),
-    minimum: Option.flatMap(textAt(node, 'datatype', 'min'), Schema.decodeOption(Schema.FiniteFromString)),
-    maximum: Option.flatMap(textAt(node, 'datatype', 'max'), Schema.decodeOption(Schema.FiniteFromString)),
+    minimum: Option.flatMap(textAt(node, 'datatype', 'min'), decodeFinite),
+    maximum: Option.flatMap(textAt(node, 'datatype', 'max'), decodeFinite),
     optional: node.attributes.optional,
 });
 const readDeclarations = Effect.fn('readDeclarations')(function* (installed: string, folder: string) {
@@ -98,7 +99,7 @@ const readDeclarations = Effect.fn('readDeclarations')(function* (installed: str
             }).pipe(Effect.scoped),
         ),
     );
-    const dictionaries = yield* Effect.forEach(Array.append(cores, installed), (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect, Effect.flatMap(Schema.decodeUnknownEffect(Dictionary))), {
+    const dictionaries = yield* Effect.forEach(Array.append(cores, installed), (xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect, Effect.flatMap(decodeDictionary)), {
         concurrency: 'unbounded',
     });
     const definitions = dictionaries.flatMap((nodes) => {

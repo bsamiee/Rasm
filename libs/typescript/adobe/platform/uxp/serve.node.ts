@@ -11,7 +11,7 @@ const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Wire = Schema.fromJsonString(Schema.Json);
+const encodeMessage = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
 class App extends Schema.Opaque<App>()(Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String })) {}
 const ReplyError = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.decode({ decode: SchemaGetter.transform(Option.filter(String.isNonEmpty)), encode: SchemaGetter.passthrough() }));
 class Reply extends Schema.Opaque<Reply>()(Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)])) {}
@@ -25,26 +25,28 @@ const Frame = Schema.fromJsonString(
         Reply,
     ]).pipe(Schema.toTaggedUnion('command')),
 );
-const Prefs = Schema.fromJsonString(
+const decodePreferences = Schema.decodeEffect(Schema.fromJsonString(
     Schema.Struct({
         port: Schema.Union([Schema.Int, Schema.FiniteFromString])
             .check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 65_535 }))
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed(SERVICE.port))),
     }),
-);
-const LoadReply = Schema.Struct({ pluginSessionId: Schema.NonEmptyString });
-const DebugReply = Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws=', Schema.String]) });
+));
+const decodeLoadReply = Schema.decodeUnknownEffect(Schema.Struct({ pluginSessionId: Schema.NonEmptyString }));
+const decodeDebugReply = Schema.decodeUnknownEffect(Schema.Struct({ wsdebugUrl: Schema.TemplateLiteralParser(['ws=', Schema.String]) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodePackage = Schema.decodeEffect(UxpManifest.Package);
+const decodeFrame = Schema.decodeEffect(Frame);
 const serve = Effect.fn('serve')(function* (folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const readPrefs = UxpPackage.adobeFolder.pipe(
         Effect.flatMap((adobe) => fs.readFileString(path.join(adobe, ...SERVICE.prefs))),
-        Effect.flatMap(Schema.decodeEffect(Prefs)),
+        Effect.flatMap(decodePreferences),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ port: SERVICE.port })),
     );
-    const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), Schema.decodeEffect(UxpManifest.Package)), readPrefs], { concurrency: 'unbounded' });
+    const [manifest, { port }] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(folder, UxpManifest.file)), decodePackage), readPrefs], { concurrency: 'unbounded' });
     const hosts: ReadonlySet<string> = new Set(manifest.host.map(Struct.get('app')));
     const service = new URL(SERVICE.path, `ws://${Host.formatHostPort(Host.hostPortUnsafe(SERVICE.server, port))}`).href;
     const unavailable = ObjectModelError.unavailable(`UXP Developer Tools at ${service}`);
@@ -61,7 +63,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
     const current = sessions.pipe(Ref.get, Effect.map(HashMap.toEntries));
     const forHost = (app: App) => Effect.when(Effect.succeed(hosts.has(app.appId)));
     const sendPluginAction = (client: number, message: Record.ReadonlyRecord<string, Schema.Json> & { readonly action: 'load' | 'debug' | 'reload' | 'unload' }) => (requestId: number) =>
-        Schema.encodeEffect(Wire)({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
+        encodeMessage({ command: 'proxy', clientId: client, requestId, message: { ...message, command: 'Plugin' } }).pipe(Effect.orDie, Effect.flatMap(writer.write));
     const fail = (matches: Predicate.Predicate<{ readonly client: number }>, error: ObjectModelError) =>
         Ref.modify(pending, (requests) => [requests.pipe(HashMap.filter(matches), HashMap.toValues), HashMap.filter(requests, Predicate.not(matches))] as const).pipe(Effect.flatMap(Effect.forEach(({ answer }) => Deferred.fail(answer, error), { concurrency: 'unbounded', discard: true })));
     const closed = fail(Function.constTrue, unavailable());
@@ -72,7 +74,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
     });
     const attach = (client: number, app: App, message: Parameters<typeof sendPluginAction>[1]) =>
         request(client, message).pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(LoadReply)),
+            Effect.flatMap(decodeLoadReply),
             Effect.tap(({ pluginSessionId }) => Ref.update(sessions, HashMap.set(client, { app, id: pluginSessionId }))),
         );
     const handleFrame = Frame.to.match({
@@ -85,7 +87,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
             Effect.gen(function* () {
                 yield* ready.await;
                 const { pluginSessionId } = yield* attach(id, app, { action: 'load', params: { provider: { type: 'disk', path: folder } }, breakOnStart: false });
-                const { wsdebugUrl } = yield* Effect.flatMap(request(id, { action: 'debug', pluginSessionId }), Schema.decodeUnknownEffect(DebugReply));
+                const { wsdebugUrl } = yield* Effect.flatMap(request(id, { action: 'debug', pluginSessionId }), decodeDebugReply);
                 yield* Effect.logInfo(`${manifest.id} loaded in ${app.appName} ${app.appVersion}, debugger ws://${wsdebugUrl[1]}`);
             }).pipe(Effect.ignoreCause({ log: 'Error', message: `${manifest.id} failed to load in ${app.appName}` }), FiberMap.run(loaders, id), forHost(app)),
         didRemoveRuntimeClient: ({ id, app }) => fail(({ client }) => client === id, ObjectModelError.unavailable(app.appName)()).pipe(Effect.andThen(FiberMap.remove(loaders, id)), Effect.andThen(Ref.update(sessions, HashMap.remove(id))), Effect.andThen(Effect.logInfo(`${app.appName} disconnected`)), forHost(app)),
@@ -99,7 +101,7 @@ const serve = Effect.fn('serve')(function* (folder: string) {
         Stream.fromPull,
         Stream.mapError(unavailable),
         Stream.filterMapEffect((text) =>
-            Schema.decodeEffect(Frame)(text).pipe(
+            decodeFrame(text).pipe(
                 Effect.tapError(() => Effect.logWarning('skipped unknown UXP Developer Tools frame').pipe(Effect.annotateLogs({ frame: text }))),
                 Effect.result,
             ),

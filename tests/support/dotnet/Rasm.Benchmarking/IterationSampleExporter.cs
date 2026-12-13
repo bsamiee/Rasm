@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Exporters;
@@ -15,7 +16,7 @@ internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase,
     public ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken) =>
         toSeq(summary.Reports).Choose(report => Sampled(report, logger)).Strict() switch {
             { IsEmpty: true } => ValueTask.CompletedTask,
-            var sampled => Written(
+            var sampled => WrittenAsync(
                 Path.Combine(summary.ResultsDirectoryPath, $"{summary.Title}-samples-{source}.json"),
                 sampled.Fold(ImmutableSortedDictionary.Create<string, SampleEntry>(StringComparer.Ordinal), static (file, entry) => file.Add(entry.Benchmark, entry.Entry)),
                 logger,
@@ -27,7 +28,8 @@ internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase,
             (Benchmark: FullNameProvider.GetBenchmarkName(report.BenchmarkCase),
              Iterations: report.AllMeasurements.Count(static measurement => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual })) switch {
                 var (benchmark, iterations) when held.Series.Values.All(series => series.Length == iterations) => Some((benchmark, new SampleEntry(held.Series, held.Host, Error: null))),
-                var (benchmark, iterations) => Refused(logger, benchmark, $"{source} series hold {string.Join(", ", held.Series.Select(static series => $"{series.Key}={series.Value.Length}"))} samples for {iterations} actual iterations"),
+                var (benchmark, iterations) => Refused(logger, benchmark, string.Create(CultureInfo.InvariantCulture,
+                    $"{source} series hold {string.Join(", ", held.Series.Select(static series => $"{series.Key}={series.Value.Length.ToString(CultureInfo.InvariantCulture)}"))} samples for {iterations} actual iterations")),
             });
 
     private static Option<(string, SampleEntry)> Refused(ILogger logger, string benchmark, string message) {
@@ -35,7 +37,7 @@ internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase,
         return Some((benchmark, new SampleEntry(ImmutableSortedDictionary<string, ImmutableArray<double>>.Empty, ImmutableSortedDictionary<string, double>.Empty, message)));
     }
 
-    private static async ValueTask Written(string path, ImmutableSortedDictionary<string, SampleEntry> samples, ILogger logger, CancellationToken cancellationToken) {
+    private static async ValueTask WrittenAsync(string path, ImmutableSortedDictionary<string, SampleEntry> samples, ILogger logger, CancellationToken cancellationToken) {
         await using FileStream stream = File.Create(path);
         await JsonSerializer.SerializeAsync(stream, samples, ReadingJson.Default.SampleFile, cancellationToken).ConfigureAwait(false);
         logger.WriteLineInfo($"  {path}");

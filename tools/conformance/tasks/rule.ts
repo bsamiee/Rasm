@@ -26,6 +26,8 @@ const RunOptions = Schema.Struct({
     commands: Schema.Union([Schema.String, Schema.Struct({ cwd: Schema.optionalKey(Schema.String) })]).pipe(Schema.Array, Schema.optionalKey),
 });
 
+const decodeRunOptions = Schema.decodeUnknownOption(RunOptions);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const collectStrings = (value: unknown, at: string): readonly (readonly [at: string, text: string])[] =>
@@ -92,7 +94,7 @@ const rule = createConformanceRule({
             const outputsByTask = Array.groupBy(outputFolders, Struct.get('label'));
             const ownedBases = (id: string) => (outputsByTask[id] ?? []).map(Struct.get('base')).filter((base) => base !== '.' && NxWorkspace.isContained(base));
             const cwds = configured.flatMap(({ node, configuration, label, options }) =>
-                Option.toArray(Schema.decodeUnknownOption(RunOptions)({ ...configuration.options, ...options }))
+                Option.toArray(decodeRunOptions({ ...configuration.options, ...options }))
                     .flatMap(({ cwd, commands = [] }) => [...Array.fromNullishOr(cwd), ...commands.flatMap((command) => (Predicate.isString(command) ? [] : Array.fromNullishOr(command.cwd)))])
                     .map((stated) => ({ project: node.name, label, cwd: resolveNxTokensInOptions({ cwd: stated }, node.data, `${label}.cwd`).cwd })),
             );

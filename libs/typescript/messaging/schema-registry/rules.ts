@@ -5,6 +5,7 @@ import { SchemaRegistryError } from '#/errors';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const RuleConfig = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.RedactedFromValue(Schema.String)]));
+const encodeRuleConfig = Schema.encodeEffect(RuleConfig);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -44,7 +45,7 @@ class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
                     Effect.andThen(Array.isReadonlyArrayNonEmpty(kms) ? Effect.sync(clearKmsClients) : Effect.void),
                 ),
         );
-        return { registry, ruleConfig: yield* Effect.orDie(Schema.encodeEffect(RuleConfig)(ruleConfig)) };
+        return { registry, ruleConfig: yield* Effect.orDie(encodeRuleConfig(ruleConfig)) };
     }),
 }) {
     static readonly layer = flow(Rules.make, Layer.effect(Rules));

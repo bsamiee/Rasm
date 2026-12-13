@@ -23,7 +23,7 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
     const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
     return node.isDictionary()
         ? [
-              ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, value]) => key.isInteger() && value !== undefined ? [[key.asNumber(), value] as const] : []),
+              ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, value]) => (key.isInteger() && value !== undefined ? [[key.asNumber(), value] as const] : [])),
               ...elements(node.get('Kids'))
                   .filter((kid) => !(kid.isIndirect() && HashSet.has(visited, kid.asIndirect())))
                   .flatMap((kid) => numberTree(kid, visited)),

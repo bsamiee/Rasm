@@ -21,7 +21,8 @@ const reference = <K extends (typeof Asset.Type)['kind']>(kind: K) =>
         }),
     );
 const text = { caption: Prose, alt: Prose, description: Prose };
-const placed = <K extends (typeof Asset.Type)['kind'], F extends Schema.Struct.Fields>(kind: K, fields: F) => Schema.Struct({ ...text, kind: Schema.Literal(kind), asset: reference(kind), ...fields }).pipe(Schema.encodeKeys({ asset: 'assetId' }));
+const encodeAssetId = Schema.encodeKeys({ asset: 'assetId' });
+const placed = <K extends (typeof Asset.Type)['kind'], F extends Schema.Struct.Fields>(kind: K, fields: F) => Schema.Struct({ ...text, kind: Schema.Literal(kind), asset: reference(kind), ...fields }).pipe(encodeAssetId);
 const percentage = Schema.Finite.check(Schema.isBetween(focus));
 const placements = Schema.Union([
     placed('image', { role: Schema.Literal('drawing') }),

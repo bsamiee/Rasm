@@ -18,7 +18,7 @@ const SEPARATOR = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}]$/v;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Deltas = Schema.Struct({ kerning: TextSettings.thousandths, tracking: TextSettings.thousandths, baselineShift: Schema.Finite, marks: TextSettings.fields.character.fields.marks });
+const encodeDeltas = Schema.encodeEffect(Schema.Struct({ kerning: TextSettings.thousandths, tracking: TextSettings.thousandths, baselineShift: Schema.Finite, marks: TextSettings.fields.character.fields.marks }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,7 +54,7 @@ const gap = (glyphs: Glyphs, boundary: number) =>
 
 const adjust = Effect.fn('adjust')(function* (target: Text | TextDefault, deltas: RequestPayloads['Adjust']['deltas']) {
     const { kerning = 0, tracking = 0, baselineShift = 0, marks = {} } = deltas;
-    const [{ app }, encoded] = yield* Effect.all([InDesign, Effect.orDie(Schema.encodeEffect(Deltas)({ kerning, tracking, baselineShift, marks: { x: 0, y: 0, ...marks } }))]);
+    const [{ app }, encoded] = yield* Effect.all([InDesign, Effect.orDie(encodeDeltas({ kerning, tracking, baselineShift, marks: { x: 0, y: 0, ...marks } }))]);
     const sums = yield* Effect.try({
         try: () =>
             Array.map(

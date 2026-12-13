@@ -2,7 +2,7 @@ import { PgliteClient } from '@effect/sql-pglite';
 import { type QueryOptions, types } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { unaccent } from '@electric-sql/pglite/contrib/unaccent';
-import { DateTime, Function, Match, Number, Option, Predicate, Record, Schema } from 'effect';
+import { DateTime, Number, Option, Predicate, Record, Schema } from 'effect';
 import { postgresDialect } from '#/dialects/postgres/dialect';
 import { Engine } from '#/engine';
 
@@ -29,12 +29,13 @@ const Timestamptz = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeTimestamptz = Schema.decodeUnknownOption(Timestamptz);
 const parsers = {
     [types.BOOL]: (value: string) => (value === 't' ? 1 : 0),
     [types.INT8]: types.types.bigint.parse,
     [types.TIMESTAMPTZ]: (value: string) =>
         Option.fromNullishOr(timestamptz.exec(value)?.groups).pipe(
-            Option.flatMap((groups) => Schema.decodeUnknownOption(Timestamptz)({ ...groups, millisecond: (groups['millisecond'] ?? '0').padEnd(3, '0') })),
+            Option.flatMap((groups) => decodeTimestamptz({ ...groups, millisecond: (groups['millisecond'] ?? '0').padEnd(3, '0') })),
             Option.flatMap(({ year, era, sign, offsetHours, offsetMinutes = 0, offsetSeconds = 0, ...parts }) =>
                 Option.map(DateTime.make({ ...parts, year: era === undefined ? year : 1 - year }), DateTime.subtract(Record.map({ hours: offsetHours, minutes: offsetMinutes, seconds: offsetSeconds }, Number.multiply(sign === '+' ? 1 : -1)))),
             ),
@@ -54,17 +55,13 @@ const Pglite = Engine.driver(
                   ...config,
                   transformJson: false,
                   liveClient: new Proxy(config.liveClient, {
-                      get: (target, property) =>
-                          Match.value<unknown>(Reflect.get(target, property, target)).pipe(
-                              Match.when(
-                                  () => property === 'query',
-                                  () =>
-                                      <T>(sql: string, params?: unknown[], options?: QueryOptions) =>
-                                          target.query<T>(sql, params, { ...options, parsers: { ...options?.parsers, ...parsers } }),
-                              ),
-                              Match.when(Predicate.isFunction, (method): unknown => method.bind(target)),
-                              Match.orElse(Function.identity),
-                          ),
+                      get: (target, property): unknown => {
+                          const value: unknown = Reflect.get(target, property, target);
+                          return property === 'query'
+                              ? <T>(sql: string, params?: unknown[], options?: QueryOptions) =>
+                                    target.query<T>(sql, params, { ...options, parsers: { ...options?.parsers, ...parsers } })
+                              : Predicate.isFunction(value) ? value.bind(target) : value;
+                      },
                   }),
               })
             : PgliteClient.make({ ...config, transformJson: false, extensions: { pg_trgm, unaccent, ...config.extensions }, parsers: { ...config.parsers, ...parsers } }),

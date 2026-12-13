@@ -1,4 +1,4 @@
-import { Array, Boolean, Bytes, Cause, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, Queue, Ref, Result, Schedule, Schema, Scope, Stdio, Stream, String, Struct, TxRef } from 'effect';
+import { Array, Boolean, Bytes, Cause, Context, Deferred, Duration, Effect, Fiber, Function, Layer, Match, MutableRef, Option, PlatformError, Predicate, Queue, Ref, Result, Schedule, Scope, Stdio, Stream, String, Struct, TxRef } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { RpcClient } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -166,7 +166,7 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
                         MutableRef.set(answered, MutableRef.get(answered) || chunks.some((chunk) => chunk.length > 0));
                         return chunks;
                     },
-                    onFailure: (error) => (MutableRef.get(answered) || Schema.is(Socket.SocketOpenError)(error.reason) ? error : openError(error)),
+                    onFailure: (error) => (MutableRef.get(answered) || error.reason._tag === 'SocketOpenError' ? error : openError(error)),
                 }),
             ),
         };
@@ -179,7 +179,7 @@ const makeProtocol = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Han
         socketOptions.retryPolicy ??
         Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('5 seconds')]).pipe(
             Schedule.setInputType<Socket.SocketError>(),
-            Schedule.while(({ input }) => !Schema.is(Socket.SocketOpenError)(input.reason)),
+            Schedule.while(({ input }) => input.reason._tag !== 'SocketOpenError'),
         )
     ).pipe(
         Schedule.toStep,

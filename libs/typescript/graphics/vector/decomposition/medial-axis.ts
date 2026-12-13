@@ -39,7 +39,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
     static readonly of = (region: Region, options: MatOptions = {}): Result.Result<MedialAxis, VectorError> =>
         Result.gen(function* () {
-            const decoded = yield* Schema.decodeResult(Options)(options);
+            const decoded = yield* decodeOptions(options);
             const computed = yield* Result.try(() => {
                 const mats = findMats(region.resolve().path.toBeziers(), decoded);
                 return {
@@ -74,7 +74,10 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const disk = ({ pointOnShape: { circle } }: CpNode) => Schema.decodeResult(Disk)({ center: Point.fromTuple(circle.center), radius: circle.radius });
+const disk = ({ pointOnShape: { circle } }: CpNode) => decodeDisk({ center: Point.fromTuple(circle.center), radius: circle.radius });
+
+const decodeOptions = Schema.decodeResult(Options);
+const decodeDisk = Schema.decodeResult(Disk);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

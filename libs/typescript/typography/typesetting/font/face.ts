@@ -111,7 +111,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         const rows = members.flatMap((member) => [member.base, ...member.namedInstances].map((row) => ({ ...row, member })));
         const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(Query.default.equivalence)(row.keys, wanted)));
         const generated = selection.pipe(
-            Option.flatMap(Schema.decodeUnknownOption(Names.Generated)),
+            Option.flatMap(decodeGenerated),
             Option.flatMap(({ prefix, variations }) =>
                 Array.findFirst(members, (member) => Option.contains(member.names.prefix(), prefix) && new Set(Record.keys(variations)).isSubsetOf(new Set(Record.keys(member.base.variations)))).pipe(Option.map((member) => ({ member, variations: { ...member.base.variations, ...variations } }))),
             ),
@@ -251,6 +251,10 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Faces extends Context.Service<Faces, { readonly digest: Digest.Digest['Service']; readonly faces: Cache.Cache<Identity, Face, TypographyError | SearchError | Schema.SchemaError> }>()('@rasm/typography/font/face/Faces') {}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeGenerated = Schema.decodeUnknownOption(Names.Generated);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

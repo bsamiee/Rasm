@@ -195,12 +195,16 @@ const View = {
                     const { cases } = Capture.fields.source;
                     const whole = (number: number) => cases.windows.make({ numbers: [number] });
                     const frame = Element.matchOrElse(element, { option: Function.constUndefined }, (each) => each.frame);
-                    const source = yield* (element._tag !== 'control' || frame !== undefined || container.frame === undefined ? Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
-                        Option.map(({ number }) => whole(number)),
-                        Option.orElse(() => (container.kind !== 'statusItem' && Option.isNone(InterfaceIndex.route(index, element.ref)) ? Option.some(cases.element.make({ ref: element.ref })) : Option.none())),
-                        Option.orElse(() => Option.map(Option.fromUndefinedOr(frame), (region) => cases.region.make({ frame: region }))),
-                        Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), front(state)]), whole)),
-                    ) : Option.none()).pipe(Effect.fromOption(refuse));
+                    const source = yield* (
+                        element._tag !== 'control' || frame !== undefined || container.frame === undefined
+                            ? Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
+                                  Option.map(({ number }) => whole(number)),
+                                  Option.orElse(() => (container.kind !== 'statusItem' && Option.isNone(InterfaceIndex.route(index, element.ref)) ? Option.some(cases.element.make({ ref: element.ref })) : Option.none())),
+                                  Option.orElse(() => Option.map(Option.fromUndefinedOr(frame), (region) => cases.region.make({ frame: region }))),
+                                  Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), front(state)]), whole)),
+                              )
+                            : Option.none()
+                    ).pipe(Effect.fromOption(refuse));
                     const captures = [yield* take(aim.live, source)];
                     const opened = yield* element._tag === 'control' && element.opens !== undefined && container.kind !== 'statusItem' ? Effect.asSome(InterfaceIndex.read(aim, { _tag: 'menu', ref: element.ref })) : Effect.succeedNone;
                     return { captures, elements: [...containers.filter(({ kind }) => kind === 'menu'), ...Option.toArray(opened).flatMap(({ tree }) => Array.take(tree.elements, 1))] };

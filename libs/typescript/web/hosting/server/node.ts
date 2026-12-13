@@ -15,10 +15,12 @@ import { Mount } from '#/mount';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const encodePolicy = Schema.encodeEffect(CacheControl);
+
 const serve = Function.flow(
     Mount.make(({ app, options }) =>
         Effect.gen(function* () {
-            const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, (policy) => Schema.encodeEffect(CacheControl)(policy))).pipe(Effect.orDie)]);
+            const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, encodePolicy)).pipe(Effect.orDie)]);
             const root = path.resolve(options.assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
             return {
                 runtime: {

@@ -93,11 +93,13 @@ public sealed class PlugInShellsTests {
 
     [Fact]
     public void EmitsNothingWhenPlugInBodyPropertyIsMissingOrEmpty() {
-        GeneratorRun missing = CSharpGeneratorVerifier<PlugInShells>.Run(
+        GeneratorRun missing = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
             [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
             Map(("build_property.PlugInShellTypes", "T:PlugInHost.PlugInShell")),
             cancellationToken: TestContext.Current.CancellationToken);
-        GeneratorRun empty = CSharpGeneratorVerifier<PlugInShells>.Run(
+        GeneratorRun empty = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
             [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
             Map(("build_property.PlugInBody", ""), ("build_property.PlugInShellTypes", "T:PlugInHost.PlugInShell")),
             cancellationToken: TestContext.Current.CancellationToken);
@@ -112,7 +114,8 @@ public sealed class PlugInShellsTests {
 
     [Fact]
     public void GeneratesEntryAndCompilableShellWithExposedNestedTupleNullableFallbackRefOutAndInheritedOverrides() {
-        GeneratorRun body = CSharpGeneratorVerifier<PlugInShells>.Run(
+        GeneratorRun body = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
             [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
             s_shellOptions,
             assemblyName: "Sample.Body",
@@ -129,7 +132,8 @@ public sealed class PlugInShellsTests {
         Assert.NotNull(generatedEntry);
         Assert.Equal(["AlphaPlugIn", "CustomExposed"], [.. generatedEntry.GetMembers().OfType<IMethodSymbol>().Where(static method => method.MethodKind is MethodKind.Ordinary).Select(static method => method.Name).Order(StringComparer.Ordinal)]);
 
-        GeneratorRun shell = CSharpGeneratorVerifier<PlugInShells>.Run(
+        GeneratorRun shell = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
             [("/ShellAnchor.cs", "internal static class Anchor { }")],
             s_shellOptions,
             extraReferences: [body.Output.ToMetadataReference()],
@@ -164,25 +168,27 @@ public sealed class PlugInShellsTests {
 
     [Fact]
     public void CachesBothBodyAndShellOutputsOnUnchangedRerun() {
-        GeneratorRun firstBody = CSharpGeneratorVerifier<PlugInShells>.Run(
+        GeneratorRun firstBody = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
             [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
             s_shellOptions,
             assemblyName: "Sample.Body",
             cancellationToken: TestContext.Current.CancellationToken);
         Compilation bodyInput = firstBody.Output.RemoveSyntaxTrees(firstBody.Result.GeneratedTrees);
-        GeneratorRun secondBody = CSharpGeneratorVerifier<PlugInShells>.Rerun(firstBody.Driver, bodyInput, TestContext.Current.CancellationToken);
+        GeneratorRun secondBody = CSharpGeneratorVerifier.Rerun(firstBody.Driver, bodyInput, TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(secondBody.OutputReasons);
         Assert.All(secondBody.OutputReasons, static reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
 
-        GeneratorRun firstShell = CSharpGeneratorVerifier<PlugInShells>.Run(
+        GeneratorRun firstShell = CSharpGeneratorVerifier.Run(
+            new PlugInShells(),
             [("/ShellAnchor.cs", "internal static class Anchor { }")],
             s_shellOptions,
             extraReferences: [firstBody.Output.ToMetadataReference()],
             assemblyName: "Sample.Shell",
             cancellationToken: TestContext.Current.CancellationToken);
         Compilation shellInput = firstShell.Output.RemoveSyntaxTrees(firstShell.Result.GeneratedTrees);
-        GeneratorRun secondShell = CSharpGeneratorVerifier<PlugInShells>.Rerun(firstShell.Driver, shellInput, TestContext.Current.CancellationToken);
+        GeneratorRun secondShell = CSharpGeneratorVerifier.Rerun(firstShell.Driver, shellInput, TestContext.Current.CancellationToken);
 
         Assert.NotEmpty(secondShell.OutputReasons);
         Assert.All(secondShell.OutputReasons, static reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));

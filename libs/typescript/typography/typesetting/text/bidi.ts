@@ -21,7 +21,7 @@ class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: read
         const units = scalars(text, Span.of(text));
         const forced = new Map(Array.flatMap(overrides.toReversed(), ({ span, direction }) => (span.length > 0 ? Array.makeBy(span.length, (at) => [span.start + at, direction] as const) : [])));
         const [, marked] = Array.mapAccum(units, Option.none<Direction>(), (open, { start, character, kind }) => {
-            const wanted = Option.filter(Option.fromUndefinedOr(forced.get(start)), () => kind !== BidiClass.ParagraphSeparator);
+            const wanted = kind === BidiClass.ParagraphSeparator ? Option.none() : Option.fromUndefinedOr(forced.get(start));
             const controls = Equal.equals(open, wanted) ? [] : Array.getSomes([Option.as(open, OVERRIDE.close), Option.map(wanted, (direction) => OVERRIDE.open[direction])]);
             return [wanted, [...controls.map((control) => ({ marked: control, start, length: 0 })), { marked: character, start, length: character.length }]] as const;
         });
@@ -41,7 +41,7 @@ class BidiInfo extends Data.Class<{ readonly text: string; readonly levels: read
         pipe(
             Iterable.map(text, classOf),
             Iterable.takeWhile((kind) => kind !== BidiClass.ParagraphSeparator),
-            Iterable.scan({ depth: 0, level: Option.none<number>() }, ({ depth }, kind) => ({ depth: Math.max(0, depth + (ISOLATES.get(kind) ?? 0)), level: Option.filter(Option.fromUndefinedOr(STRONG.get(kind)), () => depth === 0) })),
+            Iterable.scan({ depth: 0, level: Option.none<number>() }, ({ depth }, kind) => ({ depth: Math.max(0, depth + (ISOLATES.get(kind) ?? 0)), level: depth === 0 ? Option.fromUndefinedOr(STRONG.get(kind)) : Option.none() })),
             Iterable.findFirst(Struct.get('level')),
             Option.getOrElse(() => 0),
             Direction.ofLevel,

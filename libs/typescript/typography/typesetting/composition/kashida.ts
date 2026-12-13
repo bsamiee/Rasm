@@ -182,8 +182,7 @@ const Kashida = {
                             const { state: alternated, applied } = (stretched ? eligible(current, elongation, { unit, stretched, rank: Option.some(rank) }) : []).reduce(
                                 (held, cluster) => {
                                     const left = amount - added(held.state);
-                                    return Array.findFirst(held.state.shaped.glyphs, (each) => each.cluster === cluster && held.state.face.layout.covers(Layout.justificationAlternates, each.glyph)).pipe(
-                                        Option.filter(() => left > 0 && !Option.exists(elongation.limit, (cap) => held.applied.size >= cap)),
+                                    return (left > 0 && !Option.exists(elongation.limit, (cap) => held.applied.size >= cap) ? Array.findFirst(held.state.shaped.glyphs, (each) => each.cluster === cluster && held.state.face.layout.covers(Layout.justificationAlternates, each.glyph)) : Option.none()).pipe(
                                         Option.map((target) =>
                                             Array.getSomes(Array.makeBy(Math.max(1, held.state.face.layout.variants(Layout.justificationAlternates, target.glyph).length), (index) => held.state.applyFeature(new Feature(Layout.justificationAlternates, index + 1, cluster, cluster + 1), left))).map(({ next, gain }) =>
                                                 next.gain('kashida', gain),

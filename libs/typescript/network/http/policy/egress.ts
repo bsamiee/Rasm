@@ -86,7 +86,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
                 const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
                 const answer = yield* response.pipe(
                     Effect.provideService(FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }),
-                    Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && Schema.is(HttpSecurityError)(error.reason.cause) ? refused(error.reason.cause) : error)),
+                    Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && isHttpSecurityError(error.reason.cause) ? refused(error.reason.cause) : error)),
                 );
                 return yield* target.pipe(
                     Option.filter((url) => String.isNonEmpty(answer.url) && answer.url !== Url.setHash(url, '').href),
@@ -99,6 +99,8 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isHttpSecurityError = Schema.is(HttpSecurityError);
 
 const canonical = (host: Host.Host) =>
     Host.formatHost(

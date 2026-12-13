@@ -20,7 +20,7 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
 
     static readonly files = Effect.fn('Icon.files')(function* (directory: string) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const named = Array.filterMap(yield* fs.readDirectory(directory), (file) => Result.map(Schema.decodeUnknownResult(MasterFile.Name)(file), ({ stem }) => ({ stem, filePath: path.join(directory, file) })));
+        const named = Array.filterMap(yield* fs.readDirectory(directory), (file) => Result.map(decodeMasterName(file), ({ stem }) => ({ stem, filePath: path.join(directory, file) })));
         const regular = yield* Effect.filter(
             named,
             ({ filePath }) =>
@@ -63,6 +63,10 @@ class Icon extends Schema.Class<Icon, { readonly brand: unique symbol }>('Icon')
         );
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeMasterName = Schema.decodeUnknownResult(MasterFile.Name);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

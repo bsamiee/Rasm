@@ -41,8 +41,7 @@ const sourced = ({ image, src, sources }: Still) => {
         Array.filter(sources, ({ mime }) => mime === image.mime),
         Array.isReadonlyArrayNonEmpty,
     ).pipe(Option.map((rungs) => [...rungs, original]));
-    const hdr = Option.filter(Option.fromUndefinedOr(image.dynamicRange), MediaAsset.cases.image.fields.dynamicRange.schema.guards.High).pipe(
-        Option.filter(() => Array.isReadonlyArrayNonEmpty(sources)),
+    const hdr = (Array.isReadonlyArrayNonEmpty(sources) ? Option.filter(Option.fromUndefinedOr(image.dynamicRange), MediaAsset.cases.image.fields.dynamicRange.schema.guards.High) : Option.none()).pipe(
         Option.map(() => ({
             media: high,
             mime: image.mime,

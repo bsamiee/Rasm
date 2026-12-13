@@ -28,7 +28,7 @@ const ARTICLE_OPENER = /^(?:a|an|the)\s/iu;
 const TRAILING_PERIOD = /\.\s*$/u;
 const TRAILING_GLOBSTAR = /\/\*\*$/u;
 const NODE_CODEGEN = /\b(?:node|tsdown)\b/u;
-const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?<ext>[cm]?ts|tsx)$/u;
+const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?:[cm]?ts|tsx)$/u;
 const CSS_EXPORT = /^\.\/[^*]+\.css$/u;
 const WASM_TYPES_EXPORT = /^\.\/dist\/.+\.d\.mts$/u;
 const WASM_DEFAULT_EXPORT = /^\.\/dist\/.+\.mjs$/u;
@@ -36,9 +36,6 @@ const ROOT_SOURCE_EXPORT = /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u;
 const SUBPATH_EXPORT = /^\.\/[^*]+$/u;
 const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/u;
 const LEGACY_ENTRY_FIELDS = ['main', 'module', 'types', 'typings'] as const;
-const STRICT_SUB_OPTIONS = ['noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictFunctionTypes', 'strictNullChecks', 'strictPropertyInitialization', 'useUnknownInCatchVariables'] as const;
-const DIST_EXT: Record.ReadonlyRecord<string, string> = { ts: 'js', tsx: 'js', mts: 'mjs', cts: 'cjs' };
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 class PackageManifest extends Schema.Opaque<PackageManifest>()(
@@ -84,7 +81,7 @@ const TS_DEFAULT_OPTIONS: Record.ReadonlyRecord<string, (value: unknown, effecti
     types: (value) => Array.isArray(value) && value.length === 0,
     strict: (value) => value === true,
     alwaysStrict: (value) => value === true,
-    ...Struct.Record(STRICT_SUB_OPTIONS, (value: unknown, effective: CompilerOptions) => value === true && effective.strict !== false),
+    ...Struct.Record(['noImplicitAny', 'noImplicitThis', 'strictBindCallApply', 'strictFunctionTypes', 'strictNullChecks', 'strictPropertyInitialization', 'useUnknownInCatchVariables'], (value: unknown, effective: CompilerOptions) => value === true && effective.strict !== false),
     esModuleInterop: (value) => value === true,
     allowSyntheticDefaultImports: (value) => value === true,
     isolatedModules: (value, effective) => value === true && effective.verbatimModuleSyntax === true,
@@ -116,20 +113,7 @@ const collectStrings: (value: unknown) => readonly string[] = Match.type<unknown
     Match.orElse(Array.empty<string>),
 );
 
-const toDistPath = (sourcePath: string): Option.Option<string> =>
-    Option.fromNullishOr(SOURCE_EXPORT.exec(sourcePath)?.groups).pipe(
-        Option.flatMap(({ stem, ext }) => Option.all({ stem: Option.fromUndefinedOr(stem), mapped: Option.flatMap(Option.fromUndefinedOr(ext), (key) => Record.get(DIST_EXT, key)) })),
-        Option.map(({ stem, mapped }) => `./dist/${stem}.${mapped}`),
-    );
-
 const isPassthroughExport = (key: string): boolean => PASSTHROUGH_EXPORTS.has(key) || CSS_EXPORT.test(key);
-
-const isConditionalSubpath = (subpath: string, target: unknown): target is Record.ReadonlyRecord<string, string> => {
-    const prefix = `${subpath}/`;
-    return isPlainRecord(target) && Record.keys(target).length > 0 && Record.values(target).every((entry) => Predicate.isString(entry) && entry.startsWith(prefix) && Option.isSome(toDistPath(entry)) && !entry.slice(prefix.length).includes('/'));
-};
-
-const isTypesSubpath = (subpath: string, target: unknown): target is { readonly types: string } => isPlainRecord(target) && Record.keys(target).length === 1 && target['types'] === `${subpath}.d.ts`;
 
 const failing = (rows: readonly (readonly [failed: boolean, message: string])[]): readonly string[] => rows.flatMap(([failed, message]) => (failed ? [message] : []));
 
@@ -156,7 +140,12 @@ const isValidSourceExport = Match.type<{ readonly key: string; readonly target: 
     Match.when({ key: '.' }, ({ target, nonManifestExportCount }) => target === './plugin.ts' || (nonManifestExportCount === 1 && Predicate.isString(target) && ROOT_SOURCE_EXPORT.test(target))),
     Match.when({ key: './executors/*/executor' }, ({ target, manifest }) => manifest.executors !== undefined && target === './executors/*/executor.ts'),
     Match.when({ key: './generators/*/generator' }, ({ target, manifest }) => manifest.generators !== undefined && target === './generators/*/generator.ts'),
-    Match.orElse(({ key, target }) => SUBPATH_EXPORT.test(key) && (Predicate.isString(target) ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2) : isConditionalSubpath(key, target) || isTypesSubpath(key, target))),
+    Match.orElse(({ key, target }) => {
+        const prefix = `${key}/`;
+        return SUBPATH_EXPORT.test(key) && (Predicate.isString(target)
+            ? SOURCE_EXPORT.exec(target)?.groups?.['stem'] === key.slice(2)
+            : isPlainRecord(target) && (Record.keys(target).length === 1 && target['types'] === `${key}.d.ts` || Record.values(target).length > 0 && Record.values(target).every((entry) => Predicate.isString(entry) && entry.startsWith(prefix) && SOURCE_EXPORT.test(entry) && !entry.slice(prefix.length).includes('/'))));
+    }),
 );
 
 const check = {

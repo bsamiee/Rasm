@@ -38,23 +38,25 @@ const reason = Match.type<HttpClientError.HttpClientError>().pipe(
 const layerGotenberg = (service: URL) =>
     Layer.effect(
         Office,
-        Effect.map(HttpClient.HttpClient, (client) => {
-            const http = HttpClient.filterStatusOk(client);
-            return {
-                convert: Effect.fn('Office.convert')(
-                    function* (file: Source, { tagged, conformance }: Options = {}) {
-                        const response = yield* http.execute(
-                            HttpClientRequest.post(service).pipe(
-                                HttpClientRequest.appendUrl('/forms/libreoffice/convert'),
-                                HttpClientRequest.bodyFormDataRecord({ files: new File([file.bytes], file.name), nativeTaggedPdf: tagged, ...Option.fromUndefinedOr(conformance).pipe(Option.map(formats), Option.getOrUndefined) }),
-                            ),
-                        );
-                        return new Uint8Array(yield* response.arrayBuffer);
-                    },
-                    (effect, { name }) => Effect.mapError(effect, (error) => PdfError.of(reason(error), name, error)),
-                ),
-            };
-        }),
+        HttpClient.HttpClient.pipe(
+            Effect.map((client) => {
+                const http = HttpClient.filterStatusOk(client);
+                return {
+                    convert: Effect.fn('Office.convert')(
+                        function* (file: Source, { tagged, conformance }: Options = {}) {
+                            const response = yield* http.execute(
+                                HttpClientRequest.post(service).pipe(
+                                    HttpClientRequest.appendUrl('/forms/libreoffice/convert'),
+                                    HttpClientRequest.bodyFormDataRecord({ files: new File([file.bytes], file.name), nativeTaggedPdf: tagged, ...Option.fromUndefinedOr(conformance).pipe(Option.map(formats), Option.getOrUndefined) }),
+                                ),
+                            );
+                            return new Uint8Array(yield* response.arrayBuffer);
+                        },
+                        (effect, { name }) => Effect.mapError(effect, (error) => PdfError.of(reason(error), name, error)),
+                    ),
+                };
+            }),
+        ),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

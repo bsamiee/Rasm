@@ -36,6 +36,10 @@ const PackageTargets = Schema.Struct({
     nx: Schema.optionalKey(ProjectTargets),
 });
 
+const decodeTargetCommands = Schema.decodeUnknownOption(TargetCommands);
+const decodePackageTargets = Schema.decodeUnknownOption(PackageTargets);
+const decodeProjectTargets = Schema.decodeUnknownOption(ProjectTargets);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const PROJECT_VALIDATOR = new Ajv({ strict: false, allErrors: true });
@@ -44,8 +48,8 @@ const VALIDATE_PROJECT = PROJECT_VALIDATOR.compile(projectSchema);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const TARGET_SOURCES = [
-    { filename: 'package.json', prefix: 'nx.targets', decode: (parsed: unknown) => Schema.decodeUnknownOption(PackageTargets)(parsed).pipe(Option.flatMapNullishOr(({ nx }) => nx?.targets)) },
-    { filename: 'project.json', prefix: 'targets', decode: (parsed: unknown) => Schema.decodeUnknownOption(ProjectTargets)(parsed).pipe(Option.flatMapNullishOr(Struct.get('targets'))) },
+    { filename: 'package.json', prefix: 'nx.targets', decode: (parsed: unknown) => decodePackageTargets(parsed).pipe(Option.flatMapNullishOr(({ nx }) => nx?.targets)) },
+    { filename: 'project.json', prefix: 'targets', decode: (parsed: unknown) => decodeProjectTargets(parsed).pipe(Option.flatMapNullishOr(Struct.get('targets'))) },
 ] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -101,7 +105,7 @@ const rule = createConformanceRule({
                 .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
             ...declaredTargets
                 .filter(({ configuration }) =>
-                    Option.exists(Schema.decodeUnknownOption(TargetCommands)(configuration), (target) =>
+                    Option.exists(decodeTargetCommands(configuration), (target) =>
                         (Predicate.isString(target)
                             ? [target]
                             : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands = [] }) => [...Array.fromNullishOr(command), ...commands.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command)))])

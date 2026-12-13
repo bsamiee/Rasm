@@ -18,7 +18,6 @@ import { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Current = Effect.Success<typeof Target.current>;
 type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'key' | 'text'>; Button: { readonly button: NonNullable<(typeof Action.Step.cases.pointer.Type)['button']> }; Wheel: object }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -73,65 +72,7 @@ const isBatchable = Action.Step.match({
 const ended = ({ outcomes }: { readonly outcomes: readonly Result.Result<typeof Action.StepOutcome.Type, unknown>[] }) => outcomes.some((outcome) => Result.isFailure(outcome) || Terminal[outcome.success.proof].ends);
 const responding = Instance.State.matchOrElse({ running: ({ status }) => Instance.State.Status.guards.responding(status) }, Function.constFalse);
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
-const read = (target: Current) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
-const resolve = (target: Current, state: Instance['state'], { index, step }: { readonly index: number; readonly step: Tool.Parameters<typeof Tools.act>['steps'][number] }) => {
-    const { instance } = target.live;
-    const plain = { index, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<typeof InterfaceDescription.Operation.Type>() };
-    const entry = (sent: typeof Action.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
-    const prepareTarget = Effect.fnUntraced(function* (at: number | string) {
-        const node = yield* InterfaceIndex.reach(target, at);
-        const held = yield* read(target);
-        const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
-        const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
-        const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
-        return { node, held, ref, opening };
-    });
-    return Match.valueTags(step, {
-        hold: (held) => Effect.succeed([entry(held)]),
-        key: ({ at, ...keyed }) => UndefinedOr.match(at, { onUndefined: () => Effect.succeed([entry(keyed)]), onDefined: (aim) => Effect.map(prepareTarget(aim), ({ ref, opening }) => [...opening, entry({ ...keyed, at: ref })]) }),
-        pointer: Effect.fnUntraced(function* ({ in: within, _tag, ...pointing }) {
-            const point = yield* View.point(target, { state, within });
-            const aim = Match.type<typeof pointing.pointer>().pipe(
-                Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(prepareTarget(at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
-                Match.orElse((sample) =>
-                    point(Tuple.pick(sample, [0, 1])).pipe(
-                        Result.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
-                        Effect.fromResult,
-                    ),
-                ),
-            );
-            const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim, { concurrency: 'unbounded' });
-            const [first, ...rest] = aims;
-            const held = yield* read(target);
-            const regions = InterfaceIndex.list(held)
-                .values()
-                .flatMap(({ element }) => Option.toArray(Option.all({ ref: Option.some(element.ref), locator: InterfaceIndex.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) })));
-            const { at } = first;
-            const canvas = Option.fromUndefinedOr(regions.find(Predicate.isNumber(at) ? ({ ref }) => ref === at : ({ frame: [[left, top], [width, height]] }) => at[0] >= left && at[0] < left + width && at[1] >= top && at[1] < top + height));
-            const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: ({ frame: [[left, top], [width, height]] }) => Tuple.make(left + width / 2, top + height / 2) }) : at;
-            const path = rest.map(Struct.get('at'));
-            const [refs, samples] = Array.partition(path, (each) => (Predicate.isNumber(each) ? Result.succeed(each) : Result.fail(each)));
-            const operation = Predicate.isNumber(pointer) || Array.isReadonlyArrayNonEmpty(refs) ? Option.none() : Option.flatMap(canvas, ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...pointing, pointer, path: samples } }, isPointerOperation));
-            return [...aims.flatMap(Struct.get('opening')), entry({ _tag, ...pointing, pointer, path, ...Array.match(Array.dedupe(aims.flatMap(Struct.get('windows'))), { onEmpty: () => ({}), onNonEmpty: (windows) => ({ windows }) }) }, { operation })];
-        }),
-        press: Effect.fnUntraced(function* (pressed) {
-            const { node, held, ref, opening } = yield* prepareTarget(pressed.at);
-            const implicit = pressed.action === undefined;
-            const learned = implicit ? locate(node) : Option.none();
-            const passed = Option.flatMap(learned, (at) => Option.filter(held.map.route(at), isFrom));
-            return [
-                ...opening,
-                entry(
-                    { ...pressed, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
-                    {
-                        proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                        operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) ? { to: pressed.to } : {}) })) : Option.none(),
-                    },
-                ),
-            ];
-        }),
-    });
-};
+const read = (target: Effect.Success<typeof Target.current>) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -152,22 +93,86 @@ const Act = {
                     const resolved = yield* Stream.fromIterable(rest).pipe(
                         Stream.mapAccumEffect(
                             () => HashSet.empty<Contact>(),
-                            Effect.fnUntraced(function* (held, each) {
-                                const outcome = yield* resolve(target, state, each).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
-                                const nextHeld = Result.match(outcome, {
-                                    onFailure: () => HashSet.empty<Contact>(),
-                                    onSuccess: (entries) =>
-                                        Array.reduce(
-                                            Array.filterMap(
-                                                entries,
-                                                Filter.fromPredicateOption(({ step }) => edgeContact(step)),
-                                            ),
-                                            held,
-                                            (current, [edge, contact]) => Edges[edge](current, contact),
-                                        ),
-                                });
-                                return [nextHeld, [{ outcome, held: nextHeld }]] as const;
-                            }),
+                            Effect.fnUntraced(
+                                function* (_: HashSet.HashSet<Contact>, { index, step }: (typeof rest)[number]) {
+                                    const { instance } = target.live;
+                                    const plain = { index, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<typeof InterfaceDescription.Operation.Type>() };
+                                    const entry = (sent: typeof Action.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
+                                    const prepareTarget = Effect.fnUntraced(function* (at: number | string) {
+                                        const node = yield* InterfaceIndex.reach(target, at);
+                                        const held = yield* read(target);
+                                        const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
+                                        const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
+                                        const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
+                                        return { node, held, ref, opening };
+                                    });
+                                    return yield* Match.valueTags(step, {
+                                        hold: (held) => Effect.succeed([entry(held)]),
+                                        key: ({ at, ...keyed }) => UndefinedOr.match(at, { onUndefined: () => Effect.succeed([entry(keyed)]), onDefined: (aim) => Effect.map(prepareTarget(aim), ({ ref, opening }) => [...opening, entry({ ...keyed, at: ref })]) }),
+                                        pointer: Effect.fnUntraced(function* ({ in: within, _tag, ...pointing }) {
+                                            const point = yield* View.point(target, { state, within });
+                                            const aim = Match.type<typeof pointing.pointer>().pipe(
+                                                Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(prepareTarget(at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
+                                                Match.orElse((sample) =>
+                                                    point(Tuple.pick(sample, [0, 1])).pipe(
+                                                        Result.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
+                                                        Effect.fromResult,
+                                                    ),
+                                                ),
+                                            );
+                                            const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim, { concurrency: 'unbounded' });
+                                            const [first, ...remaining] = aims;
+                                            const held = yield* read(target);
+                                            const regions = InterfaceIndex.list(held)
+                                                .values()
+                                                .flatMap(({ element }) => Option.toArray(Option.all({ ref: Option.some(element.ref), locator: InterfaceIndex.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) })));
+                                            const { at } = first;
+                                            const canvas = Option.fromUndefinedOr(regions.find(Predicate.isNumber(at) ? ({ ref }) => ref === at : ({ frame: [[left, top], [width, height]] }) => at[0] >= left && at[0] < left + width && at[1] >= top && at[1] < top + height));
+                                            const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: ({ frame: [[left, top], [width, height]] }) => Tuple.make(left + width / 2, top + height / 2) }) : at;
+                                            const path = remaining.map(Struct.get('at'));
+                                            const [refs, samples] = Array.partition(path, (each) => (Predicate.isNumber(each) ? Result.succeed(each) : Result.fail(each)));
+                                            const operation = Predicate.isNumber(pointer) || Array.isReadonlyArrayNonEmpty(refs) ? Option.none() : Option.flatMap(canvas, ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...pointing, pointer, path: samples } }, isPointerOperation));
+                                            return [...aims.flatMap(Struct.get('opening')), entry({ _tag, ...pointing, pointer, path, ...Array.match(Array.dedupe(aims.flatMap(Struct.get('windows'))), { onEmpty: () => ({}), onNonEmpty: (windows) => ({ windows }) }) }, { operation })];
+                                        }),
+                                        press: Effect.fnUntraced(function* (pressed) {
+                                            const { node, held, ref, opening } = yield* prepareTarget(pressed.at);
+                                            const implicit = pressed.action === undefined;
+                                            const learned = implicit ? locate(node) : Option.none();
+                                            const passed = Option.flatMap(learned, (at) => Option.filter(held.map.route(at), isFrom));
+                                            return [
+                                                ...opening,
+                                                entry(
+                                                    { ...pressed, at: ref, ...Option.match(passed, { onNone: () => ({}), onSome: (from) => ({ from }) }) },
+                                                    {
+                                                        proving: Option.map(learned, (found) => ({ at: found, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
+                                                        operation: implicit ? Option.map(InterfaceIndex.route(held, ref), (locator) => ({ _tag: pressed._tag, locator, ...(isValue(pressed.to) ? { to: pressed.to } : {}) })) : Option.none(),
+                                                    },
+                                                ),
+                                            ];
+                                        }),
+                                    });
+                                },
+                                (value, held) =>
+                                    value.pipe(
+                                        Effect.mapError(AutomationError.normalize),
+                                        Effect.result,
+                                        Effect.map((outcome) => {
+                                            const nextHeld = Result.match(outcome, {
+                                                onFailure: () => HashSet.empty<Contact>(),
+                                                onSuccess: (entries) =>
+                                                    Array.reduce(
+                                                        Array.filterMap(
+                                                            entries,
+                                                            Filter.fromPredicateOption(({ step }) => edgeContact(step)),
+                                                        ),
+                                                        held,
+                                                        (current, [edge, contact]) => Edges[edge](current, contact),
+                                                    ),
+                                            });
+                                            return [nextHeld, [{ outcome, held: nextHeld }]] as const;
+                                        }),
+                                    ),
+                            ),
                         ),
                         Stream.takeUntil(({ outcome, held }) => Result.isFailure(outcome) || outcome.success.some(({ operation }) => Option.isSome(operation)) || (HashSet.isEmpty(held) && !outcome.success.every(({ step }) => isBatchable(step)))),
                         Stream.map(Struct.get('outcome')),

@@ -38,7 +38,7 @@ public sealed class CpuCounterHandler : IterationHandler<CounterMark> {
     protected override Fin<CounterMark> Mark(EventOpcode edge) =>
         (_process ? DarwinKernel.ProcessCounts() : DarwinKernel.ThreadCounts()).Map(static counts => new CounterMark { Thread = Environment.CurrentManagedThreadId, Counts = counts });
 
-    private protected override ValueTask<CaseReading> Closed(Seq<(CounterMark Start, CounterMark Stop, long Operations)> windows, CancellationToken cancellationToken) =>
+    private protected override ValueTask<CaseReading> ClosedAsync(Seq<(CounterMark Start, CounterMark Stop, long Operations)> windows, CancellationToken cancellationToken) =>
         ValueTask.FromResult(!_process && windows.Exists(static window => window.Start.Thread != window.Stop.Thread)
             ? throw new InvalidDataException("An actual iteration started and stopped on different threads, so its thread counters span two threads.")
             : Reading(windows.Map(static window => (Counts: window.Stop.Counts - window.Start.Counts, window.Operations))));
@@ -52,7 +52,7 @@ public sealed class CpuCounterHandler : IterationHandler<CounterMark> {
                 None: () => Counted(deltas));
 
     private static CaseReading Counted(Seq<(LevelCounts Counts, long Operations)> deltas) =>
-        CaseReading.Empty
+        new CaseReading()
             .Sampled("instructions", deltas.Map(static delta => (double)delta.Counts.Total.Instructions / delta.Operations))
             .Sampled("cycles", deltas.Map(static delta => (double)delta.Counts.Total.Cycles / delta.Operations))
             .Placed("p_core_ratio", Share(deltas.Map(static delta => delta.Counts)));

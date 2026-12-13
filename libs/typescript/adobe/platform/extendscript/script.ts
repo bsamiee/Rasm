@@ -12,15 +12,15 @@ const HEADER = ['(function (self) {'] as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Line = Schema.String.check(Schema.isPattern(/^[^\n]+$/u));
-const Diagnostic = Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/u)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]);
-const Mapping = Schema.fromJsonString(
+const decodeDiagnostic = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['  x ', Line, '\n', Schema.String.check(Schema.isPattern(/^ +$/u)), ',-[', Line, ':', Schema.Int, ':', Schema.Int, ']', Schema.String]));
+const decodeMapping = Schema.decodeEffect(Schema.fromJsonString(
     Schema.Struct({
         version: Schema.Int,
         mappings: Schema.String,
         ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable, Schema.withDecodingDefaultKey(Effect.sync(() => [])))),
         ...Struct.Record(['file', 'sourceRoot'], Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))),
     }),
-);
+));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,10 +36,10 @@ const ExtendScript = {
         const jsc = { output: { charset: 'ascii' } as const, assumptions: { iterableIsArray: true } };
         const output = yield* Effect.try({
             try: () => transformSync(code, { filename, isModule: false, env: env ?? { targets: { ie: '6' }, exclude: ['transform-typeof-symbol'] }, jsc, sourceMaps: true }),
-            catch: (cause) => Option.match(Schema.decodeUnknownOption(Diagnostic)(cause), { onNone: () => ObjectModelError.refused(`transform of ${filename}`), onSome: (parts) => ObjectModelError.thrown(parts[1], Option.some(parts[7])) })(cause),
+            catch: (cause) => Option.match(decodeDiagnostic(cause), { onNone: () => ObjectModelError.refused(`transform of ${filename}`), onSome: (parts) => ObjectModelError.thrown(parts[1], Option.some(parts[7])) })(cause),
         });
         const map = yield* Effect.fromNullishOr(output.map).pipe(Effect.orDie);
-        const source = new SourceMap(yield* Schema.decodeEffect(Mapping)(map).pipe(Effect.orDie));
+        const source = new SourceMap(yield* decodeMapping(map).pipe(Effect.orDie));
         return {
             code: UndefinedOr.match(env, {
                 onDefined: () => output.code,

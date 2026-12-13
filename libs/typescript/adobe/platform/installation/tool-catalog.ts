@@ -4,7 +4,7 @@ import { Url } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Catalog = Schema.fromJsonString(
+const decodeToolCatalog = Schema.decodeEffect(Schema.fromJsonString(
     Schema.Struct({
         meta: Schema.Struct({ host: Schema.String }),
         items: Schema.Array(
@@ -16,7 +16,7 @@ const Catalog = Schema.fromJsonString(
             }),
         ),
     }),
-);
+));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +25,7 @@ const readToolCatalog = Effect.fnUntraced(function* (product: Pick<Installation,
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(yield* path.fromFileUrl(product.url), 'Contents', 'Required', 'UXP');
     const listed = yield* schemes.size === 0 ? Effect.succeed(Array.empty<string>()) : files.glob(PathFilter.select('**/com.adobe.unifiedpanel/locale/en/*/curatedContent.json', { dot: true }), { root });
-    const decoded = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(Schema.decodeEffect(Catalog))), { concurrency: 'unbounded' });
+    const decoded = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(decodeToolCatalog)), { concurrency: 'unbounded' });
     return decoded
         .values()
         .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))

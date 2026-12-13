@@ -42,7 +42,9 @@ class ChromeIcons extends Schema.Class<ChromeIcons, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decode = (sizes: Sizes) => Schema.decodeEffect(Entries)(Record.toEntries(sizes));
+const decode = (sizes: Sizes) => decodeEntries(Record.toEntries(sizes));
+
+const decodeEntries = Schema.decodeEffect(Entries);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

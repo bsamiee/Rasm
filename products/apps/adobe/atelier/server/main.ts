@@ -5,8 +5,8 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
-import { Host } from '@rasm/darwin/host';
-import { Launchd } from '@rasm/darwin/launchd';
+import { hostLayer } from '@rasm/darwin/host';
+import { Launchd, launchdLayer } from '@rasm/darwin/launchd';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
@@ -28,7 +28,9 @@ import { Declarations } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
+
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 Effect.gen(function* () {
     const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;
@@ -76,7 +78,7 @@ Effect.gen(function* () {
                         run: yield* makeScriptRunner(links, identifier),
                     },
                     render: Effect.fnUntraced(function* (row, id) {
-                        const [target, { client }] = yield* Effect.all([Schema.decodeEffect(Specifier.FromString)(id), links.peers.pipe(Effect.flatMap((peers) => SearchError.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                        const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.peers.pipe(Effect.flatMap((peers) => SearchError.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
                         return { image: (yield* client.render({ target })).image, title: target.leaf };
                     }),
                     logs: applications.logs,
@@ -92,4 +94,4 @@ Effect.gen(function* () {
         ).pipe(Layer.provide(Layer.provideMerge(Declarations.layer, Applications.layer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(Launchd.layer, Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));
+}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(launchdLayer, hostLayer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));

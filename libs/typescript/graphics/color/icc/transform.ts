@@ -123,7 +123,7 @@ class IccTransform implements Disposable {
             onNone: () => Result.fail(ColorError.of({ _tag: 'Transform' }, color.space.id)),
             onSome: ({ input, output }) =>
                 this.convertChannels(color.to(input).coords.map((coord) => coord ?? 0)).pipe(
-                    Result.flatMap((channels) => Result.mapError(Schema.decodeUnknownResult(Color.fields.coords)(channels), ColorError.from({ _tag: 'Transform' }, color.space.id))),
+                    Result.flatMap((channels) => Result.mapError(decodeCoordinates(channels), ColorError.from({ _tag: 'Transform' }, color.space.id))),
                     Result.map((coords) => Color.of(output, coords, color.alpha)),
                 ),
         });
@@ -149,7 +149,7 @@ class IccTransform implements Disposable {
                     Result.map(requireRgb(this.outputChannels), () => ({ channels, run: (lut: jsColorEngine.Transform, data: typeof Integer.Type, pixels: number) => jsColorEngine.alpha.premultiply(lut.array<Uint8ClampedArray | Uint16Array>(jsColorEngine.alpha.unpremultiply(data, pixels), true, true), pixels) })),
             });
             const layout = yield* Match.value(input).pipe(
-                Match.when(Schema.is(Raster), (raster) =>
+                Match.when(isRaster, (raster) =>
                     Result.gen(this, function* () {
                         yield* requireRgb(this.inputChannels);
                         yield* Result.liftPredicate(
@@ -158,7 +158,7 @@ class IccTransform implements Disposable {
                             (space) => ColorError.of({ _tag: 'Profile' }, space.id),
                         );
                         const channels = LAYOUT[raster.channels._tag];
-                        const data = yield* Result.liftPredicate(raster.reorder(channels.order).data, Schema.is(Integer), (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag]));
+                        const data = yield* Result.liftPredicate(raster.reorder(channels.order).data, isIntegerArray, (held: Raster['data']) => ColorError.of({ _tag: 'Transform' }, held[Symbol.toStringTag]));
                         return { channels, data, pixels: raster.width * raster.height, space: Option.some(raster.space), raster: Option.some(raster) };
                     }),
                 ),
@@ -233,6 +233,10 @@ const requireRgb = (channels: number) =>
         (count) => count === LAYOUT.Opaque.order.length,
         (received) => ColorError.of({ _tag: 'Range', expected: LAYOUT.Opaque.order.length, received }, 'channels'),
     );
+
+const decodeCoordinates = Schema.decodeUnknownResult(Color.fields.coords);
+const isRaster = Schema.is(Raster);
+const isIntegerArray = Schema.is(Integer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

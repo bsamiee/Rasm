@@ -13,9 +13,7 @@ const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecif
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/do-script.test/HostLibrary') {
-    static readonly layer = Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) }).pipe(Layer.effect(HostLibrary));
-}
+class HostLibrary extends Context.Service<HostLibrary, string>()('@rasm/test-indesign/do-script.test/HostLibrary') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,7 +59,7 @@ const ran = (step: () => void): void => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(HostLibrary.layer)('InDesign do script body', (methods) => {
+it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.filename }, '@rasm/extendscript/host.es5', 'host'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) }).pipe(Layer.effect(HostLibrary)))('InDesign do script body', (methods) => {
     methods.effect(
         'runs as one undo step under its caller label with dialogs off, restores interaction level, and answers its value',
         Effect.fnUntraced(function* () {

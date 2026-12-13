@@ -250,7 +250,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
 
     static readonly fromDtcg = (json: string, extensionKey?: string) =>
         Result.gen(function* () {
-            const document = yield* Result.mapError(Schema.decodeResult(Document)(json), ColorError.from({ _tag: 'Codec' }, 'dtcg'));
+            const document = yield* Result.mapError(decodeDocument(json), ColorError.from({ _tag: 'Codec' }, 'dtcg'));
             const type = typed(document, undefined);
             const index = new Map(leaves('', document, type).map((leaf) => [leaf.name, leaf] as const));
             const resolved = (leaf: Leaf, seen: ReadonlySet<string>): Result.Result<Leaf, ColorError> =>
@@ -259,8 +259,7 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                     Option.match({
                         onNone: () => Result.succeed(leaf),
                         onSome: ({ token, path }) =>
-                            Option.fromUndefinedOr(index.get(path)).pipe(
-                                Option.filter(() => !seen.has(path)),
+                            (seen.has(path) ? Option.none() : Option.fromUndefinedOr(index.get(path))).pipe(
                                 Result.fromOption(ColorError.from({ _tag: 'Codec' }, leaf.name)),
                                 Result.flatMap((target) => resolved(target, seen.union(new Set([path])))),
                                 Result.map((found) => ({ ...leaf, value: { ...token, $value: Predicate.isReadonlyObject(found.value) ? found.value['$value'] : undefined }, type: leaf.type ?? found.type })),
@@ -505,7 +504,7 @@ const decodeToken = Schema.decodeUnknownResult(Token);
 
 const decodeExtension = Schema.decodeUnknownResult(Schema.UndefinedOr(Extension));
 
-const aseFail = (cause?: unknown) => (Schema.is(ColorError)(cause) ? cause : ColorError.of({ _tag: 'Codec' }, 'ase', cause));
+const aseFail = (cause?: unknown) => (isColorError(cause) ? cause : ColorError.of({ _tag: 'Codec' }, 'ase', cause));
 
 const aseSwatch = (body: ReadonlyUint8Array) => Result.try({ try: () => ASE_SWATCH.decode(body), catch: aseFail });
 
@@ -520,6 +519,9 @@ const leaves = (prefix: string, node: Record.ReadonlyRecord<string, unknown>, ty
             const name = key === '$root' && String.isNonEmpty(prefix) ? prefix : [prefix, key].filter(String.isNonEmpty).join('.');
             return Predicate.isReadonlyObject(value) && !Record.has(value, '$value') ? leaves(name, value, typed(value, type)) : [{ name, value, type: typed(value, type) }];
         });
+
+const decodeDocument = Schema.decodeResult(Document);
+const isColorError = Schema.is(ColorError);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -51,7 +51,9 @@ const REQUESTS = 'requests';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isOpenError = (error: unknown): error is Socket.SocketError => Socket.isSocketError(error) && Schema.is(Socket.SocketOpenError)(error.reason);
+const isOpenError = (error: unknown): error is Socket.SocketError => Socket.isSocketError(error) && error.reason._tag === 'SocketOpenError';
+const isHttpSecurityError = Schema.is(HttpSecurityError);
+const isRpcError = Schema.is(RpcError);
 
 const serves =
     <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) =>
@@ -103,8 +105,8 @@ const buildFixedRedial = <X>(delayInput: Duration.Input) => {
 const connect = Effect.fnUntraced(
     function* <A, X, Y>(href: string, options: NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>, handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
         const { reader, writer } = yield* Socket.makeWebSocket(href, options);
-        const [opened, superseded] = yield* Effect.all([Effect.mapError(reader, (error) => (Schema.is(Socket.SocketOpenError)(error.reason) ? error : Socket.SocketError.make({ reason: Socket.SocketOpenError.make({ kind: 'Unknown', cause: error }) }))), Ref.make(false)]);
-        const pull = Effect.tapError(opened.pull, ({ reason }) => Ref.set(superseded, Schema.is(Socket.SocketCloseError)(reason) && reason.code === SUPERSEDED.code));
+        const [opened, superseded] = yield* Effect.all([Effect.mapError(reader, (error) => (error.reason._tag === 'SocketOpenError' ? error : Socket.SocketError.make({ reason: Socket.SocketOpenError.make({ kind: 'Unknown', cause: error }) }))), Ref.make(false)]);
+        const pull = Effect.tapError(opened.pull, ({ reason }) => Ref.set(superseded, reason._tag === 'SocketCloseError' && reason.code === SUPERSEDED.code));
         yield* handler(Socket.make({ reader: Effect.succeed({ ...opened, pull }), writer }));
         return yield* Ref.get(superseded);
     },
@@ -227,8 +229,8 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
             return yield* Result.match(gate, {
                 onFailure: (failure) =>
                     Match.value<unknown>(failure).pipe(
-                        Match.when(Schema.is(HttpSecurityError), (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
-                        Match.when(Schema.is(RpcError), (error) => {
+                        Match.when(isHttpSecurityError, (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
+                        Match.when(isRpcError, (error) => {
                             const response = Problem.blank(error.status, {
                                 ...Option.fromUndefinedOr(RpcError.fields.reason.matchOrElse(error.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined)).pipe(
                                     Option.map((detail) => ({ detail })),

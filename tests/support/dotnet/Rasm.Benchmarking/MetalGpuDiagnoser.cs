@@ -13,11 +13,11 @@ internal readonly record struct Completion(double GpuSeconds, double ScheduleSec
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class MetalGpuDiagnoser : CaseDiagnoser {
-    private MetalGpuDiagnoser() : base(nameof(MetalGpuDiagnoser)) => _ = CommandBuffers.Listener;
+    private MetalGpuDiagnoser() : base(nameof(MetalGpuDiagnoser)) => _ = CommandBuffers.Shared;
 
     public static MetalGpuDiagnoser Default { get; } = new();
 
-    public static void ExpectCommandBuffers(int count = 1) => CommandBuffers.Expect(count);
+    public static void ExpectCommandBuffers(int count = 1) => CommandBuffers.Shared.Expect(count);
 
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(MetalGpuHandler), serializedConfig: null);
 }
@@ -25,21 +25,21 @@ public sealed class MetalGpuDiagnoser : CaseDiagnoser {
 public sealed class MetalGpuHandler : IterationHandler<long> {
     private (long Expected, long Failures) _base;
 
-    protected override Fin<long> Mark(EventOpcode edge) => CommandBuffers.Expected;
+    protected override Fin<long> Mark(EventOpcode edge) => CommandBuffers.Shared.Expected;
 
-    private protected override async ValueTask Opened(CancellationToken cancellationToken) {
-        await CommandBuffers.Drained(exact: false, cancellationToken).ConfigureAwait(false);
-        _base = CommandBuffers.Rebased();
+    private protected override async ValueTask OpenedAsync(CancellationToken cancellationToken) {
+        await CommandBuffers.Shared.DrainedAsync(exact: false, cancellationToken).ConfigureAwait(false);
+        _base = CommandBuffers.Shared.Rebased();
     }
 
-    private protected override async ValueTask<CaseReading> Closed(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
-        await CommandBuffers.Drained(exact: true, cancellationToken).ConfigureAwait(false);
-        Seq<Completion> completions = CommandBuffers.Taken();
-        return (CommandBuffers.Failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
+    private protected override async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
+        await CommandBuffers.Shared.DrainedAsync(exact: true, cancellationToken).ConfigureAwait(false);
+        Seq<Completion> completions = CommandBuffers.Shared.Taken();
+        return (CommandBuffers.Shared.Failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
             ( > 0L and var failures, _) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failures} Metal command buffers failed during the actual stage.")),
-            (_, var idle) when idle == windows.Count => CaseReading.Empty,
+            (_, var idle) when idle == windows.Count => new CaseReading(),
             (_, > 0) => throw new InvalidDataException("An actual iteration committed no command buffer it reported through ExpectCommandBuffers, while others did."),
-            _ => CaseReading.Empty
+            _ => new CaseReading()
                 .Sampled("gpu_ns", Windowed(windows, completions, static completion => completion.GpuSeconds))
                 .Sampled("schedule_ns", Windowed(windows, completions, static completion => completion.ScheduleSeconds)),
         };
@@ -49,9 +49,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
         windows.Map(window => completions.Skip((int)(window.Start - _base.Expected)).Take((int)(window.Stop - window.Start)).Sum(seconds) * 1e9d / window.Operations);
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class CommandBuffers {
+internal sealed class CommandBuffers : IDisposable {
 
     // --- [CONSTANTS]
 
@@ -61,37 +59,43 @@ internal static class CommandBuffers {
     private const string GpuFailures = "rasm.metal.gpu.failures";
 
     private static readonly TimeSpan s_drainTimeout = TimeSpan.FromSeconds(30);
-    private static readonly Lock s_gate = new();
+    private readonly Lock _gate = new();
+    private readonly MeterListener _listener;
+    private readonly ThreadLocal<double> _gpuSeconds = new();
 
-    private static long s_expected;
-    private static long s_completed;
-    private static long s_failures;
-    private static Seq<Completion> s_completions = [];
-    private static Option<(long Target, TaskCompletionSource Reached)> s_waiter;
+    private long _expected;
+    private long _completed;
+    private long _failures;
+    private Seq<Completion> _completions = [];
+    private Option<(long Target, TaskCompletionSource Reached)> _waiter;
 
-    [ThreadStatic]
-    private static double t_gpuSeconds;
-
-    internal static MeterListener Listener { get; } = Listening();
+    internal static CommandBuffers Shared { get; } = new();
 
     // --- [LEDGER]
 
-    internal static long Expected => Interlocked.Read(ref s_expected);
+    internal long Expected => Interlocked.Read(ref _expected);
 
-    internal static long Failures => Interlocked.Read(ref s_failures);
+    internal long Failures => Interlocked.Read(ref _failures);
 
-    internal static Unit Expect(int count) {
+    internal void Expect(int count) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
-        _ = Interlocked.Add(ref s_expected, count);
-        return unit;
+        _ = Interlocked.Add(ref _expected, count);
     }
 
-    internal static async ValueTask Drained(bool exact, CancellationToken cancellationToken) {
-        (long target, Task reached) = Awaited(Expected);
+    internal async ValueTask DrainedAsync(bool exact, CancellationToken cancellationToken) {
+        long target = Expected;
+        TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate) {
+            _waiter = _completed < target ? Some((target, reached)) : None;
+            _ = _waiter.IsNone && reached.TrySetResult();
+        }
         try {
-            await reached.WaitAsync(s_drainTimeout, TimeProvider.System, cancellationToken).ConfigureAwait(false);
+            await reached.Task.WaitAsync(s_drainTimeout, cancellationToken).ConfigureAwait(false);
         } catch (TimeoutException error) {
             throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal completions stopped at {Completed} of {target} expected command buffers."), error);
+        } finally {
+            lock (_gate)
+                _waiter = _waiter.Filter(waiter => waiter.Reached != reached);
         }
         _ = (exact, Completed) switch {
             (true, var completed) when completed != target => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
@@ -100,44 +104,41 @@ internal static class CommandBuffers {
         };
     }
 
-    internal static (long Expected, long Failures) Rebased() {
-        lock (s_gate) {
-            (s_completions, s_completed) = ([], Expected);
-            return (s_completed, Failures);
+    internal (long Expected, long Failures) Rebased() {
+        lock (_gate) {
+            (_completions, _completed) = ([], Expected);
+            return (_completed, Failures);
         }
     }
 
-    internal static Seq<Completion> Taken() {
-        lock (s_gate) {
-            (Seq<Completion> taken, s_completions) = (s_completions, []);
+    internal Seq<Completion> Taken() {
+        lock (_gate) {
+            (Seq<Completion> taken, _completions) = (_completions, []);
             return taken;
         }
     }
 
-    private static long Completed {
+    private long Completed {
         get {
-            lock (s_gate)
-                return s_completed;
-        }
-    }
-
-    private static (long Target, Task Reached) Awaited(long target) {
-        lock (s_gate) {
-            s_waiter = s_completed >= target ? None : Some((target, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)));
-            return (target, s_waiter.Map(static waiter => waiter.Reached.Task).IfNone(Task.CompletedTask));
+            lock (_gate)
+                return _completed;
         }
     }
 
     // --- [MEASUREMENTS]
 
-    private static MeterListener Listening() {
-        MeterListener listener = new() {
+    private CommandBuffers() {
+        _listener = new MeterListener {
             InstrumentPublished = static (instrument, listener) => _ = instrument.Meter.Name is MeterName ? Enabled(listener, instrument) : unit,
         };
-        listener.SetMeasurementEventCallback<double>(static (instrument, value, _, _) => Measured(instrument.Name, value));
-        listener.SetMeasurementEventCallback<long>(static (instrument, value, _, _) => _ = instrument.Name is GpuFailures ? Interlocked.Add(ref s_failures, value) : 0L);
-        listener.Start();
-        return listener;
+        _listener.SetMeasurementEventCallback<double>((instrument, value, _, _) => Measured(instrument.Name, value));
+        _listener.SetMeasurementEventCallback<long>((instrument, value, _, _) => _ = instrument.Name is GpuFailures ? Interlocked.Add(ref _failures, value) : 0L);
+        _listener.Start();
+    }
+
+    public void Dispose() {
+        _listener.Dispose();
+        _gpuSeconds.Dispose();
     }
 
     private static Unit Enabled(MeterListener listener, Instrument instrument) {
@@ -145,22 +146,22 @@ internal static class CommandBuffers {
         return unit;
     }
 
-    private static void Measured(string instrument, double seconds) =>
+    private void Measured(string instrument, double seconds) =>
         _ = instrument switch {
             GpuDuration => Held(seconds),
-            ScheduleDuration => Recorded(new Completion(t_gpuSeconds, seconds)),
+            ScheduleDuration => Recorded(new Completion(_gpuSeconds.Value, seconds)),
             _ => unit,
         };
 
-    private static Unit Held(double seconds) {
-        t_gpuSeconds = seconds;
+    private Unit Held(double seconds) {
+        _gpuSeconds.Value = seconds;
         return unit;
     }
 
-    private static Unit Recorded(Completion completion) {
-        lock (s_gate) {
-            (s_completions, s_completed) = (s_completions.Add(completion), s_completed + 1L);
-            s_waiter = s_waiter.Bind(static waiter => s_completed >= waiter.Target && waiter.Reached.TrySetResult() ? None : Some(waiter));
+    private Unit Recorded(Completion completion) {
+        lock (_gate) {
+            (_completions, _completed) = (_completions.Add(completion), _completed + 1L);
+            _waiter = _waiter.Bind(waiter => _completed >= waiter.Target && waiter.Reached.TrySetResult() ? None : Some(waiter));
         }
         return unit;
     }

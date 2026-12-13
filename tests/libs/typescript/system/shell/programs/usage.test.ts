@@ -5,7 +5,7 @@ import { Usage } from '@rasm/shell/programs/usage';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, Layer, Option, Schema, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/dialects';
+import { Dialects, dialectsLayer } from '#/dialects';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ const parse = Effect.fnUntraced(function* (program: string, words: readonly stri
     return Option.getOrThrow(Array.findFirst(invocations, (invocation) => invocation.runs(program))).arguments;
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 describe('usage lookups', () => {
     it('rejects duplicate spellings across distinct flag declarations', () => {
@@ -147,7 +147,7 @@ describe('usage lookups', () => {
     });
 });
 
-it.layer(Dialects.layer, { excludeTestServices: true })('argument bindings', (suite) => {
+it.layer(dialectsLayer, { excludeTestServices: true })('argument bindings', (suite) => {
     suite.layer(programs)('caller usage', (cases) => {
         cases.effect.each([
             {

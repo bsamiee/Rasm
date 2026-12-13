@@ -5,8 +5,8 @@ import process from 'node:process';
 import { Format } from '@rasm/format/format';
 import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
-import { Ffi } from '#/ffi';
-import { CoreFoundation } from '#/frameworks/core-foundation';
+import { Ffi, ffiLayer } from '#/ffi';
+import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -188,10 +188,12 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             }),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
-}
+}) {}
+
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const launchdLayer = Layer.effect(Launchd, Launchd.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Launchd };
+export { Launchd, launchdLayer };

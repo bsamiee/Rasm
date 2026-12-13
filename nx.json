@@ -75,7 +75,7 @@
             "options": {
                 "outputPath": ".artifacts/pnpm/{projectName}",
                 "compiler": "@typescript/native",
-                "oxlintConfig": ".config/oxlint.config.ts",
+                "oxlintConfig": "oxlint.config.ts",
                 "stylelintConfig": ".config/stylelint.config.ts",
                 "knipConfig": ".config/knip.config.ts",
                 "jscpdConfig": ".config/jscpd.json",

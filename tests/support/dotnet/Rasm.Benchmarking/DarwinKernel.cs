@@ -38,18 +38,13 @@ internal readonly struct RusageInfoV6 {
     public readonly ulong PerformanceCycles;
 }
 
-[InlineArray(DarwinKernel.MaximumPerfLevels)]
-internal struct PerfLevels {
-    private PerfCounts _level;
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static partial class DarwinKernel {
 
     // --- [CONSTANTS]
 
-    internal const int MaximumPerfLevels = 8;
+    private const int MaximumPerfLevels = 8;
     private const string System = "libSystem.B.dylib";
     private const int RusageInfoV6Flavor = 6;
     private const uint ThscCpiPerPerfLevel = 2;
@@ -58,8 +53,8 @@ internal static partial class DarwinKernel {
     // --- [COUNTERS]
 
     public static Fin<LevelCounts> ThreadCounts() {
-        PerfLevels buffer = default;
-        Span<PerfCounts> levels = buffer;
+        Span<PerfCounts> levels = stackalloc PerfCounts[MaximumPerfLevels];
+        levels.Clear();
         return ThreadSelfCounts(ThscCpiPerPerfLevel, levels, (nuint)(levels.Length * Unsafe.SizeOf<PerfCounts>())) switch {
             0 => new LevelCounts(levels[0], Total(levels)),
             _ => Failed("thread_selfcounts(THSC_CPI_PER_PERF_LEVEL)"),
@@ -69,12 +64,8 @@ internal static partial class DarwinKernel {
     public static Fin<LevelCounts> ProcessCounts() =>
         Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles), new PerfCounts(info.Instructions, info.Cycles)));
 
-    private static PerfCounts Total(ReadOnlySpan<PerfCounts> levels) {
-        PerfCounts total = default;
-        foreach (PerfCounts level in levels)
-            total += level;
-        return total;
-    }
+    private static PerfCounts Total(ReadOnlySpan<PerfCounts> levels) =>
+        levels is [var first, .. var rest] ? first + Total(rest) : default;
 
     // --- [FOOTPRINT]
 

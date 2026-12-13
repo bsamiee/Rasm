@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server, toolkitLayer } from '@rasm/mcp/server';
+import { toolkitLayer } from '@rasm/mcp/server';
 import { Array, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Struct } from 'effect';
 import { McpProtocol, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';

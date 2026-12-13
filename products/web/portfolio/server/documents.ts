@@ -61,10 +61,11 @@ const findDocument = SqlSchema.findOne({
         FROM (SELECT ${requested} AS state) s LEFT JOIN documents d ON d.state = s.state`,
         ),
 });
+const decodeDocument = Schema.decodeEffect(Portfolio.Data);
 const readDocument = Effect.fn('readDocument')(
     function* (state: Parameters<typeof findDocument>[0]) {
         const { revision, data } = yield* findDocument(state);
-        return { revision, data: yield* Schema.decodeEffect(Portfolio.Data)({ portfolio: data.portfolio, assets: Record.map(data.assets, Api.locate) }) };
+        return { revision, data: yield* decodeDocument({ portfolio: data.portfolio, assets: Record.map(data.assets, Api.locate) }) };
     },
     Effect.catchTag('NoSuchElementError', Effect.die),
     guardStorage,

@@ -146,7 +146,7 @@ class Paragraph extends Data.Class<{
             style.direction,
             Array.filterMap(styled, ({ span, style: { direction } }) =>
                 Result.fromOption(
-                    Option.map(direction, (overriding) => ({ span, direction: overriding })),
+                    direction.pipe(Option.map((overriding) => ({ span, direction: overriding }))),
                     Function.constVoid,
                 ),
             ),
@@ -237,8 +237,7 @@ class Paragraph extends Data.Class<{
         const reach = extent(this.#list, measure, this.style.tabs);
         return this.#set(
             this.#list,
-            Option.liftPredicate(this.style.breaking, ParagraphStyle.fields.breaking.schema.guards.TotalFit).pipe(
-                Option.filter(() => !this.#list.atoms.some(({ tab }) => Option.isSome(tab))),
+            (this.#list.atoms.some(({ tab }) => Option.isSome(tab)) ? Option.none() : Option.liftPredicate(this.style.breaking, ParagraphStyle.fields.breaking.schema.guards.TotalFit)).pipe(
                 Option.match({
                     onNone: (): Fit => ({ lines: records(firstFit(this.#list, reach), reach), result: UNBROKEN }),
                     onSome: (options): Fit => {
@@ -325,12 +324,9 @@ class Paragraph extends Data.Class<{
                 onEmpty: () => clip(this.items, content),
                 onNonEmpty: Array.flatMap(({ span, level }) => Array.map(clip(this.items, span), (piece) => respan(piece, piece.span, level))),
             });
-            const hyphen = Option.filter(Array.findLastIndex(levelled, Item.$is('Text')), () => line.hyphenated);
+            const hyphen = line.hyphenated ? Array.findLastIndex(levelled, Item.$is('Text')) : Option.none();
             const pieces = Array.map(levelled, (piece, position): Item =>
-                Option.liftPredicate(piece, Item.$is('Text')).pipe(
-                    Option.filter(() => Option.contains(hyphen, position)),
-                    Option.match({ onNone: () => piece, onSome: (ended) => ({ ...ended, shaping: signed(ended.shaping, ended.span) }) }),
-                ),
+                Option.contains(hyphen, position) && Item.$is('Text')(piece) ? { ...piece, shaping: signed(piece.shaping, piece.span) } : piece,
             );
             const alignment = ALIGNMENTS[style.lineAlignment({ last: forced(at), single: this.words.within(content).length <= 1, direction: bidi.base() })];
             const previous = fitted[index - 1];
@@ -514,8 +510,7 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
     const [, laid] = Array.mapAccum(segments, 0, (count, { span, found, content, boxes }, index) => {
         const at = Span.make({ start: span.end, end: span.end });
         const ending = Array.lastNonEmpty(boxes);
-        const joint = Option.all([Option.map(Array.get(segments, index + 1), ({ boxes: next }) => Array.headNonEmpty(next)), Array.findFirst(items.filter(Item.$is('Text')), (item) => item.span.start < span.end && span.end < item.span.end)]).pipe(
-            Option.filter(() => content.end === span.end),
+        const joint = (content.end === span.end ? Option.all([Option.map(Array.get(segments, index + 1), ({ boxes: next }) => Array.headNonEmpty(next)), Array.findFirst(items, (item) => Item.$is('Text')(item) && item.span.start < span.end && span.end < item.span.end ? Option.some(item) : Option.none())]) : Option.none()).pipe(
             Option.map(([opening, { shaping, level }]) => measured(narrowed(shaping, Span.make({ start: ending.span.start, end: opening.span.end }), level)) - ending.item.width - opening.item.width),
             Option.getOrElse(() => 0),
         );

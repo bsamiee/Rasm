@@ -71,7 +71,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
             const on = grid(Array.headNonEmpty(palette).absorption);
             const bands = Array.map(palette, (pigment) => Record.map(Pigment.fields, (_schema, side) => pigment[side].resample(on).values));
             const { measured, objective } = Match.value(target).pipe(
-                Match.when(Schema.is(Spectrum), (spectrum) => ({ measured: spectrum, objective: spectrum.color(viewing) })),
+                Match.when(isSpectrum, (spectrum) => ({ measured: spectrum, objective: spectrum.color(viewing) })),
                 Match.orElse((color) => ({ measured: Spectrum.fromColor(color), objective: color })),
             );
             const ratios = Array.map(measured.resample(on).values, ratio);
@@ -162,6 +162,8 @@ const ratio = (reflectance: number) => {
 };
 
 const oklab = (color: Color) => color.to(spaces.OKLab).coords.map((coord) => coord ?? 0);
+
+const isSpectrum = Schema.is(Spectrum);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

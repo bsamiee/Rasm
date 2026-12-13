@@ -99,8 +99,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
         Array.filterMap(
             Array.window(this.#units, 2),
             Filter.fromPredicateOption(([preceding, following]) =>
-                choose(preceding, following, this.bidi.text.slice(preceding.span.end, following.span.start)).pipe(
-                    Option.filter(() => !following.cut),
+                (following.cut ? Option.none() : choose(preceding, following, this.bidi.text.slice(preceding.span.end, following.span.start))).pipe(
                     Option.flatMap(() => Array.findFirstIndex(this.runs, ({ span }) => span.contains(following.span.start - 1))),
                     Option.map((held) => ({ held, facing: this.facing(following.span) })),
                 ),
@@ -155,14 +154,13 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
             Option.flatMap((gap) => Option.all([Array.findLast(this.#extents, ({ low }) => low <= gap), Array.findFirst(this.#extents, ({ high }) => high > gap)])),
             Option.flatMap(([left, right]) => {
                 const [preceding, following] = Direction.toVisual(direction, left.unit, right.unit);
-                return choose(
+                return (preceding.span.start < point.start && following.span.start >= point.start ? choose(
                     preceding,
                     following,
                     Array.sort(this.#order.slice(left.high + 1, right.low), Order.Number)
                         .map((logical) => this.bidi.text.charAt(logical))
                         .join(''),
-                ).pipe(
-                    Option.filter(() => preceding.span.start < point.start && following.span.start >= point.start),
+                ) : Option.none()).pipe(
                     Option.map((chosen) => ({ preceding, following, point, direction, chosen })),
                 );
             }),

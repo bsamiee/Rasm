@@ -1,7 +1,7 @@
+import type { Host } from '@rasm/darwin/host';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Server, toolkitLayer } from '@rasm/mcp/server';
-import type { Host } from '@rasm/darwin/host';
+import { type Server, toolkitLayer } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -42,7 +42,10 @@ const handlers = Effect.all({
 });
 const AutomationTools = {
     settings: [View.Side] as const,
-    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: { readonly [Name in Exclude<Extract<(typeof Tools)[keyof typeof Tools], Tool.Any>['name'], typeof Tools.execute_script.name>]?: string } } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}): Layer.Layer<
+    layer: ({
+        descriptions = {},
+        ...seams
+    }: { readonly descriptions?: Readonly<Partial<Record<Exclude<Extract<(typeof Tools)[keyof typeof Tools], Tool.Any>['name'], typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}): Layer.Layer<
         never,
         Layer.Error<ReturnType<typeof InterfaceMap.layer>>,
         Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | McpServer.McpServer

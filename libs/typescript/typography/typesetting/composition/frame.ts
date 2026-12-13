@@ -90,7 +90,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                 const { box, gap, grid, exclusions } = setting;
                 const width = columnOf(setting);
                 const end = start + Array.takeWhile(slots.slice(start), (slot, at) => at === 0 || slot.index > 0 || !STARTS[styleOf(slot).keep.start].frame).length;
-                const aligned = (slot: Slot) => Option.filter(grid, () => GRID[styleOf(slot).grid](slot.index));
+                const aligned = (slot: Slot) => GRID[styleOf(slot).grid](slot.index) ? grid : Option.none();
                 const obstacles = exclusions.flatMap((exclusion) =>
                     exclusion.bounds().pipe(
                         Option.map((bounds) => ({ exclusion, bounds })),
@@ -121,8 +121,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                 };
                 const walk = (left: number, from: number, { until, height, shift }: { readonly until: number; readonly height: number; readonly shift: number }) =>
                     Array.unfold({ at: from, above: Option.none<Placed>() }, ({ at, above }) =>
-                        Array.get(slots, at).pipe(
-                            Option.filter(() => at < until),
+                        (at < until ? Array.get(slots, at) : Option.none()).pipe(
                             Option.flatMap((slot) => {
                                 const placed = seat(
                                     left,
@@ -286,7 +285,7 @@ const penalty = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, { paragraph
         Together: () => Option.some(Reason.cases.Kept.make({})),
         Ends: ({ start, end }) => Option.firstSomeOf([index < start ? Option.some(Reason.cases.Orphan.make({})) : Option.none(), lines - index < end ? Option.some(Reason.cases.Widow.make({})) : Option.none()]),
     });
-    return index < kept ? Option.some(Reason.cases.Kept.make({})) : Option.filter(within, () => index > 0);
+    return index < kept ? Option.some(Reason.cases.Kept.make({})) : (index > 0 ? within : Option.none());
 };
 const columnOf = ({ box, columns, gap }: Setting) => Math.max(0, (box.width + gap) / columns - gap);
 const quantum = (total: number, increment: number) => Math.floor(total / increment + ROUNDING) * increment;

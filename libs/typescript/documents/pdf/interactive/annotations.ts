@@ -202,7 +202,11 @@ const FIELDS = {
         read: (annotation) =>
             annotation.getObject().get('CL').isNull()
                 ? Option.none()
-                : Option.fromNullOr(annotation.getCalloutLine()).pipe(Option.map((line) => line.map(Point.fromTuple)), Option.filter(isCalloutLine), Option.map((line) => ({ line, style: annotation.getCalloutStyle() }))),
+                : Option.fromNullOr(annotation.getCalloutLine()).pipe(
+                      Option.map((line) => line.map(Point.fromTuple)),
+                      Option.filter(isCalloutLine),
+                      Option.map((line) => ({ line, style: annotation.getCalloutStyle() })),
+                  ),
         write: (annotation, { line, style }) => {
             annotation.setCalloutLine(line.map(Point.toTuple));
             annotation.setCalloutStyle(style);

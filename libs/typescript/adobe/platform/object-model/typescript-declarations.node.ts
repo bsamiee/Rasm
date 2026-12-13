@@ -277,8 +277,9 @@ class TypeScriptDeclarations {
 
 const formatScript = (preamble: string, program: string) => `${preamble}\n${program}\nexport {};\n`;
 const hasFlag = (symbol: Symbol, flags: SymbolFlags) => (symbol.flags & flags) !== 0;
+const decodeRange = Schema.decodeUnknownOption(Range);
 const readBounds = (description: Option.Option<string>) => {
-    const range = Option.flatMap(description, Schema.decodeUnknownOption(Range));
+    const range = Option.flatMap(description, decodeRange);
     return { minimum: Option.map(range, (parsed) => parsed[2]), maximum: Option.map(range, (parsed) => parsed[4]) };
 };
 

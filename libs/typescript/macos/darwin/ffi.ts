@@ -104,7 +104,6 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
     static readonly scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
     static readonly decodeStruct =
         <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>
@@ -140,6 +139,10 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     };
 }
 
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const ffiLayer = Layer.effect(Ffi, Ffi.make);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ffi };
+export { Ffi, ffiLayer };

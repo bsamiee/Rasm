@@ -9,7 +9,7 @@ namespace Rasm.Benchmarking;
 public abstract class IterationHandler<TMark> : EngineListener, IInProcessDiagnoserHandler {
     private Fin<(TMark Mark, long Operations)> _open = Error.New("WorkloadActualStop arrived before any WorkloadActualStart.");
     private Fin<Seq<(TMark Start, TMark Stop, long Operations)>> _windows = Seq<(TMark, TMark, long)>();
-    private CaseReading _reading = CaseReading.Empty;
+    private CaseReading _reading = new();
 
     // --- [LIFECYCLE]
 
@@ -17,31 +17,31 @@ public abstract class IterationHandler<TMark> : EngineListener, IInProcessDiagno
 
     public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) =>
         signal switch {
-            BenchmarkSignal.BeforeActualRun => Opening(cancellationToken),
-            BenchmarkSignal.AfterActualRun => Closing(cancellationToken),
-            BenchmarkSignal.AfterEngine => Released(),
+            BenchmarkSignal.BeforeActualRun => OpeningAsync(cancellationToken),
+            BenchmarkSignal.AfterActualRun => ClosingAsync(cancellationToken),
+            BenchmarkSignal.AfterEngine => ReleasedAsync(),
             _ => ValueTask.CompletedTask,
         };
 
     public string SerializeResults() => _reading.Encode();
 
-    private protected virtual ValueTask Opened(CancellationToken cancellationToken) => ValueTask.CompletedTask;
+    private protected virtual ValueTask OpenedAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 
-    private protected abstract ValueTask<CaseReading> Closed(Seq<(TMark Start, TMark Stop, long Operations)> windows, CancellationToken cancellationToken);
+    private protected abstract ValueTask<CaseReading> ClosedAsync(Seq<(TMark Start, TMark Stop, long Operations)> windows, CancellationToken cancellationToken);
 
-    private async ValueTask Opening(CancellationToken cancellationToken) {
-        await Opened(cancellationToken).ConfigureAwait(false);
+    private async ValueTask OpeningAsync(CancellationToken cancellationToken) {
+        await OpenedAsync(cancellationToken).ConfigureAwait(false);
         _ = Engine.IsSome
             ? Listen()
             : throw new InvalidOperationException($"{EngineEventSource.SourceName} is unavailable, so iteration windows cannot be read; macOS apps need EnableDiagnostics.");
     }
 
-    private async ValueTask Closing(CancellationToken cancellationToken) {
+    private async ValueTask ClosingAsync(CancellationToken cancellationToken) {
         _ = Mute();
-        _reading = await Closed(_windows.ThrowIfFail(), cancellationToken).ConfigureAwait(false);
+        _reading = await ClosedAsync(_windows.ThrowIfFail(), cancellationToken).ConfigureAwait(false);
     }
 
-    private ValueTask Released() {
+    private ValueTask ReleasedAsync() {
         Dispose();
         return ValueTask.CompletedTask;
     }

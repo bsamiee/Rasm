@@ -41,6 +41,7 @@ const ranges = {
     codePoints: [SchemaRepresentation.isMinCodePointsReviver, SchemaRepresentation.isMaxCodePointsReviver, SchemaRepresentation.isBetweenCodePointsReviver],
     length: [SchemaRepresentation.isMinLengthReviver, SchemaRepresentation.isMaxLengthReviver, SchemaRepresentation.isBetweenLengthReviver],
 } satisfies Record.ReadonlyRecord<string, readonly Range[]>;
+const isFinite = Schema.is(Schema.Finite);
 const isLimit = Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBigInt, Predicate.isDate));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -95,8 +96,7 @@ class Column extends Data.Class<{
         const stringEncoded = stringBigInts || (strings && decoded.every(kinds.real));
         const boolean = Array.isReadonlyArrayNonEmpty(decoded) && decoded.every(kinds.boolean);
         const groups = values.map(enumerated);
-        const literals = Option.all(groups).pipe(
-            Option.filter(() => !boolean),
+        const literals = (boolean ? Option.none() : Option.all(groups)).pipe(
             Option.map((members) => Array.dedupe(members.flat().filter(Predicate.or(Predicate.isString, Predicate.isNumber)))),
             Option.getOrElse(Array.empty),
         );
@@ -120,7 +120,7 @@ class Column extends Data.Class<{
         const ascii = Array.isReadonlyArrayNonEmpty(values) && values.every((node) => (kinds.text(node) && checks(node).some(({ id }) => asciiIds.has(id))) || Option.exists(enumerated(node), (members) => Array.isReadonlyArrayNonEmpty(members) && members.every(isAsciiText)));
         const defaultValue = Match.value(options.default).pipe(
             Match.when(Predicate.isString, Function.identity<string>),
-            Match.when(Schema.is(Schema.Finite), (finite) => (finite === 0 ? 0 : finite)),
+            Match.when(isFinite, (finite) => (finite === 0 ? 0 : finite)),
             Match.option,
         );
         const flags = {
@@ -132,8 +132,7 @@ class Column extends Data.Class<{
             name,
             schema,
             kind,
-            collection: decodedValue.pipe(
-                Option.filter(() => json),
+            collection: (json ? decodedValue : Option.none()).pipe(
                 Option.flatMap(collection),
                 Option.filter(Predicate.not(Column.Collection.$is('Scalar'))),
             ),
@@ -218,7 +217,7 @@ const compare = (annotations: readonly SchemaRepresentation.RepresentationAnnota
 const element = Match.type<SchemaRepresentation.Representation>().pipe(
     Match.withReturnType<Option.Option<Collection>>(),
     Match.when({ _tag: 'Objects', indexSignatures: Array.isReadonlyArrayEmpty }, ({ propertySignatures }) =>
-        Option.all(propertySignatures.map(({ isOptional, name, type }) => Option.all([Option.liftPredicate(name, Predicate.isString), collection(type)]).pipe(Option.filter(() => !isOptional)))).pipe(
+        Option.all(propertySignatures.map(({ isOptional, name, type }) => (isOptional ? Option.none() : Option.all([Option.liftPredicate(name, Predicate.isString), collection(type)])))).pipe(
             Option.filter((entries) => Array.isReadonlyArrayNonEmpty(entries)),
             Option.map((entries) => Column.Collection.Structs({ members: Record.fromEntries(entries) })),
         ),
@@ -227,12 +226,7 @@ const element = Match.type<SchemaRepresentation.Representation>().pipe(
 );
 const collection = (node: SchemaRepresentation.Representation): Option.Option<Collection> =>
     Match.value(node).pipe(
-        Match.tag('Arrays', ({ elements, rest }) =>
-            single(rest).pipe(
-                Option.filter(() => Array.isReadonlyArrayEmpty(elements)),
-                Option.flatMap(element),
-            ),
-        ),
+        Match.tag('Arrays', ({ elements, rest }) => (Array.isReadonlyArrayEmpty(elements) ? Option.flatMap(single(rest), element) : Option.none())),
         Match.tag('Objects', ({ propertySignatures, indexSignatures }) =>
             single(indexSignatures).pipe(
                 Option.filter(({ parameter }) => Array.isReadonlyArrayEmpty(propertySignatures) && parameter._tag === 'String'),

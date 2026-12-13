@@ -14,6 +14,7 @@ type Kind = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const decodeKeySelector = Schema.decodeUnknownOption(Specifier.Selector.cases.Key);
 class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Record.ReadonlyRecord<string, Kind>> {
     static readonly kind = <O extends object, T extends object, const F extends { readonly [K in keyof F]: K extends keyof T ? (F[K] extends Schema.Top ? (T[K] extends F[K]['Type'] | undefined ? F[K] : never) : never) : never } = Record<never, never>>(
         definition: { readonly is?: (value: object) => value is T; owner?(value: NoInfer<T>): unknown } & (
@@ -58,7 +59,7 @@ class Containment<const Kinds extends Record.ReadonlyRecord<string, Kind> = Reco
                     select: (owner: O, value: object) =>
                         Array.findFirst(Struct.keys(key.fields), (field) => {
                             const held = readProperty(value, field);
-                            return Option.filter(Schema.decodeUnknownOption(Specifier.Selector.cases.Key)({ _tag: 'Key', key: field, value: Predicate.isObjectKeyword(held) ? Option.getOrUndefined(formatKey(held)) : held }), (selector) => selector.value !== '');
+                            return Option.filter(decodeKeySelector({ _tag: 'Key', key: field, value: Predicate.isObjectKeyword(held) ? Option.getOrUndefined(formatKey(held)) : held }), (selector) => selector.value !== '');
                         }).pipe(
                             Option.orElse(() =>
                                 Option.map(

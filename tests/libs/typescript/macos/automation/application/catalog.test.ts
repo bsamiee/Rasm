@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { ApplicationCatalog, applicationCatalogLayer } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
@@ -39,7 +39,7 @@ const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listin
         ),
     );
     const server = Layer.mock(AutomationClient, { installed: offered, running, ...found });
-    const context = yield* Layer.build(ApplicationCatalog.layer(ApplicationCatalog.fromInstallations).pipe(Layer.provide(server))).pipe(Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
+    const context = yield* Layer.build(applicationCatalogLayer(ApplicationCatalog.fromInstallations).pipe(Layer.provide(server))).pipe(Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
     return { catalog: Context.get(context, ApplicationCatalog), offered, logs };
 });
 
@@ -49,7 +49,7 @@ const warning = (log: Logger.Options<unknown>) => ({
     subject: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('subject'))),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 describe('ApplicationCatalog.Location', () => {
     it('decodes an absolute path as a file URL', () => {
@@ -142,7 +142,7 @@ describe(ApplicationCatalog.lookup, () => {
     );
 });
 
-describe(ApplicationCatalog.layer, () => {
+describe(applicationCatalogLayer, () => {
     const editor = installed('Canvas', 'example.canvas');
     const palette = installed('Palette', 'example.palette', { activationPolicy: 'accessory' });
     const claim = { prefixes: ['example.canvas.'], server: 'canvas-provider', scope: 'drawing' };

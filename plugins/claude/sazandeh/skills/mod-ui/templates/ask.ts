@@ -12,9 +12,7 @@ const WAIT = Duration.minutes(2);
 
 class Asking extends Context.Service<Asking>()('@rasm/sazandeh/skills/mod-ui/templates/ask/Asking', {
     make: SubscriptionRef.make(Option.none<string>()),
-}) {
-    static readonly layer = Layer.effect(Asking, Asking.make);
-}
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,7 +22,7 @@ const held = (url: Option.Option<string>) => Asking.use(SubscriptionRef.set(url)
 
 function register(on: On) {
     mount(on, {
-        layer: Asking.layer,
+        layer: Layer.effect(Asking, Asking.make),
         hooks: {
             'tool.call': (e, next) =>
                 e.tool === 'WebFetch'

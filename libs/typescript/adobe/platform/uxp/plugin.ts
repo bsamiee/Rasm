@@ -8,7 +8,7 @@ import { Array, Cause, Context, Duration, Effect, Exit, Fiber, FiberMap, FiberSe
 import { FetchHttpClient } from 'effect/http';
 import { Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import type { Socket } from 'effect/socket';
-import { UxpHost } from '#/host';
+import { UxpHost, uxpHostLayer } from '#/host';
 import { UxpManifest } from '#/manifest';
 import { fill } from '#/manifest-theme';
 import { UxpPeer } from '#/peer';
@@ -19,16 +19,17 @@ const MANIFEST = `plugin:/${UxpManifest.file}`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Entrypoints = Schema.Struct({ setup: HostObject.Callable });
-const ThemeDocument = Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) });
-const WebSocketUrl = Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:'));
+const decodeEntrypoints = Schema.decodeUnknownEffect(Schema.Struct({ setup: HostObject.Callable }));
+const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: Schema.Struct({ addListener: HostObject.Callable, removeListener: HostObject.Callable }) }) }));
+const decodeWebSocketUrl = Schema.decodeOption(Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:')));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
 class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.Type>()('@rasm/uxp/plugin/UxpPlugin') {
     static readonly theme = Stream.unwrap(
         Effect.gen(function* () {
-            const { theme } = yield* Schema.decodeUnknownEffect(ThemeDocument)(document);
+            const { theme } = yield* decodeThemeDocument(document);
             const current = Effect.try({ try: (): unknown => theme.getCurrent(), catch: ObjectModelError.refused('current theme') });
             const updates = UxpHost.listen<readonly [unknown]>('theme updates', {
                 add: theme.onUpdated.addListener.bind(theme.onUpdated),
@@ -36,7 +37,7 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             }).pipe(Stream.map(Array.headNonEmpty));
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
-    ).pipe(Stream.mapEffect((theme) => Schema.decodeUnknownEffect(UxpManifest.Theme)(theme)));
+    ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
     static readonly serve = <R = never, E = never, F = never>(
         options:
             | {
@@ -50,46 +51,23 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
                   readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpHost | UxpPlugin | NoInfer<R>>) => void) => Effect.Effect<void, F, Scope.Scope | UxpHost | UxpPlugin | NoInfer<R>>>;
               },
     ): void => (options.layer === undefined ? servePlugin(Layer.empty, options.commands ?? {}, options.panels ?? {}) : servePlugin(options.layer, options.commands ?? {}, options.panels ?? {}));
-    static readonly dial = <Rpcs extends Rpc.Any, EA, RA, EH, RH, RD = never, EE extends Error = never, RE = never>({
-        application,
-        group,
-        handlers,
-        events = Stream.empty,
-        dialogs = Effect.void,
-    }: {
-        readonly application: Effect.Effect<UxpPeer['application'], EA, RA>;
-        readonly group: RpcGroup.RpcGroup<Rpcs>;
-        readonly handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, EH, RH>;
-        readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, EE, RE>;
-        readonly dialogs?: Effect.Effect<unknown, ObjectModelError, Scope.Scope | RD>;
-    }) =>
-        Effect.gen(function* () {
-            const manifest = yield* UxpPlugin;
-            const endpoint = yield* Effect.fromOption(
-                Array.findFirst(Array.ensure(manifest.requiredPermissions.network?.domains ?? []), (domain) => Schema.decodeOption(WebSocketUrl)(domain)),
-                () => new Cause.NoSuchElementError(`${manifest.id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
-            );
-            const identity = yield* Effect.cachedWithTTL(
-                Effect.flatMap(application, (app) => Effect.orDie(Schema.encodeEffect(UxpPeer)(UxpPeer.make({ application: app, plugin: manifest.id })))),
-                (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-            );
-            return yield* Layer.launch(Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([Layer.mergeAll(handlers, UxpPeer.dialogs(dialogs), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) })), RpcSerialization.layerJson])));
-        }).pipe(logFailure, Effect.forkScoped, Layer.effectDiscard);
+
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => effect.pipe(Effect.tapCauseIf(Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError));
+const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
 const servePlugin = <R, E, F>(
     layer: Layer.Layer<R, E, UxpHost | UxpPlugin | Path.Path | Socket.WebSocketConstructor>,
     commands: Record.ReadonlyRecord<string, Effect.Effect<void, F, UxpHost | UxpPlugin | R>>,
     panels: Record.ReadonlyRecord<string, (root: HTMLElement, fork: <A, X>(work: Effect.Effect<A, X, UxpHost | UxpPlugin | R>) => void) => Effect.Effect<void, F, Scope.Scope | UxpHost | UxpPlugin | R>>,
 ): void => {
-    const hostLayer = UxpHost.layer({ uxp, fs });
+    const hostLayer = uxpHostLayer({ uxp, fs });
     Effect.gen(function* () {
         const [manifest, hostEntrypoints] = yield* Effect.all([
-            Effect.try({ try: () => fs.readFileSync(MANIFEST, 'utf-8'), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: MANIFEST, cause }) }).pipe(Effect.flatMap(Schema.decodeEffect(UxpManifest.Identity))),
-            Schema.decodeUnknownEffect(Entrypoints)(entrypoints),
+            Effect.try({ try: () => fs.readFileSync(MANIFEST, 'utf-8'), catch: (cause) => PlatformError.systemError({ _tag: 'Unknown', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: MANIFEST, cause }) }).pipe(Effect.flatMap(decodeIdentity)),
+            decodeEntrypoints(entrypoints),
         ]);
         const rejections = Stream.runForEach(Stream.fromEventListener<PromiseRejectionEvent>(globalThis, 'unhandledrejection'), ({ reason }) => Effect.logError('unhandled rejection', Cause.die(reason))).pipe(Effect.forkScoped, Layer.effectDiscard);
         const runtime = layer.pipe(Layer.merge(rejections), Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(hostLayer), ManagedRuntime.make);
@@ -127,6 +105,35 @@ const servePlugin = <R, E, F>(
     }).pipe(Effect.tapCause(Effect.logError), Effect.provide(hostLayer), Effect.runFork);
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const encodePeer = Schema.encodeEffect(UxpPeer);
+const dial = <Rpcs extends Rpc.Any, EA, RA, EH, RH, RD = never, EE extends Error = never, RE = never>({
+    application,
+    group,
+    handlers,
+    events = Stream.empty,
+    dialogs = Effect.void,
+}: {
+    readonly application: Effect.Effect<UxpPeer['application'], EA, RA>;
+    readonly group: RpcGroup.RpcGroup<Rpcs>;
+    readonly handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, EH, RH>;
+    readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, EE, RE>;
+    readonly dialogs?: Effect.Effect<unknown, ObjectModelError, Scope.Scope | RD>;
+}) =>
+    Effect.gen(function* () {
+        const manifest = yield* UxpPlugin;
+        const endpoint = yield* Effect.fromOption(
+            Array.findFirst(Array.ensure(manifest.requiredPermissions.network?.domains ?? []), (domain) => decodeWebSocketUrl(domain)),
+            () => new Cause.NoSuchElementError(`${manifest.id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
+        );
+        const identity = yield* Effect.cachedWithTTL(
+            Effect.flatMap(application, (app) => Effect.orDie(encodePeer(UxpPeer.make({ application: app, plugin: manifest.id })))),
+            (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+        );
+        return yield* Layer.launch(Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([Layer.mergeAll(handlers, UxpPeer.dialogs(dialogs), UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) })), RpcSerialization.layerJson])));
+    }).pipe(logFailure, Effect.forkScoped, Layer.effectDiscard);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { UxpPlugin };
+export { UxpPlugin, dial };

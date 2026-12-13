@@ -35,6 +35,8 @@ class RegistryConfig extends Schema.Opaque<RegistryConfig>()(
     }).pipe(Schema.encodeKeys({ cacheLatestTtl: 'cacheLatestTtlSecs', retriesWait: 'retriesWaitMs', retriesMaxWait: 'retriesMaxWaitMs' })),
 ) {}
 
+const encodeConfig = Schema.encodeEffect(RegistryConfig);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-registry/client/SchemaRegistry', {
@@ -42,7 +44,7 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
         const context = yield* Effect.context<never>();
         const http = yield* HttpClient.HttpClient;
         const configuration = SchemaRegistryError.from({ _tag: 'Configuration' }, config.baseURLs[0]);
-        const encoded = yield* Effect.mapError(Schema.encodeEffect(RegistryConfig)(config), configuration);
+        const encoded = yield* Effect.mapError(encodeConfig(config), configuration);
         const client = yield* Effect.acquireRelease(
             Effect.try({
                 try: () =>
@@ -74,12 +76,14 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
             call: <A>(subject: string, run: (client: Client) => Promise<A>) => Effect.tryPromise({ try: () => run(client), catch: SchemaRegistryError.fromForeign(subject) }),
         };
     }),
-}) {
-    static readonly layer = (config: RegistryConfig) => Layer.effect(SchemaRegistry, SchemaRegistry.make(config));
-    static readonly layerConfig = (config: Config.Wrap<RegistryConfig>) => Layer.effect(SchemaRegistry, Config.unwrap(config).pipe(Effect.flatMap(SchemaRegistry.make)));
-    static readonly layerMock = SchemaRegistry.layer({ baseURLs: ['mock://'] });
-}
+}) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layerSchemaRegistry = (config: RegistryConfig) => Layer.effect(SchemaRegistry, SchemaRegistry.make(config));
+const layerSchemaRegistryConfig = (config: Config.Wrap<RegistryConfig>) => Layer.effect(SchemaRegistry, Config.unwrap(config).pipe(Effect.flatMap(SchemaRegistry.make)));
+const layerMockSchemaRegistry = layerSchemaRegistry({ baseURLs: ['mock://'] });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { SchemaRegistry };
+export { layerMockSchemaRegistry, layerSchemaRegistry, layerSchemaRegistryConfig, SchemaRegistry };

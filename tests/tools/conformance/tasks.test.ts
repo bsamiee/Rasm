@@ -22,9 +22,9 @@ const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop',
 
 const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
-const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/tasks/rule.ts' });
-assert(resolved !== null, String(unresolved));
-const checked = reported(resolved.ruleModule, undefined);
+const loaded = await resolveRule({ rule: './tools/conformance/tasks/rule.ts' });
+assert(loaded.data !== null, String(loaded.error));
+const checked = reported(loaded.data.ruleModule, undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

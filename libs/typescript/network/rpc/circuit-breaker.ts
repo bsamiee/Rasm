@@ -12,6 +12,10 @@ type Options = Omit<Parameters<CircuitBreaker.CircuitBreaker['execute']>[1], 'ke
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const isClientError = Schema.is(RpcClientError.RpcClientError);
+const isRpcError = Schema.is(RpcError);
+const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
+
 function withCircuitBreaker<Group extends RpcGroup.Any>(group: Group, client: NoInfer<RpcClient.FromGroup<Group, RpcClientError.RpcClientError>>, options?: Options): Effect.Effect<RpcClient.FromGroup<Group, RpcClientError.RpcClientError | RpcError>, never, CircuitBreaker.CircuitBreaker>;
 function withCircuitBreaker(_group: unknown, client: Readonly<Record<string, unknown>>, options?: Options): Effect.Effect<object, never, CircuitBreaker.CircuitBreaker> {
     return CircuitBreaker.CircuitBreaker.useSync((breaker) => {
@@ -27,8 +31,8 @@ function withCircuitBreaker(_group: unknown, client: Readonly<Record<string, unk
                                 onSuccess: () => CircuitBreaker.success,
                                 onFailure: (cause) =>
                                     Match.value({ dies: Cause.hasDies(cause), error: cause.pipe(Cause.findErrorOption, Option.getOrUndefined) }).pipe(
-                                        Match.whenOr({ dies: true }, { error: Schema.is(RpcClientError.RpcClientError) }, () => CircuitBreaker.failure()),
-                                        Match.when({ error: Schema.is(RpcError) }, ({ error: { reason } }) =>
+                                        Match.whenOr({ dies: true }, { error: isClientError }, () => CircuitBreaker.failure()),
+                                        Match.when({ error: isRpcError }, ({ error: { reason } }) =>
                                             RpcError.fields.reason.matchOrElse(
                                                 reason,
                                                 {
@@ -43,7 +47,7 @@ function withCircuitBreaker(_group: unknown, client: Readonly<Record<string, unk
                                     ),
                             })),
                 })
-                .pipe(Effect.catchIf(Schema.is(CircuitBreaker.CircuitBreakerError), ({ reason }) => RpcError.of({ _tag: 'Unavailable', detail: reason.message, ...(reason._tag === 'CircuitOpen' ? { retryAfter: reason.retryAfter } : {}) }, method)));
+                .pipe(Effect.catchIf(isCircuitBreakerError, ({ reason }) => RpcError.of({ _tag: 'Unavailable', detail: reason.message, ...(reason._tag === 'CircuitOpen' ? { retryAfter: reason.retryAfter } : {}) }, method)));
         const opened = Effect.fnUntraced(function* <A, E>(stream: Stream.Stream<A, E>) {
             const pull = yield* Stream.toPull(stream);
             return Option.match(yield* pull.pipe(Effect.asSome, Pull.catchDone(Function.constant(Effect.succeedNone))), {

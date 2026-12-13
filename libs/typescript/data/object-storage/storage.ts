@@ -42,6 +42,9 @@ interface Backend {
 
 class ByteRange extends Schema.Opaque<ByteRange>()(Schema.Struct({ start: Schema.Natural, end: Schema.optional(Schema.Natural) }).check(Schema.makeFilter(({ start, end = start }) => end >= start))) {}
 
+const isByteRange = Schema.is(ByteRange);
+const isOperation = Schema.is(ObjectStorageError.fields.operation);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
@@ -62,7 +65,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             endpoint,
             abortUpload,
             get: (key: string, options: Parameters<Backend['get']>[1] = {}) =>
-                (Option.fromUndefinedOr(options.range).pipe(Option.exists(Predicate.not(Schema.is(ByteRange)))) ? ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)() : Effect.void).pipe(
+                (options.range !== undefined && !isByteRange(options.range) ? ObjectStorageError.of({ _tag: 'RangeNotSatisfiable' }, 'get', key)() : Effect.void).pipe(
                     Effect.andThen(get(key, options)),
                     Effect.map(({ info, stream }) => ({ info, stream, bytes: Stream.mkUint8Array(stream) })),
                 ),
@@ -86,7 +89,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                 const served = serveObject(objects, {
                     ...options,
                     onError: (error, { operation, key }) => {
-                        ObjectStorageError.of({ _tag: 'Unavailable' }, Schema.is(ObjectStorageError.fields.operation)(operation) ? operation : 'get', key)(error).pipe(Cause.fail, Effect.logError, Effect.runSyncWith(context)<void, never>);
+                        ObjectStorageError.of({ _tag: 'Unavailable' }, isOperation(operation) ? operation : 'get', key)(error).pipe(Cause.fail, Effect.logError, Effect.runSyncWith(context)<void, never>);
                     },
                 });
                 const signals = Option.toArray(Option.liftPredicate(request.source, (source) => source instanceof globalThis.Request)).map(Struct.get('signal'));

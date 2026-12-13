@@ -86,7 +86,10 @@ type HookSpec<N extends NonStreamingEvent, R> = {
     readonly run: HookHandler<N, R>;
 };
 type Hooks<R, E extends NonStreamingEvent = HookEventName> = { readonly [N in E]?: HookHandler<N, R> | HookSpec<N, R> | undefined };
-type TurnStepHandler<R> = (e: Frozen<Args<'turn.step'>>, next: ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Meta> & { readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult> }) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
+type TurnStepHandler<R> = (
+    e: Frozen<Args<'turn.step'>>,
+    next: ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Meta> & { readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult> },
+) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
 type TurnStepSpec<R> = { readonly match?: Matcher<Args<'turn.step'>>; readonly run: TurnStepHandler<R> };
 type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
 interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
@@ -330,25 +333,28 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
     };
     const onceBlocked = <N extends 'classic.Stop' | 'classic.SubagentStop'>(entry: HookSpec<N, Env>): HookSpec<N, Env> => ({
         ...entry,
-        run: (e, next) => e.stop_hook_active
-? next(e)
-: Effect.gen(function* () {
-      const result = yield* entry.run(e, next);
-      const { block } = result;
-      const fresh =
-          block === undefined ||
-          (yield* live.pipe(MutableRef.get, Option.map(Struct.get('host'))).pipe(
-              Option.match({
-                  onNone: () => Effect.succeed(true),
-                  onSome: (host) =>
-                      Effect.flatMap(
-                          Effect.promise(() => host),
-                          ({ blocked }) => Ref.modify(blocked, (held) => [!HashSet.has(held, [e.agent_id, block]), HashSet.add(held, [e.agent_id, block])] as const),
-                      ),
-              }),
-          ));
-      return fresh ? result : yield* next(e);
-  }),
+        run: (e, next) =>
+            e.stop_hook_active
+                ? next(e)
+                : Effect.gen(function* () {
+                      const result = yield* entry.run(e, next);
+                      const { block } = result;
+                      const fresh =
+                          block === undefined ||
+                          (yield* live.pipe(
+                              MutableRef.get,
+                              Option.map(Struct.get('host')),
+                              Option.match({
+                                  onNone: () => Effect.succeed(true),
+                                  onSome: (host) =>
+                                      Effect.flatMap(
+                                          Effect.promise(() => host),
+                                          ({ blocked }) => Ref.modify(blocked, (held) => [!HashSet.has(held, [e.agent_id, block]), HashSet.add(held, [e.agent_id, block])] as const),
+                                      ),
+                              }),
+                          ));
+                      return fresh ? result : yield* next(e);
+                  }),
     });
     const registrations: { readonly [N in HookEventName]: (entry: HookSpec<N, Env>) => void } = {
         'session.start': (entry) => {
@@ -670,20 +676,17 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
                         entry: {
                             run: Effect.fnUntraced(function* (input, onward) {
                                 const { plugin } = yield* Engine;
-                                return yield* Option.match(
-                                    findDeclared(plugin.commands, state.commands, input.command).pipe(Option.orElse(() => Record.findFirst(state.commands, ({ spec }) => spec.aliases?.includes(input.command) === true))),
-                                    {
-                                        onNone: () => onward(input),
-                                        onSome: ([key, command]) =>
-                                            Effect.catchCause(command.run(input, onward), (cause) => {
-                                                const squashed = Cause.squash(cause);
-                                                return Effect.as(Effect.logWarning('command failed', cause).pipe(Effect.annotateLogs({ command: key })), {
-                                                    text: `/${input.command} failed: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}`,
-                                                    isTextDisplayOnly: true as const,
-                                                });
-                                            }),
-                                    },
-                                );
+                                return yield* Option.match(findDeclared(plugin.commands, state.commands, input.command).pipe(Option.orElse(() => Record.findFirst(state.commands, ({ spec }) => spec.aliases?.includes(input.command) === true))), {
+                                    onNone: () => onward(input),
+                                    onSome: ([key, command]) =>
+                                        Effect.catchCause(command.run(input, onward), (cause) => {
+                                            const squashed = Cause.squash(cause);
+                                            return Effect.as(Effect.logWarning('command failed', cause).pipe(Effect.annotateLogs({ command: key })), {
+                                                text: `/${input.command} failed: ${Error.isError(squashed) ? squashed.message : Formatter.format(squashed)}`,
+                                                isTextDisplayOnly: true as const,
+                                            });
+                                        }),
+                                });
                             }),
                         },
                     }),
@@ -718,7 +721,6 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
         ]),
     ].forEach((register) => register());
 }
-
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

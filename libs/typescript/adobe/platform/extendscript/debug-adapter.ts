@@ -83,7 +83,7 @@ class Stopped extends Schema.Opaque<Stopped>()(
         error: Schema.OptionFromOptionalKey(xmlNode({ '@id': XmlTextDefault }, { '@id': '' })),
     }),
 ) {}
-const Printed = xmlNode({ '@engine': XmlName }, { '@engine': Option.none() });
+const decodeOutput = Schema.decodeUnknownEffect(xmlNode({ '@engine': XmlName }, { '@engine': Option.none() }));
 const Renamed = Schema.Struct({ '@old': XmlTextDefault, '@new': XmlName });
 const HostFrame = Schema.Struct({ '@type': Schema.String, '@file': XmlTextDefault, '@line': Schema.Finite.pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))), '@name': Schema.OptionFromOptionalKey(XmlText), source: XmlTextDefault });
 const Properties = xmlList(
@@ -123,6 +123,8 @@ const HostMessage = Data.taggedEnum<HostMessage>();
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const decodeStop = Schema.decodeUnknownEffect(Stopped);
+const decodeRename = Schema.decodeUnknownEffect(Renamed);
 class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter/Engine', {
     make: Effect.fnUntraced(function* (emit: (event: DebugProtocol.Event) => void) {
         const [fs, path, folder, scope] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('EXTENDSCRIPT_DEBUG'), Effect.scope]);
@@ -209,7 +211,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         });
         const relay = HostMessage.$match({
             Break: Effect.fnUntraced(function* ({ body }) {
-                const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Stopped)(body), requireHost]);
+                const [decoded, { engine }] = yield* Effect.all([decodeStop(body), requireHost]);
                 yield* Option.exists(decoded['@engine'], (named) => named !== engine)
                     ? Effect.void
                     : Effect.gen(function* () {
@@ -229,11 +231,11 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                       });
             }, withFrameLock),
             Print: Effect.fnUntraced(function* ({ body }) {
-                const [decoded, { engine }] = yield* Effect.all([Schema.decodeUnknownEffect(Printed)(body), requireHost]);
+                const [decoded, { engine }] = yield* Effect.all([decodeOutput(body), requireHost]);
                 yield* Option.exists(decoded['@engine'], (named) => named !== engine) ? Effect.void : Effect.sync(() => emit(new OutputEvent(decoded['#value'], 'console')));
             }),
             Renamed: Effect.fnUntraced(function* ({ body }) {
-                const [decoded, { host }] = yield* Effect.all([Schema.decodeUnknownEffect(Renamed)(body), Ref.get(state)]);
+                const [decoded, { host }] = yield* Effect.all([decodeRename(body), Ref.get(state)]);
                 yield* host.pipe(
                     Option.filter(({ engine }) => engine === decoded['@old']),
                     Option.map((held): Effect.Effect<unknown> =>
@@ -442,9 +444,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 ),
         };
     }),
-}) {
-    static readonly layer = (emit: (event: DebugProtocol.Event) => void) => Layer.effect(this, this.make(emit));
-}
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -484,9 +484,9 @@ const buildLineMap = (code: string, origin: (line: number) => Option.Option<numb
 
 class ExtendScriptDebugSession extends DebugSession {
     static readonly start = () => DebugSession.run(ExtendScriptDebugSession);
-    readonly #runtime = Engine.layer((event) => {
+    readonly #runtime = Layer.effect(Engine, Engine.make((event) => {
         this.sendEvent(event);
-    }).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
+    })).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
     protected override dispatchRequest(request: DebugProtocol.Request): void {
         this.#runtime.runCallback(
             Engine.use((engine) => engine.dispatch(request)),

@@ -56,7 +56,7 @@ class SearchError extends Schema.TaggedError<SearchError, { readonly brand: uniq
         const all = Array.fromIterable(candidates);
         const matched = Option.match(query, { onNone: () => all, onSome: (wanted) => all.filter(flow(names, Array.containsWith(Query.default.equivalence)(wanted))) });
         return Effect.fromOption(
-            Option.filter(Array.head(matched), () => matched.length === 1),
+            matched.length === 1 ? Array.head(matched) : Option.none(),
             () =>
                 SearchError.of({
                     subject,

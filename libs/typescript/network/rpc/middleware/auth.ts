@@ -32,8 +32,8 @@ const Auth = <I, S, const Name extends string>(
     readonly bearer: <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<AuthId<I, Name>, never, R>;
     readonly client: <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => Layer.Layer<RpcMiddleware.ForClient<AuthId<I, Name>>, never, R>;
 } => {
-    class AuthMiddleware extends RpcMiddleware.Service<AuthId<I, Name>, { readonly provides: I }>()(id, { error: RpcError }) {
-        static readonly server = <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
+    class AuthMiddleware extends RpcMiddleware.Service<AuthId<I, Name>, { readonly provides: I }>()(id, { error: RpcError }) {}
+    const server = <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
             Layer.effect(
                 AuthMiddleware,
                 Effect.gen(function* () {
@@ -47,22 +47,23 @@ const Auth = <I, S, const Name extends string>(
                 }),
             );
 
-        static readonly bearer = <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
-            AuthMiddleware.server(
+    return Object.assign(AuthMiddleware, {
+        server,
+        bearer: <R = never>(verify: (token: string, context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
+            server(
                 Effect.fnUntraced(function* (context) {
                     const raw = yield* Effect.fromOption(Headers.get(context.headers, 'authorization'), () => RpcError.of({ _tag: 'Unauthorized', detail: 'missing authorization header' }, context.rpc._tag));
                     const token = yield* Effect.fromOption(Option.fromUndefinedOr(BEARER_PATTERN.exec(raw)?.groups?.['token']), () => RpcError.of({ _tag: 'Unauthorized', detail: 'invalid bearer token' }, context.rpc._tag));
                     return yield* verify(token, context);
                 }),
-            );
+            ),
 
-        static readonly client = <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => {
+        client: <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: AuthClientOptions) => {
             const { header, format } = options?.header === undefined ? { header: 'authorization', format: (value: string) => `${options?.scheme ?? 'Bearer'} ${value}` } : { header: options.header, format: Function.identity<string> };
             const resolveToken = Predicate.isString(token) ? Effect.succeed(format(token)) : Effect.map(token, format);
             return RpcMiddleware.layerClient(AuthMiddleware, ({ next, request }) => Effect.flatMap(resolveToken, (value) => next({ ...request, headers: Headers.set(request.headers, header, value) })));
-        };
-    }
-    return AuthMiddleware;
+        },
+    });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

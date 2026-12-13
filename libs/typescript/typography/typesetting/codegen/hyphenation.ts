@@ -42,6 +42,11 @@ const words = (text: string) => text.split(/\s+/u).filter((word) => word.length 
 
 const canonical = (tag: string) => Effect.try({ try: () => new Intl.Locale(tag).toString(), catch: (cause) => new Cause.UnknownError(cause, `${tag} is not a BCP 47 language tag`) });
 
+const decodePatternFile = Schema.decodeUnknownResult(PatternFile);
+const decodeHeader = Schema.decodeUnknownEffect(Header);
+const decodeCodeMapping = Schema.decodeUnknownEffect(CodeMapping);
+const encodePattern = Schema.encodeEffect(PatternJson);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
@@ -50,7 +55,7 @@ const main = Effect.gen(function* () {
     const at = (folder: keyof typeof SOURCE.folders, name: string) => path.join(checkout, SOURCE.folders[folder], name);
     yield* run(['git', '-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--revision', SOURCE.revision, '--filter', 'blob:none', '--sparse', SOURCE.repository, checkout]);
     yield* run(['git', '-c', 'advice.detachedHead=false', '-C', checkout, 'sparse-checkout', 'set', '--no-cone', ...Record.values(SOURCE.folders).map((folder) => `/${folder}/`)]);
-    const tags = Array.filterMap(yield* fs.readDirectory(path.join(checkout, SOURCE.folders.patterns)), (name) => Schema.decodeUnknownResult(PatternFile)(name)).map(([, tag]) => tag);
+    const tags = Array.filterMap(yield* fs.readDirectory(path.join(checkout, SOURCE.folders.patterns)), (name) => decodePatternFile(name)).map(([, tag]) => tag);
     const sources = yield* Effect.forEach(
         tags,
         Effect.fnUntraced(function* (tag) {
@@ -69,7 +74,7 @@ const main = Effect.gen(function* () {
                                 ),
                             ),
                         ),
-                        Effect.flatMap(Schema.decodeUnknownEffect(Header)),
+                        Effect.flatMap(decodeHeader),
                         Effect.flatMap(({ hyphenmins: { typesetting, generation } }) => Effect.fromOption(Option.fromUndefinedOr(typesetting).pipe(Option.orElse(() => Option.fromUndefinedOr(generation))))),
                     ),
                 ],
@@ -104,7 +109,7 @@ const main = Effect.gen(function* () {
     const taken = new Set(keys.values());
     const named = yield* fs.readFileString(at('mappings', 'codemapping.xml')).pipe(
         Effect.flatMap((xml) => Stream.make(xml).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['code-mappings', 'code-mapping'])), Stream.runCollect)),
-        Effect.flatMap(Effect.forEach(({ attributes }) => Schema.decodeUnknownEffect(CodeMapping)(attributes))),
+        Effect.flatMap(Effect.forEach(({ attributes }) => decodeCodeMapping(attributes))),
         Effect.flatMap(
             Effect.filterMapEffect(
                 Effect.fnUntraced(function* ({ code, 'fop-code': fop }) {
@@ -127,7 +132,7 @@ const main = Effect.gen(function* () {
     yield* Effect.forEach(
         chosen,
         Effect.fnUntraced(function* ({ key, data }) {
-            const json = yield* Schema.encodeEffect(PatternJson)(data);
+            const json = yield* encodePattern(data);
             yield* fs.writeFileString(path.join(tables, `${key}.json`), json);
         }),
         { concurrency: 'unbounded', discard: true },

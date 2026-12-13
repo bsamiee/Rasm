@@ -5,7 +5,7 @@ import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Layer, Match, Option, Order, Path, Result, Schema, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/dialects';
+import { Dialects, dialectsLayer } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -28,9 +28,9 @@ const withCarapace = Effect.fnUntraced(function* (stand: Option.Option<string>) 
     return { shell, calls };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
+it.layer(dialectsLayer, { excludeTestServices: true })('programs', (suite) => {
     suite.effect.each([
         {
             case: 'no carapace on PATH reads the carried rows',

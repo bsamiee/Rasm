@@ -66,8 +66,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         const hyphenators = yield* Effect.forEach(
             spans.flatMap(({ span, language }) =>
                 pipe(
-                    language,
-                    Option.filter(() => applied && HYPHENS[style.hyphens].patterns),
+                    applied && HYPHENS[style.hyphens].patterns ? language : Option.none(),
                     Option.flatMap((tag) => {
                         const locale = new Intl.Locale(tag);
                         const maximized = locale.maximize();
@@ -84,7 +83,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                                     Option.toArray,
                                 ),
                             ],
-                            Schema.is(Hyphenated),
+                            isHyphenated,
                         );
                     }),
                     Option.map((key) => ({ span, key })),
@@ -124,6 +123,10 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         return this.breaks.filter(({ offset }) => span.start < offset && offset <= span.end);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isHyphenated = Schema.is(Hyphenated);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

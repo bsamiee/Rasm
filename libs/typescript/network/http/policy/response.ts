@@ -153,7 +153,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         return Effect.gen({ self: this }, function* () {
             const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
             const script = yield* Record.some(contentSecurityHeaders, (field) => this[field] !== undefined) ? Effect.asSome(ResponsePolicy.#nonce) : Effect.succeedNone;
-            const nonces = { script, style: Option.filter(script, () => this.nonceStyles) };
+            const nonces = { script, style: this.nonceStyles ? script : Option.none() };
             return { headers: this.headers(ResponsePolicy.#scheme(request), nonces), nonces };
         });
     }

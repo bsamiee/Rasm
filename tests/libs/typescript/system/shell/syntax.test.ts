@@ -4,16 +4,16 @@ import { Cause, Deferred, Effect, Fiber, FileSystem, Option, Path, Result, Schem
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/dialects';
+import { Dialects, dialectsLayer } from '#/dialects';
 import { Oracle } from '#/oracle';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Hosted = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(Dialects.layer, { excludeTestServices: true })('syntax', (suite) => {
+it.layer(dialectsLayer, { excludeTestServices: true })('syntax', (suite) => {
     suite.effect.each([
         { binary: 'dash', source: '[[ -n x ]]' },
         { binary: '/bin/sh', source: '[[ -n x ]]' },

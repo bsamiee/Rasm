@@ -5,17 +5,18 @@ import { MediaEncoder } from '#/scripting/application';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Emitter = HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable });
+const decodeEmitter = Schema.decodeUnknownEffect(HostObject({ subscribeToEvent: HostObject.Callable, addEventListener: HostObject.Callable, removeEventListener: HostObject.Callable }));
 class Payload extends Schema.Opaque<Payload>()(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePayload = Schema.decodeUnknownEffect(Payload);
 const listen = (select: (service: MediaEncoder['Service']) => readonly [() => unknown, Array.NonEmptyReadonlyArray<string>]) =>
     Stream.unwrap(
         MediaEncoder.use(
             Effect.fnUntraced(function* (service) {
                 const [instance, names] = select(service);
-                const emitter = yield* Effect.try({ try: instance, catch: ObjectModelError.refused(`event source of ${names.join(', ')}`) }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Emitter)));
+                const emitter = yield* Effect.try({ try: instance, catch: ObjectModelError.refused(`event source of ${names.join(', ')}`) }).pipe(Effect.flatMap(decodeEmitter));
                 yield* Effect.forEach(names, (name) => {
                     const refused = ObjectModelError.refused(`subscribeToEvent ${name}`);
                     return Effect.try({ try: (): unknown => emitter.subscribeToEvent(name), catch: refused }).pipe(
@@ -32,7 +33,7 @@ const listen = (select: (service: MediaEncoder['Service']) => readonly [() => un
                 ).pipe(
                     Stream.mapEffect(
                         Effect.fnUntraced(function* ([name, event]) {
-                            const { jobId, ...detail } = yield* Schema.decodeUnknownEffect(Payload)(event);
+                            const { jobId, ...detail } = yield* decodePayload(event);
                             return {
                                 name,
                                 target: Option.fromUndefinedOr(jobId).pipe(

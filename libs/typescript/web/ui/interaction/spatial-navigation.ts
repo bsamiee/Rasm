@@ -167,7 +167,7 @@ const Inspect = Command.make('SpatialNavigationInspect', { args: { index: Schema
                 ([, ok]) => ok,
             );
             return {
-                redirect: Option.filter(lone, () => Option.exists(found, (node) => node.matches(':focus'))),
+                redirect: Option.exists(found, (node) => node.matches(':focus')) ? lone : Option.none(),
                 focus: Option.match(hit, { onNone: () => 'cell' as const, onSome: ([m]) => m }),
             };
         });

@@ -143,7 +143,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
     const rasterize = Effect.fnUntraced(function* <A>(icon: Icon, { theme, dpi, ...options }: RenderOptions, encode: (tree: usvg.Tree, signal: AbortSignal) => Promise<A>) {
         const subject = Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC))));
         const decoded = yield* Option.fromUndefinedOr(dpi).pipe(
-            Option.map((value) => Schema.decodeEffect(Dpi)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'dpi', value: `${value}` }, subject)))),
+            Option.map((value) => decodeDpi(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'dpi', value: `${value}` }, subject)))),
             Effect.transposeOption,
         );
         const { master, document, optionsFor } = yield* rendition(icon, { ...options, css: Option.none(), dpi: Option.getOrUndefined(decoded) });
@@ -176,7 +176,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
         png,
         pixels: Effect.fn('ResvgRenderer.pixels')(function* (icon: Icon, { order, ...options }: RenderOptions & { readonly order?: typeof Raster.Channels.cases.Straight.Encoded.order } = {}) {
             const decoded = yield* Option.fromUndefinedOr(order).pipe(
-                Option.map((value) => Schema.decodeEffect(Raster.Channels.cases.Straight.fields.order)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'order', value }, Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC)))))))),
+                Option.map((value) => decodeChannelOrder(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'order', value }, Master.subject(icon.select(Option.getOrUndefined(Frame.targetWidth(options.frame ?? INTRINSIC)))))))),
                 Effect.transposeOption,
             );
             const { width, height, data } = yield* rasterize(icon, options, (tree, signal) => renderRawAsync(tree, { signal }));
@@ -284,6 +284,9 @@ const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.f
 const nested = (root: Xml.Element, box: Box): Xml.Element => ({ ...root, attributes: { ...root.attributes, ...attributesOf(box), overflow: 'visible' } });
 
 const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+
+const decodeDpi = Schema.decodeEffect(Dpi);
+const decodeChannelOrder = Schema.decodeEffect(Raster.Channels.cases.Straight.fields.order);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

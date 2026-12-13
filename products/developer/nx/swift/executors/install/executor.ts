@@ -29,7 +29,7 @@ const decodeSettings = Schema.decodeEffect(Settings);
 const decodeAgent = Schema.decodeUnknownEffect(Agent);
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 const install = executor(
     Schema.Struct({
@@ -65,8 +65,8 @@ const install = executor(
         const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
         yield* Array.isReadonlyArrayNonEmpty(runs)
             ? Effect.gen(function* () {
-                  const [{ CoreFoundation }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
-                  const darwin = yield* Layer.build(Layer.mergeAll(CoreFoundation.layer, Processes.layer));
+                  const [{ CoreFoundation, coreFoundationLayer }, { Processes, processesLayer }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
+                  const darwin = yield* Layer.build(Layer.mergeAll(coreFoundationLayer, processesLayer));
                   const fs = yield* FileSystem.FileSystem;
                   const plist = (file: string) => fs.readFile(file).pipe(Effect.flatMap(Context.get(darwin, CoreFoundation).decodePropertyList));
                   const processes = Context.get(darwin, Processes);

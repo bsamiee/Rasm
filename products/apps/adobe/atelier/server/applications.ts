@@ -6,7 +6,7 @@ import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Target } from '@rasm/automation-tools/target';
 import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
-import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import { ApplicationCatalog, applicationCatalogLayer } from '@rasm/macos-automation/application/catalog.node';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Server } from '@rasm/mcp/server';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
@@ -76,7 +76,7 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
     static readonly Registry = GlobalFlag.Setting('registry')({
         flag: Flag.File('registry').pipe(Flag.withFallbackConfig(Config.String('registry')), Flag.withDefault('/Library/Application Support/Adobe/caps/hdpim.db'), Flag.withDescription('Adobe registry database of installed applications')),
     });
-    static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provideMerge(ApplicationCatalog.layer(ProductRegistry.fromInstallations)), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
+    static readonly layer = Layer.effect(Applications, Applications.make).pipe(Layer.provideMerge(applicationCatalogLayer(ProductRegistry.fromInstallations)), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

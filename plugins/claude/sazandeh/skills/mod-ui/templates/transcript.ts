@@ -11,9 +11,7 @@ class Seen extends Data.Class<{ readonly tools: Record.ReadonlyRecord<string, nu
 
 class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/transcript/Calls', {
     make: SubscriptionRef.make(new Seen({ tools: {}, turn: { calls: 0, refused: 0 } })),
-}) {
-    static readonly layer = Layer.effect(Calls, Calls.make);
-}
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,7 +21,7 @@ const change = (update: (seen: Seen) => Seen) => Calls.use(SubscriptionRef.updat
 
 function register(on: On) {
     mount(on, {
-        layer: Calls.layer,
+        layer: Layer.effect(Calls, Calls.make),
         hooks: {
             'turn.start': (e, next) =>
                 e.agentId === undefined

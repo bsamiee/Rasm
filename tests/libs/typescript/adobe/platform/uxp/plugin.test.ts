@@ -7,9 +7,9 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { UxpHost } from '@rasm/uxp/host';
+import { UxpHost, uxpHostLayer } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpPlugin } from '@rasm/uxp/plugin';
+import { UxpPlugin, dial } from '@rasm/uxp/plugin';
 import fs from 'adobe:fs';
 import uxp from 'adobe:uxp';
 import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Schema, type Scope, Stream, Struct } from 'effect';
@@ -35,7 +35,7 @@ const native = vi.hoisted(() => ({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hostLayer = UxpHost.layer({ fs, uxp });
+const hostLayer = uxpHostLayer({ fs, uxp });
 const stat = (configure: (mock: typeof native.stat) => void) =>
     Effect.acquireRelease(
         Effect.sync(() => configure(native.stat)),
@@ -96,7 +96,7 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
             Stream.fromEffect,
         ),
     });
-    const link = UxpPlugin.dial({
+    const link = dial({
         application: Effect.succeed('Suite Host'),
         group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
         handlers: Layer.merge(

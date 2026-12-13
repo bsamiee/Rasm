@@ -34,15 +34,15 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
     // --- [CONSTRUCTORS]
 
     static readonly build = Effect.fn('IconFont.build')(function* (glyphs: Record.ReadonlyRecord<string, Ink>, { family, theme, codepoints = {} }: { readonly family: string; readonly theme: Theme | typeof Theme.Schemes.Type; readonly codepoints?: Record.ReadonlyRecord<string, number> }) {
-        yield* Schema.decodeEffect(Schema.NonEmptyString)(family).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'family', value: family }, 'font')));
+        yield* decodeFamily(family).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'family', value: family }, 'font')));
         const icons = yield* Effect.forEach(
             Array.sortWith(Record.toEntries(glyphs), ([name]) => name, Order.String),
             Effect.fnUntraced(function* ([name, ink]: readonly [string, Ink]) {
-                const decoded = yield* Schema.decodeEffect(Name)(name).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'glyph', value: name }, name)));
+                const decoded = yield* decodeName(name).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'glyph', value: name }, name)));
                 const components = codePoints(decoded).length;
                 yield* components > COMPONENTS ? IconographyError.of({ _tag: 'Bounds', quantity: 'ligature components', received: components, minimum: 1, maximum: COMPONENTS }, name) : Effect.void;
                 const codepoint = yield* Record.get(codepoints, name).pipe(
-                    Option.map((value) => Schema.decodeEffect(Codepoint)(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'codepoint', value: `${value}` }, name)))),
+                    Option.map((value) => decodeCodepoint(value).pipe(Effect.mapError(IconographyError.from({ _tag: 'Attribute', name: 'codepoint', value: `${value}` }, name)))),
                     Effect.transposeOption,
                 );
                 const drawn = yield* Effect.forEach(ink.layers, (layer) => {
@@ -81,7 +81,7 @@ class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>
         });
         yield* count > GLYPHS ? IconographyError.of({ _tag: 'Bounds', quantity: 'glyphs', received: count, minimum: 1, maximum: GLYPHS }, family) : Effect.void;
         const { themes, schemes } = Match.value(theme).pipe(
-            Match.when(Schema.is(Theme), (one) => ({ themes: Array.of(one), schemes: [] })),
+            Match.when(isTheme, (one) => ({ themes: Array.of(one), schemes: [] })),
             Match.orElse((pair) => ({ themes: Struct.keys(Theme.Schemes.fields).map((scheme) => pair[scheme]), schemes: Struct.keys(Theme.Schemes.fields) })),
         );
         const color = Option.match(Option.liftPredicate(entries, Array.isReadonlyArrayNonEmpty), {
@@ -141,6 +141,11 @@ const outline = (canvas: Box, unitsPerEm: number, region: Region): Path => {
     const scale = unitsPerEm / canvas.width;
     return Path.fromSVG(region.path.transform(Transform.make({ a: scale, b: 0, c: 0, d: -scale, e: -canvas.minX * scale, f: canvas.maxY * scale })).toSvg(0), { flipY: false, optimize: false });
 };
+
+const decodeFamily = Schema.decodeEffect(Schema.NonEmptyString);
+const decodeName = Schema.decodeEffect(Name);
+const decodeCodepoint = Schema.decodeEffect(Codepoint);
+const isTheme = Schema.is(Theme);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -11,9 +11,9 @@ const Module = Schema.Struct({
     ProgressCategoryContainer: HostObject.callable({ getContainer: HostObject.Callable }),
     PresetManager: HostObject.callable({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }),
 });
-const Container = HostObject({ getAllProgressCategories: HostObject.Callable });
-const Formats = Schema.Array(Schema.String);
-const Listed = Schema.Array(Schema.Unknown);
+const isContainer = Schema.is(HostObject({ getAllProgressCategories: HostObject.Callable }));
+const isFormats = Schema.is(Schema.Array(Schema.String));
+const isListed = Schema.is(Schema.Array(Schema.Unknown));
 const Identified = Schema.Struct({ id: Schema.String });
 const Batched = Schema.Struct({ batchItemID: Schema.String });
 const JobGroup = Identified.mapFields(Struct.assign({ getOutputCount: HostObject.Callable }));
@@ -24,37 +24,46 @@ const Preset = Schema.Struct({ getID: HostObject.Callable, getFormatName: HostOb
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const isJobGroup = Schema.is(JobGroup)<object>;
+const isJob = Schema.is(Job)<object>;
+const isCollection = Schema.is(UxpHost.Collection);
+const isCategory = Schema.is(Category)<object>;
+const isItem = Schema.is(Item)<object>;
+const isPreset = Schema.is(Preset)<object>;
 class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/scripting/application/MediaEncoder', {
     make: Effect.map(UxpHost.require('mediaencoder', Module), (module) => {
         const { RenderQueue, ProgressCategoryContainer, PresetManager } = module;
         return {
             ...module,
             containment: new Containment(module, {
-                renderJobGroup: Containment.kind({ items: Function.constUndefined, key: Identified, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: Schema.is(JobGroup)<object> }),
-                renderJob: Containment.kind({ items: Function.constUndefined, key: Batched, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: Schema.is(Job)<object>, owner: (job) => job.getGroup() }),
+                renderJobGroup: Containment.kind({ items: Function.constUndefined, key: Identified, by: { id: (_, id) => RenderQueue.getJobGroup(`${id}`) }, is: isJobGroup }),
+                renderJob: Containment.kind({ items: Function.constUndefined, key: Batched, by: { batchItemID: (_, id) => RenderQueue.getJob(`${id}`) }, is: isJob, owner: (job) => job.getGroup() }),
                 progressCategory: Containment.kind({
                     items: () =>
-                        Option.liftPredicate(ProgressCategoryContainer.getContainer(), Schema.is(Container)).pipe(
+                        Option.liftPredicate(ProgressCategoryContainer.getContainer(), isContainer).pipe(
                             Option.map((container) => container.getAllProgressCategories()),
-                            Option.filter(Schema.is(UxpHost.Collection)),
+                            Option.filter(isCollection),
                             Option.getOrUndefined,
                         ),
                     key: Identified,
-                    is: Schema.is(Category)<object>,
+                    is: isCategory,
                 }),
-                progressItem: Containment.kind({ items: (category: typeof Category.Type) => Option.getOrUndefined(Option.liftPredicate(category.getProgressItems(), Schema.is(UxpHost.Collection))), is: Schema.is(Item)<object> }),
+                progressItem: Containment.kind({ items: (category: typeof Category.Type) => Option.getOrUndefined(Option.liftPredicate(category.getProgressItems(), isCollection)), is: isItem }),
                 preset: Containment.kind({
-                    items: () => Array.flatMap(Option.getOrElse(Option.liftPredicate(PresetManager.getFormatNameList(), Schema.is(Formats)), Array.empty), (format) => Option.getOrElse(Option.liftPredicate(PresetManager.getPresetsForFormat(format), Schema.is(Listed)), Array.empty)),
-                    is: Schema.is(Preset)<object>,
+                    items: () => Array.flatMap(Option.getOrElse(Option.liftPredicate(PresetManager.getFormatNameList(), isFormats), Array.empty), (format) => Option.getOrElse(Option.liftPredicate(PresetManager.getPresetsForFormat(format), isListed), Array.empty)),
+                    is: isPreset,
                 }),
             }),
         };
     }),
 }) {
-    static readonly layer = Layer.effect(this, this.make);
     static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => UxpHost.execute(containment, code));
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const mediaEncoderLayer = Layer.effect(MediaEncoder, MediaEncoder.make);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { MediaEncoder };
+export { MediaEncoder, mediaEncoderLayer };

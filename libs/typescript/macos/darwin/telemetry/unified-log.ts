@@ -1,6 +1,6 @@
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { Effect, Layer, type LogLevel, Option, PlatformError, Predicate } from 'effect';
-import { Ffi } from '#/ffi';
+import { Ffi, ffiLayer } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -9,7 +9,7 @@ const { OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_ER
 const { darwin_unified_log_privacy_private } = sdk.enumerations.darwin_unified_log_privacy;
 const SEVERITIES = { Trace: OS_LOG_TYPE_DEBUG, Debug: OS_LOG_TYPE_DEBUG, Info: OS_LOG_TYPE_INFO, Warn: OS_LOG_TYPE_DEFAULT, Error: OS_LOG_TYPE_ERROR, Fatal: OS_LOG_TYPE_FAULT, All: undefined, None: undefined } satisfies Record<LogLevel.LogLevel, number | undefined>;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 const UnifiedLog = Effect.gen(function* () {
     const { darwin_unified_log_open: open, darwin_unified_log_close: close, darwin_unified_log_is_enabled: enabled, darwin_unified_log_write: write } = (yield* Ffi).functions;
@@ -33,7 +33,7 @@ const UnifiedLog = Effect.gen(function* () {
             };
         }),
     };
-}).pipe(Layer.effect(SystemLog), Layer.provide(Ffi.layer));
+}).pipe(Layer.effect(SystemLog), Layer.provide(ffiLayer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -12,4 +12,10 @@
     <PropertyGroup Label="Debuggee">
         <OutputType>Exe</OutputType>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Collections">
+        <PackageReference Include="SuperLinq" />
+    </ItemGroup>
 </Project>

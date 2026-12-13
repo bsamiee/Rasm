@@ -60,10 +60,9 @@ const located = (holder: () => PDFObject, at: string, name: string): readonly En
                 Option.flatMap((base) =>
                     Option.map(PdfObject.named(base.object.get('Subtype')), (subtype) => ({
                         subtype,
-                        owner: Option.firstSomeOf([
-                            Option.map(PdfObject.present(base.object.get('FS')), (file) => identity(file, base.at, 'FS')),
-                            has(base.object, 'T') ? Option.none() : Option.map(PdfObject.present(base.object.get('Parent')), (field) => identity(field, base.at, 'Parent')),
-                        ]).pipe(Option.getOrElse(() => base.at)),
+                        owner: Option.firstSomeOf([Option.map(PdfObject.present(base.object.get('FS')), (file) => identity(file, base.at, 'FS')), has(base.object, 'T') ? Option.none() : Option.map(PdfObject.present(base.object.get('Parent')), (field) => identity(field, base.at, 'Parent'))]).pipe(
+                            Option.getOrElse(() => base.at),
+                        ),
                     })),
                 ),
             ),

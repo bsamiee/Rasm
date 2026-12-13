@@ -1,5 +1,5 @@
-import { Vision } from '@rasm/darwin/frameworks/vision';
-import { Processes } from '@rasm/darwin/processes';
+import { Vision, visionLayer } from '@rasm/darwin/frameworks/vision';
+import { Processes, processesLayer } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
@@ -15,7 +15,7 @@ const RECORDS = Array.make(100, 1000);
 const FRAMES = Array.make({ width: 480, height: 270 }, { width: 1920, height: 1080 });
 const LANGUAGES = [new Intl.Locale('en-US')];
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 describe('@rasm/darwin', () => {
     it('unified log writes through darwin_unified_log_write', ({ bench }) =>
@@ -36,7 +36,7 @@ describe('@rasm/darwin', () => {
 
     it('process table snapshot through proc_listallpids, proc_pidinfo, and proc_pid_rusage', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(Processes.layer));
+            const run = Effect.runPromiseWith(yield* Layer.build(processesLayer));
             const snapshot = Processes.use((processes) => processes.list.pipe(Effect.flatMap((listed) => Effect.forEach(listed, (process) => Effect.option(processes.resourceUsage(process))))));
             yield* Effect.promise(() =>
                 bench.compare(
@@ -69,7 +69,7 @@ describe('@rasm/darwin', () => {
 
     it('Vision text recognition through CGImageCreate and darwin_vision polling', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(Vision.layer));
+            const run = Effect.runPromiseWith(yield* Layer.build(visionLayer));
             const rows = Array.map(FRAMES, ({ width, height }) => {
                 const image = { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) };
                 return [

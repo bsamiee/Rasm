@@ -1,6 +1,6 @@
 import { Array, Context, Effect, Function, Layer, Match, Option, Predicate, Record, Result, UndefinedOr } from 'effect';
-import { Ffi } from '#/ffi';
-import { CoreFoundation } from '#/frameworks/core-foundation';
+import { Ffi, ffiLayer } from '#/ffi';
+import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,14 +83,16 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keyc
                 ),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
-}
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const scalar = (held: Value | undefined) => Option.map(Option.liftPredicate(held, Predicate.or(Predicate.isString, Predicate.isNumber)), String);
 
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const keychainLayer = Layer.effect(Keychain, Keychain.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Keychain };
+export { Keychain, keychainLayer };

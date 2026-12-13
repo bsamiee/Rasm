@@ -5,7 +5,7 @@ import { HostingError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const StateSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeState = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ const hydrate = Effect.fn('hydrate')(function* <Name extends string, Props, EPro
     const stateNode = `#${stateId}`;
     const [root, state] = yield* Effect.all([
         Predicate.isString(container) ? Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.querySelector(container)), HostingError.from({ _tag: 'Missing' }, container))) : Effect.succeed(container),
-        Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), HostingError.from({ _tag: 'Missing' }, stateNode))).pipe(Effect.flatMap(Function.flow(Schema.decodeEffect(StateSchema), Effect.mapError(HostingError.from({ _tag: 'Invalid' }, stateNode))))),
+        Effect.suspend(() => Effect.fromOption(Option.fromNullishOr(document.getElementById(stateId)?.textContent), HostingError.from({ _tag: 'Missing' }, stateNode))).pipe(Effect.flatMap(Function.flow(decodeState, Effect.mapError(HostingError.from({ _tag: 'Invalid' }, stateNode))))),
     ]);
     const resolved: Component.PropsInput<Props, EP | Schema.SchemaError, RP> = props ?? HtmlHydrate.decodeProps(component, state);
     return yield* HtmlHydrate.hydrateEffect(component, resolved, root, state, mount);

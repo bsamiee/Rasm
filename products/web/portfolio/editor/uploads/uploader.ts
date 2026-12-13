@@ -38,7 +38,7 @@ const UploadFile: Command.Factory<Pick<typeof EditorState.UploadItem.Type, 'file
             const { asset, original, renditions } = yield* inspectFile(file, yield* random.uuidV7());
             const { attempt, objects } = yield* api.assets.begin({ payload: asset });
             yield* Effect.forEach(Array.zip(objects, renditions), ([{ key }, rendition]) => Stream.runDrain(uploadObject({ key, file: rendition, sign })), { concurrency: 'unbounded', discard: true });
-            const located = yield* Schema.decodeEffect(Asset)(Api.locate(asset)).pipe(Effect.orDie);
+            const located = yield* decodeAsset(Api.locate(asset)).pipe(Effect.orDie);
             const compositions = yield* Effect.forEach(destination._tag === 'Entry' && !Asset.guards.pdf(located) ? Placement.fromAsset(located) : [], (placement) => Effect.map(random.uuidV7(), (id) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })));
             return uploadObject({ key: attempt, file: original, sign, concurrency: 3 }).pipe(
                 Stream.map(({ uploaded }) => Event.cases.Uploading.make({ asset: asset.id, uploaded, total: ByteSize.bytes(original.size) })),
@@ -73,6 +73,8 @@ const UploadFile: Command.Factory<Pick<typeof EditorState.UploadItem.Type, 'file
         Stream.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, AtomRegistry.layer, MetadataEngine.layer(new URL(import.meta.env.BASE_URL, location.href)).pipe(Layer.provideMerge(FetchHttpClient.layer)))),
     ),
 );
+
+const decodeAsset = Schema.decodeEffect(Asset);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

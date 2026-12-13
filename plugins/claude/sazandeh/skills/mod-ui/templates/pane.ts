@@ -15,6 +15,7 @@ const PANES = { list: 'calls', form: 'forget' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Status = Schema.Literals(['running', 'refused', 'ended']);
+const decodeStatus = Schema.decodeUnknownOption(Status);
 class Call extends Data.Class<{ readonly key: string; readonly tool: string; readonly agent: Option.Option<string>; readonly status: (typeof Status)['Type']; readonly took: Option.Option<Duration.Duration> }> {}
 class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forgets: (typeof Status)['Type']; readonly tool: Option.Option<string> }> {
     get doomed() {
@@ -29,9 +30,7 @@ class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forget
 
 class Calls extends Context.Service<Calls>()('@rasm/sazandeh/skills/mod-ui/templates/pane/Calls', {
     make: SubscriptionRef.make(new Held({ calls: [], forgets: 'ended', tool: Option.none() })),
-}) {
-    static readonly layer = Layer.effect(Calls, Calls.make);
-}
+}) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -43,7 +42,7 @@ const summary = (held: Held) => held.counts.map(([status, calls]) => `${calls.le
 
 function register(on: On) {
     mount(on, {
-        layer: Calls.layer,
+        layer: Layer.effect(Calls, Calls.make),
         hooks: {
             'tool.call': (e, next) => {
                 const call = new Call({ key: e.tool_use_id, tool: e.tool, agent: Option.fromUndefinedOr(e.agentId), status: 'running', took: Option.none() });
@@ -99,7 +98,7 @@ function register(on: On) {
                             flexDirection: 'column',
                             children: [
                                 { _tag: 'Text', children: `forget ${held.forgets} calls of ${Option.getOrElse(held.tool, () => 'every tool')}` },
-                                { _tag: 'Select', key: 'status', label: 'Status', value: held.forgets, options: Status.literals.map((status) => ({ value: status })), onSelect: (value) => change((kept) => new Held({ ...kept, forgets: Option.getOrElse(Schema.decodeUnknownOption(Status)(value), () => kept.forgets) })) },
+                                { _tag: 'Select', key: 'status', label: 'Status', value: held.forgets, options: Status.literals.map((status) => ({ value: status })), onSelect: (value) => change((kept) => new Held({ ...kept, forgets: Option.getOrElse(decodeStatus(value), () => kept.forgets) })) },
                                 { _tag: 'Input', key: 'tool', label: 'Tool', placeholder: 'every tool', onSubmit: (value) => change((kept) => new Held({ ...kept, tool: Option.liftPredicate(value.trim(), Predicate.isTruthy) })) },
                                 { _tag: 'Progress', label: 'Forgets', value: held.doomed.length, max: Math.max(held.calls.length, 1), valueText: `${held.doomed.length} of ${held.calls.length}` },
                                 {

@@ -2,7 +2,7 @@ import { OpenTui } from '@effect/ui-opentui';
 import { assert, describe, it } from '@effect/vitest';
 import { createTestKeymap } from '@opentui/keymap/testing';
 import { TuiHarness } from '@rasm/tui/harness';
-import { KeyMap } from '@rasm/tui/keymap';
+import { KeyMap, keyMapLayer } from '@rasm/tui/keymap';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Locator } from 'effect/ui/testing';
@@ -29,7 +29,7 @@ const setup = Effect.fnUntraced(function* () {
         (opened) => Effect.sync(() => opened.cleanup()),
     );
     const typing = Atom.make(false);
-    const context = yield* Layer.build(AtomRegistry.AtomRegistry.useSync((registry) => KeyMap.layer({ keymap, typing: { get: () => registry.get(typing), subscribe: (change) => registry.subscribe(typing, change) } })).pipe(Layer.unwrap, Layer.provideMerge(AtomRegistry.layer)));
+    const context = yield* Layer.build(AtomRegistry.AtomRegistry.useSync((registry) => keyMapLayer({ keymap, typing: { get: () => registry.get(typing), subscribe: (change) => registry.subscribe(typing, change) } })).pipe(Layer.unwrap, Layer.provideMerge(AtomRegistry.layer)));
     const registry = yield* Effect.service(AtomRegistry.AtomRegistry).pipe(Effect.provideContext(context));
     const keys = yield* Effect.service(KeyMap).pipe(Effect.provideContext(context));
     return {

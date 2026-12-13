@@ -4,7 +4,7 @@ import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import type { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Layer, Match, Option, Order, Schema, String } from 'effect';
-import { Vision } from '#/frameworks/vision';
+import { Vision, visionLayer } from '#/frameworks/vision';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -97,7 +97,7 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
     return [...structured, ...plain].toSorted(READING);
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
 const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type): Layer.Layer<Recognizer, PdfError> =>
     Layer.effect(
@@ -120,7 +120,7 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type): Layer.
             }),
         })),
     ).pipe(
-        Layer.provide(Vision.layer),
+        Layer.provide(visionLayer),
         Layer.catchTag('PlatformError', (error) => Effect.fail(PdfError.of(ENGINE, 'recognizer', error)).pipe((effect) => Layer.effect(Recognizer, effect))),
     );
 

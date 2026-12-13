@@ -103,8 +103,8 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
                 Fault.Of(DarkroomReason.Units, (row.Link.Name, row.Link.Units, file, row.FileUnits))))
             + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))
             + fonts.RhinoCount.Filter(static count => count > 0u)
-                .Map<Error>(static count => Fault<RhinoReason>.Create($"Missing document fonts reported by Rhino ({count})")).ToSeq()
-            + fonts.CandidateNames.Map<Error>(static name => Fault<RhinoReason>.Create($"Possibly missing font \"{name}\""))
+                .Map<Error>(static count => new Fault<RhinoReason>($"Missing document fonts reported by Rhino ({count})", None)).ToSeq()
+            + fonts.CandidateNames.Map<Error>(static name => new Fault<RhinoReason>($"Possibly missing font \"{name}\"", None))
             + (target.RendersHere
                 ? (host.SafeMode && host.Renderer == host.RhinoRender ? Seq<Error>(Fault.Of(DarkroomReason.Cpu, nameof(Cycles))) : [])
                 : (textures.Unpacked + toSeq(links.Graph.Edges).Choose(static link => Stored(link.Target))).Distinct().Map<Error>(static path => Fault.Of(DarkroomReason.Uncopied, path))),

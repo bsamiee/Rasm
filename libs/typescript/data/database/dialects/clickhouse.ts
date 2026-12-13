@@ -241,7 +241,7 @@ const ddlDialect: Omit<Engine['Service'], 'transformQueryNames' | 'execute' | 'r
             const [matchedParts, createdParts, populated] = yield* Effect.all([Effect.forEach(resolved.matched, compileParts, { concurrency: 'unbounded' }), Effect.forEach(resolved.created, compileParts, { concurrency: 'unbounded' }), resolved.populated], { concurrency: 'unbounded' });
             const changes = matchedParts.map((entry) => {
                 const metadata = buildTableMetadata(entry);
-                const managed = Option.filter(entry.live.identity, () => entry.owned);
+                const managed = entry.owned ? entry.live.identity : Option.none();
                 const stale = Option.toArray(managed).flatMap((recorded) => {
                     const current = HashSet.fromIterable(recorded.parts);
                     const moved = new Set(Iterator.concat(entry.dropping.map(Struct.get('name')), entry.renames.map(Struct.get('from'))));

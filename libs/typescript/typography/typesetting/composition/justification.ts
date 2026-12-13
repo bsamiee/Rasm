@@ -186,8 +186,7 @@ class Justification extends Data.Class<
     }
     widen(target: number): Justification {
         const tolerance = this.font.em(1) * this.style.size;
-        return Array.findFirst(this.face.axes, ({ tag }) => tag === Variations.registered.width).pipe(
-            Option.filter(() => Math.abs(target - this.base.glyph) > tolerance),
+        return (Math.abs(target - this.base.glyph) > tolerance ? Array.findFirst(this.face.axes, ({ tag }) => tag === Variations.registered.width) : Option.none()).pipe(
             Option.match({
                 onNone: () => this,
                 onSome: ({ min, max, value, default: origin }) => {
@@ -301,8 +300,7 @@ const LEVERS: Record<Mechanism, (state: Justification, sign: number, rank: numbe
         return [{ mechanism: axis, capacity: extent(base) * (sign > 0 ? max - desired : desired - min), take: (current, amount) => current.gain(axis, sign * amount) }];
     }),
     alternates: (state, sign) =>
-        alternate(state.style).pipe(
-            Option.filter(() => sign > 0),
+        (sign > 0 ? alternate(state.style) : Option.none()).pipe(
             Option.map((value): Lever => {
                 const feature = new Feature(Layout.justificationAlternates, value);
                 return {
@@ -353,7 +351,7 @@ const CONTEXTS = {
                 { spaces: FRENCH.before.get(after.codePoint), beside: before },
                 { spaces: FRENCH.after.get(before.codePoint), beside: after },
             ],
-            ({ spaces, beside }) => Option.filter(Option.fromUndefinedOr(spaces), () => !SEPARATORS.contains(GeneralCategory.forChar(beside.codePoint))),
+            ({ spaces, beside }) => SEPARATORS.contains(GeneralCategory.forChar(beside.codePoint)) ? Option.none() : Option.fromUndefinedOr(spaces),
         ).pipe(
             Option.filter(() => Option.exists(style.language, (tag) => new Intl.Locale(tag).language === 'fr')),
             Option.flatMap((spaces) => Array.findFirst(spaces, (codePoint) => face.glyph(codePoint))),
@@ -403,9 +401,8 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
             () => item,
         );
         const codePoint = text.codePointAt(cluster.start) ?? 0;
-        const ink = Option.fromUndefinedOr(glyphs.get(cluster.start)).pipe(
-            Option.filter(() => own === item),
-            Option.orElse(() => Option.filter(own.face.glyph(codePoint), () => halving)),
+        const ink = (own === item ? Option.fromUndefinedOr(glyphs.get(cluster.start)) : Option.none()).pipe(
+            Option.orElse(() => halving ? own.face.glyph(codePoint) : Option.none()),
             Option.flatMap((glyph) => Option.map(Option.fromUndefinedOr(own.font.font.glyphExtents(glyph)), ({ xBearing, width }) => ({ advance: own.font.font.glyphHAdvance(glyph), left: xBearing, right: xBearing + width }))),
         );
         return { span: cluster, codePoint, kind: CharacterClass.of(cluster.slice(text), { language: own.style.language, ink }), size: own.style.size, level: Option.match(own.run.direction, { onNone: () => 0, onSome: Direction.level }) };
@@ -433,8 +430,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
                 ? Option.toArray(gap(left, right)).flatMap((width) =>
                       Array.getSomes([
                           span.contains(left.span.start) ? Option.some(row(middle.span.start, width)) : Option.none(),
-                          face.advance(middle.codePoint).pipe(
-                              Option.filter(() => span.contains(middle.span.start)),
+                          (span.contains(middle.span.start) ? face.advance(middle.codePoint) : Option.none()).pipe(
                               Option.map((advance) => row(middle.span.end, -advance)),
                           ),
                       ]),

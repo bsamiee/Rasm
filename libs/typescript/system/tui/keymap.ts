@@ -82,118 +82,6 @@ class KeyMap extends Context.Service<
 
     static readonly shared = UiAtom.share(KeyMap.hints, { name: 'KeyMap', schema: Hints });
 
-    // --- [LAYERS]
-
-    static readonly layer = <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<Action, Array.NonEmptyReadonlyArray<string>>> | undefined }) =>
-        Layer.effect(
-            KeyMap,
-            Effect.gen(function* () {
-                const registry = yield* AtomRegistry.AtomRegistry;
-                const stack = Atom.make<readonly { readonly scope: number; readonly blocks: boolean }[]>([]).pipe(Atom.keepAlive);
-                const holds = (scope: unknown) => {
-                    const held = registry.get(stack);
-                    return Option.match(
-                        Array.findLastIndex(held, ({ blocks }) => blocks),
-                        {
-                            onNone: () => [Option.none<number>(), ...held.map((layer) => Option.some(layer.scope))],
-                            onSome: (top) => held.slice(top).map((layer) => Option.some(layer.scope)),
-                        },
-                    ).some((live) => Equal.equals(live, scope));
-                };
-                const publish = () =>
-                    registry.set(KeyMap.hints, {
-                        active: keymap.getActiveKeys({ includeMetadata: true, includeBindings: true }).flatMap(({ display, continues, bindingAttrs, bindings = [] }) =>
-                            Option.liftPredicate(
-                                (continues ? bindings.map(({ attrs }) => attrs) : [bindingAttrs]).flatMap((attrs) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Schema.is(Schema.String)))),
-                                Array.isReadonlyArrayNonEmpty,
-                            ).pipe(Option.match({ onNone: () => [], onSome: (labels) => [{ keys: display, label: Array.dedupe(labels).join('/'), continues }] })),
-                        ),
-                        pending: keymap.getPendingSequence().map(({ display }) => display),
-                    });
-                const space = new Set(Array.map(keymap.parseKeySequence(' '), ({ stroke }) => stroke.name));
-                yield* Effect.acquireRelease(
-                    Effect.sync(() => [
-                        registerEmacsBindings(keymap),
-                        registerModBindings(keymap),
-                        registerEscapeClearsPendingSequence(keymap),
-                        registerMetadataFields(keymap),
-                        registerEnabledFields(keymap),
-                        keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
-                        keymap.registerBindingFields({
-                            typing: (value, context) => {
-                                if (value !== true) {
-                                    context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe });
-                                }
-                            },
-                        }),
-                        keymap.appendBindingTransformer((binding, context) => {
-                            if (binding['typing'] === true) {
-                                context.skipOriginal();
-                                context.add({ ...binding, typing: !binding.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
-                            }
-                        }),
-                        keymap.intercept('key:after', ({ handled, focused, consume }) => {
-                            const stop = !handled && focused === null && !holds(Option.none()) ? Option.some(consume) : Option.none();
-                            if (Option.isSome(stop)) {
-                                stop.value({ preventDefault: true, stopPropagation: true });
-                            }
-                        }),
-                        keymap.on('state', publish),
-                        keymap.on('pendingSequence', publish),
-                    ]),
-                    (detach) => Effect.forEach(detach, (off) => Effect.sync(off), { discard: true }),
-                );
-                publish();
-                return KeyMap.of({
-                    register: ({ scope, priority, rows }) =>
-                        keymap.registerLayer({
-                            scope,
-                            priority: PRIORITY.indexOf(priority) - PRIORITY.indexOf('default'),
-                            commands: rows.flatMap(({ command, run }) =>
-                                command.pipe(
-                                    Option.map(({ id, title, category, enabled }) => ({ name: id, run, title, enabled, scope, ...(category === undefined ? {} : { category }) })),
-                                    Option.toArray,
-                                ),
-                            ),
-                            bindings: rows.flatMap(({ keys, desc, command, run }) =>
-                                keys.map((key) => ({
-                                    key,
-                                    typing: true,
-                                    cmd: command.pipe(
-                                        Option.map(({ id }): string | (() => boolean) => id),
-                                        Option.getOrElse(() => run),
-                                    ),
-                                    ...(desc === undefined ? {} : { desc }),
-                                })),
-                            ),
-                        }),
-                    keys: (action) => actions[action] ?? ACTIONS[action].keys,
-                    display: (key) => keymap.formatKey(key),
-                    scopes: (layers) => {
-                        registry.set(stack, layers);
-                    },
-                    live: holds,
-                    commands: () => {
-                        const runnable = new Set(keymap.getCommands({ visibility: 'reachable' }).map(({ name }) => name));
-                        return Array.dedupeWith(
-                            keymap.getCommandEntries({ visibility: 'registered', filter: { scope: holds } }).flatMap(({ command, bindings }) =>
-                                Option.toArray(
-                                    Schema.decodeUnknownOption(Command)({
-                                        ...command,
-                                        id: command.name,
-                                        enabled: runnable.has(command.name),
-                                        ...Option.match(Array.head(bindings), { onNone: () => ({}), onSome: ({ sequence }) => ({ keys: sequence.map(({ display }) => display).join(' ') }) }),
-                                    }),
-                                ),
-                            ),
-                            (held, other) => held.id === other.id,
-                        );
-                    },
-                    run: (id) => keymap.dispatchCommand(id).ok,
-                });
-            }),
-        );
-
     // --- [OPERATIONS]
 
     static readonly subscribe = <const Rows extends readonly Row[]>(rows: Rows, priority: (typeof PRIORITY)[number] = 'default'): Subscription.Subscription<Rows[number]['message'], KeyMap> =>
@@ -239,6 +127,118 @@ class KeyMap extends Context.Service<
         });
 }
 
+// --- [COMPOSITION] -------------------------------------------------------------------
+
+const keyMapLayer = <T extends object, E extends KeymapEvent>({ keymap, typing, actions = {} }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly actions?: Partial<Record<Action, Array.NonEmptyReadonlyArray<string>>> | undefined }) =>
+    Layer.effect(
+        KeyMap,
+        Effect.gen(function* () {
+            const registry = yield* AtomRegistry.AtomRegistry;
+            const stack = Atom.make<readonly { readonly scope: number; readonly blocks: boolean }[]>([]).pipe(Atom.keepAlive);
+            const holds = (scope: unknown) => {
+                const held = registry.get(stack);
+                return Option.match(
+                    Array.findLastIndex(held, ({ blocks }) => blocks),
+                    {
+                        onNone: () => [Option.none<number>(), ...held.map((layer) => Option.some(layer.scope))],
+                        onSome: (top) => held.slice(top).map((layer) => Option.some(layer.scope)),
+                    },
+                ).some((live) => Equal.equals(live, scope));
+            };
+            const publish = () =>
+                registry.set(KeyMap.hints, {
+                    active: keymap.getActiveKeys({ includeMetadata: true, includeBindings: true }).flatMap(({ display, continues, bindingAttrs, bindings = [] }) =>
+                        Option.liftPredicate(
+                            (continues ? bindings.map(({ attrs }) => attrs) : [bindingAttrs]).flatMap((attrs) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Schema.is(Schema.String)))),
+                            Array.isReadonlyArrayNonEmpty,
+                        ).pipe(Option.match({ onNone: () => [], onSome: (labels) => [{ keys: display, label: Array.dedupe(labels).join('/'), continues }] })),
+                    ),
+                    pending: keymap.getPendingSequence().map(({ display }) => display),
+                });
+            const space = new Set(Array.map(keymap.parseKeySequence(' '), ({ stroke }) => stroke.name));
+            yield* Effect.acquireRelease(
+                Effect.sync(() => [
+                    registerEmacsBindings(keymap),
+                    registerModBindings(keymap),
+                    registerEscapeClearsPendingSequence(keymap),
+                    registerMetadataFields(keymap),
+                    registerEnabledFields(keymap),
+                    keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => holds(value), subscribe: (onChange) => registry.subscribe(stack, onChange) }) }),
+                    keymap.registerBindingFields({
+                        typing: (value, context) => {
+                            if (value !== true) {
+                                context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe });
+                            }
+                        },
+                    }),
+                    keymap.appendBindingTransformer((binding, context) => {
+                        if (binding['typing'] === true) {
+                            context.skipOriginal();
+                            context.add({ ...binding, typing: !binding.sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name))) });
+                        }
+                    }),
+                    keymap.intercept('key:after', ({ handled, focused, consume }) => {
+                        const stop = !handled && focused === null && !holds(Option.none()) ? Option.some(consume) : Option.none();
+                        if (Option.isSome(stop)) {
+                            stop.value({ preventDefault: true, stopPropagation: true });
+                        }
+                    }),
+                    keymap.on('state', publish),
+                    keymap.on('pendingSequence', publish),
+                ]),
+                (detach) => Effect.forEach(detach, (off) => Effect.sync(off), { discard: true }),
+            );
+            publish();
+            return KeyMap.of({
+                register: ({ scope, priority, rows }) =>
+                    keymap.registerLayer({
+                        scope,
+                        priority: PRIORITY.indexOf(priority) - PRIORITY.indexOf('default'),
+                        commands: rows.flatMap(({ command, run }) =>
+                            command.pipe(
+                                Option.map(({ id, title, category, enabled }) => ({ name: id, run, title, enabled, scope, ...(category === undefined ? {} : { category }) })),
+                                Option.toArray,
+                            ),
+                        ),
+                        bindings: rows.flatMap(({ keys, desc, command, run }) =>
+                            keys.map((key) => ({
+                                key,
+                                typing: true,
+                                cmd: command.pipe(
+                                    Option.map(({ id }): string | (() => boolean) => id),
+                                    Option.getOrElse(() => run),
+                                ),
+                                ...(desc === undefined ? {} : { desc }),
+                            })),
+                        ),
+                    }),
+                keys: (action) => actions[action] ?? ACTIONS[action].keys,
+                display: (key) => keymap.formatKey(key),
+                scopes: (layers) => {
+                    registry.set(stack, layers);
+                },
+                live: holds,
+                commands: () => {
+                    const runnable = new Set(keymap.getCommands({ visibility: 'reachable' }).map(({ name }) => name));
+                    return Array.dedupeWith(
+                        keymap.getCommandEntries({ visibility: 'registered', filter: { scope: holds } }).flatMap(({ command, bindings }) =>
+                            Option.toArray(
+                                Schema.decodeUnknownOption(Command)({
+                                    ...command,
+                                    id: command.name,
+                                    enabled: runnable.has(command.name),
+                                    ...Option.match(Array.head(bindings), { onNone: () => ({}), onSome: ({ sequence }) => ({ keys: sequence.map(({ display }) => display).join(' ') }) }),
+                                }),
+                            ),
+                        ),
+                        (held, other) => held.id === other.id,
+                    );
+                },
+                run: (id) => keymap.dispatchCommand(id).ok,
+            });
+        }),
+    );
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { KeyMap };
+export { KeyMap, keyMapLayer };

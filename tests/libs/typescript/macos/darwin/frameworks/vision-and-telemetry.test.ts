@@ -1,10 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { assert, expect, it } from '@effect/vitest';
-import { Ffi } from '@rasm/darwin/ffi';
+import { Ffi, ffiLayer } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
-import { Vision } from '@rasm/darwin/frameworks/vision';
+import { Vision, visionLayer } from '@rasm/darwin/frameworks/vision';
 import { VisionRecognizer } from '@rasm/darwin/frameworks/vision-recognizer';
-import { Host } from '@rasm/darwin/host';
+import { Host, hostLayer } from '@rasm/darwin/host';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
@@ -56,7 +56,7 @@ const withFfi = Effect.fnUntraced(function* <A, E>(layer: Layer.Layer<A, E>, cha
     const fake = yield* change(native);
     const scope = yield* Effect.scope;
     const memo = yield* Layer.makeMemoMap;
-    yield* memo.getOrElseMemoize(Ffi.layer, scope, () => Effect.succeed(Context.make(Ffi, fake)));
+    yield* memo.getOrElseMemoize(ffiLayer, scope, () => Effect.succeed(Context.make(Ffi, fake)));
     return yield* Layer.buildWithMemoMap(layer, memo, scope);
 });
 
@@ -103,9 +103,9 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
         }),
     ).pipe(Effect.map((context) => Context.get(context, Recognizer)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPOSITION] -------------------------------------------------------------------
 
-it.layer(Vision.layer)('Vision native image boundary', (suite) => {
+it.layer(visionLayer)('Vision native image boundary', (suite) => {
     suite.effect(
         'recognizes rendered PNG text at its original image coordinates',
         Effect.fnUntraced(function* () {
@@ -326,7 +326,7 @@ it.effect(
     'combines native memory pressure and thermal level with the current power mode and load advisories',
     Effect.fnUntraced(function* () {
         const context = yield* withFfi(
-            Host.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+            hostLayer.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
             Effect.fnUntraced(function* (native) {
                 const cf = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native), Effect.orDie);
                 const { functions } = native;

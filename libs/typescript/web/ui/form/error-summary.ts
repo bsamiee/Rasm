@@ -39,12 +39,7 @@ const ErrorSummary = Object.assign(
             Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)),
             Selected: ($, { path }) => $.emit(ErrorSummaryEvents.Selected({ path })),
         },
-        onPropsChange: (props, previous) =>
-            props.issue.pipe(
-                Option.filter(() => !Equal.equals(props.issue, previous.issue)),
-                Option.as(ErrorSummaryMessage.Shown()),
-                Option.getOrUndefined,
-            ),
+        onPropsChange: (props, previous) => Option.isSome(props.issue) && !Equal.equals(props.issue, previous.issue) ? ErrorSummaryMessage.Shown() : undefined,
         view: (h) => {
             const messages = Messages.builtin(h.reads.locale);
             return h.div

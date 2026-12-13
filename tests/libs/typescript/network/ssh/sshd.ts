@@ -151,8 +151,6 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         };
     });
 
-    static readonly layer = this.make.pipe(Layer.effect(this), Layer.provideMerge(Layer.merge(layer, FetchHttpClient.layer)));
-
     // --- [OBSERVATIONS]
 
     static readonly openProbe = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
@@ -194,6 +192,10 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         );
 }
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layerSshd = Sshd.make.pipe(Layer.effect(Sshd), Layer.provideMerge(Layer.merge(layer, FetchHttpClient.layer)));
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Sshd };
+export { layerSshd, Sshd };

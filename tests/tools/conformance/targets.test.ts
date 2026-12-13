@@ -11,9 +11,9 @@ const run = (target: Omit<TargetConfiguration, 'executor' | 'options'> = {}): Ta
 
 const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
 
-const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/targets/rule.ts' });
-assert(resolved !== null, String(unresolved));
-const checked = reported(resolved.ruleModule, undefined);
+const loaded = await resolveRule({ rule: './tools/conformance/targets/rule.ts' });
+assert(loaded.data !== null, String(loaded.error));
+const checked = reported(loaded.data.ruleModule, undefined);
 
 const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean' }, test: run(), build: run() } };
 

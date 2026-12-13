@@ -22,7 +22,8 @@ class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.s
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
 class AssetObject extends Schema.Opaque<AssetObject>()(Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String })) {}
 const Released = Schema.Struct({ objects: Schema.fromJsonString(UploadAttempt.fields.objects) });
-const ReleasedKeys = Schema.String.pipe(Schema.Array, Schema.fromJsonString);
+const encodeKeys = Schema.encodeEffect(Schema.String.pipe(Schema.Array, Schema.fromJsonString));
+const UploadRow = Schema.toEncoded(UploadAttempt);
 const Declared = Schema.Struct({ key: Schema.NullOr(Schema.String), attempt: Schema.NullOr(Schema.String) });
 const DeclaredObject = Schema.Struct({ assetId: assets.schema.fields.id, attempt: Schema.String, key: Schema.String, size: Schema.Int, mime: Schema.String, uploadId: Schema.OptionFromNullOr(Schema.String) });
 
@@ -148,7 +149,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
 );
 const finishRelease = Effect.fn('finishRelease')(
     (assetId: typeof Asset.Id.Type, keys: Array.NonEmptyReadonlyArray<string>) =>
-        Effect.all([SqlClient.SqlClient, Effect.orDie(Schema.encodeEffect(ReleasedKeys)(keys))]).pipe(
+        Effect.all([SqlClient.SqlClient, Effect.orDie(encodeKeys(keys))]).pipe(
             Effect.flatMap(([sql, released]) =>
                 Engine.atomic([
                     sql`UPDATE assets SET body = json_set(body, '$.uploads', json((
@@ -195,7 +196,7 @@ const begin = HttpApiBuilder.handler(
         const attempt = yield* SecureRandom.SecureRandom.use((random) => random.uuidV7());
         const { id, ...metadata } = payload;
         const expected = [...Asset.Stored.matchOrElse(payload, { image: ({ renditions = [] }) => renditions }, () => []).map(({ width }) => ({ key: `${attempt}/${width}`, width })), { key: attempt }];
-        const stored = yield* beginUpload({ id, body: { ...metadata, uploads: [Schema.toEncoded(UploadAttempt).make({ id: attempt, discard: false, objects: expected })] } });
+        const stored = yield* beginUpload({ id, body: { ...metadata, uploads: [UploadRow.make({ id: attempt, discard: false, objects: expected })] } });
         return { attempt, objects: stored ? [] : expected };
     }),
 );

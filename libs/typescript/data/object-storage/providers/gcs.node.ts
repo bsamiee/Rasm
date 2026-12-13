@@ -11,6 +11,8 @@ import { ObjectStorage } from '#/storage';
 
 const ListResponse = Schema.Struct({ data: Schema.Struct({ prefixes: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))), nextPageToken: Schema.optionalKey(Schema.NonEmptyString) }) });
 
+const decodeList = Schema.decodeUnknownEffect(ListResponse);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fail = ObjectStorageError.classify({}, (cause) => (cause instanceof GaxiosError ? { status: cause.status ?? cause.response?.status, headers: cause.response?.headers } : { status: Predicate.hasProperty(cause, 'code') && Predicate.isNumber(cause.code) ? cause.code : undefined }));
@@ -112,7 +114,7 @@ const Gcs = Provider.layers(
                     undefined,
                     Effect.fnUntraced(function* (pageToken: string | undefined) {
                         const [files, , response] = yield* Effect.tryPromise({ try: () => bucket.getFiles({ autoPaginate: false, maxResults: Math.min(limit, 1000), ...Record.filter({ prefix, delimiter, pageToken }, Predicate.isString) }), catch: fail('list', prefix) });
-                        const { data } = yield* Schema.decodeUnknownEffect(ListResponse)(response).pipe(Effect.catchTag('SchemaError', fail('list', prefix)));
+                        const { data } = yield* decodeList(response).pipe(Effect.catchTag('SchemaError', fail('list', prefix)));
                         return [[...files.map((file) => fileInfo(file.name, file.metadata)), ...data.prefixes], Option.fromUndefinedOr(data.nextPageToken)] as const;
                     }),
                 ),

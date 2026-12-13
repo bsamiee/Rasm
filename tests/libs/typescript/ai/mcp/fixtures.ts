@@ -211,7 +211,7 @@ const Fixtures = {
     hosted,
     INSTRUCTIONS,
     issued: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
-    lines: ({ content }: { readonly content: readonly unknown[] }) => Iterator.from(content).flatMap((block) => Option.match(readLine(block), { onNone: Array.empty, onSome: ({ text }) => text.split('\n') })).toArray(),
+    lines: ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(content, (block) => Option.match(readLine(block), { onNone: Array.empty, onSome: ({ text }) => text.split('\n') })),
     names,
     opened: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake: connect = true }: { readonly handshake?: boolean } = {}) {
         const hosting = yield* hosted('192.0.2.10:7000');

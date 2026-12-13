@@ -77,7 +77,7 @@ public sealed class ExpectTests {
     public void FailedReasonRejectsWrongReasonReasonlessFaultAndSuccess() {
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Succ(1), ProbeReason.Missing));
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Fault.Of(ProbeReason.Invalid, "a")), ProbeReason.Missing));
-        Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Fault<ProbeReason>.Create("plain")), ProbeReason.Missing));
+        Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(new Fault<ProbeReason>("plain", None)), ProbeReason.Missing));
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Error.Many(Fault.Of(ProbeReason.Invalid, "a"), Fault.Of(ProbeReason.Taken, "b"))), ProbeReason.Missing));
     }
 
