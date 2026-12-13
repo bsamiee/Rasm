@@ -18,7 +18,7 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 
 [METHOD]:
 - Write cases from realistic requests before component text grows
-- For a Claude Code plugin or skill, `claude plugin eval <path>` runs each case 3 times per arm by default and prints each arm's score and their difference
+- `claude plugin eval <path>` runs each case of a Claude Code plugin or skill 3 times per arm by default and prints arm scores and their difference
 
 [FORMS]:
 

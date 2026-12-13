@@ -70,13 +70,13 @@ Identifier and file renames update every reference:
 
 ## [04]-[RUN_FACTS]
 
-- BEFORE: `Step 7 names the files in scope, because the expanded outline over <dir> prints over 2,000 lines against under 30 for a policy file with its adapter`
+- BEFORE: `Step 7 names the files in scope, because the expanded outline over <dir> prints over 2,000 lines against under 30 for one module`
 - AFTER: `Step 7 names files in scope. Expanded directory outlines print every module`
 
 - BEFORE: `Draw-path hooks pay the module's warm-up on their first frame near 70 ms, later frames settle between 0.5 and 25 ms, one <line> per frame`
 - AFTER: `Draw-path hooks pay module's warm-up on first frame, gate reads later frames, one <line> per frame`
 
-- BEFORE: `Facts of <server> 2.18.0 the arm works under and of <host> 2.1.263 the declarations work under, each issue with the release change that retires it`
+- BEFORE: `Facts of <server> 2.18.0 the arm works under and of <host> 2.1.263 declarations work under, each with the release change that retires it`
 - AFTER: `Defects of <server> release arm works under and <host> release declarations work under, each with release change that retires it`
 
 - KEEP: `` `<method>()` returns at most 4096 rows `` (declared limit)
@@ -93,12 +93,12 @@ Identifier and file renames update every reference:
 
 ## [06]-[JOINED_SENTENCES]
 
-- BEFORE: `<tool> creates the <dir> directory at the root. This directory cannot be relocated. The gitignore excludes it. Reports still go to the configured artifact directory.`
+- BEFORE: `<tool> creates <dir> at the root. It cannot be relocated. The gitignore excludes it. Reports go to the configured artifact directory.`
 - AFTER: `<tool> creates <dir> at root with no relocation option, .gitignore excludes it, reports go to configured artifact directory` (one fact)
 - WRONG: `<tool> creates <dir>. It is fixed. Gitignore excludes it. Reports go to artifacts.` (fragments, dropped facts)
 - WRONG: `<tool> creates <dir>, it cannot be relocated, .gitignore excludes it, and reports go to the artifact directory` (joined, intent unstated)
 
-- BEFORE: `Language-specific idioms may differ, but the composition rules do not; define a result type when a language has no suitable one instead of introducing another error mechanism`
+- BEFORE: `Language idioms may differ, but composition rules do not; define a result type when a language has none instead of another error mechanism`
 - AFTER: `Language idioms differ but composition rules do not. When a language lacks a result type, define one` (forbidden form joins anti-patterns)
 
 - BEFORE: `` `get_diagnostics` with `includeAnalyzers=true` once. That result is the baseline. ``
@@ -106,10 +106,15 @@ Identifier and file renames update every reference:
 
 - BEFORE: `Statements, list items, and table cells open with the subject, instructions open with the verb, a subject that needs "a" or "an" is pluralized or takes "the", and a run of items with one article and noun opener restructures around the verb or the category noun` (rules in one list item)
 - AFTER: `Statements and entries open with a subject noun, plural when generic, or with an instruction verb` (one rule covers runs of one noun opener)
-- WRONG: `Statements, list items, and table cells open with the noun that names their subject`, `Generic singular subjects become the plural`, `Runs of list items with one noun opener restructure around the verb` (sentence sheared into list items, each restating rule)
+- WRONG (sentence sheared into list items, each restating rule):
+  - `Statements, list items, and table cells open with the noun that names their subject`
+  - `Generic singular subjects become the plural`
+  - `Runs of list items with one noun opener restructure around the verb`
 
 - BEFORE: `` `<rule>` raises a foreground call with a slow leaf (`<a>`, `<b>`) to `timeout: 600000` silently when the call sets none or a smaller one, and runs `<target>` with `run_in_background: true` and a context line naming its completion notification ``
-- AFTER: `` `<rule>` raises a foreground call with a slow leaf (`<a>`, `<b>`) to `timeout: 600000` with no context line when call sets none or a smaller one. `<rule>` runs `<target>` with `run_in_background: true` and a context line naming completion notification ``
+- AFTER:
+  - `` `<rule>` raises a foreground call with a slow leaf (`<a>`, `<b>`) to `timeout: 600000` with no context line when call sets none or less ``
+  - `` `<rule>` runs `<target>` with `run_in_background: true` and a context line naming completion notification ``
 - WRONG: `` `<rule>` raises slow calls to `timeout: 600000` and backgrounds `<target>` `` (conditions and context line went)
 
 ## [07]-[ARTICLES]
@@ -155,7 +160,7 @@ Identifier and file renames update every reference:
 - WRONG: `Never commit binaries, the pipeline rebuilds them` (forbidden form leads)
 - WRONG: `Every binary belongs to the pipeline, which rebuilds it from a lock file` (ownership statement in place of fact)
 
-- BEFORE: `The script finds the repository root as the nearest ancestor directory holding the root lock file, never the working directory or an environment variable`
+- BEFORE: `Scripts find the repository root at the nearest ancestor with the root lock file, never the working directory or environment variables`
 - AFTER: `Find repository root as nearest ancestor directory with root lock file`
 
 - BEFORE: `The target sets cache: false and parallelism: false, provisioning mutates shared directories`
@@ -265,7 +270,7 @@ Identifier and file renames update every reference:
 
 ## [13]-[MESSAGES]
 
-- BEFORE: `"<library> native runtime failed to load; reference the <library> native runtime package for this RID and restart, the CLR caches the failed type initializer"`
+- BEFORE: `"<library> native runtime failed to load; reference its runtime package for this RID and restart, CLR caches the failed type initializer"`
 - AFTER: `"<library> native runtime for host RID failed to load, add its runtime package and restart"` (caching reason went, reader acts on restart)
 
 - BEFORE: `Expected {0}; got {1}.`

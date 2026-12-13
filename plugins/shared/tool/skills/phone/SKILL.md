@@ -67,12 +67,12 @@ Taps, typing, and buttons run through Device Hub's mirror, driven by Rasad (`Dev
 
 [STEPS]:
 1. Open: `applications` open `DeviceHub` (it opens behind), then press `View Screen` when the window shows no mirror
-2. Read: `view` of the window (`of` its reference) shows the live mirror from its backing store with Device Hub behind, and its pixels are the points `act` takes
+2. Read: `view` of the window (`of` its reference) shows the live mirror from its backing store with Device Hub behind, pixels as `act` points
 3. Locate: take the target's center in that image, add `list-items` captions to tell lookalike controls apart
 4. Front: `applications` lists the front application, then open `DeviceHub` with `activate: true`
 5. Act: one `act` call holding every step, pointer presses with `hold: 0.15`, Device Hub's `Home` and `Rotate Left` buttons
-6. Type: in the same call, `Capture Keyboard` to on, key steps, then `Capture Keyboard` to off, as Device Hub sends every Mac key to the phone while it is on
-7. Return: open the noted front application with `activate: true` in the next call, then open `DeviceHub` without `activate`, as each open retargets the handle
+6. Type: in the same call, `Capture Keyboard` on, key steps, then `Capture Keyboard` off, as Device Hub sends every Mac key to the phone while on
+7. Return: next call opens the noted front application with `activate: true`, then `DeviceHub` without `activate`, as each open retargets the handle
 8. Verify: `view` the mirror again before the next act, as presses land on what moved during an animation
 
 Mirror cases:
@@ -100,16 +100,20 @@ HID input runs only when Device Hub cannot act: the Mac's screen is locked, or t
 ## [04]-[CHANGES]
 
 Writes to the owner's phone restore what they changed:
-- Settings, orientation, location, and pasteboard -> read the current value first (`info appearance`, `orientation get`, `pasteboard info` and `paste`), write, then restore and read back
-- `pasteboard copy` replaces the whole item and `--file` makes one item per file, so an item `info` lists with more than one flavor comes back as text alone
+- Settings, orientation, location, and pasteboard -> read the current value first, write, then restore and read back
+  - Reads: `info appearance`, `orientation get`, `pasteboard info` and `paste`
+- `pasteboard copy` replaces the whole item, `--file` makes one item per file, so a multi-flavor item `info` lists comes back as text alone
 - `hid button lock` locks the phone and hands the next step to the owner
-- `settings reset`, `reboot`, `uninstall app`, `rename`, `settings biometrics --disable`, `profile install\|remove`, and `manage unpair` run on the owner's word alone
+- Commands run on the owner's word alone:
+  - `settings reset`, `reboot`, `uninstall app`, `rename`
+  - `settings biometrics --disable`, `profile install\|remove`, `manage unpair`
 
 ## [05]-[FAILURES]
 
 `devicectl` errors carry a `CoreDeviceError` code in the JSON `error` object:
 - `4000` "disconnected immediately after connecting", `21005` -> rerun once, the first call over Wi-Fi wakes the tunnel
-- `1001` "capability ... is not supported by this device" -> the phone lacks it, `.result.devices[].capabilities[].featureIdentifier` of `list devices` names every capability it has
+- `1001` "capability ... is not supported by this device" -> the phone lacks it
+  - `list devices` names every capability it has in `.result.devices[].capabilities[].featureIdentifier`
 - `1000` device not found -> phone off the Mac's network or asleep with no tunnel, `tunnelState` reads other than `connected`
 - Unsupported on iPhone 17 Pro Max: `capture screen-record`, `simulate statusBar`, `info audio`, `settings audio`, `settings standby`
 - Screen video has no CoreDevice route, and a `capture screenshot` loop records state changes alone, as each screenshot takes seconds over Wi-Fi
@@ -121,5 +125,8 @@ Writes to the owner's phone restore what they changed:
 Xcode 27.2's MCP server (`xcrun mcpbridge`) lists DeviceInteraction tools with element frames, hit points, and Unicode typing, and serves simulators alone:
 - `DeviceInteractionStartSession` on the phone answers "None of the available devices are supported for Device Interaction"
 - Device pool adds physical-device rules only under an internal Xcode state flag (`DVTToolsInfo.runtimeInternalState`)
-- Each new Xcode build reopens the question: one `DeviceInteractionStartSession` on the phone over a stdio `xcrun mcpbridge` after `sudo xcrun mcp-server enable --unsafe-always-allow-all-agents`, then `sudo xcrun mcp-server disable`
+- Each new Xcode build reopens the question, asked over a stdio `xcrun mcpbridge`:
+  1. `sudo xcrun mcp-server enable --unsafe-always-allow-all-agents`
+  2. One `DeviceInteractionStartSession` on the phone
+  3. `sudo xcrun mcp-server disable`
 - `xcrun mcpbridge run-agent` launches Xcode's own agent download and leaves a hidden Xcode running, never the session's harness

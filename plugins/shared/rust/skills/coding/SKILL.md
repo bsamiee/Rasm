@@ -131,7 +131,7 @@ Depth bound and the shape of the work select the form:
 
 - `become` (`explicit_tail_calls`) runs in the caller's frame, and `extern "tail" fn` pairs (`rust_tail_cc`) call each other across signatures
 - Stack depth includes native callees and implicit `Drop`, `Clone`, and equality traversal, and a tree of uncapped depth keeps its nodes in an arena
-- Graph searches thread a persistent `seen` set through `try_fold(seen.update(node), ..)` over neighbours, breaking on a find and continuing with the grown set
+- Graph searches thread a persistent `seen` set through `try_fold(seen.update(node), ..)` over neighbours, breaking on a find, else growing the set
 - Walks refusing a cycle on their path pass each child `path.update(node)` of an `imbl::HashSet`, refusing a node the path holds
 
 ## [03]-[TYPES]
