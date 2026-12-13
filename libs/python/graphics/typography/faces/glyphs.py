@@ -300,10 +300,10 @@ def draw_points(points: AbstractPointPen, outline: tuple[tuple[Point, ...], ...]
 
     def draw(contour: tuple[Point, ...], /) -> None:
         points.beginPath()
-        seq.of_iterable(
+        seq.iter(lambda point: points.addPoint(point[0], point[1]))(
             ((point.x, point.y), None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve")
             for index, (before, point) in enumerate(zip(chain(contour[-1:], contour), contour, strict=False))
-        ).pipe(seq.iter(lambda point: points.addPoint(*point)))
+        )
         points.endPath()
 
     seq.iter(draw)(outline)

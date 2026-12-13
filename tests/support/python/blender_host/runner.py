@@ -107,6 +107,19 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
+    """Creates Blender's isolated user resources and system extensions and returns the user path and child environment."""
+    root = root.resolve()
+    resources, system = root / "user", root / "system-extensions"
+    seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / "user_default", system))
+    return resources, {
+        **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON")) and key not in _STRIPPED_ENV_KEYS},
+        "BLENDER_USER_RESOURCES": str(resources),
+        "BLENDER_SYSTEM_EXTENSIONS": str(system),
+        **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(root)),
+    }
+
+
 def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
     terminated: list[psutil.Process] = []
 
@@ -209,16 +222,9 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     configured_args = (*(() if config is None else ("-c", str(config))), *options.pytest_args)
 
     with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
-        profile = Path(temporary).resolve()
-        resources, system = profile / "user", profile / "system-extensions"
-        seq.iter(partial(Path.mkdir, parents=True))((resources / "config", resources / "extensions" / "user_default", system))
-        environment = {
-            **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON")) and key not in _STRIPPED_ENV_KEYS},
-            "BLENDER_USER_RESOURCES": str(resources),
-            "BLENDER_SYSTEM_EXTENSIONS": str(system),
-            **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(profile)),
-            **(_BENCH_PINNED_ENV if measured else {}),
-        }
+        resources, isolated = isolated_profile(Path(temporary))
+        profile = resources.parent
+        environment = {**isolated, **_BENCH_PINNED_ENV} if measured else isolated
         artifacts = options.artifacts.resolve() if options.artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
         artifacts.mkdir(parents=True, exist_ok=True)
         seq.iter(partial(Path.unlink, missing_ok=True))(map(artifacts.joinpath, ("session-exit.json", "metrics.json")))
@@ -335,4 +341,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GpuBackend", "RunMode", "SessionOptions", "SessionResult", "SessionVerdict", "collect_profile_faults", "main", "run_blender_pytest"]
+__all__ = ["GpuBackend", "RunMode", "SessionOptions", "SessionResult", "SessionVerdict", "collect_profile_faults", "isolated_profile", "main", "run_blender_pytest"]

@@ -284,10 +284,10 @@ const drawn = {
                 width: DESKTOP,
                 act: async (page: Page) => {
                     await openSheet(page);
-                    const zoom = page.getByRole('dialog').getByRole('button', { name: 'Zoom in' });
-                    await zoom.click();
-                    await zoom.click();
-                    await zoom.click();
+                    const viewer = page.getByRole('dialog');
+                    await viewer.getByRole('button', { name: 'Fit width' }).click();
+                    await viewer.getByRole('button', { name: 'Fit width', pressed: true }).waitFor();
+                    await viewer.getByRole('button', { name: 'Zoom in' }).click();
                     await page.waitForFunction(() => {
                         const region = document.querySelector('[role="region"][aria-label="Document"]');
                         return region !== null && region.scrollWidth - region.clientWidth >= 40 && region.scrollHeight - region.clientHeight >= 30;
@@ -410,15 +410,14 @@ const drawn = {
                     await editorDialog(page).getByLabel('Destination for new files').click();
                 },
                 read: () => {
-                    const editor = document.querySelector('[role="dialog"]');
-                    const select = [...(editor?.querySelectorAll('label') ?? [])].find(({ textContent }) => textContent === 'Destination for new files')?.control;
-                    const options = select instanceof HTMLSelectElement && select.matches(':open') ? [...select.options] : [];
+                    const list = document.querySelector('[role="combobox"][aria-expanded="true"]')?.ariaControlsElements?.at(0);
+                    const options = [...(list?.querySelectorAll('[role="option"]') ?? [])];
                     const first = options.at(0)?.getBoundingClientRect();
                     return first === undefined
                         ? null
                         : {
                               options: options.map(({ textContent }) => textContent),
-                              front: document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)?.textContent ?? null,
+                              front: document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)?.closest('[role="option"]')?.textContent ?? null,
                           };
                 },
                 expected: {

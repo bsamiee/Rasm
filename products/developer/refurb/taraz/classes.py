@@ -183,7 +183,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case TypeAliasType(alias=alias) if alias is not None and alias not in within:
                 return mutable(get_proper_type(part), *within, alias)
             case Instance(type=info, args=args):
-                return any(info.has_base(base) for base in _MUTABLE) or any(mutable(arg, *within) for arg in args)
+                return any(info.has_base(base) for base in _MUTABLE) or (not info.has_base("functools.partial") and any(mutable(arg, *within) for arg in args))
             case TupleType(items=items) | UnionType(items=items):
                 return any(mutable(item, *within) for item in items)
             case UnpackType(type=item):

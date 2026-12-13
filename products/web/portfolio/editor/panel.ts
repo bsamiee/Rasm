@@ -38,7 +38,8 @@ const isTab = Schema.is(EditorState.Tab);
 const SaveRef = Html.ref('EditorSave', 'button');
 const CreateRef = Html.ref('EditorCreate', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');
-const TitleRef = Html.ref('EditorTitle', 'input');
+const EntryRef = Html.ref('EditorEntry', 'div');
+const focusTitle = FormField.Focus.make({ ref: EntryRef, path: ['title'] });
 const ComposingRef = Html.ref('EditorComposing', 'div');
 const FormRef = Html.ref('EditorForm', 'form');
 const HeroHeadingRef = Html.ref('EditorHeroHeading', 'h3');
@@ -261,7 +262,7 @@ const Panel = Html.component({
             const created = Portfolio.Entry.make({ id: Portfolio.Entry.fields.id.make(SecureRandom.uuidV7Unsafe()), kind });
             return $.set(editDraft($.model, EditorState.updatePortfolio(Optic.id<Portfolio>().key('entries').modify(Array.append(created)))))
                 .evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entry.make({ entry: created.id, composition: null }), entryDetailsOpen: true, uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: created.id }) })
-                .run(focusControl(TitleRef));
+                .run(focusTitle);
         },
         ReorderedEntries: ($, { entries }) => editDraft($.model, EditorState.updatePortfolio(Optic.replace(Optic.id<Portfolio>().key('entries'), entries))),
         RemovedEntries: ($, { keys }) => {
@@ -389,7 +390,7 @@ const Panel = Html.component({
         LocatedField: ($, { path, snapshot }) => {
             const [first, second, third, fourth] = path;
             const composition = third === 'compositions' && Predicate.isNumber(fourth);
-            const fallback = third === 'title' ? focusControl(TitleRef) : focusControl(HeadingRef);
+            const fallback = third === 'title' ? focusTitle : focusControl(HeadingRef);
             return UndefinedOr.match(first === 'entries' && Predicate.isNumber(second) ? snapshot.entries[second] : undefined, {
                 onDefined: (found) =>
                     $.evolve({
@@ -593,6 +594,7 @@ const Panel = Html.component({
                                                                     onSome: (entry) =>
                                                                         h.div
                                                                             .key(entry.id)
+                                                                            .ref(EntryRef)
                                                                             .class('entry-editor')
                                                                             .attr('data-stack', '')
                                                                             .children(
@@ -608,7 +610,6 @@ const Panel = Html.component({
                                                                                 Entries.Fields(h, {
                                                                                     entry,
                                                                                     detailsOpen: model.entryDetailsOpen,
-                                                                                    titleRef: TitleRef,
                                                                                     onToggleDetails: (isOpen) => EditorMessage.ToggledEntryDetails({ open: isOpen }),
                                                                                     onField: (key, value) => EditorMessage.UpdatedEntryField({ entry: entry.id, key, value }),
                                                                                     onKind: (kind) => EditorMessage.UpdatedEntryKind({ entry: entry.id, kind }),

@@ -1,6 +1,6 @@
 """Preview pixels of one extension: its preview collection and GPU preview textures."""
 
-from collections import deque, OrderedDict
+from collections import OrderedDict
 from collections.abc import Generator, Hashable
 from contextlib import closing, contextmanager
 from functools import partial
@@ -10,6 +10,7 @@ from typing import Final, Self
 import bpy
 import bpy.utils.previews
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import gpu
 import msgspec
@@ -173,7 +174,7 @@ class Textures[M]:
             entry = self.held[key] = texture, metadata
             self.held.move_to_end(key)
             victims = tuple(islice((held for held in self.held if held not in kept), max(0, len(self.held) - limit)))
-            deque(map(self.held.__delitem__, victims), maxlen=0)
+            seq.iter(self.held.__delitem__)(victims)
             return entry
 
         return uploaded(plane).map(published)

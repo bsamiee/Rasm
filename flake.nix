@@ -242,11 +242,11 @@
                 ];
                 path = lib.optional isDarwin "/Applications/Rhino ${lib.versions.major pkgs.local.rhino-sdk-cpp.version}.app/Contents/Resources/bin";
                 variables = {
+                  MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
-                  MonoGac = "${pkgs.mono}/lib/mono/gac";
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
@@ -282,7 +282,10 @@
                 "rust-min"
               ];
 
-              python-min.python.sync = false;
+              python-min.python = {
+                sync = false;
+                nativeLibs = lib.optional isLinux pkgs.stdenv.cc.cc;
+              };
               python-tools = {
                 requires = [
                   "native-build"

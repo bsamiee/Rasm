@@ -159,8 +159,8 @@ jobs:
                       ~/.cargo/registry/index
                       ~/.cargo/registry/cache
                       ~/.cargo/git/db
-                  key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}
-                  restore-keys: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+                  key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'flake.nix', 'flake.lock') }}-${{ hashFiles('Cargo.lock') }}
+                  restore-keys: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'flake.nix', 'flake.lock') }}-
             - id: uv
               name: Restore uv cache
               if: ${{ contains(matrix.deps, 'uv') }}
@@ -181,7 +181,7 @@ jobs:
                   key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
@@ -272,7 +272,7 @@ jobs:
                   key: ${{ steps.nuget.outputs.cache-primary-key }}
             - &cargo-save
               name: Save Cargo build state
-              if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-primary-key != '' && hashFiles('.cache/cargo/CACHEDIR.TAG') != '' }}
+              if: ${{ github.event_name != 'pull_request' && steps.cargo.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-primary-key != '' && hashFiles('.cache/cargo/CACHEDIR.TAG') != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
@@ -369,7 +369,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -418,7 +418,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@66c02bbc9b61b21ca9708e8fd91d51e94f809a1c # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
               with:
                   install: skip
                   dev-shell: ci-unreal

@@ -257,25 +257,6 @@ def _restored(context: bpy.types.Context, preferences: bpy.types.Preferences, sn
             raise RuntimeError("\n".join(fault.message for fault in faults))
 
 
-def _evaluated(fit: _Options, binding: _Binding, prop: bpy.types.Property, values: Mapping[str, Value], key: str, /) -> Outcome[Value]:
-    """Returns the value one binding stores in its member, a refused name, channel, or literal as fault."""
-    source = key if binding.source is None else binding.source
-
-    def read(text: str) -> ColorAll:
-        return _tone(values[text]) if text in values else ColorAll(text)
-
-    try:
-        match prop:
-            case bpy.types.FloatProperty(subtype="COLOR_GAMMA", array_length=length):
-                final = _stored(reduce(partial(_stepped, read, fit), binding.steps, read(str(source))), fit)
-                return Ok((*final.coords(nans=False), final.alpha(nans=False))[:length])
-            case _:
-                held: Value = reduce(lambda number, step: number * step.factor + step.offset, (step for step in binding.steps if isinstance(step, Adjust)), values.get(str(source), source))
-                return Ok(round(held) if isinstance(prop, bpy.types.IntProperty) and isinstance(held, int | float) else held)
-    except (ValueError, TypeError, KeyError, IndexError) as error:
-        return Error(Fault.of(Reason.INVALID, key, error))
-
-
 def installed(context: bpy.types.Context, theme: _InterfaceTheme, name: str, /) -> Outcome[Path]:
     """Lays a theme over the session, writes it through the host's theme writer, restores the session's theme, file, and unsaved mark, and installs the file through `theme_install`.
 
@@ -316,7 +297,29 @@ def installed(context: bpy.types.Context, theme: _InterfaceTheme, name: str, /) 
             values, known = base.copy(), dict[str, Outcome[Value]]()
 
             def settled(key: str) -> None:
-                outcome = accumulated(known[other] for other in reads[key]).bind(lambda _: _evaluated(theme.fit, chosen[key], descriptors[key].prop, values, key))
+                outcome: Outcome[Value]
+                match accumulated(known[other] for other in reads[key]):
+                    case Error(faults):
+                        outcome = Error(faults)
+                    case Ok():
+                        binding, prop = chosen[key], descriptors[key].prop
+                        source = key if binding.source is None else binding.source
+
+                        def read(text: str) -> ColorAll:
+                            return _tone(values[text]) if text in values else ColorAll(text)
+
+                        try:
+                            match prop:
+                                case bpy.types.FloatProperty(subtype="COLOR_GAMMA", array_length=length):
+                                    final = _stored(reduce(partial(_stepped, read, theme.fit), binding.steps, read(str(source))), theme.fit)
+                                    outcome = Ok((*final.coords(nans=False), final.alpha(nans=False))[:length])
+                                case _:
+                                    held: Value = reduce(
+                                        lambda number, step: number * step.factor + step.offset, (step for step in binding.steps if isinstance(step, Adjust)), values.get(str(source), source)
+                                    )
+                                    outcome = Ok(round(held) if isinstance(prop, bpy.types.IntProperty) and isinstance(held, int | float) else held)
+                        except (ValueError, TypeError, KeyError, IndexError) as error:
+                            outcome = Error(Fault.of(Reason.INVALID, key, error))
                 known[key] = outcome
                 values.update((key, value) for value in outcome.to_option().to_list())
 

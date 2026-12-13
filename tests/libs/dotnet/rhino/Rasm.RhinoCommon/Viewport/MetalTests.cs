@@ -36,7 +36,7 @@ public sealed class MetalTests(Fixtures fixtures) {
             DisplayPipeline.CalculateBoundingBox += include;
             try {
                 Rectangle region = new(70, 25, 120, 110);
-                var (colors, depths) = Capture(doc, view, near, far, region, new Size(240, 180));
+                ((Color Top, Color Left, Color Bottom) colors, (float Top, float Left, float Bottom, float Min, float Max) depths) = Capture(doc, view, near, far, region, new Size(240, 180));
                 Assert.True(colors.Top.R > colors.Top.B && colors.Left.B > colors.Left.R && colors.Bottom.B > colors.Bottom.R, $"First capture colors {colors}");
                 Assert.InRange(depths.Top, 0f, 1f);
                 Assert.InRange(depths.Left, 0f, 1f);

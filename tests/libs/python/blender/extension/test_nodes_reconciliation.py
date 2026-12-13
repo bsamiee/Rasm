@@ -7,7 +7,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data import Identity, meshed, Ownership, Saved, written
+from rasm.blender.data import Identity, meshed, Ownership, Saved, Struct, written
 from rasm.blender.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
 from rasm.records import content_hash
 from rasm.testing import settled
@@ -73,7 +73,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
     sockets = tuple(modifier.path_resolve(f"properties.inputs.{initial_inputs[key]}") for key, _ in translations)
     assert all(isinstance(socket, bpy.types.bpy_struct) for socket in sockets)
 
-    def translate(pair: tuple[bpy.types.bpy_struct, tuple[str, tuple[float, float, float]]], /) -> None:
+    def translate(pair: tuple[Struct, tuple[str, tuple[float, float, float]]], /) -> None:
         socket, (_, translation) = pair
         settled(written(socket, ("value",), translation))
 

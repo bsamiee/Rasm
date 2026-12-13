@@ -57,7 +57,11 @@ type Declarations = tuple[Declaration | Gathering | type | tuple[Tier, _Acquisit
 type _Answer = Acquisitions | Outcome[Acquisitions] | AbstractContextManager[Acquisitions | Outcome[Acquisitions]]
 
 
-type _Dispatcher = Callable[[*tuple[object, ...]], None]
+class _Dispatcher(Protocol):
+    """Receives the full argument list of its Blender handler."""
+
+    def __call__(self, *arguments: object) -> None:
+        """Dispatches the host event."""
 
 
 class Handlers(Protocol):
@@ -151,7 +155,7 @@ class Handler(msgspec.Struct, frozen=True, kw_only=True, eq=False):  # type: ign
 
             def dispatcher(*arguments: object) -> None:
                 """Runs each joined call in join order, a call leaving during the pass skipped."""
-                seq.of_iterable(each for each in tuple(joined) if each in joined).pipe(seq.iter(lambda each: each(*arguments)))
+                seq.iter(lambda each: each(*arguments))(each for each in tuple(joined) if each in joined)
 
             bpy.app.handlers.persistent(dispatcher)
             self.handlers.append(dispatcher)

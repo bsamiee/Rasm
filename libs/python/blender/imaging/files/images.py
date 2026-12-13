@@ -409,7 +409,7 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 
         def specified(subimage: Subimage) -> OpenImageIO.ImageSpec:
             spec = OpenImageIO.ImageSpec(subimage.spec)
-            seq.of_iterable(subimage.attributes).pipe(seq.iter(lambda pair: spec.attribute(*pair)))
+            seq.iter(lambda row: spec.attribute(row[0], row[1], row[2]))(subimage.attributes)
             return spec
 
         def step(written: Outcome[pathlib.Path], indexed: tuple[int, tuple[OpenImageIO.ImageSpec, Subimage]]) -> Outcome[pathlib.Path]:

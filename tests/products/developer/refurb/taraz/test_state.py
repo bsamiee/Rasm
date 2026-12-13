@@ -11,6 +11,7 @@ RULES = (ErrorClassMember, ErrorStateBinding)
 CASES = frozendict(
     record=dedent("""\
         from collections.abc import Mapping
+        from functools import partial
         import msgspec
 
         class Mutable(msgspec.Struct):  # expect: TRZ112 `Mutable` `frozen=True`
@@ -18,6 +19,7 @@ CASES = frozendict(
 
         class Frozen(msgspec.Struct, frozen=True):
             rows: Mapping[str, int]
+            make: partial[set[str]]
 
         class Shallow(Frozen):
             pending: dict[str, int] | None = None  # expect: TRZ112 `pending: dict[str, int] | None = None` `Mapping`

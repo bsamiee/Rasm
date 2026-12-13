@@ -133,7 +133,7 @@ static_assert(event_names.size() == perf_event_count);
 
 constexpr auto opened(int descriptor) noexcept -> bool { return descriptor >= 0; }
 
-auto publish(benchmark::State& state, const Pmu_window& window) -> void {
+auto publish(benchmark::State& state, const perf_window& window) -> void {
     const auto [reading, available] = perf_group_sample(window);
     const auto& [count, enabled, running, values] = reading;
     const auto descriptors = std::span{window.descriptors};

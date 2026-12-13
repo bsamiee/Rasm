@@ -49,18 +49,19 @@ class _Family(_Group, frozen=True, kw_only=True):
     """Text family under one genre, each face built from its table with the family's name and genre."""
 
     genre: Genres
-    faces: _Members[dict[str, object]]
+    faces: _Members[frozendict[str, object]]
 
     @cached_property
     def members(self) -> tuple[_Text, ...]:
         """Every face of the family in declaration order."""
-        return msgspec.convert([row | {"family": self.name, "genre": msgspec.to_builtins(self.genre)} for row in self.faces], type=tuple[_Text, ...])
+        genre = msgspec.to_builtins(self.genre)
+        return msgspec.convert([row | {"family": self.name, "genre": genre} for row in self.faces], type=tuple[_Text, ...])
 
 
 class _OrnamentSet(_Group, frozen=True, kw_only=True):
     """Ornament family, each face built from its table with the set's name."""
 
-    faces: _Members[dict[str, object]]
+    faces: _Members[frozendict[str, object]]
 
     @cached_property
     def members(self) -> tuple[_Ornament, ...]:

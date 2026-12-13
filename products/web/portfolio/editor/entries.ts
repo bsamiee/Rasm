@@ -4,7 +4,7 @@ import { Choice } from '@rasm/web-ui/form/choice';
 import { FormField } from '@rasm/web-ui/form/field';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Schema, Struct } from 'effect';
-import type { Command, Renderer } from 'effect/ui';
+import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
@@ -88,18 +88,17 @@ const Entries = {
         options: {
             readonly entry: (typeof Portfolio.Entry)['Type'];
             readonly detailsOpen: boolean;
-            readonly titleRef: Renderer.Ref<HTMLInputElement>;
             readonly onToggleDetails: (open: boolean) => Msg;
             readonly onField: (key: typeof EditorState.EntryField.Type, value: string) => Msg;
             readonly onKind: (kind: (typeof Portfolio.Entry)['Type']['kind']) => Msg;
             readonly onClearCover: Msg;
         },
     ) => {
-        const { entry, detailsOpen, titleRef, onToggleDetails, onField, onKind, onClearCover } = options;
-        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string, ref?: Renderer.Ref<HTMLInputElement>) =>
+        const { entry, detailsOpen, onToggleDetails, onField, onKind, onClearCover } = options;
+        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) =>
             FormField(h, {
                 key: `entry-${entry.id}-${key}`,
-                props: { label, value: entry[key] ?? '', ...(ref !== undefined && { ref }) },
+                props: { label, value: entry[key] ?? '', path: [key] },
                 onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined },
             });
         return h.details
@@ -110,7 +109,7 @@ const Entries = {
                 h.summary.class('caption').children('Entry details'),
                 h.div.attr('data-stack', '').children(
                     h.div.class('field-pair').children(
-                        textField('title', 'Title', titleRef),
+                        textField('title', 'Title'),
                         KindChoice(h, {
                             key: `entry-${entry.id}-kind`,
                             props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals) },

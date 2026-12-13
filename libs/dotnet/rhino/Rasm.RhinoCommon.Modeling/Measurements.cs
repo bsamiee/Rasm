@@ -67,17 +67,15 @@ public static class Measurements {
                     var geometry => IO.pure(geometry),
                 },
                 limit: static limit => use(Products.Of<GeometryBase>(() => limit.Subdivision.ToBrep(limit.Options))))
-               .Bind(source => {
-                   if (subject.Placements.IsEmpty) return Compute(source, index).Map(static part => Seq(part));
-
-                   return Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
+               .Bind(source => subject.Placements.IsEmpty
+                   ? Compute(source, index).Map(static part => Seq(part))
+                   : Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
                            Some: move => from computed in use(Compute(source, index))
                                          select fun((Transform xform) => Similar(xform)
                                              ? MovedCopy(computed, move, xform)
                                              : Recomputed(source, xform, index)),
                            None: () => IO.pure(fun((Transform xform) => Recomputed(source, xform, index))))
-                       .Bind(place => Products.Each(subject.Placements.Map(place)));
-               })
+                       .Bind(place => Products.Each(subject.Placements.Map(place))))
                .Bracket();
 
         private IO<T> MovedCopy(T computed, Func<T, Transform, Fin<T>> move, Transform xform)

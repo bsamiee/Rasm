@@ -122,7 +122,7 @@ def test_content_hash(benchmark: BenchmarkFixture, records: int, *, shuffled: bo
 
 @pytest.mark.parametrize("size", _SIZES)
 @pytest.mark.parametrize("width", _WIDTHS)
-def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.float16] | type[numpy.float32]) -> None:
+def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.float16 | numpy.float32]) -> None:
     """Framed BLAKE2b hash of one image plane widened to `float64` chunk by chunk in C order, one digest across element widths and memory layouts."""
     held = numpy.random.default_rng(seed=42).random(size, dtype=numpy.float32).astype(width)
     hashed = benchmark(content_hash, numpy.ndarray, arrays=(held,))

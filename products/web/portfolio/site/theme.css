@@ -92,7 +92,7 @@
 @layer components {
     /* --- [PRIMITIVES] */
 
-    [data-stack] {
+    [data-stack]:where(:not([hidden])) {
         display: flex;
         flex-direction: column;
         gap: var(--space-s);
@@ -632,6 +632,7 @@
     }
 
     .overview-tile {
+        display: block;
         padding: var(--space-2xs);
         cursor: pointer;
         outline-offset: calc(var(--focus-ring) * -1);
@@ -770,7 +771,10 @@
     .media-frame {
         aspect-ratio: var(--media-ratio);
 
-        > :is(video, picture > img) {
+        > video,
+        > picture > img {
+            position: absolute;
+            inset: 0;
             inline-size: 100%;
             block-size: 100%;
             object-fit: var(--fit, contain);

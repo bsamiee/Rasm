@@ -8,7 +8,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Perf_event {
+enum {
     perf_instructions,
     perf_cycles,
     perf_event_count,
@@ -16,28 +16,28 @@ enum Perf_event {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct Pmu_window {
+typedef struct perf_window {
     int32_t descriptors[perf_event_count];
-} Pmu_window;
+} perf_window;
 
-typedef struct Perf_reading {
+typedef struct perf_reading {
     uint64_t count;
     uint64_t enabled;
     uint64_t running;
     uint64_t values[perf_event_count];
-} Perf_reading;
+} perf_reading;
 
-typedef struct Perf_sample {
-    Perf_reading reading;
+typedef struct perf_sample {
+    perf_reading reading;
     bool available;
-} Perf_sample;
+} perf_sample;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] Pmu_window perf_group_open();
-[[gnu::nothrow]] void perf_group_enable(Pmu_window window, bool enabled);
-[[gnu::nothrow]] Perf_sample perf_group_sample(Pmu_window window);
-[[gnu::nothrow]] void perf_group_close(Pmu_window window);
+[[gnu::nothrow]] perf_window perf_group_open();
+[[gnu::nothrow]] void perf_group_enable(perf_window window, bool enabled);
+[[gnu::nothrow]] perf_sample perf_group_sample(perf_window window);
+[[gnu::nothrow]] void perf_group_close(perf_window window);
 
 #ifdef __cplusplus
 }

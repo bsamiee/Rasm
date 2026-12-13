@@ -31,7 +31,6 @@ type _Mark = Literal["LINES", "LINE_STRIP", "POINTS", "TRIS"]
 GRID: Final[Color] = (1.0, 1.0, 1.0, 0.2)
 _MAJOR: Final[Color] = (1.0, 1.0, 1.0, 0.5)
 TRACE: Final[Color] = (1.0, 1.0, 1.0, 0.75)
-_TEXT: Final[Color] = (1.0, 1.0, 1.0, 0.2)
 _RADIUS: Final = 3.0
 _UNITS: Final = 10
 
@@ -112,7 +111,7 @@ class Chart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             caption_x = 1.0 + size / 2 + (self.width - size) * self.corner.value
             caption_style = FontStyle(size=size, align=self.corner)
             captions = ((line, (caption_x, 1.0 + self.height - size / 2 - index * pitch), caption_style) for index, line in enumerate(self.caption, 1))
-            seq.iter(lambda row: canvas.label(row[0], row[1], _TEXT, row[2]))(chain(labels, captions))
+            seq.iter(lambda row: canvas.label(row[0], row[1], (1.0, 1.0, 1.0, 0.2), row[2]))(chain(labels, captions))
             canvas.frame(Rect(x=0.0, y=1.0, width=self.width + 2.0, height=self.height + 1.0), CLEAR, (0.0, 0.0, 0.0, 0.5), _RADIUS)
 
 

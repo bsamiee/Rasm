@@ -1,6 +1,5 @@
 """Graph expression lowering, groups and group bodies, the Array API namespace, and stock-node evaluation over per-point columns."""
 
-from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce

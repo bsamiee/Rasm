@@ -246,8 +246,8 @@ async fn log_paging_moves_into_history_then_returns_to_newest() -> io::Result<()
             .filter(|[label, _]| *label == "history:")
             .map(|[_, digits]| digits)
             .flat_map(|digits| digits.parse::<u16>())
-            .map(|n| (n, n))
-            .reduce(|(low, high), (n, _)| (low.min(n), high.max(n)))
+            .map(|index| (index, index))
+            .reduce(|(low, high), (index, _)| (low.min(index), high.max(index)))
     };
     let mut pty = Pty::started(160, &["--history-count", "40"])?;
     pty.ready()?;

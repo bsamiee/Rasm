@@ -234,7 +234,7 @@ def content_hash(
         data = cbor2.dumps(value, canonical=True, encoders=encoders)
         return len(data).to_bytes(8), data
 
-    def buffered(array: numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic[object]]], /) -> Generator[bytes | memoryview]:
+    def buffered(array: "numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic[object]]]", /) -> Generator[bytes | memoryview]:
         dtype = numpy.promote_types(array.dtype, numpy.int64 if numpy.can_cast(array.dtype, numpy.int64) else numpy.uint64).newbyteorder("<")
         yield from framed((dtype.str, array.shape))
         yield (array.size * dtype.itemsize).to_bytes(8)

@@ -141,53 +141,6 @@ def light_group(name: str, /) -> str:
     return name.replace(".", "_")
 
 
-def _split(master: bpy.types.Object, light: bpy.types.Light, lobes: frozenset[Lobe], view_layer: bpy.types.ViewLayer, identity: Identity) -> Outcome[tuple[bpy.types.Object, ...]]:
-    """Creates one child per lobe sharing light data and hides master in renders.
-
-    Args:
-        master: Light object to split.
-        light: Light data of master.
-        lobes: Lobes to create children for.
-        view_layer: View layer hiding split children.
-        identity: Identity marking each child.
-
-    Returns:
-        Children in lobe order, or `absent` and `refused` faults.
-    """
-    group, holders = light_group(master.lightgroup or master.name), tuple(master.users_collection)
-    kept = frozenset(lobe.slot for lobe in lobes)
-    stale = tuple(item for item, mark in LightGroupEdits.children.held(identity) if mark.of == Some(master) and mark.slot.filter(kept.__contains__).is_none())
-
-    def child(lobe: Lobe, links: Snapshot, home: bpy.types.Collection) -> Outcome[bpy.types.Object]:
-        values: dict[RnaPath, Value] = {
-            **{(other.value,): other is lobe for other in Lobe},
-            ("visible_camera",): master.visible_camera and lobe is Lobe.VISIBLE_DIFFUSE,
-            ("visible_shadow",): master.visible_shadow,
-            ("hide_render",): False,
-            ("lightgroup",): f"{group}_{lobe.label.lower()}",
-        }
-        state = ObjectState(parent=Some(Handle.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
-        return (
-            LightGroupEdits.children
-            .made(identity, lambda: spawned(f"{master.name} {lobe.label}", Some(light), home), of=Some(master), slot=Some(lobe.slot), scope=Some(rollback))
-            .bind(lambda item: accumulated(relinked(collection, (item,), linked=True) for collection in holders).map(lambda _: item))
-            .bind(lambda item: accumulated((reconciled(state, item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
-        )
-
-    hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True})
-
-    with ExitStack() as rollback:
-        return retained(
-            Block
-            .of_seq(holders)
-            .try_head()
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection"))
-            .bind(lambda home: Snapshot.capture(master.light_linking).bind(lambda links: released(stale).bind(lambda _: accumulated(child(lobe, links, home) for lobe in Lobe if lobe in lobes))))
-            .bind(lambda children: hidden.apply(master).outcome.map(lambda _: children)),
-            rollback,
-        )
-
-
 def _lights(view_layer: bpy.types.ViewLayer) -> dict[bpy.types.Object, bpy.types.Light]:
     """Returns selected objects with light data."""
     return {item: light for item in view_layer.objects.selected if isinstance(light := item.data, bpy.types.Light)}
@@ -196,26 +149,6 @@ def _lights(view_layer: bpy.types.ViewLayer) -> dict[bpy.types.Object, bpy.types
 def _splits(view_layer: bpy.types.ViewLayer, identity: Identity) -> dict[bpy.types.Object, tuple[bpy.types.Object, ...]]:
     """Returns selected split lights in selection order with children."""
     return {master: held for master in _lights(view_layer) if (held := LightGroupEdits.children.serving(identity, master))}
-
-
-def _unsplit(view_layer: bpy.types.ViewLayer, identity: Identity) -> Outcome[Answer]:
-    """Removes split children of selected lights and renders lights again.
-
-    Args:
-        view_layer: Layer with selected lights.
-        identity: Identity reading child marks.
-
-    Returns:
-        `Done` noting removed child count, `Unchanged` when no split light is selected, or `refused` faults.
-    """
-    match _splits(view_layer, identity):
-        case held if held:
-            shown = Snapshot.of(bpy.types.Object, {("hide_render",): False})
-            return released(tuple(chain.from_iterable(held.values()))).bind(
-                lambda count: accumulated(shown.apply(master).outcome for master in held).map(lambda _: Done(notes=(("INFO", f"Removed {count} children"),)))
-            )
-        case _:
-            return Ok(Unchanged(reason="No split light selected"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -282,11 +215,45 @@ def light_group_select(call: Call[Empty]) -> Outcome[Answer]:
 def light_split(call: Call[Split]) -> Outcome[Answer]:
     """Splits selected lights into one light group child per ray kind."""
     lobes = frozenset(map(Lobe, call.properties.lobes))
+    identity = call.identity
+
+    def split(master: bpy.types.Object, light: bpy.types.Light, view_layer: bpy.types.ViewLayer) -> Outcome[tuple[bpy.types.Object, ...]]:
+        group, holders = light_group(master.lightgroup or master.name), tuple(master.users_collection)
+        kept = frozenset(lobe.slot for lobe in lobes)
+        stale = tuple(item for item, mark in LightGroupEdits.children.held(identity) if mark.of == Some(master) and mark.slot.filter(kept.__contains__).is_none())
+
+        def child(lobe: Lobe, links: Snapshot, home: bpy.types.Collection) -> Outcome[bpy.types.Object]:
+            values: dict[RnaPath, Value] = {
+                **{(other.value,): other is lobe for other in Lobe},
+                ("visible_camera",): master.visible_camera and lobe is Lobe.VISIBLE_DIFFUSE,
+                ("visible_shadow",): master.visible_shadow,
+                ("hide_render",): False,
+                ("lightgroup",): f"{group}_{lobe.label.lower()}",
+            }
+            state = ObjectState(parent=Some(Handle.of(master)), values=Some(Snapshot.of(bpy.types.Object, values)), placement=Some(Matrix.Identity(4)), hidden=Some(True))
+            return (
+                LightGroupEdits.children
+                .made(identity, lambda: spawned(f"{master.name} {lobe.label}", Some(light), home), of=Some(master), slot=Some(lobe.slot), scope=Some(rollback))
+                .bind(lambda item: accumulated(relinked(collection, (item,), linked=True) for collection in holders).map(lambda _: item))
+                .bind(lambda item: accumulated((reconciled(state, item, (view_layer,)).map(lambda _: None), links.apply(item.light_linking).outcome)).map(lambda _: item))
+            )
+
+        hidden = Snapshot.of(bpy.types.Object, {("hide_render",): True})
+
+        with ExitStack() as rollback:
+            return retained(
+                Block
+                .of_seq(holders)
+                .try_head()
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, master, member="users_collection"))
+                .bind(lambda home: Snapshot.capture(master.light_linking).bind(lambda links: released(stale).bind(lambda _: accumulated(child(lobe, links, home) for lobe in Lobe if lobe in lobes))))
+                .bind(lambda children: hidden.apply(master).outcome.map(lambda _: children)),
+                rollback,
+            )
+
     return rooted(bpy.types.ViewLayer, call.context).bind(
         lambda layer: (
-            accumulated(_split(master, light, lobes, layer, call.identity) for master, light in selected.items()).map(lambda _: Done())
-            if (selected := _lights(layer))
-            else Ok(Unchanged(reason="No light selected"))
+            accumulated(split(master, light, layer) for master, light in selected.items()).map(lambda _: Done()) if (selected := _lights(layer)) else Ok(Unchanged(reason="No light selected"))
         )
     )
 
@@ -308,7 +275,18 @@ def light_split_toggle(call: Call[Empty]) -> Outcome[Answer]:
 @Operator.of(Empty, condition=LightGroupEdits.cycles)
 def light_unsplit(call: Call[Empty]) -> Outcome[Answer]:
     """Removes split children and renders selected lights again."""
-    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: _unsplit(layer, call.identity))
+
+    def removed(view_layer: bpy.types.ViewLayer) -> Outcome[Answer]:
+        match _splits(view_layer, call.identity):
+            case held if held:
+                shown = Snapshot.of(bpy.types.Object, {("hide_render",): False})
+                return released(tuple(chain.from_iterable(held.values()))).bind(
+                    lambda count: accumulated(shown.apply(master).outcome for master in held).map(lambda _: Done(notes=(("INFO", f"Removed {count} children"),)))
+                )
+            case _:
+                return Ok(Unchanged(reason="No split light selected"))
+
+    return rooted(bpy.types.ViewLayer, call.context).bind(removed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

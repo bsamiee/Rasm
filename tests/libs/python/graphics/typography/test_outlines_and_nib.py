@@ -4,11 +4,11 @@ from collections.abc import Callable
 import functools
 import math
 
+from expression.collections import seq
 from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.perimeterPen import PerimeterPen
 from fontTools.pens.pointPen import PointToSegmentPen
 from fontTools.pens.recordingPen import RecordingPointPen
-from expression.collections import seq
 from hypothesis import given, strategies
 import pathops
 import pytest

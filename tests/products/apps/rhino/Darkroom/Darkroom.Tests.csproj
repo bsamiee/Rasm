@@ -20,14 +20,6 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References">
-        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
-    </ItemGroup>
-
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>

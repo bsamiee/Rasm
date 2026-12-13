@@ -122,7 +122,7 @@ def ordered_items(live: Iterable[str], desired: Iterable[str], moved: Callable[[
         moved(position, index)
         current.insert(index, current.pop(position))
 
-    seq.of_iterable((position, index) for index, identifier in enumerate(desired) if (position := current.index(identifier)) != index).pipe(seq.iter(lambda pair: move(*pair)))
+    seq.iter(lambda pair: move(pair[0], pair[1]))((position, index) for index, identifier in enumerate(desired) if (position := current.index(identifier)) != index)
 
 
 # --- [READS]

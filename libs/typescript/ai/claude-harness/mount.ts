@@ -4,7 +4,10 @@ import { Tool } from 'effect/ai';
 import { SecureRandom } from 'effect/crypto';
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
+import { makeEngine } from '#/host/engine';
+import { makeModel } from '#/host/model';
 import { makePlatform } from '#/host/platform';
+import { makeStore } from '#/host/store';
 import { makeUi } from '#/host/ui';
 import { Engine } from '#/session/engine';
 import { Model } from '#/session/model';
@@ -196,7 +199,14 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
                 });
                 return ui.follow.pipe(
                     Layer.provideMerge(state.layer),
-                    Layer.provideMerge(Layer.mergeAll(Engine.layer($, { turns, band: bandRows, tools: toolSpecs, agents: state.agents, commands: commandSpecs, background, agentCompletions: { waiters, early, inFlightSpawns } }), Model.layer($), Store.layer($), Layer.succeed(Ui)(ui.service))),
+                    Layer.provideMerge(
+                        Layer.mergeAll(
+                            Layer.effect(Engine, makeEngine($, { turns, band: bandRows, tools: toolSpecs, agents: state.agents, commands: commandSpecs, background, agentCompletions: { waiters, early, inFlightSpawns } })),
+                            Layer.succeed(Model)(makeModel($)),
+                            Layer.succeed(Store)(makeStore($)),
+                            Layer.succeed(Ui)(ui.service),
+                        ),
+                    ),
                     Layer.provideMerge(makePlatform($, state.options)),
                 );
             }),

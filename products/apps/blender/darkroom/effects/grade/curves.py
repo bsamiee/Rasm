@@ -260,7 +260,7 @@ def _tables(record: Curves | HueCurves) -> Outcome[dict[Key, Points]]:
     return accumulated(curved(raw, record.alone(held), row.inputs).map(lambda channels: (row.key, channels[0])) for row, held in zip(record.rows, record.splines)).map(dict[Key, Points])
 
 
-def _rebuilt[R: Curves | HueCurves](record: R, curves: tuple[Knots, ...]) -> Outcome[R]:
+def _rebuilt(record: Curves | HueCurves, curves: tuple[Knots, ...]) -> Outcome[Curves | HueCurves]:
     """Record holding the curves, refused outside their bounds or by OCIO."""
     return catch(lambda: msgspec.structs.replace(record, curves=curves), exception=ValueError)().map_error(partial(Fault.of, Reason.INVALID, type(record)))
 

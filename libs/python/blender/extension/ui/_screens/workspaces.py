@@ -1,6 +1,5 @@
 """Owned workspaces and their deferred activation."""
 
-from collections import deque
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
@@ -8,7 +7,7 @@ from typing import Self, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
@@ -79,21 +78,24 @@ class WorkspaceSetup(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [FILTERING]
 
-    def _configured(self, identity: Identity, workspace: bpy.types.WorkSpace) -> bpy.types.WorkSpace:
+    def _configure(self, identity: Identity, workspace: bpy.types.WorkSpace) -> None:
         """Enables add-on filter with declared owners, keeping user owners."""
         match self.owners:
             case Some(extra):
                 present = {entry.name for entry in workspace.owner_ids}
                 missing = (owner for owner in dict.fromkeys((identity.package, *extra)) if owner not in present)
-                deque(map(workspace.owner_ids.new, missing), maxlen=0)
+
+                def add(name: str) -> None:
+                    workspace.owner_ids.new(name)
+
+                seq.iter(add)(missing)
                 workspace.use_filter_by_owner = True
             case _:
                 pass
-        return workspace
 
     def filtered(self, identity: Identity) -> Outcome[None]:
         """Applies add-on filter to owned workspaces."""
-        deque((self._configured(identity, workspace) for workspace, _ in self.ownership.held(identity)), maxlen=0)
+        seq.iter(partial(self._configure, identity))(workspace for workspace, _ in self.ownership.held(identity))
         return Ok(None)
 
     # --- [CREATION]
@@ -133,9 +135,9 @@ class WorkspaceSetup(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
             def configured(workspace: bpy.types.WorkSpace) -> bpy.types.WorkSpace:
-                result = self._configured(identity, workspace)
+                self._configure(identity, workspace)
                 screens.pop_all()
-                return result
+                return workspace
 
             return self.ownership.made(identity, built).map(configured)
 

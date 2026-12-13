@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import bpy
 import numpy
-from numpy.typing import NDArray
 import pytest
 
 from rasm.blender_host.pixels import assert_non_black

@@ -59,7 +59,11 @@ public:
 private:
     benchmark::State& state_;
     Thermal_state thermal_;
+#ifdef __linux__
+    perf_window window_;
+#else
     Pmu_window window_;
+#endif
     std::optional<Allocation_tracker&> allocations_;
 };
 

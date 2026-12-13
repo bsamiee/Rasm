@@ -37,7 +37,7 @@ const XCODE_AUX_GLOB = '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}';
 const APPLE_TOOLCHAIN = [{ runtime: 'xcrun swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk macosx --show-sdk-build-version && uname -sm' }, { env: 'DEVELOPER_DIR' }, { env: 'TOOLCHAINS' }] as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
 const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] as const;
-const GRAPH_ENVIRONMENT = [...Metal.environment.map(Struct.get('env')), 'XCODE_XCCONFIG_FILE', 'CACHE_DIR'];
+const GRAPH_ENVIRONMENT = [...Metal.variables, 'XCODE_XCCONFIG_FILE', 'CACHE_DIR'];
 const STANDARD_FLAG = /^--?std=/u;
 const C_FAMILY_SOURCES = [
     { extensions: ['.c'], language: 'c', flags: [] },
@@ -617,6 +617,7 @@ const plugin = Plugin({
                                           const traited = SwiftPackage.traited(scratch, traits);
                                           return ran('swift', verb, {
                                               inputs: suiteInputs,
+                                              outputs: [],
                                               options: { runs: [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] },
                                               metadata: {
                                                   description: `Builds benchmark target ${target.name} of ${title} in release${Array.match(traits, { onEmpty: () => '', onNonEmpty: (enabled) => ` with traits ${enabled.join(', ')}` })}`,
@@ -834,7 +835,6 @@ const plugin = Plugin({
                                   ...scopes.flatMap(Struct.get('packageMembers')).flatMap(inputsOf),
                                   ...outputs.flatMap((at) => [escapeGlob(at), join(escapeGlob(at), '**/*')]).flatMap((output) => [join('{workspaceRoot}', output), { dependentTasksOutputFiles: output }]),
                                   { runtime: 'xcodebuild -version' },
-                                  { env: 'XCODE_XCCONFIG_FILE' },
                               ];
                           };
                           const buildInputs = actionInputs('build', archived.length > 0 ? [buildScope, archiveScope] : [buildScope]);

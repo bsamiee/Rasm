@@ -116,7 +116,7 @@ def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, n
     """Measures a reconciliation finding nothing to change in a file holding `groups` unowned node groups, each read for its ownership mark."""
 
     def bystander(index: int, /) -> None:
-        bpy.data.node_groups.new(f"Bystander {index:03d}", bpy.types.GeometryNodeTree.__name__)
+        bpy.data.node_groups.new(f"Bystander {index:03d}", "GeometryNodeTree")
 
     seq.iter(bystander)(range(groups))
     group = _nested("unchanged", nodes, depth, sockets)

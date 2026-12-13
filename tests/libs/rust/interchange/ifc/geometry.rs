@@ -120,7 +120,7 @@ fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::Da
     }?;
     let colored = match pts.as_ref() {
         Points::Colored(value) => Ok(value),
-        _ => Err(Failure::Missing(Missing::ColoredPcdPoints)),
+        Points::Plain(_) => Err(Failure::Missing(Missing::ColoredPcdPoints)),
     }?;
     let [(point, tint)] = colored.as_array().ok_or(Failure::Missing(Missing::SinglePcdRecord))?;
     let rgba = tint.to_rgba8();

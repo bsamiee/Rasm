@@ -308,8 +308,8 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         held = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).filter(lambda _: bool(msgspec.structs.fields(row.record)))
         edits = tuple((entry, edit) for entry in held.to_list() for found in identity.reports.settled(row.read(identity, entry)).to_list() for edit in self.edited(row.interface, found.record))
 
-        def drawn(row: tuple[tuple[bpy.types.SceneCompositorEffect, tuple[Key, tuple[str, ...], Operator[FieldEdit], Keywords, Mapping[str, float | str]]], tuple[str, ...]]) -> None:
-            (entry, (key, names, command, keywords, seeded)), prior = row
+        def drawn(edit: tuple[tuple[bpy.types.SceneCompositorEffect, tuple[Key, tuple[str, ...], Operator[FieldEdit], Keywords, Mapping[str, float | str]]], tuple[str, ...]]) -> None:
+            (entry, (key, names, command, keywords, seeded)), prior = edit
             match names[:-1]:
                 case (_, *_) as heading if heading != prior:
                     layout.label(text=" ".join(map(bpy.path.display_name, heading)))

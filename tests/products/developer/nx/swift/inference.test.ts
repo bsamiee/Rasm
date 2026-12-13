@@ -537,7 +537,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             suiteRuns: [],
             analysisFiles: shaderFiles.flatMap(({ file }) => (file !== SHARED && !file.endsWith('ignored.metal') && !file.endsWith('shaders.json') ? [file] : [])),
             parallel: true,
-            range: ['NX_METAL_INPUTS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => ({ env: name })),
+            range: ['NX_METAL_INPUTS', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'].map((name) => ({ env: name })),
             analysisRuns: [
                 [
                     ...runner,

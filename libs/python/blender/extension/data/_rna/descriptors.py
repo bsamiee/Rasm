@@ -428,7 +428,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                 return f'"{value}"'
             case _, IdName(name=block):
                 return block
-            case _, tuple() as values:
+            case _, tuple(values):
                 return ", ".join(self.shown(item) for item in values)
             case _, None:
                 return "none"

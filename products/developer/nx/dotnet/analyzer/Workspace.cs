@@ -17,7 +17,7 @@ namespace MsbuildAnalyzer;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Reference(string Root, string Declared, bool Linked, bool Analyzer);
+internal sealed record Reference(string Root, string Declared, bool Linked, bool NamedOutput);
 
 internal sealed record Package(string Id, string Version, string Hash, bool Direct, ImmutableArray<string> Dependencies);
 
@@ -336,7 +336,7 @@ internal static partial class Workspace {
                         Relative(root, referenced),
                         Relative(root, reference.GetMetadataValue("DefiningProjectFullPath")),
                         !reference.GetMetadataValue("ReferenceOutputAssembly").Equals("false", StringComparison.OrdinalIgnoreCase),
-                        reference.GetMetadataValue("OutputItemType").Equals("Analyzer", StringComparison.OrdinalIgnoreCase))))
+                        !string.IsNullOrEmpty(reference.GetMetadataValue("OutputItemType")))))
                     .Distinct()],
                 [.. Held(imports
                         .Append(content)

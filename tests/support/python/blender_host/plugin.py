@@ -32,11 +32,8 @@ from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.records import Outcome
 from rasm.testing import settled
 
-match sys.platform:
-    case "win32":
-        pass
-    case _:
-        import resource
+if sys.platform != "win32":
+    import resource
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -200,13 +197,7 @@ class PreviewSampler:
 
 def peak_rss_bytes() -> int:
     """Returns the process's lifetime peak resident bytes: `ru_maxrss`, which counts bytes on Darwin and KiB on Linux, and the peak working set on Windows."""
-    match sys.platform:
-        case "win32":
-            return int(psutil.Process().memory_info().peak_wset)
-        case "darwin":
-            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        case _:
-            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
+    return psutil.Process().memory_info().peak_wset if sys.platform == "win32" else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 
 
 def record_pre_teardown_peak() -> PeakTelemetry:

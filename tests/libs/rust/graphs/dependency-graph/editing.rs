@@ -64,7 +64,7 @@ impl ReferenceStateMachine for ModelRef {
                     .collect::<BTreeMap<_, _>>();
                 let valid = edges.iter().all(|&(source, target, _)| state.nodes.contains(&source) && state.nodes.contains(&target))
                     && !is_cyclic_directed(&DiGraphMap::<_, ()>::from_edges(proposed.values().copied()));
-                GraphModel { next_id: state.next_id + edges.len(), edges: if valid { proposed } else { state.edges }, ..state }
+                GraphModel { edges: if valid { proposed } else { state.edges }, next_id: state.next_id + edges.len(), ..state }
             }
             Step::Disconnect(index) => GraphModel { edges: state.edges.into_iter().enumerate().filter(|&(position, _)| position != *index).map(|(_, entry)| entry).collect(), ..state },
             Step::Remove(node) =>

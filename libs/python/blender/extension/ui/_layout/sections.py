@@ -139,7 +139,16 @@ class Section(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True):  # ruf
                 OperatorButton(target=store.commands[StoreCommand.RESET], keywords={"text": ""}),
             )
             return paired(store.attachment.bound(identity), host, realized(buttons, identity), realized(field_rows(store.attachment.form, store.attachment.key, store.fields), identity)).map(
-                lambda parts: (parts[0], lambda holder, context: _host(parts[1], owner, holder, context), parts[2], parts[3])
+                lambda parts: (
+                    parts[0],
+                    lambda holder, context: (
+                        parts[1]
+                        .map(lambda held: held.at(holder, context).bind(lambda at: Some(found) if isinstance(found := getattr(*at), owner) else NOTHING))
+                        .default_with(lambda: (Some(holder) if isinstance(holder, owner) else NOTHING).or_else_with(lambda: root_in(owner, context)))
+                    ),
+                    parts[2],
+                    parts[3],
+                )
             )
 
         enable = self.enable.map(
@@ -341,13 +350,6 @@ def _held[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct, conte
     """Struct the bound pointer reaches from the holder, or each item of the bound collection."""
     found = bound.at(holder, context).bind(lambda at: struct_at(at[0], at[1:])).to_optional()
     return tuple(found) if is_collection(found) else () if found is None else (found,)
-
-
-def _host[H: Host](bound: Option[ResolvedMember], owner: type[H], holder: Struct, context: bpy.types.Context) -> Option[H]:
-    """Host the store's host member names at the holder, else the holder itself when it is an owner of the store, else the context root of the owner type."""
-    return bound.map(lambda held: held.at(holder, context).bind(lambda at: Some(found) if isinstance(found := getattr(*at), owner) else NOTHING)).default_with(
-        lambda: (Some(holder) if isinstance(holder, owner) else NOTHING).or_else_with(lambda: root_in(owner, context))
-    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 """Pen conversion, booleans, pieces, extents, affine maps and stroke offsets over quadratic outlines through skia-pathops."""
 
 from functools import cache, partial, reduce
-from typing import Literal, Protocol
+from typing import Literal
 lazy from itertools import pairwise
 
 from fontTools.pens.roundingPen import RoundingPen
@@ -20,12 +20,6 @@ lazy from ..faces.glyphs import draw_points, Point, traced
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Axis = Literal[0, 1]
-
-
-class _Simplifiable(Protocol):
-    def getPen(self) -> AbstractPen: ...
-    def simplify(self, *, keep_starting_points: bool) -> None: ...
-
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -106,7 +100,8 @@ def trace(pen: AbstractPen, outline: tuple[tuple[Point, ...], ...], /, *, closed
     draw_points(PointToSegmentPen(_GRID(pen)), outline, closed=closed)
 
 
-def _simplified[Path: _Simplifiable](path: Path, outline: tuple[tuple[Point, ...], ...], /) -> Path:
+def _simplified(outline: tuple[tuple[Point, ...], ...], /) -> pathops.Path:
+    path = pathops.Path()
     trace(path.getPen(), outline)
     path.simplify(keep_starting_points=False)
     return path
@@ -114,7 +109,7 @@ def _simplified[Path: _Simplifiable](path: Path, outline: tuple[tuple[Point, ...
 
 def draw(pen: AbstractPen, outline: tuple[tuple[Point, ...], ...], /) -> None:
     """Draws an outline into a segment pen with winding fixed to counter-clockwise outer contours, overlapping outlines drawn into one pen adding."""
-    _simplified(pathops.Path(), outline).draw(pen)
+    _simplified(outline).draw(pen)
 
 
 def segments(outline: tuple[tuple[Point, ...], ...], /, *, closed: bool = True) -> tuple[tuple[tuple[float, float], ...], ...]:
@@ -136,9 +131,7 @@ def segments(outline: tuple[tuple[Point, ...], ...], /, *, closed: bool = True) 
 
 def union(*outlines: tuple[tuple[Point, ...], ...]) -> tuple[tuple[Point, ...], ...]:
     """Returns the nonzero union of outlines, every overlap and retraced spur removed, each outline simplified then folded in pairwise, the form resolving slivers and near-coincident edges the native builder and a raw pair refuse."""
-    return traced(
-        reduce(lambda held, path: pathops.op(held, path, pathops.PathOp.UNION, keep_starting_points=False), (_simplified(pathops.Path(), outline) for outline in outlines), pathops.Path()).draw
-    )
+    return traced(reduce(lambda held, path: pathops.op(held, path, pathops.PathOp.UNION, keep_starting_points=False), (_simplified(outline) for outline in outlines), pathops.Path()).draw)
 
 
 def combined(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], operation: int, /) -> tuple[tuple[Point, ...], ...]:
@@ -221,12 +214,12 @@ def transformed(outline: tuple[tuple[Point, ...], ...], matrix: tuple[float, flo
 
 def offset(outline: tuple[tuple[Point, ...], ...], distance: float, /) -> tuple[tuple[Point, ...], ...]:
     """Grows the outline's filled area by `distance` units, or shrinks it for a negative distance, at mitered corners with miter limit 4, body and rim on the trace grid, so edges meeting at a half stem coincide exactly and near-coincident ones never reach the native boolean."""
-    magnitude = abs(float(distance))
+    magnitude = abs(distance)
     match magnitude < float(numpy.finfo(numpy.float32).smallest_normal):
         case True:
             return union(outline)
         case False:
-            body = _simplified(pathops.Path(), outline)
+            body = _simplified(outline)
             stroked, rim = pathops.Path(body), pathops.Path()
             stroked.stroke(2 * magnitude, pathops.LineCap.BUTT_CAP, pathops.LineJoin.MITER_JOIN, 4.0)
             stroked.convertConicsToQuads()

@@ -26,7 +26,8 @@ type CompilerEnvironment = Record.ReadonlyRecord<(typeof ENVIRONMENT)[number], s
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'] as const;
-const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
+const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
+const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
 const debug = debuglog('metal');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -84,7 +85,8 @@ const Metal = {
     scope: { env: 'NX_METAL_INPUTS' },
     files: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.fromJsonString),
     version: { runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' },
-    environment: ENVIRONMENT.map((env) => ({ env })),
+    variables: ENVIRONMENT,
+    environment: COMPILER_OPTIONS.map((env) => ({ env })),
     configuration: Config.all(Record.map(Struct.Record(ENVIRONMENT, Config.String), (string, name) => Config.option(string(name)).pipe(Config.map(Option.getOrUndefined)))),
     cacheable: (workspace: string, { config, group, environment }: { readonly config: string; readonly group: CompilerGroup; readonly environment: CompilerEnvironment }) => {
         const root = realpathSync(workspace);

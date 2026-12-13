@@ -275,71 +275,6 @@ def _referenced(recipe: Callable[[_RigState], ReferenceImage], holder: bpy.types
 # --- [PLACEMENT]
 
 
-def _rig_frame(target: bpy.types.Object, setup: RigSetup, context: bpy.types.Context, scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[tuple[Matrix, float]]:
-    """Returns rig world matrix with right, up, back, and center columns, and bounding radius.
-
-    Args:
-        target: Target object.
-        setup: Focus and axes choices.
-        context: Context supplying window manager for view axes.
-        scene: Scene supplying camera and cursor.
-        layer: View layer evaluating target and descendants.
-
-    Returns:
-        Matrix and radius, or `absent` for missing bounds, bone, camera, or view, `outside` for a non-3D view or zero radius.
-    """
-
-    def centered(low: Vector, high: Vector) -> Outcome[Vector]:
-        match _RigFocus[setup.focus]:
-            case _RigFocus.ORIGIN:
-                return Ok(target.matrix_world.translation.copy())
-            case _RigFocus.BONE:
-                pose = option.of_optional(target.pose).bind(lambda pose: catch(lambda: pose.bones[setup.bone], exception=KeyError)().to_option())
-                return pose.map(lambda pose: target.matrix_world @ pose.head).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member=setup.bone))
-            case _RigFocus.CURSOR:
-                return Ok(scene.cursor.location.copy())
-            case _RigFocus.BOUNDS:
-                return Ok((low + high) / 2.0)
-
-    def framed() -> Outcome[Matrix]:
-        world = axis_conversion(from_forward="-Z", from_up="Y")
-
-        def oriented(found: Located) -> Outcome[Matrix]:
-            match found.area.spaces.active:
-                case bpy.types.SpaceView3D(region_3d=bpy.types.RegionView3D(view_rotation=rotation)):
-                    return Ok(rotation.to_matrix())
-                case space:
-                    return Error(Fault.of(Reason.OUTSIDE, f"{found.area!r}.spaces.active.region_3d", type(space).__name__, member=bpy.types.SpaceView3D))
-
-        match _RigAxes[setup.axes]:
-            case _RigAxes.CAMERA:
-                return option.of_optional(scene.camera).map(lambda camera: camera.matrix_world.to_3x3().normalized()).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
-            case _RigAxes.VIEW:
-                return rooted(bpy.types.WindowManager, context).bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(manager.windows)).bind(oriented)
-            case _RigAxes.TARGET:
-                return Ok(target.matrix_world.to_3x3().normalized() @ world)
-            case _RigAxes.WORLD:
-                return Ok(world)
-
-    def bounded(found: tuple[tuple[Vector, Vector], Vector, Matrix]) -> Outcome[tuple[Matrix, float]]:
-        (low, high), center, frame = found
-        reach = Vector(tuple(max(abs(lower), abs(upper)) for lower, upper in zip((low - center)[:], (high - center)[:], strict=True)))
-        return converted_value(reach.length, Positive, f"{target!r}.bound_box {low[:]} to {high[:]}").map(lambda radius: (Matrix.LocRotScale(center[:], frame, None).freeze(), radius))
-
-    return (
-        evaluated_depsgraph(layer)
-        .bind(
-            lambda depsgraph: (
-                Ok((Vector(points.min(axis=0).tolist()).freeze(), Vector(points.max(axis=0).tolist()).freeze()))
-                if (points := bound_corners((target, *descendants(target, layer)), depsgraph)).size
-                else Error(Fault.of(Reason.ABSENT, target, member="bound_box"))
-            )
-        )
-        .bind(lambda bounds: paired(centered(*bounds), framed()).map(lambda pair: (bounds, *pair)))
-        .bind(bounded)
-    )
-
-
 def _rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], context: bpy.types.Context, identity: Identity) -> Outcome[tuple[bpy.types.Object, ...]]:
     """Places rig about target, rolling back created data and world swap on fault.
 
@@ -350,11 +285,48 @@ def _rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], contex
         identity: Identity binding attachment and marking owned data.
 
     Returns:
-        Lights in placement order, or `absent`, setup read, `rig_frame`, reference, placement, and write faults.
+        Lights in placement order, or `absent`, setup read, bounds or orientation, reference, placement, and write faults.
     """
 
     def placing(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, config: PyOpenColorIO.Config, rollback: ExitStack) -> Outcome[tuple[bpy.types.Object, ...]]:
         def measured(setup: RigSetup, state: _RigState) -> Outcome[tuple[tuple[Matrix, float], PlacedRig]]:
+            def centered(low: Vector, high: Vector) -> Outcome[Vector]:
+                match _RigFocus[setup.focus]:
+                    case _RigFocus.ORIGIN:
+                        return Ok(target.matrix_world.translation.copy())
+                    case _RigFocus.BONE:
+                        pose = option.of_optional(target.pose).bind(lambda pose: catch(lambda: pose.bones[setup.bone], exception=KeyError)().to_option())
+                        return pose.map(lambda pose: target.matrix_world @ pose.head).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member=setup.bone))
+                    case _RigFocus.CURSOR:
+                        return Ok(scene.cursor.location.copy())
+                    case _RigFocus.BOUNDS:
+                        return Ok((low + high) / 2.0)
+
+            def framed() -> Outcome[Matrix]:
+                world = axis_conversion(from_forward="-Z", from_up="Y")
+
+                def oriented(found: Located) -> Outcome[Matrix]:
+                    match found.area.spaces.active:
+                        case bpy.types.SpaceView3D(region_3d=bpy.types.RegionView3D(view_rotation=rotation)):
+                            return Ok(rotation.to_matrix())
+                        case space:
+                            return Error(Fault.of(Reason.OUTSIDE, f"{found.area!r}.spaces.active.region_3d", type(space).__name__, member=bpy.types.SpaceView3D))
+
+                match _RigAxes[setup.axes]:
+                    case _RigAxes.CAMERA:
+                        return option.of_optional(scene.camera).map(lambda camera: camera.matrix_world.to_3x3().normalized()).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
+                    case _RigAxes.VIEW:
+                        return rooted(bpy.types.WindowManager, context).bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(manager.windows)).bind(oriented)
+                    case _RigAxes.TARGET:
+                        return Ok(target.matrix_world.to_3x3().normalized() @ world)
+                    case _RigAxes.WORLD:
+                        return Ok(world)
+
+            def bounded(found: tuple[tuple[Vector, Vector], Vector, Matrix]) -> Outcome[tuple[Matrix, float]]:
+                (low, high), center, frame = found
+                reach = Vector(tuple(max(abs(lower), abs(upper)) for lower, upper in zip((low - center)[:], (high - center)[:], strict=True)))
+                return converted_value(reach.length, Positive, f"{target!r}.bound_box {low[:]} to {high[:]}").map(lambda radius: (Matrix.LocRotScale(center[:], frame, None).freeze(), radius))
+
             def prepared(found: tuple[tuple[Matrix, float], Option[LightingReading]]) -> Outcome[tuple[tuple[Matrix, float], PlacedRig]]:
                 frame, measurement = found
                 return (
@@ -364,7 +336,19 @@ def _rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], contex
                     .map(lambda placed: (frame, placed))
                 )
 
-            return paired(_rig_frame(target, setup, context, scene, layer), lighting(setup.reference, config)).bind(prepared)
+            frame = (
+                evaluated_depsgraph(layer)
+                .bind(
+                    lambda depsgraph: (
+                        Ok((Vector(points.min(axis=0).tolist()).freeze(), Vector(points.max(axis=0).tolist()).freeze()))
+                        if (points := bound_corners((target, *descendants(target, layer)), depsgraph)).size
+                        else Error(Fault.of(Reason.ABSENT, target, member="bound_box"))
+                    )
+                )
+                .bind(lambda bounds: paired(centered(*bounds), framed()).map(lambda pair: (bounds, *pair)))
+                .bind(bounded)
+            )
+            return paired(frame, lighting(setup.reference, config)).bind(prepared)
 
         def lights(rig: bpy.types.Object, home: bpy.types.Collection, placed: PlacedRig, *, alone: bool) -> Outcome[tuple[bpy.types.Object, ...]]:
             aim = Snapshot.of(bpy.types.TrackToConstraint, {("target",): IdName.of(rig), ("track_axis",): "TRACK_NEGATIVE_Z", ("up_axis",): "UP_Y"})

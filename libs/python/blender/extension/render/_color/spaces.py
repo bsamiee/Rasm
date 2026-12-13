@@ -323,7 +323,7 @@ def _traced(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.
                 return linear, ((source, context),) if source is not None else ()
             case _, bpy.types.NodeGroupInput(), None:
                 return entering(inlet.identifier), ()
-            case _, bpy.types.NodeGroupInput(), int() as enclosing_group:
+            case _, bpy.types.NodeGroupInput(), int(enclosing_group):
                 parent, _, enclosing = parents[enclosing_group]
                 source = socket_at(parent.inputs, inlet.identifier).to_option().to_optional()
                 return NOTHING, ((source, enclosing),) if source is not None else ()

@@ -16,9 +16,9 @@ import threading
 from typing import override, Protocol
 import warnings
 
+from expression.collections import seq
 import msgspec
 from opentelemetry import baggage, trace
-from expression.collections import seq
 from opentelemetry.logs import SeverityNumber
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor

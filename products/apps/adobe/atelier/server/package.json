@@ -45,9 +45,7 @@
             "build": {
                 "inputs": [
                     "...",
-                    {
-                        "env": "AFTER_EFFECTS_REFERENCE"
-                    }
+                    "{workspaceRoot}/flake.lock"
                 ]
             }
         }

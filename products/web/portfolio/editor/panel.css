@@ -188,8 +188,10 @@
         }
     }
 
-    .sequence-toggle {
-        display: if(media(width >= 850px): none; else: inline flex);
+    @media (width >= 850px) {
+        .button.sequence-toggle {
+            display: none;
+        }
     }
 
     .sequence-layout {

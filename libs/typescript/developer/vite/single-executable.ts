@@ -26,7 +26,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
         name: '@rasm/vite/single-executable',
         apply: 'build',
         sharedDuringBuild: true,
-        api: { nx: { inputs: [{ runtime: 'node --version' }, { env: 'NODE_SEA_EXECUTABLE' }] } },
+        api: { nx: { inputs: [{ runtime: 'node --version' }, { fileset: '{workspaceRoot}/flake.lock' }] } },
         config: () => ({
             define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename' },
             build: {

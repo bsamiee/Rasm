@@ -197,46 +197,33 @@ def _lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outco
     )
 
 
-def _made(record: MeshLight, scene: bpy.types.Scene, collection: bpy.types.Collection, identity: Identity) -> Outcome[bpy.types.Object]:
-    """Creates owned mesh light at 3D cursor, storing and applying the add operator's values.
-
-    Args:
-        record: Mesh light values of the add operator.
-        scene: Scene with cursor placing light.
-        collection: Collection receiving light.
-        identity: Identity marking object, material, and nodes.
-
-    Returns:
-        Mesh light, or `unregistered`, `refused`, and `lit` faults.
-    """
-
-    def configured(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
-        return (
-            _MeshLights.attachment
-            .bound(identity)
-            .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
-            .bind(lambda _: reconciled(ObjectState(placement=Some(scene.cursor.matrix)), item, ()))
-            .bind(lambda _: _lit(record, item, identity))
-            .map(lambda _: item)
-        )
-
-    return kept_block(
-        catch(bpy.data.meshes.new, exception=RuntimeError)("Mesh Light").map_error(partial(Fault.of, Refusal.REFUSED, "Mesh Light mesh")),
-        lambda mesh: _MeshLights.light.made(identity, lambda: spawned("Mesh Light", Some(mesh), collection), filled=configured),
-    )
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @Operator.of(MeshLight)
 def mesh_light_add(call: Call[MeshLight]) -> Outcome[Done]:
     """Adds an emissive square at the 3D cursor."""
-    return (
-        paired(rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context))
-        .bind(lambda pair: _made(call.properties, *pair, call.identity))
-        .map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
-    )
+    record, identity = call.properties, call.identity
+
+    def made(pair: tuple[bpy.types.Scene, bpy.types.Collection]) -> Outcome[bpy.types.Object]:
+        scene, collection = pair
+
+        def configured(item: bpy.types.Object) -> Outcome[bpy.types.Object]:
+            return (
+                _MeshLights.attachment
+                .bound(identity)
+                .bind(lambda attached: Snapshot.capture(record).bind(lambda held: msgspec.structs.replace(held, struct=MeshLight.__name__).apply(attached.struct(item)).outcome))
+                .bind(lambda _: reconciled(ObjectState(placement=Some(scene.cursor.matrix)), item, ()))
+                .bind(lambda _: _lit(record, item, identity))
+                .map(lambda _: item)
+            )
+
+        return kept_block(
+            catch(bpy.data.meshes.new, exception=RuntimeError)("Mesh Light").map_error(partial(Fault.of, Refusal.REFUSED, "Mesh Light mesh")),
+            lambda mesh: _MeshLights.light.made(identity, lambda: spawned("Mesh Light", Some(mesh), collection), filled=configured),
+        )
+
+    return paired(rooted(bpy.types.Scene, call.context), rooted(bpy.types.Collection, call.context)).bind(made).map(lambda item: Done(notes=(("INFO", f"Added {item.name}"),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

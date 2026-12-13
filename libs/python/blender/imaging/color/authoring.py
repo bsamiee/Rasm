@@ -119,7 +119,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             built = tuple(space.getName() for space in self.displays)
             names = tuple(view.getName() for view in self.view_transforms)
             seq.iter(lambda name: config.addSharedView(name, name, PyOpenColorIO.OCIO_VIEW_USE_DISPLAY_NAME))(names)
-            seq.of_iterable(product(filter(config.getColorSpace, dict.fromkeys((*config.getDisplaysAll(), *built))), names)).pipe(seq.iter(lambda row: config.addDisplaySharedView(*row)))
+            seq.iter(lambda row: config.addDisplaySharedView(row[0], row[1]))(product(filter(config.getColorSpace, dict.fromkeys((*config.getDisplaysAll(), *built))), names))
             seq.iter(config.addActiveDisplay)(built if config.getActiveDisplays() else ())
             seq.iter(config.addActiveView)(names if config.getActiveViews() else ())
             separator = config.getFamilySeparator()

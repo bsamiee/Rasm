@@ -267,6 +267,66 @@ def _sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types
         seeded: Callable[[bpy.types.Light], Outcome[bpy.types.Light]] = lambda light: _IRRADIANCE.write(light, 139.3).map(lambda _: light)
         return owned_object((_SceneSun.sun, _SceneSun.light), name, partial(bpy.data.lights.new, name, "SUN"), scene.collection, identity, of=Some(scene), scope=Some(rollback), seeded=seeded)
 
+    def paths_placed(site: Site, year: int, paths: Option[SunSetup]) -> Outcome[tuple[bpy.types.Object, ...]]:
+        traced = cache(partial(SunPaths.of, site, year))
+        camera = Snapshot.of(bpy.types.Object, _CAMERA_ALONE)
+        bevel = Snapshot.of(bpy.types.Curve, {("dimensions",): "3D", ("bevel_depth",): paths.map(lambda shown: shown.bevel).default_value(0.0)})
+        geometry = paired(
+            paths.filter(lambda shown: shown.sky_band).map(lambda shown: Descriptor.quantized(VERTEX, traced().sky_band.reshape(-1, 3) * shown.distance).map(Some)).default_value(Ok(NOTHING)),
+            paths
+            .filter(lambda shown: shown.analemmas)
+            .map(
+                lambda shown: accumulated(
+                    Descriptor.quantized(_SPLINE_POINT, numpy.hstack((run * shown.distance, numpy.ones((len(run), 1))))).map(lambda points: (points, cyclic)) for run, cyclic in traced().arcs
+                ).map(Some[tuple[tuple[NDArray[numpy.float32], bool], ...]])
+            )
+            .default_value(Ok(NOTHING)),
+        )
+
+        def curved(curve: bpy.types.Curve, loops: tuple[tuple[NDArray[numpy.float32], bool], ...]) -> Outcome[None]:
+            def current(spline: bpy.types.Spline, loop: tuple[NDArray[numpy.float32], bool]) -> bool:
+                points, cyclic = loop
+                live = numpy.empty(len(spline.points) * 4, numpy.float32)
+                spline.points.foreach_get("co", live)
+                return spline.type == "POLY" and spline.use_cyclic_u == cyclic and numpy.array_equal(live.view(numpy.uint32), points.ravel().view(numpy.uint32))
+
+            match len(curve.splines) == len(loops) and all(map(current, curve.splines, loops)):
+                case False:
+
+                    def traced_loop(loop: tuple[NDArray[numpy.float32], bool]) -> None:
+                        points, cyclic = loop
+                        spline = curve.splines.new("POLY")
+                        spline.points.add(len(points) - 1)
+                        spline.points.foreach_set("co", points.ravel())
+                        spline.use_cyclic_u = cyclic
+
+                    curve.splines.clear()
+                    seq.iter(traced_loop)(loops)
+                case True:
+                    pass
+            return bevel.apply(curve).outcome
+
+        def built[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], filled: Callable[[D], Outcome[None]]) -> Outcome[bpy.types.Object]:
+            return owned_object(rows, name, data, scene.collection, identity, of=Some(scene), scope=Some(rollback)).bind(
+                lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome).map(lambda _: pair[0])
+            )
+
+        def updated(prepared: tuple[Option[NDArray[numpy.float32]], Option[tuple[tuple[NDArray[numpy.float32], bool], ...]]]) -> Outcome[tuple[bpy.types.Object, ...]]:
+            vertices, loops = prepared
+            sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
+            return _removed(tuple(item for row, value in ((_SceneSun.sky_band, vertices), (_SceneSun.analemmas, loops)) if value.is_none() for item in row.serving(identity, scene)), identity).bind(
+                lambda _: accumulated((
+                    *(
+                        built((_SceneSun.sky_band, _SceneSun.mesh), sky_band, partial(bpy.data.meshes.new, sky_band), lambda mesh: shaped(mesh, points, traced().faces))
+                        for points in vertices.to_list()
+                    ),
+                    *(built((_SceneSun.analemmas, _SceneSun.curve), analemmas, partial(bpy.data.curves.new, analemmas, "CURVE"), lambda curve: curved(curve, points)) for points in loops.to_list()),
+                ))
+            )
+
+        with ExitStack() as rollback:
+            return retained(geometry.bind(updated), rollback)
+
     def placed(setup: SunSetup, site: Site, timing: Study) -> Outcome[bpy.types.Object]:
         return timing.positions(site, refraction=setup.refraction).bind(
             lambda position: (
@@ -281,7 +341,7 @@ def _sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types
                 .bind(
                     lambda pair: (
                         keyed(setup.distance, timing, position, pair[0][0], pair[1])
-                        .bind(lambda _: _paths_placed(site, timing.start.year, Some(setup).filter(lambda held: held.use_paths), scene, identity))
+                        .bind(lambda _: paths_placed(site, timing.start.year, Some(setup).filter(lambda held: held.use_paths)))
                         .map(lambda _: pair[0][0])
                     )
                 )
@@ -290,76 +350,6 @@ def _sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types
 
     with ExitStack() as rollback:
         return retained(_SceneSun.attachment.read(identity, scene).bind(lambda setup: _sited(setup).bind(lambda held: placed(setup, *held))), rollback)
-
-
-def _paths_placed(site: Site, year: int, paths: Option[SunSetup], scene: bpy.types.Scene, identity: Identity) -> Outcome[tuple[bpy.types.Object, ...]]:
-    """Builds shown path objects, removing the others.
-
-    Args:
-        site: Observer location the paths trace.
-        year: Year the paths trace.
-        paths: Setup of the path objects to show and their distance from origin, `Nothing` showing none.
-        scene: Scene holding path objects.
-        identity: Identity marking path objects.
-
-    Returns:
-        Shown path objects, or build faults.
-    """
-    traced = cache(partial(SunPaths.of, site, year))
-    camera = Snapshot.of(bpy.types.Object, _CAMERA_ALONE)
-    bevel = Snapshot.of(bpy.types.Curve, {("dimensions",): "3D", ("bevel_depth",): paths.map(lambda shown: shown.bevel).default_value(0.0)})
-    geometry = paired(
-        paths.filter(lambda shown: shown.sky_band).map(lambda shown: Descriptor.quantized(VERTEX, traced().sky_band.reshape(-1, 3) * shown.distance).map(Some)).default_value(Ok(NOTHING)),
-        paths
-        .filter(lambda shown: shown.analemmas)
-        .map(
-            lambda shown: accumulated(
-                Descriptor.quantized(_SPLINE_POINT, numpy.hstack((run * shown.distance, numpy.ones((len(run), 1))))).map(lambda points: (points, cyclic)) for run, cyclic in traced().arcs
-            ).map(Some[tuple[tuple[NDArray[numpy.float32], bool], ...]])
-        )
-        .default_value(Ok(NOTHING)),
-    )
-
-    def curved(curve: bpy.types.Curve, loops: tuple[tuple[NDArray[numpy.float32], bool], ...]) -> Outcome[None]:
-        def current(spline: bpy.types.Spline, loop: tuple[NDArray[numpy.float32], bool]) -> bool:
-            points, cyclic = loop
-            live = numpy.empty(len(spline.points) * 4, numpy.float32)
-            spline.points.foreach_get("co", live)
-            return spline.type == "POLY" and spline.use_cyclic_u == cyclic and numpy.array_equal(live.view(numpy.uint32), points.ravel().view(numpy.uint32))
-
-        match len(curve.splines) == len(loops) and all(map(current, curve.splines, loops)):
-            case False:
-
-                def traced_loop(loop: tuple[NDArray[numpy.float32], bool]) -> None:
-                    points, cyclic = loop
-                    spline = curve.splines.new("POLY")
-                    spline.points.add(len(points) - 1)
-                    spline.points.foreach_set("co", points.ravel())
-                    spline.use_cyclic_u = cyclic
-
-                curve.splines.clear()
-                seq.iter(traced_loop)(loops)
-            case True:
-                pass
-        return bevel.apply(curve).outcome
-
-    def built[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], filled: Callable[[D], Outcome[None]]) -> Outcome[bpy.types.Object]:
-        return owned_object(rows, name, data, scene.collection, identity, of=Some(scene), scope=Some(rollback)).bind(
-            lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome).map(lambda _: pair[0])
-        )
-
-    def placed(prepared: tuple[Option[NDArray[numpy.float32]], Option[tuple[tuple[NDArray[numpy.float32], bool], ...]]]) -> Outcome[tuple[bpy.types.Object, ...]]:
-        vertices, loops = prepared
-        sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
-        return _removed(tuple(item for row, value in ((_SceneSun.sky_band, vertices), (_SceneSun.analemmas, loops)) if value.is_none() for item in row.serving(identity, scene)), identity).bind(
-            lambda _: accumulated((
-                *(built((_SceneSun.sky_band, _SceneSun.mesh), sky_band, partial(bpy.data.meshes.new, sky_band), lambda mesh: shaped(mesh, points, traced().faces)) for points in vertices.to_list()),
-                *(built((_SceneSun.analemmas, _SceneSun.curve), analemmas, partial(bpy.data.curves.new, analemmas, "CURVE"), lambda curve: curved(curve, points)) for points in loops.to_list()),
-            ))
-        )
-
-    with ExitStack() as rollback:
-        return retained(geometry.bind(placed), rollback)
 
 
 def _tree(scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:

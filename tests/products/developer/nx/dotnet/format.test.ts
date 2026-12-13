@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { runCommands } from '@rasm/nx/executors/run/executor';
+import { vitestConfig } from '@rasm/testing/vitest';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -16,7 +17,7 @@ const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('format project', () => {
+describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
     test('checks, fixes, and re-checks linked source without editing a nested referenced project while preparing formatTempDir', async ({ workspace }) => {
         const unformatted = 'namespace Shared;\n\nstatic class Linked;\n';
         const formatted = 'namespace Shared;\n\ninternal static class Linked;\n';

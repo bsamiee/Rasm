@@ -106,24 +106,24 @@ def linked(
     )
 
 
-def _unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object, link: Descriptor) -> Outcome[Answer]:
-    """Unlinks selected objects other than the emitter from its set, `Unchanged` when the set stays."""
-    return (
-        struct_at(emitter.light_linking, link.path, bpy.types.Collection)
-        .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Done() if changes else Unchanged(reason=f"No selected object is in {collection.name}")))
-        .default_value(Ok(Unchanged(reason=f"{emitter.name} holds no {link.prop.name}")))
-        if (selected := tuple(item for item in layer.objects.selected if item != emitter))
-        else Ok(Unchanged(reason="No object besides emitter is selected"))
-    )
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @Operator.of(Unlinking)
 def light_linking_unlink(call: Call[Unlinking]) -> Outcome[Answer]:
     """Unlinks selected objects other than the active emitter from its light or shadow linking set."""
-    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(lambda emitter: _unlinked(layer, emitter, _NAMED[call.properties.collection])))
+
+    def unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object) -> Outcome[Answer]:
+        link = _NAMED[call.properties.collection]
+        return (
+            struct_at(emitter.light_linking, link.path, bpy.types.Collection)
+            .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Done() if changes else Unchanged(reason=f"No selected object is in {collection.name}")))
+            .default_value(Ok(Unchanged(reason=f"{emitter.name} holds no {link.prop.name}")))
+            if (selected := tuple(item for item in layer.objects.selected if item != emitter))
+            else Ok(Unchanged(reason="No object besides emitter is selected"))
+        )
+
+    return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: active_object(layer).bind(lambda emitter: unlinked(layer, emitter)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

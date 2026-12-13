@@ -35,6 +35,7 @@ target_sources(
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     enable_language(C)
+    set_property(SOURCE pmu_linux.c PROPERTY COMPILE_DEFINITIONS _DEFAULT_SOURCE)
     target_sources(rasm-bench PRIVATE pmu_linux.c PUBLIC FILE_SET HEADERS FILES pmu_linux.h)
     if(NOT "address" IN_LIST RASM_SANITIZERS AND NOT "thread" IN_LIST RASM_SANITIZERS)
         target_sources(rasm-bench PRIVATE interposer_linux.c)

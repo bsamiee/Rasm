@@ -1,6 +1,6 @@
 """Overlay drawing of `rasm.blender.ui` per redraw of a 3D View in `-c viewport`: framed labels a registered overlay draws through its region callback."""
 
-from collections.abc import Generator
+from collections import abc
 import math
 
 import bpy
@@ -40,7 +40,7 @@ def _painted(labels: int, canvas: Canvas, /) -> None:
     seq.iter(paint)(range(labels))
 
 
-def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> Generator[float]:
+def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> abc.Generator[float]:
     """Times one window redraw per round with the overlay registered, reading the region back before registration and after the rounds."""
     area, region = ui_pump.area()
     space = area.spaces.active
@@ -55,7 +55,7 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
             case _:
                 pass
 
-    def redrawn() -> set[str]:
+    def redrawn() -> abc.Set[str]:
         with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
             return bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
 
@@ -80,11 +80,11 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_overlay_drawn_16_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> Generator[float]:
+def test_overlay_drawn_16_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> abc.Generator[float]:
     """Measures a redraw of a 3D View under an overlay of 16 framed labels."""
     yield from _drawn(benchmark, registered, ui_pump, 16)
 
 
-def test_overlay_drawn_256_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> Generator[float]:
+def test_overlay_drawn_256_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> abc.Generator[float]:
     """Measures a redraw of a 3D View under an overlay of 256 framed labels."""
     yield from _drawn(benchmark, registered, ui_pump, 256)

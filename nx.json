@@ -199,9 +199,9 @@
                         "products": { "dependsOn": ["libs"], "scoped": true },
                         "plugins": { "dependsOn": ["libs"], "scoped": true },
                         "infra": { "dependsOn": ["libs"] },
-                        "tests/support": { "dependsOn": ["libs", "tests/support"] },
-                        "tests/benchmarks": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "products", "tools", "tests/support"], "allowApps": true },
-                        "tests/libs": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"], "allowApps": true },
+                        "tests/support": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"] },
+                        "tests/benchmarks": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "products", "tools", "tests/support"], "scoped": true, "allowApps": true },
+                        "tests/libs": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "tests/support"], "allowApps": true },
                         "tests/products": { "dependsOn": ["libs", "products", "tests/support"], "scoped": true, "allowApps": true },
                         "tests/tools": { "dependsOn": ["libs", "tools", "tests/support"], "scoped": true, "allowApps": true },
                         "tests/e2e": { "dependsOn": ["libs", "products", "tests/support"], "allowApps": true }

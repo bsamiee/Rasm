@@ -12,9 +12,9 @@ typeof(malloc) system_allocate __asm__("__real_malloc");
 typeof(aligned_alloc) system_allocate_aligned __asm__("__real_aligned_alloc");
 typeof(free) system_release __asm__("__real_free");
 
-void* _Nullable track_allocate(size_t size) __asm__("__wrap_malloc");
-void* _Nullable track_allocate_aligned(size_t alignment, size_t size) __asm__("__wrap_aligned_alloc");
-void track_release(void* _Nullable block) __asm__("__wrap_free");
+extern void* _Nullable track_allocate(size_t size) __asm__("__wrap_malloc");
+extern void* _Nullable track_allocate_aligned(size_t alignment, size_t size) __asm__("__wrap_aligned_alloc");
+extern void track_release(void* _Nullable block) __asm__("__wrap_free");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

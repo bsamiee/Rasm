@@ -183,10 +183,10 @@ def definition_at(definition: bpy.types.Struct, steps: RnaPath) -> Option[bpy.ty
                 return Some(held)
             case (str(name), *following):
                 match catch(held.properties.__getitem__, exception=KeyError)(name).to_option(), following:
-                    case Some(bpy.types.CollectionProperty(fixed_type=bpy.types.Struct() as target)), [int() | tuple()]:
-                        return reached(target, at + 2)
-                    case Some(bpy.types.CollectionProperty(srna=bpy.types.Struct() as target) | bpy.types.PointerProperty(fixed_type=bpy.types.Struct() as target)), _:
-                        return reached(target, at + 1)
+                    case Some(bpy.types.CollectionProperty(fixed_type=target)), [int() | tuple()]:
+                        return option.of_optional(target).bind(lambda child: reached(child, at + 2))
+                    case Some(bpy.types.CollectionProperty(srna=target) | bpy.types.PointerProperty(fixed_type=target)), _:
+                        return option.of_optional(target).bind(lambda child: reached(child, at + 1))
                     case _:
                         return NOTHING
             case _:

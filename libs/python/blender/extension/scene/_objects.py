@@ -1,6 +1,5 @@
 """Object state, stacks, owned objects, mesh geometry, bounds, and scoped writes."""
 
-from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
@@ -9,6 +8,7 @@ from typing import Annotated, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix
 import msgspec
@@ -218,87 +218,6 @@ def _modifier_moved(stack: bpy.types.ObjectModifiers, name: str, index: int) -> 
     )
 
 
-def _restacked(item: bpy.types.Object, stack: _Stack, move: Outcome[_Mover], entries: _Entries) -> Outcome[tuple[_Step, ...]]:
-    """Returns removal, insertion, and native reorder steps toward entries, every refused type before any write."""
-    new = rna_definition(stack).functions["new"]
-    choices = {
-        parameter.identifier: tuple(choice.identifier for choice in parameter.enum_items) for parameter in new.parameters if not parameter.is_output and isinstance(parameter, bpy.types.EnumProperty)
-    }
-    named = "name" in new.parameters
-    rows = tuple((name, {"type": entry.kind} if isinstance(entry, StackEntry) else {}) for name, entry in entries.items())
-    parameters = dict(rows)
-    leaving = tuple(entry.name for entry in stack if parameters.get(entry.name) != {key: getattr(entry, key) for key in choices})
-    kept = tuple(entry.name for entry in stack if entry.name not in leaving)
-    adding = tuple(key for key, _ in rows if key not in kept)
-    rank = {key: position for position, key in enumerate((*kept, *adding))}
-    moves = tuple((key, index) for index, (key, _) in enumerate(rows) if (adding and stack == item.modifiers) or rank[key] != min(rank[later] for later, _ in rows[index:]))
-    refused = partial(Fault.of, Refusal.REFUSED, stack)
-
-    def removed(key: str) -> Outcome[None]:
-        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(refused)  # ty: ignore[invalid-argument-type]
-
-    def added(key: str) -> Outcome[None]:
-        return (
-            catch(stack.new, exception=RuntimeError)(**({"name": key} if named else {}), **parameters[key])  # ty: ignore[invalid-argument-type]
-            .map_error(refused)
-            .bind(lambda made: option.of_optional(try_downcast(bpy.types.bpy_struct, made)).to_result_with(lambda: Fault.of(Reason.ABSENT, stack, member=key)))
-            .bind(lambda made: Ok(None) if named else written(made, ("name",), key).map(lambda _: None))
-        )
-
-    planned = (*(partial(removed, key) for key in leaving), *(partial(added, key) for key in adding))
-    return paired(
-        accumulated(Ok(value).filter_with(choices[key].__contains__, partial(Fault.of, Reason.OUTSIDE, stack, member=", ".join(choices[key]))) for _, held in rows for key, value in held.items()),
-        move.map(lambda mover: (*planned, *starmap(partial, ((mover, *indices) for indices in moves)))) if moves else Ok(planned),
-    ).map(lambda pair: pair[1])
-
-
-def _diverged(state: ObjectState, item: bpy.types.Object, layers: tuple[bpy.types.ViewLayer, ...], data: Option[bpy.types.ID], parent: Option[bpy.types.Object]) -> Outcome[tuple[_Step, ...]]:
-    """Returns writes from object to state, accumulating independent faults before any write, the data and parent writes the host drops refused."""
-    refused = partial(Fault.of, Refusal.REFUSED, item)
-    unchanged: Outcome[tuple[_Step, ...]] = Ok(())
-
-    def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[_Step, ...]]:
-        def sized(materials: bpy.types.IDMaterials) -> None:
-            delta = len(slots) - len(materials)
-            change = partial(materials.append, None) if delta > 0 else materials.pop
-            deque((change() for _ in range(abs(delta))), maxlen=0)
-
-        return (
-            data
-            .or_else(option.of_optional(item.data))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, item, member="data.materials"))
-            .bind(lambda block: Descriptor.resolve(block, ("materials",), bpy.types.CollectionProperty).map(lambda member: getattr(block, member.prop.identifier)))
-            .map(lambda materials: (lambda: catch(sized, exception=RuntimeError)(materials).map_error(refused),) if len(materials) != len(slots) else ())
-        )
-
-    def layered(layer: bpy.types.ViewLayer) -> tuple[_Step, ...]:
-        def wrote(write: Callable[[bool], None], /, *, value: bool) -> Outcome[None]:
-            return catch(write, exception=RuntimeError)(value).map_error(refused)
-
-        writes = (
-            (partial(item.hide_set, view_layer=layer), state.hidden.filter(lambda hide: item.hide_get(view_layer=layer) != hide)),
-            (partial(item.select_set, view_layer=layer), state.selected.filter(lambda select: item.select_get(view_layer=layer) != select)),
-        )
-        return tuple(partial(wrote, write, value=value) for write, wanted in writes for value in wanted.to_list())
-
-    return accumulated((
-        *data.map(
-            lambda block: unchanged.filter_with(
-                lambda _: item.data == block or item.mode != "EDIT", lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.mode", item.mode, member="a mode other than Edit Mode, where data writes drop")
-            )
-        ).to_list(),
-        *state.material_slots.map(resized).to_list(),
-        *parent.map(
-            lambda block: unchanged.filter_with(
-                lambda _: item.parent == block or not (block == item or block in item.children_recursive),
-                lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.parent", block.name, member="objects outside its own hierarchy"),
-            )
-        ).to_list(),
-        Ok(tuple(chain.from_iterable(map(layered, layers)))),
-        *(_restacked(item, stack, move, entries) for stack, move, wanted in state.stacks(item) for entries in wanted.to_list()),
-    )).map(lambda parts: tuple(chain.from_iterable(parts)))
-
-
 def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], Outcome[Applied]]]:
     """Resolves state handles once, returning per-object reconcile writing placement in parent frame."""
     framed = state.placement.map(
@@ -325,9 +244,94 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
             )
             return accumulated(report.outcome.map(lambda _: report) for owner, values in pairs for report in (values.apply(owner),)).map(Applied.join)
 
-        pointed = tuple((path, block) for path, held in ((("data",), found[0]), (("parent",), found[1])) for block in held.to_list())
+        data, parent = found
+        pointed = tuple((path, block) for path, held in ((("data",), data), (("parent",), parent)) for block in held.to_list())
+
+        def restacked(stack: _Stack, move: Outcome[_Mover], entries: _Entries) -> Outcome[tuple[_Step, ...]]:
+            new = rna_definition(stack).functions["new"]
+            choices = {
+                parameter.identifier: tuple(choice.identifier for choice in parameter.enum_items)
+                for parameter in new.parameters
+                if not parameter.is_output and isinstance(parameter, bpy.types.EnumProperty)
+            }
+            named = "name" in new.parameters
+            rows = tuple((name, {"type": entry.kind} if isinstance(entry, StackEntry) else {}) for name, entry in entries.items())
+            parameters = dict(rows)
+            leaving = tuple(entry.name for entry in stack if parameters.get(entry.name) != {key: getattr(entry, key) for key in choices})
+            kept = tuple(entry.name for entry in stack if entry.name not in leaving)
+            adding = tuple(key for key, _ in rows if key not in kept)
+            rank = {key: position for position, key in enumerate((*kept, *adding))}
+            moves = tuple((key, index) for index, (key, _) in enumerate(rows) if (adding and stack == item.modifiers) or rank[key] != min(rank[later] for later, _ in rows[index:]))
+            rejected = partial(Fault.of, Refusal.REFUSED, stack)
+
+            def removed(key: str) -> Outcome[None]:
+                return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)  # ty: ignore[invalid-argument-type]
+
+            def added(key: str) -> Outcome[None]:
+                return (
+                    catch(stack.new, exception=RuntimeError)(**({"name": key} if named else {}), **parameters[key])  # ty: ignore[invalid-argument-type]
+                    .map_error(rejected)
+                    .bind(lambda made: option.of_optional(try_downcast(bpy.types.bpy_struct, made)).to_result_with(lambda: Fault.of(Reason.ABSENT, stack, member=key)))
+                    .bind(lambda made: Ok(None) if named else written(made, ("name",), key).map(lambda _: None))
+                )
+
+            planned = (*(partial(removed, key) for key in leaving), *(partial(added, key) for key in adding))
+            return paired(
+                accumulated(
+                    Ok(value).filter_with(choices[key].__contains__, partial(Fault.of, Reason.OUTSIDE, stack, member=", ".join(choices[key]))) for _, held in rows for key, value in held.items()
+                ),
+                move.map(lambda mover: (*planned, *starmap(partial, ((mover, *indices) for indices in moves)))) if moves else Ok(planned),
+            ).map(lambda pair: pair[1])
+
+        refused = partial(Fault.of, Refusal.REFUSED, item)
+        unchanged: Outcome[tuple[_Step, ...]] = Ok(())
+
+        def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[_Step, ...]]:
+            def sized(materials: bpy.types.IDMaterials) -> None:
+                delta = len(slots) - len(materials)
+                change = partial(materials.append, None) if delta > 0 else materials.pop
+
+                def resize_slot(_: int) -> None:
+                    change()
+
+                seq.iter(resize_slot)(range(abs(delta)))
+
+            return (
+                data
+                .or_else(option.of_optional(item.data))
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, item, member="data.materials"))
+                .bind(lambda block: Descriptor.resolve(block, ("materials",), bpy.types.CollectionProperty).map(lambda member: getattr(block, member.prop.identifier)))
+                .map(lambda materials: (lambda: catch(sized, exception=RuntimeError)(materials).map_error(refused),) if len(materials) != len(slots) else ())
+            )
+
+        def layered(layer: bpy.types.ViewLayer) -> tuple[_Step, ...]:
+            def wrote(write: Callable[[bool], None], /, *, value: bool) -> Outcome[None]:
+                return catch(write, exception=RuntimeError)(value).map_error(refused)
+
+            writes = (
+                (partial(item.hide_set, view_layer=layer), state.hidden.filter(lambda hide: item.hide_get(view_layer=layer) != hide)),
+                (partial(item.select_set, view_layer=layer), state.selected.filter(lambda select: item.select_get(view_layer=layer) != select)),
+            )
+            return tuple(partial(wrote, write, value=value) for write, wanted in writes for value in wanted.to_list())
+
+        plan = accumulated((
+            *data.map(
+                lambda block: unchanged.filter_with(
+                    lambda _: item.data == block or item.mode != "EDIT", lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.mode", item.mode, member="a mode other than Edit Mode, where data writes drop")
+                )
+            ).to_list(),
+            *state.material_slots.map(resized).to_list(),
+            *parent.map(
+                lambda block: unchanged.filter_with(
+                    lambda _: item.parent == block or not (block == item or block in item.children_recursive),
+                    lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.parent", block.name, member="objects outside its own hierarchy"),
+                )
+            ).to_list(),
+            Ok(tuple(chain.from_iterable(map(layered, layers)))),
+            *(restacked(stack, move, entries) for stack, move, wanted in state.stacks(item) for entries in wanted.to_list()),
+        )).map(lambda parts: tuple(chain.from_iterable(parts)))
         return (
-            _diverged(state, item, layers, *found)
+            plan
             .bind(lambda planned: accumulated(written(item, path, block) for path, block in pointed).map(lambda _: planned))
             .bind(lambda planned: reduce(lambda done, step: done.bind(lambda _: step()), planned, Ok(None)))
             .bind(applied)

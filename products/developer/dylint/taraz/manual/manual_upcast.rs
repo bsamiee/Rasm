@@ -63,7 +63,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     let (declared, region) = tcx.liberate_late_bound_regions(
                         method_id,
                         ty::Binder::bind_with_vars(
-                            (signature, region),
+                            (resolved, region),
                             tcx.mk_bound_variable_kinds_from_iter(raw.bound_vars().iter().chain([ty::BoundVariableKind::Region(ty::BoundRegionKind::Anon)])),
                         ),
                     );

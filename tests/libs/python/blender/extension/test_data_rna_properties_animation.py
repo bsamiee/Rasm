@@ -84,7 +84,7 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     updated: set[int] = set()
 
     def observed(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Ok[None]:
-        updated.update(item.id.original.session_uid for item in depsgraph.updates)
+        updated.update(original.session_uid for item in depsgraph.updates if (owner := item.id) is not None and (original := owner.original) is not None)
         return Ok(None)
 
     depsgraph = bpy.context.evaluated_depsgraph_get()

@@ -72,12 +72,10 @@ def assert_pixels_close(
 
     got = numpy.asarray(actual, dtype=numpy.float64)
     want = numpy.asarray(expected, dtype=numpy.float64)
-    match got.shape, want.shape:
-        case left, right if left == right:
-            close = numpy.isfinite(got) & numpy.isfinite(want) & numpy.isclose(got, want, rtol=rtol, atol=atol, equal_nan=False)
-        case left, right:
-            pytest.fail(f"{label}: shape mismatch: got {left}, want {right}", pytrace=False)
+    if got.shape != want.shape:
+        pytest.fail(f"{label}: shape mismatch: got {got.shape}, want {want.shape}", pytrace=False)
 
+    close = numpy.isfinite(got) & numpy.isfinite(want) & numpy.isclose(got, want, rtol=rtol, atol=atol, equal_nan=False)
     match bool(numpy.all(close)):
         case True:
             return

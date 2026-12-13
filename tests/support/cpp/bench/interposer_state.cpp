@@ -18,6 +18,8 @@
 #ifdef __APPLE__
 #include <sys/_pthread/_pthread_key_t.h>
 #include <sys/_pthread/_pthread_once_t.h>
+#elif __has_include(<bits/pthreadtypes.h>)
+#include <bits/pthreadtypes.h>
 #endif
 #endif
 #if defined(_WIN32) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
