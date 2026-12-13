@@ -340,7 +340,7 @@ def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pyteste
 
 
 def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.Pytester) -> None:
-    """With automatic GC disabled, the plugin collects before setup and before session finish."""
+    """With automatic GC disabled, the plugin collects before a measured case sets up and after it tears down."""
     pytester.makeconftest("""
         import gc
         import pytest
@@ -365,10 +365,33 @@ def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.
             assert after() is None
     """)
     pytester.makepyfile("""
-        def test_cycle(cyclic):
-            assert cyclic() is not None
+        def test_cycle(cyclic, benchmark):
+            assert benchmark(cyclic) is not None
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.bench").assert_outcomes(passed=1)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable").assert_outcomes(passed=1)
+
+
+def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester) -> None:
+    """A measured session fails a skipped benchmark case and a module skipped at import, and keeps a skipped case that measures nothing."""
+    pytester.makepyfile(
+        bench_skipped="""
+        import pytest
+
+        pytest.importorskip("rasm_absent_module")
+    """,
+        bench_cases="""
+        import pytest
+
+        def test_skipped(benchmark):
+            pytest.skip("absent input")
+
+        def test_unmeasured():
+            pytest.skip("not a benchmark")
+    """,
+    )
+    outcome = pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable", "-o", "python_files=bench_*.py")
+    outcome.assert_outcomes(failed=1, skipped=1, errors=1)
+    outcome.stdout.fnmatch_lines(["*Measured case skipped: Skipped: absent input*", "*Measured module skipped: Skipped: could not import 'rasm_absent_module'*"])
 
 
 def test_footprint_budget_uses_native_byte_delta(monkeypatch: pytest.MonkeyPatch) -> None:

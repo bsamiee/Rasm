@@ -1,10 +1,8 @@
 """Cycles `--debug-cycles --verbose 2` log metrics parser."""
 
 from itertools import pairwise
-from pathlib import Path
 import re
 
-from expression.extra.result import catch
 import msgspec
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -74,15 +72,6 @@ def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
     return tuple(_cycles_pass(log_text[start:end], _parse_number(anchor.group(1))) for anchor, (start, end) in zip(anchors, pairwise(boundaries), strict=True))
 
 
-def merge_metrics(artifacts: Path, suite_key: str, payload: object, /) -> Path:
-    """Merges structured benchmark telemetry into `artifacts/metrics.json`."""
-    metrics_path = artifacts / "metrics.json"
-    existing = catch(metrics_path.read_bytes, exception=OSError)().map(lambda raw: msgspec.json.decode(raw, type=dict[str, object])).default_value({})
-    merged = {**existing, suite_key: msgspec.to_builtins(payload)}
-    metrics_path.write_bytes(msgspec.json.format(msgspec.json.encode(merged), indent=2) + b"\n")
-    return metrics_path
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CyclesMetrics", "merge_metrics", "parse_cycles_log"]
+__all__ = ["CyclesMetrics", "parse_cycles_log"]

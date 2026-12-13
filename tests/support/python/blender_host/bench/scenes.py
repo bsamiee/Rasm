@@ -1,10 +1,8 @@
 """Deterministic procedural Blender 5.4 benchmark scene and HDR plate builders (zero checked-in `.blend` blobs)."""
 
-import hashlib
 import math
 from pathlib import Path
-import threading
-from time import monotonic
+from time import monotonic, sleep
 from typing import Literal
 
 import bmesh
@@ -17,6 +15,7 @@ import pytest
 from rasm.blender.data import Snapshot
 from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
+from rasm.testing.bench import digest_bytes
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -224,7 +223,7 @@ def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
         for link in tree.links
     )
     link_rows = (f"L:{fn}.{fs}->{tn}.{ts}\n" for fn, fs, tn, ts in link_tuples)
-    return hashlib.blake2b("".join((*node_rows, *interface_rows, *link_rows)).encode(), digest_size=8).hexdigest()
+    return digest_bytes("".join((*node_rows, *interface_rows, *link_rows)).encode())
 
 
 def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
@@ -244,17 +243,16 @@ def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
     rows = (
         f"{obj.name}:{obj.type}:{meshes[obj.data] if isinstance(obj.data, bpy.types.Mesh) else None}:{tuple(round(float(axis), 6) for row in obj.matrix_basis for axis in row)}\n" for obj in objects
     )
-    return hashlib.blake2b("".join(rows).encode(), digest_size=8).hexdigest()
+    return digest_bytes("".join(rows).encode())
 
 
 def wait_shaders_headless(*, timeout: float = 30.0, poll_interval: float = 0.01) -> None:
     """Blocks until Blender's deferred `SHADER_COMPILATION` job finishes in headless mode, failing loud on timeout."""
     deadline = monotonic() + timeout
-    waiter = threading.Event()
     while bpy.app.is_job_running("SHADER_COMPILATION"):
         if monotonic() >= deadline:
             pytest.fail(f"SHADER_COMPILATION still active after {timeout:.2f}s", pytrace=False)
-        waiter.wait(poll_interval)
+        sleep(poll_interval)
 
 
 def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | None = None, file_name: str = "result_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:

@@ -182,12 +182,14 @@ def main() -> None:
     build = bpy.app.build_hash.decode("ascii")
     preferences = bpy.context.preferences
     raw_resource = os.environ.get("BLENDER_USER_RESOURCES") or ""
+    measured = mode in {"bench", "viewport"}
     pre_checks = (
         (bool(expected_build) and build != expected_build, f"Blender build {build}, expected {expected_build}"),
         (bpy.app.online_access, "Blender launched with online access enabled"),
         (preferences is None, "Blender context holds no preferences"),
         (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
-        (mode in {"bench", "viewport"} and bool(sys.flags.hash_randomization), "Measured session hashes with a random seed, launch it with --python-use-system-env and PYTHONHASHSEED=0"),
+        (measured and bool(sys.flags.hash_randomization), "Measured session hashes with a random seed, launch it with --python-use-system-env and PYTHONHASHSEED=0"),
+        (measured and not sys.flags.no_user_site, "Measured session reads the user site-packages, launch it with PYTHONNOUSERSITE=1"),
     )
     if failures := tuple(message for refused, message in pre_checks if refused):
         raise RuntimeError("\n".join(failures))
@@ -243,7 +245,7 @@ def main() -> None:
     full_args = [
         "-p",
         "rasm_blender_host",
-        *(("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "memray") if sys.platform != "win32" else ())) if mode in {"bench", "viewport"} else ()),
+        *(("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "memray") if sys.platform != "win32" else ())) if measured else ()),
         *((f"--blender-archive={archive}",) if archive is not None else ()),
         *((f"--blender-extension={package}",) if package is not None else ()),
         f"--blender-artifacts={artifacts}",
@@ -253,23 +255,26 @@ def main() -> None:
     ]
 
     def _record_verdict(exit_code: int) -> None:
-        from rasm.blender_host.plugin import record_pre_teardown_peak
-        from rasm.testing.bench import darwin_counters
+        from rasm.blender_host.plugin import peak_rss_bytes, record_pre_teardown_peak
 
         peak = record_pre_teardown_peak()
-        counters = darwin_counters()
-        pcore_ratio = None if counters is None or counters.instructions == 0 else counters.pinstructions / counters.instructions
+        match import_module("rasm.testing.bench").darwin_counters() if measured else None:
+            case None:
+                counters: dict[str, object] = {}
+            case read:
+                counters = {
+                    "phys_footprint_bytes": read.lifetime_max_phys_footprint,
+                    "instructions": read.instructions,
+                    "pcore_ratio": read.pcycles / read.cycles if read.cycles else None,
+                    "energy_nj": read.energy_nj,
+                }
         verdict = {
             "exit_code": exit_code,
             "duration_seconds": time.perf_counter() - started,
-            "ru_maxrss_bytes": peak.ru_maxrss_bytes,
+            "ru_maxrss_bytes": peak_rss_bytes(),
             "undo_memory_bytes": peak.undo_memory_bytes,
             "datablock_counts": dict(peak.datablock_counts),
-            "phys_footprint_bytes": peak.phys_footprint_bytes,
-            "interval_max_phys_footprint_bytes": peak.interval_max_phys_footprint_bytes,
-            "instructions": None if counters is None else counters.instructions,
-            "pcore_ratio": pcore_ratio,
-            "energy_nj": None if counters is None else counters.energy_nj,
+            **counters,
             "blender_version": bpy.app.version_string,
             "blender_build_hash": build,
             "origins": origins_dict,

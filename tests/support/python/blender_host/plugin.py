@@ -27,7 +27,9 @@ from rasm.blender.render import CompositorEffect, CompositorRecord, Entry, Mix, 
 from rasm.blender_host.archive import read_manifest
 from rasm.records import Outcome
 from rasm.testing import settled
-from rasm.testing.bench import darwin_counters
+
+if sys.platform != "win32":
+    import resource
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -50,14 +52,10 @@ _SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 class PeakTelemetry(msgspec.Struct, frozen=True, kw_only=True):
-    """High-water memory, undo, and `bpy.data` ID counts captured before scene teardown."""
+    """High-water undo memory and `bpy.data` ID census captured before scene teardown, the lifetime peaks `ru_maxrss` and `phys_footprint` keep needing no sampling."""
 
-    ru_maxrss_bytes: int = 0
     undo_memory_bytes: int = 0
     datablock_counts: Mapping[str, int] = MappingProxyType({})
-    phys_footprint_bytes: int | None = None
-    interval_max_phys_footprint_bytes: int | None = None
-    peak_nodeid: str = ""
 
 
 @dataclass(slots=True)
@@ -174,46 +172,23 @@ class PreviewSampler:
 
 
 def peak_rss_bytes() -> int:
-    """Returns process peak resident or physical memory in bytes across Darwin, Linux, and Windows."""
+    """Returns the process's lifetime peak resident bytes: `ru_maxrss`, which counts bytes on Darwin and KiB on Linux, and the peak working set on Windows."""
     match sys.platform:
+        case "win32":
+            return int(psutil.Process().memory_info().peak_wset)
         case "darwin":
-            counters = darwin_counters()
-            return counters.lifetime_max_phys_footprint if counters is not None else int(psutil.Process().memory_info().rss)
-        case "linux":
-            status = Path("/proc/self/status").read_text(encoding="utf-8")
-            hwm = next((int(line.split()[1]) * 1024 for line in status.splitlines() if line.startswith("VmHWM:")), None)
-            return int(psutil.Process().memory_info().rss) if hwm is None else hwm
+            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         case _:
-            return int(psutil.Process().memory_info().rss)
+            return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
 
 
-def _max_optional(left: int | None, right: int | None) -> int | None:
-    values = tuple(value for value in (left, right) if value is not None)
-    return max(values) if values else None
-
-
-def record_pre_teardown_peak(nodeid: str = "") -> PeakTelemetry:
-    """Samples peak `ru_maxrss`, Darwin `phys_footprint`, `bpy.app.memory_usage_undo()`, and live `bpy.data` ID counts before teardown resets the scene."""
-    current_rss = peak_rss_bytes()
-    current_undo = bpy.app.memory_usage_undo()
-    current_counts = datablock_counts()
-    counters = darwin_counters()
-    prior = _PEAK.snapshot
-    grew_rss = current_rss > prior.ru_maxrss_bytes
-    kept_counts = current_counts if sum(current_counts.values()) >= sum(prior.datablock_counts.values()) else prior.datablock_counts
+def record_pre_teardown_peak() -> PeakTelemetry:
+    """Keeps the session's highest `bpy.app.memory_usage_undo()` and largest live `bpy.data` ID census, sampled before teardown resets the scene."""
+    counts, prior = datablock_counts(), _PEAK.snapshot
     _PEAK.snapshot = PeakTelemetry(
-        ru_maxrss_bytes=max(prior.ru_maxrss_bytes, current_rss),
-        undo_memory_bytes=max(prior.undo_memory_bytes, current_undo),
-        datablock_counts=kept_counts,
-        phys_footprint_bytes=_max_optional(prior.phys_footprint_bytes, None if counters is None else counters.lifetime_max_phys_footprint),
-        interval_max_phys_footprint_bytes=_max_optional(prior.interval_max_phys_footprint_bytes, None if counters is None else counters.interval_max_phys_footprint),
-        peak_nodeid=nodeid if (grew_rss and nodeid) else prior.peak_nodeid,
+        undo_memory_bytes=max(bpy.app.memory_usage_undo(), prior.undo_memory_bytes),
+        datablock_counts=counts if sum(counts.values()) >= sum(prior.datablock_counts.values()) else prior.datablock_counts,
     )
-    return _PEAK.snapshot
-
-
-def peak_telemetry() -> PeakTelemetry:
-    """Returns the highest pre-teardown memory, undo, and `bpy.data` ID snapshot recorded in this session."""
     return _PEAK.snapshot
 
 
@@ -320,25 +295,23 @@ def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Selects the cases of the mode's window kind unless `-m` chooses, and excludes GPU-only cases without a hardware backend."""
+    """Selects the cases of the mode's window kind, which `-m` narrows and never widens, and excludes GPU-only cases without a hardware backend."""
     windowed = config.getoption("--blender-mode") in {"ui", "viewport"}
-    explicit_marker = bool(config.getoption("-m"))
-    gpu = config.getoption("--blender-gpu-backend")
-    selected = [item for item in items if (explicit_marker or (item.get_closest_marker("blender_ui") is not None) == windowed) and (gpu is not None or item.get_closest_marker("blender_gpu") is None)]
-    deselected = [item for item in items if item not in selected]
-    items[:] = selected
-    config.hook.pytest_deselected(items=deselected)
+    gpu = config.getoption("--blender-gpu-backend") is not None
+    kept = {item: (item.get_closest_marker("blender_ui") is not None) == windowed and (gpu or item.get_closest_marker("blender_gpu") is None) for item in items}
+    config.hook.pytest_deselected(items=[item for item, keep in kept.items() if not keep])
+    items[:] = [item for item, keep in kept.items() if keep]
 
 
-def pytest_sessionstart(session: pytest.Session) -> None:
-    """Resets the session-scoped pre-teardown peak memory accumulator."""
-    _PEAK.snapshot = PeakTelemetry(peak_nodeid=session.name)
+def pytest_sessionstart() -> None:
+    """Resets the session-scoped pre-teardown peak accumulator."""
+    _PEAK.snapshot = PeakTelemetry()
 
 
 @pytest.hookimpl(tryfirst=True)
-def pytest_runtest_teardown(item: pytest.Item) -> None:
-    """Captures peak RSS, undo memory, and live `bpy.data` ID counts before any fixture teardown runs."""
-    record_pre_teardown_peak(item.nodeid)
+def pytest_runtest_teardown() -> None:
+    """Captures undo memory and live `bpy.data` ID counts before any fixture teardown runs."""
+    record_pre_teardown_peak()
 
 
 @pytest.fixture(scope="session")
@@ -418,7 +391,6 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     try:
         yield
     finally:
-        record_pre_teardown_peak(request.node.nodeid)
         handler_leaks = tuple(message for name, entries in _handler_lists().items() if (message := _drain_handler(name, entries)) is not None)
         runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
         benchmark_leaks = _datablock_leaks(baseline_datablocks, datablock_counts()) if request.config.getoption("--blender-mode") in {"bench", "viewport"} else ""
@@ -463,8 +435,7 @@ def release_benchmark_data() -> Iterator[None]:
     try:
         yield
     finally:
-        record_pre_teardown_peak()
-        owned = tuple(block for block in bpy.data.all_ids if (type(block), block.name_full) not in before)
+        owned =tuple(block for block in bpy.data.all_ids if (type(block), block.name_full) not in before)
         if owned:
             bpy.data.batch_remove(ids=owned)
         assert datablock_counts() == counts
@@ -558,7 +529,6 @@ __all__ = [
     "identity",
     "no_datablock_leaks",
     "peak_rss_bytes",
-    "peak_telemetry",
     "preview_sampler",
     "pytest_addoption",
     "pytest_collection_modifyitems",
