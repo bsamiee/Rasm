@@ -22,6 +22,7 @@
         "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",
         "./deploy/cloudflare.node": "./deploy/cloudflare.node.ts",
         "./deploy/container.node": "./deploy/container.node.ts",
+        "./deploy/r2-bucket-rules.node": "./deploy/r2-bucket-rules.node.ts",
         "./deploy/r2-credentials.node": "./deploy/r2-credentials.node.ts",
         "./errors": "./errors.ts",
         "./html/hydrate": "./html/hydrate.ts",

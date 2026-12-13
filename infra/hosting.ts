@@ -2,127 +2,130 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_WORKER_DIRECTORY_NAME } from '@cloudflare/build-output-utils';
 import { workspaceRoot } from '@nx/devkit';
+import { Provider, R2Bucket } from '@pulumi/cloudflare';
 import { all, getOrganization, getProject, output, secret, StackReference } from '@pulumi/pulumi';
 import { run } from '@rasm/process/child/run';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { planContainer } from '@rasm/web-hosting/deploy/container.node';
-import { Array, ByteSize, Config, ConfigProvider, Data, Effect, Function, Option, Record, Redacted, Result, Schema, String, Struct, UndefinedOr } from 'effect';
-import { InfraError } from '#/errors';
+import { R2BucketRules } from '@rasm/web-hosting/deploy/r2-bucket-rules.node';
+import { R2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
+import { Array, ByteSize, Cause, Config, ConfigProvider, Data, Effect, Option, Record, Redacted, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Fleet } from '#/fleet';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEFAULT_LIMITS = { cpus: 1, memory: ByteSize.mebibytes(512) } as const;
 const PORT = 8080;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Hub = Schema.Struct(Struct.Record(['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'], Schema.NonEmptyString)).pipe(Config.schema, Config.option);
-const readSender = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.NonEmptyString, '_WEBHOOK_SECRET']));
+const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
+const decodeOrigin = Schema.decodeUnknownPromise(Schema.URLFromString);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-class Hosting extends Data.Class<{ readonly config: string; readonly app: App }> {
+class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
     // --- [CONSTRUCTION]
 
-    static readonly load = Effect.fnUntraced(function* (config: string) {
-        const app = yield* Effect.tryPromise({ try: () => import(pathToFileURL(config).href), catch: InfraError.from({ _tag: 'Unloadable' }, config) }).pipe(
-            Effect.map(Struct.get('default')),
-            Effect.filterOrFail(
-                (declared): declared is App => declared instanceof App,
-                (declared) => InfraError.of({ _tag: 'InvalidExport' }, config, declared),
-            ),
+    static readonly load = (file: string) =>
+        Effect.tryPromise({ try: () => import(pathToFileURL(file).href), catch: (cause) => new Cause.UnknownError(cause, `${file} does not load`) }).pipe(
+            Effect.flatMap(decodeConfig),
+            Effect.map((config) => new Hosting({ root: dirname(file), app: config.default })),
         );
-        return new Hosting({ config, app });
-    });
-    static readonly binding = Effect.fnUntraced(function* (variable: string) {
+
+    // --- [CLOUD]
+
+    static readonly #cloudName = (app: App, environment: keyof typeof App.environments) => `${app.resourceName(environment)}.cloudflare`;
+    static readonly receiver = Effect.fnUntraced(function* (variable: string) {
         const { stdout } = yield* run(['git', 'ls-files', '-z', '--', `:(glob)**/${manifest.nx.metadata.pulumi.hosts}`], { cwd: workspaceRoot });
         const hosted = yield* Effect.forEach(stdout.split('\0').filter(String.isNonEmpty), (file) => Hosting.load(join(workspaceRoot, file)), { concurrency: 'unbounded' });
-        return yield* Effect.fromOption(
-            Array.findFirst(hosted, ({ app }) => App.Binding.$is('Secret')(app.env[variable])),
-            () => InfraError.of({ _tag: 'Missing' }, `${variable} binding`),
+        const { path, stack } = yield* Effect.fromOption(
+            Array.findFirst(hosted, ({ app }) => Option.map(Option.liftPredicate(app.env[variable], App.Binding.$is('Webhook')), ({ path: mounted }) => ({ path: mounted, stack: Hosting.#cloudName(app, 'production') }))),
+            () => new Cause.NoSuchElementError(`No hosted app binds the webhook ${variable}`),
         );
+        return new StackReference(`${getOrganization()}/${getProject()}/${stack}`)
+            .requireOutput('origin')
+            .apply(decodeOrigin)
+            .apply((origin) => new URL(path, origin).href);
     });
 
-    // --- [STACKS]
-
-    cloudStack(environment: keyof typeof App.environments) {
-        return `${this.app.resourceName(environment)}.cloudflare`;
-    }
-
     cloud(environment: keyof typeof App.environments) {
-        const { app, config } = this;
-        return Effect.gen(function* () {
-            const { deployCloudflare } = yield* Effect.tryPromise({ try: () => import('@rasm/web-hosting/deploy/cloudflare.node'), catch: InfraError.from({ _tag: 'Unloadable' }, 'Cloudflare deployment program') });
-            const workers = yield* deployCloudflare({ app, environment, root: dirname(config) });
-            const origin = output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => worker?.url ?? UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`));
-            const senders = Record.filterMap(Record.filter(app.env, App.Binding.$is('Secret')), (_, variable) => Result.fromOption(readSender(variable), Function.constVoid));
-            return { ...workers, receivers: origin.apply((base) => (base === undefined ? {} : Record.map(senders, ([sender]) => new URL(sender.toLowerCase(), base).href))) };
-        });
+        const { app, root } = this;
+        return {
+            stackName: Hosting.#cloudName(app, environment),
+            program: Effect.gen(function* () {
+                const { deployCloudflare } = yield* Effect.promise(() => import('@rasm/web-hosting/deploy/cloudflare.node'));
+                const workers = yield* deployCloudflare({ app, environment, root });
+                return { ...workers, origin: output(workers[DEFAULT_WORKER_DIRECTORY_NAME]).apply((worker) => worker?.url ?? UndefinedOr.map(worker?.domains[0], (domain) => `https://${domain}`)) };
+            }).pipe(
+                Effect.provide(
+                    ConfigProvider.layerAdd(
+                        Effect.map(Fleet.read, ({ cloudflare }) => ConfigProvider.fromUnknown({ CLOUDFLARE_ACCOUNT_ID: cloudflare.accountId })),
+                        { asPrimary: true },
+                    ),
+                ),
+            ),
+        };
     }
 
-    local(environment: keyof typeof App.environments) {
-        const { app, config } = this;
-        const name = app.resourceName(environment);
-        return Effect.gen(function* () {
-            const { Machine } = yield* Effect.tryPromise({ try: () => import('#/machine'), catch: InfraError.from({ _tag: 'Unloadable' }, 'machine program') });
-            const site = yield* Machine.local;
+    // --- [LOCAL]
+
+    local(zone: string) {
+        return Effect.gen({ self: this }, function* () {
+            const { Machine } = yield* Effect.promise(() => import('#/machine'));
+            const { app, root } = this;
+            const name = app.resourceName('preview');
             const program = Effect.gen(function* () {
-                const unloadable = InfraError.from({ _tag: 'Unloadable' }, `${app.name} Vite config`);
-                const { resolveConfig } = yield* Effect.tryPromise({ try: () => import('vite'), catch: unloadable });
-                const { root, environments } = yield* Effect.tryPromise({
+                const { resolveConfig } = yield* Effect.promise(() => import('vite'));
+                const vite = yield* Effect.tryPromise({
                     try: () =>
-                        resolveConfig({ root: dirname(config), logLevel: 'silent' }, 'build', 'production', 'production', false, undefined, (plugins) => {
+                        resolveConfig({ root, logLevel: 'silent' }, 'build', 'production', 'production', false, undefined, (plugins) => {
                             plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
                         }),
-                    catch: unloadable,
+                    catch: (cause) => new Cause.UnknownError(cause, `${app.name} Vite config does not resolve`),
                 });
-                const server = yield* Effect.fromOption(Record.get(environments, App.bundle.environment), () => InfraError.of({ _tag: 'Missing' }, `${app.name} ${App.bundle.environment} environment`));
-                const projected = yield* planContainer({ app, environment, port: PORT, bundle: resolve(root, server.build.outDir) });
-                const hub = yield* Hub;
-                const reference = new StackReference(`${getOrganization()}/${getProject()}/${site.host}`);
-                const machine = Machine.connect(site, { network: reference.requireOutput('network').apply(Schema.decodeUnknownPromise(Schema.NonEmptyString)), hub: Option.getOrUndefined(hub) });
-                const hasAccess = app.access !== undefined;
-                const identityEnv = yield* hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${site.zone}/logout` }, [site.owner])) : Effect.succeed({});
-                const { env, ...bucketOptions } = yield* Machine.createBuckets(name, projected.buckets);
+                const server = yield* Effect.fromOption(Record.get(vite.environments, App.bundle.environment), () => new Cause.NoSuchElementError(`${app.name} has no ${App.bundle.environment} Vite environment`));
+                const { image, env, readiness, volumes, buckets } = yield* planContainer({ app, environment: 'preview', port: PORT, bundle: resolve(vite.root, server.build.outDir) });
+                const machine = yield* Machine.join(zone);
+                const identity = app.access === undefined ? {} : yield* Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${zone}/logout` }, [machine.owner]));
+                const storage = yield* Array.match(Record.toEntries(buckets), {
+                    onEmpty: () => Effect.succeed({ env: {}, dependsOn: [] }),
+                    onNonEmpty: Effect.fnUntraced(function* (entries) {
+                        const {
+                            cloudflare: { accountId },
+                        } = yield* Fleet.read;
+                        const options = { provider: new Provider(name, { apiToken: Redacted.value(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')) }) };
+                        const stores = Array.map(entries, ([bucket, { protect, ...rules }]) => {
+                            const store = new R2Bucket(bucket, { accountId, name: bucket, forceDestroy: !protect }, { ...options, protect });
+                            return { store, configured: R2BucketRules(bucket, store, rules, options) };
+                        });
+                        const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(name, { buckets: Array.map(stores, Struct.get('store')), access: ['Write'] }, options);
+                        return { env: { AWS_ENDPOINT_URL_S3: endpoint.origin, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: accessKeyId, AWS_SECRET_ACCESS_KEY: secretAccessKey }, dependsOn: stores.flatMap(Struct.get('configured')) };
+                    }),
+                });
                 const { address, labels } = machine.route(name, PORT, {
-                    [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: projected.readiness.path,
-                    ...(hasAccess ? { [`traefik.http.routers.${name}.middlewares`]: Machine.guard } : {}),
+                    [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: readiness.path,
+                    ...(app.access === undefined ? {} : { [`traefik.http.routers.${name}.middlewares`]: Machine.guard }),
                 });
-                const { cpus, memory } = app.limits ?? DEFAULT_LIMITS;
+                const { cpus, memory } = app.limits ?? { cpus: 1, memory: ByteSize.mebibytes(512) };
                 const serving = machine.runContainer(
                     name,
                     {
-                        tests: projected.readiness.command,
-                        image: machine.buildImage(name, projected.image.dockerfile, { context: projected.image.context }),
+                        tests: readiness.command,
+                        image: machine.buildImage(name, image),
                         init: true,
-                        envs: all({
-                            ...Record.map(projected.env, (value) => (Redacted.isRedacted(value) ? secret(Redacted.value(value)) : value)),
-                            ...env,
-                            ...identityEnv,
-                        }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
+                        envs: all({ ...Record.map(env, (value) => (Redacted.isRedacted(value) ? secret(Redacted.value(value)) : value)), ...storage.env, ...identity }).apply(Record.collect((variable, value) => `${variable}=${value}`)),
                         cpus: `${cpus}`,
                         memory: Math.ceil(ByteSize.toUnit(memory, 'MiB')),
-                        mounts: projected.volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: machine.createVolume(volume, { protect }), target })),
+                        mounts: volumes.map(({ name: volume, target, protect }) => ({ type: 'volume', source: machine.createVolume(volume, { protect }), target })),
                         labels,
                     },
-                    bucketOptions,
+                    { dependsOn: storage.dependsOn },
                 );
                 return { url: serving.id.apply(() => `https://${address}`) };
             });
-            return { stackName: `${name}.${site.host}`, program };
-        });
-    }
-
-    plan(published: Option.Option<boolean>, rows: Record.ReadonlyRecord<string, string>) {
-        const provided = Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true }));
-        return Option.match(published, {
-            onNone: () => Effect.map(this.local('preview'), ({ stackName, program }) => ({ stackName, program: provided(program) })),
-            onSome: (released) => {
-                const environment = released ? 'production' : 'preview';
-                return Effect.succeed({ stackName: this.cloudStack(environment), program: provided(this.cloud(environment)) });
-            },
+            return { stackName: `${name}.${Machine.host(zone)}`, program };
         });
     }
 }

@@ -9,8 +9,6 @@ import {
     Queue,
     QueueConsumer,
     R2Bucket,
-    R2BucketCors,
-    R2BucketLifecycle,
     type types,
     Worker,
     WorkersCronTrigger,
@@ -28,6 +26,7 @@ import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identit
 import { App } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
+import { R2BucketRules } from '#/deploy/r2-bucket-rules.node';
 import { R2Credentials } from '#/deploy/r2-credentials.node';
 import { stageAssetTree } from '#/deploy/stage-assets.node';
 import { HostingError } from '#/errors';
@@ -93,10 +92,10 @@ const PostgresUrl = Schema.URLFromString.pipe(
         },
     ),
 );
+const decodePostgresUrl = Schema.decodeEffect(PostgresUrl);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ageCondition = (age: Duration.Duration) => ({ condition: { type: 'Age', maxAge: Math.ceil(Duration.toSeconds(age)) } });
 const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind: string, entries: readonly B[], setting?: (entry: B) => unknown) =>
     Effect.reduce(entries, Record.empty<string, B>, (indexed, entry) =>
         Effect.fromOption(Option.fromUndefinedOr(entry.name), () => HostingError.of({ _tag: 'Invalid' }, `${kind}.name`)).pipe(
@@ -124,7 +123,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
         Record.keys(Record.filter(app.env, App.Binding.$is('Postgres'))),
         Effect.fnUntraced(function* (variable) {
             const { host, port, database, user, password, searchParams } = yield* Config.Redacted(variable).pipe(
-                Effect.flatMap(flow(Redacted.value, Schema.decodeEffect(PostgresUrl), Effect.mapError(HostingError.from({ _tag: 'Invalid' }, variable)))),
+                Effect.flatMap(flow(Redacted.value, decodePostgresUrl, Effect.mapError(HostingError.from({ _tag: 'Invalid' }, variable)))),
                 Effect.filterMapOrFail(
                     (decoded) =>
                         Array.match(
@@ -463,49 +462,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
             }),
         ),
     );
-    yield* Effect.forEach(
-        declared,
-        ({ variable, binding: { abortMultipartUpload, expire = {}, infrequentAccess = {}, cors = [] }, bucket }) =>
-            Effect.sync(() => {
-                const store = app.resourceName(environment, variable);
-                return [
-                    new R2BucketLifecycle(
-                        store,
-                        {
-                            accountId,
-                            bucketName: bucket.name,
-                            jurisdiction: bucket.jurisdiction,
-                            rules: [
-                                { id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: ageCondition(abortMultipartUpload) },
-                                ...Record.collect(expire[environment] ?? {}, (prefix, age) => ({ id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition: ageCondition(age) })),
-                                ...Record.collect(infrequentAccess, (prefix, age) => ({ id: `infrequent access ${prefix}*`, enabled: true, conditions: { prefix }, storageClassTransitions: [{ storageClass: 'InfrequentAccess', ...ageCondition(age) }] })),
-                            ],
-                        },
-                        opts,
-                    ),
-                    ...Array.match(cors, {
-                        onEmpty: () => [],
-                        onNonEmpty: (rules) => [
-                            new R2BucketCors(
-                                store,
-                                {
-                                    accountId,
-                                    bucketName: bucket.name,
-                                    jurisdiction: bucket.jurisdiction,
-                                    rules: rules.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({
-                                        allowed: { origins: [...origins], methods: [...methods], headers: [...headers] },
-                                        exposeHeaders: [...exposeHeaders],
-                                        maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)),
-                                    })),
-                                },
-                                opts,
-                            ),
-                        ],
-                    }),
-                ];
-            }),
-        { discard: true },
-    );
+    yield* Effect.forEach(declared, ({ variable, binding, bucket }) => Effect.sync(() => R2BucketRules(app.resourceName(environment, variable), bucket, { ...binding, expire: binding.expire?.[environment] }, opts)), { discard: true });
     return workers;
 });
 

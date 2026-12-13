@@ -137,7 +137,7 @@ Service exposure (`serve` vs `funnel`) and Tailscale SSH:
 
 ## [05]-[GOVERNANCE_AND_AUDIT]
 
-Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastructure ownership, and live API preview before writes. This fleet's policy, settings, and device keys live in Rasm `infra/repository.ts` (Pulumi, overwriting console edits) and host wiring in Forge `modules/system/tailscale.nix`, so edits land there, never through `tscli set policy`.
+Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastructure ownership, and live API preview before writes. This fleet's policy, settings, and device keys live in Rasm `infra/tailnet.ts` (Pulumi, overwriting console edits) and host wiring in Forge `modules/system/tailscale.nix`, so edits land there, never through `tscli set policy`.
 
 | [INDEX] | [CAPABILITY]                   | [POLICY_SECTION]  | [PURPOSE]                                           |
 | :-----: | :----------------------------- | :---------------- | :-------------------------------------------------- |

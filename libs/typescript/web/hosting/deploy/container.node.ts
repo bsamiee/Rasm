@@ -1,6 +1,6 @@
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Config, Duration, Effect, Function, Match, Option, Record, Result, Schema, SemVer, String } from 'effect';
+import { Config, Duration, Effect, Match, Record, Result, Schema, SemVer, String } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
@@ -13,8 +13,10 @@ const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositivePort = Schema.Port.check(Schema.isGreaterThan(0));
-const Checksum = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u));
+const decodePort = Schema.decodeEffect(Schema.Port.check(Schema.isGreaterThan(0)));
+const decodeChecksum = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/u)));
+const decodeVersion = Schema.decodeEffect(Schema.SemVerFromString);
+const decodeUrl = Schema.decodeEffect(Schema.URLFromString);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,20 +37,15 @@ const planContainer = Effect.fn('planContainer')(function* ({
         readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>>;
     };
 }) {
-    yield* Schema.decodeEffect(PositivePort)(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
+    yield* decodePort(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
     yield* Record.has(app.env, 'PORT') ? HostingError.of({ _tag: 'Invalid' }, 'PORT') : Effect.void;
-    const parsedVersion = yield* Schema.decodeEffect(Schema.SemVerFromString)(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'runtime.version')));
+    const parsedVersion = yield* decodeVersion(String.replace(/^v/u, '')(runtime?.version ?? process.version)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'runtime.version')));
     const version = `v${SemVer.format(parsedVersion)}`;
-    yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => Schema.decodeEffect(Checksum)(checksum).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `runtime.checksums.${arch}`))), { discard: true });
+    yield* Effect.forEach(runtime?.checksums === undefined ? [] : Record.toEntries(runtime.checksums), ([arch, checksum]) => decodeChecksum(checksum).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `runtime.checksums.${arch}`))), { discard: true });
     const releaseBase =
         runtime?.sourceBase === undefined
-            ? new URL(
-                  Option.fromUndefinedOr(process.release.sourceUrl).pipe(
-                      Option.filter(() => version === process.version),
-                      Option.getOrElse(Function.constant(`https://nodejs.org/download/release/${version}/`)),
-                  ),
-              )
-            : yield* Schema.decodeEffect(Schema.URLFromString)(runtime.sourceBase).pipe(
+            ? new URL((version === process.version ? process.release.sourceUrl : undefined) ?? `https://nodejs.org/download/release/${version}/`)
+            : yield* decodeUrl(runtime.sourceBase).pipe(
                   Effect.mapBoth({
                       onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)),
                       onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.sourceBase'),
@@ -60,7 +57,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
             Match.value(binding).pipe(
-                Match.tag('Postgres', 'Secret', () => Result.succeed(Config.Redacted(variable))),
+                Match.tag('Postgres', 'Secret', 'Webhook', () => Result.succeed(Config.Redacted(variable))),
                 Match.tag('Kv', () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.when({ _tag: 'Bucket', infrequentAccess: (ages) => !Record.isEmptyRecord(ages) }, () => HostingError.of({ _tag: 'Unsupported', fields: ['infrequentAccess'] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.orElse(() => Result.failVoid),
@@ -81,6 +78,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
     });
     return {
         image: {
+            base: manifest.nx.metadata.docker.images.debian,
             dockerfile: [
                 '# syntax=docker/dockerfile:1',
                 ...archives,

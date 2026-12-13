@@ -11,9 +11,6 @@
             "path": "../libs/typescript/data/errors"
         },
         {
-            "path": "../libs/typescript/messaging/webhooks"
-        },
-        {
             "path": "../libs/typescript/system/process"
         },
         {

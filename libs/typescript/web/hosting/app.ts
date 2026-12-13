@@ -13,6 +13,7 @@ type Binding = Data.TaggedEnum<{
     Bucket: (typeof App.Bucket)['Type'];
     Kv: object;
     Secret: object;
+    Webhook: { readonly path: `/${string}` };
     Text: { readonly value: string };
     Json: { readonly value: Schema.MutableJson };
     Queue: object;
@@ -31,6 +32,7 @@ const ENV_VARIABLE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/u;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
+const encodeCacheControl = Schema.encodeResult(CacheControl);
 const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 class Access extends Schema.Opaque<Access>()(Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) })) {}
 
@@ -93,7 +95,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         return Result.all([
             APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')),
             App.#decodeAccess(access).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, 'access'))),
-            ...Record.collect(app.cache, (routeClass, policy) => Schema.encodeResult(CacheControl)(policy).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
+            ...Record.collect(app.cache, (routeClass, policy) => encodeCacheControl(policy).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
             ...Record.collect(env, (variable, binding) =>
                 Result.all([ENV_VARIABLE.test(variable) && !App.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, App.Binding.$is('Bucket')(binding) ? App.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`))),
             ),

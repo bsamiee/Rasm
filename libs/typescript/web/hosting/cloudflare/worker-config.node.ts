@@ -66,6 +66,7 @@ const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env
                                     Bucket: () => bindings.r2({ name: app.resourceName('production', variable), dev: dev?.remote === true ? { remote: true } : { ...dev, experimentalS3Credentials: { accessKeyId: name, secretAccessKey: name } } }),
                                     Kv: () => bindings.kv(configured),
                                     Secret: () => bindings.secret(),
+                                    Webhook: () => bindings.secret(),
                                     Text: ({ value }) => bindings.text(value),
                                     Json: ({ value }) => bindings.json(value),
                                     Queue: Function.constUndefined,

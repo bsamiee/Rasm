@@ -4,13 +4,14 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 
 ## [01]-[CLOUD]
 
-[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources of Rasm, Parametric Forge, and zirbana. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program reads Forge's `lib.infrastructure` and inventory from the input `flake.lock` pins for host addresses, route hostnames, runner temporary directories, tailnet tags, the Nx cache URL, Forge's Doppler config, and repositories that use the Nix cache.
+[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, 1Password, Tailscale, and Google Cloud resources of every repository row in Forge's `lib.infrastructure`, read from the input `flake.lock` pins. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`.
 
 - `nx dry-run @rasm/infra` previews the stack with Doppler config `deploy` and Google credentials from `gcloud auth login --update-adc`
 - Apps with `hosting.config.ts` deploy their own Cloudflare stack, `nx deploy <project>` as a preview and `-c release` to production
 - Doppler config `deploy` supplies provider settings, and `DOPPLER_IAC_TOKEN` authenticates Doppler provider calls
+- App secrets bound as `App.Binding.Webhook` state their receiver path, and the repository stack registers the Tailscale webhook at that path of the app's production stack
 - Stack writes workflow values to Doppler configs `ci` and `release`, which sync to repository Actions secrets and environment `release` secrets
-- GitHub environments accept `main` alone, except zirbana's `release`, which accepts `v*` tags
+- GitHub environments accept the one branch or tag pattern their Forge row states
 - Sparkle's R2 token reaches its updates bucket alone, environment `release` holds bucket and endpoint, and Doppler config `release` holds keys
 
 ## [02]-[LOCAL_CONTAINERS]
@@ -18,14 +19,14 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 `nx install @rasm/infra` applies stack `local.rasm.localhost` with Doppler config `dev` once `docker:serve` answers, and Pulumi keeps local state under `$XDG_STATE_HOME/pulumi`.
 
 - Traefik routes local apps over HTTPS. Authelia authenticates sign-in requests and sets `Remote-User` and `Remote-Email`
-- RustFS binds its S3 port to loopback. Gotenberg answers at `https://office.rasm.localhost`
-- `nx install <project>` builds a local preview of an app with `hosting.config.ts` from network and storage outputs of the local stack
-- `nx codegen @rasm/infra` generates the MinIO provider
+- Gotenberg answers at `https://office.rasm.localhost`
+- `nx install <project>` builds a local preview of an app with `hosting.config.ts` on the network of the local stack, with its buckets in Cloudflare R2
+- `nx codegen @rasm/infra` generates the Doppler and 1Password providers
 - `nx upgrade @rasm/infra` updates provider and image pins. Image pulls and base images resolve to digests
 
 ## [03]-[FLEET]
 
-Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel.
+Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, HTTPS, and member Funnel.
 
 - Use [Parametric Forge](https://github.com/bsamiee/Parametric_Forge) host modules for services each host runs
 - Hosts keep one generation and one boot entry, and `redeploy deploy <host>` retires older generations once health checks pass
@@ -36,9 +37,9 @@ Forge owns installation, activation, services, ports, Traefik routes, Tailscale 
 
 - R2 bucket `nix-cache` holds signed Nix paths as an `s3://` store, and Pulumi syncs its keys to each repository using the cache
 - Forge's `nix-env` action reads and writes the cache with those keys, and a job without them, a fork pull request among them, runs with no cache
-- Nx Cache on Derby stores task results in RustFS
+- Nx Cache on Derby stores task results in R2 bucket `nx-cache`
 - Rasm CI restores pnpm store, NuGet downloads, and vcpkg binary archives from GitHub Actions caches in parallel with Nix setup
-- Zirbana's RunsOn cache uses R2 bucket `rasm-ci-cache`, with bucket variables in zirbana's Actions and keys in its Doppler config `ci`
+- Repositories whose Forge row sets `ciCache` share R2 bucket `ci-cache` through RunsOn, with bucket variables in their Actions and keys in their Doppler config `ci`
 - R2 lifecycles in the repository program expire cache objects and incomplete uploads
 
 ## [05]-[GOOGLE_CLOUD]

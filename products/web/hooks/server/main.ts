@@ -31,7 +31,7 @@ export default serve(hosting, ({ DB, TAILSCALE_WEBHOOK_SECRET }) =>
                     ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id }), Effect.withSpan('tailscale delivery')),
                 )
                 .pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), Effect.logWarning), Effect.forever, Effect.forkScoped);
-            return yield* Receiver.mount(Tailscale, { path: '/tailscale', secrets: [TAILSCALE_WEBHOOK_SECRET], handle: ({ id, event }) => queue.offer(event, { id }) });
+            return yield* Receiver.mount(Tailscale, { path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path, secrets: [TAILSCALE_WEBHOOK_SECRET], handle: ({ id, event }) => queue.offer(event, { id }) });
         }),
     ]).pipe(Layer.provide(PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()))), Layer.provide(DB)),
 );

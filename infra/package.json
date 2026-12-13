@@ -24,7 +24,6 @@
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
-        "@rasm/webhooks": "workspace:*",
         "effect": "catalog:",
         "nx": "catalog:",
         "vite": "catalog:"

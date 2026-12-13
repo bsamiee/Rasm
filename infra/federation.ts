@@ -1,12 +1,10 @@
 import { iam, projects, serviceaccount } from '@pulumi/gcp';
 import github from '@pulumi/github';
-import { type Input, interpolate, type Output } from '@pulumi/pulumi';
-import { Effect, Record, Schema, Struct } from 'effect';
-import { InfraError } from '#/errors';
+import { type Input, interpolate } from '@pulumi/pulumi';
+import { Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const apis = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'];
 const identities = {
     release: { accountId: 'chrome-web-store', displayName: 'Chrome Web Store publishing', roles: [] },
     deploy: { accountId: 'deploy', displayName: 'Stack deploys', roles: ['roles/browser', 'roles/serviceusage.serviceUsageAdmin', 'roles/iam.workloadIdentityPoolAdmin', 'roles/iam.serviceAccountAdmin'] },
@@ -18,24 +16,22 @@ const decodePolicy = Schema.decodeUnknownPromise(Schema.fromJsonString(Schema.St
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Federation = Effect.fnUntraced(function* (
+const Federation = (
     project: string,
     {
         name,
         repoId,
         repository,
         environments,
-        variables,
     }: {
         readonly name: string;
         readonly repoId: Input<number>;
         readonly repository: Input<string>;
-        readonly environments: Record.ReadonlyRecord<string, Output<string>>;
-        readonly variables: Readonly<Record<keyof typeof identities, Record.ReadonlyRecord<string, Input<string>>>>;
+        readonly environments: Readonly<Record<keyof typeof identities, { readonly environment: Input<string>; readonly variables: Record.ReadonlyRecord<string, Input<string>> }>>;
     },
-) {
-    const enabled = apis.map((api) => new projects.Service(`${project}-${api}`, { project, service: `${api}.googleapis.com`, disableOnDestroy: false }));
-    const pool = new iam.WorkloadIdentityPool(`${project}-github`, { project, workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn: enabled });
+) => {
+    const dependsOn = ['serviceusage', 'cloudresourcemanager', 'iam', 'iamcredentials', 'sts', 'chromewebstore'].map((api) => new projects.Service(`${project}-${api}`, { project, service: `${api}.googleapis.com`, disableOnDestroy: false }));
+    const pool = new iam.WorkloadIdentityPool(`${project}-github`, { project, workloadIdentityPoolId: 'github', displayName: 'GitHub Actions' }, { dependsOn });
     const issuer = new iam.WorkloadIdentityPoolProvider(`${project}-github`, {
         project,
         workloadIdentityPoolId: pool.workloadIdentityPoolId,
@@ -45,36 +41,31 @@ const Federation = Effect.fnUntraced(function* (
         attributeCondition: interpolate`assertion.repository_id == '${repoId}'`,
         oidc: { issuerUri: 'https://token.actions.githubusercontent.com' },
     });
-    const federated = yield* Effect.all(
-        Record.map(
-            identities,
-            Effect.fnUntraced(function* ({ accountId, displayName, roles }, key) {
-                const environment = yield* Effect.fromOption(Record.get(environments, key), () => InfraError.of({ _tag: 'Missing' }, `${name} ${key} environment`));
-                const account = new serviceaccount.Account(`${project}-${accountId}`, { project, accountId, displayName }, { dependsOn: enabled });
-                return {
-                    account: account.name,
-                    federation: new serviceaccount.IAMMember(`${project}-${accountId}-github`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environment}` }).member,
-                    roles: roles.map((role) => new projects.IAMMember(`${project}-${accountId}-${role}`, { project, role, member: account.member }).role),
-                    variables: Record.map<string, Input<string>, Output<string>>(
-                        { ...variables[key], GOOGLE_WORKLOAD_IDENTITY_PROVIDER: issuer.name, GOOGLE_SERVICE_ACCOUNT: account.email },
-                        (value, variableName) => new github.ActionsEnvironmentVariable(`${name}-${key}-${variableName}`, { repository, environment, variableName, value }).value,
-                    ),
-                };
-            }),
-        ),
-    );
+    const accounts = Record.map(identities, ({ accountId, displayName, roles }, key) => {
+        const { environment, variables } = environments[key];
+        const account = new serviceaccount.Account(`${project}-${accountId}`, { project, accountId, displayName }, { dependsOn });
+        return {
+            account,
+            federation: new serviceaccount.IAMMember(`${project}-${accountId}-github`, { serviceAccountId: account.name, role: 'roles/iam.workloadIdentityUser', member: interpolate`principalSet://iam.googleapis.com/${pool.name}/attribute.environment/${environment}` }),
+            roles: roles.map((role) => new projects.IAMMember(`${project}-${accountId}-${role}`, { project, role, member: account.member })),
+            variables: Record.map<string, Input<string>, github.ActionsEnvironmentVariable>(
+                { ...variables, GOOGLE_WORKLOAD_IDENTITY_PROVIDER: issuer.name, GOOGLE_SERVICE_ACCOUNT: account.email },
+                (value, variableName) => new github.ActionsEnvironmentVariable(`${name}-${key}-${variableName}`, { repository, environment, variableName, value }),
+            ),
+        };
+    });
     return {
-        ...federated,
+        ...accounts,
         impersonation: new serviceaccount.IAMBinding(`${project}-${identities.release.accountId}-owners`, {
-            serviceAccountId: federated.release.account,
+            serviceAccountId: accounts.release.account.name,
             role: 'roles/iam.serviceAccountTokenCreator',
             members: projects
-                .getIamPolicyOutput({ project }, { dependsOn: enabled })
+                .getIamPolicyOutput({ project }, { dependsOn })
                 .policyData.apply(decodePolicy)
                 .apply(({ bindings = [] }) => bindings.filter(({ role }) => role === 'roles/owner').flatMap(Struct.get('members'))),
-        }).members,
+        }),
     };
-});
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
