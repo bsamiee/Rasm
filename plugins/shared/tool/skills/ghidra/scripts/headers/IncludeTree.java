@@ -48,7 +48,7 @@ public record IncludeTree(List<Path> roots, Path overlay) {
         Set<Path> seen = new HashSet<>(headers);
         List<Source> sources =
                 Stream.iterate(
-                                headers.stream().map(IncludeTree::read).toList(),
+                                headers.stream().distinct().map(IncludeTree::read).toList(),
                                 Predicate.not(List::isEmpty),
                                 frontier ->
                                         frontier.stream()
