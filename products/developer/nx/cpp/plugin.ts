@@ -117,7 +117,10 @@ const plugin = Plugin({
                                 const enclosing = new Set(kept.flatMap(({ root }) => NxWorkspace.ancestors(root)));
                                 const portOf = new Map(ports.flatMap(({ root, artifacts }) => artifacts.map((artifact) => [artifact, root] as const)));
                                 const found = (stated: readonly { readonly id?: string }[]) => stated.flatMap(({ id = '' }) => Array.fromNullishOr(reply.byId.get(id)));
-                                const compiled = Reach(targets, targets.flatMap((target) => found(target.interfaceCompileDependencies ?? []).map((dependency) => [target, dependency] as const)));
+                                const compiled = Reach(
+                                    targets,
+                                    targets.flatMap((target) => found(target.interfaceCompileDependencies ?? []).map((dependency) => [target, dependency] as const)),
+                                );
                                 const executablesByRoot = reply.executables(options.hostPackages);
                                 const portById = new Map(
                                     reply.imported.flatMap((target) => Option.toArray(Array.findFirst([...(target.artifacts ?? []).map(({ path }) => reply.built(path)), ...target.backtraceGraph.files.map(reply.source)], (path) => Option.fromUndefinedOr(portOf.get(path)))).map((root) => [target.id, root] as const)),
@@ -269,7 +272,13 @@ const plugin = Plugin({
                                     target: {
                                         ...cmake,
                                         ...target,
-                                        options: { tree, presets: Array.dedupeWith(held.map(({ configuration }) => configuration.step), equivalentStep) },
+                                        options: {
+                                            tree,
+                                            presets: Array.dedupeWith(
+                                                held.map(({ configuration }) => configuration.step),
+                                                equivalentStep,
+                                            ),
+                                        },
                                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
                                         inputs: [
                                             ...taskInputs(held, ...held.flatMap(Struct.get('tidyFiles'))),

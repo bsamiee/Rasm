@@ -34,9 +34,7 @@ const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
                         row: held.plugins.find((plugin) => plugin.name === name && !Predicate.isString(plugin.source)) ?? { name, source: Marketplace.source(Manifest.root(file)) },
                     })),
             );
-            yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) =>
-                Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name)),
-            );
+            yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) => (Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name))));
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
             yield* changed ? Effect.sync(() => writeJson(tree, marketplace, document)) : Effect.void;

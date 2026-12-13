@@ -20,7 +20,12 @@ const ClaudeCodeVersionActions = versionActions({
     writeVersion: ({ text, file }, next) => Effect.map(versionActions.requireStableSemver(next, file), (version) => NxWorkspace.editJson(text, [[['version'], version]])),
     updateVersion: ({ actions: { projectGraphNode, releaseGroup }, tree, options: { marketplace }, read }, version) =>
         Effect.gen(function* () {
-            const [text, { manifest: { name } }] = yield* Effect.all([versionActions.readText(tree, marketplace), read()]);
+            const [
+                text,
+                {
+                    manifest: { name },
+                },
+            ] = yield* Effect.all([versionActions.readText(tree, marketplace), read()]);
             const index = yield* Effect.flatMap(NxWorkspace.decode(Marketplace.Json, marketplace)(text), ({ plugins }) => Effect.fromOption(Array.findFirstIndex(plugins, (row) => row.name === name && isArchive(row.source))));
             const [{ ReleaseVersion }, { GithubRemoteReleaseClient }] = yield* Effect.promise(() => Promise.all([import('nx/src/command-line/release/utils/shared'), import('nx/src/command-line/release/utils/remote-release-clients/github')]));
             const { hostname, slug } = yield* Effect.fromNullishOr(GithubRemoteReleaseClient.resolveRepoData(releaseGroup.changelog !== false && Predicate.isObject(releaseGroup.changelog.createRelease) ? releaseGroup.changelog.createRelease : false)).pipe(

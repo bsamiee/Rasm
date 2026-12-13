@@ -21,10 +21,7 @@ const plugin = Plugin({
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = Manifest.root(file);
-            const [{ name, version }, packaged, listed] = yield* Effect.all(
-                [NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot }), fs.exists(join(workspaceRoot, root, 'package.json')), fs.exists(join(workspaceRoot, marketplace))],
-                { concurrency: 'unbounded' },
-            );
+            const [{ name, version }, packaged, listed] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot }), fs.exists(join(workspaceRoot, root, 'package.json')), fs.exists(join(workspaceRoot, marketplace))], { concurrency: 'unbounded' });
             const projectName = readProjectName(root, name);
             const archive = `${name}.zip`;
             const built = [targetName('build')];

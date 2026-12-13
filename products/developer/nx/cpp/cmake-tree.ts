@@ -279,8 +279,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 declared: new Set(kinds.configure.keys()),
                 lineage: (name: string) => Array.dedupe(presetLineage(kinds.configure, name).map(Struct.get('name'))),
                 platforms: (name: string) => stated('configure', name, 'condition').pipe(Option.flatMap(Option.fromNullOr), Option.flatMap(enabledPlatforms)),
-                step: (kind: Exclude<(typeof STEPS)[number], 'configure'>, configure: string, shown: ReadonlyMap<string, ReadonlySet<string>>) =>
-                    [...kinds[kind].values()].find(({ name }) => shown.get(kind)?.has(name) === true && Option.contains(stated(kind, name, 'configurePreset'), configure))?.name,
+                step: (kind: Exclude<(typeof STEPS)[number], 'configure'>, configure: string, shown: ReadonlyMap<string, ReadonlySet<string>>) => [...kinds[kind].values()].find(({ name }) => shown.get(kind)?.has(name) === true && Option.contains(stated(kind, name, 'configurePreset'), configure))?.name,
                 testEnvironment: (test: string, configure: string) => {
                     const [preset, ...inherited] = presetLineage(kinds.test, test);
                     const values = { ...presetEnvironment(inherited), ...(!Option.contains(stated('test', test, 'inheritConfigureEnvironment'), false) && presetEnvironment(presetLineage(kinds.configure, configure))), ...preset?.environment };
@@ -498,7 +497,15 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                         );
                                         const candidates = Array.cartesian(specs, overlay['overlay-ports']).flatMap(([spec, dir]) => [dir, join(dir, spec.package_name)].map((root) => ({ name: spec.package_name, triplet: spec.triplet, root })));
                                         const found = Array.dedupeWith(
-                                            yield* Effect.filter(candidates, ({ name, root }) => Effect.map(NxWorkspace.decodeOptionalFile(Port, join(root, 'vcpkg.json')), Option.exists((port) => port.name === name)), { concurrency: 'unbounded' }),
+                                            yield* Effect.filter(
+                                                candidates,
+                                                ({ name, root }) =>
+                                                    Effect.map(
+                                                        NxWorkspace.decodeOptionalFile(Port, join(root, 'vcpkg.json')),
+                                                        Option.exists((port) => port.name === name),
+                                                    ),
+                                                { concurrency: 'unbounded' },
+                                            ),
                                             (left, right) => left.name === right.name && left.triplet === right.triplet,
                                         );
                                         const info = yield* Array.isReadonlyArrayNonEmpty(found) ? Effect.asSome(list(PortFiles, 'x-package-info', ['--x-installed', ...found.map((spec) => `${spec.name}:${spec.triplet}`)])) : Effect.succeedNone;
@@ -557,7 +564,17 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 const fs = yield* FileSystem.FileSystem;
                 yield* fs.makeDirectory(dirname(path), { recursive: true });
                 const lock = new FileLock(path);
-                yield* Effect.repeat(Effect.sync(() => lock.tryLock()), { until: (held) => held || Effect.as(Effect.promise(() => lock.wait()), false) });
+                yield* Effect.repeat(
+                    Effect.sync(() => lock.tryLock()),
+                    {
+                        until: (held) =>
+                            held ||
+                            Effect.as(
+                                Effect.promise(() => lock.wait()),
+                                false,
+                            ),
+                    },
+                );
                 return lock;
             }),
             (lock) => Effect.sync(() => lock.unlock()),

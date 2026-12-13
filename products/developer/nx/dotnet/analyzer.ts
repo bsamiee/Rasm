@@ -11,13 +11,7 @@ const PROJECT = format({ dir: dirname(dirname(PACKAGED)), name: parse(PACKAGED).
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const resolveAnalyzer = (cwd: string) =>
-    FileSystem.FileSystem.use((fs) => fs.exists(PROJECT)).pipe(
-        Effect.flatMap((editable) =>
-            editable
-                ? Effect.map(run(['dotnet', 'build', PROJECT, '--configuration', 'Release', '-target:Build', '-getProperty:TargetPath'], { cwd }), ({ stdout }) => String.trim(stdout))
-                : Effect.succeed(PACKAGED),
-        ),
-    );
+    FileSystem.FileSystem.use((fs) => fs.exists(PROJECT)).pipe(Effect.flatMap((editable) => (editable ? Effect.map(run(['dotnet', 'build', PROJECT, '--configuration', 'Release', '-target:Build', '-getProperty:TargetPath'], { cwd }), ({ stdout }) => String.trim(stdout)) : Effect.succeed(PACKAGED))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

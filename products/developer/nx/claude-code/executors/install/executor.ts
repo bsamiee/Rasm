@@ -48,16 +48,12 @@ const install = executor(
             () => NxError.of({ _tag: 'Missing', expected: Manifest.file }, `${project.name}:${targetName}`),
         );
         const folder = Manifest.root(manifest);
-        const [{ name }, staged] = yield* Effect.all([
-            NxWorkspace.decodeFile(Manifest.Json, manifest, { root }),
-            delivery.install.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry))),
-        ]);
+        const [{ name }, staged] = yield* Effect.all([NxWorkspace.decodeFile(Manifest.Json, manifest, { root }), delivery.install.stage(files.map((file) => [posix.relative(folder, file), path.join(root, file)] as const).filter(([entry]) => NxWorkspace.isContained(entry)))]);
         const selection = yield* UndefinedOr.match(marketplace, {
             onUndefined: () => Effect.succeed([name]),
             onDefined: (file) =>
-                Effect.map(
-                    Effect.all([NxWorkspace.decodeFile(Marketplace.Json, file, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Registered)], { concurrency: 'unbounded' }),
-                    ([catalog, registered]) => (registered.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.origin(file))]),
+                Effect.map(Effect.all([NxWorkspace.decodeFile(Marketplace.Json, file, { root }), Effect.flatMap(claude(root, 'marketplace', 'list'), Registered)], { concurrency: 'unbounded' }), ([catalog, registered]) =>
+                    registered.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.origin(file))],
                 ),
         });
         const { pluginId, scope } = yield* Effect.flatMap(claude(root, 'install', ...selection, ...__unparsed__), (stdout) => Installed(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n'))));

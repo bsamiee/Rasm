@@ -48,16 +48,15 @@ const metricSeries = <S extends object>(rows: readonly Record.ReadonlyRecord<str
     );
 
 const decodeBlenderBenchmark = Effect.fnUntraced(function* ({ benchmarkText, verdictText, metricsText, suiteName, subject, gpu }: { readonly benchmarkText: string; readonly verdictText: string; readonly metricsText?: string; readonly suiteName: string; readonly subject: string; readonly gpu?: string }) {
-    const [entries, verdict, metrics] = yield* Effect.all([
-        Pytest.entries(benchmarkText, subject),
-        NxWorkspace.decode(SessionVerdictJson, subject)(verdictText),
-        Option.fromUndefinedOr(metricsText).pipe(Option.map(NxWorkspace.decode(MetricsJson, subject)), Effect.transposeOption),
-    ]);
+    const [entries, verdict, metrics] = yield* Effect.all([Pytest.entries(benchmarkText, subject), NxWorkspace.decode(SessionVerdictJson, subject)(verdictText), Option.fromUndefinedOr(metricsText).pipe(Option.map(NxWorkspace.decode(MetricsJson, subject)), Effect.transposeOption)]);
     const sessionMetrics = {
         ...metricSeries([verdict], SESSION_METRICS),
         ...Record.mapEntries(metricSeries(Option.match(metrics, { onNone: Array.empty, onSome: (value) => value.cycles_log }), CYCLES_METRICS), (series, key) => [`cycles_${key}`, series]),
     };
-    return yield* NxWorkspace.decode(Suite, subject)({
+    return yield* NxWorkspace.decode(
+        Suite,
+        subject,
+    )({
         ecosystem: 'blender',
         suite: suiteName,
         host: {

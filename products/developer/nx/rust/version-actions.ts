@@ -83,7 +83,13 @@ const patched = (tree: Tree, edits: readonly { readonly file: string; readonly f
         Record.toEntries(Array.groupBy(edits, Struct.get('file'))),
         Effect.fnUntraced(function* ([file, group]) {
             const text = yield* versionActions.readText(tree, file);
-            return { file, text: patch(text, group.reduce((held, { field, value }) => setField(held, field, value), yield* Effect.fromResult(Toml.parse(text)))) };
+            return {
+                file,
+                text: patch(
+                    text,
+                    group.reduce((held, { field, value }) => setField(held, field, value), yield* Effect.fromResult(Toml.parse(text))),
+                ),
+            };
         }),
     );
 

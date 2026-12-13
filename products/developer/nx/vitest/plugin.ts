@@ -212,13 +212,11 @@ const plugin = Plugin({
                                       node: {
                                           ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
                                           ...(benched.length > 0 && { tags: [host !== undefined || tags.includes('bench:host') ? 'bench:host' : 'bench:headless'] }),
-                                          targets: rows
-                                              .filter(Struct.get('inferred'))
-                                              .map(({ verb, command, merge, inputs, target }) => ({
-                                                  verb,
-                                                  merge,
-                                                  target: { ...target, dependsOn: [...configInput.dependsOn], inputs: Array.dedupe(inputs), metadata: { help: Plugin.help(`${exec()} vitest ${command} --help`, '--reporter', 'verbose') } },
-                                              })),
+                                          targets: rows.filter(Struct.get('inferred')).map(({ verb, command, merge, inputs, target }) => ({
+                                              verb,
+                                              merge,
+                                              target: { ...target, dependsOn: [...configInput.dependsOn], inputs: Array.dedupe(inputs), metadata: { help: Plugin.help(`${exec()} vitest ${command} --help`, '--reporter', 'verbose') } },
+                                          })),
                                       },
                                       tsconfigs: configInput.tsconfigs,
                                   };
@@ -263,7 +261,7 @@ const plugin = Plugin({
                                                               ...entries.flatMap(({ home, rawPatterns }) =>
                                                                   rawPatterns.flatMap((raw) => {
                                                                       const normalized = normalizePath(raw);
-                                                                      return NxWorkspace.isContained(posix.normalize(normalized)) ?[posix.join(escapeGlob(prefix), normalized.startsWith('**/') ? normalized : posix.join('**', normalized))] : Option.toArray(scope(home, raw));
+                                                                      return NxWorkspace.isContained(posix.normalize(normalized)) ? [posix.join(escapeGlob(prefix), normalized.startsWith('**/') ? normalized : posix.join('**', normalized))] : Option.toArray(scope(home, raw));
                                                                   }),
                                                               ),
                                                               posix.join(escapeGlob(prefix), '**/vitest.config.{js,mjs,ts,cjs,mts,cts}'),

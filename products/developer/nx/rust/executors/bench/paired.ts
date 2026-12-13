@@ -47,7 +47,19 @@ const Paired = {
                     (rows): rows is Array.NonEmptyReadonlyArray<typeof Measurement.Type> => rows.length === PAIRED_SAMPLES && Array.isReadonlyArrayNonEmpty(rows),
                     ({ length }) => NxError.of({ _tag: 'Mismatch', field: 'paired sample count', expected: globalThis.String(PAIRED_SAMPLES), actual: globalThis.String(length) }, file),
                 ),
-                Effect.map((rows) => [entry(name, Array.map(rows, ([old, , iters]) => old / iters)), entry(name, Array.map(rows, ([, next, iters]) => next / iters))] as const),
+                Effect.map(
+                    (rows) =>
+                        [
+                            entry(
+                                name,
+                                Array.map(rows, ([old, , iters]) => old / iters),
+                            ),
+                            entry(
+                                name,
+                                Array.map(rows, ([, next, iters]) => next / iters),
+                            ),
+                        ] as const,
+                ),
             ),
         );
         return { baseline: pairs.map(([old]) => old), candidate: pairs.map(([, next]) => next) };

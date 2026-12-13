@@ -36,10 +36,10 @@ const bench = executor(
             const round = (at: string) =>
                 Effect.gen(function* () {
                     yield* artifactDirectory.pipe(Option.map(Artifacts.clear), Effect.transposeOption);
-                    const outcome = yield* Request.fork(
-                        Request.make({ root: at, words, maxWorkers: 1, benchmarkArtifacts: Option.isSome(artifactDirectory), group: [{ id, options: { config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) } }] }),
-                        { BENCH_SMOKE: smoke ? '1' : '0', BENCH_BATCHES: batches },
-                    );
+                    const outcome = yield* Request.fork(Request.make({ root: at, words, maxWorkers: 1, benchmarkArtifacts: Option.isSome(artifactDirectory), group: [{ id, options: { config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) } }] }), {
+                        BENCH_SMOKE: smoke ? '1' : '0',
+                        BENCH_BATCHES: batches,
+                    });
                     const results = outcome.ok ? outcome.results : yield* NxError.of({ _tag: 'Refused', detail: outcome.error }, project.name);
                     const { benchmarks = [], host } = yield* Effect.fromOption(
                         Array.findFirst(results, ({ task }) => task === id),

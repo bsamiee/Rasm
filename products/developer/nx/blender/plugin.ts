@@ -54,8 +54,7 @@ const plugin = Plugin({
         const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
         const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const { testsRoot, testSupport, suites: configured } = options;
-        const suiteDirs = (file: string) =>
-            testSupport === undefined ? [] : Array.dedupe([posix.join(testsRoot, posix.dirname(file)), ...Record.keys(Record.filter(configured, ({ manifest }) => manifest === file))]).filter((dir) => dir !== posix.dirname(file));
+        const suiteDirs = (file: string) => (testSupport === undefined ? [] : Array.dedupe([posix.join(testsRoot, posix.dirname(file)), ...Record.keys(Record.filter(configured, ({ manifest }) => manifest === file))]).filter((dir) => dir !== posix.dirname(file)));
         const dirs = Array.dedupe([...missed.map((file) => posix.dirname(file)), ...missed.flatMap(suiteDirs)]);
         const globs = ['**/uv.lock', ...Array.cartesianWith(dirs, [Pyproject.file, PATTERNS], located)];
         const found = new Map(Iterator.zip([globs, yield* glob(globs)]));

@@ -86,12 +86,7 @@ const pack = executor(
             Effect.transposeOption(Option.map(found, (content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, Pyproject.decoding)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) }))),
         );
         const derived = declared.locked(Option.getOrUndefined(python)?.lock);
-        const platforms =
-            platform === undefined
-                ? derived
-                : derived?.includes(platform) === true
-                  ? [platform]
-                  : yield* NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: platform }, manifest);
+        const platforms = platform === undefined ? derived : derived?.includes(platform) === true ? [platform] : yield* NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: platform }, manifest);
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
         const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));

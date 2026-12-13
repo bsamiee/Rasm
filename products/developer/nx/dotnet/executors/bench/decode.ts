@@ -30,7 +30,10 @@ const Report = Schema.fromJsonString(
 
 const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly text: string; readonly framework?: string }[], options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean }): Effect.Effect<Suite, NxError> =>
     Effect.forEach(reports, ({ file, text, framework }) =>
-        NxWorkspace.decode(Report, file)(text).pipe(
+        NxWorkspace.decode(
+            Report,
+            file,
+        )(text).pipe(
             Effect.filterOrFail(
                 ({ HostEnvironmentInfo: { HasAttachedDebugger, Configuration } }) => !HasAttachedDebugger && Configuration === 'RELEASE',
                 () => NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file),
@@ -38,9 +41,7 @@ const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly t
             Effect.map(({ HostEnvironmentInfo: host, Benchmarks }) => ({
                 host,
                 benchmarks: Benchmarks.map(({ FullName, DisplayInfo, Statistics, Measurements, Memory, Metrics }) => {
-                    const samples = Array.filterMap(Measurements, ({ IterationMode, IterationStage, Operations, Nanoseconds }) =>
-                        IterationStage === 'Actual' && IterationMode === 'Workload' && Operations > 0 && Nanoseconds >= 0 ? Result.succeed(Nanoseconds / Operations) : Result.failVoid,
-                    );
+                    const samples = Array.filterMap(Measurements, ({ IterationMode, IterationStage, Operations, Nanoseconds }) => (IterationStage === 'Actual' && IterationMode === 'Workload' && Operations > 0 && Nanoseconds >= 0 ? Result.succeed(Nanoseconds / Operations) : Result.failVoid));
                     const name = [framework, options.includeJob === true ? DisplayInfo : FullName].filter((part) => part !== undefined).join(' :: ');
                     const memory = Option.map(Option.fromUndefinedOr(Memory), ({ BytesAllocatedPerOperation, TotalOperations, ...collections }) => ({
                         ...Option.match(Option.fromNullishOr(BytesAllocatedPerOperation), { onNone: Record.empty, onSome: (value) => ({ allocated_bytes: { ...scalar(value), unit: 'bytes' } }) }),
@@ -55,7 +56,10 @@ const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly t
         Effect.flatMap((decoded) => {
             const host = decoded[0]?.host;
             const benchmarks = decoded.flatMap(Struct.get('benchmarks'));
-            return NxWorkspace.decode(Suite, options.suiteName)({ ecosystem: options.ecosystem, suite: options.suiteName, host: { platform, arch, ...(host?.ProcessorName !== undefined && { cpuModel: host.ProcessorName }), ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }) }, benchmarks });
+            return NxWorkspace.decode(
+                Suite,
+                options.suiteName,
+            )({ ecosystem: options.ecosystem, suite: options.suiteName, host: { platform, arch, ...(host?.ProcessorName !== undefined && { cpuModel: host.ProcessorName }), ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }) }, benchmarks });
         }),
     );
 

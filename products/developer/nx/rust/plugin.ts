@@ -126,10 +126,7 @@ const plugin = Plugin({
                     const manifest = posix.join(cwd, MANIFEST);
                     const environment = Record.map(ENVIRONMENT_VARS, context.env);
                     const [{ workspace, profile = {} }, configured] = yield* Effect.all(
-                        [
-                            NxWorkspace.decodeFile(RootManifest, manifest, { root: workspaceRoot, parse: Toml.parse }),
-                            run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'toml', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(Effect.map(Struct.get('stdout'))),
-                        ],
+                        [NxWorkspace.decodeFile(RootManifest, manifest, { root: workspaceRoot, parse: Toml.parse }), run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'toml', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(Effect.map(Struct.get('stdout')))],
                         { concurrency: 'unbounded' },
                     );
                     const settings = yield* NxWorkspace.decode(Settings, 'cargo config get', { parse: Toml.parse })(configured);
@@ -168,8 +165,7 @@ const plugin = Plugin({
                         return { ...crate, root: posix.dirname(crate.manifest_path), uplifted: crate.targets.filter(uplifts), kinds, versioned, installable: kinds.has('bin') && versioned, pathDependencies: crate.dependencies.flatMap(({ path = [] }) => path) };
                     });
                     const shared = { cwd, ...(dylint && { moduleFilesEnvPrefix: 'RASM_MODULE_FILES_' }), ...(denied && { warnings: 'deny' as const }) };
-                    const lint = (selection: readonly string[], fix: readonly string[] = []) =>
-                        Array.make({ args: Array.make('clippy', ...fix, ...selection) }, ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', ...fix), passthroughArgs: selection }] : []));
+                    const lint = (selection: readonly string[], fix: readonly string[] = []) => Array.make({ args: Array.make('clippy', ...fix, ...selection) }, ...(dylint ? [{ args: Array.make('dylint', '--all', '--fail-on-no-libraries', ...fix), passthroughArgs: selection }] : []));
                     const roots = crates.map(Struct.get('root'));
                     const candidates = [
                         ...Array.cartesianWith(NxWorkspace.ancestors(manifest), [...CONFIGS.settings, ...CONFIGS.toolchain], posix.join),
@@ -178,15 +174,16 @@ const plugin = Plugin({
                     ].map(escapeGlob);
                     const found = new Set((yield* glob(candidates)).flat());
                     const nearest = (names: readonly string[], folder: string) => Array.cartesianWith(NxWorkspace.ancestors(posix.join(folder, MANIFEST)), names, posix.join).filter((file) => found.has(file));
-                    const graph = Reach(roots, crates.flatMap(({ root, pathDependencies }) => pathDependencies.map((path) => [root, path] as const)));
+                    const graph = Reach(
+                        roots,
+                        crates.flatMap(({ root, pathDependencies }) => pathDependencies.map((path) => [root, path] as const)),
+                    );
                     const released = new Set(graph.reach(crates.filter(Struct.get('installable')).map(Struct.get('root'))));
                     const configs = nearest([...CONFIGS.settings, ...CONFIGS.toolchain], cwd);
                     const rooted = (names: readonly string[]) => names.map((name) => posix.join(cwd, name)).filter((name) => found.has(name));
                     const nextest = rooted(CONFIGS.nextest);
                     const insta = Array.take(rooted(CONFIGS.insta), 1).map((at) => NxWorkspace.fileset(at));
-                    const mutants = yield* Effect.forEach(rooted(CONFIGS.mutants), (at) =>
-                        Effect.map(NxWorkspace.decodeFile(Mutants, at, { root: workspaceRoot, parse: Toml.parse }), ({ output }) => ({ input: NxWorkspace.fileset(at), output: Option.fromUndefinedOr(output) })),
-                    ).pipe(Effect.map(Array.head));
+                    const mutants = yield* Effect.forEach(rooted(CONFIGS.mutants), (at) => Effect.map(NxWorkspace.decodeFile(Mutants, at, { root: workspaceRoot, parse: Toml.parse }), ({ output }) => ({ input: NxWorkspace.fileset(at), output: Option.fromUndefinedOr(output) }))).pipe(Effect.map(Array.head));
                     const sheared = [metadata, ...packages.map(Struct.get('metadata'))].some((held) => held?.['cargo-shear'] !== undefined);
                     const artifacts = [target_directory].filter(NxWorkspace.isContained);
                     const libraries = (metadata?.dylint?.libraries ?? [])
@@ -263,7 +260,12 @@ const plugin = Plugin({
                         },
                     };
                     const workspaceTargets = (crated: boolean): readonly TargetRow[] => [
-                        ...(sheared ? [{ verb: 'check', tool: 'rust', target: { cache: true, ...shear([]) } }, { verb: 'fix', ...(crated ? { tool: 'rust' } : { merge: true }), target: shear(['--fix']) }] : []),
+                        ...(sheared
+                            ? [
+                                  { verb: 'check', tool: 'rust', target: { cache: true, ...shear([]) } },
+                                  { verb: 'fix', ...(crated ? { tool: 'rust' } : { merge: true }), target: shear(['--fix']) },
+                              ]
+                            : []),
                         context.upgrade({
                             options: { commands: [{ executor: executor('upgrade'), options: { cwd, ...(linted && { dylint: true }) } }] },
                             inputs: graphInputs,
@@ -389,7 +391,17 @@ const plugin = Plugin({
                                                                           mutants: {
                                                                               packages: {},
                                                                               commands: [{ args: Array.make('mutants', ...mutated.flatMap((held) => ['--package', held]), '--test-package', name, ...Option.match(folder, { onNone: Array.empty<string>, onSome: (at) => ['--output', at] })) }],
-                                                                              outputs: [relativize(resolve(directory, Option.getOrElse(folder, () => '.'), 'mutants.out'))].filter(NxWorkspace.isContained).map((at) => NxWorkspace.fileset(at)),
+                                                                              outputs: [
+                                                                                  relativize(
+                                                                                      resolve(
+                                                                                          directory,
+                                                                                          Option.getOrElse(folder, () => '.'),
+                                                                                          'mutants.out',
+                                                                                      ),
+                                                                                  ),
+                                                                              ]
+                                                                                  .filter(NxWorkspace.isContained)
+                                                                                  .map((at) => NxWorkspace.fileset(at)),
                                                                           },
                                                                       },
                                                                   }),

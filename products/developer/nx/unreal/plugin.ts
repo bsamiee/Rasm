@@ -45,9 +45,7 @@ const plugin = Plugin({
                 Effect.fnUntraced(function* (file) {
                     const manifest = yield* NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot });
                     const located = { file, root: posix.dirname(file), name: posix.parse(file).name, manifest };
-                    return manifest.Installed
-                        ? Option.none<Descriptor>()
-                        : Option.some(posix.extname(file) === '.uproject' ? Descriptor.Project({ ...located, probe: yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) }) : Descriptor.Plugin(located));
+                    return manifest.Installed ? Option.none<Descriptor>() : Option.some(posix.extname(file) === '.uproject' ? Descriptor.Project({ ...located, probe: yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) }) : Descriptor.Plugin(located));
                 }),
                 { concurrency: 'unbounded' },
             ),
@@ -58,7 +56,10 @@ const plugin = Plugin({
             contained: Descriptor.$is('Project')(user) && folders(user.manifest).some((folder) => NxWorkspace.isContained(posix.relative(posix.join(user.root, folder), used.root))) && !user.manifest.Plugins.some(({ name, enabled }) => !enabled && name === used.name),
             referenced: used !== user && user.manifest.Plugins.some(({ name, enabled }) => enabled && name === used.name),
         })).filter(({ contained, referenced }) => contained || referenced);
-        const graph = Reach(descriptors, uses.map(({ used, user }) => [used, user] as const));
+        const graph = Reach(
+            descriptors,
+            uses.map(({ used, user }) => [used, user] as const),
+        );
         return (file: string) =>
             Array.findFirst(descriptors, (descriptor) => descriptor.file === file).pipe(
                 Option.match({

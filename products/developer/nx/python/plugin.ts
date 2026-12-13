@@ -228,10 +228,7 @@ const plugin = Plugin({
                         const entryIds = [member.id, ...(owner ? members.map(Struct.get('id')) : [])].flatMap(extras);
                         const declaredClosure = reachDeclared(entryIds);
                         const pytestSettings = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => Schema.decodeUnknownOption(Settings)(read(posix.join(at, file), keys))).pipe(Option.map(({ pytest, ini_options, ...settings }) => ({ ...pytest, ...ini_options, ...settings })));
-                        const patterns = pytestSettings.pipe(
-                            Option.flatMapNullishOr(Struct.get('python_files')),
-                            Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }),
-                        );
+                        const patterns = pytestSettings.pipe(Option.flatMapNullishOr(Struct.get('python_files')), Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }));
                         const { classifiers = [], dynamic = [], scripts = {}, 'gui-scripts': guiScripts = {}, version: declared, 'requires-python': range = rootRange } = manifests[member.id]?.project ?? {};
                         const packaged = source?.directory !== undefined || source?.editable !== undefined;
                         const versioned = packaged && declared !== undefined && !dynamic.includes('version');
@@ -319,12 +316,7 @@ const plugin = Plugin({
                                             ? Option.some({
                                                   prefix,
                                                   entry: {
-                                                      command: [
-                                                          ...prefix,
-                                                          ...command,
-                                                          ...list(folders.map((at) => NxWorkspace.relativize(cwd, at))),
-                                                          ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : []),
-                                                      ],
+                                                      command: [...prefix, ...command, ...list(folders.map((at) => NxWorkspace.relativize(cwd, at))), ...(scoped ? excluded.flatMap((at) => ['--exclude', `./${Glob.escape(posix.relative(member.root, at)).replaceAll(' ', globalThis.String.raw`\ `)}/`]) : [])],
                                                       cwd,
                                                       env: entryEnv,
                                                   },
@@ -356,7 +348,11 @@ const plugin = Plugin({
                                     },
                                 };
                             });
-                        const hosted = files.has(posix.join(member.root, BLENDER_MANIFEST)) || reach([member.id]).values().some((id) => id !== member.id && hosts.has(id));
+                        const hosted =
+                            files.has(posix.join(member.root, BLENDER_MANIFEST)) ||
+                            reach([member.id])
+                                .values()
+                                .some((id) => id !== member.id && hosts.has(id));
                         const pytest = {
                             cwd: root,
                             folders: hosted ? [] : leaves,

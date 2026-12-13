@@ -46,9 +46,7 @@ const NativeMetrics: Record.ReadonlyRecord<'alloc' | 'counters', Record.Readonly
         branch_misses: { budget: 'latency' },
     },
 };
-const NativeRows = Record.map(NativeMetrics, (metrics) =>
-    Schema.Struct({ name: Schema.NonEmptyString, digest: Schema.NonEmptyString, threads: Schema.Literals(['one', 'pool']), ...Record.map(metrics, () => Schema.optionalKey(Samples)) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString),
-);
+const NativeRows = Record.map(NativeMetrics, (metrics) => Schema.Struct({ name: Schema.NonEmptyString, digest: Schema.NonEmptyString, threads: Schema.Literals(['one', 'pool']), ...Record.map(metrics, () => Schema.optionalKey(Samples)) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,7 +58,12 @@ const glob = (pattern: string, directory: string) =>
 
 const coreRatio = (cycles: Array.NonEmptyReadonlyArray<number>, pCycles: Array.NonEmptyReadonlyArray<number>) => Array.zipWith(pCycles, cycles, (performance, all) => performance / all);
 
-const migrated = ({ threads, ratio }: { readonly threads: 'one' | 'pool'; readonly ratio: Option.Option<ReadonlyArray<number>> }) => threads === 'one' && Option.exists(ratio, Array.some((share) => share < P_CORE_FLOOR));
+const migrated = ({ threads, ratio }: { readonly threads: 'one' | 'pool'; readonly ratio: Option.Option<ReadonlyArray<number>> }) =>
+    threads === 'one' &&
+    Option.exists(
+        ratio,
+        Array.some((share) => share < P_CORE_FLOOR),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -85,7 +88,10 @@ const Reports = {
                         Effect.flatMap(({ id, profiles }) =>
                             Effect.all([
                                 Effect.fromOption(Array.get(ids, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), () => NxError.of({ _tag: 'Missing', expected: `timing case at ${id}` }, file)),
-                                Effect.fromOption(Array.findFirst(profiles, ({ tool }) => tool === 'Callgrind'), () => NxError.of({ _tag: 'Missing', expected: 'Callgrind profile' }, file)),
+                                Effect.fromOption(
+                                    Array.findFirst(profiles, ({ tool }) => tool === 'Callgrind'),
+                                    () => NxError.of({ _tag: 'Missing', expected: 'Callgrind profile' }, file),
+                                ),
                             ]),
                         ),
                         Effect.map(([name, { data }]): Suite['benchmarks'][number] => ({ name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], polarity: 'lower', budget: 'instructions' } } })),
@@ -95,29 +101,33 @@ const Reports = {
         ),
     native: (mode: keyof typeof NativeMetrics, file: string) =>
         NxWorkspace.decodeFile(NativeRows[mode], file).pipe(
-            Effect.map(Array.map(({ name, digest, threads, ...values }) => {
-                const series = (key: string) => Record.get<string, typeof Samples.Type>(values, key);
-                return { name, digest, threads, series, ratio: Option.zipWith(series('cycles'), series('p_cycles'), coreRatio) };
-            })),
+            Effect.map(
+                Array.map(({ name, digest, threads, ...values }) => {
+                    const series = (key: string) => Record.get<string, typeof Samples.Type>(values, key);
+                    return { name, digest, threads, series, ratio: Option.zipWith(series('cycles'), series('p_cycles'), coreRatio) };
+                }),
+            ),
             Effect.flatMap((rows) =>
                 Array.match(rows.filter(migrated), {
                     onEmpty: () => Effect.succeed(rows),
                     onNonEmpty: (low) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `P-core residency below ${P_CORE_FLOOR}; counter measurements are invalid`, findings: low.map(Struct.get('name')) }, file)),
                 }),
             ),
-            Effect.map(Array.map(({ name, digest, threads, series, ratio }): Suite['benchmarks'][number] => ({
-                name,
-                digest,
-                metrics: {
-                    ...Record.filterMap(NativeMetrics[mode], (rule, key) =>
-                        series(key).pipe(
-                            Result.fromOption(() => undefined),
-                            Result.map((samples): Metric => ({ samples, polarity: 'lower', budget: threads === 'pool' ? (rule.pooled ?? rule.budget) : rule.budget, ...Struct.pick(rule, ['unit']) })),
+            Effect.map(
+                Array.map(({ name, digest, threads, series, ratio }): Suite['benchmarks'][number] => ({
+                    name,
+                    digest,
+                    metrics: {
+                        ...Record.filterMap(NativeMetrics[mode], (rule, key) =>
+                            series(key).pipe(
+                                Result.fromOption(() => undefined),
+                                Result.map((samples): Metric => ({ samples, polarity: 'lower', budget: threads === 'pool' ? (rule.pooled ?? rule.budget) : rule.budget, ...Struct.pick(rule, ['unit']) })),
+                            ),
                         ),
-                    ),
-                    ...Option.match(ratio, { onNone: () => ({}), onSome: (samples) => ({ p_core_ratio: { samples, polarity: 'higher', budget: 'latency' } satisfies Metric }) }),
-                },
-            }))),
+                        ...Option.match(ratio, { onNone: () => ({}), onSome: (samples) => ({ p_core_ratio: { samples, polarity: 'higher', budget: 'latency' } satisfies Metric }) }),
+                    },
+                })),
+            ),
         ),
 };
 

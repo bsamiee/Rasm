@@ -92,7 +92,10 @@ const seriesOf = (metric: string) => {
 };
 
 const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string): Effect.Effect<Suite, NxError> =>
-    NxWorkspace.decode(GoogleBenchmarkJson, subject)(text).pipe(
+    NxWorkspace.decode(
+        GoogleBenchmarkJson,
+        subject,
+    )(text).pipe(
         Effect.flatMap((decoded) =>
             Array.match(refusedConditions(decoded.context), {
                 onEmpty: () => Effect.succeed(decoded),

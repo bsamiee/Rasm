@@ -22,7 +22,10 @@ const UnrealVersionActions: versionActions['Class'] = versionActions({
             [['VersionName'], VersionName],
             [['Version'], Version],
         ]);
-        return NxWorkspace.decode(Released, file)(written).pipe(
+        return NxWorkspace.decode(
+            Released,
+            file,
+        )(written).pipe(
             Effect.filterOrFail(
                 (decoded) => decoded.Version === Version,
                 (decoded) => NxError.of({ _tag: 'Mismatch', field: 'Version', expected: `${Version}`, actual: `${decoded.Version}` }, file),

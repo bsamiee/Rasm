@@ -12,13 +12,16 @@ import { ChildProcess, CommandLine } from 'effect/process';
 const decodeMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 const classifyEvent = Match.type<unknown>().pipe(
-    Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, code: Schema.optionalKey(Schema.NullOr(Schema.Unknown)), rendered: Schema.NullOr(Schema.String) }) })), ({ manifest_path, message: { level, code, rendered } }) => ({
-        owner: dirname(manifest_path),
-        failed: level.startsWith('error'),
-        compileFailed: level.startsWith('error'),
-        linted: level === 'warning' && Predicate.isNotNullish(code),
-        said: Array.fromNullishOr(rendered),
-    })),
+    Match.when(
+        Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, code: Schema.optionalKey(Schema.NullOr(Schema.Unknown)), rendered: Schema.NullOr(Schema.String) }) })),
+        ({ manifest_path, message: { level, code, rendered } }) => ({
+            owner: dirname(manifest_path),
+            failed: level.startsWith('error'),
+            compileFailed: level.startsWith('error'),
+            linted: level === 'warning' && Predicate.isNotNullish(code),
+            said: Array.fromNullishOr(rendered),
+        }),
+    ),
     Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), manifest_path: Schema.String, target: Schema.Struct({ kind: Schema.Array(Schema.String) }) })), ({ manifest_path, target: { kind } }) => ({
         owner: dirname(manifest_path),
         built: !kind.includes('custom-build'),

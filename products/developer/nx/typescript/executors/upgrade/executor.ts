@@ -125,7 +125,13 @@ const upgrade = executor(
         const primary = yield* Effect.forEach(files, (file) => open(file, false), { concurrency: 'unbounded' });
         const included = yield* present(primary.flatMap(({ file, tokens }) => tokens.flatMap(select).flatMap(({ name, kind }) => (kind === 'include' && /^\.\.?\//u.test(name) ? [posix.join(posix.dirname(file), name)] : []))).filter((file) => !files.includes(file)));
         const tracked = yield* run(['git', 'ls-files', '-z', '--', `:(glob)**/${getLockFileName('npm')}`], { cwd: root });
-        const foreign = yield* present(tracked.stdout.split('\0').filter(String.isNonEmpty).map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json')).filter((file) => !files.includes(file)));
+        const foreign = yield* present(
+            tracked.stdout
+                .split('\0')
+                .filter(String.isNonEmpty)
+                .map((lockfile) => posix.join(posix.dirname(lockfile), 'package.json'))
+                .filter((file) => !files.includes(file)),
+        );
         const opened = [...primary, ...(yield* Effect.forEach(included, (file) => open(file, false), { concurrency: 'unbounded' })), ...(yield* Effect.forEach(foreign, (file) => open(file, true), { concurrency: 'unbounded' }))];
         const rows = opened.flatMap(({ file, outside, tokens }) => tokens.flatMap(select).map((row) => ({ file, outside, tokens, ...row })));
         const pinned = rows.flatMap((row) =>
@@ -208,17 +214,16 @@ const upgrade = executor(
                 { concurrency: 16 },
             );
             const moves = moved.flat();
-            const edits = [
-                ...new Map(
-                    [
-                        ...moves.map(([pin, head]) => ({ ...pin, value: `${pin.spelled}${SemVer.format(head.version)}`, context: {} })),
-                        ...moves.flatMap(([pin, head]) => carried(pin, head.version)),
-                    ].map((edit) => [edit.token, edit] as const),
-                ).values(),
-            ];
+            const edits = [...new Map([...moves.map(([pin, head]) => ({ ...pin, value: `${pin.spelled}${SemVer.format(head.version)}`, context: {} })), ...moves.flatMap(([pin, head]) => carried(pin, head.version))].map((edit) => [edit.token, edit] as const)).values()];
             yield* Effect.forEach(moves, ([pin, head]) => Console.log(`${pin.name} ${SemVer.format(pin.version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${pin.file}`), { discard: true });
             yield* Effect.forEach(
-                edits.flatMap((edit) => scalar(edit.token).pipe(Option.filter((held) => held !== edit.value && !moves.some(([pin]) => pin.token === edit.token)), Option.map((held) => `${held} -> ${edit.value} in ${edit.file}`), Option.toArray)),
+                edits.flatMap((edit) =>
+                    scalar(edit.token).pipe(
+                        Option.filter((held) => held !== edit.value && !moves.some(([pin]) => pin.token === edit.token)),
+                        Option.map((held) => `${held} -> ${edit.value} in ${edit.file}`),
+                        Option.toArray,
+                    ),
+                ),
                 Console.log,
                 { discard: true },
             );

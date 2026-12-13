@@ -23,14 +23,12 @@ const plugin = Plugin({
     module: import.meta.url,
     glob: '{package,project}.json',
     options: Schema.Struct({}),
-    nodes: (_, { configFiles, exec, glob, isProject, nxJsonConfiguration, readProjectName, unregistered, upgrade }) =>
+    nodes:
+        (_, { configFiles, exec, glob, isProject, nxJsonConfiguration, readProjectName, unregistered, upgrade }) =>
         (file: string) =>
             file === (configFiles.includes('project.json') ? 'project.json' : 'package.json')
                 ? Effect.gen(function* () {
-                      const [workflows, [flake = false, hooks = false]] = yield* Effect.all(
-                          [Effect.map(glob(ACTIONS), (found) => found.flat()), Effect.map(glob([FLAKE, HOOKS]), (found) => found.map(Array.isReadonlyArrayNonEmpty))],
-                          { concurrency: 'unbounded' },
-                      );
+                      const [workflows, [flake = false, hooks = false]] = yield* Effect.all([Effect.map(glob(ACTIONS), (found) => found.flat()), Effect.map(glob([FLAKE, HOOKS]), (found) => found.map(Array.isReadonlyArrayNonEmpty))], { concurrency: 'unbounded' });
                       const rules = nxJsonConfiguration.conformance?.rules ?? [];
                       const ruleFolders = rules
                           .map(({ rule }) => NxWorkspace.normalizeRoot(rule))
@@ -63,7 +61,13 @@ const plugin = Plugin({
                                                     tool: 'conformance',
                                                     target: {
                                                         command: `${exec()} nx conformance:check`,
-                                                        inputs: ['{workspaceRoot}/nx.json', '{workspaceRoot}/**/{package,project,tsconfig*,executors,generators}.json', '{workspaceRoot}/**/{executors,generators}/**/schema.json', '{workspaceRoot}/**/.gitignore', ...ruleProjects.map((owner) => ({ input: 'default', projects: [owner] }))],
+                                                        inputs: [
+                                                            '{workspaceRoot}/nx.json',
+                                                            '{workspaceRoot}/**/{package,project,tsconfig*,executors,generators}.json',
+                                                            '{workspaceRoot}/**/{executors,generators}/**/schema.json',
+                                                            '{workspaceRoot}/**/.gitignore',
+                                                            ...ruleProjects.map((owner) => ({ input: 'default', projects: [owner] })),
+                                                        ],
                                                         metadata: { description: 'Checks workspace conformance rules against the project graph', help: Plugin.help('nx conformance:check --help') },
                                                     },
                                                 },
@@ -76,7 +80,8 @@ const plugin = Plugin({
                                                   technology: flake ? 'nix' : 'github-actions',
                                                   options: { commands },
                                                   inputs: steps.flatMap(Struct.get('inputs')).map((input) => `{workspaceRoot}/${input}`),
-                                                  description: 'Updates external actions and reusable workflows under the repository release policy, then every flake input to its newest revision, pinning the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
+                                                  description:
+                                                      'Updates external actions and reusable workflows under the repository release policy, then every flake input to its newest revision, pinning the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
                                                   help: 'nix flake update --help',
                                               }),
                                           ],

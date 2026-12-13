@@ -35,10 +35,7 @@ const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
 const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
     const [fs, http] = yield* Effect.all([FileSystem.FileSystem, Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)]);
     const files = { project: posix.join(project.data.root, PulumiProject.file), manifest: posix.join(project.data.root, 'package.json') };
-    const [{ packages }, { nx }] = yield* Effect.all([
-        NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }),
-        NxWorkspace.decodeFile(Manifest, files.manifest, { root }),
-    ]);
+    const [{ packages }, { nx }] = yield* Effect.all([NxWorkspace.decodeFile(PulumiProject.Document, files.project, { root }), NxWorkspace.decodeFile(Manifest, files.manifest, { root })]);
     const query = '{ versions: map(select(.draft | not) | { version: (.tag_name | ltrimstr("v")), discovered: .published_at, assets: [.assets[] | select(.digest) | { name, digest, url: .browser_download_url }] }) }';
     const github = [
         ...Record.collect(packages, (name, { source, version }) => ({ file: files.project, path: ['packages', name], from: version, subject: `pulumi/pulumi-${source}`, edits: (to: string) => [['version', to] as const] })),
@@ -84,7 +81,17 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
         : Effect.forEach(
               Record.toEntries(Array.groupBy(moves, Struct.get('file'))),
               ([file, changes]) =>
-                  fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => fs.writeFileString(join(root, file), NxWorkspace.editJson(text, changes.flatMap(({ path, edits }) => edits.map(([key, value]) => [[...path, key], value] as const)))))),
+                  fs.readFileString(join(root, file)).pipe(
+                      Effect.flatMap((text) =>
+                          fs.writeFileString(
+                              join(root, file),
+                              NxWorkspace.editJson(
+                                  text,
+                                  changes.flatMap(({ path, edits }) => edits.map(([key, value]) => [[...path, key], value] as const)),
+                              ),
+                          ),
+                      ),
+                  ),
               { discard: true },
           );
     yield* Record.isEmptyRecord(failures) ? Effect.void : Effect.fail(Record.values(failures));

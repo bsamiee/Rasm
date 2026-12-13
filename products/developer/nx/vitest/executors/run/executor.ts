@@ -20,7 +20,12 @@ const run = executor.batch(
             Stream.mapEffect(
                 Effect.fnUntraced(function* (group) {
                     const request = Request.make({ root, words: Array.headNonEmpty(group).options.__unparsed__, group, ...(maxWorkers !== undefined && { maxWorkers }) });
-                    const outcome = inProcess ? Effect.flatMap(Effect.promise(() => import('#/executors/run/runner')), ({ runGroup }) => runGroup(request)) : Request.fork(request);
+                    const outcome = inProcess
+                        ? Effect.flatMap(
+                              Effect.promise(() => import('#/executors/run/runner')),
+                              ({ runGroup }) => runGroup(request),
+                          )
+                        : Request.fork(request);
                     const [startTime, exit, endTime] = yield* Effect.all([Clock.currentTimeMillis, Effect.exit(outcome), Clock.currentTimeMillis]);
                     const results = Exit.match(exit, {
                         onFailure: (cause) => group.map(({ id }) => ({ task: id, result: { success: false, terminalOutput: cause.pipe(Cause.squash, Formatter.format) } })),

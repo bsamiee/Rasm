@@ -45,10 +45,7 @@ const plugin = Plugin({
             yield* NxWorkspace.decodeFile(Inspected, file, { root: workspaceRoot }).pipe(Effect.filterOrFail(isManifest, () => new Cause.NoSuchElementError()));
             yield* NxWorkspace.decodeOptionalFile(Listing.Json, listing, { root: workspaceRoot, ...Listing.decoding });
             const packageName = readJson(posix.join(root, 'package.json'), PackageSummary).pipe(Option.flatMapNullishOr(Struct.get('name')));
-            const dependents = Array.sort(
-                (yield* members).filter(({ root: at, names }) => at !== root && Option.exists(packageName, (name) => names.includes(name))).map(Struct.get('projectName')),
-                Order.String,
-            );
+            const dependents = Array.sort((yield* members).filter(({ root: at, names }) => at !== root && Option.exists(packageName, (name) => names.includes(name))).map(Struct.get('projectName')), Order.String);
             const folderName = basename(join(workspaceRoot, root));
             const build = targetName('build');
             const pack = targetName('pack');

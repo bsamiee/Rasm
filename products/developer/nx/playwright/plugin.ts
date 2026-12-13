@@ -92,11 +92,7 @@ const plugin = Plugin({
                           codegen: targetName('codegen'),
                           declared: readDeclaredTargets(home),
                       });
-                      const dependsOn = [
-                          ...configInput.dependsOn,
-                          `^${targetName('build')}`,
-                          ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const })),
-                      ];
+                      const dependsOn = [...configInput.dependsOn, `^${targetName('build')}`, ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, servers) => ({ projects: Array.dedupe(servers.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const }))];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));
                       const rows = [
                           {
@@ -130,14 +126,7 @@ const plugin = Plugin({
                               options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...options },
                               dependsOn,
                               cache: true,
-                              inputs: [
-                                  'default',
-                                  ...outsideTestDirs,
-                                  ...configInput.inputs,
-                                  ...envInputs,
-                                  ...inputs,
-                                  ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => `!${NxWorkspace.fileset(at)}`),
-                              ],
+                              inputs: ['default', ...outsideTestDirs, ...configInput.inputs, ...envInputs, ...inputs, ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => `!${NxWorkspace.fileset(at)}`)],
                               outputs: Array.dedupe(outputs.filter(NxWorkspace.isContained)).map((at) => NxWorkspace.fileset(at)),
                               metadata: { description, help: Plugin.help(`${exec()} playwright test --help`, '--project', '<name>') },
                           },

@@ -59,9 +59,7 @@ const upgrade = executor(
             })),
         ];
         const reads = yield* Effect.forEach(sources, ({ file, pins }) => fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => Effect.map(pins(text), (stated) => ({ file, text, stated })))), { concurrency: 'unbounded' });
-        const pins = Array.dedupe(reads.flatMap(({ stated }) => stated.map(Struct.get('value')))).flatMap((from) =>
-            Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })),
-        );
+        const pins = Array.dedupe(reads.flatMap(({ stated }) => stated.map(Struct.get('value')))).flatMap((from) => Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })));
         const [moved, failures] = yield* Effect.partition(
             pins,
             ({ from, repository, tag, digested }) => {

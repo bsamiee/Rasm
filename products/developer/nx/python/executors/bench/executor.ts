@@ -38,7 +38,11 @@ const bench = executor(
         const outFolder = resolve(root, outputDir);
         const outFile = join(outFolder, `${suiteName}.json`);
         const { gated, files, args } = {
-            bench: { gated: true, files: 'python_files=bench_*.py', args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile] },
+            bench: {
+                gated: true,
+                files: 'python_files=bench_*.py',
+                args: ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12', '--benchmark-storage', outFolder, '--benchmark-json', outFile],
+            },
             smoke: { gated: false, files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder] },
             memory: { gated: false, files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
         }[mode];

@@ -85,7 +85,11 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
         }).pipe(Effect.scoped);
     };
     const config = yield* resolveFor('build');
-    const declare = (resolved: typeof config) => Effect.forEach(resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])), Schema.decodeUnknownEffect(Declared));
+    const declare = (resolved: typeof config) =>
+        Effect.forEach(
+            resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
+            Schema.decodeUnknownEffect(Declared),
+        );
     const declared = yield* declare(config);
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
     const library = config.build.lib !== false;

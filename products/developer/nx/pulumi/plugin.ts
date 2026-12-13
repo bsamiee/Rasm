@@ -220,10 +220,7 @@ const plugin = Plugin({
         const configNames = Array.dedupe(hosting.map(Struct.get('hosts')));
         return (file: string) => {
             const root = posix.dirname(file);
-            return (
-                definitions[file] ??
-                (isProject(root) ? { sources: Array.dedupe([file, posix.join(root, 'project.json'), ...configNames.map((name) => posix.join(root, name)), ...programFiles].map(escapeGlob)), listings: ['**/package.json', `**/${PulumiProject.file}`] } : context.unregistered(root))
-            );
+            return definitions[file] ?? (isProject(root) ? { sources: Array.dedupe([file, posix.join(root, 'project.json'), ...configNames.map((name) => posix.join(root, name)), ...programFiles].map(escapeGlob)), listings: ['**/package.json', `**/${PulumiProject.file}`] } : context.unregistered(root));
         };
     }),
 });
