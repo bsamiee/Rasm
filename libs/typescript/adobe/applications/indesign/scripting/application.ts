@@ -89,20 +89,15 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/scripting/app
             listen: (target: EventTargetDOMObject<unknown>, type: keyof InDesignEventMap, plugin: string) => {
                 const key = { specifier: target.toSpecifier(), type };
                 const name = `${plugin}:${type}`;
-                const attach = (fresh: Listened) => {
-                    Option.map(Option.liftPredicate(target.eventListeners.itemByName(name), Struct.get('isValid')), (stale) => stale.remove());
-                    target.eventListeners.add(
-                        type,
-                        (event: Event) => {
-                            PubSub.publishUnsafe(hub, [fresh, event]);
-                        },
-                        false,
-                        { name },
-                    );
-                    MutableHashSet.add(attached, fresh);
-                    return fresh;
-                };
-                return MutableHashSet.has(attached, key) ? key : attach(key);
+                const refused = ObjectModelError.refused(`listener ${name}`);
+                return MutableHashSet.has(attached, key)
+                    ? Effect.succeed(key)
+                    : Effect.try({ try: () => Option.liftPredicate(target.eventListeners.itemByName(name), Struct.get('isValid')), catch: refused }).pipe(
+                          Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (stale) => Effect.try({ try: () => stale.remove(), catch: refused }) })),
+                          Effect.flatMap(() => Effect.try({ try: () => target.eventListeners.add(type, (event: Event) => PubSub.publishUnsafe(hub, [key, event]), false, { name }), catch: refused })),
+                          Effect.tap(() => Effect.sync(() => MutableHashSet.add(attached, key))),
+                          Effect.as(key),
+                      );
             },
             declared,
             declaration: (kind: string) => Option.getOrElse(Record.get(declared.classes, kind), () => Declaration.Model.fields.classes.value.make({ fields: {}, methods: {} })),
