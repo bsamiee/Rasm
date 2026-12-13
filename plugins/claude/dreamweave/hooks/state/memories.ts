@@ -2,7 +2,7 @@ import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
-import { Array, ByteSize, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, ByteSize, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -111,7 +111,7 @@ class Memories extends Context.Service<
         this,
         Effect.gen(function* () {
             const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-            const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, pidRef, surfacedRef] = yield* Effect.all([
+            const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
                 Semaphore.make(1),
                 Ref.make(Option.none<string>()),
                 Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>()),
@@ -120,7 +120,6 @@ class Memories extends Context.Service<
                 Ref.make(HashSet.empty<AgentRole>()),
                 Ref.make(false),
                 Ref.make(false),
-                Ref.make(Option.none<number>()),
                 Ref.make(EMPTY_SURFACED),
             ]);
             const scriptPath = path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py');
@@ -218,7 +217,11 @@ class Memories extends Context.Service<
                 Effect.flatMap(
                     Option.match({
                         onSome: Effect.succeed,
-                        onNone: () => store.get(pythonKey, Schema.NonEmptyString).pipe(Effect.orElseSucceed(() => Option.none<string>()), Effect.flatMap(Option.match({ onSome: (stored) => Ref.set(pythonRef, Option.some(stored)).pipe(Effect.as(stored)), onNone: () => syncPython }))),
+                        onNone: () =>
+                            store.get(pythonKey, Schema.NonEmptyString).pipe(
+                                Effect.orElseSucceed(() => Option.none<string>()),
+                                Effect.flatMap(Option.match({ onSome: (stored) => Ref.set(pythonRef, Option.some(stored)).pipe(Effect.as(stored)), onNone: () => syncPython })),
+                            ),
                     }),
                 ),
             );
@@ -274,25 +277,7 @@ class Memories extends Context.Service<
                 runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
                     Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
                 );
-            const hostPid = pidRef.pipe(
-                Ref.get,
-                Effect.flatMap(
-                    Option.match({
-                        onSome: Effect.succeed,
-                        onNone: () =>
-                            run(['sh', '-c', 'printf %s "$PPID"'], { within: Duration.seconds(5) }).pipe(
-                                provideSpawner,
-                                Effect.map(({ stdout }) => Number(stdout.trim())),
-                                Effect.filterOrElse(
-                                    (pid) => Number.isInteger(pid) && pid > 0,
-                                    () => Effect.succeed(0),
-                                ),
-                                Effect.orElseSucceed(() => 0),
-                                Effect.tap((pid) => Ref.set(pidRef, Option.some(pid))),
-                            ),
-                    }),
-                ),
-            );
+            const hostPid = Config.Int('CLAUDE_PID').pipe(Effect.orElseSucceed(() => 0));
             return {
                 realPath,
                 resolveRoot,
