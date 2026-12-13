@@ -362,8 +362,8 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
         return writer is null ? [] : [new Rule.Operations<IOperation>([OperationKind.Return, OperationKind.PropertyReference, OperationKind.Invocation], (operation, analysis) =>
             (operation switch {
                 IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
-                IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } indexer
-                    when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent!),
+                IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } indexer
+                    when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent),
                 IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<byte>.Clear) or nameof(Span<byte>.Fill) } call
                     when Same(call.TargetMethod.ContainingType, span) => (target, call),
                 IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<byte>.CopyTo) or nameof(Span<byte>.TryCopyTo) } call

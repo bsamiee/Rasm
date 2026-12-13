@@ -106,6 +106,15 @@ public sealed class AdvancedBufferViewTests : CSharpAnalyzerVerifier<AdvancedBuf
                 writer.Advance(1);
                 return rows.ToArray();
             }
+
+            internal static byte ReadCommittedRef(ArrayBufferWriter<byte> writer) {
+                Span<byte> rows = writer.GetSpan(1);
+                rows[0] = 3;
+                writer.Advance(1);
+                return Read(ref rows[0]);
+            }
+
+            private static byte Read(ref byte value) => value;
         }
         """);
 }

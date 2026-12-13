@@ -108,7 +108,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                         pipe(
                             decl.prop.toLowerCase(),
                             (property) =>
-                                covered?.some(({ decl: override, scope }) => override.prop.toLowerCase() === property && (!decl.important || override.important) && scope.every((node) => ancestors.includes(node))) === true
+                                covered?.some(({ decl: override, scope }) => override.prop.toLowerCase() === property && (decl.important !== true || override.important === true) && scope.every((node) => ancestors.includes(node))) === true
                                     ? []
                                     : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) }),
                             (translations) =>
