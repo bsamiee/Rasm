@@ -123,7 +123,7 @@ jobs:
                       env: ci-apple
                       timeout: 30
                       deps: [nx-swift]
-                      projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], host: [null] }, native: true }
+                      projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true }
                       metal: true
                       checks: true
                       hk: [swiftlint, swift-format, plutil, xcprojformatter]
@@ -132,7 +132,7 @@ jobs:
                       env: ci-dotnet
                       timeout: 30
                       deps: [pnpm, msbuild-analyzer, vcpkg]
-                      projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], host: [null] }, native: true }
+                      projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], hosted: [false] }, native: true }
                       dotnet: true
                       cmake: xcode
                       metal: true

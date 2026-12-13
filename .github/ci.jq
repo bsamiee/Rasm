@@ -7,7 +7,7 @@ import "products/developer/nx/cpp/package" as $cpp {search: "./.."};
 def platform: {macOS: "darwin", Windows: "win32", Linux: "linux"}[$ENV.RUNNER_OS];
 
 def qualified($lane):
-    (.metadata + {root: [.root], platforms: (.metadata.platforms // [null]), host: [.metadata.host]}) as $facts
+    (.metadata + {root: [.root], platforms: (.metadata.platforms // [null]), host: [.metadata.host], hosted: [.metadata.host != null]}) as $facts
     | def matches: IN($facts[.key][]?; .value[]);
     ($lane.require + {platforms: [platform, (select($lane.native | not) | null)]} + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
     | all($lane.reject // {} | to_entries[]; matches | not) and (any($lane.accept // {} | to_entries[]; matches) or all($require | to_entries[]; matches));
