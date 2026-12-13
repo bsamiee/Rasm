@@ -6,7 +6,7 @@ import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, FileSystem, PathFilter, Predicate, Schema, String } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, PathFilter, Predicate, Schema } from 'effect';
 import { Yaml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,6 +17,7 @@ const MANIFEST = 'manifest.yml';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Manifest = Schema.Struct({ name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/u)) });
+const Version = Schema.Trim.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9.+-]*$/u));
 const decodeHost = Schema.decodeUnknownEffect(Schema.Literals(['darwin', 'win32']));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -51,13 +52,7 @@ const installYak = executor(
                     .glob(PathFilter.select(`**/${packageName}/manifest.txt`), { root: support })
                     .pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'installed Rhino package' }, packageName)));
                 const folder = dirname(marker);
-                const version = yield* fs.readFileString(join(support, marker)).pipe(
-                    Effect.map(String.trim),
-                    Effect.filterOrFail(
-                        (value) => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/u.test(value),
-                        () => new Cause.IllegalArgumentError(`Invalid active version in ${marker}`),
-                    ),
-                );
+                const version = yield* Effect.flatMap(fs.readFileString(join(support, marker)), Schema.decodeEffect(Version));
                 yield* fs.stat(join(support, folder, version, MANIFEST));
                 const fixedHome = env['CFFIXED_USER_HOME'];
                 const live = join(fixedHome !== undefined && isAbsolute(fixedHome) ? fixedHome : homedir(), APPLICATION_SUPPORT, dirname(folder));
