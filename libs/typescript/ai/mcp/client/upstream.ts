@@ -228,9 +228,7 @@ const register = Effect.fnUntraced(function* <A, P>(
             Array.groupBy(([, item]) => key(item)),
             Record.partition((rows, at) => (localKeys.has(at) ? Result.fail(rows) : Result.succeed(rows))),
         );
-        if (!Record.isEmptyRecord(conflicts)) {
-            yield* Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: Record.keys(conflicts) }));
-        }
+        yield* Array.match(Record.keys(conflicts), { onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: held })) });
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
             Record.get(previous, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Ref.get, Effect.map(Record.has(at))))) }),
         );

@@ -27,12 +27,11 @@ const PeerTools = {
                             onSome: Effect.succeed,
                         });
                         const blocks = yield* Ref.make(Array.empty<McpSchema.ContentBlock>());
-                        const outcome = yield* registration
-                            .handle(given)
-                            .pipe(Effect.provideService(McpSchema.McpRequestContext, McpSchema.McpRequestContext.of({ ...context, requestMetadata: _meta })), Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), add: (block) => Ref.update(blocks, Array.append(block)) }));
-                        if (!isCallToolResult(outcome)) {
-                            return yield* McpSchema.InternalError.make({ message: `${name}: client input unsupported over peer RPC` });
-                        }
+                        const outcome = yield* registration.handle(given).pipe(
+                            Effect.provideService(McpSchema.McpRequestContext, McpSchema.McpRequestContext.of({ ...context, requestMetadata: _meta })),
+                            Effect.provideService(ToolCall, { ...ToolCall.defaultValue(), add: (block) => Ref.update(blocks, Array.append(block)) }),
+                            Effect.filterOrFail(isCallToolResult, () => McpSchema.InternalError.make({ message: `${name}: client input unsupported over peer RPC` })),
+                        );
                         return McpSchema.CallToolResult.make(Struct.evolve(outcome, { content: Array.appendAll(yield* Ref.get(blocks)) }));
                     }),
                 };

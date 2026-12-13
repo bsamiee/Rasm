@@ -69,9 +69,7 @@ const HandleStore = {
                                                 ...(Array.isReadonlyArrayNonEmpty(upserts) ? [Table.upsert(tables.servers, [{ scheme, sequence: at, secret: Redacted.value(secret) }]), Table.upsert(tables.handles, upserts)] : []),
                                                 ...(Array.isReadonlyArrayNonEmpty(removals) ? [Table.remove(tables.handles, { handle: removals })] : []),
                                             ];
-                                            if (Array.isReadonlyArrayNonEmpty(statements)) {
-                                                yield* Context.get(context, SqlClient.SqlClient).withTransaction(Effect.all(statements));
-                                            }
+                                            yield* Array.match(statements, { onEmpty: () => Effect.void, onNonEmpty: (held) => Context.get(context, SqlClient.SqlClient).withTransaction(Effect.all(held)) });
                                             yield* Ref.set(baseline, slots);
                                         },
                                         Effect.provideContext(context),

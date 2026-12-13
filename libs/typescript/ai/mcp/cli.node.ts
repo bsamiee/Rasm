@@ -253,11 +253,10 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
     );
     const handleRequest = Effect.gen(function* () {
         const response = yield* yield* Deferred.await(handler);
-        const { body } = response;
-        if (body._tag === 'Stream' && (yield* HttpServerRequest.schemaBodyJson(Subscription).pipe(Effect.isSuccess))) {
-            return HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(body.stream, Deferred.await(draining)), body.contentType, body.contentLength));
-        }
-        return response;
+        return Match.value({ body: response.body, subscribed: yield* HttpServerRequest.schemaBodyJson(Subscription).pipe(Effect.isSuccess) }).pipe(
+            Match.when({ body: { _tag: 'Stream' }, subscribed: true }, ({ body }) => HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(body.stream, Deferred.await(draining)), body.contentType, body.contentLength))),
+            Match.orElse(() => response),
+        );
     });
     yield* Effect.forEach(
         servers,

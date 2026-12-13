@@ -4,7 +4,7 @@ import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter } from 'effect/http';
@@ -345,13 +345,14 @@ const recordCompletion =
     ({ limit, sequence, call, tool, exit }: Pick<RunningCall, 'call' | 'tool'> & { readonly limit: number; readonly sequence: number; readonly exit: CallExit }) =>
     (slot: HandleState): HandleState => {
         const { fields, blocks } = Exit.match(exit, {
-            onSuccess: (result) => {
-                if (isInputRequired(result)) {
-                    return { fields: { inputRequired: true }, blocks: [] };
-                }
-                const [text, rest] = Array.partition(result.content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
-                return { fields: { isError: result.isError === true, ...(isJsonObject(result.structuredContent) ? { result: result.structuredContent } : { text }) }, blocks: rest };
-            },
+            onSuccess: (outcome) =>
+                Match.value(outcome).pipe(
+                    Match.when(isInputRequired, () => ({ fields: { inputRequired: true }, blocks: [] })),
+                    Match.orElse(({ content, isError, structuredContent }) => ({
+                        fields: { isError: isError === true, ...(isJsonObject(structuredContent) ? { result: structuredContent } : { text: Array.filterMap(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.failVoid)) }) },
+                        blocks: content.filter((block) => block.type !== 'text'),
+                    })),
+                ),
             onFailure: (cause) => ({ fields: Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map((error) => Formatter.format(error)) }, blocks: [] }),
         });
         return applyRoute({ limit, sequence, routed: Option.some({ notice: { event: { finished: { call, tool, ...fields } } } }) })({ ...removeRunning(call)(slot), blocks: [...slot.blocks, ...blocks] });
@@ -362,21 +363,12 @@ const endCall = (state: ServerState, { row, callEnd }: { readonly row: TxSubscri
             const before = yield* TxRef.get(callEnd);
             const after = { ...before, ...change };
             yield* TxRef.set(callEnd, after);
-            if (Option.isSome(after.exit) && Option.isSome(after.detached) && (Option.isNone(before.exit) || Option.isNone(before.detached))) {
-                const exit = after.exit.value;
-                const own = after.detached.value;
-                if (Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))) {
-                    yield* TxSubscriptionRef.update(row, removeRunning(own.call));
-                    return;
-                }
-                const sequence = yield* state.nextSequence;
-                yield* TxSubscriptionRef.update(row, recordCompletion({ limit: state.limit, sequence, call: own.call, tool: own.tool, exit }));
-                return;
-            }
-            if (Option.isSome(after.detached) && Option.isNone(after.exit)) {
-                const own = after.detached.value;
-                yield* TxSubscriptionRef.update(row, (slot) => (slot.running.includes(own) ? slot : { ...slot, running: [...slot.running, own] }));
-            }
+            yield* Match.value({ ...after, fresh: Option.isNone(before.exit) || Option.isNone(before.detached) }).pipe(
+                Match.when({ exit: Option.exists((exit) => Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))), detached: Option.isSome, fresh: true }, ({ detached }) => TxSubscriptionRef.update(row, removeRunning(detached.value.call))),
+                Match.when({ exit: Option.isSome, detached: Option.isSome, fresh: true }, ({ exit, detached }) => Effect.flatMap(state.nextSequence, (sequence) => TxSubscriptionRef.update(row, recordCompletion({ limit: state.limit, sequence, call: detached.value.call, tool: detached.value.tool, exit: exit.value })))),
+                Match.when({ exit: Option.isNone, detached: Option.isSome }, ({ detached }) => TxSubscriptionRef.update(row, (slot) => (slot.running.includes(detached.value) ? slot : { ...slot, running: [...slot.running, detached.value] }))),
+                Match.orElse(() => Effect.void),
+            );
         }),
     );
 
@@ -555,9 +547,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const detach = endCall(state, { row, callEnd }, { detached: Option.some(started) });
         yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(state.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
         const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<Schema.Json>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
-        if (Option.isSome(returned)) {
-            yield* detach;
-        }
+        yield* returned.pipe(Option.as(detach), Effect.transposeOption);
         const outcome = yield* Option.match(returned, {
             onNone: () =>
                 Fiber.join(fiber).pipe(
@@ -574,30 +564,38 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                 ),
             onSome: () => Effect.succeed(McpSchema.CallToolResult.make({ content: [], structuredContent: {} })),
         });
-        if (isInputRequired(outcome)) {
-            const sealed = yield* Jwt.encrypt(ResumedState, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(outcome.requestState), aud: tool }, state.key).pipe(Effect.provideContext(state.crypto), Effect.orDie);
-            return McpSchema.InputRequired.make({ inputRequests: outcome.inputRequests, requestState: Redacted.value(sealed) });
-        }
-        const taken = yield* TxSubscriptionRef.modify(row, (held) => {
-            const slot = flushHeld(held);
-            return Tuple.make(Struct.pick(slot, ['dropped', 'notices', 'blocks', 'running']), { ...slot, dropped: 0, notices: [], blocks: [] });
-        });
-        const leading = Record.getSomes<string, Schema.Json>({
-            handle: issued,
-            dropped: Option.liftPredicate(taken.dropped, Number.isGreaterThan(0)),
-            notices: Option.liftPredicate(Array.map(taken.notices, Struct.get('event')), Array.isReadonlyArrayNonEmpty),
-            early: Option.map(returned, (reason) => ({ call, tool, ...Option.match(reason, { onNone: () => ({}), onSome: (value) => ({ ended: value }) }) })),
-            pending: Option.liftPredicate(
-                Array.filter(taken.running, (each) => each !== started),
-                Array.isReadonlyArrayNonEmpty,
-            ).pipe(Option.map(Array.map(Struct.pick(['call', 'tool'])))),
-        });
-        if (!isJsonObject(outcome.structuredContent)) {
-            return McpSchema.CallToolResult.make({ ...outcome, content: [...(Record.isEmptyReadonlyRecord(leading) ? [] : [textBlock(Formatter.formatJson(leading))]), ...outcome.content, ...taken.blocks] });
-        }
-        const mirror = Formatter.formatJson(outcome.structuredContent);
-        const merged = { ...leading, ...outcome.structuredContent };
-        return McpSchema.CallToolResult.make({ ...outcome, structuredContent: merged, content: [textBlock(Formatter.formatJson(merged)), ...outcome.content.filter((block) => block.type !== 'text' || block.text !== mirror), ...taken.blocks] });
+        return yield* Match.value(outcome).pipe(
+            Match.when(isInputRequired, (required) =>
+                Jwt.encrypt(ResumedState, { handle: id, issued: Option.isSome(issued), state: Option.fromUndefinedOr(required.requestState), aud: tool }, state.key).pipe(
+                    Effect.provideContext(state.crypto),
+                    Effect.orDie,
+                    Effect.map((sealed): CallOutcome => McpSchema.InputRequired.make({ inputRequests: required.inputRequests, requestState: Redacted.value(sealed) })),
+                ),
+            ),
+            Match.orElse((result) =>
+                TxSubscriptionRef.modify(row, (held) => Function.pipe(flushHeld(held), (slot) => Tuple.make(Struct.pick(slot, ['dropped', 'notices', 'blocks', 'running']), { ...slot, dropped: 0, notices: [], blocks: [] }))).pipe(
+                    Effect.map((taken): CallOutcome => {
+                        const leading = Record.getSomes<string, Schema.Json>({
+                            handle: issued,
+                            dropped: Option.liftPredicate(taken.dropped, Number.isGreaterThan(0)),
+                            notices: Option.liftPredicate(Array.map(taken.notices, Struct.get('event')), Array.isReadonlyArrayNonEmpty),
+                            early: Option.map(returned, (reason) => ({ call, tool, ...Option.match(reason, { onNone: () => ({}), onSome: (value) => ({ ended: value }) }) })),
+                            pending: Option.liftPredicate(
+                                Array.filter(taken.running, (each) => each !== started),
+                                Array.isReadonlyArrayNonEmpty,
+                            ).pipe(Option.map(Array.map(Struct.pick(['call', 'tool'])))),
+                        });
+                        return Option.match(Option.liftPredicate(result.structuredContent, isJsonObject), {
+                            onNone: () => McpSchema.CallToolResult.make({ ...result, content: [...(Record.isEmptyReadonlyRecord(leading) ? [] : [textBlock(Formatter.formatJson(leading))]), ...result.content, ...taken.blocks] }),
+                            onSome: (structured) =>
+                                Function.pipe({ ...leading, ...structured }, (merged) =>
+                                    McpSchema.CallToolResult.make({ ...result, structuredContent: merged, content: [textBlock(Formatter.formatJson(merged)), ...result.content.filter((block) => block.type !== 'text' || block.text !== Formatter.formatJson(structured)), ...taken.blocks] }),
+                                ),
+                        });
+                    }),
+                ),
+            ),
+        );
     }).pipe(Effect.catchIf(isInvalidParams, invalidParamsResult), Effect.uninterruptible, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
