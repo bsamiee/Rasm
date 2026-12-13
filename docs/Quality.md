@@ -159,7 +159,8 @@ Checks over more than one package:
 Owners in order: Stylelint core row, plugin row, Stylelint plugin product rule, review.
 
 `.config/stylelint.config.ts` composes `stylelint-config-standard`, Project Wallace correctness, and the plugin product's config over CSS files `git ls-files` lists:
-- Each package lints as one override whose `referenceFiles` hold its sheets and theme (its `theme.config.ts`, else the web UI theme it depends on)
+- Each sheet reads its package’s other sheets and theme through `referenceFiles`. Excluding the current file preserves unsaved edits
+- Packages use their own `theme.config.ts` when present and fall back to the web UI theme they depend on
 - System colors, easing keywords, and color functions derive from the `css-tree` lexer that `@csstools/css-syntax-patches-for-csstree` extends
 - `NODE_OPTIONS=--throw-deprecation` fails a run on a plugin calling a removed member
 

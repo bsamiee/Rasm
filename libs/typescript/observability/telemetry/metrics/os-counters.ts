@@ -3,7 +3,7 @@ import { Array, ByteSize, Context, Effect, FileSystem, Option, type PlatformErro
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const UnsignedDigits = Schema.String.check(Schema.isPattern(/^[0-9]+$/u));
+const UnsignedDigits = Schema.String.check(Schema.isPattern(/^\d+$/u));
 const UnsignedNumber = UnsignedDigits.pipe(Schema.decodeTo(Schema.FiniteFromString));
 const UnsignedBigInt = UnsignedDigits.pipe(Schema.decodeTo(Schema.BigIntFromString));
 const UnsignedBytes = UnsignedBigInt.pipe(Schema.decodeTo(Schema.ByteSizeFromBigInt));

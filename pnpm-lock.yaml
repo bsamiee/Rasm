@@ -1039,7 +1039,7 @@ patchedDependencies:
   paper@1.0.0-rc.2: 67b55623c0883eeb3d10ea0420884bdad9b43f089e076fe3cf2e6b3ed3d6c979
   ppu-paddle-ocr@6.11.0: 6a04a7254f3814bcf8686b682b10e361e3b3fa73275e09cdc35e513f23c9f812
   spectral.js@3.0.0: bab6db74aec727b9445b1f156020fc6f776243e5ab4e836695b2ef4652256141
-  stylelint-order@9.0.0: ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f
+  stylelint-order@9.0.0: dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca
   woff-lib@0.1.0: e8a782154455586d56610d43d0f1d9c70b4f5158193cf16d67995c473361ecdb
 
 importers:
@@ -1228,7 +1228,7 @@ importers:
         version: 18.2.0(@types/css-tree@3.2.0)
       stylelint-config-recess-order:
         specifier: 'catalog:'
-        version: 7.10.2(stylelint-order@9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0))
+        version: 7.10.2(stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0))
       stylelint-config-standard:
         specifier: 'catalog:'
         version: 41.1.0(stylelint@18.2.0(@types/css-tree@3.2.0))
@@ -1243,7 +1243,7 @@ importers:
         version: 2.1.0(stylelint@18.2.0(@types/css-tree@3.2.0))
       stylelint-order:
         specifier: 'catalog:'
-        version: 9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0))
+        version: 9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0(@types/css-tree@3.2.0))
       stylelint-plugin-defensive-css:
         specifier: 'catalog:'
         version: 2.10.0(stylelint@18.2.0(@types/css-tree@3.2.0))
@@ -26138,10 +26138,10 @@ snapshots:
 
   stubs@3.0.0: {}
 
-  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0)):
+  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
       stylelint: 18.2.0(@types/css-tree@3.2.0)
-      stylelint-order: 9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0))
+      stylelint-order: 9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0(@types/css-tree@3.2.0))
 
   stylelint-config-recommended@19.1.0(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
@@ -26166,7 +26166,7 @@ snapshots:
       postcss-value-parser: 4.2.0
       stylelint: 18.2.0(@types/css-tree@3.2.0)
 
-  stylelint-order@9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0)):
+  stylelint-order@9.0.0(patch_hash=dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca)(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
       postcss: 8.5.34
       postcss-sorting: 11.0.0(postcss@8.5.34)

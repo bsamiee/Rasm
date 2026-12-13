@@ -8,7 +8,7 @@ import { SshError } from '#/errors';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const maxUint64 = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-const publicKeyLine = /^[a-z][a-z0-9-]+(?:@[a-z0-9.-]+)? [A-Za-z0-9+/]+={0,2}(?: [^\p{Cc}\p{Cs}\u2028\u2029\s](?:[^\p{Cc}\p{Cs}\u2028\u2029]*[^\p{Cc}\p{Cs}\u2028\u2029\s])?)?$/u;
+const publicKeyLine = /^[a-z][a-z0-9-]+(?:@[a-z0-9.-]+)? [A-Za-z0-9+/]+={0,2}(?: [^\p{Cc}\p{Cs}\s](?:[^\p{Cc}\p{Cs}\u2028\u2029]*[^\p{Cc}\p{Cs}\s])?)?$/u;
 const printableToken = /^[^\p{Cc}\p{Cs}\u2028\u2029]+$/u;
 const isPort = Schema.is(Schema.Port);
 const digestAlgorithms = {

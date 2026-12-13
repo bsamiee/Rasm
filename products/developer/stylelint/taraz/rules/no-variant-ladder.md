@@ -6,7 +6,9 @@
 
 Attribute and BEM variants report when distinct values repeat the same sequence of standard properties and priorities. Property order preserves shorthand precedence. Variants with different display modes or interactive pseudo-classes can represent distinct layouts. Parameterize repeated declarations with custom properties, `if()`, typed `attr()`, or relative colors.
 
-Index variants report when `minRun` distinct positive positions assign different numeric values to one property at the same cascade priority. A linear progression over `:nth-child()` can use `sibling-index()`. Use `calc(sibling-count() - sibling-index() + 1)` for `:nth-last-child()`. Preserve matched indices, including gaps. Type-specific indices, positions on ancestors, and other sequences can share declarations through custom properties.
+Index variants report when `minRun` distinct positive positions assign different numeric values to one property at the same cascade priority. The rule compares compatible units and accounts for gaps between indices. A sequence of `50ms`, `0.1s` and `150ms` at positions 1 through 3 becomes `calc(50ms * sibling-index())`. For `:nth-last-child()`, use `calc(sibling-count() - sibling-index() + 1)`. Preserve the matched indices.
+
+Type-specific indices, positions on ancestors and irregular sequences can share a declaration through a custom property. The rule reports indexed custom properties only when a single formula describes their values.
 
 ## [02]-[OPTIONS]
 

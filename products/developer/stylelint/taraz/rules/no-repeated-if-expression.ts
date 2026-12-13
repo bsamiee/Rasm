@@ -6,7 +6,7 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CONDITIONAL = /(?:if\(|\\)/iu;
+const CONDITIONAL = /if\(|\\/iu;
 const TESTS = new Set(['media', 'style', 'supports']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

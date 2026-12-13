@@ -32,14 +32,10 @@
         --ease-in: cubic-bezier(0.05, 0.7, 0.1, 1);
         --ease-hover: ease-in-out;
         --duration-move-out: 150ms;
-        --duration-move-in: 300ms;
-        --transition-tint-out: 100ms linear;
-        --transition-tint-in: 150ms linear 50ms;
-        --transition-fade-out: 50ms linear 100ms;
-        --transition-fade-in: 50ms linear;
+        --duration-fade: calc(var(--duration-move-out) / 3);
+        --duration-tint-out: calc(var(--duration-move-out) - var(--duration-fade));
         --duration-hover: 250ms;
         --duration-hold: 4s;
-        --duration-hold-action: 8s;
         --glyph: none;
     }
 }
@@ -51,8 +47,8 @@
         --open: 0;
         --move: var(--duration-move-out);
         --ease: var(--ease-out);
-        --tint: var(--transition-tint-out);
-        --fade: var(--transition-fade-out);
+        --tint: var(--duration-tint-out) linear;
+        --fade: var(--duration-fade) linear var(--duration-tint-out);
         --hold: var(--duration-hold);
 
         inset-block: var(--toast-offset-block) auto;
@@ -87,7 +83,7 @@
         }
 
         &:has(button) {
-            --hold: var(--duration-hold-action);
+            --hold: calc(2 * var(--duration-hold));
 
             padding-inline-end: 0;
         }
@@ -136,10 +132,10 @@
 
         &:popover-open {
             --open: 1;
-            --move: var(--duration-move-in);
+            --move: calc(2 * var(--duration-move-out));
             --ease: var(--ease-in);
-            --tint: var(--transition-tint-in);
-            --fade: var(--transition-fade-in);
+            --tint: var(--duration-move-out) linear var(--duration-fade);
+            --fade: var(--duration-fade) linear;
 
             display: flex;
             align-items: center;

@@ -16,7 +16,7 @@ const MANIFEST = 'manifest.yml';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/u)) }));
+const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ name: Schema.String.check(Schema.isPattern(/^[\w-]+$/u)) }));
 const decodeVersion = Schema.decodeEffect(Schema.Trim.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9.+-]*$/u)));
 const decodeHost = Schema.decodeUnknownEffect(Schema.Literals(['darwin', 'win32']));
 

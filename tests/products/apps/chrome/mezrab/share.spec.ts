@@ -30,7 +30,7 @@ const PAGE = {
         await extension.act(page);
 
         await expect(toast).toBeVisible();
-        expect(await button.count()).toBe(buttons);
+        await expect(button).toHaveCount(buttons);
     }),
 );
 
@@ -47,7 +47,7 @@ it('shows no share button on a file: tab even where canShare is true', async ({ 
     await extension.act(page);
 
     await expect(toast).toBeVisible();
-    expect(await button.count()).toBe(0);
+    await expect(button).toHaveCount(0);
 });
 
 it('shares the tab URL and title once on a click on the Share link button', async ({ page, open, armed, extension, toast, shares }) => {
@@ -177,7 +177,7 @@ it('leaves focus where it is when its hold ends with focus outside the toast', a
     await expect(button).toBeFocused();
     await page.getByRole('textbox', { name: 'Other' }).click();
 
-    await hold.seek(8000);
+    await hold.seek(1);
 
     await expect(toast).toBeHidden();
     await expect(page.getByRole('textbox', { name: 'Other' })).toBeFocused();

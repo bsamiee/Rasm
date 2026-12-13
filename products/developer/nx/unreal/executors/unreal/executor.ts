@@ -110,7 +110,7 @@ const unreal = executor(
                   const at = posix.dirname(descriptor);
                   const sources = (yield* Effect.tryPromise({ try: () => globWithWorkspaceContext(root, [posix.join(escapeGlob(at), '**')]), catch: NxError.from({ _tag: 'Unavailable' }, descriptor) })).map((file) => posix.relative(at, file));
                   const uncopyrighted = yield* Effect.filter(
-                      sources.filter((file) => /\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|m|mm|cs)$/u.test(file)),
+                      sources.filter((file) => /\.(?:[ch](?:pp|xx)?|cc|hh|cs|i(?:nl|pp)|mm?)$/u.test(file)),
                       (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
                       { concurrency: 'unbounded' },
                   );

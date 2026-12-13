@@ -55,7 +55,7 @@ const taraz = {
         {
             'color-named': 'never',
             'color-no-hex': true,
-            'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [String.raw`/--[a-z0-9_-]+\(/i`] } }],
+            'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [/(?<![\w-])--[\w-]+\(/u] } }],
             'no-unknown-custom-media': null,
             'no-unknown-custom-properties': null,
         },

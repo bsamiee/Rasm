@@ -44,7 +44,7 @@ const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\
 const placeholders = {
     fd: new RegExp(globalThis.String.raw`(?<literal>${paths.source}(?=\})|\{(?=\{)|\}(?=\}))[{}]|${paths.source}`, 'u'),
     parallel: new RegExp(globalThis.String.raw`\{\}|${replacements.source}`, 'u'),
-    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|slot-1|seq-1|choose_k|uniq|slot|sshlogin|host|agrp|hgrp)\}|\{(?::-|:\d|##?|%%?|\/\/?|\^\^?|,,?)[^}]+\}/u,
+    plus: /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|slot-1|seq-1|choose_k|uniq|slot|sshlogin|host|agrp|hgrp)\}|\{(?::-|:\d|[#%/^,])[^}]+\}/u,
 } as const;
 const wrapper = { operands: [command], interspersed: false } as const;
 

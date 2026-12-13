@@ -1,12 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
+import { readJsonFile } from '@nx/devkit';
+import type { PackageJson } from '@nx/devkit/internal';
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
-import { Array, Match, Option, Record, Result, Schema } from 'effect';
+import { Array, Match, Result } from 'effect';
 import type { Config } from 'stylelint';
 import recess from 'stylelint-config-recess-order/groups';
 import taraz from 'stylelint-taraz';
@@ -14,21 +16,10 @@ import { themeReference } from 'stylelint-taraz/theme-loader';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VENDOR_PREFIX = '/^-(?!-)/';
+const VENDOR_PREFIX = /^-(?!-)/u;
 const TOP = dirname(import.meta.dirname);
 const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve('@rasm/web-ui/theme'));
 const IGNORE_FILES = [join(TOP, 'docs/research/**'), join(TOP, '**/dist/**'), join(TOP, 'tests/benchmarks/typescript/stylelint/fixtures/**')];
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Manifest = Schema.fromJsonString(
-    Schema.Struct({
-        name: Schema.optionalKey(Schema.String),
-        dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-        peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-    }),
-);
 
 // --- [GRAMMAR] -------------------------------------------------------------------------
 
@@ -44,27 +35,21 @@ const leaves = (node: DSNode): readonly DSNode[] =>
         Match.orElse(() => [node]),
     );
 
-const grammar = (type: string): { readonly keywords: readonly string[]; readonly functions: readonly string[] } => {
-    const nodes = leaves({ type: 'Type', name: type, opts: null });
-    return { keywords: nodes.flatMap((node) => (node.type === 'Keyword' ? [node.name] : [])), functions: nodes.flatMap((node) => (node.type === 'Type' ? [node.name.slice(0, -2)] : [])) };
-};
-
-const systemColors = grammar('system-color').keywords.join('|');
-const easings = grammar('easing-function').keywords.join('|');
+const grammar = (name: string) => leaves({ type: 'Type', name, opts: null });
+const keywords = (name: string) =>
+    grammar(name)
+        .flatMap((node) => (node.type === 'Keyword' ? [RegExp.escape(node.name)] : []))
+        .join('|');
+const systemColors = keywords('system-color');
+const easings = keywords('easing-function');
 const colorFunctions = grammar('color-function')
-    .functions.filter((name) => name !== 'oklch' && name !== 'alpha')
+    .flatMap((node) => (node.type === 'Type' && node.name !== 'oklch()' && node.name !== 'alpha()' ? [RegExp.escape(node.name.slice(0, -2))] : []))
     .join('|');
 
 // --- [SHEETS] --------------------------------------------------------------------------
 
-const decodeManifest = Schema.decodeOption(Manifest);
-const manifestOf = (file: string): Option.Option<string> => Option.fromNullishOr(findPackageJSON(pathToFileURL(file)));
-const readManifest = (path: string) => decodeManifest(readFileSync(path, 'utf-8'));
-const uiPackage = manifestOf(DEFAULT_THEME_FILE).pipe(
-    Option.flatMap(readManifest),
-    Option.flatMap(({ name }) => Option.fromNullishOr(name)),
-);
-
+const manifestOf = (file: string) => findPackageJSON(pathToFileURL(file)) ?? file;
+const uiPackage = readJsonFile<PackageJson>(manifestOf(DEFAULT_THEME_FILE)).name;
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
 const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
 
@@ -74,26 +59,14 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '-
     .map((file) => join(TOP, file))
     .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob)) && existsSync(file));
 
-const overrides = Record.collect(
-    Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file)),
-    (owner, files) => {
-        const themes = Option.liftPredicate(owner, (path) => path !== files[0]).pipe(
-            Option.flatMap((path) =>
-                Option.liftPredicate(join(dirname(path), 'theme.config.ts'), existsSync).pipe(
-                    Option.map((config) => themeAt(config, (module: { readonly default: Theme }) => module.default)),
-                    Option.orElse(() =>
-                        readManifest(path).pipe(
-                            Option.filter((parsed) => Option.exists(uiPackage, (ui) => parsed.name === ui || [parsed.dependencies, parsed.devDependencies, parsed.peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, ui)))),
-                            Option.map(() => defaultTheme),
-                        ),
-                    ),
-                ),
-            ),
-            Option.toArray,
-        );
-        return { files, referenceFiles: [{ files }, ...themes] };
-    },
-);
+const overrides = [...Map.groupBy(sheets, manifestOf)].flatMap(([owner, files]) => {
+    const config = join(dirname(owner), 'theme.config.ts');
+    const { name, dependencies, devDependencies, peerDependencies } = owner === files[0] ? {} : readJsonFile<Partial<PackageJson>>(owner);
+    const usesUi = name === uiPackage || [dependencies, devDependencies, peerDependencies].some((deps) => deps !== undefined && Object.hasOwn(deps, uiPackage));
+    const defaults = usesUi ? [defaultTheme] : [];
+    const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : defaults;
+    return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));
+});
 
 // --- [STYLELINT] -----------------------------------------------------------------------
 
@@ -125,11 +98,11 @@ const stylelintConfig: Config = {
         'a11y/no-text-align-justify': true,
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
-        'comment-pattern': String.raw`^--- \[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\](?: -+(?<=^.{84}))?$`,
-        'custom-property-pattern': String.raw`^[a-z][a-z0-9]*(?:-(?:-?\d+|[a-z0-9]+))*$`,
+        'color-hex-length': null,
+        'comment-pattern': /^--- \[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\](?: -+(?<=^.{84}))?$/u,
+        'custom-property-pattern': /^[a-z][a-z0-9]*(?:-(?:-\d+|[a-z0-9]+))*$/u,
         'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w-])all(?![\w-])/iu] },
         'defensive-css/no-accidental-hover': true,
-        'defensive-css/no-list-style-none': true,
         'defensive-css/no-unsafe-clamp-font-size': true,
         'defensive-css/no-unsafe-will-change': true,
         'defensive-css/require-dynamic-viewport-height': [true, { severity: 'error' }],
@@ -138,19 +111,21 @@ const stylelintConfig: Config = {
         'defensive-css/require-overscroll-behavior': true,
         'display-notation': 'short',
         'font-weight-notation': ['numeric', { ignore: ['relative'] }],
-        'function-disallowed-list': [VENDOR_PREFIX, `/^(?:${colorFunctions}|device-cmyk)$/i`],
+        'function-disallowed-list': [VENDOR_PREFIX, new RegExp(`^(?:${colorFunctions}|device-cmyk)$`, 'iu')],
+        'function-no-unknown': true,
         'function-url-no-scheme-relative': true,
         'function-url-scheme-allowed-list': ['data'],
         'gamut/color-no-out-gamut-range': true,
         'import-notation': 'string',
         'keyframe-selector-notation': 'percentage',
-        'media-feature-name-disallowed-list': ['/^(min-|max-)?device-(width|height|aspect-ratio)$/i', VENDOR_PREFIX],
+        'media-feature-name-disallowed-list': [/^(?:min-|max-)?device-(?:width|height|aspect-ratio)$/iu, VENDOR_PREFIX],
         'media-feature-name-no-vendor-prefix': null,
         'no-descending-specificity': null,
         'no-unknown-animations': true,
+        'number-max-precision': null,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
-        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display', 'overlay'] }],
+        'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display'] }],
         'projectwallace/no-anonymous-layers': true,
         'projectwallace/no-atrule-browserhacks': true,
         'projectwallace/no-duplicate-anchor-names': null,
@@ -160,7 +135,9 @@ const stylelintConfig: Config = {
         'projectwallace/no-duplicate-keyframes': null,
         'projectwallace/no-duplicate-registered-properties': null,
         'projectwallace/no-invalid-property-registration': null,
+        'projectwallace/no-invalid-z-index': null,
         'projectwallace/no-property-browserhacks': true,
+        'projectwallace/no-pseudo-elements-in-is-where': null,
         'projectwallace/no-value-browserhacks': true,
         'property-disallowed-list': [VENDOR_PREFIX],
         'property-layout-mappings': 'flow-relative',
@@ -170,11 +147,11 @@ const stylelintConfig: Config = {
         'selector-no-vendor-prefix': null,
         'selector-pseudo-class-disallowed-list': [VENDOR_PREFIX],
         'selector-pseudo-element-disallowed-list': [VENDOR_PREFIX],
-        'time-min-milliseconds': [50, { ignore: ['delay'] }],
         'unit-layout-mappings': 'flow-relative',
-        'value-keyword-case': ['lower', { ignoreKeywords: [`/^(?:${systemColors});?$/i`] }],
+        'unit-no-unknown': true,
+        'value-keyword-case': ['lower', { ignoreKeywords: [new RegExp(`^(?:${systemColors});?$`, 'iu')] }],
         'value-keyword-layout-mappings': 'flow-relative',
-        'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', `/^(?:${systemColors}|${easings})$/i`] }],
+        'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', new RegExp(`^(?:${systemColors}|${easings})$`, 'iu')] }],
     },
 };
 

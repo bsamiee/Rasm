@@ -32,7 +32,7 @@ const it = Extension.test.extend<{
     readonly hold: {
         readonly state: () => Promise<readonly { readonly state: AnimationPlayState; readonly at: number }[]>;
         readonly freeze: () => Promise<void>;
-        readonly seek: (at: number) => Promise<void>;
+        readonly seek: (progress: number) => Promise<void>;
     };
     readonly settled: (target?: Locator) => Promise<void>;
     readonly isolated: (expression: string) => Promise<void>;
@@ -53,15 +53,15 @@ const it = Extension.test.extend<{
         use({
             state: () => toast.evaluate((element) => element.getAnimations().flatMap((animation) => (animation instanceof CSSAnimation ? [{ state: animation.playState, at: Number(animation.currentTime) }] : []))),
             freeze: () => toast.evaluate((element) => element.getAnimations().forEach((animation) => animation.pause())),
-            seek: (at) =>
-                toast.evaluate((element, time) => {
+            seek: (progress) =>
+                toast.evaluate((element, fraction) => {
                     element
                         .getAnimations()
-                        .filter((animation) => animation instanceof CSSAnimation)
-                        .forEach((animation) => {
-                            Object.assign(animation, { currentTime: time });
+                        .flatMap((animation) => (animation instanceof CSSAnimation && animation.effect !== null ? [{ animation, ...animation.effect.getComputedTiming() }] : []))
+                        .forEach(({ animation, delay = 0, activeDuration }) => {
+                            Object.assign(animation, { currentTime: delay + fraction * Number(activeDuration) });
                         });
-                }, at),
+                }, progress),
         }),
     settled: ({ toast }, use) => use((target = toast) => expect.poll(() => target.evaluate((element) => element.getAnimations().filter((animation) => animation instanceof CSSTransition).length)).toBe(0)),
     isolated: ({ page, extension }, use) => use((expression) => Effect.runPromise(isolate({ page, extension }, expression))),

@@ -63,7 +63,7 @@ const text = (prefix: FixedSizeCodec<number>) =>
                 (units: number) => units * 2,
             ),
         ),
-        (value: string) => getArrayCodec(U16, { size: 'remainder' }).encode([...Array.makeBy(value.length, (index) => value.charCodeAt(index)), 0]),
+        (value: string) => getArrayCodec(U16, { size: 'remainder' }).encode(Array.makeBy(value.length + 1, (index) => (index === value.length ? 0 : value.charCodeAt(index)))),
         (bytes: ReadonlyUint8Array) => UTF16.decode(bytes).replace(/\0$/u, ''),
     );
 

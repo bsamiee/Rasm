@@ -17,7 +17,7 @@ type Member = ReturnType<typeof Selector.families<string | number>>[number] & { 
 
 const INTERACTIVE_PSEUDOS = new Set([':hover', ':focus', ':focus-visible', ':focus-within', ':active', ':disabled', ':enabled', ':checked', ':indeterminate', ':popover-open', ':open', ':visited', ':target', '::before', '::after', ':before', ':after']);
 const ORIGIN_PSEUDO_ELEMENTS = new Set(['::before', '::after', ':before', ':after', '::marker']);
-const BEM_NAME = /^[a-z][a-z0-9_-]*$/iu;
+const BEM_NAME = /^[a-z][\w-]*$/iu;
 const ASCII_UPPER = /[A-Z]/gu;
 const POSITION = new Map([
     [':nth-child', 'sibling-index()'],
@@ -102,14 +102,14 @@ const REPORTS = {
                 return typeof variant === 'number'
                     ? Sheet.declarations(rule)
                           .values()
-                          .filter((decl) => Option.isNone(Sheet.customProperty(decl)))
                           .flatMap((decl) => {
                               const nodes = Value.significant(Value.of(decl).nodes);
                               const [part] = nodes;
-                              const simplified = nodes.length === 1 && isFunctionNode(part) && Value.isMath(part) ? Value.significant(Value.parse(calc(part.toString()))) : nodes;
+                              const numeric = (isFunctionNode(part) && Value.isMath(part)) || (isTokenNode(part) && isTokenDimension(part.value));
+                              const simplified = nodes.length === 1 && numeric ? Value.significant(Value.parse(calc(`calc(${part.toString()})`, { toCanonicalUnits: true }))) : nodes;
                               const [only] = simplified;
                               const sample = simplified.length === 1 && isTokenNode(only) && isTokenNumeric(only.value) ? Option.map(BigDecimal.fromNumber(only.value[4].value), (value) => ({ value, unit: isTokenDimension(only.value) ? only.value[4].unit.toLowerCase() : only.value[0] })) : Option.none();
-                              return Option.isSome(sample) || hasNumber(nodes) ? [{ index: variant, rule, counter, property: decl.prop.toLowerCase(), important: decl.important === true, sample, value: Value.text(nodes) }] : [];
+                              return Option.isSome(sample) || hasNumber(nodes) ? [{ index: variant, rule, counter, property: Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()), important: decl.important === true, sample, value: Value.text(nodes) }] : [];
                           })
                     : [];
             }),
@@ -137,7 +137,9 @@ const REPORTS = {
                                 rest.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(stride)), BigDecimal.multiply(delta, step(index, start.index)))),
                             ),
                     );
-                return first !== undefined && differs ? [affine ? { node: first.rule, message: 'siblingIndex' as const, args: [count, first.property, family, counter] as const } : { node: first.rule, message: 'indexedHooks' as const, args: [count, first.property, family] as const }] : [];
+                return first !== undefined && differs && (affine || !first.property.startsWith('--'))
+                    ? [affine ? { node: first.rule, message: 'siblingIndex' as const, args: [count, first.property, family, counter] as const } : { node: first.rule, message: 'indexedHooks' as const, args: [count, first.property, family] as const }]
+                    : [];
             }),
 };
 

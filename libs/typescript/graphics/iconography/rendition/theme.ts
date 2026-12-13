@@ -15,7 +15,7 @@ const PROPERTIES = Schema.decodeUnknownOption(Schema.Struct({ properties: Schema
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-const PartName = Schema.String.check(Schema.isPattern(/^-?[_a-zA-Z][_a-zA-Z0-9-]*$/u));
+const PartName = Schema.String.check(Schema.isPattern(/^-?[_a-zA-Z][\w-]*$/u));
 class Part extends Schema.Opaque<Part>()(
     Schema.Struct({
         ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)),

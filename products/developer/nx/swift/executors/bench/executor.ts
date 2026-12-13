@@ -49,7 +49,7 @@ const Displays = Schema.fromJsonString(Schema.Struct({ SPDisplaysDataType: Schem
 const ExportName = Schema.Struct({ target: Schema.NonEmptyString, name: Schema.NonEmptyString, metric: Schema.NonEmptyString });
 const decodeDisplays = Schema.decodeEffect(Displays);
 const decodeExportName = Schema.decodeUnknownEffect(ExportName);
-const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[0-9]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
+const decodeValues = Schema.decodeUnknownEffect(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

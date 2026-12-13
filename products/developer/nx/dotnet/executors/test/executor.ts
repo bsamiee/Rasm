@@ -14,7 +14,7 @@ const TRX_REPORTS = PathFilter.select('**/*.[tT][rR][xX]', { dot: true });
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isRunner = Schema.is(Schema.Literals(['microsoft.testing.platform', 'vstest']));
-const decodeCounters = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['total', 'executed', 'passed'], Schema.String.check(Schema.isPattern(/^[0-9]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString)))));
+const decodeCounters = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['total', 'executed', 'passed'], Schema.String.check(Schema.isPattern(/^\d+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString)))));
 const isIdentified = Schema.is(Schema.Struct(Struct.Record(['executionId', 'testId'], Schema.NonEmptyString)));
 const decodeGlobalJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })) })));
 

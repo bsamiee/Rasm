@@ -5,24 +5,17 @@ import { manifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Findings<M extends string> = readonly (
-    | (Pick<Diagnostic, 'data' | 'fix'> & {
-          readonly node: ESTree.Node;
-          readonly messageId: M;
-          readonly suggest?: (Suggestion & { readonly messageId: M })[];
-      })
-    | Findings<M>
-)[];
-type Handler<N, M extends string> = { check(node: N, context: Context): Findings<M> }['check'];
+type Finding<M extends string> = Pick<Diagnostic, 'data' | 'fix'> & {
+    readonly node: ESTree.Node;
+    readonly messageId: M;
+    readonly suggest?: (Suggestion & { readonly messageId: M })[];
+};
+type Handler<N, M extends string> = { check(node: N, context: Context): readonly (Finding<M> | readonly Finding<M>[])[] }['check'];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONTINUATIONS = new Set(['(', '[', '+', '-', '/']);
 const ROOT = new URL('.', import.meta.url).pathname;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const reportFindings = (findings: Findings<string>, report: Context['report']): void => (findings.length === 0 ? undefined : findings.forEach((finding) => ('node' in finding ? report(finding) : reportFindings(finding, report))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,7 +38,12 @@ const Rule = {
             name,
             {
                 meta: { ...meta, docs: { description, url: manifest.page(`${dir}/${name}`) } },
-                createOnce: (context) => Object.fromEntries(Object.entries<Handler<ESTree.Node, keyof M & string> | undefined>(check).flatMap(([selector, handler]) => (handler === undefined ? [] : [[selector, (node: ESTree.Node) => reportFindings(handler(node, context), context.report)] as const]))),
+                createOnce: (context) => {
+                    const report = (finding: Finding<string>) => context.report(finding);
+                    return Object.fromEntries(
+                        Object.entries<Handler<ESTree.Node, keyof M & string> | undefined>(check).flatMap(([selector, handler]) => (handler === undefined ? [] : [[selector, (node: ESTree.Node) => handler(node, context).forEach((group) => ('node' in group ? report(group) : group.forEach(report)))] as const])),
+                    );
+                },
             },
         ];
     },

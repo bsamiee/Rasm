@@ -73,7 +73,7 @@ const inspectBoard = (boardPath, initial = false) =>
                 .flatMap(({ agent, text: raw }) => {
                     const text = raw.trim();
                     const stall = /\[stall\]/iu.test(text);
-                    const done = agent === 'coordinator' && /^\[done\](?=$|\s|[:\-—])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
+                    const done = agent === 'coordinator' && /^\[done\](?=$|[\s:—-])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][\w-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
                     return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
                 })
                 .toArray();

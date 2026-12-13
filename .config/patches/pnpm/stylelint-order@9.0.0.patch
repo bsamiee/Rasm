@@ -2,7 +2,7 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
 index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc4c467b8f 100644
 --- a/rules/properties-order/checkNodeForOrder.js
 +++ b/rules/properties-order/checkNodeForOrder.js
-@@ -1,85 +1,105 @@
+@@ -1,85 +1,91 @@
 +import postcss from 'postcss';
  import stylelint from 'stylelint';
  import { sortNodeProperties } from 'postcss-sorting';
@@ -73,9 +73,9 @@ index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc
 +				name: name.toLowerCase(),
 +				index: start + offset,
 +			}));
-+		}).toSorted((left, right) => left.key.localeCompare(right.key, 'en'));
-+		const cuts = writes.flatMap(({ key, name, index }, at) =>
-+			writes[at - 1]?.key === key && writes[at - 1]?.name !== name ? [index] : [],
++		});
++		const cuts = Map.groupBy(writes, ({ key }) => key).values().flatMap((group) =>
++			group.flatMap(({ name, index }, at) => at && group[at - 1].name !== name ? [index] : []),
 +		);
 +		const starts = [start, ...new Set(cuts)].toSorted((left, right) => left - right);
 +
@@ -88,13 +88,10 @@ index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc
 +		checkAndReport(fixer);
 +
 +		function checkAndReport(fix) {
-+			const properties = node.nodes
-+				.slice(start, end)
-+				.filter(isProperty)
-+				.map((item) => getNodeData(item, expectedOrder));
++			const properties = node.nodes.slice(start, end).filter(isProperty).map((item) => getNodeData(item, expectedOrder));
 +
 +			properties.slice(1).forEach((propertyData, index) => {
-+				const checked = checkOrder({
++				const { isCorrect, firstNode, secondNode } = checkOrder({
 +					firstPropertyData: properties[index],
 +					secondPropertyData: propertyData,
 +					unspecified,
@@ -106,19 +103,10 @@ index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc
 -				secondPropertyData: propertyData,
 -				unspecified,
 -				allPropertiesData: listOfProperties.slice(0, index),
-+				if (!checked.isCorrect) {
-+					const { orderData } = checked.secondNode;
-+
++				if (!isCorrect) {
 +					stylelint.utils.report({
-+						message: messages.expected(
-+							checked.secondNode.name,
-+							checked.firstNode.name,
-+							orderData && orderData.groupName,
-+						),
-+						node: checked.secondNode.node,
-+						result,
-+						ruleName,
-+						fix,
++						message: messages.expected(secondNode.name, firstNode.name, secondNode.orderData?.groupName),
++						node: secondNode.node, result, ruleName, fix,
 +					});
 +				}
  			});
@@ -146,9 +134,7 @@ index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc
 +				sortNodeProperties(node, order);
 +			} else {
 +				const boundary = node.nodes[end];
-+				const group = node.type === 'atrule'
-+					? postcss.atRule({ name: node.name, nodes: [] })
-+					: postcss.rule({ selector: node.selector ?? '', nodes: [] });
++				const group = node.type === 'atrule' ? postcss.atRule({ name: node.name, nodes: [] }) : postcss.rule({ selector: node.selector ?? '', nodes: [] });
 +
 +				group.append(node.nodes.slice(start, end));
 +				sortNodeProperties(group, order);
@@ -180,7 +166,18 @@ diff --git a/utils/shorthandData.js b/utils/shorthandData.js
 index ccf8ee838ac6497b01f895d724000e63b1aa91e4..a134b48f53511f716e2e869597af9fcbcf6727c6 100644
 --- a/utils/shorthandData.js
 +++ b/utils/shorthandData.js
-@@ -192,6 +192,7 @@ export const shorthandData = {
+@@ -1,2 +1,6 @@
+ /** @type {Record<string, string[]>} */
+ export const shorthandData = {
++	...Object.fromEntries(['', 'min-', 'max-', 'contain-intrinsic-'].flatMap((prefix) =>
++		['inline', 'block'].map((axis) => [`${prefix}${axis}-size`, [`${prefix}width`, `${prefix}height`]]),
++	)),
++	'word-wrap': ['overflow-wrap'],
+@@ -183 +187,2 @@ export const shorthandData = {
+-		'font-synthesis-small-caps',
++		'font-synthesis-small-caps',
++		'font-synthesis-position',
+@@ -192,6 +197,7 @@ export const shorthandData = {
  		'font-variant-emoji',
  	],
  	border: [
@@ -188,3 +185,7 @@ index ccf8ee838ac6497b01f895d724000e63b1aa91e4..a134b48f53511f716e2e869597af9fcb
  		'border-inline',
  		'border-block',
  		'border-top',
+@@ -472 +478,2 @@ export const shorthandData = {
+-	mask: [
++	mask: [
++		'mask-border',

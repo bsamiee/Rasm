@@ -26,7 +26,7 @@ const argumentsMatch = (words: Invocation['words'], args: readonly string[]): bo
                 Option.flatMap(({ parts }) =>
                     Array.match(parts, {
                         onEmpty: Option.none,
-                        onNonEmpty: ([first, ...tail]) => Option.liftPredicate(first.type === 'Lit' ? first.value : '', (text) => tail.length === 0 && /^[a-zA-Z0-9_./-]+$/u.test(text)),
+                        onNonEmpty: ([first, ...tail]) => Option.liftPredicate(first.type === 'Lit' ? first.value : '', (text) => tail.length === 0 && /^[\w./-]+$/u.test(text)),
                     }),
                 ),
                 Option.exists((text) => !Option.contains(word.text, text)),

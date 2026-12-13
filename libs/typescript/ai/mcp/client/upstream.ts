@@ -25,7 +25,7 @@ type Forward<P> = <B, E, R>(at: string, given: Record.ReadonlyRecord<string, unk
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROTOCOLS = Array.filter(Server.protocols, (adapter) => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
-const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+./;?]?)(?<names>[^{}]+)\}|[^{]+/gu;
+const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+./;?])?(?<names>[^{}]+)\}|[^{]+/gu;
 const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/u;
 const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*', '#': '*', '?': '', '&': '' };
 

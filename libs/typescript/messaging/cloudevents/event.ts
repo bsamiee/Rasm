@@ -7,9 +7,13 @@ import { CloudEventError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PCHAR = String.raw`(?:[\w.~!$&'()*+,;=:@-]|%[\dA-Fa-f]{2})`;
+const ATOM = String.raw`\w.~!$&'()*+,;=`;
+const ESCAPED = String.raw`%[\dA-Fa-f]{2}`;
+const PCHAR = `(?:[${ATOM}:@-]|${ESCAPED})`;
+const SEGMENTS = `(?:/${PCHAR}*)*`;
+const QUERY = `(?:[${ATOM}:@/?-]|${ESCAPED})`;
 const URI_REFERENCE = new RegExp(
-    String.raw`^(?:(?<scheme>[A-Za-z][A-Za-z\d+.-]*):)?(?:\/\/(?:(?:[\w.~!$&'()*+,;=:-]|%[\dA-Fa-f]{2})*@)?(?:\[(?:[\dA-Fa-f:.]+|[Vv][\dA-Fa-f]+\.[\w.~!$&'()*+,;=:-]+)\]|(?:[\w.~!$&'()*+,;=-]|%[\dA-Fa-f]{2})*)(?::\d*)?(?:\/${PCHAR}*)*|\/(?:${PCHAR}+(?:\/${PCHAR}*)*)?|(?<=:)${PCHAR}+(?:\/${PCHAR}*)*|(?<!:)(?:[\w.~!$&'()*+,;=@-]|%[\dA-Fa-f]{2})+(?:\/${PCHAR}*)*)?(?:\?(?:${PCHAR}|[/?])*)?(?:#(?:${PCHAR}|[/?])*)?$`,
+    String.raw`^(?:(?<scheme>[A-Za-z][A-Za-z\d+.-]*):)?(?://(?:(?:[${ATOM}:-]|${ESCAPED})*@)?(?:\[(?:[\dA-Fa-f:.]+|[Vv][\dA-Fa-f]+\.[${ATOM}:-]+)\]|(?:[${ATOM}-]|${ESCAPED})*)(?::\d*)?${SEGMENTS}|/(?:${PCHAR}+${SEGMENTS})?|(?<=:)${PCHAR}+${SEGMENTS}|(?<!:)(?:[${ATOM}@-]|${ESCAPED})+${SEGMENTS})?(?:\?${QUERY}*)?(?:#${QUERY}*)?$`,
     'u',
 );
 const TIMESTAMP = /^(?<date>\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))T(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|(?<leap>60))(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
@@ -99,7 +103,9 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
         of: (contentType: string | undefined): typeof MediaType.Type =>
             Option.fromUndefinedOr(contentType).pipe(
                 Option.flatMapNullishOr((text) => MIMEType.parse(text)),
-                Option.flatMap((type) => Record.findFirst({ Json: /^(?:application|text)\/json$|\+json$/u.test(type.essence), Protobuf: /^application\/protobuf$|\+protobuf$/u.test(type.essence), Text: type.type === 'text' || type.isXML() }, Function.identity)),
+                Option.flatMap((type) =>
+                    Record.findFirst({ Json: type.essence === 'application/json' || type.essence === 'text/json' || type.subtype.endsWith('+json'), Protobuf: type.essence === 'application/protobuf' || type.subtype.endsWith('+protobuf'), Text: type.type === 'text' || type.isXML() }, Function.identity),
+                ),
                 Option.match({
                     onNone: () => (contentType === undefined ? ('Unspecified' as const) : ('Binary' as const)),
                     onSome: ([tag]) => tag,

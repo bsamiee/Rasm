@@ -15,7 +15,7 @@ const FIELDS = Struct.keys(BM25.weights);
 const LIMITS = { bytes: 65_536, chars: 65_536, files: 2000, description: 150 } as const;
 const STOPWORDS = HashSet.fromIterable(stopwords);
 const MARKS = /\p{M}/gu;
-const GROUP = /(?:[cCfFgG](?:\+\+|#))|[\p{L}\p{N}]+(?:[-'_./:][\p{L}\p{N}]+)*/gu;
+const GROUP = /[cCfFgG](?:\+\+|#)|[\p{L}\p{N}]+(?:[-'_./:][\p{L}\p{N}]+)*/gu;
 const CONNECTOR = /[-_/:]|(?<!\p{N})\.|\.(?!\p{N})/u;
 const CAMEL = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2})/u;
 const SIGNIFICANT = /\p{L}|\p{N}\.\p{N}/u;

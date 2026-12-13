@@ -20,7 +20,7 @@ const contentSecurityHeaders = { 'Content-Security-Policy': 'contentSecurity', '
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[;,]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
-const Nonce = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9+/_-]+={0,2}$/u)).pipe(Schema.brand('Nonce'));
+const Nonce = Schema.String.check(Schema.isPattern(/^[\w+/-]+={0,2}$/u)).pipe(Schema.brand('Nonce'));
 const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
 
@@ -33,7 +33,7 @@ class ContentSecurity extends Schema.Opaque<ContentSecurity>()(
         'require-trusted-types-for': Sources,
         sandbox: Schema.Union([Schema.Boolean, Schema.Array(Schema.String.check(Schema.isPattern(/^[a-z-]+$/u)))]).pipe(Schema.optionalKey),
         'upgrade-insecure-requests': Schema.Boolean.pipe(Schema.optionalKey),
-        'report-to': Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_!#$%&'*+.^`|~-]+$/u)).pipe(Schema.optionalKey),
+        'report-to': Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+.^`|~-]+$/u)).pipe(Schema.optionalKey),
     }),
 ) {}
 

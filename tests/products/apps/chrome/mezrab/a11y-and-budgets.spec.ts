@@ -48,7 +48,7 @@ test('keeps the host page layout stable when showing and hiding the toast', asyn
     await Budgets.assertStableLayout(page, async () => {
         await extension.act(page);
         await expect(toast).toBeVisible();
-        await hold.seek(4000);
+        await hold.seek(1);
         await expect(page.locator('mezrab-toast')).toHaveCount(0);
     });
 });

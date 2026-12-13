@@ -27,7 +27,7 @@ const DEFINITION_ELEMENTS = new Set(['defs', ...['nonRendering', 'paintServer'].
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SymbolName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]+$/u));
+const SymbolName = Schema.String.check(Schema.isPattern(/^[\w.-]+$/u));
 const decodeSymbolName = Schema.decodeOption(Schema.Tuple([SymbolName, SpriteSymbol.fields.id]));
 const decodePrefix = Schema.decodeOption(Schema.Union([Schema.Literal(''), SpriteSymbol.fields.id]));
 

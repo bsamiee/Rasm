@@ -7,7 +7,7 @@ const DEFAULTS = { size: ByteSize.mebibytes(8), age: Duration.days(1), backups: 
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositiveIntString = Schema.String.check(Schema.isPattern(/^[1-9][0-9]*$/u));
+const PositiveIntString = Schema.String.check(Schema.isPattern(/^[1-9]\d*$/u));
 const PositiveIntFromString = PositiveIntString.pipe(Schema.decodeTo(Schema.FiniteFromString.check(Schema.isInt())));
 const PositiveByteSize = Schema.ByteSize.check(Schema.makeIsGreaterThan({ order: ByteSize.Order })(ByteSize.zero));
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));

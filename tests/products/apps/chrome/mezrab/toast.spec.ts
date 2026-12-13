@@ -241,7 +241,7 @@ it('runs no transition under prefers-reduced-motion and still leaves the page wh
     await extension.act(page);
     await expect(toast).toBeVisible();
 
-    await hold.seek(4000);
+    await hold.seek(1);
 
     await expect(page.locator('mezrab-toast')).toHaveCount(0);
     expect(moved.items).toEqual([]);
@@ -254,7 +254,7 @@ it('leaves the page when Chrome cancels its exit motion', async ({ page, context
     await settled();
     const session = await context.newCDPSession(page);
     await session.send('Animation.setPlaybackRate', { playbackRate: 1 / 20 });
-    await hold.seek(4000);
+    await hold.seek(1);
     await expect.poll(() => toast.evaluate((element) => element.matches(':popover-open'))).toBe(false);
     await expect.poll(() => toast.evaluate((element) => element.getAnimations().filter((animation) => animation instanceof CSSTransition && animation.playState === 'running').length), { message: 'exit transitions running' }).toBeGreaterThan(0);
 
@@ -263,12 +263,12 @@ it('leaves the page when Chrome cancels its exit motion', async ({ page, context
     await expect(page.locator('mezrab-toast')).toHaveCount(0, { timeout: 1000 });
 });
 
-it('keeps one toast and restarts its hold when a second action finds it 2000ms into the hold', async ({ page, open, extension, toast, hold }) => {
+it('keeps one toast and restarts its hold when a second action finds it halfway through the hold', async ({ page, open, extension, toast, hold }) => {
     await open('/twice', '<p>Twice</p>', REFUSED);
     await extension.act(page);
     await expect(toast).toBeVisible();
     await hold.freeze();
-    await hold.seek(2000);
+    await hold.seek(0.5);
 
     await extension.act(page);
 

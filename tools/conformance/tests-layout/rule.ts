@@ -12,7 +12,7 @@ const BENCHMARK_TOML = new Map([
     ['Cargo.toml', 'lib'],
     ['pyproject.toml', 'build-system'],
 ]);
-const BENCHMARK_FILE = /(?:\.bench\..+$|^bench_.*\.py$)/u;
+const BENCHMARK_FILE = /\.bench\..+$|^bench_.*\.py$/u;
 const BENCHMARK_PACKAGE = /(?:^|;)\s*BenchmarkDotNet(?:\.[^;\s]+)?\s*(?:;|$)/iu;
 const TRIVIAL_CONDITIONS = new Set(['', 'true']);
 

@@ -20,7 +20,7 @@ const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['formatTempDir', 'yakOutputPath', 'yakSource', 'benchOutputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Record.map({ yakCredential: 'YAK_TOKEN', nugetCredential: 'NUGET_API_KEY' }, (fallback) => Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        ...Record.map({ yakCredential: 'YAK_TOKEN', nugetCredential: 'NUGET_API_KEY' }, (fallback) => Schema.NonEmptyString.check(Schema.isPattern(/^[A-Za-z_]\w*$/u)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
     }),
 ) {}
 
