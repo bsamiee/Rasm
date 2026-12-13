@@ -27,7 +27,7 @@ node inspect --probe <file>:<line> --expr '<expression>' --timeout <ms> --port <
 - `<file>` matches a path suffix of loaded script URLs and reads no source map, so built output takes `.js` lines
 - Each `--expr` follows its own `--probe`, and probes of one location share a pause and one `--cond`
 - `--max-hit` ends the session at any probe's limit, terminating a launched script and resuming an attached process
-- `let` and `const` bindings read from the line after their declaration, as a read on it throws `ReferenceError`
+- Bindings read from the line after their declaration, as a read on it throws `ReferenceError`
 - `--pid` starts the inspector by `SIGUSR1`, and `--port` reaches one that already listens
 
 ## [02]-[LAUNCH_AND_ATTACH]

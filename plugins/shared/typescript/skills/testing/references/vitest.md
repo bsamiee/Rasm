@@ -19,14 +19,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { assert, makeMethods, test } from '@effect/vitest';
-import { Effect, FileSystem } from 'effect';
+import { Effect, FileSystem, Function, pipe } from 'effect';
 
 const it = makeMethods(
-    test.extend('workspace', { scope: 'file' }, ({}, { onCleanup }) => {
-        const folder = mkdtempDisposableSync(join(tmpdir(), 'suite-'));
-        onCleanup(() => folder.remove());
-        return folder.path;
-    }),
+    test.extend('workspace', { scope: 'file' }, ({}, { onCleanup }) =>
+        pipe(mkdtempDisposableSync(join(tmpdir(), 'suite-')), (folder) => Function.SK(onCleanup(() => folder.remove()), folder.path)),
+    ),
 );
 
 it.effect('starts in an existing folder', ({ workspace }) =>

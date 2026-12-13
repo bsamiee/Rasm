@@ -30,10 +30,10 @@ const Quantity = Html.component({
     message: Change,
 }).make({
     init: ($) => $.set({ count: 0 }),
-    update: ($, message) => {
-        const change = Change.match(message, { Added: () => 1, Removed: () => -1 });
-        return $.set({ count: Number.clamp($.model.count + change, { minimum: 0, maximum: $.props.maximum }) });
-    },
+    update: ($, message) =>
+        $.set({
+            count: Number.clamp($.model.count + Change.match(message, { Added: () => 1, Removed: () => -1 }), { minimum: 0, maximum: $.props.maximum }),
+        }),
     view: (h, { count }) =>
         h.div(h.button.on('click', Change.Removed()).children('Remove'), h.output(`${count}`), h.button.on('click', Change.Added()).children('Add')),
 });

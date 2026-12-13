@@ -67,7 +67,7 @@ const summarize = (values: ReadonlyArray<number>) =>
     extent.combineAll(Array.map(values, (value) => Option.some({ low: value, high: value, total: value })));
 ```
 
-- `Number.Order`, `String.Order`, and `Boolean.Order` replace `Order.Number` and remove redundant `Order` imports
+- Digests hash entries sorted by key (`Array.sort(Record.toEntries(row), Order.mapInput(String.Order, ([key]) => key))`), as keys keep insertion order
 - `Option.makeReducer` gives a combiner an empty value, so empty input yields `None` in place of `Infinity` bounds
 - `Order.max(order)`, `Order.min(order)`, and `Order.clamp(order)` pick by any order, and `Array.sortWith` sorts by a projection
 - `Schema.toEquivalence`, `Struct.makeEquivalence`, and `Equivalence.mapInput` supply `Array.dedupeWith`, `containsWith`, and `differenceWith`

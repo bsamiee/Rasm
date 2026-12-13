@@ -24,7 +24,7 @@ Operations against a GraphQL server, each typed by schemas for its variables and
 Clients come from a group once, inside a service that names what callers ask for:
 
 ```ts
-import { Context, Effect, Layer, Schema } from 'effect';
+import { Context, Effect, Layer, Schema, pipe } from 'effect';
 import { GraphQL, GraphQLClient, GraphQLGroup, GraphQLResolver } from 'effect/graphql';
 
 const Order = Schema.Struct({ id: Schema.String, total: Schema.Finite });
@@ -47,17 +47,15 @@ const ListOrders = GraphQL.query('ListOrders', {
 });
 
 class Orders extends Context.Service<Orders>()('@app/Orders', {
-    make: Effect.map(GraphQLClient.make(GraphQLGroup.make(FindOrders, ListOrders)), (client) => {
-        const byId = GraphQLResolver.findById(client.FindOrders, {
-            variables: (ids: ReadonlyArray<string>) => ({ ids }),
-            path: ['orders'],
-            key: ({ id }) => id,
-        });
-        return {
-            find: (id: string) => GraphQLResolver.request(id, byId),
-            history: GraphQLClient.items(client.ListOrders, { variables: {}, connection: ({ history }) => history }),
-        };
-    }),
+    make: Effect.map(GraphQLClient.make(GraphQLGroup.make(FindOrders, ListOrders)), (client) =>
+        pipe(
+            GraphQLResolver.findById(client.FindOrders, { variables: (ids: ReadonlyArray<string>) => ({ ids }), path: ['orders'], key: ({ id }) => id }),
+            (byId) => ({
+                find: (id: string) => GraphQLResolver.request(id, byId),
+                history: GraphQLClient.items(client.ListOrders, { variables: {}, connection: ({ history }) => history }),
+            }),
+        ),
+    ),
 }) {
     static readonly layer = Layer.effect(this, this.make);
 }

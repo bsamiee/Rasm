@@ -129,5 +129,5 @@ layer(database, { buildPerTest: true, excludeTestServices: true })('d1', (it) =>
 ```
 
 - `createExecutionContext`, `createScheduledController`, and `createMessageBatch` of `cloudflare:test` call a handler directly
-- `pnpm exec nx run <project>:typegen` writes binding declarations next to the Worker config. Projects using `@cloudflare/workers-types` skip the bundled runtime.
+- `nx run <project>:typegen` writes binding types beside the Worker config, and runtime types unless a project uses `@cloudflare/workers-types`
 - Assertions shared with Node suites sit in a module that takes its platform layer as a parameter

@@ -1,21 +1,21 @@
 ---
 name: coding
-description: "Write and review TypeScript with Effect, Schema, algebraic data types, pure expression control flow, and single-export module design"
+description: "Use when writing or reviewing TypeScript, covering Effect, Schema, algebraic data types, expression control flow, and single-export modules"
 ---
 
 # [TYPESCRIPT_CODING]
 
-TypeScript and `effect` design rules from domain model to module boundary.
+Functional, expression-oriented TypeScript over `effect`, from domain model to module boundary.
 
 [REFERENCES]:
-- [01]-[TYPES](references/types.md): Nominal types, algebraic unions, type derivation, variance, and compiler-checked generics
-- [02]-[SCHEMA](references/schema.md): Validation, codecs, model variants, recursive unions, optionality, and schema compilation
-- [03]-[EXPRESSIONS](references/expressions.md): Pipelines, pattern matching, filter and predicate algebras, dispatch tables, and traced functions
-- [04]-[RESULTS](references/results.md): Typed outcomes, error reporting, reason handling, traversal accumulation, and boundary wrapping
-- [05]-[DATA](references/data.md): Pure state transitions, persistent collections, optics, orders, reducers, domain values, and diffs
-- [06]-[SERVICES](references/services.md): Service keys, configuration providers, scoped lifetimes, layer graphs, and managed runtimes
-- [07]-[CONCURRENCY](references/concurrency.md): Fibers, streams, software transactional memory, coordination, caches, schedules, and execution plans
-- [08]-[ALGORITHMS](references/algorithms.md): Graphs, tries, hash rings, codegen, tree indexing, fixed points, and span edits
+- [01]-[TYPES](references/types.md): Load when declaring a type, choosing a nominal form, deriving a shape from its owner, or typing a generic
+- [02]-[SCHEMA](references/schema.md): Load when writing a schema, codec, model variant, recursive union, optional field, or compiled parser
+- [03]-[EXPRESSIONS](references/expressions.md): Load when composing a pipeline, matcher, `Filter`, predicate, dispatch table, or `Effect.fn` function
+- [04]-[RESULTS](references/results.md): Load when typing an outcome, declaring or recovering an error, accumulating failures, or wrapping a throw
+- [05]-[DATA](references/data.md): Load when writing a state transition, collection, optic, order, reducer, digest, domain value, or diff
+- [06]-[SERVICES](references/services.md): Load when declaring a service, configuration, scoped resource, layer graph, or managed runtime
+- [07]-[CONCURRENCY](references/concurrency.md): Load when forking fibers, running streams or transactions, coordinating work, caching, or scheduling
+- [08]-[ALGORITHMS](references/algorithms.md): Load when building a graph, trie, hash ring, code generator, tree fold, fixed point, or span edit
 
 ## [01]-[SEQUENCE]
 
@@ -38,12 +38,12 @@ Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptional
 |  [03]   | Paired booleans, or a tag beside optional fields           | One `Schema.TaggedUnion` case per state with its own fields           |
 |  [04]   | `key?: T \| undefined`                                     | `Schema.optionalKey`, or a case where absence names a state           |
 |  [05]   | `as unknown as T`, `any`, `!`                              | Decoder, refinement, or signature that proves the type                |
-|  [06]   | String compared or split to choose behavior                | Literal union or `Schema.TemplateLiteralParser`, decoded once         |
-|  [07]   | `switch` or `if` chain on a literal                        | Table read by key, or `Match.tagsExhaustive` on a tagged union        |
-|  [08]   | Flag parameter                                             | Case of the input union, or one named operation per mode              |
+|  [06]   | String compared, split, or reparsed to choose behavior     | Owner's union or `Schema.TemplateLiteralParser`, decoded once         |
+|  [07]   | `switch`, `if` chain, or a literal tested at a second site | One table row per case read at each site, or `Match.tagsExhaustive`   |
+|  [08]   | Flag parameter                                             | Case of the input union, or the differing step passed as a function   |
 |  [09]   | `Option.isSome(x) ? f(x.value) : z`                        | `Option.match`, `Option.map`, or `Option.all` of both                 |
 |  [10]   | `Option` match with `Function.constVoid` callback          | Pure fold reported once at boundary, or predicate on shared adapter   |
-|  [11]   | `Match.type`, `Schema.is`, `RegExp` per call               | Bind at module or init scope, outside loops, recursion, and callbacks |
+|  [11]   | Matcher, `Schema.is`, `decode*`, `RegExp`, or set per call | Bind at module or init scope, per-call values as `Match.fn` arguments |
 |  [12]   | `for` and `while` loops, `.push`                           | Member naming the loop shape                                          |
 |  [13]   | `Readonly<{ … }>`                                          | `readonly` on each property                                           |
 |  [14]   | `Effect.acquireUseRelease` around known steps              | `Effect.acquireRelease` or `acquireDisposable` under `Effect.scoped`  |
@@ -52,25 +52,18 @@ Code compiles under `erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptional
 
 ## [03]-[CONTROL_FLOW]
 
-Conditionals fitting a row take its member, and other two-arm choices stay one ternary:
+Conditionals fitting a row take its member, and every other choice is one ternary returning each value its test decides:
 
-| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                     |
-| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------- |
-|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`           |
-|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                  |
-|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary   |
-|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)`, `Struct.pick(owner, ['x'])`, `Record.getSomes({ x })`  |
-|  [05]   | `Array.isArray(x) ? x : [x]`               | `Array.ensure(x)`                                                                |
-|  [06]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`, a ternary over another value     |
-|  [07]   | Invalid input refused by a guard           | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail` |
-
-Statements deciding whether work runs stay statements, as a combinator drops type narrowing and hides its condition:
-
-| [INDEX] | [COMBINATOR]                                             | [STATEMENT]                                                                  |
-| :-----: | :------------------------------------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | `Effect.when(run, Effect.succeed(test))`                 | `if (test) { yield* run; }`, `Effect.when` for a condition that is an effect |
-|  [02]   | `Option.match` or `Option.map` with an arm doing nothing | `if (Option.isSome(found)) { yield* run(found.value); }`                     |
-|  [03]   | Main path nested in an `onSome` or `onSuccess` arm       | `if (Option.isNone(found)) { return yield* error; }` before it               |
+| [INDEX] | [NATIVE]                                   | [EXPRESSION]                                                                          |
+| :-----: | :----------------------------------------- | :------------------------------------------------------------------------------------ |
+|  [01]   | `a > b ? a : b`, range clamps              | `Number.max`, `Number.clamp`, `Order.max(order)`, `Order.clamp(order)`                |
+|  [02]   | `xs.length === 0 ? z : f(xs)`              | `Array.match({ onEmpty, onNonEmpty })`, its arm typed non-empty                       |
+|  [03]   | `x === undefined ? z : f(x)`               | `UndefinedOr.match`, `UndefinedOr.map`, `Option.fromNullishOr` at the boundary        |
+|  [04]   | `x === undefined ? [] : [x]` or `{ x }`    | `Array.fromNullishOr(x)`, `Struct.pick(owner, ['x'])`, `Record.getSomes({ x })`       |
+|  [05]   | `Array.isArray(x) ? x : [x]`               | `Array.ensure(x)`                                                                     |
+|  [06]   | `test(x) ? Option.some(x) : Option.none()` | `Option.liftPredicate`, `Result.liftPredicate`, a ternary where the test takes no `x` |
+|  [07]   | `x === y ? Option.none() : Option.some(x)` | `Option.liftPredicate(x, (v) => v !== y)`                                             |
+|  [08]   | Invalid input refused by a guard           | `Schema.makeFilter` in the decoder, `Result.filterOrFail`, `Effect.filterOrFail`      |
 
 ## [04]-[OUTCOMES]
 
@@ -89,7 +82,7 @@ Absence, failure, and termination each have a type in the signature:
 
 Module boundaries stay flat, erasable, and free of side effects:
 - Imports name members of a package root (`import { Effect } from 'effect'`)
-- Evaluation declares values alone, IO and caches starting inside a service's `make`
+- Evaluation declares values alone, and IO, caches, and host listener sets start inside a service's `make`
 - Erasable declarations: unions and `const` records for enums, modules for namespaces, class fields for parameter properties
 - Shared modules take product facts, schemas, and paths as arguments
 

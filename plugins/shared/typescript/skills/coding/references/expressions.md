@@ -22,7 +22,7 @@ const commission = flow(Number.sumAll, share(0.15));
 
 ## [02]-[PATTERN_MATCHING]
 
-Matchers bind once at module or init scope, outside loops, recursion, and callbacks, taking conditions past the tag before exhaustive cases:
+`Match.type` and `Match.fn` build one matcher value, testing nested object patterns past the tag before exhaustive cases:
 
 ```ts
 import { Match, Number, Schema, Struct } from 'effect';
@@ -40,7 +40,7 @@ const fee = Match.type<typeof Payment.Type>().pipe(
 
 - Tags alone take the union's own `match` or `$match`, `Match.typeTags<T>()` for a union without one, and `Match.valueTags(x, cases)` inline
 - `Match.discriminatorsExhaustive('kind')` closes unions keyed by another property, `Match.literalsExhaustive` literal unions
-- `Match.fn((order, weight) => order.kind)` matches a projection and forwards every argument to its arms after the matched value
+- `Match.fn((order: Order, weight: number) => order.kind)` hands arms the kind, then `order` and `weight`, so one matcher bound once serves every call
 - `Match.withReturnType<A>()` right after the opener holds each arm to one type
 - `Match.whenFilter` narrows by a `Filter` and leaves its input unmatched in the type, so its matcher closes with `orElse`, `option`, or `result`
 - `Match.whenOr`, `whenAnd`, `not`, and `tagStartsWith` join patterns inside one arm
@@ -64,7 +64,8 @@ const labels = (entries: ReadonlyArray<Entry>) => Array.filterMap(entries, urgen
 
 - `Array.partition` and `Effect.catchFilter` take the same filter
 - `Filter.fromPredicateOption` lifts an `Option` mapper, and `Result.fromNullishOr(Function.constVoid)` drops nullish items in `Array.filterMap`
-- `Record.getSomes({ a, b })` omits `None` fields for exact-optional spreads, and `Array.ensure` wraps single values and preserves arrays
+- `Array.filterMap(results, flow(Result.filterOrFail(test, Function.constVoid), Result.map(f)))` keeps and maps successes passing `test` in one pass
+- `Record.getSomes({ a, b })` omits `None` fields for exact-optional spreads
 - `Filter.compose` keeps each step's failure, `composePassthrough` fails with the original input
 - `Filter.zip`, `andLeft`, and `andRight` join filters over one input, and `Filter.or` tries the next once one fails
 - `Filter.makeEffect` tests by an effect, and `toOption`, `toResult`, and `toPredicate` convert a filter for other callers
@@ -96,7 +97,7 @@ const band = (count: number) =>
 - Tables own their key union (`keyof typeof Quotas`), and `Tier` decodes a raw string into one
 - Choices over a pair nest `Record<A, Record<B, Row>>`, read by both keys
 
-## [05]-[EFFECT_FUNCTIONS_AND_ITERATION]
+## [05]-[EFFECT_FUNCTIONS]
 
 Effectful functions are generators with their pipeline as trailing arguments, each receiving the effect and the call's arguments:
 
@@ -114,18 +115,5 @@ const load = Effect.fn('Catalog.load')(
 );
 ```
 
-- `Effect.fn('Service.operation')` adds a span and stack frames to public operations, `Effect.fnUntraced` serves inner helpers
+- Public operations take `Effect.fn('Service.operation')` for a span and stack frames, and inner helpers take `Effect.fnUntraced`
 - `Effect.fnUntracedEager` runs yielded synchronous steps at the call and defers from the first asynchronous one
-
-Each loop shape has one member that threads its state or ends it:
-
-| [INDEX] | [SHAPE]                       | [MEMBER]                                                                    |
-| :-----: | :---------------------------- | :-------------------------------------------------------------------------- |
-|  [01]   | Running value, threaded state | `Array.scan`, `Array.mapAccum`, `Stream.scan`, `Stream.mapAccum`            |
-|  [02]   | Generate until stop           | `Array.unfold`, `Iterable.unfold`, `Stream.paginate` for effectful pages    |
-|  [03]   | Prefixes, runs, windows       | `Array.span`, `groupWith`, `chunksOf`, `window`, `Array.chop`               |
-|  [04]   | Buckets, counts, splits       | `Array.groupBy`, `countBy`, `partition`, `separate`                         |
-|  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper, `Iterable.filterMapWhile`        |
-|  [06]   | Lazy or lockstep pull         | `Iterator.zipKeyed`, `Iterator.concat`, then `.filter`, `.take`, `.toArray` |
-|  [07]   | Effect per element            | `Effect.forEach`, `Stream.mapEffect`, each with `concurrency`               |
-|  [08]   | Effect until a condition      | `Effect.repeat` with `until` or a `Schedule`                                |

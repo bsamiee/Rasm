@@ -20,25 +20,27 @@ Workers and other Fetch hosts leave `request.upgrade` unsupported, so a handler 
 import { Effect } from 'effect';
 import { Socket } from 'effect/socket';
 
-const upgraded = (context: ExecutionContext, session: (socket: Socket.Socket) => Effect.Effect<void>) => {
-    const { 0: client, 1: server } = new WebSocketPair();
-    server.accept();
-    context.waitUntil(
-        Socket.fromWebSocket(
-            Effect.acquireRelease(Effect.succeed(server), () => Effect.sync(() => server.close(1000))),
-            { disableReconnects: true },
-        ).pipe(
-            Effect.flatMap(session),
-            Effect.scoped,
-            Effect.catchCause((cause) => Effect.logError('Session failed', cause)),
-            Effect.runPromise,
+const upgraded = Effect.fnUntraced(function* (context: ExecutionContext, session: (socket: Socket.Socket) => Effect.Effect<void>) {
+    const { 0: client, 1: server } = yield* Effect.sync(() => new WebSocketPair());
+    yield* Effect.sync(() => server.accept());
+    yield* Effect.sync(() =>
+        context.waitUntil(
+            Socket.fromWebSocket(
+                Effect.acquireRelease(Effect.succeed(server), () => Effect.sync(() => server.close(1000))),
+                { disableReconnects: true },
+            ).pipe(
+                Effect.flatMap(session),
+                Effect.scoped,
+                Effect.catchCause((cause) => Effect.logError('Session failed', cause)),
+                Effect.runPromise,
+            ),
         ),
     );
     return new Response(null, { status: 101, webSocket: client });
-};
+});
 ```
 
-- `fetch` sends requests with an `Upgrade: websocket` header here, and every other to `HttpRouter.toWebHandler`
+- `fetch` runs `upgraded` for a request with an `Upgrade: websocket` header, and sends every other to `HttpRouter.toWebHandler`
 - `socket.writer` waits for an open `socket.reader`, so a session acquires its reader first
 - `waitUntil` keeps the Worker alive until its session ends
 - Durable Objects accept through `ctx.acceptWebSocket(server)` and read `webSocketMessage`, which lets an idle object hibernate

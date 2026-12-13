@@ -57,22 +57,22 @@ const assign = (names: ReadonlyArray<string>, slots: number) =>
 `Codegen.Module` names declarations, writes imports, and orders definitions by their dependencies:
 
 ```ts
-import { Codegen, Schema, SchemaRepresentation, UndefinedOr } from 'effect';
+import { Codegen, Schema, SchemaRepresentation, UndefinedOr, pipe } from 'effect';
 
-const decoderModule = (name: string, schema: Schema.Top) => {
-    const module = new Codegen.Module();
-    const decode = module.declare(`decode${name}`);
-    const { representation, references } = SchemaRepresentation.toRepresentation(schema.ast);
-    return UndefinedOr.map(module.addSchemas({ [name]: representation }, { references }).get(name), (binding) =>
-        module
-            .define(
-                decode,
-                [Codegen.code`export const ${decode} = ${Codegen.importNamed('effect', 'Schema')}.decodeUnknownResult(${binding})`],
-                [binding],
-            )
-            .print(),
+const decoderModule = (name: string, schema: Schema.Top) =>
+    pipe({ module: new Codegen.Module(), ...SchemaRepresentation.toRepresentation(schema.ast) }, ({ module, representation, references }) =>
+        UndefinedOr.map(module.addSchemas({ [name]: representation }, { references }).get(name), (binding) =>
+            pipe(module.declare(`decode${name}`), (decode) =>
+                module
+                    .define(
+                        decode,
+                        [Codegen.code`export const ${decode} = ${Codegen.importNamed('effect', 'Schema')}.decodeUnknownResult(${binding})`],
+                        [binding],
+                    )
+                    .print(),
+            ),
+        ),
     );
-};
 ```
 
 - `module.declare(name)` renames on a collision, `{ exact: true }` throws on one, and `module.scope(parent)` opens a nested scope
@@ -147,19 +147,20 @@ interface Edit {
     readonly end: number;
     readonly text: string;
 }
-const splice = (source: string, edits: ReadonlyArray<Edit>) => {
-    const sorted = Array.sort(edits, Order.Struct({ start: Number.Order, end: Number.Order }));
-    return Option.match(
-        Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end),
-        {
-            onNone: () => {
-                const [cursor, chunks] = Array.mapAccum(sorted, 0, (at, { start, end, text }) => [end, source.slice(at, start) + text]);
-                return Result.succeed(chunks.join('') + source.slice(cursor));
+const splice = (source: string, edits: ReadonlyArray<Edit>) =>
+    pipe(Array.sort(edits, Order.Struct({ start: Number.Order, end: Number.Order })), (sorted) =>
+        Option.match(
+            Array.findFirst(Array.window(sorted, 2), ([left, right]) => right.start < left.end),
+            {
+                onNone: () =>
+                    pipe(
+                        Array.mapAccum(sorted, 0, (at, { start, end, text }) => [end, source.slice(at, start) + text]),
+                        ([cursor, chunks]) => Result.succeed(chunks.join('') + source.slice(cursor)),
+                    ),
+                onSome: Result.fail,
             },
-            onSome: Result.fail,
-        },
+        ),
     );
-};
 ```
 
 - `Iterable.scan` in place of `Iterable.reduce` keeps a value per round

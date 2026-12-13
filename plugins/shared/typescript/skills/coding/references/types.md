@@ -78,6 +78,7 @@ Types derive from the declaration owning them:
 |  [06]   | `const Table = { … } as const`                 | `keyof typeof Table`                               | Separate key list           |
 
 - Companion type and value share one name (`type Modes = typeof Modes.Type`), so one `export { Modes }` serves both positions
+- Typed host values take the host's own type, indexed where it nests (`NonNullable<RegExpExecArray['groups']>`)
 - Untyped host objects take an interface of the members called, refined once at the boundary
 
 ## [05]-[VARIANCE_AND_GENERICS]
