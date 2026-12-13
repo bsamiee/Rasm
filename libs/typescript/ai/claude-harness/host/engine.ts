@@ -107,12 +107,9 @@ function makeEngine(
         yield* band.pipe(
             Option.map((rows) =>
                 Effect.addFinalizer(() =>
-                    Effect.gen(function* () {
-                        const groups = Record.values(yield* Ref.getAndSet(rows, {}));
-                        if (Array.isReadonlyArrayNonEmpty(groups)) {
-                            yield* Effect.sync(() => $.ui.invalidate('ui.render')).pipe(Effect.andThen(Effect.forEach(Array.dedupe(groups.flatMap(Record.keys)), (key) => Effect.exit(notify(key, Option.none())))), Effect.flatMap(Exit.asVoidAll));
-                        }
-                    }).pipe(
+                    Ref.getAndSet(rows, {}).pipe(
+                        Effect.map((shown) => Array.dedupe(Record.values(shown).flatMap(Record.keys))),
+                        Effect.filterOrElse(Array.isReadonlyArrayEmpty, (keys) => Effect.sync(() => $.ui.invalidate('ui.render')).pipe(Effect.andThen(Effect.forEach(keys, (key) => Effect.exit(notify(key, Option.none())))), Effect.flatMap(Exit.asVoidAll))),
                         Effect.uninterruptible,
                         Semaphore.withPermit(bandPermits),
                         Effect.catchCause((cause) => Effect.logWarning('band clear failed', cause)),
@@ -143,12 +140,12 @@ function makeEngine(
                     Band: Effect.fnUntraced(
                         function* ({ group, rows }) {
                             const held = yield* Effect.fromOption(band, () => HarnessError.of({ _tag: 'Unconfigured' }, `band group ${group}`));
-                            const shown = yield* Ref.get(held);
-                            const previous = shown[group] ?? {};
-                            yield* Ref.set(held, Record.isEmptyReadonlyRecord(rows) ? Record.remove(shown, group) : Record.set(shown, group, rows));
-                            if (!SAME_ROWS(rows, previous)) {
-                                yield* Effect.sync(() => $.ui.invalidate('ui.render'));
-                            }
+                            const previous = yield* Ref.modify(held, (shown) => [shown[group] ?? {}, Record.isEmptyReadonlyRecord(rows) ? Record.remove(shown, group) : Record.set(shown, group, rows)]).pipe(
+                                Effect.filterOrElse(
+                                    (shown) => SAME_ROWS(rows, shown),
+                                    (changed) => Effect.sync(() => $.ui.invalidate('ui.render')).pipe(Effect.as(changed)),
+                                ),
+                            );
                             yield* Exit.asVoidAll(yield* Effect.forEach(Record.keys(Record.difference(rows, previous)), (key) => Effect.exit(notify(key, Record.get(rows, key)))));
                         },
                         Effect.uninterruptible,

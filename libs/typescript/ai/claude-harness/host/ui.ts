@@ -221,11 +221,12 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                             : Effect.gen(function* () {
                                   const placed = Array.some(yield* listPanes, ({ id, isPlaced }) => id === pane.id && isPlaced);
                                   const settled = PubSub.take(yield* PubSub.subscribe(drawn)).pipe(Effect.repeat({ until: (id) => id === pane.id }));
-                                  const opened = yield* open;
-                                  if (opened.isPlaced && opened.origin === undefined) {
-                                      yield* (placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled))).pipe(Effect.andThen(HostCall.engine('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })));
-                                  }
-                                  return opened;
+                                  return yield* open.pipe(
+                                      Effect.filterOrElse(
+                                          (opened) => !opened.isPlaced || opened.origin !== undefined,
+                                          (opened) => (placed ? Effect.void : settled.pipe(Effect.andThen(invalidateRender), Effect.andThen(settled))).pipe(Effect.andThen(HostCall.engine('ui.scroll', pane.id, { run: () => $.ui.scroll({ ...reveal, in: pane.id }), refusal: Struct.get('deny') })), Effect.as(opened)),
+                                      ),
+                                  );
                               });
                     }, Effect.scoped),
                     close: (pane: PaneCloseArgs) => HostCall.engine('ui.close', pane.id, () => $.ui.close(pane)),
@@ -282,9 +283,7 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                                         Option.orElse(() => synced.over),
                                         Option.match({ onNone: () => HostCall.engine('theme.clear', plugin, () => $.theme.clear()), onSome: (held) => HostCall.engine('theme.set', plugin, () => $.theme.set(held.attributes)) }),
                                     );
-                                    if (synced.previews.includes(entry)) {
-                                        yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Array.last(synced.previews).pipe(Option.contains(entry)) ? restore : Effect.void));
-                                    }
+                                    yield* Ref.set(themeState, { ...synced, previews: remaining }).pipe(Effect.andThen(Array.last(synced.previews).pipe(Option.contains(entry)) ? restore : Effect.void));
                                 },
                                 Effect.uninterruptible,
                                 themeLock,

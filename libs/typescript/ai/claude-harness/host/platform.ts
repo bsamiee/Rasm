@@ -148,17 +148,15 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         }, Effect.scoped),
     );
     const spawner = ChildProcessSpawner.make(
-        Effect.fnUntraced(function* (command: ChildProcess.Command) {
-            if (!ChildProcess.isStandardCommand(command)) {
-                return yield* unsupportedOption('ChildProcess', 'spawn', 'pipeline');
-            }
-            const { command: program, args, options } = command;
-            if ((options.shell ?? false) !== false) {
-                return yield* unsupportedOption('ChildProcess', 'spawn', 'shell');
-            }
-            if (options.additionalFds !== undefined) {
-                return yield* unsupportedOption('ChildProcess', 'spawn', 'descriptors past stderr');
-            }
+        Effect.fnUntraced(function* (spawned: ChildProcess.Command) {
+            const { command, args, options } = yield* spawned.pipe(
+                Result.liftPredicate(ChildProcess.isStandardCommand, () => unsupportedOption('ChildProcess', 'spawn', 'pipeline')),
+                Result.filterOrFail(
+                    ({ options: given }) => (given.shell ?? false) === false && given.additionalFds === undefined,
+                    ({ options: given }) => unsupportedOption('ChildProcess', 'spawn', given.additionalFds === undefined ? 'shell' : 'descriptors past stderr'),
+                ),
+                Effect.fromResult,
+            );
             const config = Match.value(options.stdin).pipe(
                 Match.when(Predicate.hasProperty('stream'), (stdin) => stdin),
                 Match.orElse((stream) => ({ stream, endOnDone: true })),
@@ -172,9 +170,9 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                 stderr: resolveOutput(options.stderr),
             });
             const [set, unset] = Record.partition(options.env ?? {}, (value) => UndefinedOr.match(value, { onUndefined: () => Result.failVoid, onDefined: (word) => Result.succeed(revealWord(word)) }));
-            const words = [program, ...args.map(revealWord)];
+            const words = [command, ...args.map(revealWord)];
             const { token, pid } = yield* Effect.acquireRelease(
-                HostCall.platform('process.open', program, () =>
+                HostCall.platform('process.open', command, () =>
                     $.process.open({
                         ...(options.env !== undefined && options.extendEnv !== true
                             ? { argv: ['env', '-i', '--', ...Record.collect(set, (name, value) => `${name}=${value}`), ...words] }
@@ -182,22 +180,22 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
                         ...UndefinedOr.map(options.cwd, (cwd) => ({ cwd })),
                     }),
                 ),
-                (opened) => Effect.ignore(HostCall.platform('process.close', program, () => $.process.close({ token: opened.token }))),
+                (opened) => Effect.ignore(HostCall.platform('process.close', command, () => $.process.close({ token: opened.token }))),
             );
             const send = (bytes: Uint8Array) =>
                 bytes.byteLength > 0
                     ? Effect.forEach(
                           Array.makeBy(Math.ceil(bytes.byteLength / CHUNK_LIMIT), (index) => bytes.subarray(index * CHUNK_LIMIT, (index + 1) * CHUNK_LIMIT)),
-                          (slice) => HostCall.platform('process.send', program, () => $.process.send({ token, base64: slice.toBase64() })),
+                          (slice) => HostCall.platform('process.send', command, () => $.process.send({ token, base64: slice.toBase64() })),
                           { discard: true },
                       )
                     : Effect.void;
-            const endInput = Effect.ignore(HostCall.platform('process.end', program, () => $.process.end({ token })));
+            const endInput = Effect.ignore(HostCall.platform('process.end', command, () => $.process.end({ token })));
             const endOnDone = (config.endOnDone ?? true) ? endInput : Effect.void;
             const exit = yield* Deferred.make<ProcessSpawnResult, PlatformError.PlatformError>();
             const running = exit.pipe(Deferred.isDone, Effect.map(Boolean.not));
-            const signalChild = (signal: ChildSignal['signal']) => HostCall.platform('process.signal', program, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
-            yield* HostCall.platform('process.read', program, () => $.process.read({ token, as: 'bytes' })).pipe(
+            const signalChild = (signal: ChildSignal['signal']) => HostCall.platform('process.signal', command, () => $.process.signal({ token, signal, to: 'group' })).pipe(Effect.catch((error) => Effect.when(error, running)));
+            yield* HostCall.platform('process.read', command, () => $.process.read({ token, as: 'bytes' })).pipe(
                 Effect.flatMap((piece) =>
                     Match.value(piece).pipe(
                         Match.when({ exit: Match.defined }, (ended) => exit.pipe(Deferred.succeed(ended.exit), Effect.as(true))),
@@ -215,7 +213,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
             return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(pid ?? 0),
                 exitCode: Effect.flatMap(ended, (result) =>
-                    Effect.fromOption(Option.fromNullOr(result.code), () => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: program, description: `ended by ${result.signal}`, cause: result })).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
+                    Effect.fromOption(Option.fromNullOr(result.code), () => PlatformError.systemError({ _tag: 'Unknown', module: 'ChildProcess', method: 'exitCode', pathOrDescriptor: command, description: `ended by ${result.signal}`, cause: result })).pipe(Effect.map(ChildProcessSpawner.ExitCode)),
                 ),
                 exitStatus: Effect.map(ended, ({ code, signal }): ChildProcessSpawner.ExitStatus =>
                     Option.match(Option.fromNullOr(code), { onNone: () => ({ _tag: 'Signaled', signal: Option.fromNullOr(signal).pipe(Option.flatMap(Signal.parse), Option.getOrElse(Function.constant('SIGTERM' as const))) }), onSome: (status) => ({ _tag: 'Exited', code: ChildProcessSpawner.ExitCode(status) }) }),
