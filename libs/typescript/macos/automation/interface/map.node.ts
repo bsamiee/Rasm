@@ -468,22 +468,11 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         return {
             present: SynchronizedRef.get(state),
             observe: Effect.fn('InterfaceMap.observe')(function* (read: typeof Element.Observation.Type) {
-                const changes = yield* change((map) => map.observe(read, user));
-                if (Array.isReadonlyArrayNonEmpty(changes)) {
-                    yield* Effect.logDebug('interface map changed').pipe(
-                        Effect.annotateLogs({
-                            bundle,
-                            language,
-                            container: read.container,
-                            kind: read.kind,
-                            new: changes.some(({ at }) => at === read.container),
-                            ...Record.map(
-                                Array.groupBy(changes, ({ _tag }): string => _tag),
-                                Array.length,
-                            ),
-                        }),
-                    );
-                }
+                yield* Array.match(yield* change((map) => map.observe(read, user)), {
+                    onEmpty: () => Effect.void,
+                    onNonEmpty: (changes) =>
+                        Effect.logDebug('interface map changed').pipe(Effect.annotateLogs({ bundle, language, container: read.container, kind: read.kind, new: changes.some(({ at }) => at === read.container), ...Record.map(Array.groupBy<Change, string>(changes, Struct.get('_tag')), Array.length) })),
+                });
             }),
             learn: (described: InterfaceDescription) => change((map) => map.learn(described)),
             prove: (proofs: readonly Parameters<InterfaceMap['prove']>[0][]) => change((map) => [undefined, proofs.reduce((proven, proof) => proven.prove(proof), map)] as const),
