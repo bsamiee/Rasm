@@ -25,16 +25,16 @@ minimum-libc-version = { glibc = "2.28" }
 members = [
     "pyopencolorio-stubs",
     "pyopencolorio-stubs-tests",
+    "rasm-bench-darkroom",
     "rasm-blender-bench",
     "rasm-blender-host",
+    "rasm-blender-libraries-bench",
     "rasm-blender-workspace",
     "rasm-darkroom",
-    "rasm-darkroom-bench",
     "rasm-darkroom-tests",
     "rasm-extension",
     "rasm-extension-tests",
     "rasm-imaging",
-    "rasm-imaging-bench",
     "rasm-imaging-tests",
     "rasm-rendering",
     "rasm-rendering-tests",
@@ -1290,6 +1290,33 @@ wheels = [
 ]
 
 [[package]]
+name = "rasm-bench-darkroom"
+version = "0.1.0"
+source = { virtual = "../../../tests/benchmarks/python/blender/darkroom" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-extension" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extra = ["arrays"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-extension" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["arrays"] },
+]
+
+[[package]]
 name = "rasm-blender-bench"
 version = "0.1.0"
 source = { virtual = "../../../tests/benchmarks/python/blender/extension" }
@@ -1341,6 +1368,43 @@ requires-dist = [
     { name = "rasm-extension" },
     { name = "rasm-records" },
     { name = "rasm-testing", extras = ["arrays", "ocio"] },
+]
+
+[[package]]
+name = "rasm-blender-libraries-bench"
+version = "0.1.0"
+source = { virtual = "../../../tests/benchmarks/python/blender/libraries" }
+dependencies = [
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "psdtags" },
+    { name = "pytest" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extra = ["arrays", "ocio"] },
+    { name = "tifffile" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "colour-science" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "opencolorio" },
+    { name = "openimageio" },
+    { name = "psdtags" },
+    { name = "pytest" },
+    { name = "rasm-imaging" },
+    { name = "rasm-records" },
+    { name = "rasm-rendering" },
+    { name = "rasm-testing", extras = ["arrays", "ocio"] },
+    { name = "tifffile" },
 ]
 
 [[package]]
@@ -1426,33 +1490,6 @@ requires-dist = [
     { name = "rasm-records" },
     { name = "rasm-rendering" },
     { name = "scipy" },
-]
-
-[[package]]
-name = "rasm-darkroom-bench"
-version = "0.1.0"
-source = { virtual = "../../../tests/benchmarks/python/blender/darkroom" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-extension" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extra = ["arrays"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "pytest" },
-    { name = "rasm-blender-host" },
-    { name = "rasm-extension" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["arrays"] },
 ]
 
 [[package]]
@@ -1626,43 +1663,6 @@ requires-dist = [
     { name = "rasm-records", editable = "../data/records" },
     { name = "scikit-image", specifier = "<0.27rc1" },
     { name = "scipy" },
-    { name = "tifffile" },
-]
-
-[[package]]
-name = "rasm-imaging-bench"
-version = "0.1.0"
-source = { virtual = "../../../tests/benchmarks/python/blender/imaging" }
-dependencies = [
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "psdtags" },
-    { name = "pytest" },
-    { name = "rasm-imaging" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extra = ["arrays", "ocio"] },
-    { name = "tifffile" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "colour-science" },
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "numpy" },
-    { name = "opencolorio" },
-    { name = "openimageio" },
-    { name = "psdtags" },
-    { name = "pytest" },
-    { name = "rasm-imaging" },
-    { name = "rasm-records" },
-    { name = "rasm-rendering" },
-    { name = "rasm-testing", extras = ["arrays", "ocio"] },
     { name = "tifffile" },
 ]
 
