@@ -40,29 +40,23 @@ const upgrade = executor(
         const fs = yield* FileSystem.FileSystem;
         const shell = { cwd: resolve(root, options.cwd), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const words = options.dryRun ? ['--dry-run'] : [];
-        const mutate = (argv: readonly string[]) => (options.dryRun ? Console.log(`would run: ${argv.join(' ')}`) : run(argv, shell));
-        yield* Effect.forEach(
-            Array.filter([['cargo', 'dylint', 'upgrade', '--quiet']], () => options.dylint),
-            mutate,
-            { discard: true },
-        );
+        const mutate = (argv: readonly [string, ...string[]]) => (options.dryRun ? Console.log(`would run: ${argv.join(' ')}`) : run(argv, shell));
+        yield* options.dylint ? mutate(['cargo', 'dylint', 'upgrade', '--quiet']) : Effect.void;
         yield* run(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
         const metadata = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: shell.cwd }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Metadata)));
         const manifest = join(metadata.workspace_root, 'Cargo.toml');
         const { workspace } = yield* Toml.parse(yield* fs.readFileString(manifest)).pipe(Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(Catalog)));
         const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, Schema.is(CatalogEntry)), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
         const required = Array.groupBy([...metadata.packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === 'registry+https://github.com/rust-lang/crates.io-index')), ...shared], Struct.get('name'));
-        const names = Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('='))));
-        const releases = yield* Effect.forEach(names, (name) => readReleases(name, { cwd: shell.cwd }), { concurrency: 16 });
-        const selected = Array.zip(names, releases).flatMap(([name, held]) => {
-            const offered = held.filter(({ yanked }) => !yanked);
-            return Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version)).pipe(
+        const releases = yield* Effect.forEach(Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('=')))), (name) => readReleases(name, { cwd: shell.cwd }).pipe(Effect.map((held) => [name, held.filter(({ yanked }) => !yanked)] as const)), { concurrency: 16 });
+        const selected = releases.flatMap(([name, offered]) =>
+            Array.findFirst(offered, ({ version }) => !SemVer.isPrerelease(version)).pipe(
                 Option.flatMap(({ version }) => Release.selectNewest(version, offered)),
                 Option.match({ onNone: Array.empty<string>, onSome: ({ version }) => ['--package', `${name}@${SemVer.format(version)}`] }),
-            );
-        });
+            ),
+        );
         yield* Array.match(selected, { onEmpty: () => Effect.void, onNonEmpty: (packages) => run(['cargo', 'upgrade', '--incompatible', 'allow', ...packages, ...words], shell) });
-        yield* mutate(['tombi', 'format', '--quiet', ...Array.dedupe([manifest, ...metadata.packages.map(Struct.get('manifest_path'))])]).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
+        yield* Effect.catchReason(mutate(['tombi', 'format', '--quiet', ...Array.dedupe([manifest, ...metadata.packages.map(Struct.get('manifest_path'))])]), 'PlatformError', 'NotFound', () => Effect.void);
         yield* run(['cargo', 'update', ...words], shell);
     },
 );
