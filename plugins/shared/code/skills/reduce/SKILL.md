@@ -37,7 +37,7 @@ Target `$target` (first argument, else path named in request) sets what sessions
 Skills load before first read of code, every matching line:
 - Language: coding skill and core package skills of its language reference, always, whatever the target imports today
 - Packages: skill of each package replacing hand-written target code, imported or not, as passes add it
-- Host: coding skill of host running code (`blender:coding` with Blender skills for each part it writes, `adobe:coding`, `modern-web-guidance:chrome-extensions`)
+- Host: coding skill of host running code (`blender:coding` with Blender skills per part, `adobe:coding`, `modern-web-guidance:chrome-extensions`)
 - Tests: `code:test` and language testing skill, for suite targets and passes changing suites
 - Text: `writing:names` and `writing:prose`, for each name, message, and description passes write
 - Sources: `search:code` for dependency members at their installed release, `tool:inspect` for host facts documentation lacks
@@ -67,8 +67,8 @@ Passes start once the read ends, and large files reach their smaller form across
 Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view:
 - Size: one form of finding (forwarded aliases, name pairs, wrappers) across every target file, with every reader and like-work site
 - Upstream: causes upstream move their unit there, every consumer rebuilt in one pass before any downstream change
-- Products: like work in more than one product goes to one member of their field's library, never one product importing another
-- Forks: representations only capability, policy, or preference decides go to `sazandeh:ask` with each option's cost once their pass begins
+- Products: capability another product would need goes to its field's library on first write, products holding content, configuration, and composition
+- Forks: representations only user preference decides go to `sazandeh:ask` with each option's cost, evidence deciding every other
 - Delegation: one agent and map per unit, units sharing one declaration or manifest running in turn
 
 ## [05]-[READ]
@@ -97,7 +97,7 @@ Unit declarations each take one row before any edit: name, kind, visibility, and
 Visibility levels narrow without removing capability:
 - File-private: declaration its own file reads alone
 - Package-internal: TypeScript export no package entry lists, C# `internal`, Rust `pub(crate)`, Swift `internal`
-- Public: package entry export a reader outside the package reads (code, doc, or skill), C# `public`, Rust items the crate root reaches, Swift `public`
+- Public: package entry export read outside the package (code, doc, or skill), C# `public`, Rust items the crate root reaches, Swift `public`
 - Entry-listed: TypeScript export of a file a package entry lists that no outside reader reads, package-internal in substance and public in reach
 
 Readers resolve by symbol identity through each language's compiler tools its reference names, and `rg -nw` finds literals, comments, strings, and non-code mentions (docs, skills, manifests) alone. Readers decide shape:
@@ -114,11 +114,8 @@ Like work is code doing another declaration's job without reading it, found by b
 - Copy written without search -> copy deleted, its readers rebuilt on the original
 
 Constraints divide by their source:
-- External validator, store checker, host loader, or compiler error -> one probe records its rule for named construct, rebuilds kept inside rule
-- Repository checker flagging improved code -> 2 agents briefed separately judge rule or change from the skill's goal and both forms
-- Agents disagreeing -> rule stays, and user decides through `sazandeh:ask`
-- Rule wrong -> check removed, rule file deleted, or checker rebuilt to flag real defects alone, in its own pass
-- Custom checker (ruff and refurb rule sets, clippy and dylint lints, ast-grep rules, analyzer configs) -> reviewed every time
+- External validator, store checker, host loader, or compiler error -> its rule read from its source or documentation, rebuilds kept inside rule
+- Repository rule (lint, rule set, ast-grep rule, analyzer setting) flagging improved code -> rebuilt to flag real defects or deleted, in its own pass
 - Published tool's own rule -> its documentation and source read before its configuration changes
 
 ## [07]-[CATEGORIES]

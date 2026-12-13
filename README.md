@@ -77,13 +77,14 @@ Rasm/
 ## [02]-[PRINCIPLES]
 
 - Each fact sits once in the file its tool reads, and every other use derives it
+- Each concern has one mechanism, the same on every machine and in CI
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
 - Checkers report every finding as an error
 - Each ecosystem pins every version, root tooling included, in its root catalog and lock, and targets build from the committed lock
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
-- Use `docs/Naming.md` for identifier and file casing in every language
+- Use `docs/Naming.md` for identifier, file, and folder names in every language
 - Use `docs/Quality.md` for choosing, writing, and running checks
 
 ## [03]-[DEVELOPMENT_ENVIRONMENTS]
@@ -188,7 +189,7 @@ Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `rasm:upgrade--dotnet` moves
-- Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Installed.Tests:test-host` to assert Metal path-tracing dispatches, and leave it unset during timing runs
+- Set `CYCLES_METAL_PROFILING=1` on `Darkroom.Installed.Tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 - Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmarks
 
 ### [06.1]-[BENCHMARKS]

@@ -4,23 +4,23 @@
 - Run `fd . docs/functional` before writing or reviewing code and read each touched language file in full for functional, expression-oriented design
 - Read `docs/FileOrganization.md` for source file sections, member groups, and section dividers
 
-- Every language uses functional programming: domain logic stays pure and expression-oriented, imperative code stays at system boundaries
+- Every language is functional: pure expression-oriented domain logic over few, rich algebraic types, imperative code at system boundaries alone
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path, and commits hold no breaking marker
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
-- Defects and findings are fixed at their cause, never suppressed, lowered, or guarded
+- Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
 - Tests are written only at user request
 
 ## [01]-[ARCHITECTURE]
 
-[CONCEPT_OVER_INSTANCE]: Libraries encode reusable concepts (degrees of freedom, invariants, and behavior) in place of frozen snapshots, hardcoded presentation, or styled shells lacking interaction contracts:
+[CONCEPT_OVER_INSTANCE]: Libraries are publishable packages any outside project could consume, naming no product or repository, and encode reusable concepts (degrees of freedom, invariants, and behavior) in place of frozen snapshots, hardcoded presentation, or styled shells lacking interaction contracts:
 - Derive outcomes from requirements and rules in place of freezing one caller's literal constants, counts, or layout numbers
 - Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
 - Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
-- Never drop capability because no current consumer reads it; rebuild capability into the new shape
-- Reject cosmetic compliance: mutable folds or callbacks, wrapper chains, helper extractions to appease linters, shallow collapses, or checker swaps
+- Capability only grows: each operation, case, option, and setting stays reachable, read today or not, and half-built features get finished
+- Lines and surface fall only where logic is rebuilt; moved code, helpers, wrappers, aliases, mutable folds, and checker swaps reduce nothing
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, full API depth over shallow wrappers:
 - Close dependency gaps with a package, package configuration, a newer release, or a typed decode at the boundary, never a copy of external types
@@ -36,7 +36,7 @@
 ## [02]-[TOOLING]
 
 [TOOL_ROUTING]:
-- Load the coding skill of each language a change writes or reviews, and `writing:prose` for any text it writes (docs, skills, comments, messages)
+- Load `code:rebuild` and each language's coding skill for code, `code:reduce` for a reduction, and `writing:prose` for any text
 - Use `claudeCodeDocs`/`openaiDeveloperDocs`/`googleDeveloperDocs` MCP for any fact about Claude Code, Codex, or Antigravity, configuration included
 - Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat)
 - Use `Rasad` app to drive all work inside any app except Adobe apps

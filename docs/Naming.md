@@ -1,10 +1,12 @@
 # [NAMING]
 
-Identifier casing per language, taken from each language's own style guide and enforced by its checker.
+Names of identifiers, files, and folders in every language: words from their field's documentation, casing from each language's own style guide, enforced by its checker.
 
 ## [01]-[RULES]
 
 Names follow these rules in every language:
+- Words are the terms the field's documentation uses for the concept a unit holds, a noun for a value and a verb for a function, one word per concept
+- Files and folders name the concept they hold, never a catch-all (`utils`, `helpers`, `common`, `types`), `src`, `internal`, or their parent's word
 - Casing comes from the language's own guide, never a repository variant
 - Checkers fail the build on a name off its casing, so no exception list grows
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
@@ -31,7 +33,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
 - Files take the name of the type they hold (`RenderQueue.cs`)
 - ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rasm_rhino_status.done`)
-- `.config/patches/ClangSharp.patch` prefixes `@` to enum members that are C# keywords, as ClangSharp does for fields (`rasm_rhino_primitive_kind.@object`)
+- `.config/patches/ClangSharp.patch` prefixes `@` to C# keyword enum members, as ClangSharp does for fields (`rasm_rhino_primitive_kind.@object`)
 
 ## [03]-[CPP]
 
@@ -82,12 +84,11 @@ Rust takes these forms:
 ## [08]-[TYPESCRIPT]
 
 TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `rasm/error-class-name`, `rasm/single-export`) and `hk` step `typescript-paths`:
-- `kebab-case` file names, one export per module, and `errors.ts` exporting `*Error` names (`src/`, `internal/`, `index.ts` banned)
+- `kebab-case` file names, one export per module, and `errors.ts` exporting `*Error` names (`index.ts` banned)
 - `PascalCase`: types, interfaces, classes, merged type/value `Schema` structs and `Context.Service` declarations (`RenderQueue`)
 - `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)
 - `UPPER_SNAKE_CASE`: module-scope literal constants (`MAX_SAMPLES`)
 - `#camelCase`: ES private class fields and methods (`#formatValue`), omitting `I` prefixes on interfaces and `_` prefixes on private members
 - Functions use imperative verbs (`read*`, `parse*`, `find*`, `encode*`, `check*`, `with*`); predicates and boolean getters use `is*`/`has*`
-- O(1) derived reads use getters, O(n) queries use methods, child names omit parent folder or package words, and aliases (`as`, `x: x`) stay banned
+- O(1) derived reads use getters, O(n) queries use methods, and aliases (`as`, `x: x`) stay banned
 - Modules and exports omit coined words (`wire`, `admit`, `stance`, `bridge`, `serde`, `paper`, `contract`, `raw`)
-- Names and descriptions omit `utils`, `helpers`, `common`, `misc`, `types`, and `settle`

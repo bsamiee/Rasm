@@ -20,9 +20,9 @@ const READ = `Read in full, every file under a folder: ${GUIDANCE}.`;
 const INTENT = `Each guidance file states its purpose in its opening, a skill in its frontmatter description and a doc in its title and first paragraph, and \`git log --format=%s -- <path>\` shows what its past edits served. A file keeps that purpose and its form: an inventory stays an inventory, a table a table, a form guide a form guide, and the focus sharpens it within that purpose.`;
 
 const RULES = `- Focus: ${focus}
-- Capability only grows: every type, member, parameter, case, option, and setting stays reachable, read today or not; half-built features get finished.
-- Lines and declarations fall because logic is rebuilt, never through an extracted helper, moved code, joined lines, an \`if\` turned ternary, renamed exports, or a placeholder record standing in for a union.
-- Values a package, host, or caller states are read from it, strings never decide behavior, and no pass or allocation is extra.
+- Capability only grows: every operation, case, option, and setting stays reachable, read today or not, and half-built features get finished; a type, member, or parameter restating another's facts goes.
+- Lines, declarations, and exports fall because logic is rebuilt over fewer, richer types named in the field's terms, never through an extracted helper, moved code, joined lines, an \`if\` turned ternary, renamed exports, or a placeholder record standing in for a union.
+- Jobs and values a language, package, host, or caller performs or states come from its member, strings never decide behavior, and no pass or allocation is extra.
 - A changed export takes each consumer in the same edit.
 - Git state stays as it is: the diff against HEAD is the record the next agent reads.`;
 

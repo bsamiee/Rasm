@@ -10,7 +10,7 @@ Rebuilds replace a file's approach, never its spelling: a job the goal does not 
 [REFERENCES]:
 - [01]-[OWNERS](references/owners.md): Read order and commands listing each language's owners and ranking them by a job's words
 
-Agents loading the skill are the adversary of every line they read, their own earlier turns included, and run every step themselves from base to commit. Modes decide the base a pass reads against:
+Agents loading the skill are the adversary of every line they read, earlier turns and passes included, and run every step themselves from base to commit. A pass behind another takes the work it left (structure, then depth, then capability) in place of repeating it. Modes decide the base a pass reads against:
 
 | [INDEX] | [MODE]          | [BASE]                                                   | [EDITS]                                              |
 | :-----: | :-------------- | :------------------------------------------------------- | :--------------------------------------------------- |
@@ -19,10 +19,11 @@ Agents loading the skill are the adversary of every line they read, their own ea
 |  [03]   | File or folder  | `HEAD` with uncommitted edits                            | Each file whole, owner files before their consumers  |
 
 - Build -> each job of a new file maps to its owner before any line is written, and hand code removed across the tree is its measure
-- Behind a writer -> `git diff --name-status <base> -- <paths>` splits added from modified, and with no brief `git log --follow -- <path>` names the writer's first commit per file
+- Behind a writer -> `git diff --name-status <base> -- <paths>` splits added from modified files, `git log --follow` finds the first commit
 - Added files -> wrong whole, rebuilt from purpose, consumers, and behaviors callers receive, never from their own shape or mechanism
 - File sets -> each file read before the first edit, a form repeated across files rebuilt once at the module owning its concept, then files in turn
 - Shared wires -> a wire read in more than one language changes on every side in one change
+- Sources -> a job existing files or studied projects perform starts from a copy of the strongest, rebuilt to this skill with the others' capability
 
 ## [01]-[BASE]
 
@@ -40,7 +41,7 @@ Reading precedes the first edit, as a change made from memory of an API, a summa
 3. Consumers: every reader of each member a pass changes, found by `ast-grep run` and `rg -F`, read to its use
 4. Jobs: each block doing a job by hand (parse, encode, retry, schedule, diff, spawn, format, intercept, correlate, connect), named by verb and object
 5. Owners: step 2 members first, then candidates read per `references/owners.md`
-6. History: `git log --follow --format='%h %s' -- <path>` with each `fix:` subject, and `git log -S '<literal>'` for a form code and readers leave unexplained
+6. History: `git log --follow --format='%h %s' -- <path>` for `fix:` subjects, `git log -S '<literal>'` for a form code and readers leave unexplained
 
 Reading ends in statements editing starts from:
 - Purpose: what each file is for, who calls it, how it runs, each input class it serves, and each declaration's fact
@@ -68,7 +69,7 @@ Each edit takes its rebuild over its bad form:
 |  [04]   | Grammar, schema, protocol list, or enumeration beside its owner's    | Owner member generating it, custom files and steps deleted    |
 |  [05]   | `sd` or a script reshaping code a pass rebuilds                      | Write of a reshaped file, Edit per hunk                       |
 |  [06]   | `sd -F` over sites no read covered                                   | `sd -F` for one literal after each site was read              |
-|  [07]   | Form a validator, checker limit, or compiler refused, base restored  | Language skill's form for it, else next form the rule accepts |
+|  [07]   | Form a compiler or host validator refused, base restored             | Language skill's form for it, else next form it accepts       |
 |  [08]   | Export, constant, row, helper, type, or table added with no reader   | Reader in the same change, code it replaces removed           |
 |  [09]   | Helper, member, constant, or export added for defect fix or new case | Fix or case inside existing member holding it                 |
 |  [10]   | Shared member changed for every consumer, consumers named after      | Every consumer read and rebuilt in the diff, or change scoped |
@@ -238,14 +239,14 @@ Near-identical statements, arms, or rows, depth that rises after it fell, wrappe
 Rewrites keep every behavior of the base and change its shape:
 - Behavior list -> each row of `[02]` takes a site in the rebuilt form, never base code
 - Compiler limit (type-check timeout, crash on a packed expression) -> the language skill's form for that construct, never the base shape by default
-- Checker limit (callback count, generator count) -> the form the language skill names at the limit, a curried member or a generator statement
+- Checker limit (callback count, generator count) on a flat chain -> chain kept, and the limit's rule rebuilt to count nesting alone in its own pass
 
 Nesting counts levels of logic, each a scope a reader holds open through the next:
 - Levels: each nested callback, branch, arm body, and loop scope, read from syntax at any print width
 - Data: value literals, schema and table declarations, markup, test group bodies, and API builder chains count none, their callbacks counted
 - Limit: nesting limit of the project instructions, and each checker's own count from its configuration
 - Ragged: depth rising, falling, and rising again in one member is a chain written as a tree, a defect under the limit
-- Guards: a language's early-exit forms (`guard let`, `let ... else`, `?`, `yield*`) are binding chains and stay
+- Binds: bind operators (`?`, `yield*`, `try`) chain and stay; statement exits (`guard`, `let ... else`, early `return`) join one chain
 
 Members rebuild deepest first, each step taking the earliest form that holds:
 1. Name each level by its step's verb (decode, look up, choose), a level taking more verbs holding more steps
@@ -291,7 +292,7 @@ Algebraic forms hold where a relation is real and are never forced:
 - Relation: quantities a caller computes from each other are one derivation solvable for any of them, a member or file per quantity fails
 - Deliberate: an enum, struct, or nesting stays when a caller branches per variant or it names a real relation, a type naming neither goes
 - Catalog: a standard set callers extend is the generated enumeration beside one validated custom case, never a hand list beside a constructor
-- Helper kept: a generic parameter relating types, a host constraint, a recursion, or a checker limit holds a helper, any other body at its reader
+- Helper kept: a generic parameter relating types, a host constraint, or a recursion holds a helper, any other body at its reader
 
 Strings hold text a reader receives or a host's or wire's fixed token:
 - Logic reading text shape, order, or spelling (a message pattern, a split index, a prefix test) -> the typed source or package predicate
