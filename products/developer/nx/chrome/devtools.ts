@@ -88,7 +88,11 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         const observer = new MutationObserver(check);
         observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
         check();
-        Reflect.set(globalThis, key, promise.finally(() => observer.disconnect()));
+        Reflect.set(
+            globalThis,
+            key,
+            promise.finally(() => observer.disconnect()),
+        );
     };
 
     get read() {
