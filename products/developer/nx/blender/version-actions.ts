@@ -12,7 +12,7 @@ const Listing = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.St
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BlenderVersionActions: versionActions['Class'] = versionActions({
-    options: Schema.Struct({ storeUrl: Manifest.store }),
+    options: Schema.Struct({ storeUrl: Manifest.store, platforms: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }),
     manifests: [Manifest.file],
     decode: ({ text, file }) => Manifest.parse(text, file),
 })({
@@ -20,7 +20,7 @@ const BlenderVersionActions: versionActions['Class'] = versionActions({
     writeVersion: ({ text, file, manifest: { document } }, version, { confirm }) => Effect.map(confirm({ text: patch(text, { ...document, version }), file }, version), Struct.get('text')),
     readRegistry: Effect.fnUntraced(function* ({ tree, options, read }, { file }) {
         const { manifest } = yield* read();
-        const { supported = [] } = Predicate.isString(file) ? yield* Manifest.extract(resolve(tree.root, file)) : manifest;
+        const supported = (Predicate.isString(file) ? (yield* Manifest.extract(resolve(tree.root, file))).supported : options.platforms) ?? [];
         const { data } = yield* HttpClient.get(new URL('api/v1/extensions/', options.storeUrl)).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(HttpClientResponse.schemaBodyJson(Listing)));
         const entries = data.filter((entry) => entry.id === manifest.id);
         const versions = entries.filter(({ platforms = [] }) => Array.isReadonlyArrayEmpty(platforms) || (Array.isReadonlyArrayNonEmpty(supported) && supported.every((each) => platforms.includes(each)))).map(Struct.get('version'));

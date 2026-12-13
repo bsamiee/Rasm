@@ -47,13 +47,19 @@ const CheckOptions = Schema.Struct({
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-blender project inference', () => {
-    it('infers extensions from blender_manifest.toml with zero fabricated tags and derives release, check, install, attach, clean, and publish', async ({ workspace }) => {
+    it('infers extensions from blender_manifest.toml with zero fabricated tags, platforms from the owning lock, and derives release, check, install, attach, clean, and publish', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                'libs/python/blender/uv.lock': 'version = 1\n',
+                'libs/python/blender/uv.lock': [
+                    'version = 1',
+                    'required-markers = [',
+                    `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`,
+                    `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`,
+                    ']',
+                ].join('\n'),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\n',
-                'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0', 'platforms = ["linux-x64", "macos-arm64"]\n'),
+                'products/apps/blender/darkroom/blender_manifest.toml': MANIFEST('darkroom', '0.1.0', 'platforms = ["windows-x64"]\n'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
                 'tools/blender_manifest.toml': MANIFEST('marker_tools'),
             })
@@ -67,6 +73,7 @@ describe('@rasm/nx-blender project inference', () => {
             darkroom: {
                 tags: darkroom?.tags,
                 metadata: darkroom?.metadata,
+                versionActionsOptions: darkroom?.release?.version?.versionActionsOptions,
                 targets: Record.keys(darkroom?.targets ?? {}).toSorted(),
                 checkExecutor: darkroom?.targets?.['check']?.executor,
                 checkParallel: check.parallel,
@@ -81,6 +88,7 @@ describe('@rasm/nx-blender project inference', () => {
             darkroom: {
                 tags: ['release'],
                 metadata: { technologies: ['blender'], platforms: ['darwin', 'linux'] },
+                versionActionsOptions: { storeUrl: 'https://extensions.blender.org/', platforms: ['macos-arm64', 'linux-x64'] },
                 targets: ['attach', 'check', 'clean', 'install', 'nx-release-publish', 'pack'],
                 checkExecutor: '@rasm/nx:run',
                 checkParallel: true,

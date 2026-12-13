@@ -19,9 +19,9 @@
             "description": "Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256"
         },
         "platform": {
-            "enum": ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"],
             "type": "string",
-            "description": "Pack only the selected platform of a Python-backed extension into its own subdirectory"
+            "minLength": 1,
+            "description": "Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory"
         },
         "__unparsed__": {
             "type": "array",
@@ -35,7 +35,7 @@
             }
         }
     },
-    "required": ["outputPath"],
+    "required": ["outputPath", "wheelStore"],
     "additionalProperties": true,
     "description": "Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv"
 }

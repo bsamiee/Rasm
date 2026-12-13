@@ -29,6 +29,7 @@ describe('@rasm/nx-blender:pack', () => {
                 '.gitignore': 'node_modules\n.bin\n.artifacts\n',
                 'tools[1]/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
                 'tools[1]/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
+                'tools[1]/uv.lock': 'version = 1\n',
                 'tools[1]/panels/mark.py': '',
             })
             .graph(blender, SETTINGS);
@@ -37,7 +38,7 @@ describe('@rasm/nx-blender:pack', () => {
 
         const archive = '.artifacts/blender/marker-tools/marker_tools-1.2.3.zip';
 
-        expect(readFileSync(join(workspace.root, archive), 'utf-8')).toBe('./blender_manifest.toml\n./panels/mark.py\n./pyproject.toml\n');
+        expect(readFileSync(join(workspace.root, archive), 'utf-8')).toBe('./blender_manifest.toml\n./panels/mark.py\n');
         expect([...workspace.cached({ graph, project: 'marker-tools', target: 'pack' })]).toStrictEqual([archive]);
     });
 
@@ -70,13 +71,14 @@ describe('@rasm/nx-blender:pack', () => {
                 '.gitignore': 'node_modules\n.bin\n.artifacts\n',
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
                 'tools/pyproject.toml': '[project]\nname = "marker-tools"\n',
+                'tools/uv.lock': 'version = 1\n',
             })
             .graph(blender, SETTINGS);
 
         await expect(workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' })).rejects.toThrow(/single Python minor/u);
     });
 
-    it('verifies split-platform wheels by SHA-256 and repacks a single platform without touching other archives', async ({ workspace }) => {
+    it('verifies lock-derived split-platform wheels by SHA-256 in one build and repacks a single platform without touching other archives', async ({ workspace }) => {
         const calls = join(workspace.root, 'uv-calls.log');
         const linuxBytes = Buffer.from('linux-wheel-bytes');
         const macosBytes = Buffer.from('macos-wheel-bytes');
@@ -143,9 +145,19 @@ describe('@rasm/nx-blender:pack', () => {
             .install(PLUGIN_MANIFEST)
             .write({
                 '.gitignore': 'node_modules\n.bin\n.artifacts\nuv-calls.log\n',
-                'environment/pyproject.toml': '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nminimum-libc-version = { glibc = "2.28" }\n[tool.uv.workspace]\nmembers = ["../tools"]\n[dependency-groups]\nblender = ["host-library==2.0.0"]\n',
-                'environment/uv.lock': 'version = 1\n',
-                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
+                'environment/pyproject.toml': '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nconstraint-dependencies = ["host-library==2.0.0"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == \'linux\' and platform_machine == \'x86_64\'", "sys_platform == \'darwin\' and platform_machine == \'arm64\'"]\n[tool.uv.workspace]\nmembers = ["../tools"]\n',
+                'environment/uv.lock': [
+                    'version = 1',
+                    'required-markers = [',
+                    `    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",`,
+                    `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`,
+                    ']',
+                    '[options]',
+                    'minimum-libc-version = { glibc = "2.28" }',
+                    '[manifest]',
+                    'constraints = [{ name = "host-library", specifier = "==2.0.0" }]',
+                ].join('\n'),
+                'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
                 'tools/project.json': `{ "targets": { "pack": { "configurations": { "${configuration}": { "platform": "macos-arm64" } } } } }`,
                 'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
             })
@@ -155,7 +167,7 @@ describe('@rasm/nx-blender:pack', () => {
         await workspace.execute(pack, task);
         await workspace.execute(pack, { ...task, configuration });
 
-        await expect(workspace.execute(pack, task, { platform: 'windows-x64' })).rejects.toThrow(/a platform declared by a Python-backed extension/u);
+        await expect(workspace.execute(pack, task, { platform: 'windows-x64' })).rejects.toThrow(/one of linux-x64, macos-arm64/u);
 
         const log = readFileSync(calls, 'utf-8');
         const environment = `${join(workspace.root, 'environment')}: `;
@@ -174,12 +186,17 @@ describe('@rasm/nx-blender:pack', () => {
                     omitted: line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo'),
                 })),
             platforms: { linux: log.match(/--python-platform x86_64-manylinux_2_28/gu)?.length, macos: log.match(/--python-platform aarch64-apple-darwin/gu)?.length },
+            builds: log
+                .split('\n')
+                .filter((line) => line.includes(' --source-dir '))
+                .map((line) => line.includes(' --split-platforms ')),
             stored: [linuxSha, macosSha].map((sha) => existsSync(join(workspace.root, wheelStore, `${sha}.whl`))),
             archives: [linux, macos].map((archive) => readFileSync(join(workspace.root, archive), 'utf-8')),
             cached: [...workspace.cached({ ...task, configuration })],
         }).toStrictEqual({
             exports: [lockExport, registryExport, lockExport, registryExport],
             platforms: { linux: 1, macos: 2 },
+            builds: [true, true],
             stored: [true, true],
             archives: [expect.stringContaining('./wheels/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl'), expect.stringContaining('./wheels/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl')],
             cached: [macos],
@@ -210,6 +227,7 @@ describe('@rasm/nx-blender:pack', () => {
                 '.gitignore': 'node_modules\n.bin\n.artifacts\n',
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n',
                 'tools/pyproject.toml': '[project]\nname = "marker-tools"\n',
+                'tools/uv.lock': 'version = 1\n',
                 'libs/prebuilt/project.json': '{ "name": "prebuilt-lib", "targets": { "build": { "executor": "nx:noop", "outputs": ["{projectRoot}/dist"] } } }',
                 'tools/libs/prebuilt/pyproject.toml': '[project]\nname = "prebuilt-lib"\nversion = "0.1.0"\nimport-names = ["demo.prebuilt"]\nimport-namespaces = ["demo"]\n',
                 'tools/libs/fresh/pyproject.toml': '[project]\nname = "fresh-lib"\nversion = "0.1.0"\nimport-names = ["demo.fresh"]\nimport-namespaces = ["demo"]\n',

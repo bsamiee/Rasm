@@ -36,8 +36,8 @@ const PATTERNS = `{${Record.keys(SUITES).join(',')}}_*.py`;
 
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
-        ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Record.map({ outputPath: '{projectRoot}', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        ...Struct.Record(['testSupport', 'artifactsPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
+        ...Record.map({ outputPath: '{projectRoot}', wheelStore: '.cache/blender/wheels', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         storeUrl: Manifest.store,
         suites: Schema.Record(Schema.NonEmptyString, Schema.Struct({ manifest: Schema.NonEmptyString, ui: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
@@ -127,7 +127,9 @@ const plugin = Plugin({
             const projectName = names.get(root) ?? declared.id;
             const owner = ownerOf(root);
             const ownerRef = NxWorkspace.projectAt(root);
-            const platforms = declared.nodePlatforms;
+            const lockFile = owner === undefined || !Array.isReadonlyArrayNonEmpty(found.get(located(root, Pyproject.file)) ?? []) ? undefined : posix.join(owner, 'uv.lock');
+            const supported = declared.locked(lockFile === undefined ? undefined : yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, lockFile)), (text) => Manifest.lock(text, lockFile)));
+            const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const inputs = [source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, { runtime: Manifest.runtime }];
             const outputPath = resolveOutput(options.outputPath, root, projectName);
@@ -176,7 +178,7 @@ const plugin = Plugin({
                             },
                         }),
                         ...(ownBench && { tags: ['bench:host'] }),
-                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href } } } }),
+                        ...(!isProbe && { release: { version: { versionActionsOptions: { storeUrl: options.storeUrl.href, ...(supported !== undefined && { platforms: supported }) } } } }),
                         targets: [
                             {
                                 verb: 'pack',
@@ -187,7 +189,7 @@ const plugin = Plugin({
                                     ...(names.has(root) && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }, ...vendorInputs],
                                     outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],
-                                    options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },
+                                    options: { outputPath, wheelStore: options.wheelStore, ...(owner !== undefined && { workspace: owner }) },
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: help('build') },
                                 } satisfies TargetConfiguration,
                             },

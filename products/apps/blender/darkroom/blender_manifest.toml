@@ -10,7 +10,6 @@ type                = "add-on"
 tags                = ["Compositing", "Render", "Sequencer"]
 blender_version_min = "5.4.0"
 license             = ["SPDX:GPL-3.0-or-later", "SPDX:CC0-1.0"]
-platforms           = ["macos-arm64", "linux-x64", "windows-x64"]         # The `[tool.uv] environments` the lock resolves that Blender's manual lists
 
 # --- [PERMISSIONS] ----------------------------------------------------------------------
 
@@ -18,8 +17,3 @@ platforms           = ["macos-arm64", "linux-x64", "windows-x64"]         # The 
 files     = "Writes renders, exports, presets, extension data, OCIO config"
 network   = "Sends ntfy notices and downloads Tony McMapface"
 clipboard = "Copies and pastes setting values between scenes and files"
-
-# --- [BUILD] ----------------------------------------------------------------------------
-
-[build]
-paths_exclude_pattern = ["__pycache__/", ".*", "/*.zip", "*.blend[1-9]", "/pyproject.toml"] # Blender defaults, then the uv project manifest beside the extension

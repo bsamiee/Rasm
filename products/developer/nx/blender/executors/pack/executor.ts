@@ -5,22 +5,11 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Schema, Stream, String, Struct } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
 import { Pyproject } from '#/pyproject';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PYTHON_PLATFORMS: Record.ReadonlyRecord<string, string> = {
-    'linux-arm64': 'aarch64-unknown-linux-gnu',
-    'linux-x64': 'x86_64-unknown-linux-gnu',
-    'macos-arm64': 'aarch64-apple-darwin',
-    'macos-x64': 'x86_64-apple-darwin',
-    'windows-x64': 'x86_64-pc-windows-msvc',
-    'windows-arm64': 'aarch64-pc-windows-msvc',
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -72,48 +61,49 @@ const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
-        wheelStore: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256' })),
-        platform: Schema.optionalKey(Schema.Literals(Record.keys(PYTHON_PLATFORMS)).annotate({ description: 'Pack only the selected platform of a Python-backed extension into its own subdirectory' })),
+        wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory caching downloaded third-party wheels by SHA-256' }),
+        platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
     }).annotate({
         description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv',
     }),
     function* ({ outputPath, workspace, wheelStore, platform, __unparsed__ }, { files, project, projectGraph, root }) {
-        const [fs, path, cacheDir] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.option(Config.NonEmptyString('CACHE_DIR'))]);
-        const member = path.join(root, project.data.root);
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const owner = path.join(root, workspace ?? project.data.root);
         const output = path.resolve(root, outputPath, platform ?? '.');
+        const store = path.resolve(root, wheelStore);
         const manifest = path.join(project.data.root, Manifest.file);
+        const pyprojectFile = path.join(project.data.root, Pyproject.file);
+        const lockFile = path.join(owner, 'uv.lock');
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* Manifest.parse(text, manifest);
-        const pyproject = yield* NxWorkspace.read(path.join(member, Pyproject.file));
-        yield* platform !== undefined && (Option.isNone(pyproject) || declared.platforms?.includes(platform) !== true) ? NxError.of({ _tag: 'Unsupported', expected: 'a platform declared by a Python-backed extension', actual: platform }, manifest) : Effect.void;
-        const split = Option.fromUndefinedOr(platform === undefined ? declared.platforms : [platform]);
+        const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) =>
+            Effect.transposeOption(Option.map(found, (content) => Effect.all({ table: Pyproject.parse(content, pyprojectFile), lock: Effect.flatMap(fs.readFileString(lockFile), (locked) => Manifest.lock(locked, lockFile)) }))),
+        );
+        const derived = declared.locked(Option.getOrUndefined(python)?.lock);
+        const platforms =
+            platform === undefined
+                ? derived
+                : yield* Effect.succeed([platform]).pipe(Effect.filterOrFail(() => derived?.includes(platform) === true, () => NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: platform }, manifest)));
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
-        const delivery = yield* fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' });
-        const { sources, python } = yield* Option.match(pyproject, {
-            onNone: () => Effect.succeed({ sources: [member], python: undefined }),
-            onSome: Effect.fnUntraced(function* (pyprojectText) {
-                const table = yield* Pyproject.parse(pyprojectText, path.join(project.data.root, Pyproject.file));
-                const owner = path.join(root, workspace ?? project.data.root);
+        const [delivery, stage] = yield* Effect.all([fs.makeTempDirectoryScoped({ directory: output, prefix: '.pack-' }), fs.makeTempDirectoryScoped()]);
+        const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
+        yield* Effect.forEach(
+            (owned[project.name] ?? []).map(({ file }) => ({ file, staged: path.relative(project.data.root, file) })).filter(({ staged }) => staged !== Pyproject.file && staged !== 'uv.lock'),
+            ({ file, staged }) => Effect.flatMap(fs.realPath(path.join(root, file)), (from) => fs.copy(from, path.join(stage, staged))),
+            { concurrency: 'unbounded', discard: true },
+        );
+        const bundled = yield* Option.match(python, {
+            onNone: () => Effect.succeed({ wheels: Array.empty<string>(), interpreter: Option.none<string>() }),
+            onSome: Effect.fnUntraced(function* ({ table, lock }) {
                 const uv = (args: readonly string[]) => Effect.map(run(['uv', '--color', 'never', ...args], { cwd: owner }), Struct.get('stdout'));
-                const ownerFile = path.join(owner, Pyproject.file);
-                const host = owner === member ? table : yield* Effect.flatMap(fs.readFileString(ownerFile), (content) => Pyproject.parse(content, ownerFile));
-                const glibc = host.tool?.uv?.['minimum-libc-version']?.glibc;
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project'];
                 const selection = ['--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
                 const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
-                const pins = new Map(
-                    (host['dependency-groups']?.blender ?? []).map((pin) => {
-                        const [name = '', version = ''] = pin.split('==', 2);
-                        return [distributionName(name), version] as const;
-                    }),
-                );
-                const provided = whole.packages.filter(({ name }) => pins.has(name));
-                const mismatch = provided.find(({ name, version }) => version !== pins.get(name));
-                yield* mismatch === undefined ? Effect.void : NxError.of({ _tag: 'Unsupported', expected: `${mismatch.name}==${pins.get(mismatch.name)} supplied by Blender`, actual: mismatch.version ?? 'local directory' }, ownerFile);
-                const omitted = Array.dedupe(provided.map(Struct.get('name')));
-                const registryPackages = whole.packages.filter(({ name, directory }) => directory === undefined && !pins.has(name));
-                const [source, work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
+                const pinned = new Set((lock.manifest?.constraints ?? []).map(Struct.get('name')));
+                const omitted = Array.dedupe(whole.packages.map(Struct.get('name')).filter((name) => pinned.has(name)));
+                const registryPackages = whole.packages.filter(({ name, directory }) => directory === undefined && !pinned.has(name));
+                const [work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
                 const registry = path.join(work, 'pylock.toml');
                 yield* registryPackages.length > 0 ? uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...omitted.flatMap((name) => ['--no-emit-package', name])]) : Effect.void;
                 const index = Map.groupBy(
@@ -123,8 +113,6 @@ const pack = executor(
                         return identifyWheel(stem, [stem.split('-').slice(-3).join('-')]);
                     },
                 );
-                const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
-                yield* Effect.forEach(owned[project.name] ?? [], ({ file }) => Effect.flatMap(fs.realPath(path.join(root, file)), (from) => fs.copy(from, path.join(source, path.relative(project.data.root, file)))), { concurrency: 'unbounded', discard: true });
                 const upstream = Option.getOrElse(yield* Effect.catchNoSuchElement(files), Array.empty<string>)
                     .filter((file) => file.endsWith('.whl'))
                     .map((file) => path.resolve(root, file));
@@ -163,19 +151,18 @@ const pack = executor(
                 yield* Array.isReadonlyArrayNonEmpty(vendored)
                     ? Effect.all(
                           [
-                              Effect.when(fs.copy(repositoryLicense, path.join(source, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)),
-                              Effect.flatMap(VendoredWheels(vendored), (payload) => run(['uv', '--color', 'never', 'run', '--locked', '--python', whole['requires-python'], '--script', Manifest.vendorScript, source], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) })),
+                              Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)),
+                              Effect.flatMap(VendoredWheels(vendored), (payload) => run(['uv', '--color', 'never', 'run', '--locked', '--script', Manifest.vendorScript, stage], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) })),
                           ],
                           { discard: true },
                       )
                     : Effect.void;
+                const glibc = lock.options?.['minimum-libc-version']?.glibc;
                 const records = yield* Effect.forEach(
-                    registryPackages.length === 0 ? [] : split.pipe(Option.getOrElse(() => Record.keys(PYTHON_PLATFORMS))),
-                    Effect.fnUntraced(function* (each) {
-                        const target = yield* Effect.fromNullishOr(PYTHON_PLATFORMS[each]).pipe(Effect.mapError(NxError.from({ _tag: 'Unsupported', expected: Record.keys(PYTHON_PLATFORMS).join(', '), actual: each }, manifest)));
+                    registryPackages.length === 0 ? [] : Manifest.targets.filter((each) => platforms?.includes(each.platform) ?? true),
+                    Effect.fnUntraced(function* ({ platform: each, triple }) {
                         const folder = path.join(work, each);
-                        const compatible = glibc === undefined ? target : target.replace('-unknown-linux-gnu', `-manylinux_${glibc.replace('.', '_')}`);
-                        yield* uv(['pip', 'sync', registry, '--preview-features', 'pylock', '--require-hashes', '--only-binary', ':all:', '--python', whole['requires-python'], '--python-platform', compatible, '--target', folder]);
+                        yield* uv(['pip', 'sync', registry, '--require-hashes', '--only-binary', ':all:', '--python', whole['requires-python'], '--python-platform', glibc === undefined ? triple : triple.replace('-unknown-linux-gnu', `-manylinux_${glibc.replace('.', '_')}`), '--target', folder]);
                         return (yield* fs.glob('*.dist-info/WHEEL', { root: folder })).map((record) => ({ platform: each, record: path.join(folder, record) }));
                     }),
                     { concurrency: 'unbounded' },
@@ -186,19 +173,14 @@ const pack = executor(
                         const dist = path.basename(path.dirname(record), '.dist-info');
                         const tags = Array.getSomes(Iterable.map(String.linesIterator(yield* fs.readFileString(record)), (line) => WheelTag(line))).map(([, tag]) => tag);
                         const matches = Array.dedupeWith(index.get(identifyWheel(dist, tags)) ?? [], (left, right) => left.file === right.file && left.sha256 === right.sha256);
-                        const wheel = yield* Predicate.isTupleOf(matches, 1) ? Effect.succeed(matches[0]) : NxError.of(Array.isReadonlyArrayNonEmpty(matches) ? { _tag: 'Ambiguous', candidates: Array.map(matches, ({ url }) => url) } : { _tag: 'Missing', expected: `locked wheel for ${each}` }, dist);
-                        return { platform: each, wheel };
+                        return yield* Predicate.isTupleOf(matches, 1) ? Effect.succeed(matches[0]) : NxError.of(Array.isReadonlyArrayNonEmpty(matches) ? { _tag: 'Ambiguous', candidates: Array.map(matches, ({ url }) => url) } : { _tag: 'Missing', expected: `locked wheel for ${each}` }, dist);
                     }),
                 );
-                const store = Option.fromUndefinedOr(wheelStore).pipe(
-                    Option.map((folder) => path.resolve(root, folder)),
-                    Option.orElse(() => Option.map(cacheDir, (folder) => path.join(folder, 'blender', 'wheels'))),
-                    Option.getOrElse(() => path.join(work, 'wheels')),
-                );
-                yield* fs.makeDirectory(store, { recursive: true });
+                const chosen = Array.dedupeWith(selections, (left, right) => left.sha256 === right.sha256);
+                yield* Effect.all([fs.makeDirectory(store, { recursive: true }), fs.makeDirectory(path.join(stage, 'wheels'), { recursive: true })], { discard: true });
                 yield* Effect.forEach(
-                    Array.dedupeWith(selections.map(Struct.get('wheel')), (left, right) => left.sha256 === right.sha256),
-                    Effect.fnUntraced(function* ({ url, sha256 }) {
+                    chosen,
+                    Effect.fnUntraced(function* ({ url, sha256, file }) {
                         const cached = path.join(store, `${sha256}.whl`);
                         const intact =
                             (yield* fs.exists(cached)) &&
@@ -215,40 +197,19 @@ const pack = executor(
                                   Effect.tap((part) => HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, Stream.provideService(FetchHttpClient.RequestInit, { integrity: `sha256-${Uint8Array.fromHex(sha256).toBase64()}` }), Stream.run(fs.sink(part)))),
                                   Effect.flatMap((part) => fs.rename(part, cached)),
                               );
+                        yield* fs.copy(cached, path.join(stage, 'wheels', file));
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
                 );
-                return {
-                    sources: yield* Effect.forEach(
-                        split.pipe(
-                            Option.match({
-                                onNone: () => [{ fields: declared.document, bundle: selections }],
-                                onSome: (platforms) => platforms.map((each) => ({ fields: { ...declared.document, platforms: [each] }, bundle: selections.filter((chosen) => chosen.platform === each) })),
-                            }),
-                        ),
-                        Effect.fnUntraced(function* ({ fields, bundle }) {
-                            const stage = yield* fs.makeTempDirectoryScoped();
-                            const copies = Array.dedupeWith(bundle.map(Struct.get('wheel')), (left, right) => left.file === right.file && left.sha256 === right.sha256).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
-                            yield* fs.copy(source, stage);
-                            yield* Effect.forEach(copies, ({ from, to }) => fs.copy(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
-                            yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...fields, wheels: copies.map(Struct.get('to')).toSorted() }));
-                            return stage;
-                        }),
-                        { concurrency: 'unbounded' },
-                    ),
-                    python: whole['requires-python'],
-                };
+                return { wheels: chosen.map(({ file }) => `./wheels/${file}`), interpreter: Option.some(whole['requires-python']) };
             }),
         });
-        yield* Effect.forEach(
-            sources,
-            (source) =>
-                run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...split.pipe(Option.as('--split-platforms'), Option.toArray), '--source-dir', source, '--output-dir', delivery, ...__unparsed__], {
-                    cwd: root,
-                    ...(python !== undefined && { env: { UV_PYTHON: python } }),
-                }),
-            { concurrency: 'unbounded', discard: true },
-        );
+        const wheels = Array.dedupe([...(declared.wheels ?? []), ...bundled.wheels]).toSorted();
+        yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(platforms !== undefined && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
+        yield* run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms ?? []) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', delivery, ...__unparsed__], {
+            cwd: root,
+            ...Option.match(bundled.interpreter, { onNone: () => ({}), onSome: (python) => ({ env: { UV_PYTHON: python } }) }),
+        });
         const built = new Set(yield* Effect.filterOrFail(fs.glob(archivePattern, { root: delivery }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest)));
         yield* Effect.forEach(built, (file) => fs.rename(path.join(delivery, file), path.join(output, file)), { discard: true });
         yield* Effect.forEach(Array.difference(yield* fs.glob(archivePattern, { root: output }), built), (file) => fs.remove(path.join(output, file)), { discard: true });

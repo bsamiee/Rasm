@@ -1,6 +1,6 @@
 # /// script
-# requires-python = "==3.13.*"
-# dependencies = ["anyio>=4.16.0", "libcst==1.9.0", "msgspec==0.23.0", "packaging==26.4"]
+# requires-python = ">=3.15"
+# dependencies = ["anyio", "libcst", "msgspec", "packaging"]
 # ///
 """Stage declared pure-Python wheel portions under the extension's private package."""
 
