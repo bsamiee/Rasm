@@ -614,6 +614,16 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-forwarded-member': {
         valid: [
+            `class Base { protected name = ''; } export class Sample extends Base { static parse() { return new Sample(); } static nameOf() { return Sample.parse().name; } }`,
+            `export class Sample { static parse(input: string) { return read(input); } static nameOf(input: string) { return Sample.parse(input).name; } }`,
+            `export class Sample { constructor(protected readonly name: string) {} static parse(input: string) { return new Sample(input); } static nameOf(input: string) { return Sample.parse(input).name; } }`,
+            `export class Sample { static parse(input: string) { return { name: input }; } static nameOf(@Inject() input: string) { return Sample.parse(input).name; } }`,
+            `export class Sample { private static parse(input: string) { return { name: input }; } static nameOf(input: string) { return Sample.parse(input).name; } }`,
+            `export class Sample { static parse(input: string) { return { name: input }; } static nameOf(input: string) { return Sample.parse(input.trim()).name; } }`,
+            `export class Sample { static parse(input: string) { return { name: input }; } static nameOf(Sample: Source) { return Sample.parse(Sample).name; } }`,
+            `export class Sample { static parse(input: string) { return { name: input }; } static async nameOf(input: string) { return Sample.parse(input).name; } }`,
+            `export class Sample { private readonly name = ''; static parse(input: string) { return new Sample(input); } static nameOf(input: string) { return Sample.parse(input).name; } }`,
+            `export class Sample { static parse(input: string) { return { name: input }; } static nameOf(input: string): string; static nameOf(input: string) { return Sample.parse(input).name; } }`,
             `const read = (code: number) => code + 2; export class Decoder { readonly read = read; }`,
             `export const Reflector = { get self() { return Reflector; } };`,
             `export namespace State { export const read = () => 1; }`,
@@ -649,6 +659,9 @@ const CASES: Record.ReadonlyRecord<
             `import { read } from 'io'; export const X = { set read(path: string) { use(path); }, get read() { return wrap(read); } };`,
         ],
         invalid: [
+            { code: `class Sample { static parse(input: string) { return { name: input }; }\nstatic nameOf(input: string) { return Sample.parse(input).name; } } export { Sample };`, errors: [['forwarded', 2]] },
+            { code: `import { Data } from 'effect'; export class Sample extends Data.Class<{ readonly value: string }> { static parse(input: string): Sample { return cached(input); }\nstatic valueOf(input: string) { return Sample.parse(input).value; } }`, errors: [['forwarded', 2]] },
+            { code: `export class Sample { static parse(input: string) { return new Sample(input); } at(n: number) { return this.nodes[n]; }\nstatic at(input: string, n: number) { return Sample.parse(input).at(n); } }`, errors: [['forwarded', 2]] },
             { code: `import { read } from 'host';\nconst key = 'extra';\nexport const Owner = { read, [key]: 1 };`, errors: [['imported', 3]] },
             { code: `import { read } from 'host';\nexport class Owner { readonly read = read; }`, errors: [['imported', 2]] },
             {
@@ -1224,7 +1237,13 @@ const CASES: Record.ReadonlyRecord<
             { code: `const left = ({ value: n = 1 }) => ({ cost: n * 2 });\nconst right = ({ value: m = 1 }) => ({ cost: m * 2 });`, errors: [['duplicate', 2]] },
             { code: `const left = async n => await read(n);\nconst right = async m => await read(m);`, errors: [['duplicate', 2]] },
             { code: `class A { #lower(s) { return s.trim().toLowerCase(); }\nprivate normalize(text) { return text.trim().toLowerCase(); } }`, errors: [['duplicate', 2]] },
-            { code: `const a = n => n + 1;\nconst b = n => n + 1;\nconst c = x => x + 1;`, errors: [['duplicate', 2], ['duplicate', 3]] },
+            {
+                code: `const a = n => n + 1;\nconst b = n => n + 1;\nconst c = x => x + 1;`,
+                errors: [
+                    ['duplicate', 2],
+                    ['duplicate', 3],
+                ],
+            },
         ],
     },
     'no-function-scoped-constant': {

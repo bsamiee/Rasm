@@ -7,6 +7,7 @@ use taraz_auxiliary::{Choice, Inner, Outer};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy)]
 #[non_exhaustive]
 enum LocalChoice {
     First,
@@ -63,7 +64,7 @@ const fn joint_tuple(value: (Choice, Inner)) -> u8 {
 }
 
 const fn direct_let_else(value: Choice) -> u8 {
-    let Choice::First = value else { return 0 };
+    let (Choice::First | Choice::Second) = value else { return 0 };
     1
 }
 
@@ -82,11 +83,18 @@ const fn constant_choices(value: Choice) -> u8 {
     }
 }
 
-const fn matched_choice(value: Choice) -> bool { matches!(value, Choice::First) }
+const fn matched_choice(value: Choice) -> bool { matches!(value, Choice::First | Choice::Second) }
 
-fn equal_choice(value: Choice) -> u8 { if value == Choice::First { 1 } else { 0 } }
+const fn all_inner(value: Option<Inner>) -> bool { matches!(value, Some(Inner::Left | Inner::Right)) }
 
-fn contains_choice(choices: &HashSet<Choice>) -> u8 { if choices.contains(&Choice::First) { 1 } else { 0 } }
+const fn all_inner_let(value: Option<Inner>) -> u8 {
+    let Some(Inner::Left | Inner::Right) = value else { return 0 };
+    1
+}
+
+fn equal_choice(value: Choice) -> u8 { if value == Choice::First { 2 } else { 0 } }
+
+fn contains_choice(choices: &HashSet<Choice>) -> u8 { if choices.contains(&Choice::First) { 2 } else { 0 } }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -102,6 +110,8 @@ fn main() {
         nested_let_else,
         constant_choices,
         matched_choice,
+        all_inner,
+        all_inner_let,
         equal_choice,
         contains_choice,
         [LocalChoice::First, LocalChoice::Second, LocalChoice::Third],

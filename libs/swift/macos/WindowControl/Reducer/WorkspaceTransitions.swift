@@ -146,9 +146,13 @@ struct WorkspaceProjection {
             case .file: .file(url: try path())
             case .executable: .executable(url: try path(), arguments: try fields.decodeField(forKey: "arguments"))
             case .url:
-                switch try DecodingError.converting(at: fields.codingPath) { try url ?? URL(string: fields.decodeField(forKey: "urlString", as: String.self)) } {
+                switch url {
                 case let address?: .url(url: address)
-                case nil: throw DecodingError.dataCorruptedError(forKey: "urlString", in: fields, debugDescription: "Invalid launch URL")
+                case nil:
+                    switch try URL(string: fields.decodeField(forKey: "urlString", as: String.self)) {
+                    case let address?: .url(url: address)
+                    case nil: throw DecodingError.dataCorruptedError(forKey: "urlString", in: fields, debugDescription: "Invalid launch URL")
+                    }
                 }
             }
     }

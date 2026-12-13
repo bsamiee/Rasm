@@ -329,7 +329,7 @@ struct MultitouchClient: Sendable {
 
     static func live(connection: ServerConnection) -> Self {
         Self(
-            attachedDevices: MultitouchDevice.attachedDevices,
+            attachedDevices: { builtInOnly in MultitouchDevice.attachedDevices(builtInOnly: builtInOnly) },
             startDevice: { attachment, handler throws(WindowControlError) in
                 try WindowControlError.catching(as: WindowControlError.Reason.trackpad) { () throws(TrackpadError) in
                     try MultitouchDevice.startStream(for: attachment) { contacts, timestamp, frameNumber in

@@ -27,7 +27,9 @@ const requireLayer = LintRule.make(import.meta.url, {
             (blocks) => [
                 ...sheet.rules.filter((rule) => Option.isNone(Selector.owner(rule)) && Option.isNone(Sheet.layerOf(rule)) && !Sheet.ancestors(rule).some(Sheet.isKeyframes)).map((rule) => ({ node: rule, message: 'unlayered' as const, args: [rule.selector] as const })),
                 ...blocks.flatMap(({ atRule, ancestors, steps }) =>
-                    ancestors.some((ancestor) => Sheet.at('layer')(ancestor) && ancestor.params.length === 0) ? [] : Option.toArray(resolved.unorderedLayer(steps)).map((layer) => ({ node: atRule, message: 'unordered' as const, args: [layer] as const, span: Value.at(atRule, { start: 0, end: atRule.params.length }) })),
+                    ancestors.some((ancestor) => Sheet.at('layer')(ancestor) && ancestor.params.length === 0)
+                        ? []
+                        : Option.toArray(resolved.unorderedLayer(steps)).map((layer) => ({ node: atRule, message: 'unordered' as const, args: [layer] as const, span: Value.of(atRule).at({ start: 0, end: atRule.params.length }) })),
                 ),
                 ...(options.noFragmentedLayers
                     ? Map.groupBy(blocks, ({ ancestors }) => ancestors.find((ancestor) => !Sheet.at('layer')(ancestor) || ancestor.params.length === 0) ?? root)

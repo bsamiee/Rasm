@@ -22,6 +22,6 @@ internal import Testing
         encoder.outputFormatting = .sortedKeys
         let error = ProcessError(.cancelled)
         expectNoDifference((error as NSError).domain, ProcessError.errorTag)
-        expectNoDifference(String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"\#(ProcessError.errorTag)","reason":"cancelled","values":[]}"#)
+        expectNoDifference(String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"\#(ProcessError.errorTag)","message":"cancelled","reason":"cancelled","values":[]}"#)
     }
 }

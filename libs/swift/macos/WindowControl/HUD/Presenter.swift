@@ -150,7 +150,17 @@ final class ActiveGlassPanel: GlassVariantPanel {
         defer { animation.dismiss() }
         let written = await apply()
         let restoration = Result { () throws(WindowServerError) in try animation.restore(items) }
-        let failures = [animationResult[case: \.failure]].compactMap(\.self) + written.failures + [restoration[case: \.failure]].compactMap(\.self)
+        let animationFailure: WindowServerError? =
+            switch animationResult {
+            case .success: nil
+            case .failure(let error): error
+            }
+        let restorationFailure: WindowServerError? =
+            switch restoration {
+            case .success: nil
+            case .failure(let error): error
+            }
+        let failures = [animationFailure].compactMap(\.self) + written.failures + [restorationFailure].compactMap(\.self)
         return (written.writes, failures)
     }
 

@@ -37,9 +37,9 @@ public struct CoverageField: Equatable, Sendable {
             self.fit = fit
             self.values = values
             let defaultChannel: Channel =
-                switch (values, texture.pixelFormat) {
-                case (.signedDistance, _), (_, .r8Unorm), (_, .r16Unorm), (_, .r16Float), (_, .r32Float), (_, .rg8Unorm), (_, .rg16Unorm), (_, .rg16Float), (_, .rg32Float): .red
-                default: .alpha
+                switch values {
+                case .signedDistance: .red
+                case .coverage: texture.pixelFormat.defaultCoverageChannel
                 }
             self.channel = channel ?? defaultChannel
         }
@@ -83,5 +83,14 @@ public struct CoverageField: Equatable, Sendable {
     internal var binding: (arguments: [Shader.Argument], image: Shader.Argument?) {
         let (shape, control, image) = layout
         return ([.float4(shape.x, shape.y, shape.z, shape.w), .float4(control.x, control.y, control.z, control.w)], image.map(Shader.Argument.image))
+    }
+}
+
+extension MTLPixelFormat {
+    internal var defaultCoverageChannel: CoverageField.Raster.Channel {
+        switch self {
+        case .r8Unorm, .r8Unorm_srgb, .r8Snorm, .r16Unorm, .r16Snorm, .r16Float, .r32Float, .rg8Unorm, .rg8Unorm_srgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float: .red
+        default: .alpha
+        }
     }
 }

@@ -65,7 +65,7 @@ const REPORTS = {
                           variant,
                           signature: {
                               declarations: declarations.map(({ prop, important }) => [prop.toLowerCase(), important === true] as const),
-                              display: style === undefined ? undefined : Value.text(Value.of(style)).toLowerCase(),
+                              display: style === undefined ? undefined : Value.text(Value.of(style).nodes).toLowerCase(),
                           },
                       },
                   ];
@@ -104,7 +104,7 @@ const REPORTS = {
                           .values()
                           .filter((decl) => Option.isNone(Sheet.customProperty(decl)))
                           .flatMap((decl) => {
-                              const nodes = Value.significant(Value.of(decl));
+                              const nodes = Value.significant(Value.of(decl).nodes);
                               const [part] = nodes;
                               const simplified = nodes.length === 1 && isFunctionNode(part) && Value.isMath(part) ? Value.significant(Value.parse(calc(part.toString()))) : nodes;
                               const [only] = simplified;

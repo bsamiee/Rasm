@@ -1,6 +1,6 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Choice {
     First,
@@ -8,7 +8,7 @@ pub enum Choice {
     Third,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum Inner {
     Left,
     Right,
@@ -25,7 +25,7 @@ pub enum Unanswered {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub enum Outer<Content> {
     Known(Content),
@@ -60,6 +60,6 @@ impl Drop for DroppedError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn chosen(choice: &Choice) {
+pub fn chosen(choice: Choice) {
     core::assert_matches!(choice, Choice::First | Choice::Second, "a case the suite reading this library expects");
 }

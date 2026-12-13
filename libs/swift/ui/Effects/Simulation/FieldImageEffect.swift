@@ -24,7 +24,7 @@ public enum FieldImageEffect: ComputeEffect {
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, allocator: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try output.validateField(inputs: [mask], device: allocator.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
         let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(mask, session: allocator, label: "Distance.Labels")
-        let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold)])
+        let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel.rawValue)])
         let resolve = EffectLibrary.pass("field_jump_flood_resolve", textures: [output, field])
         try EffectLibrary.encode([seed] + flood + [resolve], into: &graph)
     }

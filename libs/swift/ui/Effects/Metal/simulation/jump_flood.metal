@@ -8,8 +8,9 @@
 [[kernel]] void field_jump_flood_seed(metal::texture2d<float, metal::access::write> labels [[texture(0)]],
     metal::texture2d<float, metal::access::read> mask [[texture(1)]],
     constant float& alpha_threshold [[buffer(0)]],
+    constant uint& channel [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const bool inside = mask.read(gid).a > alpha_threshold;
+    const bool inside = mask.read(gid)[metal::min(channel, 3U)] > alpha_threshold;
     const float2 p = float2(gid);
     const float2 absent(-1.0F);
     labels.write(float4(inside ? p : absent, inside ? absent : p), gid);

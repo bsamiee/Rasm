@@ -101,18 +101,18 @@ const gridMinmax = LintRule.make(import.meta.url, {
             const inspected = Match.value(property).pipe(
                 Match.when(
                     (name) => SHORTHANDS.has(name),
-                    () => shorthandTracks(Value.of(decl), result, axes),
+                    () => shorthandTracks(Value.of(decl).nodes, result, axes),
                 ),
                 Match.when(
                     (name) => axes.values().some((axis) => AXES[axis].has(name)),
-                    () => tracks(Value.of(decl), result),
+                    () => tracks(Value.of(decl).nodes, result),
                 ),
                 Match.orElse(() => []),
             );
             return inspected.length === 0 || Option.exists(Selector.owner(decl), (rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.of(rule).canonical))
                 ? []
                 : inspected.map(({ message, track, floor }) => {
-                      const value = Value.parsed(decl);
+                      const value = Value.of(decl);
                       return {
                           node: decl,
                           message,

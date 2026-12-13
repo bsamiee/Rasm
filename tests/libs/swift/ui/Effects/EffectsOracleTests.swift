@@ -8,6 +8,7 @@ internal import Rendering
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 internal import simd
 
 @testable internal import Effects
@@ -263,6 +264,42 @@ internal import simd
         #expect(dithersPreserved)
     }
 
+    private static func signedDistances(_ foreground: [Bool], width: Int) -> [Float] {
+        let height = foreground.count / width
+        return foreground.indices.map { index in
+            let x = index % width
+            let y = index / width
+            let squaredDistances = foreground.indices.lazy.filter { foreground[$0] != foreground[index] }.map { other in
+                let dx = x - other % width
+                let dy = y - other / width
+                return dx * dx + dy * dy
+            }
+            return (foreground[index] ? -1 : Float(1)) * Float(squaredDistances.min() ?? (width * width + height * height)).squareRoot()
+        }
+    }
+
+    @Test(.metal4, arguments: [(1, 1, Int?.none), (1, 1, 0), (3, 2, 5), (5, 3, 11)], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
+        _ mask: (width: Int, height: Int, seed: Int?), _ format: MTLPixelFormat
+    ) async throws {
+        let oracle = try MetalOracleHarness()
+        let ring = try FrameRing(device: oracle.device, depth: .double)
+        let (width, height, seed) = mask
+        let foreground = (0..<(width * height)).map { $0 == seed }
+        let source =
+            try format == .r8Unorm
+            ? oracle.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? UInt8.max : 0 }
+            : oracle.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? SIMD4<Float>(0, 0, 0, 1) : SIMD4<Float>(1, 0, 0, 0.5) }
+        let output = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite])
+        let ticket = try await ring.submit(label: #function) { graph throws(RenderingError) in
+            try FieldImageEffect.signedDistance().encode(source: source, destination: output, context: .idle, budget: .full, into: &graph)
+        }
+        let feedback = try await ring.awaitCompletion(ticket)
+        expectNoDifference(feedback.error, nil)
+        let expected: [Float] = Self.signedDistances(foreground, width: width).flatMap { distance in [distance, max(0, distance), max(0, -distance), 1] }
+        let result = MetalOracleHarness.compareFloat(MetalOracleHarness.readTexels(from: output, as: Float.self), expected: expected)
+        #expect(result.isExactWithinTolerance, "\(result)")
+    }
+
     @Test("LayerEffects EDT matches brute-force Euclidean distance for a concave mask with a hole") func layerEffectsSignedDistanceMatchesBruteForceForConcaveMaskWithHole() async throws {
         let oracle = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device, bundle: EffectLibrary.bundle)
@@ -326,16 +363,7 @@ internal import simd
         let edtTexels = MetalOracleHarness.readTexels(from: output)
         let fieldComponents = MetalOracleHarness.readTexels(from: field, as: Float.self)
         let fieldValues = foreground.indices.map { index in SIMD4(fieldComponents[(index * 4)..<(index * 4 + 4)]) }
-        let expectedDistances = foreground.indices.map { index in
-            let x = index % width
-            let y = index / width
-            let squaredDistances = foreground.indices.lazy.filter { foreground[$0] != foreground[index] }.map { other in
-                let dx = x - other % width
-                let dy = y - other / width
-                return dx * dx + dy * dy
-            }
-            return (foreground[index] ? -1 : Float(1)) * Float(squaredDistances.min() ?? 0).squareRoot()
-        }
+        let expectedDistances = Self.signedDistances(foreground, width: width)
         let maximumError = zip(fieldValues, expectedDistances).map { actual, expected in abs(actual.x - expected) }.max() ?? .infinity
         let tolerance: Float = 1e-4
         let withinDistanceTolerance = maximumError < tolerance

@@ -60,7 +60,7 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
                 Map.groupBy(
                     block.values().flatMap((decl) => {
                         const custom = Option.getOrUndefined(Sheet.customProperty(decl));
-                        return conditions(Value.of(decl), custom).map((condition) => ({ condition, decl, property: custom ?? decl.prop.toLowerCase() }));
+                        return conditions(Value.of(decl).nodes, custom).map((condition) => ({ condition, decl, property: custom ?? decl.prop.toLowerCase() }));
                     }),
                     ({ condition }) => condition,
                 ).entries(),

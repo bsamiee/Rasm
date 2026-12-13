@@ -180,8 +180,8 @@ private let resolveCases: [(policy: MotionPolicy, fallback: MotionFallback, isTr
     @MainActor @Test func transitionAndCoreAnimationClampInvalidInputs() {
         let scaleFade = ScaleFadeTransition(scale: -1, blur: -4)
         let slideFade = SlideFadeTransition(edge: .leading, offset: .nan)
-        let scaleClamped = scaleFade.scale == 0.92 && scaleFade.blur == 0
-        let slideClamped = slideFade.offset == 16
+        let scaleClamped = scaleFade.scale == MotionScale.defaultScaleFadeFactor && scaleFade.blur == 0
+        let slideClamped = slideFade.offset == MotionScale.defaultSlideFadeOffset
         #expect(scaleClamped)
         #expect(slideClamped)
 

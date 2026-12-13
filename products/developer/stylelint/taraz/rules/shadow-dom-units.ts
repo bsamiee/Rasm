@@ -20,7 +20,7 @@ const documentDefault = Schema.decodeSync(Table)({ '/^(font|font-size|line-heigh
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hits = (node: Declaration | AtRule, units: ReadonlySet<string>) => (units.size === 0 ? [] : Value.dimensions(Value.of(node), units).map(({ unit, span }) => ({ unit, span: Value.at(node, span) })));
+const hits = (node: Declaration | AtRule, units: ReadonlySet<string>) => (units.size === 0 ? [] : Value.of(node).dimensions(units));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

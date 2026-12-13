@@ -1,8 +1,21 @@
 import type { ESTree } from '@oxlint/plugins';
 import { Exports } from '#/ast/exports';
+import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fieldOf = (body: ESTree.ClassBody, name: string, isStatic: boolean) =>
+    body.body
+        .values()
+        .flatMap<ESTree.Node>((member) => (!isStatic && member.type === 'MethodDefinition' && member.kind === 'constructor' ? member.value.params : [member]))
+        .find((member) => {
+            const parameter = member.type === 'TSParameterProperty' ? member.parameter : undefined;
+            const binding = parameter?.type === 'AssignmentPattern' ? parameter.left : parameter;
+            return ('static' in member && member.static === isStatic && Nodes.key(member) === name) || (binding?.type === 'Identifier' && binding.name === name);
+        });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,6 +31,41 @@ const noForwardedMember = Rule.make(import.meta.url, {
         inline: 'Move the value of `{{value}}` into member `{{key}}`',
     },
     check: {
+        MethodDefinition: (method, { sourceCode }) => {
+            const { value, parent } = method;
+            const returned = method.static && method.kind === 'method' && !method.computed && method.override !== true && !value.async && !value.generator && method.decorators.length === 0 && Exports.isPublic(method) ? Nodes.returned(value) : undefined;
+            const projection = returned?.type === 'CallExpression' ? returned.callee : returned;
+            const factory = projection?.type === 'MemberExpression' && !projection.computed && !projection.optional && projection.object.type === 'CallExpression' ? projection.object : undefined;
+            const callee = factory?.callee;
+            const owner = parent.type === 'ClassBody' ? parent.parent : undefined;
+            const declared = callee?.type === 'MemberExpression' && !callee.computed && !callee.optional ? Scopes.definition(Scopes.resolve(sourceCode, callee.object))?.node : undefined;
+            const key = Nodes.key(method);
+            const field = Nodes.key(projection);
+            const create = Nodes.key(callee);
+            const args = factory?.arguments.concat(returned?.type === 'CallExpression' ? returned.arguments : []);
+            const forwards =
+                args?.length === value.params.length &&
+                args.every((arg, index) => {
+                    const param = value.params[index];
+                    return param !== undefined && (param.decorators?.length ?? 0) === 0 && param.type === 'Identifier' && arg.type === 'Identifier' && param.name === arg.name;
+                });
+            const own = forwards && owner?.type === 'ClassDeclaration' && declared === owner && Exports.has(sourceCode, owner) ? owner : undefined;
+            const entry = own !== undefined && create !== undefined && create !== key ? fieldOf(own.body, create, true) : undefined;
+            const createMethod = entry?.type === 'MethodDefinition' && entry.kind === 'method' && !entry.value.async && !entry.value.generator && Exports.isPublic(entry) ? entry.value : undefined;
+            const annotation = createMethod?.returnType?.typeAnnotation;
+            const result = annotation === undefined ? Nodes.returned(createMethod) : undefined;
+            const instance = (annotation?.type === 'TSTypeReference' ? annotation.typeName : undefined) ?? (result?.type === 'NewExpression' ? result.callee : undefined);
+            const target = own !== undefined && field !== undefined && instance !== undefined && Scopes.definition(Scopes.resolve(sourceCode, instance))?.node === own ? own : undefined;
+            const member = target === undefined || field === undefined ? undefined : fieldOf(target.body, field, false);
+            const shape = target?.superTypeArguments?.params[0];
+            const property = result?.type === 'ObjectExpression' && field !== undefined ? Scopes.property(sourceCode, result, field) : undefined;
+            const available =
+                (member !== undefined && Exports.isPublic(member)) ||
+                (shape?.type === 'TSTypeLiteral' && Members.is(sourceCode, target?.superClass, { Data: ['Class'] }) && shape.members.some((part) => part.type === 'TSPropertySignature' && !part.computed && part.key.type === 'Identifier' && part.key.name === field)) ||
+                (property !== undefined && property !== null);
+            const unique = available && own !== undefined && !own.body.body.some((other) => 'static' in other && other.static && other !== method && Nodes.key(other) === key);
+            return unique && returned !== undefined && field !== undefined && key !== undefined ? [{ node: method, messageId: 'forwarded', data: { key, value: sourceCode.getText(returned) } }] : [];
+        },
         Program: (_, { sourceCode }) =>
             Exports.members(sourceCode).flatMap(({ key, node, value, accessor }) => {
                 const held = Nodes.unwrap(value);
@@ -69,16 +117,8 @@ const noForwardedMember = Rule.make(import.meta.url, {
                 const canInline = declarator !== undefined && sharesScope && object === node.parent && (next?.id.typeAnnotation ?? null) === null && node.type === 'Property' && (!node.shorthand || key !== '__proto__') && (isCallable ? sameName : isFirstInitializer);
                 const receiverName = receiver.type === 'MemberExpression' && receiver.object.type === 'ThisExpression' && !receiver.optional ? Nodes.key(receiver) : undefined;
                 const field = accessor === true && node.type === 'Property' && node.parent.type === 'ObjectExpression' && receiverName !== undefined ? Scopes.property(sourceCode, node.parent, receiverName) : undefined;
-                const classMembers = node.type === 'MethodDefinition' && node.parent.type === 'ClassBody' && receiverName !== undefined ? node.parent.body : [];
-                const hasPublicReceiver =
-                    node.type === 'MethodDefinition' &&
-                    classMembers
-                        .flatMap<ESTree.Node>((member) => (member.type === 'MethodDefinition' && member.kind === 'constructor' ? member.value.params : [member]))
-                        .some((member) => {
-                            const parameter = member.type === 'TSParameterProperty' ? member.parameter : undefined;
-                            const binding = parameter?.type === 'AssignmentPattern' ? parameter.left : parameter;
-                            return Exports.isPublic(member) && (('static' in member && member.static === node.static && Nodes.key(member) === receiverName) || (!node.static && binding?.type === 'Identifier' && binding.name === receiverName));
-                        });
+                const classField = node.type === 'MethodDefinition' && node.parent.type === 'ClassBody' && receiverName !== undefined ? fieldOf(node.parent, receiverName, node.static) : undefined;
+                const hasPublicReceiver = classField !== undefined && Exports.isPublic(classField);
                 const ownsSetter =
                     (node.type === 'MethodDefinition' && node.parent.type === 'ClassBody' && node.parent.body.some((element) => element.type === 'MethodDefinition' && element.kind === 'set' && element.static === node.static && Nodes.key(element) === key)) ||
                     (accessor === true && node.type === 'Property' && node.parent.type === 'ObjectExpression' && node.parent.properties.some((property) => property.type === 'Property' && property.kind === 'set' && Nodes.key(property) === key));

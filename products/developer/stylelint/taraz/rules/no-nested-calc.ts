@@ -27,7 +27,7 @@ const noNestedCalc = LintRule.make(import.meta.url, {
     options: {},
     check: ({ sheet, result }) =>
         Iterator.concat(sheet.declarations, sheet.atRules).flatMap((node) => {
-            const value = Value.parsed(node);
+            const value = Value.of(node);
             return Value.collect(value.nodes, (item) =>
                 isFunctionNode(item) && (Value.isMath(item) || isCalcSize(item))
                     ? {

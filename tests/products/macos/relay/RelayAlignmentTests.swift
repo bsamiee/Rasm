@@ -364,11 +364,11 @@ private struct PixelBuffer: Sendable {
 
         try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
         let disabled = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-        #expect(disabled?.reason.is(\.antigravitySettingsDisabled) == true)
+        expectNoDifference(disabled?.reason.is(\.antigravitySettingsDisabled), true)
 
         try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
         let invalid = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-        #expect(invalid?.reason.is(\.antigravityInvalidStatusLine) == true)
+        expectNoDifference(invalid?.reason.is(\.antigravityInvalidStatusLine), true)
     }
 
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {
@@ -533,7 +533,7 @@ private struct PixelBuffer: Sendable {
     @MainActor @Test func menuBarExtraContentFitsCompactHeightWithout960ptFlash() {
         let loadingView = MenuBarExtraContent(store: { nil })
         let size = ViewRendering().host(loadingView).bounds.size
-        #expect(size.width == 384)
+        expectNoDifference(size.width, 384)
         #expect((1..<200).contains(size.height))
     }
 

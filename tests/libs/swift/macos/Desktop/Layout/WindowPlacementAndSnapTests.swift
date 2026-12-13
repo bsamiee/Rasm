@@ -1,9 +1,9 @@
 internal import CoreGraphics
 internal import CustomDump
+internal import Desktop
 internal import PropertyBased
 internal import Tagged
 internal import Testing
-internal import Desktop
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -197,7 +197,7 @@ private let acceptedRightThirdCases: [(CGSize, CGPoint)] = [(CGSize(width: 800, 
         await propertyCheck(input: gen) { x, y, w, h in
             let rect = CGRect(x: x, y: y, width: w, height: h)
             let frame = WindowPlacement.resolve(.region(rect: rect), in: bounds.insetBy(dx: 8, dy: 8), padding: PaddingPolicy(windowGap: 6))?.frame
-            #expect(frame.map(bounds.contains) == true)
+            expectNoDifference(frame.map(bounds.contains), true)
         }
     }
 

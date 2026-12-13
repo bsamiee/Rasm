@@ -37,7 +37,7 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
         return parseListOfComponentValues(tokenize({ css }));
     }
 
-    static parsed(node: Declaration | AtRule): Value {
+    static of(node: Declaration | AtRule): Value {
         const source = Value.#source(node);
         const held = Value.#held.get(node);
         return held?.source === source
@@ -46,10 +46,6 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
                   Value.#held.set(node, parsed);
                   return parsed;
               });
-    }
-
-    static of(node: Declaration | AtRule): readonly ComponentValue[] {
-        return Value.parsed(node).nodes;
     }
 
     static #source(node: Declaration | AtRule): string {
@@ -141,10 +137,6 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
         return new Set(Array.filterMap(this.nodes, Filter.fromPredicateOption(Value.ident)));
     }
 
-    static idents(node: Declaration | AtRule): ReadonlySet<string> {
-        return Value.parsed(node).idents;
-    }
-
     // --- [READS]
 
     static variable(fn: FunctionNode) {
@@ -207,15 +199,15 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [UNITS]
 
-    static dimensions(nodes: readonly ComponentValue[], units: ReadonlySet<string>): readonly { readonly unit: string; readonly span: ReturnType<typeof Value.span> }[] {
-        return Value.collect(nodes, (node) =>
+    dimensions(units: ReadonlySet<string>): readonly { readonly unit: string; readonly span: ReturnType<typeof Value.span> }[] {
+        return Value.collect(this.nodes, (node) =>
             Value.match<Visit<{ readonly unit: string; readonly span: ReturnType<typeof Value.span> }>>(node, {
                 onFunction: (fn) => (Value.isCall('url')(fn) ? SKIP : {}),
                 onToken: (token) =>
                     Option.liftPredicate(token.value, isTokenDimension).pipe(
                         Option.map((dimension) => dimension[4].unit.toLowerCase()),
                         Option.filter((unit) => units.has(unit)),
-                        Option.match({ onNone: () => ({}), onSome: (unit) => ({ emit: [{ unit, span: Value.span(token) }], recurse: false }) }),
+                        Option.match({ onNone: () => ({}), onSome: (unit) => ({ emit: [{ unit, span: this.at(Value.span(token)) }], recurse: false }) }),
                     ),
                 onOther: () => ({}),
             }),
@@ -257,10 +249,6 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     at({ start, end }: ReturnType<typeof Value.span>): ReturnType<typeof Value.span> {
         return { start: this.offset + start, end: this.offset + end };
-    }
-
-    static at(node: Declaration | AtRule, span: ReturnType<typeof Value.span>): ReturnType<typeof Value.span> {
-        return Value.parsed(node).at(span);
     }
 
     // --- [FIXES]

@@ -26,9 +26,9 @@ const horizontal = (nodes: readonly ComponentValue[]): readonly ComponentValue[]
     });
 
 const TRANSLATIONS: Record.ReadonlyRecord<string, (decl: Declaration) => readonly { readonly nodes: readonly ComponentValue[]; readonly at: ComponentValue }[]> = {
-    translate: (decl) => horizontal(Value.of(decl)).map((node) => ({ nodes: [node], at: node })),
+    translate: (decl) => horizontal(Value.of(decl).nodes).map((node) => ({ nodes: [node], at: node })),
     transform: (decl) =>
-        Value.collect(Value.of(decl), (node) =>
+        Value.collect(Value.of(decl).nodes, (node) =>
             isFunctionNode(node) && TRANSLATE_FUNCTIONS.has(node.getName().toLowerCase())
                 ? {
                       emit: Array.head(Value.args(node)).pipe(
@@ -61,7 +61,7 @@ const INTENTS = [
         moves: (nodes: readonly ComponentValue[], reads: readonly string[]): boolean => reads.length > 0 || shifts(nodes, (token) => (isTokenDimension(token) || isTokenPercentage(token)) && token[4].value !== 0),
     },
     {
-        holds: (rule: Rule): boolean => Sheet.declarations(rule).some((decl) => INSET_PROPS.has(decl.prop.toLowerCase()) && Value.significant(Value.of(decl)).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident)))),
+        holds: (rule: Rule): boolean => Sheet.declarations(rule).some((decl) => INSET_PROPS.has(decl.prop.toLowerCase()) && Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident)))),
         moves: (nodes: readonly ComponentValue[]): boolean => shifts(nodes, (token) => isTokenPercentage(token) && token[4].value !== 0),
     },
 ] as const;
@@ -120,10 +120,10 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                                           !reads.some((name) => {
                                               const own = local.get(name);
                                               const winner = own?.findLast(({ important }) => important) ?? own?.at(-1);
-                                              const numeric = winner !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(result, type, Value.of(winner)));
+                                              const numeric = winner !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(result, type, Value.of(winner).nodes));
                                               return variables.get(name)?.some((entry) => inScope(entry) && (entry.family === family ? winner?.important !== true || entry.decl.important === true : !numeric && (entry.family === ':root' || (sheet.shadow && entry.family === ':host')))) === true;
                                           })
-                                          ? [{ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) }]
+                                          ? [{ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.of(decl).at(Value.span(at)) }]
                                           : [];
                                   }),
                               );

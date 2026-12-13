@@ -148,14 +148,14 @@ private struct ScheduledClock: Clock {
         let snapshots = await controller.snapshots()
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
         let scheduled = await requests.first { _ in true }
-        #expect(scheduled == .milliseconds(620))
+        expectNoDifference(scheduled, .milliseconds(620))
         let beforeDelay = await controller.snapshot.stashed.first
-        #expect(beforeDelay?.windowID == 77)
-        #expect(beforeDelay?.isRevealed == false)
+        expectNoDifference(beforeDelay?.windowID, 77)
+        expectNoDifference(beforeDelay?.isRevealed, false)
 
         release.finish()
         let afterDelay = await snapshots.first { snapshot in snapshot.stashed.contains { $0.windowID == 77 && $0.isRevealed } }
-        #expect(afterDelay?.stashed.first?.windowID == 77)
+        expectNoDifference(afterDelay?.stashed.first?.windowID, 77)
 
         _ = await controller.dispatch(.execute(command: .workspace(action: .capture(named: "Daily"))))
         let saved = layouts.withLock { $0 }
@@ -272,8 +272,8 @@ private struct ScheduledClock: Clock {
     @Test func roundTripsTaggedWindowCommandJSONAndMatchesRules() throws {
         let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
         let json = try JSONEncoder().encode(command)
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: json)
-        #expect(encoded["_tag"] == .string("paired"))
+        let encoded = try JSONDecoder().decode([String: JSONValue].self, from: json)
+        expectNoDifference(encoded["_tag"], .string("paired"))
         expectNoDifference(try JSONDecoder().decode(WindowCommand.self, from: json), command)
 
         let matcher = RuleMatcher(rules: [WindowRule(outcome: WindowRuleOutcome(zoneIndex: 2), appBundlePattern: RulePattern(rawValue: "^com\\.example\\."))], excludedApps: ["com.example.ignored"])
@@ -303,8 +303,8 @@ private struct ScheduledClock: Clock {
         expectNoDifference(rule.titlePattern?.rawValue, "^Document$")
         expectNoDifference(rule.appBundlePattern, nil)
         #expect(rule.matches(RuleTarget(appBundleID: "app", title: "Document")))
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(rule))
-        #expect(encoded["titlePattern"] == .string("^Document$"))
+        let encoded = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(rule))
+        expectNoDifference(encoded["titlePattern"], .string("^Document$"))
         expectNoDifference(encoded["titleExpression"], nil)
     }
 }

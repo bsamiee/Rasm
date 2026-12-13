@@ -12,7 +12,7 @@ use clippy_utils::{expr_or_init, fn_def_id, is_refutable, is_wild, peel_blocks, 
 use itertools::{Either, Itertools as _};
 use rustc_ast::LitKind;
 use rustc_attr_ir::LangItem;
-use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
+use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxHashSet};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
@@ -26,7 +26,7 @@ use crate::{constructed, emit, expanded_externally, is_error, paths, pattern_fie
 // --- [MODELS] --------------------------------------------------------------------------
 
 enum Pattern<'tcx> {
-    Variant { adt: AdtDef<'tcx>, required: Option<DefId> },
+    Variant { adt: AdtDef<'tcx>, variant: DefId, required: bool },
     Scalar(Ty<'tcx>, Constant),
     CatchAll(Span),
 }
@@ -79,13 +79,13 @@ gen fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> (Vec<Either
                         PatKind::Struct(path, ..) | PatKind::TupleStruct(path, ..) => typeck.qpath_res(&path, pat.hir_id),
                         _ => pat.res(typeck),
                     };
-                    let required = required
-                        .then(|| match selected {
-                            Res::Def(DefKind::Variant, variant) => Some(variant),
-                            _ => selected.ctor_parent(cx),
-                        })
-                        .flatten();
-                    yield (position, Pattern::Variant { adt, required });
+                    let variant = match selected {
+                        Res::Def(DefKind::Variant, variant) => Some(variant),
+                        _ => selected.ctor_parent(cx),
+                    };
+                    if let Some(variant) = variant {
+                        yield (position, Pattern::Variant { adt, variant, required });
+                    }
                 }
             }
             PatKind::Missing | PatKind::Never | PatKind::Guard(..) | PatKind::Range(..) | PatKind::Slice(..) | PatKind::Err(_) => {}
@@ -95,18 +95,17 @@ gen fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> (Vec<Either
 }
 
 fn named<'tcx>(cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) -> Option<(Symbol, usize)> {
-    let subjects = (!has_enum_constants(cx.typeck_results(), pat)).then(|| {
-        shape(cx, pat).filter_map(|(position, part)| match part {
-            Pattern::Variant { adt, .. } if owned_enum(cx, adt) => Some((position, adt)),
+    (!has_enum_constants(cx.typeck_results(), pat)).then_some(())?;
+    shape(cx, pat)
+        .filter_map(|(position, part)| match part {
+            Pattern::Variant { adt, variant, .. } if owned_enum(cx, adt) && !adt.variant_list_has_applicable_non_exhaustive() => Some(((position, adt), variant)),
             _ => None,
         })
-    })?;
-    let mut counts = FxIndexMap::<_, usize>::default();
-    for subject in subjects {
-        *counts.entry((!subject.1.variant_list_has_applicable_non_exhaustive()).then_some(subject)?).or_default() += 1;
-    }
-    let ((_, adt), count) = counts.into_iter().rev().max_by_key(|&(_, count)| count)?;
-    Some((cx.tcx.item_name(adt.did()), count))
+        .into_grouping_map_with_hasher(FxBuildHasher)
+        .collect::<FxHashSet<_>>()
+        .into_iter()
+        .filter_map(|((_, adt), variants)| (variants.len() < adt.variants().len()).then(|| (cx.tcx.item_name(adt.did()), variants.len())))
+        .max_by_key(|&(_, count)| count)
 }
 
 fn unnamed<'tcx>(cx: &LateContext<'tcx>, adt: AdtDef<'tcx>, mut pending: Vec<&'tcx Pat<'tcx>>) -> usize {
@@ -166,8 +165,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::Match(_, [arm, ..], MatchSource::Normal)
                 if let Some(call) = matching_root_macro_call(cx, expr.span, sym::matches_macro)
                     && !expanded_externally(cx, call.span)
-                    && let Some((name, 2..)) = named(cx, arm.pat)
-                    && workspace_enum(cx, typeck.pat_ty(arm.pat)).is_none_or(|adt| unnamed(cx, adt, vec![arm.pat]) > 0) =>
+                    && let Some((name, 2..)) = named(cx, arm.pat) =>
                 report(cx, expr.hir_id, call.span, format!("`matches!` sends each `{name}` variant it leaves unnamed to `false`")),
             ExprKind::Match(_, [others @ .., last], MatchSource::Normal)
                 if is_wild(last.pat)
@@ -202,7 +200,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         .flat_map(|(index, (_, parts))| {
                             parts
                                 .iter()
-                                .filter(|(_, part)| matches!(part, Pattern::Variant { required: Some(_), .. } | Pattern::Scalar(..)))
+                                .filter(|(_, part)| matches!(part, Pattern::Variant { required: true, .. } | Pattern::Scalar(..)))
                                 .map(move |(position, part)| ((index, position.as_slice()), part))
                         })
                         .collect::<FxHashMap<_, _>>()
@@ -212,7 +210,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         covered.starts_with(position)
                             && (index == other
                                 || !shaped[index].1.iter().any(|(scope, part)| match (part, required.get(&(other, scope.as_slice()))) {
-                                    (Pattern::Variant { adt, required: Some(variant) }, Some(Pattern::Variant { adt: owner, required: Some(selected) })) => owner == adt && selected != variant,
+                                    (Pattern::Variant { adt, variant, required: true }, Some(Pattern::Variant { adt: owner, variant: selected, required: true })) =>
+                                        owner == adt && selected != variant,
                                     (Pattern::Scalar(ty, value), Some(Pattern::Scalar(other_ty, other))) => ty == other_ty && value != other,
                                     _ => false,
                                 }))

@@ -13,7 +13,9 @@ internal import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct ChildProcessTests {
     @Test(arguments: [TerminationStatus.exited(3), .signaled(SIGTERM)]) func failsWithTheExitStatusAndWholeStandardErrorOfAnUnsuccessfulChild(status: TerminationStatus) async throws {
-        let failure = await #expect(throws: ProcessError.self) { try await Configuration.execute(executable: .name("child"), within: .seconds(10), clock: TestClock()) { (status, "first\nlast\n \n", ()) } }
+        let failure = await #expect(throws: ProcessError.self) {
+            try await Configuration.execute(executable: .name("child"), within: .seconds(10), clock: TestClock()) { (status, "first\nlast\n \n", ()) }
+        }
         let exit = try #require(failure?.reason[case: \.exit])
         expectNoDifference(exit.0, .name("child"))
         expectNoDifference(exit.1, status)

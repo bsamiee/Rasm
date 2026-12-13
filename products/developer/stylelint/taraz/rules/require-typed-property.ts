@@ -41,7 +41,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                                         return KEYWORD.test(ident) && (grammar.matchType('custom-ident', ident).error?.name === 'SyntaxMatchError' || grammar.matchProperty('all', ident).error === null);
                                     }),
                             )
-                                ? [{ node: syntax.node, message: 'invalidSyntax' as const, args: [name, type] as const, span: Value.at(syntax.node, { start: 0, end: syntax.node.value.length }) }]
+                                ? [{ node: syntax.node, message: 'invalidSyntax' as const, args: [name, type] as const, span: Value.of(syntax.node).at({ start: 0, end: syntax.node.value.length }) }]
                                 : [];
                         return [
                             ...invalid,
@@ -69,7 +69,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                 .flatMap(({ node, tokens, mayAllowDiscrete }) =>
                     mayAllowDiscrete
                         ? []
-                        : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) => (options.registeredProperties(name) || resolved.typedProperties.has(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }])),
+                        : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) => (options.registeredProperties(name) || resolved.typedProperties.has(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.of(node).at(span) }])),
                 ),
         ];
     },

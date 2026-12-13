@@ -536,8 +536,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             (0..<8).forEach { _ in
                 group.addTask {
                     try await pipelineLibrary.renderPipeline(
-                        vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.premultipliedAlpha, .disabled],
-                        unspecialized: true)
+                        vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.premultipliedAlpha], unspecialized: true)
                 }
             }
             return try await group.reduce(into: []) { collected, state in collected.append(state) }
@@ -553,7 +552,6 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         attachment.sourceRGBBlendFactor = .one
         attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         attachment.rgbBlendOperation = .add
-        specializedDescriptor.colorAttachments[1]?.pixelFormat = .rgba32Float
         let specialized = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: specializedDescriptor)
         let repeatedDescriptor = MTL4RenderPipelineDescriptor()
         let repeatedAttachment = try #require(repeatedDescriptor.colorAttachments[0])
@@ -562,16 +560,13 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         repeatedAttachment.sourceRGBBlendFactor = .one
         repeatedAttachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
         repeatedAttachment.rgbBlendOperation = .add
-        repeatedDescriptor.colorAttachments[1]?.pixelFormat = .rgba32Float
         let specializedCached = try await pipelineLibrary.specializeRenderPipeline(unspecialized, descriptor: repeatedDescriptor)
         #expect(specialized.device === oracle.device)
         #expect(specialized === specializedCached)
 
         let additiveRender = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.additive, .disabled],
-            writeMasks: [.red, .all])
-        let maxBlendRender = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.max, .disabled])
+            vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.additive], writeMasks: [.red])
+        let maxBlendRender = try await pipelineLibrary.renderPipeline(vertexFunction: "present_vertex", fragmentFunction: "present_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
         #expect(additiveRender !== maxBlendRender)
 
         await #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }

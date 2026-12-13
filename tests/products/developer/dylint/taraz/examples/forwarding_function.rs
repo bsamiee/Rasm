@@ -11,6 +11,8 @@ struct Gauge {
 }
 
 impl Gauge {
+    const fn with(level: u32) -> Self { Self { level } }
+
     fn raised(&self, step: u32) -> u32 { self.level.strict_add(step) }
 
     fn lifted(&self, step: u32) -> u32 { self.raised(step) } //~ forwarding_function
@@ -24,11 +26,7 @@ impl Gauge {
 }
 
 impl From<u32> for Gauge {
-    fn from(level: u32) -> Self { Self::with(level) }
-}
-
-impl Gauge {
-    const fn with(level: u32) -> Self { Self { level } }
+    fn from(value: u32) -> Self { Self::with(value) }
 }
 
 trait Calibration {
@@ -68,7 +66,7 @@ fn fixed(value: u32) -> u32 { scaled(value, 2) }
 
 fn squared(value: u32) -> u32 { scaled(value, value) }
 
-fn borrowed(text: String) -> usize { str::len(&text) }
+fn borrowed(bytes: [u8; 4]) -> usize { <[u8]>::len(&bytes) }
 
 fn trimmed(text: &str) -> &str { text.trim() } //~ forwarding_function
 
@@ -80,7 +78,10 @@ fn signature_bytes(bytes: &[u8]) -> &[u8] { prefix::<2>(bytes) }
 
 fn relayed_prefix<const N: usize>(bytes: &[u8]) -> &[u8] { prefix::<N>(bytes) } //~ forwarding_function
 
-fn calibrated<Format: Calibration>(value: Format::Value) -> u64 { Format::adjust(value).strict_mul(2) }
+fn calibrated<Format>(value: Format::Value) -> u64
+where Format: Calibration {
+    Format::adjust(value).strict_mul(2)
+}
 
 fn gauge_calibration(value: u32) -> u64 { calibrated::<Gauge>(value) }
 
@@ -121,7 +122,7 @@ forwarder!(expanded);
 #[tokio::main]
 async fn main() {
     let gauge = Gauge::from(1);
-    black_box((forwarded(1, 2), swapped(1, 2), expanded(3), squared(4), borrowed(String::new()), trimmed(" "), widened(4), countdown(2), gauge.lifted(1), gauge.level()));
+    black_box((forwarded(1, 2), swapped(1, 2), expanded(3), squared(4), borrowed(*b"data"), trimmed(" "), widened(4), countdown(2), gauge.lifted(1), gauge.level()));
     discarded(5);
     relayed(6);
     black_box((defined_here(), defined_by_caller(), entry_line(), caller_line(), gauge.caller_row(), gauge.row()));

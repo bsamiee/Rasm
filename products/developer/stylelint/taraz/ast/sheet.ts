@@ -61,7 +61,7 @@ class Registry extends Data.Class<{
                 ),
             ),
             layers: { declared: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(1).map(({ segments }) => segments))), scopes: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))) },
-            scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.idents(decl).has('scroll-state')),
+            scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.of(decl).idents.has('scroll-state')),
         });
     }
 
@@ -125,7 +125,7 @@ class Sheet extends Data.Class<{
 
     mediaFeatures(): readonly { readonly node: AtRule | Declaration; readonly feature: MediaFeature }[] {
         return [...this.atRules.filter(({ name }) => MEDIA_PRELUDE.test(name)), ...this.declarations.filter(({ value }) => MEDIA_FUNCTION.test(value) || value.includes('\\'))].flatMap((node) =>
-            Sheet.#media.getOrInsertComputed(Value.parsed(node), ({ nodes }) => (node.type === 'decl' ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {})) : Sheet.#mediaPrelude(node, nodes))).map((feature) => ({ node, feature })),
+            Sheet.#media.getOrInsertComputed(Value.of(node), ({ nodes }) => (node.type === 'decl' ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {})) : Sheet.#mediaPrelude(node, nodes))).map((feature) => ({ node, feature })),
         );
     }
 
@@ -138,7 +138,7 @@ class Sheet extends Data.Class<{
     }
 
     static customMedia(atRule: AtRule): Option.Option<CustomMedia> {
-        return Sheet.#customMedia.getOrInsertComputed(Value.parsed(atRule), ({ nodes }) => parsed(parseCustomMediaFromTokens(nodes.flatMap((node) => node.tokens()))));
+        return Sheet.#customMedia.getOrInsertComputed(Value.of(atRule), ({ nodes }) => parsed(parseCustomMediaFromTokens(nodes.flatMap((node) => node.tokens()))));
     }
 
     bySelector(): ReadonlyMap<string, readonly Rule[]> {
@@ -168,8 +168,8 @@ class Sheet extends Data.Class<{
             return matching.findLast(({ important }) => important) ?? matching.at(-1);
         };
         return Array.fromNullishOr(effective('transition-property')).flatMap((node) => {
-            const modes = Array.fromNullishOr(effective('transition-behavior')).flatMap((behavior) => Value.split(Value.of(behavior), 'comma'));
-            return Value.split(Value.of(node), 'comma').map((tokens, index) => ({
+            const modes = Array.fromNullishOr(effective('transition-behavior')).flatMap((behavior) => Value.split(Value.of(behavior).nodes, 'comma'));
+            return Value.split(Value.of(node).nodes, 'comma').map((tokens, index) => ({
                 node,
                 tokens,
                 mayAllowDiscrete: modes.length > 0 && modes[index % modes.length]?.some((token) => Option.exists(Value.ident(token), (name) => POSSIBLY_DISCRETE.has(name)) || (isFunctionNode(token) && (SUBSTITUTIONS.has(token.getName().toLowerCase()) || token.getName().startsWith('--')))) === true,
@@ -237,7 +237,7 @@ class Sheet extends Data.Class<{
     }
 
     static signature(atRule: AtRule): Option.Option<CustomFunction> {
-        return Sheet.#signatures.getOrInsertComputed(Value.parsed(atRule), ({ nodes }) => parsed(parseFromTokens(nodes.flatMap((node) => node.tokens()))));
+        return Sheet.#signatures.getOrInsertComputed(Value.of(atRule), ({ nodes }) => parsed(parseFromTokens(nodes.flatMap((node) => node.tokens()))));
     }
 
     static customProperty(decl: Declaration): Option.Option<string> {
@@ -247,7 +247,7 @@ class Sheet extends Data.Class<{
     static registration(property: AtRule) {
         return Match.value(property.nodes).pipe(
             Match.when(undefined, () => {
-                const prelude = Value.parsed(property);
+                const prelude = Value.of(property);
                 return parsed(parseFunctionParameters([...prelude.nodes])).pipe(
                     Option.filter((parameters) => parameters.length === 1),
                     Option.flatMap(Array.head),
@@ -261,17 +261,17 @@ class Sheet extends Data.Class<{
             Match.orElse(() => {
                 const descriptors = Sheet.declarations(property);
                 const syntax = Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(
-                    Option.flatMap((node) => Array.findFirst(Value.of(node), (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some({ text: item.value[4].value.trim(), node }) : Option.none()))),
+                    Option.flatMap((node) => Array.findFirst(Value.of(node).nodes, (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some({ text: item.value[4].value.trim(), node }) : Option.none()))),
                     Option.getOrUndefined,
                 );
-                return Option.some({ names: Sheet.propertyNames(property), syntax, initialValue: Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value').pipe(Option.map(Value.parsed)) });
+                return Option.some({ names: Sheet.propertyNames(property), syntax, initialValue: Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value').pipe(Option.map(Value.of)) });
             }),
         );
     }
 
     static propertyNames(atRule: AtRule): readonly string[] {
         return Array.filterMap(
-            Value.of(atRule),
+            Value.of(atRule).nodes,
             Filter.fromPredicateOption((item) => Option.map(Value.dashed(item), ({ name }) => name)),
         );
     }

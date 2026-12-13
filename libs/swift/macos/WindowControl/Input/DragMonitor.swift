@@ -110,10 +110,11 @@ struct DragDropTarget: Hashable, Sendable {
     let ownerPID: pid_t
     let bounds: CGRect
     let zone: DropZone
+}
 
-    init(_ window: WindowRecord, at cursor: CGPoint) {
-        (id, ownerPID, bounds) = (.init(rawValue: window.id), window.ownerPID, window.bounds)
-        zone = DropZone(at: cursor, in: bounds)
+extension DragDropTarget {
+    init(_ window: WindowRecord, at cursor: CGPoint, center: DropZone = .centerSwap) {
+        self.init(id: .init(rawValue: window.id), ownerPID: window.ownerPID, bounds: window.bounds, zone: DropZone(at: cursor, in: window.bounds, center: center))
     }
 }
 

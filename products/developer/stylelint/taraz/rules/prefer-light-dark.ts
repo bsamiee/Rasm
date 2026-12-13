@@ -45,20 +45,20 @@ const preferLightDark = LintRule.make(import.meta.url, {
                 ({ node, feature }) =>
                     (node.type === 'decl' || Sheet.at('media')(node)) &&
                     feature.getName().toLowerCase() === 'prefers-color-scheme' &&
-                    !Sheet.ancestors(node).some((ancestor) => Sheet.at('supports')(ancestor) && Value.collect(Value.of(ancestor), (part) => (Value.isCall('light-dark')(part) ? { emit: [part], recurse: false } : {})).length > 0),
+                    !Sheet.ancestors(node).some((ancestor) => Sheet.at('supports')(ancestor) && Value.collect(Value.of(ancestor).nodes, (part) => (Value.isCall('light-dark')(part) ? { emit: [part], recurse: false } : {})).length > 0),
             );
         const media = new Set(features.map(({ node }) => node).filter(Sheet.at('media')));
         const affects = new Set(
             (media.size === 0 ? [] : sheet.declarations).flatMap((decl) => {
                 const guarded = Sheet.ancestors(decl).filter((ancestor) => ancestor.type === 'atrule' && media.has(ancestor));
-                return guarded.length > 0 && adaptive(result, decl, [Value.of(decl)]) ? guarded : [];
+                return guarded.length > 0 && adaptive(result, decl, [Value.of(decl).nodes]) ? guarded : [];
             }),
         );
         return [
             ...features
                 .filter(({ node }) =>
                     node.type === 'decl'
-                        ? Option.exists(Array.head(Value.significant(Value.of(node))), (part) => {
+                        ? Option.exists(Array.head(Value.significant(Value.of(node).nodes)), (part) => {
                               const branches = Value.isCall('if')(part) ? Value.branches(part) : [];
                               return (
                                   branches.length > 1 &&
@@ -71,7 +71,7 @@ const preferLightDark = LintRule.make(import.meta.url, {
                           })
                         : affects.has(node),
                 )
-                .map(({ node, feature }) => ({ node, message: 'scheme' as const, args: [] as const, span: Value.at(node, Value.span(feature)) })),
+                .map(({ node, feature }) => ({ node, message: 'scheme' as const, args: [] as const, span: Value.of(node).at(Value.span(feature)) })),
             ...sheet.containers.flatMap((container) => {
                 const declarations = Sheet.declarations(container);
                 const props = Map.groupBy(
@@ -83,7 +83,7 @@ const preferLightDark = LintRule.make(import.meta.url, {
                     .flatMap(([prop, [light]]) =>
                         Array.fromNullishOr(LIGHT_PROP.exec(prop)?.groups?.['stem']).flatMap((stem) => {
                             const [dark] = props.get(`${stem}-dark`) ?? [];
-                            return light !== undefined && dark !== undefined && !props.has(stem) && alternatives(result, [Value.of(light.decl), Value.of(dark.decl)]) && props.get(prop)?.length === 1 && props.get(`${stem}-dark`)?.length === 1
+                            return light !== undefined && dark !== undefined && !props.has(stem) && alternatives(result, [Value.of(light.decl).nodes, Value.of(dark.decl).nodes]) && props.get(prop)?.length === 1 && props.get(`${stem}-dark`)?.length === 1
                                 ? [{ node: light.decl, message: 'pair' as const, args: [stem] as const }]
                                 : [];
                         }),

@@ -92,7 +92,7 @@ const noRawTokenLiterals = LintRule.make(import.meta.url, {
         return sheet.declarations
             .filter((decl) => Option.isSome(Sheet.customProperty(decl)) && !Sheet.isWithinLayer(decl, layers))
             .flatMap((decl) => {
-                const value = Value.parsed(decl);
+                const value = Value.of(decl);
                 return literals(value.nodes, value.source).map((node) => ({ node: decl, message: 'rejected' as const, args: [node.toString(), decl.prop] as const, span: value.at(Value.span(node)) }));
             });
     },

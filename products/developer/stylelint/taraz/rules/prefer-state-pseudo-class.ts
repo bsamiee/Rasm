@@ -67,7 +67,7 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
             sheet.atRules
                 .filter((rule) => rule.parent?.type === 'root' && Sheet.at('namespace')(rule))
                 .flatMap((rule) => {
-                    const nodes = Value.significant(Value.of(rule));
+                    const nodes = Value.significant(Value.of(rule).nodes);
                     const [first, target] = nodes;
                     const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
                     const address = prefix === undefined ? first : target;

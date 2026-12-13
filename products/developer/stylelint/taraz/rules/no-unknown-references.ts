@@ -54,7 +54,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                             const locals = new Set(body.flatMap((decl) => Option.toArray(Sheet.customProperty(decl))));
                             const returned = body.filter((decl) => decl.prop.toLowerCase() === 'result');
                             const [output] = returned;
-                            const values = returned.length === 1 && output?.parent === node ? Value.significant(Value.of(output)) : [];
+                            const values = returned.length === 1 && output?.parent === node ? Value.significant(Value.of(output).nodes) : [];
                             const [value] = values.length === 1 ? values : [];
                             const lookup = value !== undefined && Value.isCall('var')(value) ? Value.variable(value) : undefined;
                             const required = lookup?.fallback === undefined ? Option.getOrUndefined(lookup?.target ?? Option.none())?.name : undefined;
@@ -73,7 +73,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                     (
                         [
                             [parameters, signature.parameters.flatMap((parameter) => calls(parseListOfComponentValues(parameter.defaultValue)))],
-                            [locals, body.filter(({ value }) => mayReference(value)).flatMap((decl) => calls(Value.of(decl)))],
+                            [locals, body.filter(({ value }) => mayReference(value)).flatMap((decl) => calls(Value.of(decl).nodes))],
                         ] as const
                     ).forEach(([scope, targets]) =>
                         new Set(targets).forEach((callee) => {
@@ -106,7 +106,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
         const media = (node: AtRule | Declaration, feature: MediaFeature): readonly Finding[] => {
             const name = feature.getName();
             const token = feature.getNameToken();
-            return name.startsWith('--') && !resolved.customMedia.has(name) && !options.ignoreCustomMedia(name) ? [{ node, message: 'customMedia', args: [name], span: Value.at(node, { start: token[2], end: token[3] + 1 }) }] : [];
+            return name.startsWith('--') && !resolved.customMedia.has(name) && !options.ignoreCustomMedia(name) ? [{ node, message: 'customMedia', args: [name], span: Value.of(node).at({ start: token[2], end: token[3] + 1 }) }] : [];
         };
         const references = (value: Value, kind: 'var' | 'style', owner?: AtRule, nodes = value.nodes): readonly Finding[] =>
             Value.reads<Finding>(nodes, {
@@ -205,7 +205,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                 .flatMap((node) => {
                     const owner = Option.getOrUndefined(Sheet.enclosingFunction(node));
                     const signature = node.prop.toLowerCase() === 'result' && owner !== undefined ? definitions.get(owner)?.signature : undefined;
-                    const value = signature !== undefined || mayReference(node.value) ? Value.parsed(node) : undefined;
+                    const value = signature !== undefined || mayReference(node.value) ? Value.of(node) : undefined;
                     const reads = value !== undefined && mayReference(node.value) ? references(value, 'var', owner) : [];
                     const syntax = signature?.getReturnType();
                     return value !== undefined && signature !== undefined && syntax !== undefined && mismatch(syntax, value.nodes) ? [...reads, { node, message: 'functionReturnType' as const, args: [signature.getName(), syntax] as const, span: value.at({ start: 0, end: value.source.length }) }] : reads;
@@ -213,16 +213,17 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
             ...sheet.atRules
                 .filter(Sheet.at('container'))
                 .filter(({ params }) => mayReference(params))
-                .flatMap((node) => references(Value.parsed(node), 'style', Option.getOrUndefined(Sheet.enclosingFunction(node)))),
+                .flatMap((node) => references(Value.of(node), 'style', Option.getOrUndefined(Sheet.enclosingFunction(node)))),
             ...mediaFeatures.flatMap(({ node, feature }) => media(node, feature)),
-            ...queries.entries().flatMap(([name, { node, definition }]) => (node.parent === root && cyclic.has(name) ? Array.fromNullishOr(definition.getNameToken()).map((token): Finding => ({ node, message: 'customMediaCycle', args: [name], span: Value.at(node, { start: token[2], end: token[3] + 1 }) })) : [])),
+            ...queries.entries().flatMap(([name, { node, definition }]) => (node.parent === root && cyclic.has(name) ? Array.fromNullishOr(definition.getNameToken()).map((token): Finding => ({ node, message: 'customMediaCycle', args: [name], span: Value.of(node).at({ start: token[2], end: token[3] + 1 }) })) : [])),
             ...sheet.atRules.filter(Sheet.at('function')).flatMap((node) =>
                 Option.toArray(Sheet.signature(node)).flatMap((definition) =>
                     definition.parameters.flatMap((parameter) => {
                         const parsed = parseDashedFunctionArguments(parseListOfComponentValues(parameter.defaultValue));
                         const nodes = parsed === false ? [] : (parsed[0] ?? []);
                         const syntax = parameter.getParameterType();
-                        return [...references(Value.parsed(node), 'var', node, nodes), ...(mismatch(syntax, nodes) ? [{ node, message: 'functionDefaultType' as const, args: [definition.getName(), parameter.getName(), syntax] as const, span: Value.at(node, Value.span(parameter)) }] : [])];
+                        const value = Value.of(node);
+                        return [...references(value, 'var', node, nodes), ...(mismatch(syntax, nodes) ? [{ node, message: 'functionDefaultType' as const, args: [definition.getName(), parameter.getName(), syntax] as const, span: value.at(Value.span(parameter)) }] : [])];
                     }),
                 ),
             ),

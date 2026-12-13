@@ -32,7 +32,7 @@ const policy = (declarations: readonly Declaration[], physical: string, logical:
     return UndefinedOr.match(selected, {
         onUndefined: () => 'visible',
         onDefined: (entry) => {
-            const parts = Value.significant(Value.of(entry));
+            const parts = Value.significant(Value.of(entry).nodes);
             const [first, second = first] = parts;
             const keyword = entry.prop.toLowerCase() === 'overflow' && physical === 'overflow-y' ? second : first;
             return keyword === undefined || parts.some(isFunctionNode) ? undefined : Option.map(Value.ident(keyword), (word) => (INITIAL_OVERFLOW.has(word) ? 'visible' : word)).pipe(Option.getOrUndefined);
@@ -49,7 +49,7 @@ const requireEllipsisContract = LintRule.make(import.meta.url, {
     options: {},
     check: ({ sheet, result }) =>
         Array.match(
-            sheet.declarations.filter((decl) => decl.prop.toLowerCase() === 'text-overflow' && Value.idents(decl).has('ellipsis') && !Sheet.ancestors(decl).some(Sheet.isKeyframes)),
+            sheet.declarations.filter((decl) => decl.prop.toLowerCase() === 'text-overflow' && Value.of(decl).idents.has('ellipsis') && !Sheet.ancestors(decl).some(Sheet.isKeyframes)),
             {
                 onEmpty: Array.empty,
                 onNonEmpty: (ellipses) => {
@@ -69,7 +69,7 @@ const requireEllipsisContract = LintRule.make(import.meta.url, {
                         );
                         const declarations = [...inner, ...comparable].flatMap(Sheet.declarations).toSorted((left, right) => (left.source?.start?.offset ?? 0) - (right.source?.start?.offset ?? 0));
                         const writing = winner(declarations, 'writing-mode');
-                        const modes = Match.value(writing === undefined ? undefined : Value.idents(writing).values().next().value).pipe(
+                        const modes = Match.value(writing === undefined ? undefined : Value.of(writing).idents.values().next().value).pipe(
                             Match.when(
                                 (mode) => mode !== undefined && HORIZONTAL.has(mode),
                                 () => [AXES[0]],
@@ -88,7 +88,7 @@ const requireEllipsisContract = LintRule.make(import.meta.url, {
                             modes.every(ineffective) &&
                             ![...uncertain, ...(family === undefined ? [] : references.flatMap((entry) => entry.bySelector().get(family) ?? []))].flatMap(Sheet.declarations).some((entry) => {
                                 const prop = entry.prop.toLowerCase();
-                                return ((prop === 'writing-mode' || prop === 'all') && !AXES.every(ineffective)) || (OVERFLOW.has(prop) && !Value.significant(Value.of(entry)).every((node) => Option.exists(Value.ident(node), (word) => INITIAL_OVERFLOW.has(word))));
+                                return ((prop === 'writing-mode' || prop === 'all') && !AXES.every(ineffective)) || (OVERFLOW.has(prop) && !Value.significant(Value.of(entry).nodes).every((node) => Option.exists(Value.ident(node), (word) => INITIAL_OVERFLOW.has(word))));
                             })
                             ? [{ node: decl, message: 'rejected' as const, args: [] as const }]
                             : [];

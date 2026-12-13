@@ -32,7 +32,7 @@ const functionBody = (node: AtRule, conditions: readonly AtRule[] = []): Option.
         (rows) => rows.flat(),
     );
 
-const valueKey = (nodes: ReturnType<typeof Value.of>, bindings?: ReadonlyMap<number, number>) => {
+const valueKey = (nodes: Value['nodes'], bindings?: ReadonlyMap<number, number>) => {
     const parts = nodes.slice(
         nodes.findIndex((node) => !isWhiteSpaceOrCommentNode(node)),
         nodes.findLastIndex((node) => !isWhiteSpaceOrCommentNode(node)) + 1,
@@ -45,7 +45,7 @@ const valueKey = (nodes: ReturnType<typeof Value.of>, bindings?: ReadonlyMap<num
         .toArray();
 };
 
-const scopedValue = (nodes: ReturnType<typeof Value.of>, names: ReadonlyMap<string, number>) =>
+const scopedValue = (nodes: Value['nodes'], names: ReadonlyMap<string, number>) =>
     Option.all(
         Value.collect<ReturnType<typeof Value.dashed>>(nodes, (part) => {
             const name = isFunctionNode(part) ? part.getName() : undefined;
@@ -110,7 +110,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                 .flatMap((node) => Option.toArray(Sheet.signature(node)).map((signature) => ({ signature, node }))),
             ({ signature }) => signature.getName(),
         );
-        const keys = (body: readonly Declaration[]) => body.map((decl) => [decl.raws.before?.trim() ?? '', Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()), decl.important === true, valueKey(Value.of(decl))] as const);
+        const keys = (body: readonly Declaration[]) => body.map((decl) => [decl.raws.before?.trim() ?? '', Option.getOrElse(Sheet.customProperty(decl), () => decl.prop.toLowerCase()), decl.important === true, valueKey(Value.of(decl).nodes)] as const);
         const bodies = functions
             .values()
             .flatMap((rows) => (rows.length === 1 ? rows : []))
@@ -134,7 +134,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                                     const subject = decl.prop.toLowerCase() === 'result' ? Option.some('result' as const) : local;
                                     return decl.important === true || Boolean(decl.raws.before?.trim())
                                         ? Option.none()
-                                        : Option.all([subject, scopedValue(Value.of(decl), scope)]).pipe(Option.map(([target, value]) => [target, conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group))]), value] as const));
+                                        : Option.all([subject, scopedValue(Value.of(decl).nodes, scope)]).pipe(Option.map(([target, value]) => [target, conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group).nodes)]), value] as const));
                                 }),
                             ),
                         }).pipe(Option.filter(({ declarations: entries }) => entries.some(([target]) => target === 'result')));
@@ -155,7 +155,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                     const prefix = keys(declarations(prior));
                     const body = keys(current);
                     const samePrefix = prefix.length > 0 && prefix.every((decl, index) => Equal.equals(decl, body[index]));
-                    const rollsBack = samePrefix && current.slice(prefix.length).some((decl) => Value.collect(Value.of(decl), (part) => ({ emit: Option.contains(Value.ident(part), 'revert-rule') || (isFunctionNode(part) && part.getName().startsWith('--')) ? [true] : [] })).length > 0);
+                    const rollsBack = samePrefix && current.slice(prefix.length).some((decl) => Value.collect(Value.of(decl).nodes, (part) => ({ emit: Option.contains(Value.ident(part), 'revert-rule') || (isFunctionNode(part) && part.getName().startsWith('--')) ? [true] : [] })).length > 0);
                     const style = samePrefix && !rollsBack && Sheet.ancestors(node).every((parent) => parent.type !== 'atrule' || STYLE_GROUPS.has(parent.name.toLowerCase()));
                     const compatible = style && Selector.of(prior).canonical !== Selector.of(node).canonical && Option.exists(Option.all([selectorFeatures(prior), selectorFeatures(node)]), ([left, right]) => left.size === right.size && left.isSubsetOf(right));
                     const message = prefix.length === body.length ? 'repeated' : 'repeatedPrefix';
@@ -169,7 +169,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                         .flatMap((group) =>
                             group.flatMap(({ node, key }, index) => {
                                 const earlier = group.find((other, position) => position < index && other.node.source?.input === node.source?.input && Equal.equals(other.key, key));
-                                return earlier === undefined ? [] : [{ node, message: 'repeatedFunction' as const, args: [earlier.name] as const, span: { start: 0, end: Value.parsed(node).offset + node.params.length } }];
+                                return earlier === undefined ? [] : [{ node, message: 'repeatedFunction' as const, args: [earlier.name] as const, span: { start: 0, end: Value.of(node).offset + node.params.length } }];
                             }),
                         ),
                 ),

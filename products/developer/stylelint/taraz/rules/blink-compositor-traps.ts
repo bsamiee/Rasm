@@ -33,12 +33,12 @@ const Toggle = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDefinite = (decl: Declaration): boolean => Value.significant(Value.of(decl)).some((node) => !Option.exists(Value.ident(node), (name) => INERT.has(name)));
+const isDefinite = (decl: Declaration): boolean => Value.significant(Value.of(decl).nodes).some((node) => !Option.exists(Value.ident(node), (name) => INERT.has(name)));
 
-const fades = (decl: Declaration): boolean => Value.idents(decl).has('opacity');
+const fades = (decl: Declaration): boolean => Value.of(decl).idents.has('opacity');
 
 const keyframed = (decl: Declaration, sheet: Scope['sheet']): boolean =>
-    pipe(Value.idents(decl), (names) =>
+    pipe(Value.of(decl).idents, (names) =>
         sheet.atRules
             .filter((atRule) => Sheet.isKeyframes(atRule) && names.has(atRule.params.trim().toLowerCase()))
             .flatMap((atRule) => (atRule.nodes ?? []).flatMap((stop) => (stop.type === 'rule' ? Sheet.declarations(stop) : [])))
@@ -55,7 +55,7 @@ const BACKDROP_ROOT = {
     'mask-border': isDefinite,
     'clip-path': isDefinite,
     'mix-blend-mode': isDefinite,
-    opacity: (decl) => Value.of(decl).some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100))),
+    opacity: (decl) => Value.of(decl).nodes.some((node) => isTokenNode(node) && ((isTokenNumber(node.value) && node.value[4].value < 1) || (isTokenPercentage(node.value) && node.value[4].value < 100))),
 } satisfies Record.ReadonlyRecord<string, (decl: Declaration) => boolean>;
 
 const BACKDROP_HINTS = new Set<string>(Struct.keys(BACKDROP_ROOT));
@@ -65,7 +65,7 @@ const ISOLATING: Record.ReadonlyRecord<string, (decl: Declaration, sheet: Scope[
     'transition-property': fades,
     animation: keyframed,
     'animation-name': keyframed,
-    'will-change': (decl) => !Value.idents(decl).isDisjointFrom(BACKDROP_HINTS),
+    'will-change': (decl) => !Value.of(decl).idents.isDisjointFrom(BACKDROP_HINTS),
 };
 
 const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => readonly { readonly [K in keyof typeof MESSAGES]: { readonly node: Node; readonly message: K; readonly args: Readonly<Parameters<(typeof MESSAGES)[K]>> } }[keyof typeof MESSAGES][]> = {
@@ -90,7 +90,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
         sheet.shadow && !Option.exists(Option.fromNullishOr(root.source?.input.file), sharedSheet) ? sheet.atRules.filter(Sheet.at('property')).map((atRule) => ({ node: atRule, message: 'shadowRootAtProperty' as const, args: [Option.getOrElse(Sheet.propertyName(atRule), () => atRule.params.trim())] as const })) : [],
     unboundedFieldSizing: ({ sheet }) =>
         sheet.declarations
-            .filter((decl) => decl.prop.toLowerCase() === 'field-sizing' && Value.idents(decl).has('content'))
+            .filter((decl) => decl.prop.toLowerCase() === 'field-sizing' && Value.of(decl).idents.has('content'))
             .flatMap((decl) =>
                 Selector.owner(decl).pipe(
                     Option.filter(
@@ -121,8 +121,8 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
                   .filter(
                       (atRule) =>
                           Sheet.at('container')(atRule) &&
-                          Value.collect(Value.of(atRule), (node) => (Value.isCall('scroll-state')(node) ? { emit: [node], recurse: false } : {})).length > 0 &&
-                          !Array.head(Value.significant(Value.of(atRule))).pipe(
+                          Value.collect(Value.of(atRule).nodes, (node) => (Value.isCall('scroll-state')(node) ? { emit: [node], recurse: false } : {})).length > 0 &&
+                          !Array.head(Value.significant(Value.of(atRule).nodes)).pipe(
                               Option.flatMap(Value.ident),
                               Option.exists((name) => !CONNECTIVES.has(name)),
                           ),

@@ -1,7 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import Desktop
-public import Effects
+internal import Effects
 internal import Foundation
 public import Interface
 internal import Pointer

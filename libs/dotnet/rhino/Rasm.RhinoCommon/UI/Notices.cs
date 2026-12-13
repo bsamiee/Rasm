@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.UI;
-using UnitsNet;
+using static Rhino.Runtime.Notifications.Notification;
 using static Rhino.Runtime.Notifications.NotificationCenter;
 
 namespace Rasm.RhinoCommon.UI;
@@ -111,21 +111,21 @@ public static class Notices {
 
     public static IO<Rhino.Runtime.Notifications.Notification> Post(Action<Rhino.Runtime.Notifications.Notification> write, Option<IconResource> icon = default, Option<View.Panel> reveal = default)
         => from raised in use(
-            IO.lift(() => Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode(() => {
+            IO.lift(() => ExecuteAssemblyProtectedCode(() => {
                 Rhino.Runtime.Notifications.Notification created = new([typeof(Notices).Assembly]);
                 write(created);
                 Notifications.Add(created);
                 return created;
             })),
-            static held => IO.lift(() => Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode(() => Notifications.Remove(held))).Map(unit))
+            static held => IO.lift(() => ExecuteAssemblyProtectedCode(() => Notifications.Remove(held))).Map(unit))
            from banner in IO.lift(static () => Application.Instance.IsActive).Bind(active => unless(active, Banner(raised, icon, reveal)).As())
            select raised;
 
     public static IO<Unit> Revise(Rhino.Runtime.Notifications.Notification raised, Action<Rhino.Runtime.Notifications.Notification> write)
-        => IO.lift(() => Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode(() => write(raised)));
+        => IO.lift(() => ExecuteAssemblyProtectedCode(() => write(raised)));
 
     private static IO<Unit> Banner(Rhino.Runtime.Notifications.Notification raised, Option<IconResource> icon, Option<View.Panel> reveal)
-        => icon.Traverse(static art => Icons.Frames(art, IconSlot.Banner)).As().Bind(image => use(static () => new Eto.Forms.Notification()).Bind(banner => IO.lift(() => {
+        => icon.Traverse(static art => Icons.Frames(art, IconSlot.Banner)).As().Bind(image => use(static () => new Notification()).Bind(banner => IO.lift(() => {
             (banner.Title, banner.Message, banner.UserData) = (raised.Title, raised.Description, Conversions.Unset(reveal.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))));
             banner.ContentImage = image.ValueUnsafe();
             banner.Show();
