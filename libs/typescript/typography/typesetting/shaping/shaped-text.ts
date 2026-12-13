@@ -17,7 +17,7 @@ import { TextTransform } from '#/text/transform';
 
 const UNSTYLED = CharacterStyle.make({});
 const BUFFER = new Buffer();
-const FORMAT = CodePointSetData.createGeneralCategoryGroup(GeneralCategory.Format.toGroup());
+const INVISIBLE = /^\p{Cf}+$/u;
 const IGNORABLE = CodePointSetData.createDefaultIgnorableCodePoint();
 const BLANK = CodePointSetData.createWhiteSpace();
 const LETTERS = {
@@ -127,7 +127,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             return { ...glyph, xOffset: glyph.xOffset + x * style.size + shift.x, yOffset: glyph.yOffset + (below ? -y : y) * style.size + shift.y };
         });
         const separator = (unit: Span) => CharacterStyle.separators.has(text.codePointAt(unit.start) ?? 0);
-        const tracking = scripts.flatMap(({ span: within, spacing }) => Span.graphemes(text, within).filter((unit) => Iterator.from(unit.slice(text)).some((character) => !FORMAT.contains(character.codePointAt(0) ?? 0)) && (spacing !== 'cursive' || separator(unit))));
+        const tracking = scripts.flatMap(({ span: within, spacing }) => Span.graphemes(text, within).filter((unit) => !INVISIBLE.test(unit.slice(text)) && (spacing !== 'cursive' || separator(unit))));
         const words = style.wordSpacing === 0 ? [] : Span.graphemes(text, span).filter(separator);
         const [, missing] = Array.mapAccum(characters, Array.empty<(typeof shaped)[number]>(), (owner, { cluster, codepoint }) => {
             const own = clusters.get(cluster) ?? owner;
@@ -230,10 +230,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             const source = unit.slice(text);
             const letter = Array.findFirst(Struct.keys(LETTERS), (key) => LETTERS[key].points.contains(source.codePointAt(0) ?? 0));
             const own = Option.exists(letter, (key) => Array.contains(letters, key));
-            const piece = transform.pipe(
-                Option.filter(() => own && Equal.equals(letter, folded)),
-                Option.match({ onNone: () => source, onSome: (cased) => cased.text.slice(cased.offset(unit.start), cased.offset(unit.end)) }),
-            );
+            const piece = own && Equal.equals(letter, folded) ? Option.match(transform, { onNone: () => source, onSome: (cased) => cased.text.slice(cased.offset(unit.start), cased.offset(unit.end)) }) : source;
             return {
                 unit,
                 owner,
@@ -264,14 +261,13 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             const scale = Point.scale(size, segment.scale);
             const { x, y } = Record.map(scale, (factor) => (value: number) => precise.em(value) * factor);
             BUFFER.reset();
-            Array.match(segment.points, {
-                onEmpty: () => BUFFER.addText(text, segment.span.start, segment.span.length),
-                onNonEmpty: (points) => {
-                    BUFFER.addText(text, segment.span.start, 0);
-                    points.forEach(({ point, cluster }) => BUFFER.add(point, cluster));
-                    BUFFER.addText(text, segment.span.end, 0);
-                },
-            });
+            if (Array.isReadonlyArrayNonEmpty(segment.points)) {
+                BUFFER.addText(text, segment.span.start, 0);
+                segment.points.forEach(({ point, cluster }) => BUFFER.add(point, cluster));
+                BUFFER.addText(text, segment.span.end, 0);
+            } else {
+                BUFFER.addText(text, segment.span.start, segment.span.length);
+            }
             BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
             BUFFER.setFlags(Number.sumAll(flags.map((flag) => BufferFlag[flag])));
             BUFFER.setLanguage(Option.getOrElse(style.language, () => ''));
@@ -300,22 +296,22 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
         return { characters: parts.flatMap(Struct.get('characters')), glyphs: Option.match(directed, { onNone: () => parts, onSome: (own) => Direction.reorder(FLOW[own].order, parts) }).flatMap(Struct.get('glyphs')) };
     };
     const featured = laid(style, { size: Point.of(1, 1), offset: Point.zero });
-    const shaped = { normal: Option.none(), sub: metrics.subscript, super: metrics.superscript }[style.position].pipe(
-        Option.filter(() => style.synthesis.position === 'auto'),
-        Option.match({
-            onNone: () => featured,
-            onSome: (placement) => {
-                const plain = laid(CharacterStyle.make({ ...style, position: 'normal' }), placement);
-                const blank = new Set(featured.characters.filter(({ codepoint }) => BLANK.contains(codepoint) || IGNORABLE.contains(codepoint)).map(Struct.get('cluster')));
-                const variants = Map.groupBy(featured.glyphs, Struct.get('cluster'));
-                return Map.groupBy(plain.glyphs, Struct.get('cluster'))
-                    .entries()
-                    .every(([cluster, glyphs]) => blank.has(cluster) || !SAME_GLYPHS(variants.get(cluster) ?? [], glyphs))
-                    ? featured
-                    : plain;
-            },
-        }),
-    );
+    const shaped =
+        style.synthesis.position === 'auto'
+            ? Option.match({ normal: Option.none(), sub: metrics.subscript, super: metrics.superscript }[style.position], {
+                  onNone: () => featured,
+                  onSome: (placement) => {
+                      const plain = laid(CharacterStyle.make({ ...style, position: 'normal' }), placement);
+                      const blank = new Set(featured.characters.filter(({ codepoint }) => BLANK.contains(codepoint) || IGNORABLE.contains(codepoint)).map(Struct.get('cluster')));
+                      const variants = Map.groupBy(featured.glyphs, Struct.get('cluster'));
+                      return Map.groupBy(plain.glyphs, Struct.get('cluster'))
+                          .entries()
+                          .every(([cluster, glyphs]) => blank.has(cluster) || !SAME_GLYPHS(variants.get(cluster) ?? [], glyphs))
+                          ? featured
+                          : plain;
+                  },
+              })
+            : featured;
     return { ...formatted, ...shaped, span, directed, scripts };
 };
 
