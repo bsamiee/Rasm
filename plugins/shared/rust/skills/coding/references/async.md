@@ -8,6 +8,8 @@
 - `read_exact`, `read_line`, and `write_all` lose partial progress on drop, and races repeated over one pin it once and poll `as_mut()`
 - `mpsc::Sender::send` loses its message on drop, and a raced send awaits `reserve()` and sends through the `Permit` it returns
 - `Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, and `Sender::reserve` lose their queue position on drop
+- Futures raced or replaced in one scope pin on the stack through `pin!`, swapped by `Pin::set`, and `left_future`/`right_future` join two types
+- `Box::pin` serves recursion, a future `clippy::large_futures` flags, and a registry erasing future types
 
 ## [02]-[TASKS]
 
@@ -25,10 +27,10 @@ where H: Handler<handle(..): Send> + Send + Sync + 'static {
             })
             .take_until(stop.cancelled())
             .map_ok(|stream| {
-                drop(tracker.spawn({
+                _ = tracker.spawn({
                     let handler = Arc::clone(&handler);
                     async move { handler.handle(stream).await }
-                }))
+                });
             })
             .try_collect::<()>()
             .inspect(|_| _ = tracker.close()),
@@ -47,7 +49,8 @@ Accepting ends when `stop` fires or an accept fails, and `close` on that end wit
 - `drop_guard` (`drop_guard_ref` while a scope reads the token) cancels a scope's token and each child on every exit path
 - `child_token` hands a consumer a token that cancels with its parent and never cancels the parent
 - `JoinQueue` joins in spawn order and `JoinSet` in completion order, each spawns the futures it collects, and a drop aborts every task
-- `join_all` resumes a task's panic, and `join_next` and `JoinHandle` results pass `JoinError::try_into_panic` to `panic::resume_unwind`
+- `join_all` resumes a task's panic, and awaited `JoinHandle` and `spawn_blocking` results resume theirs through `panic::resume_unwind(error.into_panic())`
+- `From<JoinError> for io::Error` erases the panic payload, so no join result converts through `io::Error::from`
 - Tasks many holders share go in an `Arc<AbortOnDropHandle<T>>`, and the last holder's drop aborts the task
 - Blocking threads read a stream as an iterator through `executor::block_on_stream`
 
@@ -88,6 +91,7 @@ where S: Store {
 - `buffered(0)` and `buffer_unordered(0)` pull no future and never end, and `ready_chunks(0)` panics
 - Phases acting on what an earlier phase left run one fan-out each, `?` ending the run after the first phase holding a failure
 - Worklists growing as items finish unfold over a `FuturesUnordered`, each step filling free slots up to the bound before awaiting one
+- Fixed joins under one deadline are `timeout(limit, future::join(a, b))`, an `async` block around `join!` adding nothing
 
 ## [05]-[STREAMS]
 
@@ -130,7 +134,25 @@ where C: Catalog {
 - `try_unfold` fetches a page only when the consumer polls past the previous one, and `take(n)` stops paging
 - Failed pages end the stream after their `Err`
 
-## [06]-[SHARED_STATE]
+## [06]-[LOOPS]
+
+Loops holding `.await` are streams, the loop body naming the form:
+
+| [INDEX] | [BODY]                            | [FORM]                                                                                             |
+| :-----: | :-------------------------------- | :------------------------------------------------------------------------------------------------- |
+|  [01]   | One await per item, in order      | `stream::iter(items).then(step)`, `try_for_each`, `buffered(n)` when free                          |
+|  [02]   | Rounds threading state by value   | `stream::unfold(state, async \|state\| ..)`                                                        |
+|  [03]   | Round loop ending with a value    | Rounds yielding `ControlFlow`, `try_filter_map(\|flow\| ready(Ok(flow.break_value()))).try_next()` |
+|  [04]   | Poll on an interval               | `IntervalStream::new(interval).then(probe)` under `time::timeout_at`                               |
+|  [05]   | Two sockets read together         | `stream::select` of both readers, each chained with an end marker                                  |
+|  [06]   | One effect repeated on a schedule | `stream::once(ready(first)).chain(stream::repeat(period)).then(time::sleep)`                       |
+
+Repeated waits and checks are items of one stream in place of the same call in several arms:
+- `select!` loops over two sockets become one `try_fold` over the merged stream, its by-value state holding both sinks
+- `watch::Receiver::wait_for(predicate)` replaces a loop polling a watched value
+- Effects running after an awaited value and before its return are `FutureExt::inspect` on that future
+
+## [07]-[SHARED_STATE]
 
 Shared state takes the construct its access pattern names, and values changing together share one construct holding value and notification:
 
@@ -140,10 +162,12 @@ Shared state takes the construct its access pattern names, and values changing t
 |  [02]   | Latest value observed by many tasks           | `watch` channel                                 |
 |  [03]   | Every event delivered to many tasks           | `broadcast` channel                             |
 |  [04]   | Commands serialized against one owner         | Task owning the state, `mpsc` in, `oneshot` out |
-|  [05]   | Short synchronous edits from any thread       | `std::sync::nonpoison::Mutex`                   |
-|  [06]   | Concurrent keyed reads and writes             | `papaya::HashMap`                               |
-|  [07]   | Keyed results with expiry and coalesced loads | `moka::future::Cache`                           |
-|  [08]   | Reusable connections and handles              | `deadpool` pool                                 |
+|  [05]   | Single-key edits in constant time             | `std::sync::nonpoison::Mutex`                   |
+|  [06]   | Keyed reads many threads run at once          | `papaya::HashMap`, `papaya::HashSet`            |
+|  [07]   | Keyed guard held across `.await`              | `papaya` `pin_owned`                            |
+|  [08]   | One-shot latch threads block on               | `OnceLock<()>`, `set(())` and `wait()`          |
+|  [09]   | Keyed results with expiry and coalesced loads | `moka::future::Cache`                           |
+|  [10]   | Reusable connections and handles              | `deadpool` pool                                 |
 
 Owning tasks fold the request stream through a pure transition and answer each request on its `oneshot` sender:
 
@@ -166,17 +190,20 @@ Transitions return the next state beside the reply, and a refused command keeps 
 Other constructs go through their own API:
 - `ArcSwap::load` borrows a snapshot for a read with no `.await`, `load_full` returns an `Arc` held across one, and `store` replaces the whole value
 - `ArcSwap::rcu` reruns its closure whenever another writer stores first, and the closure computes the next value alone
-- `send_modify` edits a `watch` value in place, `send_if_modified` notifies only on a `true` from its closure, and `send_replace` sets a new value
+- `send_modify` edits a `watch` value in place, and `send_replace` sets a new value
+- `send_if_modified` notifies only on a `true` from its closure and returns it, in place of a captured `let mut` flag
 - `watch::Sender::send` discards its value while no receiver exists, and `send_replace` or `send_modify` keeps it for a later `subscribe`
 - `broadcast::Receiver::recv` returns `RecvError::Lagged(n)` once `n` values passed unread, and a consumer needing each value resyncs from the owner
-- `nonpoison::Mutex` (`sync_nonpoison`, `nonpoison_mutex`) state goes through `with_mut`, `get_cloned`, `set`, or `replace` (`lock_value_accessors`)
+- `nonpoison::Mutex` state goes through `set`, `replace`, `get_cloned`, or `with_mut(mem::take)` (`lock_value_accessors`)
+- Edits of several statements run in one `with_mut`, one call on the guard stays `lock().call()`, and `nonpoison::RwLock` reads through `with`
+- Counters sharded per thread index `thread::current_id().as_u64().get().wrapping_cast::<usize>() % N` into `CachePadded` cells
 - `papaya::HashMap::pin` returns a guard that drops before the next `.await`, `pin_owned` a `Send` guard held across it
 - `moka::future::Cache::try_get_with(key, load)` runs one load for concurrent callers of a missing key and caches only an `Ok`
 - `try_get_with` returns `Result<V, Arc<E>>` with one failure every waiter shares, and a crate error variant holds the `Arc<E>` as its source
 - `get_with_by_ref` and `try_get_with_by_ref` take a borrowed key and build the owned key on insertion alone
 - Values `get` clones on each hit are an `Arc<T>` when large
 
-## [07]-[TELEMETRY]
+## [08]-[TELEMETRY]
 
 Values known after span entry fill a field the span declared empty:
 
@@ -199,7 +226,7 @@ Spans, events, metrics, and log fields read crate key constants (`ACCOUNT`, `BAL
 - Spawned tasks start outside the caller's span, `in_current_span()` entering it and `instrument(span)` giving the task its own
 - Pure functions emit nothing, and the boundary calling them records what they returned
 
-## [08]-[POLICIES]
+## [09]-[POLICIES]
 
 Applications compose each failure policy around a library's own error, retry running through `backon` with its schedule a parameter:
 

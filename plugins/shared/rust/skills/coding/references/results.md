@@ -103,5 +103,34 @@ pub fn first_over(budget: u64, costs: &[u64]) -> ControlFlow<usize, u64> {
 
 `Break` holds the first index whose running total overflows or passes `budget`, and `Continue` the total within it:
 - `?` on a `ControlFlow` returns its `Break`, and an outer fold or a recursive walk stops at the first `Break` an inner one returns
+- `?` on a `Result` inside the closure fails, as `ControlFlow` takes no `Result` residual
+- Results met inside convert through `r.map_or_else(|error| ControlFlow::Break(Err(error)), ControlFlow::Continue)?`
 - `break_ok` and `continue_ok` convert the outcome into a `Result`
 - `into_value` under `control_flow_into_value` reads a `ControlFlow<T, T>`, after `map_break` or `map_continue` gives both sides one type
+- Arms of a `ControlFlow` match writing one `&mut self` field each carry the value in `Continue`, and `.map_continue(|value| self.field = value)` writes it once
+
+## [06]-[REFUSAL_ARMS]
+
+Refusals inside a body yield their carrier and one `?` follows, in place of a `return` or a let-else:
+
+```rust
+let Some(tree) = lookup()? else { return Ok(None) };
+let [low, high] = &bounds[..] else { return Err(RangeError::Arity { found: bounds.len() }) };
+if !status.success() { return Err(RunError::Exit { status }); }
+```
+
+```rust
+lookup()?.map(|tree| rest(tree)).transpose()
+let [low, high] = bounds.as_array::<2>().ok_or(RangeError::Arity { found: bounds.len() })?;
+status.success().ok_or(RunError::Exit { status })?;
+```
+
+Each exit takes the form its pattern states:
+- Patterns no accessor states are a `match` whose arms yield `Ok(value)` and `Err(refusal)`, then `?`, several bindings sharing one tuple scrutinee
+- Ends, map entries, and non-empty vectors bind through `first().zip(last())`, `get(key)`, and `NEVec::try_from_vec`, then `ok_or(..)?`
+- Plain `Err(e)` patterns refused by a variant read `result.err().ok_or(Refusal::Unexpected)?`
+- Second successes (a fast path, an empty input) are `map_or_else(|| Ok(default), rest)` or one `match` whose arm holds the continuation
+- `if c { Ok(v) } else { Err(e) }` is `c.ok_or_else(|| e).map(|()| v)`, reading disjoint fields of one record
+- `match r { Ok(v) => v, Err(e) => return Err(f(e)) }` is `r.map_err(f)?`
+- Option-returning bodies refuse through `c.then_some(())?`
+- Pairs of a value and a fallible read under one error are one chain: `open().await.and_then(|listener| listener.addr().map(|addr| (addr, listener)))`

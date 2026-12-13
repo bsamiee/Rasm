@@ -9,6 +9,7 @@ Shared test infrastructure sits once, in the narrowest place every reader reache
 - `#[once]` builds into a static that is never dropped
 - State built once for many tests comes from a nextest setup script, which has no teardown
 - `#[timeout]` runs a sync test on a thread it never stops, and nextest's `slow-timeout` bounds every hang in its place
+- Fixed values of plain data are `const` items (`const PROJECTION: Projection = ..`), and fixture functions build owned or interior-mutable state
 
 ## [02]-[FOLDERS]
 
@@ -25,9 +26,9 @@ pub enum Scope {
 
 pub async fn scoped<T: Termination>(within: &Path, test: impl AsyncFnOnce(&Path) -> T) -> Result<(), Scope> {
     let folder = tempfile::TempDir::new_in(within)?;
-    match AssertUnwindSafe(test(folder.path())).catch_unwind().await.map(Termination::report) {
+    match AssertUnwindSafe(async { test(folder.path()).await }).catch_unwind().await.map(Termination::report) {
         Ok(ExitCode::SUCCESS) => Ok(folder.close()?),
-        Ok(_) | Err(_) => Err(Scope::Kept { kept: folder.keep() }),
+        _ => Err(Scope::Kept { kept: folder.keep() }),
     }
 }
 ```

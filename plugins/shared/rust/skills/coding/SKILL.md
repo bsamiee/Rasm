@@ -7,10 +7,11 @@ description: "Use when writing or reviewing Rust, covering functional design wit
 
 Code is functional and expression-oriented, and treats each crate as part of the language:
 - Errors and exit status: `thiserror`, `sysexits`
-- Validated values and derives: `validated`, `nutype`, `derive_more`, `derive-where`, `strum`, `bon`
-- Collections and iteration: `nonempty-collections`, `enum-map`, `itertools`
+- Validated values and derives: `validated`, `nutype`, `typed_floats`, `bounded-integer`, `derive_more`, `derive-where`, `strum`, `bon`
+- Collections and iteration: `nonempty-collections`, `enum-map`, `imbl`, `fixedbitset`, `itertools`
 - Recursion: `stacksafe`, `recursion`
-- Async: `tokio`, `tokio-util`, `futures`
+- Async and parallel work: `tokio`, `tokio-util`, `futures`, `rayon`
+- Numerics and units: `uom`, `nalgebra`, `ndarray`, `almost`
 - Wire, time, and money: `serde`, `jiff`, `rust_decimal`
 - Tracing: `tracing`
 
@@ -32,19 +33,66 @@ Parameter types state every value a function accepts, and its return type every 
 - Parameters state what no other argument holds, and those a caller could swap or leave at a default take names through a `#[bon::builder]` fn
 - Builder fns take their subject under `#[builder(start_fn)]`
 - Parameters take their target type, and callers convert through `.into()` in place of an `impl Into<T>` parameter
-- Async callbacks take `impl AsyncFn(A) -> B`, filled by an `async` closure or an `async fn` passed by name (`fetch`)
-- Members and local `macro_rules!` differing only in a number, type, flag, or applied function are one function taking it as a parameter
-- Choices a caller names are an enum parameter of the function or closure taking them, a literal `true` or `false` argument marking one
-- Computed flags are the value they read (`a.cmp(&b)`, `Some(_)`, `0..18`)
+- Callbacks a caller awaits take `impl AsyncFn(A) -> B`, and callbacks spawned as `'static + Send` take `impl Fn(A) -> F`
+- Choices a caller names are an enum parameter or field, a literal `true` or `false` argument or initializer marking one
+- Computed flags are the value they read (`a.cmp(&b)`, `Some(_)`, `0..18`, `'a'..='z'`), and a flag beside optional data is that data's `Option`
 - Defaults needing no context are the field's own (`field: T = value` under `default_field_values`), and `Option` holds absence a later owner fills
-- Values differing per platform or build are one `cfg_select!` around the differing part, and an item one platform alone holds takes `#[cfg]`
-- Code reading the panic strategy branches on `cfg!(panic = "abort")`, so one unwinding pass compiles and lints both arms
 - Values following a rule compute from parameters or a variant's rank (`plan >= Plan::Team`), and a table holds values no rule derives
-- Facts a dependency, crate table, or the build states come from it (a version constant, a unit ratio, its `Display` text, `env!("CARGO_PKG_NAME")`)
-- Strings hold text a reader receives or a wire's fixed token, and a kind, key, or name derives from its owner (a type, a variant, a field)
-- Tokens parsed under aliases are one variant, `#[strum(to_string = "<token>", serialize = "<alias>")]` printing its token and parsing both
-- A closure read at two sites is one decision written twice, rebuilt as one pipeline over both inputs; a `let` closure stays where a returned parameter needs the function's lifetime, and a nested `fn` stays for recursion, `const`, or a returned borrow
-- Lints wrong for one site take `#[expect(<lint>, reason = "<fact>")]`, and a lint wrong for a whole crate leaves its manifest with that reason
+- Facts a dependency, crate table, or the build states come from it (a unit ratio, a builder's default constant, `env!("CARGO_PKG_NAME")`)
+- One concept is one crate-level `const` every module reads, in place of a local copy or a value rebuilt per call
+- Lints wrong for one site take `#[expect(<lint>, reason = "<fact>")]`, and allowing a lint at a wider level deletes its `#[expect]` attributes
+- Functions carry no `#[inline]`, `#[cold]`, `hint::cold_path`, or `likely`, as LTO and rustc decide, and a hint enters beside its benchmark
+
+Values differing per platform or build are one `cfg_select!` around the differing part, in item, expression, or type position:
+
+```rust
+#[cfg(target_os = "macos")]
+pub fn raised() -> io::Result<()> { qos::raise() }
+#[cfg(not(target_os = "macos"))]
+pub fn raised() -> io::Result<()> { Err(io::ErrorKind::Unsupported.into()) }
+```
+
+```rust
+pub fn raised() -> io::Result<()> {
+    cfg_select! {
+        target_os = "macos" => qos::raise(),
+        _ => Err(io::ErrorKind::Unsupported.into()),
+    }
+}
+```
+
+- `if cfg!(P) { a } else { b }` choosing a value is `cfg_select! { P => a, _ => b }`, and an item one platform alone holds takes `#[cfg]`
+- `cfg!(P)` stays as an operand of portable code (`cfg!(panic = "abort") && owned`), type-checking both operands on every target
+
+Members repeating one body over a type, literal, or flag are one generic item, blanket impl, or function taking it as a parameter. Members differing only in names a generic cannot carry (a method name, a module path, a unit, a variant) are one table `macro_rules!`:
+
+```rust
+impl Unit<Length> {
+    pub fn new<N>() -> Self where N: length::Unit + Conversion<f64, T = f64> { Self { one: Length::new::<N>(1.0), symbol: N::abbreviation() } }
+}
+impl Unit<Area> {
+    pub fn new<N>() -> Self where N: area::Unit + Conversion<f64, T = f64> { Self { one: Area::new::<N>(1.0), symbol: N::abbreviation() } }
+}
+```
+
+```rust
+macro_rules! unit {
+    ($($quantity:ident in $module:ident),+) => {$(
+        impl Unit<$quantity> {
+            pub fn new<N>() -> Self where N: $module::Unit + Conversion<f64, T = f64> { Self { one: $quantity::new::<N>(1.0), symbol: N::abbreviation() } }
+        }
+    )+};
+}
+
+unit!(Length in length, Area in area);
+```
+
+Members whose bodies differ in substance stay apart, a generic wins wherever it states the family, and a closure read at two sites is one decision rebuilt as one pipeline over both inputs.
+
+Crate-private functions called from one body alone live in that body:
+- One call takes the body inline, under `try bikeshed T { .. }` where it uses `?`, and several calls take a `let` closure
+- Nested `fn` items stay for recursion, `const`, a borrow of an input in the output, or more than one instantiation
+- Nested `fn` items hide every outer item of their name for the whole block, closures included, so each takes a name no outer item holds
 
 ### [01.1]-[TOTAL_FUNCTIONS]
 
@@ -53,6 +101,7 @@ Total functions produce a declared output for each declared input, a partial one
 - Empty collections are results, and `Option<Vec<T>>` exists only where a consumer treats no collection and an empty one apart
 - Inputs a dependency asserts on are refused at construction or before its call by a refusal naming the value
 - Associated constants a generic body needs in range take `const { assert!(<test>, "<invariant>") }`, failing at monomorphization
+- Bodies that can no longer fail drop their `Result`, and a zero-argument function naming one fixed value is a `const`
 
 ### [01.2]-[PURITY]
 
@@ -62,6 +111,37 @@ Pure functions take no `async`, `&mut`, or capability trait, and the composition
 #[must_use]
 pub fn expired(leeway: SignedDuration, now: Timestamp, token: &Token) -> bool { now.duration_since(token.expires) > leeway }
 ```
+
+### [01.3]-[TEXT]
+
+Renderers return `impl fmt::Display` built by `fmt::from_fn`, composing as format arguments and copied once where text is stored:
+
+```rust
+pub fn amount(unit: &Unit, value: f64) -> String {
+    rounded(value, unit.step).map_or_else(|| value.to_string(), |total| format!("{total}{}", unit.symbol))
+}
+```
+
+```rust
+pub fn amount(unit: &Unit, value: f64) -> impl fmt::Display {
+    fmt::from_fn(move |formatter| match rounded(value, unit.step) {
+        None => write!(formatter, "{value}"),
+        Some(total) => write!(formatter, "{total}{}", unit.symbol),
+    })
+}
+```
+
+Edition 2024 captures `unit` by default, and a renderer returns `String` only where its text is stored or measured, a trait object names the method, or a foreign renderer writes it:
+- Strings hold text a reader receives or a wire's fixed token, and a kind, key, or name derives from its owner (a type, a variant, a field)
+- Parameters bounded by `Display` take `format_args!(..)` in place of `format!` or `.to_string()`, and two text types join as `Either<L, R>`
+- Joined text in a format argument is `Itertools::format(sep)`, and per-item `format!` collected then joined is one `format_with(sep, ..)`
+- `Format` and `FormatWith` panic on a second render, and a `Display` read more than once builds its `format` inside its `fmt::from_fn` closure
+- Text a variant name states derives once: `derive_more::Display` with `#[display(rename_all = "<case>")]` where it prints
+- Enums serializing under serde `rename_all` print those names through `fmt::from_fn(|formatter| value.serialize(formatter))`
+- `&'static str` reads of a variant take `strum::IntoStaticStr` with `const_into_str`
+- Tables no case rule derives stay a `match`, and aliases of a token are `#[strum(to_string = "<token>", serialize = "<alias>")]`
+- Encoders returning text some implementors hold return `Cow<'_, str>`, held text `Cow::Borrowed` and fresh text `Cow::Owned`
+- Integer text read once within a statement is `value.format_into(&mut NumBuffer::new())`, and stored integer text `to_string()`
 
 ## [02]-[EXPRESSIONS]
 
@@ -79,14 +159,29 @@ impl From<&[Reading]> for Profile {
 }
 ```
 
-- Named `let` steps hold a value read twice
-- Values read once stay in the expression reading them, and each fact one source decides (a length, a found flag) binds in one tuple from one call
+- Bodies end in one expression and hold no `return`, labeled-block `break`, or let-else, a refusal yielding `Err` or `None` before `?`
+- Named `let` steps hold a value read twice, and a value read beside its parts binds once through `@` (`let first @ (value, file) = next?;`)
+- Values read once stay in the expression reading them, and each fact one source decides binds in one tuple from one call
 - Iterator pipelines hold every traversal through a named adapter (`minmax`, `counts_by`, `dedup`), and `fold` a reduction no member names
 - Set operations yielding a set take their operator (`&held & &stated`, `|`, `-`, `^`)
 - Values depending on more than one input come from one `match` over their tuple, and an input one arm alone reads goes in its guard
 - Tuple scrutinees evaluate every member before any arm, and a removal runs in its arm's guard (`Ready if let Some(item) = queue.pop_last()`)
-- Conditions guarding one value lift into it: `then` defers one, `bool::ok_or` names a failure, `then_some(v).map_or_else(f, Ok)` a fallible fallback
-- Comparisons choosing a value are `cmp`, `max`, `clamp`, `abs_diff`, or `saturating_sub`
+- Conditions guarding one value lift into it: `then` defers one, and `bool::ok_or` names a failure
+- Comparisons choosing a value are `cmp`, `max`, `clamp`, `abs_diff`, or `saturating_sub`, and a sign taken from another value is `copysign`
+- `cmp::max_by(b, a, ..)` picks the farther of two values, its argument order keeping the original pick on a tie
+- Postfix calls chain straight off a block-like `match { .. }` in statement position, with no binding or parentheses
+
+Two values chosen by one computed fact no pattern, range, rank, or type states are the conditional expression, and rewrites restating it decide nothing new:
+
+| [INDEX] | [RESTATED]                                                | [FORM]                                                            |
+| :-----: | :-------------------------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | `match flag { true => a, false => b }`                    | `if flag { a } else { b }`                                        |
+|  [02]   | `flag.then_some(a).unwrap_or(b)`                          | `if flag { a } else { b }`                                        |
+|  [03]   | `c.then_some(v).map_or_else(f, Ok)`                       | `if c { Ok(v) } else { f() }`                                     |
+|  [04]   | `match xs.iter().find(p) { None => a, Some(_) => b(xs) }` | `if xs.iter().any(p) { b(xs) } else { a }`                        |
+|  [05]   | `(x < 0.0).then_some(a).unwrap_or(b)`                     | `match x { ..0.0 => a, _ => b }`                                  |
+|  [06]   | `if a.is_none() && named { x } else { y }`                | `match (a, named) { (None, true) => x, _ => y }`                  |
+|  [07]   | `parent.checked_sub(n).map_or(A, \|_\| B)`                | Kind paired with each item (`chain(a.map(\|r\| (A, r)), ..)`)     |
 
 ### [02.1]-[PATTERN_MATCHING]
 
@@ -106,28 +201,50 @@ impl Notice {
 }
 ```
 
-- Matches over a crate's own enum list every variant, a new one failing each match handling it, and `_` takes a foreign enum's unread rest
+- Matches over a crate's own enum list every variant, and `_` takes a foreign enum's unread rest, every variant of it at once included
 - Patterns bind the fields an arm reads and close with `..`, and code tracking each field of a crate's own struct (a renderer) destructures it whole
-- Arms read what their pattern and an `if let` guard bind, and a test on a binding is `then_some` in its arm where failure yields `None`
+- `if let P = e { a } else { b }` and chains led by `let` are `match e { P if rest => a, _ => b }`, and a chain led by a `bool` test stays
+- Arms whose body re-decides a value computed from their bindings take an `if let` guard, and one re-deciding a local in hand joins a tuple `match`
+- Arms read what their pattern and guard bind, guard bindings borrow, and a test on a binding is `then_some` in its arm where failure yields `None`
 - Refusal arms list each refused pair of state and input, binding the input by `refused @ ..` for the error
 - Arms no value reaches go with the shape allowing them, a type narrowed at construction replacing an `unreachable!` arm
-- Matches through a smart pointer or an owned buffer are deref patterns
-- Slice patterns state each length (`[] => .., [first, ..] => ..`) in place of `first`, `split_last`, or a length test
+- Matches through `Box`, `Rc`, `Arc`, `Vec`, `String`, or `Cow` are deref patterns, nested boxed fields matched in one pattern
+- Slice patterns state each length (`[] => .., [first, ..] => ..`, `whole @ [a, b]`) in place of `is_empty`, `len`, `first`, or fixed indices
+- Character classes and leading bytes are range patterns (`'a'..='z'`, `[] | [b'0'..=b'9', ..]`)
+- Tests deciding presence read the value an arm uses (`get(k).map_or_else(..)`, `collect::<Option<Vec<_>>>()`) in place of `contains` or `all`
 - Cases share an arm or a table row where each input keeps its result, and a flag adjusting a value is a guarded arm
 
-### [02.2]-[RECURSION]
+### [02.2]-[CONDITIONAL_EFFECTS]
+
+Conditions decide whether an effect is created, and the effect's shape selects the form:
+
+| [INDEX] | [EFFECT]                                | [FORM]                                                       |
+| :-----: | :-------------------------------------- | :----------------------------------------------------------- |
+|  [01]   | Repeat changes nothing                  | Unconditional call                                           |
+|  [02]   | Callee takes an `Option`                | `Option` as its argument (`follows_from(parent.and(id))`)    |
+|  [03]   | Async                                   | `OptionFuture::from(gate.map(\|v\| effect(v))).await`        |
+|  [04]   | Fallible and synchronous                | `gate.map(effect).transpose()?`                              |
+|  [05]   | Unit and synchronous, reading the value | `gate.into_iter().for_each(effect)`                          |
+|  [06]   | Unit and synchronous, under a `bool`    | `flag.then(\|\| effect())`                                   |
+|  [07]   | Reading a value one arm creates         | That arm, through `Either` and `.either(Ok, \|created\| ..)` |
+
+- Gates never move inside the work: `spawn_blocking(move || gate.into_iter().for_each(f))` starts a task whether or not the gate holds
+- `match` with an empty arm and `into_iter().for_each(|_| ..)` over a value the closure ignores restate a branch, and the table's form replaces them
+
+### [02.3]-[RECURSION]
 
 Depth bound and the shape of the work select the form:
 
-| [INDEX] | [APPROACH]                           | [USE_WHEN]                        | [COST]                             |
-| :-----: | :----------------------------------- | :-------------------------------- | :--------------------------------- |
-|  [01]   | Direct recursion                     | Depth a parser or type caps       | Each level holds a stack frame     |
-|  [02]   | `become f(..)`                       | Unbounded depth, self call last   | Caller and callee signatures match |
-|  [03]   | `#[stacksafe::stacksafe]` fn         | Uncapped depth, work after a call | Stack segments on the heap         |
-|  [04]   | `recursion::try_expand_and_collapse` | Uncapped tree folded to one value | `MappableFrame` impl for the tree  |
-|  [05]   | `iter::successors`                   | Unbounded depth, each state read  | Holds one state per step           |
-|  [06]   | `try_fold` over a state range        | Unbounded depth, final state read | Intermediate states are lost       |
-|  [07]   | Arena with typed keys                | Shared or cyclic successors       | Graph built before the walk        |
+| [INDEX] | [APPROACH]                           | [USE_WHEN]                          | [COST]                             |
+| :-----: | :----------------------------------- | :---------------------------------- | :--------------------------------- |
+|  [01]   | Direct recursion                     | Depth a parser or type caps         | Each level holds a stack frame     |
+|  [02]   | `become f(..)`                       | Unbounded depth, self call last     | Caller and callee signatures match |
+|  [03]   | `#[stacksafe::stacksafe]` fn         | Uncapped depth, work after a call   | Stack segments on the heap         |
+|  [04]   | `recursion::try_expand_and_collapse` | Uncapped tree folded to one value   | `MappableFrame` impl for the tree  |
+|  [05]   | `iter::successors`                   | Unbounded depth, each state read    | Holds one state per step           |
+|  [06]   | `try_fold` over a state range        | Unbounded depth, final state read   | Intermediate states are lost       |
+|  [07]   | `gen fn` over a worklist             | Each visited node yielded to a pull | Worklist held across `yield`       |
+|  [08]   | Arena with typed keys                | Shared or cyclic successors         | Graph built before the walk        |
 
 - `become` (`explicit_tail_calls`) runs in the caller's frame, and `extern "tail" fn` pairs (`rust_tail_cc`) call each other across signatures
 - Stack depth includes native callees and implicit `Drop`, `Clone`, and equality traversal, and a tree of uncapped depth keeps its nodes in an arena
@@ -160,18 +277,46 @@ pub enum Delivery {
 - Results of more than one kind about one value are one `Vec` of their enum
 - `Result` holds failure alone, and each refused input (a row no rule reads, a key no table holds) is one
 - Variants standing for absence (`Closed`, `Unset`) are an `Option` around the enum, and foreign sentinels (id 0) become `None` where they enter
+- Options whose `None` names a kind (a default target, not absence) and an `Option<bool>` read through `unwrap_or_default` are an owned enum
 
 ### [03.2]-[CONSTRAINED_VALUES]
 
 Rules the domain owns (a range, a sorted list) become types only their constructor builds, and each operation takes and returns the type:
 - `nutype` declares a validated newtype with its `<Name>Error` enum, or returns the crate error through `validate(with = <fn>, error = <Error>)`
 - Floats ruled by sign and finiteness alone take their `typed_floats` type (`tf64::StrictlyPositiveFinite`), and `nutype` holds a rule beyond it
+- Angles ruled by a range are a `nutype` over `uom` `Angle`, never over `f64` degrees or radians
 - Values whose consumers read a derived quantity are a struct holding it, its constructor computing and testing it once
 - Concepts with no rule keep the type they have, a foreign or generic type written at each use (`Vec<Line>`) in place of a `type` alias
-- Guarded records declare `pub mut(self)` fields (`mut_restriction`), read and matched anywhere, built and written in their module alone
 - Plain `pub` fields hold values no rule across fields constrains, each in its foreign type and unwrapped at the raw call reading it
-- Constants build in a const context, an invalid value failing the build, and a `NonZero` constant is `NonZero::new(<value>).unwrap()`
 - Money is `Decimal`, and time is jiff's `Timestamp`, `Zoned`, `Span`, or `SignedDuration`
+
+Guarded records expose each field a getter or a per-field `derive_more::AsRef` read as `pub mut(self)` (`mut_restriction`), read anywhere and written in their module alone:
+
+```rust
+#[derive(Debug, Clone, derive_more::AsRef)]
+pub struct Trajectory {
+    #[as_ref([Time])]
+    times: Vec<Time>,
+    #[as_ref]
+    values: DMatrix<f64>,
+    factor: Lu<f64, Dyn, Dyn>,
+}
+```
+
+```rust
+#[derive(Debug, Clone)]
+pub struct Trajectory {
+    pub mut(self) times: Vec<Time>,
+    pub mut(self) values: DMatrix<f64>,
+    factor: Lu<f64, Dyn, Dyn>,
+}
+```
+
+Consumers read `&trajectory.values`, and caches (`factor`) stay private:
+- `AsRef` stays on single-field view newtypes and on a field whose type implements `AsRef<Self>`, a generic view target
+- Getters computing a value stay methods
+
+Literals of refined types build in a const context (`NonZero::<T>::MIN` for a lone 1), and helpers or error variants refusing a literal at run time go.
 
 ### [03.3]-[OWNERSHIP]
 
@@ -182,6 +327,10 @@ Ownership states who decides a value's lifetime:
 - Values tasks share for reading are `Arc<str>`, `Arc<[T]>`, or the handle a dependency states for them
 - Owned sources move into their result through `into_iter()`
 - Steps only some inputs take return `Cow<'_, T>`, the untouched path borrowing its input
+- Readers of shared state project the fields they read through a closure (`read(|held| held.items.get(index).map(reader))`)
+- Checks over two parts of one shared state run in one read, and per-event serializers derive `Serialize` on a record borrowing long-lived data
+- Keys computed per element borrow a path the item holds for its source lifetime, as a cloned key costs one clone per element
+- Rewrites add no copy: a guard borrows and its arm moves (`match earlier { earlier if fits => Ok(earlier), earlier => Err(earlier) }`)
 
 ### [03.4]-[IMMUTABILITY]
 
@@ -197,21 +346,25 @@ impl Account {
 
 - Struct update copies unchanged fields from a state (`..*self`), a foreign default, or a foreign value (`..event`)
 - Stages deciding one field change its type by a defaulted parameter (`Job<R = Option<Retry>>`), `Job { retry: .., ..stated }` copying the rest
+- Functions cloning a value to patch it through `&mut` are transformers returning the new value (`fn shifted(object: &Object) -> Object`)
+- Fold results are read by field (`.into_value().failures`), and a cheap shared handle enters the seed by clone in place of returning through the fold
 
 ### [03.5]-[COLLECTIONS]
 
 Collections follow their most frequent operation, picked again when a rebuild changes its reads, and one keyed map's value holds what parallel tables kept per key:
 
-| [INDEX] | [OPERATION]                   | [COLLECTION]                                   |
-| :-----: | :---------------------------- | :--------------------------------------------- |
-|  [01]   | Ordered reads                 | `Vec<T>`, `Box<[T]>` once frozen               |
-|  [02]   | Snapshots shared or versioned | `imbl::Vector`, `imbl::OrdMap`                 |
-|  [03]   | Keyed, insertion order read   | `IndexMap`, `IndexSet`                         |
-|  [04]   | Keyed, key order read         | `BTreeMap`, `BTreeSet`                         |
-|  [05]   | Keyed, no order read          | `HashMap`, `HashSet`, `Vec` over a dense index |
-|  [06]   | One value per enum variant    | `EnumMap`                                      |
-|  [07]   | At least one element          | `NEVec`, `NESet`                               |
-|  [08]   | Nodes referring to each other | `SlotMap` with typed keys                      |
+| [INDEX] | [OPERATION]                      | [COLLECTION]                                                   |
+| :-----: | :------------------------------- | :------------------------------------------------------------- |
+|  [01]   | Ordered reads                    | `Vec<T>`, `Box<[T]>` once frozen                               |
+|  [02]   | Snapshots shared or versioned    | `imbl::Vector`, `imbl::OrdMap`                                 |
+|  [03]   | Keyed, insertion order read      | `IndexMap`, `IndexSet`                                         |
+|  [04]   | Keyed, key order read            | `BTreeMap`, `BTreeSet`                                         |
+|  [05]   | Keyed, no order read             | `HashMap`, `HashSet`, `Vec` over a dense index                 |
+|  [06]   | Membership over a dense index    | `FixedBitSet`, collected from the indices                      |
+|  [07]   | One value per enum variant       | `EnumMap`                                                      |
+|  [08]   | At least one element             | `NEVec`, `NESet`, built by `nev!`, `nes!`, `nebts!`, `nem!`    |
+|  [09]   | Nodes referring to each other    | `SlotMap` with typed keys                                      |
+|  [10]   | Fixed run of lazily filled cells | `Box<[OnceLock<T>]>` built by `Vec::from_fn`                   |
 
 ## [04]-[RESULTS]
 
@@ -232,20 +385,24 @@ Input boundaries select the result type, functions keep it, and one point conver
 
 Each step is a function, and its operator follows its signature and whether steps depend on each other:
 
-| [INDEX] | [SIGNATURE]                       | [OPERATOR]                                        | [BEHAVIOR]                      |
-| :-----: | :-------------------------------- | :------------------------------------------------ | :------------------------------ |
-|  [01]   | `T -> Result<U, E>`               | `?` in sequence, `and_then` in a chain            | Continues with a dependent step |
-|  [02]   | `Option<T>` or `bool` to `Result` | `ok_or`, `bool::ok_or`                            | Names the error absence means   |
-|  [03]   | Independent `Result`s             | `Validated::from`, `map2` to `map4`               | Joins every failure             |
-|  [04]   | Items with `T -> Result<U, E>`    | `collect::<Result<Vec<U>, E>>()`                  | Stops at the first failure      |
-|  [05]   | Items with `T -> Result<U, E>`    | `collect::<Validated<Vec<U>, E>>()`               | Joins every failure             |
-|  [06]   | Refusals of checks over one value | `NEVec::try_from_vec(all).map_or(Ok(value), Err)` | Value, or every refusal         |
-|  [07]   | Items, both sides read            | `partition_result`                                | Splits successes from failures  |
+| [INDEX] | [SIGNATURE]                         | [OPERATOR]                                                 | [BEHAVIOR]                      |
+| :-----: | :---------------------------------- | :--------------------------------------------------------- | :------------------------------ |
+|  [01]   | `T -> Result<U, E>`                 | `?` in sequence, `and_then` in a chain                     | Continues with a dependent step |
+|  [02]   | `Option<T>` or `bool` to `Result`   | `ok_or`, `bool::ok_or`                                     | Names the error absence means   |
+|  [03]   | Slice or variant a later step reads | `as_array::<N>()`, `try_as_<variant>()`, then `ok_or(..)?` | Binds it or refuses             |
+|  [04]   | Independent `Result`s               | `Validated::from`, `map2` to `map4`                        | Joins every failure             |
+|  [05]   | Items with `T -> Result<U, E>`      | `try_collect::<Vec<U>>()`, `collect()` under a stated type | Stops at the first failure      |
+|  [06]   | Items with `T -> Result<U, E>`      | `collect::<Validated<Vec<U>, E>>()`                        | Joins every failure             |
+|  [07]   | Refusals of checks over one value   | `NEVec::try_from_vec(all).map_or(Ok(value), Err)`          | Value, or every refusal         |
+|  [08]   | Items, both sides read              | `partition_result`                                         | Splits successes from failures  |
 
 - Checks over one built value each return `impl Iterator<Item = E>`, chained and collected once
 - `NEVec` implements no `FromIterator`, and a `NonEmptyIterator` collects into it through `FromNonEmptyIterator`
 - Failures across elements are one variant over an `NEVec` of element and typed source pairs
-- Infallible callbacks a foreign API types as fallible return `Ok::<_, !>(..)`, and the chain reads its value through `into_ok()`
+- Refusal arms moving a value the success path reads thread it through the success side (`derived.map(|kind| (kind, target)).ok_or_else(..)?`)
+- Value-carrying tails map the value: `x.await.map(Wrap)` for `Ok(Wrap(x.await?))`, `a.and(b.map_err(E::from))` for `a?; Ok(b?)`
+- Success effects between a `?` and the tail are `inspect` on the result (`bound.inspect(|(address, _)| tracing::info!(..)).map_err(..)`)
+- Infallible callbacks a foreign API types as fallible return `Ok::<_, !>(..)`, and the chain reads the value through `into_ok()`
 
 ### [04.2]-[ERRORS]
 
@@ -262,15 +419,19 @@ pub enum LedgerError {
 ```
 
 `Refusal` is a fieldless enum deriving `derive_more::Display` under `#[display(rename_all = "kebab-case")]`, its variant names as its text:
+- Flags choosing a word inside one message are a fieldless enum field printed by its `Display`, and a flag choosing a relation splits the variant
+- Refusals of a part (a column, a member) are variants of the one crate enum, nesting `Box<Self>` or `NEVec<(Key, Self)>`
+- Variants hold a shared handle (`FieldRef`, `Arc<T>`) in place of a cloned record, keeping each `Result` small
 - Messages render fields their source omits and branch through `fmt::from_fn`, `Report` printing each source after them
 - Fields named `source` hold the typed foreign error, and `FromStr` returns the crate error as its `Err`
+- Foreign errors are never built from text (`io::Error::other("..")`), a refusal the crate decides being its own variant of typed facts
 - Field names a caller passes print through a fieldless enum under `rename_all = "snake_case"` (`Input::InitialStep` as `initial_step`)
 - Context one scope's failures share is one variant holding its `#[source]` fault
 - Quantities, sizes, and durations print with `uom` `into_format_args(<unit>, Abbreviation)`, `bytesize::ByteSize`, and `SignedDuration` under `{:#}`
 - Crates serving tools or commands add the retry or next call as data of their protocol error
 - Foreign errors describing the whole failure stay direct, or reach one variant through `#[error(transparent)]` and `#[from]`
 - Boundaries `map_err` a foreign error into its variant beside an operation field and the path, key, or position it omits, alike at every call
-- Functions returning `Result<_, NEVec<E>>` take one `impl From<E> for NEVec<E>`, a single-error step converting through `?`
+- Functions returning `Result<_, NEVec<E>>` take one `impl From<E> for NEVec<E>`, a single-error step converting through `?` with no `NEVec::new(e)`
 - Absence a foreign call reports as an error (`io::ErrorKind::NotFound`) becomes `Ok(None)` through one arm matching it alone
 - Discards are one arm naming each error variant they drop (`Err(strum::ParseError::VariantNotFound) => None`)
 
@@ -290,7 +451,7 @@ impl From<LedgerError> for ExitCode {
 }
 ```
 
-Inner layers return failures unreported, and accumulated failures exit with their first item's status.
+Inner layers return failures unreported, accumulated failures exit with their first item's status, and child status checks read `status.exit_ok()?` (`exit_status_error`), or `status.success().ok_or_else(|| <Variant> { status, stderr })?` where the refusal holds captured output.
 
 ## [05]-[TRAITS]
 
@@ -306,30 +467,33 @@ Traits state a capability a consumer needs, and dispatch follows what varies and
 
 - Associated types hold an output the implementor decides, and generic parameters a choice the caller makes
 - Traits declare `async fn`, and a function spawning its future bounds it there (`G: Gateway<apply(..): Send>` under `return_type_notation`)
-- Traits one crate implements are `pub impl(crate) trait` (`impl_restriction`)
+- Exported traits whose implementations read crate internals are `pub impl(crate) trait` (`impl_restriction`), and traits consumers fill stay open
 - Bounds name the traits whose members a generic body calls, and bounds more than one function reads are stated once on their `impl` block
+- Free functions restating one bound over `&Type<P>` are methods of `impl<P> Type<P>`, and a parameter run several functions share is one struct
+- Type definitions carry a bound only where a field projects through it, a derive needs it to type-check, or a `Drop` impl mirrors it
 - Members restated across traits are one supertrait, and a trait with one implementor no caller fills is an inherent `impl` on a crate type
 - Operations on a foreign type are functions generic over the bound they read, a trait existing for many implementations or a contract a caller fills
 - Extension traits are a public `<Trait>Ext: <Trait>` with one blanket impl over `T: <Trait> + ?Sized` and provided methods continuing call chains
-- Text one site renders is a `fmt::from_fn` closure, and a foreign value prints whole through its own `Display` (a flag set)
 
 ### [05.1]-[DERIVES]
 
 Implementations a derive generates are derived, and a hand-written `impl` states only behavior no derive covers:
 
-| [INDEX] | [CAPABILITY]                        | [DERIVE]                                                    |
-| :-----: | :---------------------------------- | :---------------------------------------------------------- |
-|  [01]   | Error message and source chain      | `thiserror::Error`                                          |
-|  [02]   | Text name and parse of an enum      | `derive_more` `Display`, `FromStr`, `strum` `IntoStaticStr` |
-|  [03]   | Variant list, count, discriminants  | `strum` `VariantArray`, `EnumCount`, `EnumDiscriminants`    |
-|  [04]   | Variant built from or read as data  | `derive_more` `From`, `TryInto`, `strum` `EnumTryAs`        |
-|  [05]   | Checked newtype and its error       | `nutype`                                                    |
-|  [06]   | Arithmetic and totals per field     | `derive_more` `Add`, `Sum`                                  |
-|  [07]   | Traits adding no bound on a generic | `derive_where`                                              |
-|  [08]   | Wire encode and decode              | `serde`, field conversions through `serde_with`             |
-|  [09]   | Impl no crate derives               | `macro_rules!` `derive()` rule (`macro_derive`)             |
+| [INDEX] | [CAPABILITY]                        | [DERIVE]                                                                        |
+| :-----: | :---------------------------------- | :------------------------------------------------------------------------------ |
+|  [01]   | Error message and source chain      | `thiserror::Error`                                                              |
+|  [02]   | Text name and parse of an enum      | `derive_more` `Display`, `FromStr`, `strum` `IntoStaticStr`, serde `rename_all` |
+|  [03]   | Variant list, count, discriminants  | `strum` `VariantArray`, `EnumCount`, `EnumDiscriminants`                        |
+|  [04]   | Variant built from or read as data  | `derive_more` `From`, `TryInto`, `strum` `EnumTryAs`                            |
+|  [05]   | Checked newtype and its error       | `nutype`                                                                        |
+|  [06]   | Arithmetic and totals per field     | `derive_more` `Add`, `Sum`                                                      |
+|  [07]   | Traits adding no bound on a generic | `derive_where`                                                                  |
+|  [08]   | Wire encode and decode              | `serde`, field conversions through `serde_with`                                 |
+|  [09]   | Impl no crate derives               | `macro_rules!` `derive()` rule (`macro_derive`)                                 |
+|  [10]   | Impl stating one per-type fact      | `macro_rules!` `attr()` rule (`macro_attr`)                                     |
 
-`derive()` rules match the item `#[derive(<Macro>)]` marks, and `${count($field)}` (`macro_metavar_expr`) sizes an array by its fields.
+- Exported non-generic types whose fields are all `Copy` derive `Copy`, small ones passing by value
+- Arrays listing every variant are `VariantArray::VARIANTS`, or `ValueEnum::value_variants()` where clap derives
 
 ## [06]-[EFFECTS]
 
@@ -354,6 +518,8 @@ Async functions hold I/O:
 - Blocking or CPU-bound work runs on `spawn_blocking` or the `rayon` pool, and a runtime worker runs futures alone
 - Acquisition and release pair in one scope through `Drop` or `mem::DropGuard`, and `DropGuard::dismiss(guard)` keeps the value once work commits
 - Independent releases each run and join their failures through `Validated`, where a `?` between them skips every later release
+- Guards around an `AsyncFn*` call (`catch_unwind`, `timeout`) wrap `async { f(x).await }`, as `f(x)` runs code before the guard exists
+- Synchronous scopes catch their own unwind (`panic::catch_unwind`), as routing them through `block_on` panics a body that enters an executor
 
 Effects are independent when the domain says so, and a bound the caller passes sizes each fan-out:
 

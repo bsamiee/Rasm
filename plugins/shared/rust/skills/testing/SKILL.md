@@ -88,7 +88,9 @@ enum Failure {
 
 - Failing bodies print `Error: <Debug>` with no line, and each variant holds its refused subject beside a foreign error lacking it (`ParseIntError`)
 - `thiserror::Error` reads each field, where a `Debug` derive alone leaves them unread under `dead_code`
-- `Option` values a later step needs bind through `.ok_or(<variant>)?`, and an expected error through `got.as_ref().err().ok_or(<variant>)?`
+- Values a later step needs bind through `.ok_or(<variant>)?`, after `as_array::<N>()` for a slice and `got.as_ref().err()` for an expected error
+- Expected text of many lines is one formatted value (`format!("{dir}\n{dir}\n")`) compared whole
+- Checks differing by case are one `match` computing the expected bound, then one assertion
 - `assert_matches!` comes from `use std::assert_matches;`
 
 Each fact takes the assertion that prints it whole, its message interpolating the case's inputs:

@@ -88,7 +88,7 @@ impl<const KIND: Kind> FromStr for Handle<KIND> {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.split_once(':') {
             Some((kind, name)) if kind == KIND.into_str() => Ok(Self { name: Name::try_new(name)? }),
-            Some(_) | None => Err(HandleError::Kind { expected: KIND, found: s.to_owned() }),
+            _ => Err(HandleError::Kind { expected: KIND, found: s.to_owned() }),
         }
     }
 }

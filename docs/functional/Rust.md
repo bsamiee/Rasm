@@ -79,7 +79,7 @@ impl Order {
 - Cases of one shape are one arm: `kind @ (A | B) if ..` joins equal results, `if let` guards derive a difference, `(0..n).fold(..)` repeats a step
 - Slices and scalars match their shape (`[]`, `[first, ..]`, `..0.0`, `'a'..='z'`) in place of `is_empty`, `len`, and comparisons
 - Bodies end in one expression, a refusal yielding `Err` before one `?` (`match x { P(v) => Ok(v), _ => Err(e) }?`), with no `return` or let-else
-- Values chosen by one fact no pattern, range, or type states are `if c { a } else { b }`, and `match` on a `bool` restates it
+- Values chosen by one fact no pattern, range, or type states are `if c { a } else { b }`, and `match` on a `bool` or `then_some(a).map_or_else(..)` restates it
 - Gated effects take the gate's `Option` (`OptionFuture::from(gate.map(effect))`, `gate.map(effect).transpose()?`)
 
 ## [04]-[ITERATION]
@@ -140,7 +140,7 @@ pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
 - Checks finish before any copy or allocation, cheapest first unless callers rely on order, and factories return `Result<impl FnOnce(A) -> B, E>`
 - Checks on each item share one pass with its reduction: `process_results(|kept| kept.min())` returns a first failure, else that minimum
 - `?` ends a closure early (`let code = stated?;`) or a `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`), converting by `#[from]`
-- Lifts name what a test decides: `then(|| work)?` defers work, `bool::ok_or` a failure, and `then_some(v).map_or_else(f, Ok)` a fallback
+- Lifts name what a test decides: `then(|| work)?` defers work, and `bool::ok_or` a failure
 - Checks ahead of one value chain into it (`ok_or_else(refuse).map(|()| value)`)
 - Refined literals build in const (`NonZero::<T>::MIN`, `as_const!`, `const_new::<N>()`), and no run-time path refuses a literal
 
@@ -227,5 +227,5 @@ Each smell rebuilds into the form its section states, and adapters swapped insid
 |  [22]   | Free fns repeating a bound over `&T<P>`, repeated parameter run     | `impl<P> T<P>` methods, one generic struct holding the run         |
 |  [23]   | Hand `match` from variant to its name or to a mapping per variant   | Derive with `rename_all`, table `macro_rules!` emitting both       |
 |  [24]   | `match boxed.as_ref()`, one `match` per `Box` level                 | One pattern under `deref_patterns`                                 |
-|  [25]   | `AtomicBool` or `get_or_init` flag marking a one-shot event         | `OnceLock<()>` through `set(())` and `wait()`                      |
+|  [25]   | `AtomicBool` or `get_or_init` flag marking a one-shot event         | `OnceLock<()>` that threads `set(())` and `wait()` on             |
 |  [26]   | `NonZero::new(10).ok_or(..)?`, helper refusing a literal            | Const literal, `as_const!`, `const_new::<N>()`                     |

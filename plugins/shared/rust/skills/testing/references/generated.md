@@ -36,7 +36,7 @@ fn size_in_its_largest_unit_reads_back_as_its_bytes(#[strategy = bytes()] bytes:
 - Arms run from simplest to widest, as a failure shrinks toward earlier arms
 - `#[strategy = <expr>]` is the one argument form, an argument without it draws `any::<T>()`, and a failure prints `<Name>Args { bytes: .. }`
 - `#[property_test]` adds `#[test]` itself, and a second `#[test]` runs the test twice under `cargo test`
-- `prop_assert!`, `prop_assert_eq!`, and `prop_assert_ne!` return a failed case in place of a panic, and `?` turns any `std::error::Error` into one
+- `prop_assert!`, `prop_assert_eq!`, and `prop_assert_ne!` return a failed case in place of a panic, and `?` turns any `Error` into one
 - Bodies are synchronous, and async code under a property runs through `block_on` of a current-thread runtime held in a `LazyLock` static
 
 ## [02]-[STRATEGIES]
@@ -49,11 +49,14 @@ Strategies build valid inputs, as a filter discards draws and starves shrinking:
 |  [02]   | Weighted kinds                | `prop_oneof![3 => made(), 1 => kept()]`                            |
 |  [03]   | Draw sized by an earlier draw | `(1_usize..8).prop_flat_map(\|n\| (Just(n), vec(any::<u8>(), n)))` |
 |  [04]   | Collisions between draws      | `select(&["a", "ab", "Ab"][..])`, a regex over a small alphabet    |
-|  [05]   | Ordered subset of a list      | `subsequence(list, 0..=4)`                                         |
-|  [06]   | Index into a drawn collection | `any::<Index>()` with `.index(len)` or `.get(&slice)`              |
-|  [07]   | Text of a grammar             | `"[a-z](-?[a-z0-9]){0,6}"` as a `&str` strategy                    |
-|  [08]   | Recursive value               | `leaf.prop_recursive(depth, size, branch, \|inner\| ..)`           |
-|  [09]   | Named reusable strategy       | Function returning `impl Strategy`, or `prop_compose!`             |
+|  [05]   | One of fixed values           | `select(vec![a, b])`, in place of a drawn `bool` choosing          |
+|  [06]   | Optional value, weighted      | `proptest::option::weighted(0.75, inner)`                          |
+|  [07]   | Fixed-size array              | `proptest::array::uniform2(inner)`, `uniform3`, ..                 |
+|  [08]   | Ordered subset of a list      | `subsequence(list, 0..=4)`                                         |
+|  [09]   | Index into a drawn collection | `any::<Index>()` with `.index(len)` or `.get(&slice)`              |
+|  [10]   | Text of a grammar             | `"[a-z](-?[a-z0-9]){0,6}"` as a `&str` strategy                    |
+|  [11]   | Recursive value               | `leaf.prop_recursive(depth, size, branch, \|inner\| ..)`           |
+|  [12]   | Named reusable strategy       | Function returning `impl Strategy`, or `prop_compose!`             |
 
 - `prop_filter("<reason>", ..)` rejects locally and `prop_assume!` globally, each for a case no generating form reaches
 - Reach of each target class is a test of its own, drawing a sample through `TestRunner::deterministic()` and `Strategy::new_tree(..)`
@@ -130,6 +133,7 @@ prop_state_machine! {
 `Budget` holds a `capacity` and the bytes `held`, `reserved` returns the next budget or a `Refusal` naming the bytes asked and left, and `CAPACITY` is 100:
 - `transitions` draws from the model's state, each amount reaching one past what the state allows, where a refusal or a saturation occurs
 - `StateMachineTest::apply` receives the model's state after the step, and `check_invariants` runs after every step
+- Model records apply by value (`Model { field, ..state }`), a refused step returning `None` that `apply` reads through `.unwrap_or(state)`
 - `StateMachineTest` takes a unit type local to the test crate, as the orphan rule refuses an impl for the production type there
 - Hooks report a broken postcondition by panicking, and `preconditions` gates each drawn step, counting a refused one as a local reject
 - Sequence ranges start at 1, as a drawn length of 0 overflows in a debug build

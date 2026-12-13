@@ -66,3 +66,64 @@ One `mirrored` serves a concrete archive, a `&DynArchive<'_>`, and a `Box<DynArc
 - `bridge(dyn)` or `bridge(none)` replaces the bridge impls where a crate's own impl overlaps them
 - `where Self: Sized` fails to compile under `dynosaur`, and a generic default method belongs to an `auto_impl` trait
 - `dynosaur` copies a public trait into a private module, and crates denying `unreachable_pub` set its `#[expect]` on the declaring module
+
+## [04]-[BOUND_SETS]
+
+Trait aliases (`trait_alias`) name a conjunction of two or more bounds that recurs, and a single bound is written at each use:
+
+```rust
+pub trait Objective<E> = FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E>;
+pub trait Network = IntoNodeIdentifiers + IntoEdgeReferences + NodeIndexable + GraphProp<EdgeType = Undirected>;
+```
+
+`Objective` renames one bound and goes, and `Network` stays:
+- Projection aliases (`type Failure<G> = NetworkError<G::NodeId>`) are written out at each use
+- Where-clauses on a type other than `Self` (`for<'v> &'v V: VectorRef<V>`) stay written out, as an alias implies none
+
+## [05]-[DELEGATION]
+
+Trait impls forwarding two or more methods to one field's impl of the same trait take one `reuse` item (`fn_delegation`):
+
+```rust
+impl Write for Session {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> { Write::write(&mut self.stream, bytes) }
+    fn flush(&mut self) -> io::Result<()> { Write::flush(&mut self.stream) }
+}
+```
+
+```rust
+impl Write for Session {
+    reuse Write::{write, flush} { &mut self.stream }
+}
+```
+
+Target blocks yield the exact receiver (`&mut self.stream`, `&*self.boxed`), and `reuse` lowers to a path call with no autoref:
+- Methods returning `impl Trait` or declared `async` stay hand-written, as the inherited signature names the impl's own opaque type
+- Forwarders to inherent methods stay hand-written, as the inherited signature names the callee type
+- Single forwarders, bodies adding logic, and glob `reuse Trait::*` over methods left at their defaults stay out
+
+## [06]-[LAYERING]
+
+Overlapping impls layer through a local primitive trait and a blanket bridge, with `specialization` off:
+
+```rust
+pub trait Simple: Sized {
+    fn encode(&self) -> String;
+    fn decode(text: &str) -> Result<Self, CodecError>;
+}
+
+impl<T> Codec for T where T: Simple { .. }
+impl Codec for () { .. }
+impl<T> Codec for Option<T> where T: Codec { .. }
+```
+
+Coherence reasons negatively over local traits inside the crate, so `()` and `Option<T>` implement `Codec` beside the bridge:
+- Primitive impls on foreign types (a quantity, a color) write their own `encode`, as `Simple: Display` fails for them
+- Default methods under `where Self: Display` are uncallable from a `T: Simple` caller
+
+## [07]-[DIAGNOSTICS]
+
+`#[diagnostic::on_unimplemented]` names the bound a consumer meets where E0277 would name a bridge trait it never implements:
+- Exported open traits a consumer implements directly already appear in E0277, and take no message
+- `#[diagnostic::do_not_recommend]` on a blanket impl hides a bound chain that misleads
+- Both attributes are stable, and `on_const`, `on_move`, `on_unknown`, and `on_type_error` stay gated

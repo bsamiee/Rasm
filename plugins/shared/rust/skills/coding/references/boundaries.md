@@ -80,7 +80,7 @@ pub struct Band {
 }
 
 impl Band {
-    pub fn new(low: u16, high: u16) -> Result<Self, Inverted> { (low < high).then_some(Self { low, high }).ok_or(Inverted { low, high }) }
+    pub fn new(low: u16, high: u16) -> Result<Self, Inverted> { (low < high).ok_or(Inverted { low, high }).map(|()| Self { low, high }) }
 }
 
 impl<'de> Deserialize<'de> for Band {
@@ -134,6 +134,26 @@ pub enum Change {
 - Enums holding an `untagged` variant report a refused known variant as `data did not match any variant`
 - Types a program encodes and never decodes take the tag form their consumer reads, path loss being a cost of decode alone
 - Encoded outcomes are an enum of their cases in place of `Result`, which encodes as `{"Ok": ..}`
+
+Foreign enums whose wire text follows a case rule take a private mirror under `remote`, and the field reads it through `with`:
+
+```rust
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Level", rename_all = "lowercase")]
+enum LevelText {
+    Error,
+    Warn,
+    Info,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Filter {
+    #[serde(with = "LevelText")]
+    pub level: Level,
+}
+```
+
+Derives check the mirror against `Level` variant by variant, and a variant the foreign enum adds fails to compile until the mirror names it.
 
 ## [03]-[FIELD_CONVERSIONS]
 
@@ -214,6 +234,8 @@ pub struct Args {
 - Repeatable paths omit `value_delimiter`, a comma staying part of a path
 - Child command lines are one trailing `Vec<OsString>`, and every word after the first positional reaches the child, flags included
 - Variables a dependency reads itself (`OTEL_EXPORTER_OTLP_ENDPOINT`) stay out of `Args` and reach it untouched
+- Flags selecting a fixed value are that value's `Option` (`#[arg(long, num_args = 0..=1, default_missing_value = "6")] level: Option<u8>`)
+- Optional overrides fall back to the package's own default constant or builder (`WriterProperties::builder()`), never a restated literal
 
 Settings files layer over field defaults, a later file replacing a value and merging a table by key, and one decode of the merge names a refused key:
 
@@ -291,6 +313,7 @@ where
 - `serde_json::to_writer` writes a refused record's prefix before it fails, and `to_string` refuses a record before any of it is written
 - `Stdout` flushes at each newline even into a pipe, and bulk output wraps its lock in `BufWriter` and calls `flush`, a dropped one losing its error
 - `serde_json::Error` converts through `io::Error::from`, an I/O cause returning its own `io::Error` and a refused value `InvalidData`
+- Hand-written `Serialize` writes composed text through `serializer.collect_str(&format_args!(..))`, with no `String` built first
 
 ## [08]-[FILES]
 
