@@ -13,6 +13,9 @@
         },
         {
             "path": "../../../libs/typescript/macos/darwin"
+        },
+        {
+            "path": "../../../libs/typescript/system/process"
         }
     ]
 }
