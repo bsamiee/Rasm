@@ -4,7 +4,7 @@ Reports uncaptured local cells over copyable values used only for native value a
 
 ## [01]-[REASON]
 
-Uncaptured cells over copyable values only stand in for a value an iterator fold threads through.
+Uncaptured cells that only read or replace copyable values can pass the value directly or through a traversal.
 
 ## [02]-[REWRITE]
 

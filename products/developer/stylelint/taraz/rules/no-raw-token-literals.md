@@ -9,7 +9,8 @@ Custom property declarations outside the token layers (and their sub-layers, `to
 - Relative colors (`oklch(from var(--accent) l c h)`) -> accepted while `allowRelativeColors` holds
 - System colors and color keywords, `color-mix()` and `light-dark()` over tokens -> accepted, their literal arguments checked
 - Values of other guarded types (`easing-function` by default) -> reported
-- `var()` fallbacks and `if()` branches -> checked, `url()` and `attr()` skipped
+- Substitution fallbacks from `var()`, `env()`, or `attr()` and value arms from `if()` -> checked
+- URL arguments, substitution names and types, and `if()` conditions -> skipped
 
 Guarded types come from the primary option of core rule `value-type-custom-property-required-list` when the config sets it, and from `types` otherwise.
 

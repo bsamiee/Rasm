@@ -189,7 +189,7 @@ nonisolated struct ClaudeCredentialStore: Sendable {
     func moveItems(to destination: Self) async throws(AccountError) -> Bool {
         try await AccountError.catching {
             let moves = try await Array(
-                Self.itemSuffixes.async.compactMap { suffix async throws -> (source: KeychainItem, copied: Bool)? in
+                Self.itemSuffixes.async.compactMap { suffix async throws(AccountError) -> (source: KeychainItem, copied: Bool)? in
                     let source = item(service + suffix)
                     let target = destination.item(destination.service + suffix)
                     switch try await source.read() {

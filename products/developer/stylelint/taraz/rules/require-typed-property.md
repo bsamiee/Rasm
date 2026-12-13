@@ -1,11 +1,11 @@
 # [REQUIRE_TYPED_PROPERTY]
 
-`taraz/require-typed-property` checks custom properties used in animation and validates `@property` registrations in block and shorthand forms. [CSS Properties and Values](https://drafts.css-houdini.org/css-properties-values-api/#at-property-rule)
+`taraz/require-typed-property` checks custom-property transitions and validates `@property` registrations in block and shorthand forms. [CSS Properties and Values](https://drafts.css-houdini.org/css-properties-values-api/#at-property-rule)
 
 ## [01]-[REPORTS]
 
 Each message names its case:
-- `untyped` -> custom property in a transition without `allow-discrete`, or `@keyframes` stops of differing values
+- `untyped` -> transition of an unregistered or universal custom property without `allow-discrete`
 - `invalidSyntax` -> quoted `syntax` whose contents fail the registration grammar
 - `mismatchedInitialValue` -> concrete initial value outside the registered syntax
 - `dependentInitialValue` -> typed initial value in a font or container unit, or a shorthand initial value that reads another custom property

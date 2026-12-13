@@ -209,7 +209,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
         let span = expr.span.source_callsite();
         if blocking && (!expr.span.from_expansion() || self.reported.insert(span)) {
-            emit(cx, BLOCKING_CALL_IN_ASYNC, expr.hir_id, span, format!("blocking call to `{}` in async body", item_path(cx, callee)), |_| ());
+            emit(cx, BLOCKING_CALL_IN_ASYNC, expr.hir_id, span, format!("blocking call to `{}` in async body", item_path(cx, callee)), |diag| {
+                diag.help("use an async operation or run the call on the runtime's blocking pool");
+            });
         }
     }
 }

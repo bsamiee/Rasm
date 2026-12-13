@@ -1,6 +1,6 @@
 # [SHADOW_DOM_UNITS]
 
-`taraz/shadow-dom-units` reports units by property in document stylesheets and in Shadow DOM stylesheets, which hold `:host` or `::slotted` selectors and resolve root-relative units against the page in place of the component. Reference: [:host](https://developer.mozilla.org/en-US/docs/Web/CSS/:host).
+`taraz/shadow-dom-units` reports units by property in document and Shadow DOM stylesheets. Shadow DOM selectors activate a policy that excludes root font metrics by default. [CSS Values and Units Level 4](https://drafts.csswg.org/css-values-4/#font-relative-lengths)
 
 ## [01]-[REPORTS]
 
@@ -14,7 +14,7 @@ Primary option takes `true` or a table of property patterns to rejected units, `
 
 | [INDEX] | [OPTION]           | [VALUE]                                                                 | [DEFAULT]                    |
 | :-----: | :----------------- | :---------------------------------------------------------------------- | :--------------------------- |
-|  [01]   | `isolated`         | Table of property patterns to rejected units                            | `{ "/.*/": ["rem", "rlh"] }` |
+|  [01]   | `isolated`         | Table of property patterns to rejected units                            | All root font-relative units |
 |  [02]   | `mode`             | `replace` or `merge` with the primary table                             | `replace`                    |
 |  [03]   | `ignoreProperties` | Literal strings or `/pattern/flags` expressions matching property names | `[]`                         |
 

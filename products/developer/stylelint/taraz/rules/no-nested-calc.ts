@@ -30,16 +30,17 @@ const noNestedCalc = LintRule.make(import.meta.url, {
             const value = Value.parsed(node);
             return Value.collect(value.nodes, (item) =>
                 isFunctionNode(item) && (Value.isMath(item) || isCalcSize(item))
-                    ? { emit: Value.args(item).flatMap((argument) => operands(argument, result)).map(({ calc, unwrap }) => ({
-                        node,
-                        message: 'rejected' as const,
-                        args: [item.getName()] as const,
-                        span: value.at(Value.span(calc)),
-                        fix: value.fix(
-                            { start: calc.name[2], end: calc.name[3] + 1, text: unwrap ? '' : '(' },
-                            ...(unwrap ? [{ start: calc.endToken[2], end: calc.endToken[3] + 1, text: '' }] : []),
-                        ),
-                    })) }
+                    ? {
+                          emit: Value.args(item)
+                              .flatMap((argument) => operands(argument, result))
+                              .map(({ calc, unwrap }) => ({
+                                  node,
+                                  message: 'rejected' as const,
+                                  args: [item.getName()] as const,
+                                  span: value.at(Value.span(calc)),
+                                  fix: value.fix({ start: calc.name[2], end: calc.name[3] + 1, text: unwrap ? '' : '(' }, ...(unwrap ? [{ start: calc.endToken[2], end: calc.endToken[3] + 1, text: '' }] : [])),
+                              })),
+                      }
                     : {},
             );
         }),

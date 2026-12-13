@@ -9,12 +9,7 @@ const message = (outer: string) => `Unexpected calc() inside ${outer}(); math fu
 harness.createTestRule({ ruleName: 'taraz/no-nested-calc', computeEditInfo: true })({
     description: 'removes calc wrappers without changing argument and fix boundaries',
     config: true,
-    accept: [
-        { code: '.a{width: calc(1px + (2px * 3));}' },
-        { code: '.a{width: min((var(--terms)), 10px);}' },
-        { code: '.a{width: calc(var(--width, calc(3px)));}' },
-        { code: '.a{width: calc-size(auto, size + 1px);}' },
-    ],
+    accept: [{ code: '.a{width: calc(1px + (2px * 3));}' }, { code: '.a{width: min((var(--terms)), 10px);}' }, { code: '.a{width: calc(var(--width, calc(3px)));}' }, { code: '.a{width: calc-size(auto, size + 1px);}' }],
     reject: [
         {
             code: '.a{width: min(calc(var(--terms)), 10px);}',

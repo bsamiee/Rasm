@@ -1,7 +1,6 @@
 import { type FunctionNode, isTokenNode, type TokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenDimension, isTokenIdent, isTokenNumeric } from '@csstools/css-tokenizer';
-import { Array, Filter, Option, Record } from 'effect';
-import { Rule } from 'postcss';
+import { isTokenDimension, isTokenIdent } from '@csstools/css-tokenizer';
+import { Array, Filter, Option } from 'effect';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -15,7 +14,7 @@ const KEYWORD = /^[a-z-]+$/iu;
 
 const requireTypedProperty = LintRule.make(import.meta.url, {
     messages: {
-        untyped: (prop: string, context: string) => `Custom property "${prop}" used in ${context} requires a typed @property registration (syntax !== "*")`,
+        untyped: (prop: string, context: string) => `Use an interpolable @property or allow-discrete to transition "${prop}" in ${context}`,
         dependentInitialValue: (token: string, prop: string) => `Invalid @property "${prop}" initial-value "${token}": must be computationally independent`,
         invalidSyntax: (prop: string, syntax: string) => `Invalid @property "${prop}" syntax "${syntax}"`,
         mismatchedInitialValue: (prop: string, syntax: string) => `Initial value of @property "${prop}" does not match "${syntax}"`,
@@ -69,21 +68,6 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
             ...sheet.containers
                 .flatMap((container) => Sheet.transitions(Sheet.declarations(container)))
                 .flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) => (isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }])))),
-            ...sheet.atRules
-                .filter(Sheet.isKeyframes)
-                .flatMap((atRule) =>
-                    Record.values(
-                        Array.groupBy(
-                            (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule).flatMap((stop) => Sheet.declarations(stop).flatMap((decl) => Option.toArray(Sheet.customProperty(decl)).map((name) => ({ decl, name })))),
-                            ({ name }) => name,
-                        ),
-                    ),
-                )
-                .flatMap((entries) =>
-                    !isTyped(entries[0].name) && new Set(entries.map(({ decl }) => decl.value.trim())).size >= 2 && entries.some(({ decl }) => Value.of(decl).some((item) => Option.isSome(Value.color(item)) || (isTokenNode(item) && isTokenNumeric(item.value))))
-                        ? [{ node: entries[0].decl, message: 'untyped' as const, args: [entries[0].name, '@keyframes'] as const, span: { start: 0, end: entries[0].decl.prop.length } }]
-                        : [],
-                ),
         ];
     },
 });

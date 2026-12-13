@@ -8,7 +8,7 @@ Rules report a nonzero horizontal `translate` value or `translate()`, `translate
 - `inset-inline`, `inset-inline-start`, or `inset-inline-end` other than `auto` or a global keyword -> horizontal percentage translation
 - Class or attribute selector ending in `inline-start` or `inline-end` -> any nonzero horizontal translation
 
-Rules stay unreported under a `:dir()` selector, beside a sibling or nested `:dir()` override of the same selector, or when the translation reads a custom property set under `:dir()`. Takes no options.
+An explicit `:dir()` selector or a matching override for the same transform property covers the movement. Overrides must reach the base selector and its conditional scope. A directional custom property must come from the same selector or a root or shadow host. Takes no options.
 
 ## [02]-[EXAMPLES]
 

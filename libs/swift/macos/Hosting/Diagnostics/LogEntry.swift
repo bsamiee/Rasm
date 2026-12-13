@@ -209,7 +209,7 @@ extension LogEntry {
             case ...0: return nil
             default:
                 let (start, end, room) = window
-                let read = Result { () throws -> [Self] in
+                let read = Result {
                     try Task.checkCancellation()
                     let inside = NSCompoundPredicate(andPredicateWithSubpredicates: [matching, NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), start])])
                     let later = end.map { NSPredicate(format: "%K >= %@", argumentArray: [#keyPath(OSLogEntry.date), $0]) }
@@ -248,7 +248,7 @@ extension LogEntry {
                     defer { _ = Result { try execution.send(signal: .terminate) } }
                     return await Result { () async throws(HostingError) in
                         try await read(
-                            execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
+                            execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line in
                                 try decoder.decode(Self.self, from: Data(line.utf8))
                             }.mapError { error in HostingError(HostingError.reason(classifying: error)) })
                     }

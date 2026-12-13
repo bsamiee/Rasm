@@ -161,7 +161,7 @@ enum Telemetry {
         }.forEach { variable, rejected in
             diagnostics.warning("Unsupported OpenTelemetry setting ignored", metadata: ["environment_key": "\(variable, privacy: .public)", "environment_value": "\(rejected, privacy: .private)"])
         }
-        func start<Backend>(_ enabled: Bool, _ build: (OTel.Configuration) throws -> Backend) -> (backend: Backend?, failure: (any Error)?) {
+        func start<Backend>(_ enabled: Bool, _ build: (OTel.Configuration) throws(any Error) -> Backend) -> (backend: Backend?, failure: (any Error)?) {
             switch enabled ? Result(catching: { try build(configuration) }) : nil {
             case .success(let backend): (backend, nil)
             case .failure(let failure): (nil, failure)

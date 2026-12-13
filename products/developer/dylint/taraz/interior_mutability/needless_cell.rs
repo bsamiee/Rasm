@@ -90,7 +90,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         self.captures.remove(&cx.tcx.hir_body_owner_def_id(body.id()));
         self.locals.remove(&body.id()).into_iter().flat_map(FxIndexMap::into_values).for_each(|(node, span, name)| {
             emit(cx, NEEDLESS_CELL, node, span, format!("`{name}` uses `Cell` only to access and replace a copyable value"), |diag| {
-                diag.help("thread the value through `fold`/`scan`/`try_fold` in place of the cell");
+                diag.help("store the value directly or carry it through `fold`, `scan`, or `try_fold`");
             });
         });
     }

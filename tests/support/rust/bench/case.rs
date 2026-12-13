@@ -161,7 +161,15 @@ impl Case {
             id,
             throughput,
             prepare: Box::new(move || {
-                Ok(Box::new(Staged { input: input(), ready: None, output: None, setup: |_| (), run: move |subject: &I, (): ()| run(subject), check: move |subject: &I, output: O| check(subject, &output), batch: BatchSize::SmallInput }))
+                Ok(Box::new(Staged {
+                    input: input(),
+                    ready: None,
+                    output: None,
+                    setup: |_| (),
+                    run: move |subject: &I, (): ()| run(subject),
+                    check: move |subject: &I, output: O| check(subject, &output),
+                    batch: BatchSize::SmallInput,
+                }))
             }),
             ..
         }
@@ -220,14 +228,7 @@ impl Case {
     }
 
     #[must_use]
-    pub fn consumed_per_call<S, R, O>(
-        id: Id,
-        throughput: Throughput,
-        input: impl Fn() -> S + 'static,
-        setup: fn(&S) -> R,
-        run: fn(&S, R) -> O,
-        check: fn(&S, O) -> Result<u64, Refused>,
-    ) -> Self
+    pub fn consumed_per_call<S, R, O>(id: Id, throughput: Throughput, input: impl Fn() -> S + 'static, setup: fn(&S) -> R, run: fn(&S, R) -> O, check: fn(&S, O) -> Result<u64, Refused>) -> Self
     where
         S: 'static,
         R: 'static,
@@ -263,7 +264,15 @@ impl Case {
             staging: Staging::PerCall,
             prepare: Box::new(move || {
                 let (input, mut state) = input();
-                Ok(Box::new(Staged { input, ready: None, output: None, setup, run: move |subject: &S, ready: R| run(black_box(&mut state), subject, ready), check: move |subject: &S, output: O| check(subject, &output), batch: BatchSize::PerIteration }))
+                Ok(Box::new(Staged {
+                    input,
+                    ready: None,
+                    output: None,
+                    setup,
+                    run: move |subject: &S, ready: R| run(black_box(&mut state), subject, ready),
+                    check: move |subject: &S, output: O| check(subject, &output),
+                    batch: BatchSize::PerIteration,
+                }))
             }),
             ..
         }
@@ -514,9 +523,7 @@ struct Awaited<S, R, O, F> {
 impl<S, R, O, F> Workload for Awaited<S, R, O, F>
 where F: AsyncFn(&S, R) -> O
 {
-    fn time(&mut self, bencher: &mut Bencher<'_>) {
-        bencher.to_async(&self.runtime).iter_batched(|| (self.setup)(&self.input), |staged| (self.run)(black_box(&self.input), staged), self.batch)
-    }
+    fn time(&mut self, bencher: &mut Bencher<'_>) { bencher.to_async(&self.runtime).iter_batched(|| (self.setup)(&self.input), |staged| (self.run)(black_box(&self.input), staged), self.batch) }
 
     fn stage(&mut self) {
         let _entered = self.runtime.enter();

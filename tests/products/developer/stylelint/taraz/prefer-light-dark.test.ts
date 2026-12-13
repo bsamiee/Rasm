@@ -29,6 +29,7 @@ testRule({
         { description: 'system preference supplies a guarded fallback', code: '@supports not (color: light-dark(black, white)) { @media (prefers-color-scheme: dark) { .card { color: white; } } }' },
         { description: 'untyped variables are not necessarily color tokens', code: ':root { --gap-light: var(--small); --gap-dark: var(--large); }' },
         { description: 'the combined name already has a separate meaning', code: ':root { --ink: black; --ink-light: #111; --ink-dark: #eee; }' },
+        { description: 'border stroke variables can contain one-dimensional images', code: '.card { border-color: var(--a) var(--b); } @media (prefers-color-scheme: dark) { .card { border-color: var(--c) var(--d); } }' },
         { description: 'falling back to a preceding declaration', code: ':root { --ink-light: black; --ink-light: oklch(30% 0 0); --ink-dark: #eee; }' },
         { description: 'already using light-dark()', code: '.card { color: light-dark(var(--ink-l), var(--ink-d)); }' },
         { description: 'sibling --*-light and --*-dark with non-color values', code: ':root { --gap-light: 8px; --gap-dark: 12px; }' },
@@ -75,15 +76,6 @@ testRule({
             column: 8,
             endLine: 1,
             endColumn: 36,
-        },
-        {
-            description: 'multi-token border-color var() override',
-            code: '.card { border-color: var(--a) var(--b); } @media (prefers-color-scheme: dark) { .card { border-color: var(--c) var(--d); } }',
-            message: SCHEME,
-            line: 1,
-            column: 51,
-            endLine: 1,
-            endColumn: 79,
         },
         {
             description: 'case-insensitive PREFERS-COLOR-SCHEME media query',

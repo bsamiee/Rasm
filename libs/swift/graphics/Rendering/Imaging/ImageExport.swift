@@ -58,25 +58,27 @@ public enum ImageEncodingRange: Sendable {
         let fileName = "imaging-export-\(UUID().uuidString).bin"
         let directory = URL.temporaryDirectory
         let path = (FilePath(directory) ?? FilePath(directory.path(percentEncoded: false))).appending(fileName)
-        return try RenderingError.bridging(as: { error in .exportFailed(error) }) {
-            let descriptor = try FileDescriptor.open(path, .readWrite, options: [.create, .exclusiveCreate, .closeOnExec], permissions: .ownerReadWrite)
-            return try descriptor.closeAfter {
-                switch unsafe path.withPlatformString({ pointer in unsafe Darwin.unlink(pointer) }) {
-                case 0: ()
-                default: throw Errno(rawValue: errno)
+        return try RenderingError.bridging(
+            as: RenderingError.Reason.exportFailed,
+            {
+                let descriptor = try FileDescriptor.open(path, .readWrite, options: [.create, .exclusiveCreate, .closeOnExec], permissions: .ownerReadWrite)
+                return try descriptor.closeAfter {
+                    switch unsafe path.withPlatformString({ pointer in unsafe Darwin.unlink(pointer) }) {
+                    case 0: ()
+                    default: throw Errno(rawValue: errno)
+                    }
+                    var allocation = fstore_t(fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0, fst_length: Int64(byteCount), fst_bytesalloc: 0)
+                    switch unsafe Darwin.fcntl(descriptor.rawValue, F_PREALLOCATE, &allocation) {
+                    case 0: ()
+                    default: throw Errno(rawValue: errno)
+                    }
+                    try descriptor.resize(to: Int64(byteCount))
+                    switch unsafe mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor.rawValue, 0) {
+                    case let address? where unsafe address != MAP_FAILED: return unsafe MappedStagingRegion(baseAddress: address, byteCount: byteCount)
+                    default: throw Errno(rawValue: errno)
+                    }
                 }
-                var allocation = fstore_t(fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0, fst_length: Int64(byteCount), fst_bytesalloc: 0)
-                switch unsafe Darwin.fcntl(descriptor.rawValue, F_PREALLOCATE, &allocation) {
-                case 0: ()
-                default: throw Errno(rawValue: errno)
-                }
-                try descriptor.resize(to: Int64(byteCount))
-                switch unsafe mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_SHARED, descriptor.rawValue, 0) {
-                case let address? where unsafe address != MAP_FAILED: return unsafe MappedStagingRegion(baseAddress: address, byteCount: byteCount)
-                default: throw Errno(rawValue: errno)
-                }
-            }
-        }
+            })
     }
 
     deinit { unsafe munmap(baseAddress, byteCount) }
@@ -87,7 +89,7 @@ public enum ImageEncodingRange: Sendable {
         destination.colorSpace = colorSpace
         destination.alphaMode = .premultiplied
         destination.isFlipped = true
-        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) { try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
+        _ = try RenderingError.bridging(as: RenderingError.Reason.renderFailed, { try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() })
     }
 
     func makeCGImage(width: Int, height: Int, bytesPerRow: Int, layout: StreamingPixelLayout, colorSpace: CGColorSpace) -> CGImage? {
@@ -210,7 +212,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
     case (true, true, true): ()
     default: throw .init(.exportFailed(nil))
     }
-    let staging = try RenderingError.bridging(as: { error in .exportFailed(error) }) { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) }
+    let staging = try RenderingError.bridging(as: RenderingError.Reason.exportFailed, { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) })
     defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)
     switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {

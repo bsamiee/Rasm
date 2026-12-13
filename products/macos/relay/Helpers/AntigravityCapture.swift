@@ -173,7 +173,7 @@ private enum CaptureError: Error {
     case encoding(EncodingError)
     case foundation(NSError)
 
-    static func catching<Value>(_ body: () throws -> Value) throws(Self) -> Value {
+    static func catching<Value>(_ body: () throws(any Error) -> Value) throws(Self) -> Value {
         do { return try body() } catch {
             let failure: Self =
                 switch error {

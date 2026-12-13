@@ -137,23 +137,11 @@ const REPORTS = {
                             start !== undefined &&
                             next !== undefined &&
                             next.unit === start.unit &&
-                            pipe(
-                                { stride: step(next.index, start.index), delta: BigDecimal.subtract(next.value, start.value) },
-                                ({ stride, delta }) =>
-                                    rest.every(
-                                        ({ unit, value, index }) =>
-                                            unit === start.unit &&
-                                            BigDecimal.equals(value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(stride)), BigDecimal.multiply(delta, step(index, start.index))),
-                                    ),
+                            pipe({ stride: step(next.index, start.index), delta: BigDecimal.subtract(next.value, start.value) }, ({ stride, delta }) =>
+                                rest.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(stride)), BigDecimal.multiply(delta, step(index, start.index)))),
                             ),
                     );
-                return first !== undefined && differs
-                    ? [
-                          affine
-                              ? { node: first.rule, message: 'siblingIndex' as const, args: [count, first.property, family, counter] as const }
-                              : { node: first.rule, message: 'indexedHooks' as const, args: [count, first.property, family] as const },
-                      ]
-                    : [];
+                return first !== undefined && differs ? [affine ? { node: first.rule, message: 'siblingIndex' as const, args: [count, first.property, family, counter] as const } : { node: first.rule, message: 'indexedHooks' as const, args: [count, first.property, family] as const }] : [];
             }),
 };
 

@@ -332,7 +332,7 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
         static bool SameReceiver(IOperation? left, IOperation? right, IOperation body, bool constructor) => (left, right) switch {
             (IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true }, Operand: var operand }, _) => SameReceiver(operand, right, body, constructor),
             (_, IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true }, Operand: var operand }) => SameReceiver(left, operand, body, constructor),
-            (IFieldReferenceOperation { Field: { IsReadOnly: true, Type.IsReferenceType: true } field, Instance: var first },
+            (IFieldReferenceOperation { Field: { IsReadOnly: true, RefKind: RefKind.None, Type.IsReferenceType: true } field, Instance: var first },
                 IFieldReferenceOperation { Field: var other, Instance: var second }) when !constructor && Same(field, other)
                 => SameReceiver(first, second, body, constructor),
             (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
@@ -340,7 +340,8 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
             (null, null) => true,
             ({ } first, { } second) when Variable(first) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and var variable
                 && Same(variable, Variable(second)) => !body.Descendants().Any(operation => Same(variable, Variable(operation))
-                    && (Written(operation) || operation.Parent is IAddressOfOperation or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsRef: true } })),
+                    && (Written(operation) || operation.Parent is IAddressOfOperation or ISimpleAssignmentOperation { IsRef: true }
+                        or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsRef: true } })),
             _ => false,
         };
 

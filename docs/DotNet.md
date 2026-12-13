@@ -112,7 +112,7 @@ Projects inherit `TargetFramework` and state one only where it departs from `Rep
 |  [01]   | Library or plug-in Rhino loads        | `$(RepoTargetFramework)` from root props                                          |
 |  [02]   | Tool running on SDK's own runtime     | `$(BundledNETCoreAppTargetFramework)`                                             |
 |  [03]   | Roslyn component                      | `netstandard2.0` from `products/developer/roslyn`                                 |
-|  [04]   | Metal suite or benchmark, a macOS app | `$(RepoTargetFramework)-macos` where `NETCoreSdkRuntimeIdentifier` is `osx-arm64` |
+|  [04]   | Metal suite or benchmark, a macOS app | `net11.0-macos` where `NETCoreSdkRuntimeIdentifier` is `osx-arm64` |
 |  [05]   | In-process Rhino suite or benchmark   | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props`           |
 
 Project file rules:

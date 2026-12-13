@@ -40,8 +40,7 @@ const simple = Match.fn((node: selectorParser.Node, _scope: Option.Option<Readon
     Match.orElse(() => Option.none<ReadonlySet<string>>()),
 );
 
-const names = (compound: readonly selectorParser.Node[], scope: Option.Option<ReadonlySet<string>>, namespaces: ReadonlyMap<string, string>): Option.Option<ReadonlySet<string>> =>
-    compound.reduce((allowed, node) => meet(allowed, simple(node, scope, namespaces)), Option.none<ReadonlySet<string>>());
+const names = (compound: readonly selectorParser.Node[], scope: Option.Option<ReadonlySet<string>>, namespaces: ReadonlyMap<string, string>): Option.Option<ReadonlySet<string>> => compound.reduce((allowed, node) => meet(allowed, simple(node, scope, namespaces)), Option.none<ReadonlySet<string>>());
 
 const element = (node: selectorParser.Node, scope: Option.Option<ReadonlySet<string>>, namespaces: ReadonlyMap<string, string>): Option.Option<ReadonlySet<string>> => {
     const compound = Selector.compound(node);
@@ -65,15 +64,19 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
     },
     options: {},
     check: ({ sheet }) => {
-        const namespaces = new Map(sheet.atRules.filter((rule) => rule.parent?.type === 'root' && Sheet.at('namespace')(rule)).flatMap((rule) => {
-            const nodes = Value.significant(Value.of(rule));
-            const [first, target] = nodes;
-            const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
-            const address = prefix === undefined ? first : target;
-            const body = isFunctionNode(address) && address.getName().toLowerCase() === 'url' ? Value.significant(address.value) : [address];
-            const [literal] = body;
-            return nodes.length === (prefix === undefined ? 1 : 2) && body.length === 1 && isTokenNode(literal) && (isTokenString(literal.value) || isTokenURL(literal.value)) ? [[prefix ?? '', literal.value[4].value] as const] : [];
-        }));
+        const namespaces = new Map(
+            sheet.atRules
+                .filter((rule) => rule.parent?.type === 'root' && Sheet.at('namespace')(rule))
+                .flatMap((rule) => {
+                    const nodes = Value.significant(Value.of(rule));
+                    const [first, target] = nodes;
+                    const prefix = isTokenNode(first) && isTokenIdent(first.value) ? first.value[4].value : undefined;
+                    const address = prefix === undefined ? first : target;
+                    const body = isFunctionNode(address) && address.getName().toLowerCase() === 'url' ? Value.significant(address.value) : [address];
+                    const [literal] = body;
+                    return nodes.length === (prefix === undefined ? 1 : 2) && body.length === 1 && isTokenNode(literal) && (isTokenString(literal.value) || isTokenURL(literal.value)) ? [[prefix ?? '', literal.value[4].value] as const] : [];
+                }),
+        );
         return namespaces.values().some((uri) => uri === HTML)
             ? sheet.rules.flatMap((rule) => {
                   const { source, ast } = Selector.of(rule);
@@ -112,7 +115,10 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
                                                         fix: () => {
                                                             const { selector } = rule.raws;
                                                             const current = selector?.value === rule.selector ? selector.raw : rule.selector;
-                                                            const comments = tokenize({ css: raw }).filter(isTokenComment).map((token) => token[1]).join('');
+                                                            const comments = tokenize({ css: raw })
+                                                                .filter(isTokenComment)
+                                                                .map((token) => token[1])
+                                                                .join('');
                                                             rule.assign({ selector: `${current.slice(0, start)}${pseudo}${comments}${current.slice(end)}` });
                                                         },
                                                     },

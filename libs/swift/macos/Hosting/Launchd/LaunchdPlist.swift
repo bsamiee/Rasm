@@ -28,8 +28,8 @@ extension LaunchdDictionary {
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct LaunchdKey<Root> {
-    let decode: @Sendable (inout Root, KeyedDecodingContainer<StringCodingKey>) throws -> Void
-    let encode: @Sendable (Root, inout KeyedEncodingContainer<StringCodingKey>) throws -> Void
+    let decode: @Sendable (inout Root, KeyedDecodingContainer<StringCodingKey>) throws(any Error) -> Void
+    let encode: @Sendable (Root, inout KeyedEncodingContainer<StringCodingKey>) throws(any Error) -> Void
 
     init<Value: Codable & SendableMetatype>(_ name: String, required path: any WritableKeyPath<Root, Value> & Sendable) {
         let key = StringCodingKey(stringValue: name)

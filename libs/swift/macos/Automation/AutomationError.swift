@@ -198,11 +198,11 @@ extension AutomationError {
         return found.count > 1 ? Self(.attempts(found)) : found.first
     }
 
-    static func foundation<Value: ~Copyable>(_ body: () throws -> Value) throws(Self) -> Value { try catching(as: { (error: any Error) in .foundation(error as NSError) }, body) }
+    static func foundation<Value: ~Copyable>(_ body: () throws(any Error) -> Value) throws(Self) -> Value { try catching(as: { (error: any Error) in .foundation(error as NSError) }, body) }
 
-    static func foundation<Value: ~Copyable>(_ body: () async throws -> Value) async throws(Self) -> Value { try await catching(as: { (error: any Error) in .foundation(error as NSError) }, body) }
+    static func foundation<Value: ~Copyable>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value { try await catching(as: { (error: any Error) in .foundation(error as NSError) }, body) }
 
-    static func system<Value: ~Copyable>(_ body: () throws -> Value) throws(Self) -> Value {
+    static func system<Value: ~Copyable>(_ body: () throws(any Error) -> Value) throws(Self) -> Value {
         try catching(as: { (error: any Error) in .system(Errno(rawValue: CInt(truncatingIfNeeded: (error as NSError).code))) }, body)
     }
 
