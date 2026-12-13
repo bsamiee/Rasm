@@ -1,4 +1,3 @@
-import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpPlugin } from '@rasm/uxp/plugin';
 import type { EventTargetDOMObject, InDesignEventMap } from 'adobe:indesign';
 import { Effect, HashSet, Result, Stream } from 'effect';
