@@ -16,7 +16,7 @@ const ProjectHost = Schema.Struct({
 const PackageHost = Schema.Struct({ nx: ProjectHost });
 const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
 
-class FilePatterns extends Schema.Opaque<FilePatterns>()(Schema.Struct({ include: Schema.Array(Schema.String), exclude: Schema.Array(Schema.String), includeSource: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))) })) {}
+const FilePatterns = Schema.Struct({ include: Schema.Array(Schema.String), exclude: Schema.Array(Schema.String), includeSource: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))) });
 
 const Reply = Schema.Struct({
     suite: Schema.OptionFromOptionalKey(
@@ -33,7 +33,7 @@ const Reply = Schema.Struct({
                     setup: Schema.Array(Schema.String),
                     written: Schema.Array(Schema.String),
                     providers: Schema.Array(Schema.String),
-                    benchmark: FilePatterns,
+                    benchmark: Schema.Struct({ ...FilePatterns.fields, provider: Schema.optionalKey(Schema.String) }),
                     test: FilePatterns,
                 }),
             ),
@@ -80,9 +80,12 @@ const plugin = Plugin({
                                   );
                               });
                               const grouped = Array.groupBy(projects, Struct.get('root'));
+                              const codegen = targetName('codegen');
+                              const providerFile = ({ benchmark }: (typeof projects)[number]) => Array.fromNullishOr(benchmark.provider).map(relativize).filter(NxWorkspace.isContained);
+                              const providerImports = new Map(Array.dedupe(projects.flatMap(providerFile)).map((file) => [file, NxWorkspace.imports({ workspaceRoot, file }).static.workspace]));
                               const triggers = suite.triggers.map((trigger) => (isAbsolute(trigger) ? relativize(trigger) : normalizePath(trigger))).filter(NxWorkspace.isContained);
                               const roots = new Map(Array.difference(Record.keys(grouped), NxWorkspace.ancestors(file)).map((root) => [root, root]));
-                              const patterns = (project: string, home: string, config: FilePatterns) => {
+                              const patterns = (project: string, home: string, config: typeof FilePatterns.Type) => {
                                   const [kept, negated] = Array.partition([...config.include, ...config.includeSource], (raw) => (raw.startsWith('!') ? Result.fail(raw.slice(1)) : Result.succeed(raw)));
                                   return {
                                       project,
@@ -142,7 +145,7 @@ const plugin = Plugin({
                                       loaded: loadedConfigFiles,
                                       packages: NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: loadedConfigFiles.filter((at) => existingFiles.has(at)) }).packages,
                                       folders: [root, ...setup.map(posix.dirname)],
-                                      codegen: targetName('codegen'),
+                                      codegen,
                                       declared,
                                       jsonCache: sharedJsonCache,
                                   });
@@ -169,6 +172,13 @@ const plugin = Plugin({
                                   const host = Option.flatMapNullishOr(stated, ({ metadata }) => metadata?.host).pipe(Option.getOrUndefined);
                                   const tags = Option.match(stated, { onNone: Array.empty<string>, onSome: Struct.get('tags') });
                                   const benchExecutor = decodeTarget(declared[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
+                                  const benchmarkProviders = Array.dedupe(group.flatMap(providerFile));
+                                  const providerCodegen = Array.dedupe(
+                                      benchmarkProviders
+                                          .flatMap((file) => providerImports.get(file) ?? [])
+                                          .filter(({ root }) => codegen in readDeclaredTargets(root))
+                                          .map(Struct.get('name')),
+                                  );
                                   const benchmarking = benched.length > 0 || Option.isSome(benchExecutor) || tags.some((tag) => tag === 'bench:host' || tag === 'bench:headless');
                                   const testProjects = Array.dedupe((benchmarking ? tested : tests).flatMap(({ project, rawPatterns }) => (rawPatterns.length > 0 ? [project] : [])));
                                   const step = (selected: readonly string[]) => ({ config: file, projects: selected, ...(attachmentsDir !== undefined && { attachmentsDir }) });
@@ -191,7 +201,7 @@ const plugin = Plugin({
                                           command: 'bench',
                                           inferred: benched.length > 0 && !Option.exists(benchExecutor, (named) => named !== executor('bench')),
                                           merge: false,
-                                          inputs: ['default', ...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))],
+                                          inputs: ['default', ...sharedInputs, ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))],
                                           target: {
                                               executor: executor('bench'),
                                               options: {
@@ -202,6 +212,7 @@ const plugin = Plugin({
                                                   ...(host !== undefined && { ecosystem: host }),
                                               },
                                               configurations: { update: { updateBaseline: true }, smoke: { smoke: true }, paired: { paired: true } },
+                                              dependsOn: providerCodegen.length > 0 ? [{ projects: providerCodegen, target: codegen }] : [],
                                               cache: false,
                                               parallelism: false,
                                           },
@@ -215,7 +226,7 @@ const plugin = Plugin({
                                           targets: rows.filter(Struct.get('inferred')).map(({ verb, command, merge, inputs, target }) => ({
                                               verb,
                                               merge,
-                                              target: { ...target, dependsOn: [...configInput.dependsOn], inputs: Array.dedupe(inputs), metadata: { help: Plugin.help(`${exec()} vitest ${command} --help`, '--reporter', 'verbose') } },
+                                              target: { ...target, dependsOn: [...configInput.dependsOn, ...(target.dependsOn ?? [])], inputs: Array.dedupe(inputs), metadata: { help: Plugin.help(`${exec()} vitest ${command} --help`, '--reporter', 'verbose') } },
                                           })),
                                       },
                                       tsconfigs: configInput.tsconfigs,
@@ -243,6 +254,8 @@ const plugin = Plugin({
                                   sources: Array.dedupe([
                                       ...baseSources,
                                       ...evaluatedSuites.flatMap(Struct.get('tsconfigs')).map(escapeGlob),
+                                      ...providerImports.keys().map(escapeGlob),
+                                      ...providerImports.values().flatMap((dependencies) => dependencies.flatMap(({ root }) => ['package.json', 'project.json'].map((name) => escapeGlob(posix.join(root, name))))),
                                       ...NxWorkspace.MANIFESTS,
                                       ...prepared.map(({ root }) => posix.join(escapeGlob(root), 'playwright.config.{js,mjs,ts,cjs,mts,cts}')),
                                       ...(suite.listed ? buildPackageJsonPatterns(workspaceRoot, (at) => readJsonFile<PackageJson>(join(workspaceRoot, at))).positive : []),

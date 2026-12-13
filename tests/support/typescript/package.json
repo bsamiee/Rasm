@@ -14,6 +14,8 @@
         "./bench/cli": "./bench/cli.ts",
         "./bench/command": "./bench/command.ts",
         "./bench/oracle": "./bench/oracle.ts",
+        "./bench/provider": "./bench/provider.ts",
+        "./bench/sampler": "./bench/sampler.ts",
         "./containers": "./containers.ts",
         "./nx/invalidation": "./nx/invalidation.ts",
         "./nx/probe": "./nx/probe.ts",
@@ -39,7 +41,6 @@
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
-        "@rasm/darwin": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/chrome": "catalog:",
@@ -60,7 +61,6 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
-        "@rasm/darwin": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@vitest/browser-playwright": "catalog:peers",
@@ -77,9 +77,6 @@
             "optional": true
         },
         "@playwright/test": {
-            "optional": true
-        },
-        "@rasm/darwin": {
             "optional": true
         },
         "@rasm/nx": {

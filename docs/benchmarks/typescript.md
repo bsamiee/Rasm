@@ -38,7 +38,7 @@ Each library category holds one benchmark project, and hosts and products keep t
 
 ```text
 tests/benchmarks/typescript/
-  vitest.config.ts            Discovers Vitest packages for the whole benchmark tree
+  vitest.config.ts            Discovers suites and selects the macOS provider when available
   libraries/<category>/       @rasm/bench-<category>, one project per libs/typescript/<category>
     package.json              devDependencies on the category's packages alone
     tsconfig.json
@@ -55,15 +55,16 @@ tests/support/typescript/bench/
   oracle.ts                   Oracle.scale: size-scaling assertion over registration rows
   sink.ts                     Sink: captures the last output's fingerprint
   heap.ts                     HeapProfiler: allocation and retention per operation
-  counters.ts                 Counters: instructions per operation and p_core_ratio
   environment.ts              BenchEnvironment: sampling profile, smoke switch, host record
-  provider.ts                 BenchmarkProvider default export
+  provider.ts                 Builds a BenchmarkProvider with an optional counter probe
+  node-provider.ts            Portable Node provider
 ```
 
 Layout rules:
 - One project per category limits `nx affected -t bench` and each paired run to the categories a change reaches
 - Shared configuration retains each package's root and benchmark IDs, so changes select each affected package independently
 - `*.browser.bench.ts` files select a separate headless Chromium project with the browser provider, and Node excludes those files
+- The provider in `libraries/macos/provider.ts` adds instruction counts and the performance-core ratio. Its code generation dependencies belong to benchmark targets
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
 - Harnesses outside Vitest declare `bench` in their manifest and call `BenchGate` from `cli.ts`
