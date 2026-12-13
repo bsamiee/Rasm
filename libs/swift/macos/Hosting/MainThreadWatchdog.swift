@@ -52,8 +52,7 @@ struct MainThreadWatchdog: Sendable {
     let sampler: @Sendable (UInt32) -> [StackFrame]
 
     init(
-        configuration: Configuration = .init(),
-        ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
+        configuration: Configuration = .init(), ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
         sampler: (@Sendable (UInt32) -> [StackFrame])? = nil
     ) {
         let maxFrames = configuration.maxFrames
@@ -63,15 +62,10 @@ struct MainThreadWatchdog: Sendable {
     }
 
     init(
-        interval: Duration = Configuration.defaultInterval,
-        threshold: Duration = Configuration.defaultThreshold,
-        capacity: Int = Configuration.defaultCapacity,
-        maxFrames: Int = Configuration.defaultMaxFrames,
-        ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
+        interval: Duration = Configuration.defaultInterval, threshold: Duration = Configuration.defaultThreshold, capacity: Int = Configuration.defaultCapacity,
+        maxFrames: Int = Configuration.defaultMaxFrames, ping: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { answer in DispatchQueue.main.async(execute: answer) },
         sampler: (@Sendable (UInt32) -> [StackFrame])? = nil
-    ) {
-        self.init(configuration: Configuration(interval: interval, threshold: threshold, capacity: capacity, maxFrames: maxFrames), ping: ping, sampler: sampler)
-    }
+    ) { self.init(configuration: Configuration(interval: interval, threshold: threshold, capacity: capacity, maxFrames: maxFrames), ping: ping, sampler: sampler) }
 
     // --- [MONITORING]
 

@@ -233,8 +233,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
                 windows: fields.decode([RateLimitWindow].self, forKey: .windows), ordinaryUsageAllowed: fields.decodeIfPresent(Bool.self, forKey: .ordinaryUsageAllowed),
                 observedAt: fields.decode(Date.self, forKey: .observedAt), signInExpiresAt: fields.decodeIfPresent(Date.self, forKey: .signInExpiresAt),
                 spendControlReached: fields.decodeIfPresent(Bool.self, forKey: .spendControlReached), restriction: fields.decodeIfPresent(Restriction.self, forKey: .restriction),
-                unlimitedSpend: fields.decodeIfPresent(UnlimitedSpend.self, forKey: .unlimitedSpend),
-                retainedWindows: fields.decodeIfPresent(Set<RateLimitKind>.self, forKey: .retainedWindows) ?? [],
+                unlimitedSpend: fields.decodeIfPresent(UnlimitedSpend.self, forKey: .unlimitedSpend), retainedWindows: fields.decodeIfPresent(Set<RateLimitKind>.self, forKey: .retainedWindows) ?? [],
                 retainedRestriction: fields.decodeIfPresent(Restriction.self, forKey: .retainedRestriction))
         }
     }

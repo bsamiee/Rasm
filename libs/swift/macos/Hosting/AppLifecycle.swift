@@ -30,12 +30,8 @@ public import UnixSignals
         public var errorMaximumCauseDepth: Int
 
         public init(
-            maxFileSize: UInt = Self.defaultMaxFileSize,
-            backups: UInt = Self.defaultBackups,
-            terminalLogLevel: Logger.Level = .warning,
-            diagnosticLogLevel: Logger.Level = .warning,
-            diagnosticThrottleCapacity: Int = Self.defaultDiagnosticThrottleCapacity,
-            errorMaximumCauseDepth: Int = 2
+            maxFileSize: UInt = Self.defaultMaxFileSize, backups: UInt = Self.defaultBackups, terminalLogLevel: Logger.Level = .warning, diagnosticLogLevel: Logger.Level = .warning,
+            diagnosticThrottleCapacity: Int = Self.defaultDiagnosticThrottleCapacity, errorMaximumCauseDepth: Int = 2
         ) {
             self.maxFileSize = max(1, maxFileSize)
             self.backups = backups
@@ -58,10 +54,7 @@ public import UnixSignals
         public var maxFrames: Int
 
         public init(
-            interval: Duration = Self.defaultInterval,
-            threshold: Duration = Self.defaultThreshold,
-            sampleBufferCapacity: Int = Self.defaultSampleBufferCapacity,
-            maxFrames: Int = Self.defaultMaxFrames
+            interval: Duration = Self.defaultInterval, threshold: Duration = Self.defaultThreshold, sampleBufferCapacity: Int = Self.defaultSampleBufferCapacity, maxFrames: Int = Self.defaultMaxFrames
         ) {
             self.interval = max(.nanoseconds(1), interval)
             self.threshold = max(.zero, threshold)
@@ -80,14 +73,9 @@ public import UnixSignals
     private static var processObservabilityInstalled = false
 
     public static func main(
-        scopes: [Any.Type],
-        registering: @escaping @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] },
-        observability: Observability = .process(),
-        updates: SoftwareUpdate? = .automatic,
-        disclaimingResponsibility: Bool = false,
-        gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil,
-        _ services: @escaping @MainActor () throws -> [any Service]
+        scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
+        updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
+        maximumShutdownDuration: Duration? = nil, _ services: @escaping @MainActor () throws -> [any Service]
     ) -> Never {
         switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
         case .failure(let error):
@@ -116,13 +104,8 @@ public import UnixSignals
     }
 
     public static func run(
-        scopes: [Any.Type],
-        registering: @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] },
-        observability: Observability = .process(),
-        updates: SoftwareUpdate? = .automatic,
-        disclaimingResponsibility: Bool = false,
-        gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals,
-        maximumShutdownDuration: Duration? = nil,
+        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] }, observability: Observability = .process(), updates: SoftwareUpdate? = .automatic,
+        disclaimingResponsibility: Bool = false, gracefulShutdownSignals: [UnixSignal] = Self.defaultGracefulShutdownSignals, maximumShutdownDuration: Duration? = nil,
         _ services: @MainActor () throws -> [any Service]
     ) async throws(HostingError) {
         try disclaim(disclaimingResponsibility)
@@ -143,8 +126,8 @@ public import UnixSignals
     }
 
     private static func host(
-        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?,
-        gracefulShutdownSignals: [UnixSignal], maximumShutdownDuration: Duration?, quitting: AsyncStream<Void>?, _ services: @MainActor () throws -> [any Service]
+        scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?, gracefulShutdownSignals: [UnixSignal],
+        maximumShutdownDuration: Duration?, quitting: AsyncStream<Void>?, _ services: @MainActor () throws -> [any Service]
     ) async throws(HostingError) {
         let installed = try installTelemetry(observability: observability, scopes: scopes)
         let logger = Logger(label: String(reflecting: scopes.first ?? Self.self))
@@ -153,8 +136,7 @@ public import UnixSignals
         let application = try HostingError.catching { try services() }
         let updater: [any Service] = (application.isEmpty ? nil : updates).map { [$0] } ?? []
         let activeDiagnostics = application.isEmpty ? nil : installed
-        let companions: [any Service] =
-            activeDiagnostics.map { active in [MetricKitReports(to: logger), diagnostics(to: logger, watchdog: active.watchdog)] + updater } ?? updater
+        let companions: [any Service] = activeDiagnostics.map { active in [MetricKitReports(to: logger), diagnostics(to: logger, watchdog: active.watchdog)] + updater } ?? updater
         let installation = ClosureService { try await register(registration, to: logger) }
         let stop = quitting.map { notifications in ClosureService { _ = await notifications.cancelOnGracefulShutdown().first { _ in true } } }
         let terminate: [any Service] = application + [stop].compactMap(\.self)

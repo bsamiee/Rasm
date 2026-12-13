@@ -22,14 +22,8 @@ public struct AppIdentity: Sendable {
         public var stateDirectoryKey: ConfigKey
 
         public init(
-            identifier: String,
-            version: String? = nil,
-            build: String? = nil,
-            environmentPrefix: String? = nil,
-            defaultLogsDirectory: URL? = nil,
-            defaultStateDirectory: URL? = nil,
-            outputDirectoryKey: ConfigKey = Self.defaultOutputDirectoryKey,
-            stateDirectoryKey: ConfigKey = Self.defaultStateDirectoryKey
+            identifier: String, version: String? = nil, build: String? = nil, environmentPrefix: String? = nil, defaultLogsDirectory: URL? = nil, defaultStateDirectory: URL? = nil,
+            outputDirectoryKey: ConfigKey = Self.defaultOutputDirectoryKey, stateDirectoryKey: ConfigKey = Self.defaultStateDirectoryKey
         ) {
             self.identifier = identifier
             self.version = version
@@ -43,8 +37,7 @@ public struct AppIdentity: Sendable {
 
         public static func bundle(_ bundle: Bundle = .main, process: ProcessInfo = .processInfo) -> Self {
             Self(
-                identifier: bundle.bundleIdentifier ?? process.processName,
-                version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                identifier: bundle.bundleIdentifier ?? process.processName, version: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                 build: bundle.object(forInfoDictionaryKey: kCFBundleVersionKey as String) as? String)
         }
     }
@@ -71,9 +64,7 @@ public struct AppIdentity: Sendable {
                     }
                 state.reports[key.description] =
                     state.reports[key.description]
-                    ?? entry.map { entry in
-                        ["variable": .string(key.description), "value": .string(entry.value), "accepted": .string(entry.accepted.joined(separator: ", "))]
-                    }
+                    ?? entry.map { entry in ["variable": .string(key.description), "value": .string(entry.value), "accepted": .string(entry.accepted.joined(separator: ", "))] }
             }
         }
 

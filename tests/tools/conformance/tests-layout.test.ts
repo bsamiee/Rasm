@@ -35,7 +35,7 @@ describe('tests-layout', () => {
                 'tests/support/swift/TestSupport/Support.swift': '',
                 'tests/support/typescript/bench/fixture.ts': '',
                 'tests/benchmarks/baselines/core.json': '{}',
-                'tests/benchmarks/cpp/rhino/CMakeLists.txt': '# add_library(old STATIC old.cc)\n#[=[\nadd_library(comment STATIC old.cc)\n]=]\nmessage("\nadd_library(text STATIC old.cc)\n")\nadd_executable(bench bench.cc)',
+                'tests/benchmarks/cpp/rhino/CMakeLists.txt': '# add_library(old STATIC old.cc)\n#[=[\nadd_library(comment STATIC old.cc)\n]=]\nmessage("\nadd_library(text STATIC old.cc)\n")\nmessage([==[\n]=]\nadd_library(bracket STATIC old.cc)\n]==])\nadd_executable(bench bench.cc)',
                 'tests/benchmarks/dotnet/rhino/Bench.csproj': '<Project><!-- <OutputType>Library</OutputType> --><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><PackageReference Include="BenchmarkDotNet" /></ItemGroup></Project>',
                 'tests/benchmarks/ledger/report.json': '{}',
                 'tests/benchmarks/python/blender/pyproject.toml': '[project]\nname = "rasm-bench-blender"\n# [build-system]',

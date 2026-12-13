@@ -65,9 +65,7 @@ nonisolated struct AntigravityObservation: Sendable {
     private func withTrackingLock(_ operation: () throws(AccountError) -> Void) throws(AccountError) {
         try directory.createDirectory(permissions: .ownerReadWriteExecute)
         let path = directory.appending(path: ".tracking.lock").filePath
-        try AccountError.catching {
-            try FileDescriptor.open(path, .writeOnly, options: [.create, .exclusiveLock, .closeOnExec, .noFollow], permissions: .ownerReadWrite).closeAfter(operation)
-        }
+        try AccountError.catching { try FileDescriptor.open(path, .writeOnly, options: [.create, .exclusiveLock, .closeOnExec, .noFollow], permissions: .ownerReadWrite).closeAfter(operation) }
     }
 
     // --- [READINGS]
@@ -247,9 +245,8 @@ private nonisolated struct StatusLineSettings {
         let restored = Result { () throws(AccountError) -> Bool in
             switch try file.contents() {
             case let current? where current == installed:
-                try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: backup.filePath))) }, { () throws(Errno) in
-                    try backup.filePath.rename(to: file.filePath, options: .swap)
-                })
+                try AccountError.catching(
+                    as: { (code: Errno) in .file(FileError(.system(code, at: backup.filePath))) }, { () throws(Errno) in try backup.filePath.rename(to: file.filePath, options: .swap) })
                 return try backup.contents() == installed
             default: return false
             }

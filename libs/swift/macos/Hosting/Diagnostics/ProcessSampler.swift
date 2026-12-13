@@ -19,9 +19,7 @@ package enum ProcessSampler: Sendable {
         package var errorByteLimit: Int
 
         package init(
-            directoryName: String = Self.defaultDirectoryName,
-            fileExtension: String = Self.defaultFileExtension,
-            executableName: String = Self.defaultExecutableName,
+            directoryName: String = Self.defaultDirectoryName, fileExtension: String = Self.defaultFileExtension, executableName: String = Self.defaultExecutableName,
             errorByteLimit: Int = Subprocess.Configuration.outputByteLimit
         ) {
             self.directoryName = directoryName

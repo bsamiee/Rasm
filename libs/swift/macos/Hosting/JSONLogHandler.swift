@@ -87,9 +87,7 @@ package struct JSONLogHandler: LogHandler {
         package var errorMaximumCauseDepth: Int
 
         package init(
-            redactionMarker: String = Self.defaultRedactionMarker,
-            sourceLocationMinimumLevel: Logging.Logger.Level = .warning,
-            backtraceMinimumLevel: Logging.Logger.Level = .error,
+            redactionMarker: String = Self.defaultRedactionMarker, sourceLocationMinimumLevel: Logging.Logger.Level = .warning, backtraceMinimumLevel: Logging.Logger.Level = .error,
             errorMaximumCauseDepth: Int = 2
         ) {
             self.redactionMarker = redactionMarker

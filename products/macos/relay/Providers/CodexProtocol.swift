@@ -237,8 +237,8 @@ nonisolated enum CodexProtocol {
             case (true, nil, nil, nil, nil): throw AccountError(.usageUnavailable(.openAI))
             default:
                 return try AccountUsage(
-                    windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil, spendControlReached: spendReached,
-                    restriction: restriction, unlimitedSpend: unlimited
+                    windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil, spendControlReached: spendReached, restriction: restriction,
+                    unlimitedSpend: unlimited
                 ) { entry throws(AccountError) in
                     try Relay.RateLimitWindow(kind: entry.kind, percent: entry.percent, resetsAt: entry.reset.map { Date(timeIntervalSince1970: TimeInterval($0)) }, bucketName: entry.bucketName)
                 }

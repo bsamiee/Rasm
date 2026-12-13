@@ -53,8 +53,7 @@ extension Installation {
             let updates = NotificationCenter.default.messages(of: query, for: DidUpdateMessage<NSMetadataQuery>.self, bufferSize: bufferCapacity)
             let (launches, launched) = AsyncStream<[ApplicationError]>.makeStream(bufferingPolicy: .bufferingNewest(bufferCapacity))
             let observation = NSWorkspace.shared.observe(\.runningApplications, options: [.old, .new]) { _, change in
-                let notify: (() -> Void)? =
-                    [change.oldValue, change.newValue].compacted().joined().contains { application in application.activationPolicy == .regular } ? { launched.yield([]) } : nil
+                let notify: (() -> Void)? = [change.oldValue, change.newValue].compacted().joined().contains { application in application.activationPolicy == .regular } ? { launched.yield([]) } : nil
                 notify?()
             }
             var gathering = NotificationCenter.default.messages(of: query, for: .didFinishGathering, bufferSize: bufferCapacity).makeAsyncIterator()
@@ -143,7 +142,8 @@ extension Installation {
     package static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(ApplicationError) -> Listing {
         let file = FilePath(document)
         let subject = file?.string ?? document.absoluteString
-        let checkReachable: (() throws(ApplicationError) -> Void)? = file != nil ? { () throws(ApplicationError) in _ = try ApplicationError.catching { try document.checkResourceIsReachable() } } : nil
+        let checkReachable: (() throws(ApplicationError) -> Void)? =
+            file != nil ? { () throws(ApplicationError) in _ = try ApplicationError.catching { try document.checkResourceIsReachable() } } : nil
         try checkReachable?()
         let (listing, _) = await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
         let matched = listing.installations.filter { installation in installation.matches(predicate) }

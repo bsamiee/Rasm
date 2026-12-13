@@ -17,8 +17,7 @@ internal import SwiftUI
 
 public enum RelayApp {
     public static func main() -> Never {
-        AppLifecycle.main(
-            scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), services: { [MenuBar()] })
+        AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), services: { [MenuBar()] })
     }
 }
 
@@ -48,8 +47,7 @@ public enum RelayApp {
             presentation: { [self] in
                 let attention = requiresAttention
                 return StatusItemPresentation(artwork: .glyph(.init(resource: .mark, hasStatusDot: attention)), accessibilityValue: attention ? "Attention required" : nil)
-            },
-            menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) },
+            }, menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) },
             content: { MenuBarExtraContent(store: { [self] in store }, isPresented: { [self] in isPresented }, signInObservedAt: { [self] in signInObservedAt }) })
         NSApplication.shared.unhideWithoutActivation()
         session.install(accessibilityLabel: "Relay")

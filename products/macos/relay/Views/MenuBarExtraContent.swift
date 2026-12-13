@@ -16,16 +16,12 @@ struct RelayPopoverMetrics: Equatable, Sendable {
 
     var preferredWidth: CGFloat
 
-    init(preferredWidth: CGFloat = 384) {
-        self.preferredWidth = preferredWidth.isFinite && preferredWidth > 0 ? preferredWidth : 384
-    }
+    init(preferredWidth: CGFloat = 384) { self.preferredWidth = preferredWidth.isFinite && preferredWidth > 0 ? preferredWidth : 384 }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EnvironmentValues {
-    @Entry var relayPopoverMetrics: RelayPopoverMetrics = .standard
-}
+extension EnvironmentValues { @Entry var relayPopoverMetrics: RelayPopoverMetrics = .standard }
 
 extension Provider {
     var symbol: ImageResource {
@@ -37,9 +33,7 @@ extension Provider {
     }
 }
 
-extension AccountError {
-    var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") }
-}
+extension AccountError { var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") } }
 
 // --- [VIEWS] ---------------------------------------------------------------------------
 
@@ -127,9 +121,8 @@ struct MenuBarExtraContent: View {
                 default: scroll
                 }
             }.fittedScrollHeight(maxHeight: limit)
-        }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu {
-            RelayMenuItems(store: { activeStore })
-        }.onChange(of: presented) { _, visible in
+        }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(store: { activeStore }) }.onChange(of: presented) {
+            _, visible in
             let closed: Void? = visible ? nil : ()
             switch closed {
             case .some: scrollPosition.scrollTo(edge: .top)

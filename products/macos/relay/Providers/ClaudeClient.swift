@@ -178,9 +178,7 @@ actor ClaudeClient {
     }
 
     nonisolated func pendingSwitch() throws(AccountError) -> ClaudePendingSwitch? {
-        try locations.claudePendingSwitchFile.contents().flatMap { data throws(AccountError) in
-            try AccountError.catching { try JSONDecoder().decode(ClaudePendingSwitch?.self, from: data) }
-        }
+        try locations.claudePendingSwitchFile.contents().flatMap { data throws(AccountError) in try AccountError.catching { try JSONDecoder().decode(ClaudePendingSwitch?.self, from: data) } }
     }
 
     func completePendingSwitch(_ pending: ClaudePendingSwitch) async throws(AccountError) {

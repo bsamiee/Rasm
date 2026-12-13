@@ -326,7 +326,9 @@ internal import os
             defer {
                 switch provider {
                 case .openAI where !accounts.contains(where: { $0.credential.id == storeID }):
-                    do throws(AccountError) { try locations.accountDirectory(storeID).remove() } catch { logger.error("temporary sign-in removal failed", error: error, metadata: provider.metadata(id)) }
+                    do throws(AccountError) { try locations.accountDirectory(storeID).remove() } catch {
+                        logger.error("temporary sign-in removal failed", error: error, metadata: provider.metadata(id))
+                    }
                 default: break
                 }
             }
@@ -973,10 +975,13 @@ internal import os
         logger.notice("stopping account work")
         let tasks = [root, menuRead, authenticationTask?.task, antigravityRead].compactMap(\.self) + accounts.compactMap(\.running?.task)
         tasks.forEach { $0.cancel() }
-        switch await Task.withTimeout(.seconds(5), { () async -> Void in
-            await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
-            await self.codex.shutdown()
-        }) {
+        switch await Task.withTimeout(
+            .seconds(5),
+            { () async -> Void in
+                await withDiscardingTaskGroup { group in tasks.forEach { task in group.addTask { await task.value } } }
+                await self.codex.shutdown()
+            })
+        {
         case .some: break
         case nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
         }
@@ -1011,9 +1016,10 @@ internal import os
         await withTurn(.openAI) { _ in await readCodexPreconditionLocked() }
         do throws(AccountError) {
             let directory = locations.accountsDirectory
-            let entries = try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in
-                try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) }
-            } ?? []
+            let entries =
+                try AccountError.catching(as: AccountError.Reason.file) { () throws(FileError) in
+                    try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) }
+                } ?? []
             let orphans = Set(entries.compactMap { UUID(uuidString: $0.lastPathComponent) }).subtracting(accounts.map(\.credential.id))
             try await orphans.async.forEach { id async throws(AccountError) in
                 let deleted = await Provider.allCases.concurrentMap { provider in

@@ -28,6 +28,9 @@ auto measure(benchmark::State& state, Run run) -> std::invoke_result_t<Run&> {
     for (const auto _ : state) {
         last = std::invoke(run);
         benchmark::DoNotOptimize(last);
+        if (state.skipped()) {
+            break;
+        }
     }
     pmu.finish();
     return last;
@@ -40,6 +43,9 @@ auto measure_batch(benchmark::State& state, benchmark::IterationCount batch, Run
     while (state.KeepRunningBatch(batch)) {
         last = std::invoke(run);
         benchmark::DoNotOptimize(last);
+        if (state.skipped()) {
+            break;
+        }
         const Scoped_measurement_pause pause{state, pmu};
         std::invoke(refill);
     }

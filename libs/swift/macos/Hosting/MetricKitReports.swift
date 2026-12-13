@@ -89,8 +89,7 @@ struct MetricKitReports: Service {
                             level: .error, message: "Disk write exception reported by MetricKit: \(exception.totalBytesWritten.formatted(.byteCount(style: .file))) written",
                             tree: exception.callStackTree, base: base)
                     }
-                case .appLaunch(let launch):
-                    { logDiagnostic(level: .notice, message: "Launch of \(launch.launchDuration.formatted()) reported by MetricKit", tree: launch.callStackTree, base: base) }
+                case .appLaunch(let launch): { logDiagnostic(level: .notice, message: "Launch of \(launch.launchDuration.formatted()) reported by MetricKit", tree: launch.callStackTree, base: base) }
                 @unknown default: { logger.notice("Diagnostic of an unknown kind reported by MetricKit", metadata: base.compactMapValues(\.self)) }
                 }
             emit?()

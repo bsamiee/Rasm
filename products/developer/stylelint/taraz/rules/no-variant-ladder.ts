@@ -70,10 +70,7 @@ const REPORTS = {
             onEmpty: Array.empty,
             onNonEmpty: ([first]) =>
                 pipe(
-                    candidates.reduce(
-                        (groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) => held.pipe(Option.getOrElse(Chunk.empty<typeof first>), Chunk.append(candidate), Option.some)),
-                        HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>(),
-                    ),
+                    candidates.reduce((groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) => held.pipe(Option.getOrElse(Chunk.empty<typeof first>), Chunk.append(candidate), Option.some)), HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>()),
                     HashMap.values,
                     Array.fromIterable,
                 ).flatMap((group) => {

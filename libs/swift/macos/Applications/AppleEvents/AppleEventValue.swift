@@ -217,8 +217,7 @@ extension AppleEventValue {
                 class: desired, form: .property,
                 key: .type(ScriptingDictionary.name(of: key.typeCodeValue, in: dictionary.scope(container.forKeyword(AEKeyword(keyAEDesiredClass))?.typeCodeValue ?? FourCharCode(cApplication)))),
                 container: Self(container, in: dictionary))
-        case (let desired?, let form?, let key?, let container?):
-            .specifier(class: desired, form: form, key: ordinal(key) ?? Self(key, in: dictionary), container: Self(container, in: dictionary))
+        case (let desired?, let form?, let key?, let container?): .specifier(class: desired, form: form, key: ordinal(key) ?? Self(key, in: dictionary), container: Self(container, in: dictionary))
         case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): recordValue(of: descriptor, in: dictionary)
         }
     }

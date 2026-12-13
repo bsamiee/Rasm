@@ -204,8 +204,7 @@ nonisolated struct AntigravitySession: Sendable {
         let response = try await Connection<ACPMethod, AccountError>.open(
             to: .process(invocation), timeout: timeout,
             handler: { _, _ throws(JSONRPCError) in throw JSONRPCError(.refused(.init(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method"))) },
-            failure: { failure in AccountError(AccountError.reason(classifying: failure)) },
-            { connection in await Result { () async throws(AccountError) in try await body(connection) } })
+            failure: { failure in AccountError(AccountError.reason(classifying: failure)) }, { connection in await Result { () async throws(AccountError) in try await body(connection) } })
         return try response.value.get()
     }
 
