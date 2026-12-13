@@ -190,4 +190,4 @@ Each smell rebuilds into the form its section teaches:
 |  [16]   | `held.setdefault(key, value)` in a loop          | `dict(reversed(rows))`, keeping each key's first row                           |
 |  [17]   | `for` holding an early `return`                  | `next(hits, None)`, `Seq.try_pick`, or `traverse`                              |
 |  [18]   | Accumulators, stack, or trampoline in a walk     | Recursive function, or `fold` with an algebra                                  |
-|  [19]   | One `match` arm spanning a whole algorithm       | Function per algorithm returning values the next takes, composed in the arm    |
+|  [19]   | One `match` arm spanning a whole algorithm       | Flat chain of owner calls, a step no owner performs a member of its read type  |

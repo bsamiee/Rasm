@@ -76,7 +76,7 @@ Build a returned value in one expression (a comprehension, conditional expressio
 - Reductions take the operator's own member: `sum(terms, start=zero)` over numbers and arrays, `math.prod`, `math.fsum`, `"".join`
 - Mapping views are sets: `a.items() ^ b.items()` holds every differing pair, `a.keys() - b.keys()` every key `b` lacks
 - Functions that parse return every value one parse yields together, in place of a second reader re-parsing the source
-- Callbacks nest one level, and deeper logic reshapes into a `match`, a table, or a relation in place of an extracted helper
+- Callbacks nest one level, and deeper logic reshapes into a `match`, a table, or a relation
 
 Comprehension unpacking flattens each element's parts into one collection, and a walrus binds what a filter tests and the element reads:
 

@@ -183,11 +183,11 @@ inline constexpr Overloaded each_leaf{
 
 Each smell names its rebuild:
 
-| [INDEX] | [SMELL]                                                      | [REBUILD]                                                       |
-| :-----: | :----------------------------------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | Functions alike but for a member, constant, `const`, or body | `template <auto Member>`, `this auto&& self`, callable argument |
-|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`  | `std::variant` visited by `Overloaded`                          |
-|  [03]   | `views::transform(&Item::price)` over prvalue elements       | Lambda returning the member by value, as the projection dangles |
-|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions   | `Overloaded` arm per concept or alternative                     |
-|  [05]   | `using` or `typedef` naming a type that has a name           | Type itself, or a `struct` deriving from it as its own concept  |
-|  [06]   | Wrapper or helper one caller reads, hand copy of a member    | Body at its caller, member itself (`std::format("{:?}", text)`) |
+| [INDEX] | [SMELL]                                                      | [REBUILD]                                                             |
+| :-----: | :----------------------------------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Functions alike but for a member, constant, `const`, or body | `template <auto Member>`, `this auto&& self`, callable argument       |
+|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`  | `std::variant` visited by `Overloaded`                                |
+|  [03]   | `views::transform(&Item::price)` over prvalue elements       | Lambda returning the member by value, as the projection dangles       |
+|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions   | `Overloaded` arm per concept or alternative                           |
+|  [05]   | `using` or `typedef` naming a type that has a name           | Type itself, or a `struct` deriving from it as its own concept        |
+|  [06]   | Wrapper, helper, or hand copy of a member                    | Member itself (`std::format("{:?}", text)`), or upstream returning it |

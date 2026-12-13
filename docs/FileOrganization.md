@@ -33,10 +33,10 @@ Source files group declarations into sections and a type's members into groups n
 - Open a subsection with a divider without dashes, indented with its members, when one type or section holds more than one member group
 - Place every declaration under a divider, the preamble (imports, namespace, shebang, `set` flags, assembly attributes) precedes the first one
 - Place every member of a subdivided type or section under a `[<GROUP>]` subsection that names what its members do
-- Keep a type's fields in one group with the members that only set or compute them, and each constant or helper in the group reading it
+- Keep a type's fields in one group with the members that only set or compute them, and each constant in the group reading it
 - Place every declaration and table of one concept in one section, each group under a subsection in place of a separate section
 - Add a `[<SECTION>]` label the table lacks only when it names its declarations better, placed after the closest table section
-- Keep a type's members, nested types, union cases, and companion factories in the section of the type
+- Keep a type's members, nested types, union cases, companion factories, and bindings destructured from them in the section of the type
 - Order inside a section by type, then dependency, then domain order (lifecycle, severity, case order), then public before private
 - Place a registry, lookup table, or decoder that reads a later declaration in a section after it, `[CONSTANTS]` holds no such value
 

@@ -7,7 +7,11 @@ Rules workspace plugins and `nx.json` follow, and Nx behavior behind them that t
 Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Workspace plugins sit in `products/developer/nx/<name>/`, and `nx.json` `plugins` registers each
 - Plugins build on `Plugin` of `@rasm/nx/plugin`, infer targets from manifests, and read manifest `nx` fields only for facts no other row states
-- `Plugin` groups `<verb>--<tool>` (`build--{typescript,vite}`, `check--{typescript,publint,conformance}`, `test--{vitest,playwright}`) under `<verb>`
+- `Plugin` merges project parts into one target per verb, root-project checks alone keeping `check--{typescript,python,dotnet,cpp,rust,conformance}`
+- Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
+- `@rasm/nx-typescript` `nx-release-publish` runs `<manager> publish --tag {args.distTag} {args.file}` over a publishable manifest's `pack` tarball
+- Nx's `package-json` plugin adds `@nx/js:release-publish` to non-private manifests, and a row naming another executor replaces the inferred target
+- `targetDefaults["@nx/js:release-publish"]` restamps executor `@rasm/nx:release-publish` with `dependsOn: ["..."]` as a merge guard
 - Projects carry only `release` (versioned projects) and `docker` (container consumers) as unqualified tags
 - OS, technology, host, and engine facts live in project `metadata` (`platforms`, `technologies`, `host`, `engines`)
 - Plugin globs match only project marker files, and plugins read side files inside `createNodes` and hash them into their cache key
@@ -23,7 +27,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - `targetDefaults` rows accept `filter.projects` (`tag:release`, `tag:docker`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
-- `dependsOn` naming a missing project fails conformance; `^<target>` follows graph edges and skips platforms lacking it
+- `dependsOn` entries naming projects that lack the target fail conformance, and Nx skips a self or `^<target>` entry its project or dependency lacks
 - Conformance rules under `tools/conformance/<rule>/rule.ts` run once `nx.json` `conformance.rules` lists them
 
 ## [02]-[HASHING]

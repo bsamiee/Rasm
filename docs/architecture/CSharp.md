@@ -12,7 +12,8 @@ Assemblies sit at `libs/dotnet/<category>/<AssemblyName>/` under these categorie
 |  [02]   | `geometry` | Host-independent computational geometry          |
 |  [03]   | `graphics` | Pixel pipelines and Metal execution              |
 |  [04]   | `rhino`    | RhinoCommon and Grasshopper SDK adapters         |
-|  [05]   | `ui`       | Skia interface primitives and their toolkit host |
+|  [05]   | `runtime`  | Process hosting and telemetry                    |
+|  [06]   | `ui`       | Skia interface primitives and their toolkit host |
 
 ## [02]-[ASSEMBLIES]
 

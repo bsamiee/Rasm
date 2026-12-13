@@ -162,7 +162,7 @@ Root workspace commands:
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> moves package and infrastructure pins, and the Update pins workflow moves Forge and Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
-- Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, Release, and Maintenance workflows
+- Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, Release, and host-test workflows
 
 ## [06]-[TESTING]
 

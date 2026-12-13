@@ -47,9 +47,8 @@ pub fn totals(rule: impl Fn(&Decimal) -> bool, window: Range<usize>, orders: &[O
 - Parameters state what no other argument holds, and those a caller could swap or leave at a default take names through a `#[bon::builder]` fn
 - Each `let` binds a value read twice or a pair (`<[_; 2]>::from(pair).map(f)`)
 - Values read once stay in their expression, and facts one source decides bind as one tuple (`at.map_or((len, false), |at| (at + 1, true))`)
-- Closures called twice bind by `let`, the fn's lifetime on a parameter they return, and a nested `fn` a body many types call or returning a borrow
 - Copies cover only what a result keeps: `into_iter()` moves owned sources, and `Cow` borrows on the untouched path
-- Formats are literals with data as arguments, writing to their output: `collect_str(&format_args!(..))` in `Serialize`, `fmt::from_fn` as a `Display`
+- Renderers return `impl fmt::Display` by `fmt::from_fn`, and `Display` parameters and `collect_str` in `Serialize` take `format_args!`
 
 ## [03]-[BRANCHING]
 
@@ -78,6 +77,10 @@ impl Order {
 - Flags a caller names become an enum, a computed boolean the fact it reads (`a.cmp(&b)`, `0..18`), and a threshold an `Ord` rank (`None < Some(n)`)
 - Patterns nest to fields an arm reads, `deref_patterns` crossing `Box` and `Vec`, `next_chunk` an iterator, and guards derive the rest by `&& let`
 - Cases of one shape are one arm: `kind @ (A | B) if ..` joins equal results, `if let` guards derive a difference, `(0..n).fold(..)` repeats a step
+- Slices and scalars match their shape (`[]`, `[first, ..]`, `..0.0`, `'a'..='z'`) in place of `is_empty`, `len`, and comparisons
+- Bodies end in one expression, a refusal yielding `Err` before one `?` (`match x { P(v) => Ok(v), _ => Err(e) }?`), with no `return` or let-else
+- Values chosen by one fact no pattern, range, or type states are `if c { a } else { b }`, and `match` on a `bool` restates it
+- Gated effects take the gate's `Option` (`OptionFuture::from(gate.map(effect))`, `gate.map(effect).transpose()?`)
 
 ## [04]-[ITERATION]
 
@@ -104,6 +107,8 @@ pub fn priced(bundle: &Bundle) -> Result<Decimal, Overflow> {
 - Ordered events are one `Vec` a fold returns, where an index marks a position and a range an interval
 - Cursors no adapter names are `successors` over a step returning each item beside its remaining input, in place of an `Iterator` struct
 - `become f(..)` (`explicit_tail_calls`) reuses the caller's frame when signatures match, and `extern "tail" fn` pairs (`rust_tail_cc`) lift that rule
+- Statement loops stand in `gen` bodies yielding each node of a worklist walk and in `Drop::drop` worklists
+- Results built across items collect or fold by value, and owned output buffers and `&mut`-only foreign handles stay mutated in place
 
 Adapter families name each traversal shape, and `_ = call(..)` discards an infallible return:
 
@@ -111,7 +116,7 @@ Adapter families name each traversal shape, and `_ = call(..)` discards an infal
 | :-----: | :-------- | :-------------------------------------------------------------- | :--------------------------------------------------------- |
 |  [01]   | Unfold    | `successors`, `itertools::iterate`                              | `successors` ends at the first `None` step                 |
 |  [02]   | Thread    | `scan`, `map_while`, `take_while_inclusive`, `try_fold`         | `scan` emits each state, `try_fold` ends by `ControlFlow`  |
-|  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`          | `coalesce` keeps a pair apart through `Err((a, b))`        |
+|  [03]   | Neighbors | `array_windows`, `map_windows`, `coalesce`, `chunk_by`          | Slice `array_windows` borrows, `Itertools` clones          |
 |  [04]   | Split     | `into_grouping_map_by`, `partition_map`, `partition`            | Keys fold in one pass, `partition_map` splits by `Either`  |
 |  [05]   | Merge     | `merge_join_by`, `kmerge_by`, `OrdMap::union_with`              | `Ordering` joins sorted inputs, `union_with` keeps one     |
 |  [06]   | Select    | `exactly_one`, `all_equal_value`, `find_or_first`, `k_smallest` | Errors hold the surplus, `all_equal_value` none if empty   |
@@ -131,12 +136,13 @@ pub fn read(form: &Form) -> Result<Order, NEVec<OrderError>> {
 }
 ```
 
-- `map3` and `collect::<Validated<(Vec<_>, Vec<_>), _>>` over `Result` pairs join every failure, `try_collect` stops at one, and `ok()?` feeds a step
+- `map3` and `collect::<Validated<..>>` join every failure, `try_collect::<C>()` stops at one, and `ok()?` feeds a step
 - Checks finish before any copy or allocation, cheapest first unless callers rely on order, and factories return `Result<impl FnOnce(A) -> B, E>`
 - Checks on each item share one pass with its reduction: `process_results(|kept| kept.min())` returns a first failure, else that minimum
 - `?` ends a closure early (`let code = stated?;`) or a `try bikeshed Result<T, E> { .. }` (`try_blocks_heterogeneous`), converting by `#[from]`
 - Lifts name what a test decides: `then(|| work)?` defers work, `bool::ok_or` a failure, and `then_some(v).map_or_else(f, Ok)` a fallback
 - Checks ahead of one value chain into it (`ok_or_else(refuse).map(|()| value)`)
+- Refined literals build in const (`NonZero::<T>::MIN`, `as_const!`, `const_new::<N>()`), and no run-time path refuses a literal
 
 ## [06]-[EFFECTS]
 
@@ -181,28 +187,45 @@ macro_rules! Columns {
 }
 ```
 
-- `#[derive(Columns)]` (`macro_derive`) writes names and a row constructor sized by `${count}` (`macro_metavar_expr`), `${concat}` replacing `paste`
+- `#[derive(Columns)]` (`macro_derive`) writes names and a row constructor sized by `${count}` (`macro_metavar_expr`)
+- Macros carry names a generic cannot, one table `macro_rules!` emitting an enum and each mapping from one row list
+- `${concat}` (`macro_metavar_expr_concat`) builds idents with no case change, `paste` stays for a case change, and internal arms default a row part
+- `attr()` rules (`macro_attr`) replace impls each stating one per-type fact, and the rule's attribute states only that fact
 - Macro arms parse what they rewrite and forward the rest as `$($rest:tt)*`, and a row overrides a trait's default `const` by `$(, $value:expr)?`
-- Type parameters replace an enum no collection mixes, const ones (`bool`, `ConstParamTy` by `min_adt_const_params`) one fn or one default per kind
+- Type parameters replace an enum no collection mixes, and a `bool` const parameter read as a branch is a `ConstParamTy` enum read by `match`
 - Derives replace hand impls: strum `EnumString`, `IntoStaticStr`, `VariantArray`, `EnumTryAs`, derive_more `From`, `Add`, `Sum`, serde `try_from`
+- Variant text derives from a case rule: derive_more `Display` with `rename_all`, or `IntoStaticStr` with `const_into_str` for `&'static str`
 - Repeated field attributes are one `serde_with::apply`, `skip_serializing_none`, or `rename_all_fields`, and `Option` needs no `#[serde(default)]`
 
 ## [08]-[SMELLS]
 
 Each smell rebuilds into the form its section states, and adapters swapped inside a kept smell leave it in place:
 
-| [INDEX] | [SMELL]                                                            | [REBUILD]                                                          |
-| :-----: | :----------------------------------------------------------------- | :----------------------------------------------------------------- |
-|  [01]   | Struct per state repeating shared fields (`PaidOrder`)             | `Order<S>`, `..self` retyping (`type_changing_struct_update`)      |
-|  [02]   | Kind enum listed beside its payload enum, a getter per column      | `EnumDiscriminants`, `EnumMap<Column, f64>` built by `try_map`     |
-|  [03]   | Newtype with no invariant, quantity unwrapped before arithmetic    | Foreign (`Decimal`) or checked type, unwrapped at the raw call     |
-|  [04]   | `type X = Y` outside a trait, `trait Rule = Fn(&T) -> bool`        | Type or bound at each use, `nutype` where a rule holds             |
-|  [05]   | One-implementor trait, unit struct per strategy, one-variant error | Inherent `impl`, closure, `cmp::Reverse`, crate error variant      |
-|  [06]   | Same `Option` field in each variant, `Option`s read together       | Field beside the sum, one `Option` of a record                     |
-|  [07]   | `kind: &'static str` field, `match s.as_str() { "2.0" => .. }`     | Fieldless enum, `EnumString` or winnow `dispatch!` at the boundary |
-|  [08]   | `if let .. { Some(x) } else { None }`, `and_then` nesting a choice | `let x = stated?;` ahead of it, `find_map(Entity::try_as_line)`    |
-|  [09]   | `if a > b { a } else { b }`, `else if` chain over one value        | `max`, `clamp`, `abs_diff`, `saturating_sub`, `a.cmp(&b)`, ranges  |
-|  [10]   | `while` over a kept stack or accumulator, `fold` into `last_mut()` | `find_map`, `stacksafe` fold, `become`, `try_fold`, `coalesce`     |
-|  [11]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters      | Returned record, `maybe_done` output, `with()` chain               |
-|  [12]   | `if cond { write(..)?; }` runs, `for_each` merges                  | Plan of `then_some` items, one `try_for_each` runs it              |
-|  [13]   | `fold` returning a `mut` state, `for_each` assigning zipped slots  | `fold` returning `State { .., ..state }`, `zip` then `collect`     |
+| [INDEX] | [SMELL]                                                             | [REBUILD]                                                          |
+| :-----: | :------------------------------------------------------------------ | :----------------------------------------------------------------- |
+|  [01]   | Struct per state repeating shared fields (`PaidOrder`)              | `Order<S>`, `..self` retyping (`type_changing_struct_update`)      |
+|  [02]   | Kind enum listed beside its payload enum, a getter per column       | `EnumDiscriminants`, `EnumMap<Column, f64>` built by `try_map`     |
+|  [03]   | Newtype with no invariant, quantity unwrapped before arithmetic     | Foreign (`Decimal`) or checked type, unwrapped at the raw call     |
+|  [04]   | `type X = Y` outside a trait, `trait Rule = Fn(&T) -> bool`         | Type or bound at each use, `nutype` where a rule holds             |
+|  [05]   | One-implementor trait, unit struct per strategy, one-variant error  | Inherent `impl`, closure, `cmp::Reverse`, crate error variant      |
+|  [06]   | Same `Option` field in each variant, `Option`s read together        | Field beside the sum, one `Option` of a record                     |
+|  [07]   | `kind: &'static str` field, `match s.as_str() { "2.0" => .. }`      | Fieldless enum, `EnumString` or winnow `dispatch!` at the boundary |
+|  [08]   | `if let .. { Some(x) } else { None }`, `and_then` nesting a choice  | `let x = stated?;` ahead of it, `find_map(Entity::try_as_line)`    |
+|  [09]   | `if a > b { a } else { b }`, `else if` chain over one value         | `max`, `clamp`, `abs_diff`, `saturating_sub`, `a.cmp(&b)`, ranges  |
+|  [10]   | Loop outside a `gen` body or `Drop`, `fold` into `last_mut()`       | Adapter its body names, `stacksafe` fold, `gen` walk, `try_fold`   |
+|  [11]   | Out-parameter, `RefCell` scratch, `let mut` filled by setters       | Returned record, `maybe_done` output, `with()` chain               |
+|  [12]   | `if cond { write(..)?; }`, a `match` arm doing nothing              | Effect over the `Option`, a `then_some` plan `try_for_each` runs   |
+|  [13]   | `fold` pushing into a `Vec` or a record, `for_each` filling slots   | Collect family, `State { .., ..state }`, `imbl::Vector` by value   |
+|  [14]   | `let P = x else { return .. }`, `return` before the tail            | `match` yielding `Err` then `?`, `as_array::<N>().ok_or(..)?`      |
+|  [15]   | Fn whose body is one `gen move` block, `Iterator` struct built once | `gen fn`, `gen` block at the site                                  |
+|  [16]   | `collect::<Result<Vec<_>, _>>()`                                    | `try_collect::<Vec<_>>()`, `collect()` under a stated type         |
+|  [17]   | `x as usize`, `nalgebra::convert` between primitives                | `From`, `strict_cast`, `checked_cast`, `saturating_cast`           |
+|  [18]   | Angle as `f64` degrees or radians                                   | `uom` `Angle`, a `nutype` over it for a range                      |
+|  [19]   | Renderer returning `String`, `format!` passed as `Display`          | `impl Display` by `fmt::from_fn`, `format_args!`                   |
+|  [20]   | Getter or per-field `#[as_ref]` on a guarded record                 | `pub mut(self)` field                                              |
+|  [21]   | Bound on a type no field, derive, or `Drop` reads                   | Bound on the `impl` block                                          |
+|  [22]   | Free fns repeating a bound over `&T<P>`, repeated parameter run     | `impl<P> T<P>` methods, one generic struct holding the run         |
+|  [23]   | Hand `match` from variant to its name or to a mapping per variant   | Derive with `rename_all`, table `macro_rules!` emitting both       |
+|  [24]   | `match boxed.as_ref()`, one `match` per `Box` level                 | One pattern under `deref_patterns`                                 |
+|  [25]   | `AtomicBool` or `get_or_init` flag marking a one-shot event         | `OnceLock<()>` through `set(())` and `wait()`                      |
+|  [26]   | `NonZero::new(10).ok_or(..)?`, helper refusing a literal            | Const literal, `as_const!`, `const_new::<N>()`                     |

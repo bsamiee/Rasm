@@ -63,7 +63,6 @@ Release versions and delivers projects tagged `release`.
 
 ## [07]-[MAINTENANCE]
 
-- Maintenance checks Cargo against RustSec and verifies workflow action pins daily, with Jactionlint in strict online mode
 - Scheduled and manual pin updates refresh third-party actions
 - Published toolchain releases advance the platform input, shared actions, and both hk imports together
 - Publish applies the pin patch to its pull request through environment `pins` on the default branch, and manual dispatches stay dry runs by default

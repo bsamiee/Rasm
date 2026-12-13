@@ -207,7 +207,7 @@ Each smell beside its rebuild:
 |  [02]   | Def or field copying owner data (`raw`, `count: (.xs \| length)`) | Owner read in place, through `pick(p)`, `del(p)`, or `$defaults * .` |
 |  [03]   | Record built only to pass arguments into one def (`$opts`)        | Arity overloads for defaults, `$` parameters for values              |
 |  [04]   | Validator per shape, `error("bad qty: \(.)")` on first problem    | Problem records through one `valid`, `traverse(f)` reporting each    |
-|  [05]   | Def read once, wrapping one builtin, or taking an arm left empty  | Its body at call site                                                |
+|  [05]   | Def wrapping one builtin, or taking an arm left empty             | Builtin or body at its call site                                     |
 |  [06]   | `elif` arms, each a hand-written predicate over shared fields     | Rule rows of `when` sets read by `first(rules \| select(...))`       |
 |  [07]   | Tag `if` chains per consumer, flag fields switching a computation | Flag as a sum tag, one eliminator, consumers passing closures        |
 |  [08]   | Name or tag interpolated into a flag or regex (`"--\(.kind)"`)    | Row field stating the value (`flag: "--step"`)                       |
