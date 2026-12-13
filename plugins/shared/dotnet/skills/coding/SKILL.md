@@ -9,7 +9,7 @@ Covers C# design from signature shape to host boundary over LanguageExt and Thin
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Behavior held as function values and programs composed from them
-- [02]-[SEQUENCES](references/sequences.md): Collection work as deferred stages and folds in place of loops and accumulators
+- [02]-[SEQUENCES](references/sequences.md): Collection work as deferred stages and folds
 - [03]-[RESULTS](references/results.md): Outcomes as values that workflows compose under result equations and hosts translate
 - [04]-[IMMUTABLE_DATA](references/immutable-data.md): Change modeled as successive snapshots, with persistent structures and their costs
 - [05]-[EFFECTS](references/effects.md): Side effects described as values around a pure core and run once by host
@@ -36,7 +36,7 @@ internal static class Prices {
 - Multi-argument method groups defeat generic type inference, and a `Func` field passes to `Map` by name
 - Extension members sit in one `extension(<receiver>)` block per receiver with its type parameters and constraints, on types another library declares
 - Members differing in a number, sign, flag, or applied function are one member taking that value as a parameter
-- `bool` parameters that select behavior become a smart enum item holding the delegate, or a union case
+- `bool` parameters that select behavior, private helper flags included, become a smart enum item holding the delegate, or a union case
 - Paths a caller names arrive as arguments, and sibling paths derive from them (`Path.ChangeExtension(file, ".tmp")`)
 - Types exist for an enforced invariant, a matched case, or owned operations, and a record read once or holding only arguments is a tuple
 - Same-typed parameters take distinct refined types, and a swapped call then fails to compile
@@ -44,11 +44,11 @@ internal static class Prices {
 ### [01.1]-[HONEST_SIGNATURES]
 
 Signatures state each outcome, and narrowing an input to a refined type or widening the output to `Option<A>` or `Fin<A>` closes a gap:
-- `Unit` gives an effect a value, `fun` converts an `Action` into a `Func<Unit>`, and `void` stays on an imperative API
-- `?` appears only where an external representation requires it, and `Optional` converts it to `Option<A>` there
+- `Unit` gives an effect a value, and `fun` converts an `Action` into a `Func<Unit>`
+- Lambdas returning a value take their `Func` type from their declaration or a type argument
+- `?` appears only where an external representation requires it, and `Optional` converts it to `Option<A>` there for a step that maps or binds it
 - Missing values are `None`, and a host reading `""` gets it from one `Option<string>` conversion
 - `Optional` lifts a nullable result into an outcome naming its failure, where `!`, `object?` casts, and `ValueUnsafe` skip the check
-- Statements stay in a block body, in place of `Unit` arithmetic or a discard ternary spelling them as a value
 
 ### [01.2]-[PURITY]
 
@@ -71,12 +71,14 @@ Dependencies are the functions a consumer calls: a validator is `T -> Fin<T>`, a
 
 ## [02]-[EXPRESSIONS]
 
-Each `if` is a case the compiler checks, a table row, a composed predicate, or a delegate an item holds:
+Bodies are single expressions, and each choice is a case the compiler checks, a table row, a composed predicate, or a delegate an item holds:
 - Reductions take their named member (`Min(seed)`, `Max(seed)`), then `Fold` with a seed
-- Values an expression reads twice bind in a query `let` or a pattern, and a value read once is inlined
-- Locals name their type and take the value from it (`new()`, `[]`, `default`), and `var` stays in patterns
+- Values read twice bind once in a query `let` or the pattern of the `switch` testing them, and one read once is inlined
+- Intermediates of a `Map` or `Bind` step take a query over the same container, `let` naming each
+- Declarations name their type and take the value from it (`new()`, `[]`, `default`), and `var` stays in patterns
 - Text that differs by case is one expression choosing between complete values, with no fragment spliced in
-- `with(comparer)` inside a collection expression replaces a constructor call followed by `Add` statements
+- `with(comparer)` inside a collection expression builds a configured collection in one expression
+- String-keyed collections and text comparisons name their `StringComparer` or `StringComparison`, ordinal included
 
 ### [02.1]-[PATTERN_MATCHING]
 
@@ -98,7 +100,8 @@ internal closed record Entry {
 }
 ```
 
-- Tuple switches are decision tables, where a subsumed row is CS8510 and an uncovered combination CS8509
+- Tuple switches are decision tables keyed by every condition the branch tests, where a subsumed row is CS8510 and an uncovered combination CS8509
+- Values every row reads bind ahead of the table, and a step after the `switch` applies what every row shares
 - List patterns bind delimited fields, headers, and footers by position
 - Patterns call getters, indexers, and `Deconstruct` in unspecified order, and those members stay pure
 - Fallible input decodes into `Option<A>` or a closed union before a match
@@ -150,7 +153,6 @@ Transitions take the old state and return its replacement, and immutability exte
 - `required` marks each member a caller states, and optional parts are `init` members or defaulted parameters in place of a positional `None`
 - Mutable input collections copy at the boundary through `toSeq(...).Strict()`, and element types stay immutable
 - `Lens<A, B>` with `lens(outer, inner)` updates a nested field in place of a chain of `with` expressions
-- Local `List<T>` and `Dictionary<K, V>` stay inside a scope that publishes an immutable value
 - Mutable host options extending another copy it through the copy constructor and set the difference in an initializer (`new(source) { ... }`)
 
 Collections follow their most frequent operation: `Seq<A>` for ordered reads, `Lst<A>` for indexed edits, `Map<K, V>` or `HashMap<K, V>` for keyed lookups successors update, `FrozenDictionary<K, V>` for a table built once and only read, `Set<A>` or `HashSet<A>` for uniqueness, and `Iterable<A>` for a lazy source.
@@ -187,11 +189,11 @@ Step signatures and their dependence select the operator:
 |  [03]   | `T -> F<R>`                | `Bind`, one `from` per step in LINQ    | Continues with a dependent step, the first failure stops it |
 |  [04]   | `(F<A>, F<B>)` independent | Tuple `Apply`, `f * fa * fb`           | Joins every error under `Fin`, overlaps under `IO`          |
 |  [05]   | `Seq<A>` with `A -> F<B>`  | `Traverse`, `TraverseM`                | `Traverse` accumulates or overlaps, `TraverseM` stops first |
-|  [06]   | `T -> void`                | `Iter`                                 | Performs the terminal effect only for a present value       |
 
 - Errors from one traversed element hold the element index
 - Nested `Bind` calls become a query when an inner step reads the callback value, and an inner step reading nothing bound moves to the outer chain
-- Final `from` clauses that `select` returns unchanged become `select <value>` over the earlier steps
+- Final `from` clauses holding a pure value become `select <value>`, and a longer query keeps the `from` of its last effect
+- Two-step queries whose `select` returns the second step are `first.Bind(second)`, effectful steps included
 - Nested contexts (`IO<Option<A>>`) stay nested, and the consumer matches the inner `Option` once
 - `a | b` returns its first success or last failure, and `a + b` its first success or every failure
 
@@ -258,32 +260,34 @@ internal closed record Order {
 
 ### [04.4]-[ANTI_PATTERNS]
 
-| [INDEX] | [WRONG_FORM]                                                              | [CORRECT_FORM]                                              |
-| :-----: | :------------------------------------------------------------------------ | :---------------------------------------------------------- |
-|  [01]   | `Match` in the middle of a pipeline unwraps a value the next step relifts | `Bind` the next step                                        |
-|  [02]   | `IfNone` with an arbitrary default hides absence                          | `ToFin` with an `Error`                                     |
-|  [03]   | Matching on message text couples the consumer to prose                    | `IsType<E>` or `Filter<E>`                                  |
-|  [04]   | `OptionT<IO, A>` or a match per step over an `Option` inside an effect    | `IO<Option<A>>` matched once by its consumer                |
-|  [05]   | `Fin`, `Either<Error, A>`, `Validation`, or `Try` inside an effect        | `Expected` on `IO`, `ValidationT<Error, IO, A>` accumulates |
-|  [06]   | `Run` inside a pipeline performs the effect before the host runs it       | Keep the `IO` and `Bind` the next step                      |
-|  [07]   | `Some` as a null guard                                                    | `Optional` at the null boundary                             |
-|  [08]   | Separate result and error fields, or `default` on failure                 | One result type with mutually exclusive cases               |
-|  [09]   | Fields present together or meaningful under one flag                      | One `Option` of a record or one union case                  |
-|  [10]   | Union case that extends a sibling case                                    | Sibling cases with their own data                           |
-|  [11]   | `from` chain or `ToValidation` round trip over independent checks         | Tuple `Apply` or `Traverse` over `Fin` checks               |
-|  [12]   | `object?` subject or eager error argument                                 | Generic error case under a lazy `guard`                     |
-|  [13]   | Ternary or `if` on a comparison choosing a value                          | Relational pattern, `guard`, or decision table              |
-|  [14]   | One-arm `x switch { var y => … }`, early `return` in a `Bind` lambda      | Query `let` and `guard` clauses                             |
-|  [15]   | DTO, options, or patch record restating an owner                          | Owner's converters, `with`, or a generated mapping          |
-|  [16]   | Interface and class per strategy                                          | Smart enum item delegate                                    |
-|  [17]   | Lambda mutating captured state                                            | `Fold` or `Scan` state, `Atom.Swap`                         |
+| [INDEX] | [WRONG_FORM]                                                             | [CORRECT_FORM]                                              |
+| :-----: | :----------------------------------------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | `Match` in a pipeline or fold step unwraps a value the next step relifts | `Bind` the next step, `Map` and `MapFail` inside a fold     |
+|  [02]   | `IfNone` with an arbitrary default hides absence                         | `ToFin` with an `Error`                                     |
+|  [03]   | Matching on message text couples the consumer to prose                   | `IsType<E>` or `Filter<E>`                                  |
+|  [04]   | `OptionT<IO, A>` or a match per step over an `Option` inside an effect   | `IO<Option<A>>` matched once by its consumer                |
+|  [05]   | `Fin`, `Either<Error, A>`, `Validation`, or `Try` inside an effect       | `Expected` on `IO`, `ValidationT<Error, IO, A>` accumulates |
+|  [06]   | `Run` in a pipeline, constructor, or pure member runs the effect early   | Keep the `IO` and `Bind`                                    |
+|  [07]   | `Some` as a null guard                                                   | `Optional` at the null boundary                             |
+|  [08]   | Result and error in separate fields or one fold state, `default` on fail | One result type, `FoldM` over a step returning it           |
+|  [09]   | Fields present together or meaningful under one flag                     | One `Option` of a record or one union case                  |
+|  [10]   | Union case that extends a sibling case                                   | Sibling cases with their own data                           |
+|  [11]   | `from` chain or `ToValidation` round trip over independent checks        | Tuple `Apply` or `Traverse` over `Fin` checks               |
+|  [12]   | `object?` subject or eager error argument                                | Generic error case under a lazy `guard`                     |
+|  [13]   | Ternary or `if` on a comparison, or an `Epsilon` clamp hiding one        | Relational pattern arm, `guard`, or decision table          |
+|  [14]   | Nested one-arm `x switch { var y => … }`, early `return` in a `Bind`     | Query `let` and `guard`                                     |
+|  [15]   | DTO, options, or patch record restating an owner                         | Owner's converters, `with`, or a generated mapping          |
+|  [16]   | Interface and class per strategy                                         | Smart enum item delegate                                    |
+|  [17]   | Lambda mutating captured state                                           | `Fold` or `Scan` state, `Atom.Swap`                         |
+|  [18]   | `option.Case is T held` reading an `Option` through `object?`            | `Filter`, `Map`, `IfNone`, or `Match` on the `Option`       |
+|  [19]   | `Some(value).Filter(rule).Traverse(effect)` over a plain value           | `switch` binding the value, `IO.pure(unit)` in its last arm |
 
 ## [05]-[EFFECTS]
 
 `IO<A>` describes a side effect with a failure channel, performs nothing until the host runs it, and holds a rejection as an `Expected` on that channel:
 - `IO.lift` defers a thunk, and `IO.lift(Fin<A>)` puts an evaluated rejection on the channel
 - `IO.liftAsync` adapts a task thunk, its `EnvIO` overload passes `env.Token`, and each operation waiting on I/O enters through it
-- `when`, `unless`, and `Monad.iff` choose an effect by a flag
+- `iff(flag, then, else)` picks `then` or `else`, and `when` and `unless` run one effect or none, each flag a `bool` or an effect returning one
 - `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows `K<F, A>` to its concrete type
 
 Hosts run the effect once through `RunSafe()` and split expected failures from defects through `IsExpected`, and `Run` throws and belongs to `Main`:
@@ -317,7 +321,7 @@ internal sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft
 - Elapsed time comes from `GetTimestamp()` and `GetElapsedTime(start).ToDuration()`, each read inside its consuming `IO`
 - `Duration` is the one time type model fields hold, and a `TimeSpan`, tick, or second count appears only at an API taking one
 - Hosts log through `ILogger` with `[LoggerMessage]` members from one `LoggerFactory` per session
-- `use` pairs acquisition with release and `Bracket()` closes the scope, and a commit follows successful work outside release
+- `use` pairs acquisition with release inside an effect and `Bracket()` closes the scope, and a commit follows successful work outside release
 
 ### [05.2]-[POLICIES]
 
@@ -340,8 +344,8 @@ Delivery shape selects the construct:
 
 ## [06]-[NUMERICS]
 
-Numeric facts come from the package that states them. Sample loops read only spans and SIMD lanes, with `Matrix<double>`, quantities, and `BigInteger` outside the loop:
-- Roots, quadrature, splines, fits, quantiles, factorizations, and antiderivatives are package members, in place of a converging or summing loop
+Numeric facts come from the package that states them. Per-sample passes read spans and SIMD lanes alone, with `Matrix<double>`, quantities, and `BigInteger` outside the pass:
+- Roots, quadrature, splines, fits, quantiles, factorizations, and antiderivatives are package members
 - `TryFindRoot` receives a signed margin, bracket, caller accuracy, and iteration limit, a missed root stays a typed failure
 - Per-sample passes prepare native transforms once, bulk kernels or runtime-supported vectors consume allocation-free samples
 - Conversions every pass needs (a host buffer's 2D view, a matrix to lanes) sit once at the type that owns them

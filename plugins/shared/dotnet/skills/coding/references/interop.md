@@ -37,7 +37,7 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 - `disable-runtime-marshalling` excludes variadic functions with exit code 0, and `--log exclusions` alone prints `by config option` for each
 - Remap rows no declaration matches print nothing, and a build compares each row's name with its headers
 - Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
-- Forge builds `libClangSharp` against the same LLVM package set as `libclang` and links both into the macOS generator directory with Nix providing Zstandard
+- `libClangSharp` and `libclang` come from one LLVM release and sit in one generator directory
 - Native code writes the fields of each generated struct, and CS0649 is off for the generated file alone
 - Generated files hold every entry, aggregate, enumeration, and constant the headers state, in place of a hand declaration
 
@@ -105,7 +105,7 @@ internal unsafe struct NativeObserver {
 internal static unsafe partial class NativeMethods {
     [LibraryImport("native")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial void native_buffer_destroy(NativeBuffer* buffer);
+    public static partial NativeStatus native_buffer_destroy(NativeBuffer* buffer);
 
     [LibraryImport("native")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -113,87 +113,56 @@ internal static unsafe partial class NativeMethods {
 
     [LibraryImport("native")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial void native_buffer_unobserve(NativeBuffer* buffer, ulong token);
+    public static partial NativeStatus native_buffer_unobserve(NativeBuffer* buffer, ulong token);
 }
 
 internal sealed unsafe class BufferHandle() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true) {
     public BufferHandle(NativeBuffer* created) : this() => SetHandle((nint)created);
 
-    protected override bool ReleaseHandle() {
-        NativeMethods.native_buffer_destroy((NativeBuffer*)handle);
-        return true;
-    }
+    protected override bool ReleaseHandle() => NativeMethods.native_buffer_destroy((NativeBuffer*)handle) is NativeStatus.Success;
 
-    public T Call<T>(Func<nint, T> entry, T closed) {
-        bool held = false;
-        try {
-            DangerousAddRef(ref held);
-            return entry(handle);
-        } catch (ObjectDisposedException) when (!held) {
-            return closed;
-        } finally {
-            if (held) {
-                DangerousRelease();
-            }
-        }
-    }
+    public IO<T> Call<T>(Func<nint, T> entry, T closed) =>
+        from held in IO.lift(static () => new StrongBox<bool>())
+        from value in (IO.lift(() => DangerousAddRef(ref held.Value)) | @catch(static error => error.HasException<ObjectDisposedException>(), IO.pure(unit)))
+            .Bracket(
+                Use: _ => iff(held.Value, IO.lift(() => entry(handle)), IO.pure(closed)).As(),
+                Fin: _ => when(held.Value, IO.lift(DangerousRelease)).As())
+        select value;
 }
 
 internal sealed unsafe class Observation(BufferHandle buffer, ulong token) : IDisposable {
-    public void Dispose() =>
-        buffer.Call(
-            pointer => {
-                NativeMethods.native_buffer_unobserve((NativeBuffer*)pointer, token);
-                return true;
-            },
-            closed: false);
+    public void Dispose() => buffer.Call(pointer => NativeMethods.native_buffer_unobserve((NativeBuffer*)pointer, token), closed: NativeStatus.NotFound).Run();
 }
 
 internal static unsafe class Observers {
     public static IO<Observation> Observe(BufferHandle buffer, Action<NativeRange> changed) =>
-        IO.lift(() => {
-            GCHandle<object> context = new(changed);
-            NativeStatus? status = null;
-            try {
-                (status, ulong token) = buffer.Call(
-                    pointer => {
-                        ulong issued = 0;
-                        NativeObserver observer = new() { changed = &Changed, released = &Released, context = (void*)GCHandle<object>.ToIntPtr(context) };
-                        return (NativeMethods.native_buffer_observe((NativeBuffer*)pointer, observer, &issued), issued);
-                    },
-                    closed: (NativeStatus.NotFound, 0UL));
-                return status.Value.ToFin(nameof(NativeBuffer), new Observation(buffer, token));
-            } finally {
-                if (status is not NativeStatus.Success) {
-                    context.Dispose();
-                }
-            }
-        });
+        from context in IO.lift(() => new GCHandle<object>(changed))
+        from observation in Registered(buffer, context).Catch(error => IO.lift(() => context.Dispose()) >> IO.fail<Observation>(error))
+        select observation;
+
+    private static IO<Observation> Registered(BufferHandle buffer, GCHandle<object> context) =>
+        from observed in buffer.Call(pointer => Observed((NativeBuffer*)pointer, context, issued: 0UL), closed: (Status: NativeStatus.NotFound, Token: 0UL))
+        from observation in IO.lift(observed.Status.ToFin(nameof(NativeBuffer), new Observation(buffer, observed.Token)))
+        select observation;
+
+    private static (NativeStatus Status, ulong Token) Observed(NativeBuffer* buffer, GCHandle<object> context, ulong issued) =>
+        (NativeMethods.native_buffer_observe(
+            buffer, new() { changed = &Changed, released = &Released, context = (void*)GCHandle<object>.ToIntPtr(context) }, &issued), issued);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Changed(void* context, NativeRange range) =>
-        Run(() => {
-            if (GCHandle<object>.FromIntPtr((nint)context).Target is Action<NativeRange> changed) {
-                changed(range);
-            }
-        });
+        Run(() => (GCHandle<object>.FromIntPtr((nint)context).Target as Action<NativeRange>)?.Invoke(range));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Released(void* context) => Run(() => GCHandle<object>.FromIntPtr((nint)context).Dispose());
 
-    private static void Run(Action body) {
-        try {
-            body();
-        } catch (Exception failure) {
-            Trace.TraceError(failure.ToString());
-        }
-    }
+    private static void Run(Action body) => IO.lift(body).RunSafe().IfFail(static failure => Trace.TraceError(failure.ToString()));
 }
 ```
 
 `LibraryImport` entries stand for the generated file's. ClangSharp types each callback field `delegate* unmanaged[Cdecl]<...>`, and `&Changed` converts to it only where `CallConvs` names `CallConvCdecl`, as the platform's default convention is another function pointer type in C#:
 - `Observe` disposes its handle on every outcome but success, a throw included, and `Released` disposes it on success, which ends each context once
-- Contexts are a `GCHandle<object>` whose target a type pattern tests, as `GCHandle<T>.FromIntPtr` trusts its caller for `T`
+- Contexts are a `GCHandle<object>` whose target an `as` conversion tests, as `GCHandle<T>.FromIntPtr` trusts its caller for `T`
 - Bodies of `[UnmanagedCallersOnly]` methods are one call into a catch boundary, as an exception leaving one ends the process
 - `BufferHandle.Call` references its handle, and a `Dispose` from a handler or another thread destroys the buffer after the last call in progress
 - `DangerousAddRef` alone tells a closed handle, as a `Dispose` on another thread can follow an `IsClosed` test, and its exception answers `closed`
@@ -202,4 +171,4 @@ internal static unsafe class Observers {
 - Finalizers run on a thread of their own, and a `SafeHandle` of an interface bound to one thread releases only where `disposing` is true
 - Managed owners a pointer depends on stay reachable through `GC.KeepAlive` after the call
 - Callback fields hold function pointers alone, as disabled runtime marshalling refuses delegates and `[UnmanagedFunctionPointer]` types
-- Elements of a span cross from a `fixed` block with `(nuint)span.Length`, and UTF-16 text crosses without a copy
+- Elements of a `Memory<T>` cross through its `Pin()` handle under `use` with `(nuint)memory.Length`, and UTF-16 text crosses without a copy

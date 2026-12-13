@@ -58,21 +58,18 @@ internal sealed class Shapers : IDisposable {
 
     public HarfBuzzSharp.Buffer Buffer { get; } = new();
 
-    public Font Shaper(SKTypeface typeface) {
-        Seq<Variation> axes = toSeq(typeface.VariationDesignPosition).Map(static at => new Variation { Tag = at.Axis, Value = at.Value }).Strict();
-        return fonts.FindOrAdd((typeface, axes), () => {
-            using Blob blob = typeface.OpenStream(out int index).ToHarfBuzzBlob();
-            using Face face = new(blob, index);
-            Font font = new(face);
-            font.SetVariations([.. axes]);
-            return font;
-        });
-    }
+    public IO<Font> Shaper(SKTypeface typeface) =>
+        Shaper(typeface, toSeq(typeface.VariationDesignPosition).Map(static at => new Variation { Tag = at.Axis, Value = at.Value }).Strict());
 
-    public void Dispose() {
-        fonts.Values.Iter(static font => font.Dispose());
-        Buffer.Dispose();
-    }
+    public void Dispose() => (toSeq<IDisposable>(fonts.Values) + Buffer).Iter(static held => held.Dispose());
+
+    private IO<Font> Shaper(SKTypeface typeface, Seq<Variation> axes) =>
+        fonts.Find((typeface, axes)).Map(static font => IO.pure(font)).IfNone(() =>
+            (from opened in use(IO.lift(() => (Blob: typeface.OpenStream(out int index).ToHarfBuzzBlob(), Index: index)), static opened => opened.Blob.Dispose())
+             from face in use(() => new Face(opened.Blob, opened.Index))
+             from font in IO.lift(() => new Font(face))
+             from varied in IO.lift(() => font.SetVariations([.. axes]))
+             select fonts.FindOrAdd((typeface, axes), font)).Bracket());
 }
 ```
 
@@ -130,7 +127,7 @@ internal static class Axes {
 - `MaxWidth` at `null` lifts wrapping, and `RenderWidth` sets the alignment width there
 - `MaxLines` and `MaxHeight` truncate, `EllipsisEnabled` appends the ellipsis, and `Truncated` reports one
 - `MeasuredWidth` and `MeasuredHeight` are the advance box, `MeasuredOverhang` glyph bounds past it, `MeasuredPadding` space inside it
-- `Copy(from, length)` and `AddEllipsis()` serve multi-block flows, and `Clear()` then `AddText` reuses one block
+- `Copy(from, length)` and `AddEllipsis()` serve multi-block flows
 - `Style` setters throw `InvalidOperationException` once `Seal()` ran, and `Modify(...)` derives a changed copy
 - `StyleManager.Default` holds one manager per thread
 - `IStyle.ReplacementCharacter` substitutes every code point for a password field
@@ -146,10 +143,10 @@ internal static class Axes {
 
 ```csharp
 internal static class Bounds {
-    public static SKRect Invalidation(TextBlock block, SKPoint origin) {
-        SKRect over = block.MeasuredOverhang;
-        return new SKRect(origin.X - over.Left, origin.Y - over.Top, origin.X + block.MeasuredWidth + over.Right, origin.Y + block.MeasuredHeight + over.Bottom);
-    }
+    public static SKRect Invalidation(TextBlock block, SKPoint origin) =>
+        Grown(block.MeasuredOverhang, SKRect.Create(origin, new SKSize(block.MeasuredWidth, block.MeasuredHeight)));
+
+    private static SKRect Grown(SKRect over, SKRect box) => new(box.Left - over.Left, box.Top - over.Top, box.Right + over.Right, box.Bottom + over.Bottom);
 }
 ```
 
@@ -195,22 +192,22 @@ internal static class Carets {
 - `PlainTextMode` with one `DefaultStyle` drops spans while editing, and a styled editor keeps `PlainTextMode` off
 
 ```csharp
-internal sealed class DocumentView : ITextDocumentView {
-    private readonly TextDocument document = new() { PlainTextMode = true, LineWrap = true };
-    private TextRange selection = new(0);
+internal sealed class DocumentView(IStyle style, float width) : ITextDocumentView {
+    private readonly TextDocument document = new() { PlainTextMode = true, LineWrap = true, DefaultStyle = style, PageWidth = width };
+    private readonly Atom<TextRange> selection = Atom(new TextRange(0));
 
-    public DocumentView(IStyle style, float width) {
-        (document.DefaultStyle, document.PageWidth) = (style, width);
-        document.RegisterView(this);
-    }
+    public static IO<DocumentView> Registered(IStyle style, float width) =>
+        from view in IO.lift(() => new DocumentView(style, width))
+        from registered in IO.lift(() => view.document.RegisterView(view))
+        select view;
 
-    public void Type(string text) => document.ReplaceText(this, selection, text, EditSemantics.Typing);
+    public void Type(string text) => document.ReplaceText(this, selection.Value, text, EditSemantics.Typing);
 
-    public void Select(SelectionKind kind) => selection = document.GetSelectionRange(selection.CaretPosition, kind);
+    public void Select(SelectionKind kind) => selection.Swap(held => document.GetSelectionRange(held.CaretPosition, kind));
 
     public void Paint(TextPaintOptions options, SKCanvas canvas, float top, float bottom) => document.Paint(canvas, top, bottom, options);
 
-    void ITextDocumentView.OnReset() => selection = new TextRange(0);
+    void ITextDocumentView.OnReset() => selection.Swap(static _ => new TextRange(0));
 
     void ITextDocumentView.OnRedraw() => Clamped();
 
@@ -219,10 +216,10 @@ internal sealed class DocumentView : ITextDocumentView {
     void ITextDocumentView.OnDocumentDidChange(ITextDocumentView view) => Clamped();
 
     void ITextDocumentView.OnDocumentChange(ITextDocumentView view, DocumentChangeInfo info) =>
-        selection = ReferenceEquals(view, this) || info.IsUndoing
+        selection.Swap(held => ReferenceEquals(view, this) || info.IsUndoing
             ? new TextRange(info.CodePointIndex + info.NewLength)
-            : selection.UpdateForEdit(info.CodePointIndex, info.OldLength, info.NewLength);
+            : held.UpdateForEdit(info.CodePointIndex, info.OldLength, info.NewLength));
 
-    private void Clamped() => selection = selection.Clamp(document.Length - 1);
+    private TextRange Clamped() => selection.Swap(held => held.Clamp(document.Length - 1));
 }
 ```

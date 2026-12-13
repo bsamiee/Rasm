@@ -14,7 +14,7 @@ Holds members of the LanguageExt packages by scope where a call needs a fact bey
 |  [06]   | `IOptional`                                        | `IsSome` and `IsNone` of a boxed `Option<A>`                    |
 |  [07]   | `Error.Many(Seq<Error>)`                           | `ManyErrors` from a collection                                  |
 |  [08]   | `Error.Head`, `Tail`, `Count`, `AsIterable()`      | Accumulated failures, one for a single error                    |
-|  [09]   | `Error.ToErrorException()`, `Throw<R>()`           | Error as the exception an imperative host expects               |
+|  [09]   | `Error.ToErrorException()`, `Throw<R>()`           | Error as the exception a host expects                           |
 |  [10]   | `Errors.SequenceEmpty`, `SinkFull`, `SourceClosed` | Failures the stream and collection members raise                |
 
 - `Error.New(string, Exception)` takes an argument typed as `Exception`, and a derived one is ambiguous with `Error.New(string, Error)` until cast

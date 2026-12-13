@@ -75,7 +75,7 @@ xcrun lldb --batch -c <file>.dmp -o "plugin load ${plugin}" -o 'clrstack -f' -o 
 xcrun lldb --batch -p <pid> -o "plugin load ${plugin}" -o clrthreads -o 'clrstack -all' -o detach
 ```
 
-- Run `command -v dotnet-dump` in the Rasm development shell to locate the wrapper. The Nix package root holds its deployed tool files
+- Run `command -v dotnet-dump` in the development shell to locate the wrapper. The Nix package root holds its deployed tool files
 - Match the plug-in to the LLDB process architecture. On Linux use `lldb` and the matching `libsosplugin.so`
 - `clrstack -f` interleaves native frames with managed ones, the read for a fault inside interop
 - `-p` needs `get-task-allow` on a hardened process: the `dotnet` host holds it, and `dotnet build` apphosts carry no hardening

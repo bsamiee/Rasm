@@ -20,7 +20,7 @@ Streams hold transformations alone, and effects run where the host reduces the f
 
 ## [02]-[FAILURES]
 
-`OnError` ends its stream and each downstream stream, and an expected failure stays a `Fin<A>` value per item:
+`OnError` ends its stream and each downstream stream, and an expected failure stays a `Fin<A>` value per item, a stream keeping every outcome matching each one into its own list:
 
 ```csharp
 internal static class Failures {

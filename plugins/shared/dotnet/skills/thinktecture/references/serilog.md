@@ -72,20 +72,24 @@ internal closed partial record Shape {
 internal sealed record Entry(Status Status, Amount Total);
 
 internal static class Families {
-    public static void Log(Logger logger, string stored) {
-        Amount amount = Amount.Create(99.95m);
-        Bounds bounds = Bounds.Create(1m, 10m);
-        logger.Information("keyed smart enum: {@Value}", Status.Get(stored));
-        logger.Information("simple value object: {@Value}", amount);
-        logger.Information("union holding string: {@Value}", (AmountOrText)"pending");
-        logger.Information("union holding value object: {@Value}", (AmountOrText)amount);
-        logger.Information("union holding smart enum: {@Value}", (StatusOrText)Status.Paid);
-        logger.Information("union holding complex value object: {@Value}", (BoundsOrNumber)bounds);
-        logger.Information("record with members: {@Value}", new Entry(Status.Paid, amount));
-        logger.Information("complex value object: {@Value}", bounds);
-        logger.Information("keyless smart enum: {@Value}", Channel.Email);
-        logger.Information("regular union: {@Value}", new Shape.Circle(2.5));
-    }
+    private static readonly Amount Total = Amount.Create(99.95m);
+    private static readonly Bounds Range = Bounds.Create(1m, 10m);
+
+    public static IO<Unit> Log(Logger logger, string stored) =>
+        Seq<(string Label, object Value)>(
+                ("keyed smart enum", Status.Get(stored)),
+                ("simple value object", Total),
+                ("union holding string", (AmountOrText)"pending"),
+                ("union holding value object", (AmountOrText)Total),
+                ("union holding smart enum", (StatusOrText)Status.Paid),
+                ("union holding complex value object", (BoundsOrNumber)Range),
+                ("record with members", new Entry(Status.Paid, Total)),
+                ("complex value object", Range),
+                ("keyless smart enum", Channel.Email),
+                ("regular union", new Shape.Circle(2.5)))
+            .TraverseM(sample => IO.lift(() => logger.Information($"{sample.Label}: {{@Value}}", sample.Value)))
+            .As()
+            .Map(static _ => unit);
 }
 ```
 

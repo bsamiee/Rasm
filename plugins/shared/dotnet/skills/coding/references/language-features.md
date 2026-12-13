@@ -88,11 +88,8 @@ internal static class Arrays {
     }
 
     extension<T>(ImmutableArray<T>) where T : IAdditionOperators<T, T, T>, IAdditiveIdentity<T, T> {
-        public static ImmutableArray<T> operator +(ImmutableArray<T> left, ImmutableArray<T> right) {
-            T[] sums = GC.AllocateUninitializedArray<T>(left.Length);
-            TensorPrimitives.Add(left.AsSpan(), right.AsSpan(), sums);
-            return ImmutableCollectionsMarshal.AsImmutableArray(sums);
-        }
+        public static ImmutableArray<T> operator +(ImmutableArray<T> left, ImmutableArray<T> right) =>
+            [.. Tensor.Add<T>(new ReadOnlyTensorSpan<T>(left.AsSpan()), new ReadOnlyTensorSpan<T>(right.AsSpan()))];
     }
 }
 ```
@@ -166,10 +163,9 @@ internal static class Viewports {
     public static IO<Option<Viewport>> Open(int serial) => IO.lift(() => Optional(Find(owner: null, serial)));
 
     public static IO<Unit> Zoomed(Viewport view, double factor) =>
-        IO.lift(() => {
-            Scale(view) *= factor;
-            Invalidate(view, deep: false);
-        });
+        from scaled in IO.lift(() => Scale(view) *= factor)
+        from invalidated in IO.lift(() => Invalidate(view, deep: false))
+        select invalidated;
 }
 ```
 
@@ -199,7 +195,7 @@ internal static class Searches {
 - `[CallerArgumentExpression(nameof(add))]` on a delegate parameter `add` captures whole lambda text (`h => view.Changed += h` labels a host event)
 - Delegates wrapping one host call pass as a method group (`store.Delete`), and the captured text names that member
 - Helpers taking a delegate name their failure by `[CallerMemberName]` and `[CallerLineNumber]`, as captured text is the lambda's whole source
-- Keys and captions read their member symbol through `nameof`, `JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(<Item>))` deriving a kebab key
+- Captions and keys that restate a member read its symbol through `nameof`
 - Overloads without caller information win resolution, `[OverloadResolutionPriority(-1)]` on them binds source calls to the caller information form
 
 ## [08]-[CLOSED_TYPES]

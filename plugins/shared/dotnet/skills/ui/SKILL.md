@@ -5,7 +5,7 @@ description: "Use when drawing or hosting .NET UI, covering Skia surfaces, shape
 
 # [DOTNET_UI]
 
-Covers drawn and hosted .NET UI from pixel contracts to platform handlers. Resolve Eto members from the assembly the host loads.
+Covers drawn and hosted .NET UI in functional, expression-oriented C# from pixel contracts to platform handlers. Resolve Eto members from the assembly the host loads.
 
 [REFERENCES]:
 - [01]-[SKIA](references/skia.md): SkiaSharp API under a scene, with ownership, cost, or color behavior deciding each use
@@ -79,26 +79,23 @@ internal sealed class Frame : IDisposable {
     public void Damage(float scale, SKRect logical) =>
         damage.Op(SKRectI.Ceiling(SKMatrix.CreateScale(scale, scale).MapRect(logical), outwards: true), SKRegionOperation.Union);
 
-    public SKImage Paint(float scale, Action<SKCanvas> draw) {
-        using (SKAutoCanvasRestore scope = new(surface.Canvas, doSave: true)) {
-            surface.Canvas.ClipRegion(damage);
-            surface.Canvas.Scale(scale);
-            draw(surface.Canvas);
-        }
-        damage.SetEmpty();
-        return surface.Snapshot();
-    }
+    public IO<SKImage> Paint(float scale, Action<SKCanvas> draw) =>
+        from painted in (from scope in use(() => new SKAutoCanvasRestore(surface.Canvas, doSave: true))
+                         from clipped in IO.lift(() => surface.Canvas.ClipRegion(damage))
+                         from scaled in IO.lift(() => surface.Canvas.Scale(scale))
+                         from drawn in IO.lift(() => draw(surface.Canvas))
+                         select drawn).Bracket()
+        from emptied in IO.lift(() => damage.SetEmpty())
+        from image in IO.lift(() => surface.Snapshot())
+        select image;
 
-    public void Dispose() {
-        damage.Dispose();
-        surface.Dispose();
-    }
+    public void Dispose() => Seq<IDisposable>(damage, surface).Iter(static held => held.Dispose());
 }
 ```
 
 ## [03]-[PAINT]
 
-Paints are style objects built once, every effect on one is a reference-counted handle the building scope owns, and a draw loop allocates nothing:
+Paints are style objects built once, every effect on one is a reference-counted handle the building scope owns, and a frame's draws allocate nothing:
 - Geometry is `SKRect`, `SKRoundRect`, `SKRegion`, and `SKMatrix`
 - One outline (`SKRoundRect` or `SKPath`) per layout feeds fill, stroke, clip, shadow, focus ring, backdrop, and `Contains` hit test
 - Strokes draw on the outline deflated by half the width, and corners stay concentric where a path offset distorts them
@@ -129,29 +126,22 @@ Paints are style objects built once, every effect on one is a reference-counted 
 - Animated colors enter through a layer paint or a color filter and stay out of raster keys
 
 ```csharp
-internal sealed class Outline : IDisposable {
-    private readonly SKRoundRect shape;
-    private readonly SKRoundRect rim;
-    private readonly SKPath path;
-
-    public Outline(float radius, float strokeWidth, SKRect frame) {
-        (shape, rim) = (new SKRoundRect(frame, radius), new SKRoundRect(frame, radius));
-        rim.Deflate(strokeWidth / 2f, strokeWidth / 2f);
-        using SKPathBuilder builder = new();
-        builder.AddRoundRect(shape);
-        path = builder.Detach();
-    }
+internal sealed class Outline(SKRoundRect shape, SKRoundRect rim, SKPath path) : IDisposable {
+    public static IO<Outline> From(float radius, float strokeWidth, SKRect frame) =>
+        (from builder in use(() => new SKPathBuilder())
+         let shape = new SKRoundRect(frame, radius)
+         from added in IO.lift(() => builder.AddRoundRect(shape))
+         select new Outline(
+             shape,
+             new SKRoundRect(SKRect.Inflate(frame, -strokeWidth / 2f, -strokeWidth / 2f), float.Max(radius - (strokeWidth / 2f), 0f)),
+             builder.Detach())).Bracket();
 
     public void Fill(SKPaint paint, SKCanvas canvas) => canvas.DrawRoundRect(shape, paint);
     public void Stroke(SKPaint paint, SKCanvas canvas) => canvas.DrawRoundRect(rim, paint);
     public void Clip(SKCanvas canvas) => canvas.ClipRoundRect(shape, antialias: true);
     public bool Hit(SKPoint point) => path.Contains(point.X, point.Y);
 
-    public void Dispose() {
-        path.Dispose();
-        rim.Dispose();
-        shape.Dispose();
-    }
+    public void Dispose() => Seq<IDisposable>(path, rim, shape).Iter(static held => held.Dispose());
 }
 ```
 
@@ -228,14 +218,13 @@ internal sealed class Blocks(SKSurfaceProperties raster) {
     private readonly StyleManager styles = new();
     private readonly AtomHashMap<(string Text, IStyle Face, Option<float> Width), TextBlock> laid = AtomHashMap<(string Text, IStyle Face, Option<float> Width), TextBlock>();
 
-    public TextBlock Laid(Option<float> width, Style face, string text) {
-        IStyle shared = styles.FromStyle(face);
-        return laid.FindOrAdd((text, shared, width), () => {
-            TextBlock block = new() { MaxWidth = width.ToNullable() };
-            block.AddText(text, shared);
-            return block;
-        });
-    }
+    public IO<TextBlock> Laid(Option<float> width, Style face, string text) =>
+        IO.lift(() => styles.FromStyle(face)).Bind(shared => laid.Find((text, shared, width)).Map(static block => IO.pure(block)).IfNone(() => Built(width, shared, text)));
+
+    private IO<TextBlock> Built(Option<float> width, IStyle shared, string text) =>
+        from block in IO.lift(() => new TextBlock { MaxWidth = width.ToNullable() })
+        from added in IO.lift(() => block.AddText(text, shared))
+        select laid.FindOrAdd((text, shared, width), block);
 
     public TextPaintOptions Colored(SKColorF color) =>
         new() {
@@ -264,40 +253,41 @@ Eto hosts the scene through one handler interface per capability, implemented in
 
 ```csharp
 internal sealed class Latest<K, V>(Func<K, V> make) : IDisposable where K : IEquatable<K> where V : IDisposable {
-    private (K Key, V Value)? held;
+    private readonly Atom<Option<(K Key, V Value)>> held = Atom(Option<(K Key, V Value)>.None);
 
-    public V At(K key) {
-        if (held is var (at, value) && at.Equals(key)) return value;
-        Dispose();
-        V made = make(key);
-        held = (key, made);
-        return made;
-    }
+    public IO<V> At(K key) =>
+        held.ValueIO.Bind(prior => prior.Filter(at => at.Key.Equals(key)).Map(static at => IO.pure(at.Value)).IfNone(() => Replaced(prior, key)));
 
-    public void Dispose() => held?.Value.Dispose();
+    public void Dispose() => held.Value.Iter(static at => at.Value.Dispose());
+
+    private IO<V> Replaced(Option<(K Key, V Value)> prior, K key) =>
+        from made in IO.lift(() => make(key))
+        from kept in held.SwapIO(_ => Some((key, made)))
+        from released in prior.Traverse(static at => IO.lift(at.Value.Dispose)).As()
+        select made;
 }
 
 internal sealed class SceneCanvas(Action<SKCanvas> draw) : Drawable {
     private readonly Latest<Size, Bitmap> backing = new(static pixels => new Bitmap(pixels, PixelFormat.Format32bppRgba));
 
-    protected override void OnPaint(PaintEventArgs e) {
-        float scale = ParentWindow.LogicalPixelSize;
-        Size pixels = Size.Ceiling(Size * scale);
-        Bitmap target = backing.At(pixels);
-        using (BitmapData data = target.Lock()) {
-            using SKSurface surface = SKSurface.Create(Pixels.Info(data, pixels), data.Data, data.ScanWidth);
-            surface.Canvas.Scale(scale);
-            draw(surface.Canvas);
-        }
-        e.Graphics.ImageInterpolation = ImageInterpolation.None;
-        e.Graphics.DrawImage(target, new RectangleF(PointF.Empty, Size));
-        base.OnPaint(e);
-    }
+    protected override void OnPaint(PaintEventArgs e) => Painted(ParentWindow.LogicalPixelSize, e).Run();
 
-    protected override void Dispose(bool disposing) {
-        if (disposing) backing.Dispose();
-        base.Dispose(disposing);
-    }
+    protected override void Dispose(bool disposing) =>
+        (from released in when(disposing, IO.lift(backing.Dispose)).As()
+         from disposed in IO.lift(() => base.Dispose(disposing))
+         select disposed).Run();
+
+    private IO<Unit> Painted(float scale, PaintEventArgs e) =>
+        from target in backing.At(Size.Ceiling(Size * scale))
+        from drawn in (from data in use(() => target.Lock())
+                       from surface in use(() => SKSurface.Create(Pixels.Info(data, target.Size), data.Data, data.ScanWidth))
+                       from scaled in IO.lift(() => surface.Canvas.Scale(scale))
+                       from painted in IO.lift(() => draw(surface.Canvas))
+                       select painted).Bracket()
+        from sharp in IO.lift(() => e.Graphics.ImageInterpolation = ImageInterpolation.None)
+        from blitted in IO.lift(() => e.Graphics.DrawImage(target, new RectangleF(PointF.Empty, Size)))
+        from raised in IO.lift(() => base.OnPaint(e))
+        select raised;
 }
 ```
 

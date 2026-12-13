@@ -11,7 +11,7 @@ Operators over a lazy source run per element at enumeration, and each element pa
 
 ## [02]-[AGGREGATION]
 
-Reductions take the named member for their operation, and `Fold` with a tuple seed computes more than one result in a pass. `AggregateBy` and `CountBy` reduce per key with no intermediate groups:
+Reductions take the named member for their operation, and `Fold` with a tuple seed computes more than one result in a pass, its seed holding only values the step changes and a constant staying a captured argument. `AggregateBy` and `CountBy` reduce per key with no intermediate groups:
 
 ```csharp
 using MathNet.Numerics.Statistics;

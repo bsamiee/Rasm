@@ -64,7 +64,7 @@ internal static class Deferred {
 
 - `memo(Func<A>)` runs its function once and keeps the result
 - `Try.lift(() => new Uri(value)).Run()` captures one throwing call as a `Fin<A>`, and a thrown exception has `IsExceptional` true
-- Non-generic tasks adapt in an `async` lambda returning `unit`
+- Non-generic tasks adapt through `ToUnit()` into a `Task<Unit>`
 
 ## [04]-[ENVIRONMENT]
 

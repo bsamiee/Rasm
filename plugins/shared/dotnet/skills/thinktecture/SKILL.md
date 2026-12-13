@@ -40,9 +40,11 @@ internal sealed partial class Bounds {
     public decimal Lower { get; }
     public decimal Upper { get; }
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal lower, ref decimal upper) {
-        if (lower > upper) validationError = new ValidationError($"lower {lower} exceeds upper {upper}");
-    }
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref decimal lower, ref decimal upper) =>
+        validationError = (upper - lower) switch {
+            < 0m => new ValidationError($"lower {lower} exceeds upper {upper}"),
+            _ => null,
+        };
 }
 ```
 
@@ -139,13 +141,16 @@ Smart enums declare a fixed set of items as `public static readonly` fields of a
 - Each item holds data a consumer reads, a plain `enum` stands only where a host or file format defines the values
 - Consumers read item data or call an item method in place of branching, a struct or subclass per item restates constructor data
 - `Items` is the one list of a set, menus, preset lists, and lookups derive from it (`toSeq(X.Items)`, `X.Items.ToFrozenDictionary(…)`)
+- Folds over `Items` apply each item's delegate in declaration order
 - Keys exist where a consumer parses, stores, or looks an item up, a set nothing reads by key is a keyless `[SmartEnum]`
+- Keys restating their item's name derive from its symbol, and a literal states only a name another system fixes
+- `nameof(<Item>)` keys serve lookups ignoring case, and `JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(<Item>))` a key written out
 
 ```csharp
 [SmartEnum<string>(MapMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 internal sealed partial class Kind {
-    public static readonly Kind Standard = new("standard", rate: 0.5m, static (amount, scale) => decimal.Round(amount, scale, MidpointRounding.ToEven));
-    public static readonly Kind Express = new("express", rate: 0.75m, static (amount, scale) => decimal.Round(amount, scale, MidpointRounding.ToPositiveInfinity));
+    public static readonly Kind Standard = new(nameof(Standard), rate: 0.5m, static (amount, scale) => decimal.Round(amount, scale, MidpointRounding.ToEven));
+    public static readonly Kind Express = new(nameof(Express), rate: 0.75m, static (amount, scale) => decimal.Round(amount, scale, MidpointRounding.ToPositiveInfinity));
 
     private readonly decimal _rate;
 
@@ -158,6 +163,7 @@ internal sealed partial class Kind {
 
 Generator emits one private constructor per base constructor with parameters in a fixed order: the key, the own fields and properties in declaration order, the base constructor parameters, and one delegate per `[UseDelegateFromConstructor]` method last. Declaration rules the analyzer and generator enforce:
 - Items are `public static readonly` fields (002), static properties are not items (101), a set without items is 100, non-public items are rejected
+- Sets one assembly reads are `internal` types with `public` items
 - Items sharing one key throw `ArgumentException` on the first lookup
 - Instance fields and properties are read-only (001, 003, and 034, 035 on a plain base class), `[IgnoreMember]` hides a member from the generator
 - Type has no primary constructor (043), and the generator seals a smart enum that declares no derived class
@@ -273,9 +279,9 @@ Generator gives the base a private constructor, types declared outside the base 
 - `switch` expressions over a `closed` base need no discard arm, and a discard arm after every case is `CS8510`
 - Class cases are `sealed` or keep private constructors (054), record cases are `sealed` (055)
 - Non-abstract cases are no less accessible than the base (056), a nested type that does not derive from the base is 106
-- Cases are positional records, and transitions pass their context through the `Switch` state overload as a tuple
+- Cases any caller builds are positional records, and transitions pass their context through the `Switch` state overload as a tuple
 - `net11.0` libraries with no conversion, serializer, or `Switch` caller declare a `closed record` without the attribute
-- Cases with an invariant keep a private constructor and a static `From` returning `Fin`
+- Cases with an invariant keep a private constructor, get-only properties, and a static `From` returning `Fin`
 
 ```csharp
 [RegularUnion]
@@ -309,6 +315,7 @@ Smart enums and unions generate `Switch` with one `Action` per case, `Switch<TRe
 - Captured context enters through the state overloads that take `TState` first and pass it to every lambda
 - State parameter is named `state` unless `SwitchMapStateParameterName` renames it, `TState : allows ref struct` holds
 - When arms return different but compatible types, an explicit `TResult` on the call moves the error to the one arm that disagrees
+- `Map` receives every case's value already evaluated, so a value that costs a call takes `Switch` with one lambda per case
 
 ```csharp
 internal static class Matching {
@@ -325,6 +332,7 @@ internal static class Matching {
 - Void `SwitchPartially` takes an optional `@default` and does nothing for an unhandled case, the value-returning forms require `@default`
 - On an ad hoc union, `@default` receives the current member as `object?`, on a regular union the base type
 - Partial forms serve an intended fallback alone, the exhaustive form turns a new case into a compile error at every call
+- One case read out of many is `SwitchPartially(@default: static _ => None, <case>: static held => Some(held))` in place of an `is` or `as` test
 - Every generated `Switch` and `Map` ends in an unreachable arm that throws `InvalidOperationException`
 - Smart enum arm message is `The instance is not a known item of 'Kind'.`, regular union arm message is `Unexpected type '...'.`
 - Ad hoc `Map` arm message is `Unexpected value index '...'.`, ad hoc `Switch` throws `IndexOutOfRangeException` in that arm
@@ -359,14 +367,15 @@ Ad hoc unions serialize no discriminator, a `string` factory is their one wire f
 [AdHocUnion<string, int>(T1Name = "Text", T2Name = "Count")]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.All, UseForModelBinding = true)]
 internal sealed partial class TextOrCount {
-    public static ValidationError? Validate(string? value, IFormatProvider? provider, out TextOrCount? item) {
-        item = value?.Split(':', 2) switch {
+    public static ValidationError? Validate(string? value, IFormatProvider? provider, out TextOrCount? item) =>
+        (value, item = value?.Split(':', 2) switch {
             ["text", var text] => text,
             ["count", var digits] when int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) => count,
             _ => null,
+        }) switch {
+            (not null, null) => new ValidationError($"'{value}' is neither text:<text> nor count:<integer>"),
+            _ => null,
         };
-        return value is not null && item is null ? new ValidationError($"'{value}' is neither text:<text> nor count:<integer>") : null;
-    }
 
     public string ToValue() => Switch(
         text: static text => $"text:{text}",
@@ -406,9 +415,11 @@ internal sealed partial class Glyphs : DomainType<Glyphs, string> {
     public static Fin<Glyphs> From(string value) => TryCreate(value, out Glyphs? glyphs) ? glyphs : new Rejected.Invalid<string>(value);
     public string To() => _value;
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) {
-        if (value is "" || toHashSet(value).Count < value.Length) validationError = new ValidationError($"glyphs '{value}' are blank or repeat");
-    }
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
+        validationError = (Repeats: value.Length - toHashSet(value).Count, value.Length) switch {
+            (_, 0) or (> 0, _) => new ValidationError($"glyphs '{value}' are blank or repeat"),
+            _ => null,
+        };
 }
 
 internal static class Crossings {
@@ -474,7 +485,7 @@ Simple value objects and keyed smart enums cross every boundary as their key, co
 |  [03]   | `TrimOrNullify(maxLength)`, `Substring`, `Take`, or ranges in a hook | Reject the over-long input, a cut merges distinct inputs         |
 |  [04]   | `HasConversion` with a lambda that calls `Create`                    | `HasThinktectureValueConverter()` or the converter registration  |
 |  [05]   | Factory `[JsonConverter]` by hand, or at the host for a complex type | `Json` referenced by the declaring project, or an object factory |
-|  [06]   | Discard `switch` arm over a smart enum, union, `Key`, or `Value`     | Generated `Switch` or `Map`, `switch` over a `closed` base       |
+|  [06]   | Discard arm or type test over a smart enum, union, `Key`, or `Value` | Generated `Switch`, `Map`, `SwitchPartially`, `closed` `switch`  |
 |  [07]   | Ad hoc union declared `partial struct`                               | `partial class`                                                  |
 |  [08]   | `string` failure case beside a `string` success value                | One distinct type per case                                       |
 |  [09]   | `Items` scanned for the item with a matching `Key`                   | `Get(key)`, or `TryGet(key, out item)` where the key can miss    |
@@ -484,3 +495,4 @@ Simple value objects and keyed smart enums cross every boundary as their key, co
 |  [13]   | Stateless union cases selecting static presets of a host type        | Preset type itself, each caller passing its preset               |
 |  [14]   | `X.Create(<expression>)` on a drag delta, extent, or measured value  | `X.From(<expression>)` returning `Fin`                           |
 |  [15]   | Hand-written `JsonConverter` for a value parsed from text            | `[ObjectFactory<string>(UseForSerialization = SystemTextJson)]`  |
+|  [16]   | `Contains(item.Key)` or `Key ==` against host names on each read     | Names decoded once through `TryGet` into stored items, compared  |

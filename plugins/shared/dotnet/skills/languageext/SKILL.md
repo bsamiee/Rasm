@@ -21,6 +21,7 @@ Result types expose `Match` with one function per case, and `Match` on `IO` and 
 - `ToNullable()` turns a value-element `Option` into `A?` at a host boundary, and `ValueUnsafe()` a reference-element one
 - `left || right` evaluates the right `Option` only when the left is `None`, and `left | right` evaluates both
 - `IfNone(Func<A>)` runs its computation only on `None`, and a `Match` returning one case unchanged is `IfNone` or `IfFail`
+- `Case` returns the held value as `object?`, so typed reads go through `Map`, `Filter`, `IfNone`, or `Match`
 - Values in the `None` slot of the module form `match` are CS0201
 - `Fin` has no module form, and `match(fin, Succ:, Fail:)` and `ifFail(fin, f)` resolve to the `Eff` overloads (CS0411, CS0029)
 
@@ -41,9 +42,9 @@ internal static class Conversions {
 ## [02]-[OPERATIONS]
 
 `Map`, `Bind`, and `Filter` hold one meaning across `Option`, `Fin`, `Seq`, and `IO`, and LINQ spells them `Select`, `SelectMany`, and `Where`:
-- `Map` and `Filter` on a `Seq` are lazy, and `Iter` runs at once
+- `Map` and `Filter` on a `Seq` are lazy
 - `Filter` on `Option` turns a failed predicate into `None`, and a `Fin` takes `guard`, as its failure needs an `Error`
-- Side effects are bound `IO.lift` steps, and `Map` and `let` hold pure bodies
+- Side effects are bound `IO.lift` steps (`loaded.Bind(value => IO.lift(() => Shown(value)))`), and `Map`, `let`, and `select` hold pure bodies
 - `Flatten` on the `ToSeq` of an `Option<Seq<A>>` yields the `Seq<A>`
 - `Seq` has no `Pure`, and one element is `Seq(value)`
 
@@ -109,7 +110,8 @@ internal static class Guards {
 ```
 
 - `guard<Error>` names the type argument, as an `Expected` subclass argument selects the generic overload `guard<E>(bool, E)`
-- Branches choosing between effects by a flag are `Monad.iff(<flag>, <then>, <else>)`
+- Effects chosen by a flag are `iff(<flag>, <then>, <else>)`, the flag a `bool` or an effect returning one, and `.As()` narrows the result
+- `Monad.iff` takes an effect flag alone
 
 ## [04]-[EFFECTS]
 
@@ -129,22 +131,21 @@ internal static class Construction {
 - `Run` and `RunAsync` throw an `Expected` error as an `ErrorException` and rethrow the exception an `Exceptional` error captured
 - `EnvIO.New(token:)` is disposable and passes the cancellation token into `Run(env)`
 - Cancelled tokens escape `RunSafe` as an exception that a host captures with `Try.lift`
-- `Try.lift` and `IO.lift` wrap the one throwing call, as a block body captures every call in it as `Exceptional`
+- `Try.lift` and `IO.lift` wrap the one throwing call, as every call inside the thunk fails as `Exceptional`
 
 ### [04.1]-[RESOURCES]
 
 `use(Func<A>)` acquires an `IDisposable` inside the effect, and the end of its scope disposes it on either path:
-- `use(Func<A>, Action<A>)` names the release step
+- `use(Func<A>, Func<A, IO<Unit>>)` names the release step
 - `Bracket()` releases every `use` inside its receiver and sits on the expression that starts at the first `use`
 - `Bracket(Use:, Fin:)` attaches `Finally` to the effect `Use` returns
 - `Finally` runs after a deferred receiver on both paths, and an `IO.fail` receiver returns itself without it
 
 ```csharp
 internal static class Leases {
-    public static IO<A> Queried<A>(Func<DbConnection> open, Func<DbConnection, IO<A>> query) =>
-        (from connection in use(open)
-         from result in query(connection)
-         select result).Bracket();
+    public static IO<A> Queried<A>(Func<DbConnection> open, Func<DbConnection, IO<A>> query) => use(open).Bind(query).Bracket();
+    public static IO<A> Joined<A>(Func<string, DbConnection> open, Func<Seq<DbConnection>, IO<A>> query, Seq<string> sources) =>
+        sources.TraverseM(source => use(() => open(source))).As().Bind(query).Bracket();
 }
 ```
 
@@ -274,11 +275,14 @@ internal static class Folds {
         values.FoldWhile(A.Zero, static (sum, value) => sum + value, pair => pair.State < limit);
     public static Option<int> Counted(Seq<string> texts) =>
         +texts.FoldM(0, static (sum, text) => parseInt(text).Map(count => sum + count));
+    public static Seq<(A Value, A Total)> Running<A>(Seq<A> values) where A : INumber<A> =>
+        values.Zip(values.Scan(A.Zero, static (sum, value) => sum + value).Tail, static (value, total) => (value, total)).Strict();
 }
 ```
 
 - `FoldWhile` stops when its predicate returns `false`, and `FoldUntil` when it returns `true`
-- `Scan` emits the seed first, one element more than its source
+- `FoldM` takes a step returning `K<M, S>` and stops at the first `None` or `Fail`
+- `Scan` emits the seed first, one element more than its source, and its `Tail` zips onto the source as each element's running state
 - `Choose` maps each element to an `Option<B>` and keeps the `Some` values, and `Somes` does the same for a `Seq<Option<A>>`
 - `Partition` splits by a predicate, and `Zip` pairs into tuples named `First` and `Second`
 - `At(index)`, `Head`, and `Last` are `Option<A>`, and `Tail` of an empty source is empty
@@ -320,11 +324,8 @@ Shared state changes through a pure function the type reruns on conflict:
 internal static class SharedState {
     public static int Capped(Atom<int> counter, int limit) => counter.SwapMaybe(count => Some(count + 1).Filter(next => next <= limit));
     public static Unit BumpOrStart(AtomHashMap<string, int> registry, string key) => registry.SwapKey(key, static count => count.Map(static held => held + 1) | Some(1));
-    public static decimal Move(Ref<decimal> source, Ref<decimal> target, decimal amount) =>
-        atomic(() => {
-            _ = swap(source, balance => balance - amount);
-            return commute(target, balance => balance + amount);
-        }, Isolation.Serialisable);
+    public static (decimal Source, decimal Target) Move(Ref<decimal> source, Ref<decimal> target, decimal amount) =>
+        atomic(() => (Source: swap(source, balance => balance - amount), Target: commute(target, balance => balance + amount)), Isolation.Serialisable);
 }
 ```
 

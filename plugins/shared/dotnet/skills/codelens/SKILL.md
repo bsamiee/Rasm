@@ -25,24 +25,24 @@ Before reading a `.cs` file, the wanted view decides:
 
 Rows cover needs that overlap across tools or sit behind a parameter:
 
-| [INDEX] | [NEED]                                        | [TOOL]                                                  |
-| :-----: | :-------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Sites writing a member                        | `find_references` with `kinds` `write`, `readwrite`     |
-|  [02]   | Type context, hierarchy, and file diagnostics | `get_type_overview`                                     |
-|  [03]   | Signature, callers, and outgoing calls        | `analyze_method`                                        |
-|  [04]   | Callers or callees past one hop               | `get_call_graph`                                        |
-|  [05]   | Files and projects one change reaches         | `analyze_change_impact`                                 |
-|  [06]   | Consumers a new API breaks                    | `find_breaking_changes`                                 |
-|  [07]   | Ways to construct a type                      | `get_instantiation_options`                             |
-|  [08]   | Coupling no reference reports                 | `find_reflection_usage`                                 |
-|  [09]   | Exceptions escaping one method                | `get_exception_flow`                                    |
-|  [10]   | Swallowed exceptions                          | `find_catch_blocks`                                     |
-|  [11]   | Order of refactoring work in one project      | `get_complexity_metrics` with `metric` `cognitive`      |
-|  [12]   | Hotspots across every quality check           | `get_project_health`                                    |
-|  [13]   | Public members no test reaches                | `find_uncovered_symbols`, then `generate_test_skeleton` |
-|  [14]   | Assembly name of a package                    | `get_nuget_dependencies`                                |
-|  [15]   | Body of a package member                      | `peek_il`                                               |
-|  [16]   | Expected symbol missing from results          | `list_solutions`, reading `skippedProjects`             |
+| [INDEX] | [NEED]                                        | [TOOL]                                              |
+| :-----: | :-------------------------------------------- | :-------------------------------------------------- |
+|  [01]   | Sites writing a member                        | `find_references` with `kinds` `write`, `readwrite` |
+|  [02]   | Type context, hierarchy, and file diagnostics | `get_type_overview`                                 |
+|  [03]   | Signature, callers, and outgoing calls        | `analyze_method`                                    |
+|  [04]   | Callers or callees past one hop               | `get_call_graph`                                    |
+|  [05]   | Files and projects one change reaches         | `analyze_change_impact`                             |
+|  [06]   | Consumers a new API breaks                    | `find_breaking_changes`                             |
+|  [07]   | Ways to construct a type                      | `get_instantiation_options`                         |
+|  [08]   | Coupling no reference reports                 | `find_reflection_usage`                             |
+|  [09]   | Exceptions escaping one method                | `get_exception_flow`                                |
+|  [10]   | Swallowed exceptions                          | `find_catch_blocks`                                 |
+|  [11]   | Order of refactoring work in one project      | `get_complexity_metrics` with `metric` `cognitive`  |
+|  [12]   | Hotspots across every quality check           | `get_project_health`                                |
+|  [13]   | Public members no test reaches                | `find_uncovered_symbols`                            |
+|  [14]   | Assembly name of a package                    | `get_nuget_dependencies`                            |
+|  [15]   | Body of a package member                      | `peek_il`                                           |
+|  [16]   | Expected symbol missing from results          | `list_solutions`, reading `skippedProjects`         |
 
 ## [03]-[TOOL_REFERENCE]
 
@@ -117,7 +117,7 @@ Reference kinds:
 
 Code generation titles `get_code_actions` returns:
 - Members: "Implement interface", "Implement abstract members", "Generate constructor", "Generate Equals and GetHashCode"
-- Rewrites: "Add null checks for all parameters", "Encapsulate field", "Extract method", "Inline variable"
+- Rewrites: "Extract method", "Inline variable"
 
 #### [03.4.1]-[ANALYZER_TRUST]
 

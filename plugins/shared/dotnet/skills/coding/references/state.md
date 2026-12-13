@@ -1,6 +1,6 @@
 # [STATE]
 
-Covers computations that depend on earlier inputs without mutating a value in place, from the transition shape to the loop forms.
+Covers computations that depend on earlier inputs without mutating a value in place, from the transition shape to iteration forms.
 
 ## [01]-[TRANSITIONS]
 
@@ -67,14 +67,14 @@ internal closed record Tree<T> {
 
 Parsers are transitions over unconsumed input, and `LanguageExt.Parsec` holds that form as `Parser<T>`.
 
-## [05]-[LOOPS]
+## [05]-[ITERATION]
 
-Loops separate a transition, a stopping rule, and a consumer. A lazy `Generate` advances the state in constant stack, `First` keeps its final state, and `TakeUntil` keeps each state with the one ending the run. `Monad.recur` runs a transition with effects:
+Iteration separates a transition, a stopping rule, and a consumer. A lazy `Generate` advances the state in constant stack, `First` keeps its final state, and `TakeUntil` keeps each state with the one ending the run. `Monad.recur` runs a transition with effects:
 
 ```csharp
 using SuperLinq;
 
-internal static class Loops {
+internal static class Iterations {
     public static S Final<S>(Func<S, bool> stop, Func<S, S> next, S state) => SuperEnumerable.Generate(state, next).First(stop);
     public static Seq<S> Trace<S>(Func<S, bool> stop, Func<S, S> next, S state) => toSeq(SuperEnumerable.Generate(state, next).TakeUntil(stop));
     public static IO<S> Run<S>(Func<S, bool> stop, Func<S, IO<S>> next, S state) =>
@@ -82,6 +82,6 @@ internal static class Loops {
 }
 ```
 
-- Recursion over a structure of unbounded depth returns `Trampoline.More(() => …)` per call, and `Run()` evaluates the calls in a loop
+- Recursion over a structure of unbounded depth returns `Trampoline.More(() => …)` per call, and `Run()` evaluates the calls in constant stack
 - States hold each fact their stopping rule reads, the last action and random outcome included
 - `toSeq` keeps each state it read, and a transition reading input or randomness takes one `Seq` that every consumer shares

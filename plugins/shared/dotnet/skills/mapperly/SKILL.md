@@ -28,8 +28,7 @@ Adapters that reference both representations own one internal mapper per aggrega
 |  [04]   | Value to transport or persistence    | Structural projection       | `Map` over the successful result             |
 |  [05]   | Snapshot to next snapshot            | None                        | Named transition returning the next value    |
 |  [06]   | Union to external case               | Structural mapping per case | Exhaustive `Switch`, one mapper call per arm |
-|  [07]   | Mutable value to a caller's target   | Existing-target mapping     | Target that never escapes its creating scope |
-|  [08]   | Persistence query to read model      | Expression projection       | Materialize before validation or effects     |
+|  [07]   | Persistence query to read model      | Expression projection       | Materialize before validation or effects     |
 
 Mappers are total over their source, and the mapper method is the function a result context maps with (`item.Map(ItemMapper.ToDto)`), a nested context (`IO<Option<A>>`) at its innermost value.
 
@@ -49,7 +48,7 @@ MSBuild properties, one per option under a `Mapperly` prefix, configure every ma
 
 MSBuild property, `[assembly: MapperDefaults]`, `[Mapper]`, and the per-method attributes apply in that order, each replacing the whole value before it:
 - Mappers adding one conversion name their full `EnabledConversions` list
-- `RequiredMappingStrategy.Target` reports nothing for a source member the record lacks, `Source` fits an existing host object, and `Both` a full copy
+- `RequiredMappingStrategy.Target` reports nothing for a source member the record lacks, and `Both` fits a full copy
 - Conversions left out of the list above parse, format, cast, or construct, and each one a mapper needs is a named user mapping
 - Disabled conversions fall through to object-member mapping, which reports `RMG007` or `RMG008` for `string`, enum, and primitive targets
 - Composite targets under a disabled conversion report `RMG013`, `RMG066`, or nothing
@@ -63,10 +62,9 @@ Options with an effect their name leaves out:
 | :-----: | :----------------------------------- | :-------------------------------------------------------------------- |
 |  [01]   | `ThrowOnMappingNullMismatch`         | `false` returns `""`, `default`, or `new()`, and fills `init` members |
 |  [02]   | `ThrowOnPropertyMappingNullMismatch` | `false` skips the assignment and keeps the target's value             |
-|  [03]   | `AllowNullPropertyAssignment`        | `false` turns an existing-target mapping into a merge                 |
-|  [04]   | `UseDeepCloning`                     | `false` shares the source reference with the target                   |
-|  [05]   | `StackCloningStrategy`               | `PreserveOrder` adds `Reverse` before each `Stack<T>` constructor     |
-|  [06]   | `NoExpressionInlining`               | Projections call the mapping method in place of inlining its body     |
+|  [03]   | `UseDeepCloning`                     | `false` shares the source reference with the target                   |
+|  [04]   | `StackCloningStrategy`               | `PreserveOrder` adds `Reverse` before each `Stack<T>` constructor     |
+|  [05]   | `NoExpressionInlining`               | Projections call the mapping method in place of inlining its body     |
 
 ## [03]-[USER_MAPPINGS]
 
@@ -164,32 +162,27 @@ Mapping form decides who owns the target while its members are written:
 | :-----: | :----------------- | :---------------------------------------- | :----------------------------------------------------------- |
 |  [01]   | New instance       | Mapper-owned until return                 | Constructor and `init` values precede writable assignments   |
 |  [02]   | Object factory     | Factory result, then writable assignments | Constructor parameters and `init` members stay unmapped      |
-|  [03]   | Existing target    | Caller-owned mutable value                | Collections add to their content                             |
-|  [04]   | Reference handling | Identity graph under one handler          | Registration follows construction, precedes writable members |
+|  [03]   | Reference handling | Identity graph under one handler          | Registration follows construction, precedes writable members |
 
 - Immutable external records map through one total constructor, and `[MapperConstructor]` selects between equivalent ones
 - Types with invariants that depend on assignments after construction take a hand-written factory
 - Object factories are pure and synchronous, take at most one parameter, and the first matching signature wins
 - Mapperly's `[ObjectFactory]` creates a target, and Thinktecture's `[ObjectFactory<T>]` converts a value object
 - Direct assignment shares the source reference, valid where the whole reachable graph is immutable
-- Existing-target methods return `void` and write to their second parameter, or the one `[MappingTarget]` marks
-- Merges under `AllowNullPropertyAssignment = false` treat an omitted member and a cleared one alike
-- `[MappingTargetOriginalValue]` hands a user mapping the target's current value, which it returns for a member an optional source omits
 
 `UseReferenceHandling = true` maps graphs with cycles or shared identity through one `IReferenceHandler` per call, and needs the package's runtime assets:
 - Constructor and `init` members run before registration and close no cycle
-- Existing-target roots start unregistered, and a back-reference to one needs its pair registered first
 - Parameters marked `[ReferenceHandler]` pass a handler into the mapping and its user mappings
 
 ## [06]-[PROJECTIONS]
 
 Query projections are expression trees a provider translates, declared in the data adapter as `partial IQueryable<TTarget> ProjectToDto(this IQueryable<TSource> query)`, or as `partial Expression<Func<TSource, TTarget>>` where a query composes it:
 - Member configuration comes from the element mapping with the same source and target pair
-- Inlined user methods have an expression body, one return statement, or one local followed by a return, and others report `RMG068`
+- Inlined user methods take an expression body, and a body Mapperly cannot inline reports `RMG068`
 - `[MapperNoExpressionInlining]` keeps a method call the provider translates itself
 - Additional parameters are immutable scalar query values
 - Property-null options stay outside projections, and the read model matches storage nullability
-- Object factories, existing targets, dictionaries, deep cloning, and reference handling stay in memory (`RMG029`)
+- Object factories, dictionaries, deep cloning, and reference handling stay in memory (`RMG029`)
 - Enum strategies a provider cannot translate report `RMG032` and emit a value cast
 - Unmatched derived projections return `default(TTarget)`
 - Validation, LanguageExt composition, and effects run after `ToListAsync`
@@ -228,12 +221,12 @@ Generators try conversions in one order, and the first enabled match wins. `Use`
 |  [02]   | `MapDerivedType` or a partial `Switch` over a union                 | Exhaustive `Switch`, one mapper call per arm                      |
 |  [03]   | Mapper method that builds or unwraps a LanguageExt result or effect | Mapper over the success value, `Map` keeps the context            |
 |  [04]   | `ToString()` as the wire contract of a value object                 | Key member, or `ToValue` of an `[ObjectFactory<T>]`               |
-|  [05]   | Existing-target mapping over a value the caller published           | New-instance mapping, or a target that never escapes              |
+|  [05]   | Existing-target mapping writing into a caller's value               | New-instance mapping                                              |
 |  [06]   | Private `[UserMapping]` repeated in every mapper that needs it      | One `internal static class` behind `[UseStaticMapper(typeof(T))]` |
 |  [07]   | Unsafe accessor over a private constructor or hidden member         | Refined type's declared factory, host's typed member              |
 |  [08]   | Object factory that resolves services                               | Pure factory over its parameters                                  |
 |  [09]   | Mapping method forwarding its source unchanged to another method    | `Use = nameof(@<owner>.<member>)` or a `[UseStaticMapper]` owner  |
-|  [10]   | Assignments or an initializer copying source members one by one     | `partial` mapping, or existing-target `Update` for a host value   |
+|  [10]   | Assignments or an initializer copying source members one by one     | `partial` mapping                                                 |
 |  [11]   | User mapping returning a source member path                         | `[MapProperty]` naming source path and target member              |
 |  [12]   | Record restating a host property bag the host copies                | Host copy as snapshot, mapper over the record a caller stores     |
 |  [13]   | `Update` into a host object with ignored members per union case     | One closure per case folded in order                              |

@@ -40,19 +40,18 @@ internal sealed partial class Location {
 
     private Location(string value) => (Store, Path) = Split(value);
 
-    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string store, ref string path) {
-        (store, path) = (store.Trim(), path.Trim());
-        validationError = (store, path) switch {
-            ("", _) or (_, "") => new ValidationError("store or path is blank"),
-            _ when store.Contains(':', StringComparison.Ordinal) => new ValidationError($"store '{store}' holds ':'"),
-            _ => null,
+    static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string store, ref string path) =>
+        (validationError, store, path) = (store.Trim(), path.Trim()) switch {
+            ("", _) or (_, "") => (new ValidationError("store or path is blank"), store, path),
+            (var held, _) when held.Contains(':', StringComparison.Ordinal) => (new ValidationError($"store '{held}' holds ':'"), store, path),
+            var (held, at) => (null, held, at),
         };
-    }
 
-    public static ValidationError? Validate(string? value, IFormatProvider? provider, out Location? item) {
-        (string store, string path) = Split(value ?? "");
-        return Validate(store, path, out item);
-    }
+    public static ValidationError? Validate(string? value, IFormatProvider? provider, out Location? item) =>
+        value?.Split(':', 2) switch {
+            [var store, var path] => Validate(store, path, out item),
+            _ => Validate(value ?? "", "", out item),
+        };
 
     public string ToValue() => $"{Store}:{Path}";
 
@@ -114,10 +113,11 @@ internal sealed partial class Level {
     public string ToValue() => _name;
     char IConvertible<char>.ToValue() => _symbol;
 
-    private static ValidationError? Found<T>(T value, Func<Level, bool> named, out Level? item) {
-        item = Items.FirstOrDefault(named);
-        return item is null ? new ValidationError($"'{value}' names no level") : null;
-    }
+    private static ValidationError? Found<T>(T value, Func<Level, bool> named, out Level? item) =>
+        (item = Items.FirstOrDefault(named)) switch {
+            null => new ValidationError($"'{value}' names no level"),
+            _ => null,
+        };
 }
 ```
 

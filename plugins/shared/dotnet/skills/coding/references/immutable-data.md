@@ -17,7 +17,7 @@ internal closed record Contract {
 ```
 
 - Concurrent writers of a shared object lose updates and expose half-written combinations of its fields, and one reference to a snapshot swaps whole
-- Accumulators local to one function stay invisible to its callers, and `Fold` states them as a seed and a step
+- Accumulators are a `Fold` seed and step
 
 ## [02]-[SNAPSHOTS]
 

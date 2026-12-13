@@ -50,7 +50,7 @@ internal closed record Entry {
 
 ## [04]-[COMMANDS]
 
-Commands are imperative requests a rule can reject. The rule returns its event, and the workflow saves that event before it adopts the next snapshot:
+Commands are requests a rule can reject. The rule returns its event, and the workflow saves that event before it adopts the next snapshot:
 
 ```csharp
 internal sealed record Histories(Func<Id<Entry>, IO<Seq<Event>>> Load, Func<Id<Entry>, Event, IO<Unit>> Save) {

@@ -29,13 +29,9 @@ internal static class Spaces {
     public static SKColorSpace LinearP3 { get; } = SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Linear, SKColorSpaceXyz.DisplayP3);
 }
 
-internal sealed class Fill : IDisposable {
-    private readonly SKPaint paint = new() { IsAntialias = true };
-
-    public Fill(SKColorF color, SKColorSpace space) {
-        using SKShader shader = SKShader.CreateColor(color, space);
-        paint.Shader = shader;
-    }
+internal sealed class Fill(SKPaint paint) : IDisposable {
+    public static IO<Fill> From(SKColorF color, SKColorSpace space) =>
+        use(() => SKShader.CreateColor(color, space)).Map(static shader => new Fill(new SKPaint { IsAntialias = true, Shader = shader })).Bracket();
 
     public void Draw(SKCanvas canvas, SKPath outline) => canvas.DrawPath(outline, paint);
 
@@ -68,12 +64,11 @@ internal sealed class SceneSpace(SKColorSpaceXyz gamut) : IDisposable {
 
     public SKImageInfo Frame(SKSizeI pixels) => new(pixels.Width, pixels.Height, SKColorType.RgbaF16, SKAlphaType.Premul, space);
 
-    public Fin<float[]> Samples(SKImage frame) {
-        SKImageInfo linear = frame.Info.WithColorType(SKColorType.RgbaF32).WithAlphaType(SKAlphaType.Unpremul).WithColorSpace(space);
-        using SKBitmap bitmap = new(linear);
-        return guard<Error>(frame.ReadPixels(linear, bitmap.GetPixels()), () => new Refused(linear)).ToFin()
-            .Map(_ => MemoryMarshal.Cast<byte, float>(bitmap.GetPixelSpan()).ToArray());
-    }
+    public IO<float[]> Samples(SKImage frame) =>
+        (from linear in IO.pure(frame.Info.WithColorType(SKColorType.RgbaF32).WithAlphaType(SKAlphaType.Unpremul).WithColorSpace(space))
+         from bitmap in use(() => new SKBitmap(linear))
+         from read in IO.lift(() => guard<Error>(frame.ReadPixels(linear, bitmap.GetPixels()), () => new Refused(linear)).ToFin())
+         select MemoryMarshal.Cast<byte, float>(bitmap.GetPixelSpan()).ToArray()).Bracket();
 
     public void Dispose() => space.Dispose();
 }
@@ -106,31 +101,28 @@ One draw assembles one program (geometry coverage, clip coverage, shader tree, c
 
 ```csharp
 internal sealed record Shadow(SKPoint Offset, float Sigma, SKColorF Color) {
-    public SKImageFilter Drop() => Colored(alpha: Color.Alpha, bias: 0f);
+    public IO<SKImageFilter> Drop() => Colored(alpha: Color.Alpha, bias: 0f);
 
-    public SKImageFilter Inset() {
-        using SKImageFilter inverted = Colored(alpha: -Color.Alpha, bias: Color.Alpha);
-        return SKImageFilter.CreateBlendMode(SKBlendMode.SrcIn, background: null, foreground: inverted);
-    }
+    public IO<SKImageFilter> Inset() =>
+        use(Colored(alpha: -Color.Alpha, bias: Color.Alpha))
+            .Map(static inverted => SKImageFilter.CreateBlendMode(SKBlendMode.SrcIn, background: null, foreground: inverted))
+            .Bracket();
 
-    private SKImageFilter Colored(float alpha, float bias) {
-        using SKImageFilter moved = SKImageFilter.CreateOffset(Offset.X, Offset.Y);
-        using SKImageFilter blurred = SKImageFilter.CreateBlur(Sigma, Sigma, moved);
-        using SKColorFilter tinted = SKColorFilter.CreateColorMatrix([
-            0f, 0f, 0f, 0f, Color.Red,
-            0f, 0f, 0f, 0f, Color.Green,
-            0f, 0f, 0f, 0f, Color.Blue,
-            0f, 0f, 0f, alpha, bias,
-        ]);
-        return SKImageFilter.CreateColorFilter(tinted, blurred);
-    }
+    private IO<SKImageFilter> Colored(float alpha, float bias) =>
+        (from moved in use(() => SKImageFilter.CreateOffset(Offset.X, Offset.Y))
+         from blurred in use(() => SKImageFilter.CreateBlur(Sigma, Sigma, moved))
+         from tinted in use(() => SKColorFilter.CreateColorMatrix([
+             0f, 0f, 0f, 0f, Color.Red,
+             0f, 0f, 0f, 0f, Color.Green,
+             0f, 0f, 0f, 0f, Color.Blue,
+             0f, 0f, 0f, alpha, bias,
+         ]))
+         select SKImageFilter.CreateColorFilter(tinted, blurred)).Bracket();
 }
 
 internal static class Layers {
-    public static int Backdrop(float sigma, SKCanvas canvas) {
-        using SKImageFilter blur = SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp);
-        return canvas.SaveLayer(new SKCanvasSaveLayerRec { Backdrop = blur });
-    }
+    public static IO<int> Backdrop(float sigma, SKCanvas canvas) =>
+        use(() => SKImageFilter.CreateBlur(sigma, sigma, SKShaderTileMode.Clamp)).Map(blur => canvas.SaveLayer(new SKCanvasSaveLayerRec { Backdrop = blur })).Bracket();
 }
 ```
 
@@ -147,11 +139,11 @@ Runtime effects compile once into a static builder, each use binds its own unifo
 - Destination space is the working space, child inputs convert into it, and plain uniforms stay as written
 - `layout(color)` uniforms are read as unpremultiplied extended sRGB and convert into the working space
 - `toLinearSrgb` and `fromLinearSrgb` move between the working space and linear sRGB, and on an untagged destination both return their input
-- `float` and `int` are high precision, `half` and `short` medium, and loops need a constant bound the compiler can unroll
+- `float` and `int` are high precision, and `half` and `short` medium
 - Image shaders return premultiplied color, and `SKImage.ToRawShader` skips conversion and premultiplication for data images
 
 ```csharp
-internal readonly record struct Desaturation(SKShader Image, float Strength, SKPoint3 Luma) {
+internal sealed record Desaturation(SKShader Image, float Strength, SKPoint3 Luma) {
     private const string Source = $$"""
         uniform half {{nameof(Strength)}};
         uniform half3 {{nameof(Luma)}};
@@ -163,11 +155,10 @@ internal readonly record struct Desaturation(SKShader Image, float Strength, SKP
         """;
     private static readonly SKRuntimeShaderBuilder Builder = SKRuntimeEffect.BuildShader(Source);
 
-    public SKShader Placed(SKMatrix placement) {
-        using SKRuntimeEffectUniforms uniforms = new(Builder.Effect) { [nameof(Strength)] = Strength, [nameof(Luma)] = Luma };
-        using SKRuntimeEffectChildren children = new(Builder.Effect) { [nameof(Image)] = Image };
-        return Builder.Effect.ToShader(uniforms, children, placement);
-    }
+    public IO<SKShader> Placed(SKMatrix placement) =>
+        (from uniforms in use(() => new SKRuntimeEffectUniforms(Builder.Effect) { [nameof(Strength)] = Strength, [nameof(Luma)] = Luma })
+         from children in use(() => new SKRuntimeEffectChildren(Builder.Effect) { [nameof(Image)] = Image })
+         select Builder.Effect.ToShader(uniforms, children, placement)).Bracket();
 }
 ```
 
@@ -189,16 +180,16 @@ Scenes decide per subtree between picture replay, rasterization, and immediate d
 
 ```csharp
 internal static class Pictures {
-    public static SKPicture Recorded(SKRect cull, Action<SKCanvas> draw) {
-        using SKPictureRecorder recorder = new();
-        draw(recorder.BeginRecording(cull, useRTree: true));
-        return recorder.EndRecording();
-    }
+    public static IO<SKPicture> Recorded(SKRect cull, Action<SKCanvas> draw) =>
+        (from recorder in use(() => new SKPictureRecorder())
+         from drawn in IO.lift(() => draw(recorder.BeginRecording(cull, useRTree: true)))
+         select recorder.EndRecording()).Bracket();
 
-    public static SKImage Rasterized(float scale, SKPicture picture) {
-        SKRectI device = SKRectI.Ceiling(SKMatrix.CreateScale(scale, scale).MapRect(picture.CullRect), outwards: true);
-        return SKImage.FromPicture(picture, device.Size, SKMatrix.CreateScaleTranslation(scale, scale, -device.Left, -device.Top));
-    }
+    public static SKImage Rasterized(float scale, SKPicture picture) =>
+        Rasterized(scale, picture, SKRectI.Ceiling(SKMatrix.CreateScale(scale, scale).MapRect(picture.CullRect), outwards: true));
+
+    private static SKImage Rasterized(float scale, SKPicture picture, SKRectI device) =>
+        SKImage.FromPicture(picture, device.Size, SKMatrix.CreateScaleTranslation(scale, scale, -device.Left, -device.Top));
 }
 ```
 
@@ -263,11 +254,10 @@ Skia rasterizes glyphs and draws blobs, and a shaping engine supplies glyph ids 
 
 ```csharp
 internal static class Glyphs {
-    public static Option<SKTextBlob> Blob(SKFont font, ReadOnlySpan<ushort> ids, ReadOnlySpan<SKPoint> positions) {
-        using SKTextBlobBuilder builder = new();
-        builder.AddPositionedRun(ids, font, positions);
-        return Optional(builder.Build());
-    }
+    public static IO<Option<SKTextBlob>> Blob(SKFont font, ReadOnlyMemory<ushort> ids, ReadOnlyMemory<SKPoint> positions) =>
+        (from builder in use(() => new SKTextBlobBuilder())
+         from added in IO.lift(() => builder.AddPositionedRun(ids.Span, font, positions.Span))
+         select Optional(builder.Build())).Bracket();
 
     public static Option<SKTypeface> Covering(string language, SKFont font, int codepoint) =>
         font.ContainsGlyph(codepoint)
@@ -286,11 +276,11 @@ internal static class Glyphs {
 
 ```csharp
 internal static class Pages {
-    public static void Pdf(float rasterDpi, Stream output, SKSize points, Action<SKCanvas> draw) {
-        using SKDocument document = SKDocument.CreatePdf(output, new SKDocumentPdfMetadata { RasterDpi = rasterDpi });
-        draw(document.BeginPage(points.Width, points.Height));
-        document.EndPage();
-        document.Close();
-    }
+    public static IO<Unit> Pdf(float rasterDpi, Stream output, SKSize points, Action<SKCanvas> draw) =>
+        (from document in use(() => SKDocument.CreatePdf(output, new SKDocumentPdfMetadata { RasterDpi = rasterDpi }))
+         from drawn in IO.lift(() => draw(document.BeginPage(points.Width, points.Height)))
+         from ended in IO.lift(document.EndPage)
+         from closed in IO.lift(document.Close)
+         select closed).Bracket();
 }
 ```

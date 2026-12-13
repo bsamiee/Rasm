@@ -57,33 +57,36 @@ Controls attach to a window in a fixed order and detach in reverse, and each sta
 - `Closing` runs for a user close and a programmatic `Close()`, and `Closed` disposes what the window owned
 
 ```csharp
-internal sealed class Lifetime : IDisposable {
-    private readonly Control control;
-    private readonly Func<Window, IDisposable> attach;
-    private Option<IDisposable> held;
+internal sealed class Lifetime(Func<Window, IDisposable> attach, Control control) : IDisposable {
+    private readonly Atom<Option<IDisposable>> held = Atom(Option<IDisposable>.None);
 
-    public Lifetime(Func<Window, IDisposable> attach, Control control) {
-        (this.attach, this.control) = (attach, control);
-        control.LoadComplete += Attach;
-        control.UnLoad += Release;
-        if (control.Loaded) Attach(control, EventArgs.Empty);
-    }
+    public IO<Unit> Start() =>
+        from loaded in IO.lift(() => control.LoadComplete += Attached)
+        from unloaded in IO.lift(() => control.UnLoad += Released)
+        from attached in when(control.Loaded, Attach()).As()
+        select attached;
 
-    public void Dispose() {
-        control.LoadComplete -= Attach;
-        control.UnLoad -= Release;
-        Release(control, EventArgs.Empty);
-    }
+    public void Dispose() =>
+        (from loaded in IO.lift(() => control.LoadComplete -= Attached)
+         from unloaded in IO.lift(() => control.UnLoad -= Released)
+         from released in Release()
+         select released).Run();
 
-    private void Attach(object? sender, EventArgs e) {
-        Release(sender, e);
-        held = Some(attach(control.ParentWindow));
-    }
+    private void Attached(object? sender, EventArgs e) => Attach().Run();
 
-    private void Release(object? sender, EventArgs e) {
-        held.Iter(static lease => lease.Dispose());
-        held = None;
-    }
+    private void Released(object? sender, EventArgs e) => Release().Run();
+
+    private IO<Unit> Attach() =>
+        from released in Release()
+        from lease in IO.lift(() => attach(control.ParentWindow))
+        from kept in held.SwapIO(_ => Some(lease))
+        select unit;
+
+    private IO<Unit> Release() =>
+        from prior in held.ValueIO
+        from cleared in held.SwapIO(static _ => None)
+        from released in prior.Traverse(static lease => IO.lift(lease.Dispose)).As()
+        select unit;
 }
 ```
 
@@ -99,21 +102,9 @@ Eto runs one UI thread and checks it on every widget call:
 - `PlatformFeatures.MultiThreadedUI` is absent on macOS, and a worker under the flag holds `Platform.ThreadStart()` while creating widgets
 
 ```csharp
-internal sealed class Debounce : IDisposable {
-    private readonly UITimer timer;
-
-    public Debounce(Duration quiet, Action fire) =>
-        timer = new UITimer((_, _) => {
-            timer!.Stop();
-            fire();
-        }) { Interval = quiet.TotalSeconds };
-
-    public void Touch() {
-        timer.Stop();
-        timer.Start();
-    }
-
-    public void Dispose() => timer.Dispose();
+internal static class Posted {
+    public static IO<string> Caption<A>(Func<A, string> caption, Label label, IO<A> work) =>
+        work.Bind(value => IO.liftAsync(() => Application.Instance.InvokeAsync(() => label.Text = caption(value))));
 }
 ```
 
@@ -155,17 +146,15 @@ internal static class Pixels {
 }
 
 internal static class Icons {
-    public static Icon Rendered(float scale, Size logical, SKPicture art) {
-        Size pixels = Size.Ceiling(logical * scale);
-        Bitmap bitmap = new(pixels, PixelFormat.Format32bppRgba);
-        using (BitmapData data = bitmap.Lock()) {
-            using SKSurface surface = SKSurface.Create(Pixels.Info(data, pixels), data.Data, data.ScanWidth);
-            surface.Canvas.Clear(SKColors.Transparent);
-            surface.Canvas.Scale(scale);
-            surface.Canvas.DrawPicture(art);
-        }
-        return new Icon(scale, bitmap);
-    }
+    public static IO<Icon> Rendered(float scale, Size logical, SKPicture art) =>
+        from bitmap in IO.lift(() => new Bitmap(Size.Ceiling(logical * scale), PixelFormat.Format32bppRgba))
+        from drawn in (from data in use(() => bitmap.Lock())
+                       from surface in use(() => SKSurface.Create(Pixels.Info(data, bitmap.Size), data.Data, data.ScanWidth))
+                       from cleared in IO.lift(() => surface.Canvas.Clear(SKColors.Transparent))
+                       from scaled in IO.lift(() => surface.Canvas.Scale(scale))
+                       from painted in IO.lift(() => surface.Canvas.DrawPicture(art))
+                       select painted).Bracket()
+        select new Icon(scale, bitmap);
 }
 ```
 
@@ -187,25 +176,26 @@ Input arrives as logical points, flags, and characters, with `Handled` stopping 
 
 ```csharp
 internal sealed class Drag(Control view) {
-    private Option<PointF> pressed;
+    private readonly Atom<Option<PointF>> pressed = Atom(Option<PointF>.None);
 
-    public void Down(MouseEventArgs e) {
-        pressed = Some(e.Location).Filter(_ => e.Buttons.HasFlag(MouseButtons.Primary) && view.CaptureMouse());
-        e.Handled = pressed.IsSome;
-    }
+    public IO<bool> Down(MouseEventArgs e) =>
+        from captured in IO.lift(() => e.Buttons.HasFlag(MouseButtons.Primary) && view.CaptureMouse())
+        from held in pressed.SwapIO(_ => Some(e.Location).Filter(_ => captured))
+        from handled in IO.lift(() => e.Handled = held.IsSome)
+        select handled;
 
-    public Option<SizeF> Moved(MouseEventArgs e) => pressed.Map(start => (SizeF)(e.Location - start));
+    public Option<SizeF> Moved(MouseEventArgs e) => pressed.Value.Map(start => (SizeF)(e.Location - start));
 
-    public void Up(MouseEventArgs e) {
-        view.ReleaseMouseCapture();
-        pressed = None;
-        e.Handled = true;
-    }
+    public IO<bool> Up(MouseEventArgs e) =>
+        from released in IO.lift(view.ReleaseMouseCapture)
+        from cleared in pressed.SwapIO(static _ => None)
+        from handled in IO.lift(() => e.Handled = true)
+        select handled;
 
-    public void Export(string text, Bitmap preview) {
-        using DataObject data = new() { Text = text };
-        view.DoDragDrop(data, DragEffects.Copy, preview, new PointF(preview.Width / 2f, preview.Height / 2f));
-    }
+    public IO<Unit> Export(string text, Bitmap preview) =>
+        use(() => new DataObject { Text = text })
+            .Bind(data => IO.lift(() => view.DoDragDrop(data, DragEffects.Copy, preview, new PointF(preview.Width / 2f, preview.Height / 2f))))
+            .Bracket();
 }
 ```
 
@@ -217,7 +207,7 @@ One `Command` holds text, image, shortcut, and state for every menu and toolbar 
 - `DelegatedCommand` projects `CanExecute(CommandParameter)` to `Enabled`, tracks `CanExecuteChanged`, runs on `Executed`, and unbinds at `null`
 - `AsyncRelayCommand` answers `CanExecute` false while it runs unless `AsyncRelayCommandOptions.AllowConcurrentExecutions` is set
 - Async commands run one composed `IO` through `RunSafeAsync` and match its `Fin` after the await
-- `RunSafeAsync` throws `OperationCanceledException` on cancellation, and `ICommand.Execute` rethrows it unless a catch around that await converts it
+- `RunSafeAsync` throws `OperationCanceledException` on cancellation, and `ICommand.Execute` rethrows it
 - Implicit conversions to `MenuItem` and `ToolItem` create items of one instance, and `Enabled` written once updates each
 - `Shortcut` is a `Keys` chord the menu dispatches
 - `MapPlatformCommand(systemCommand, command)` binds a platform edit command, and `SupportedPlatformCommands` lists their names
@@ -233,13 +223,12 @@ internal static class Actions {
             DelegatedCommand = new AsyncRelayCommand(async () => (await run.RunSafeAsync().ConfigureAwait(true)).IfFail(report)),
         };
 
-    public static (MenuBar Menu, ToolBar Bar) Bars(string title, Seq<Command> commands) {
-        SubMenuItem menu = new() { Text = title };
-        menu.Items.AddRange(commands.Map(static command => command.CreateMenuItem()));
-        ToolBar bar = new();
-        bar.Items.AddRange(commands.Map(static command => command.CreateToolItem()));
-        return (new MenuBar { IncludeSystemItems = MenuBarSystemItems.All, Items = { menu } }, bar);
-    }
+    public static IO<(MenuBar Menu, ToolBar Bar)> Bars(string title, Seq<Command> commands) =>
+        from menu in IO.lift(() => new SubMenuItem { Text = title })
+        from listed in IO.lift(() => menu.Items.AddRange(commands.Map(static command => command.CreateMenuItem())))
+        from bar in IO.lift(() => new ToolBar())
+        from tooled in IO.lift(() => bar.Items.AddRange(commands.Map(static command => command.CreateToolItem())))
+        select (new MenuBar { IncludeSystemItems = MenuBarSystemItems.All, Items = { menu } }, bar);
 }
 ```
 
@@ -257,10 +246,10 @@ Containers lay out logical sizes, a scale flag takes remaining space, and native
 
 ```csharp
 internal sealed class DigitBox : TextBox {
-    protected override void OnTextChanging(TextChangingEventArgs e) {
-        e.Cancel = e.Source is not TextChangeSource.Programmatic && !e.NewText.All(char.IsAsciiDigit);
-        base.OnTextChanging(e);
-    }
+    protected override void OnTextChanging(TextChangingEventArgs e) =>
+        (from cancelled in IO.lift(() => e.Cancel = e.Source is not TextChangeSource.Programmatic && !e.NewText.All(char.IsAsciiDigit))
+         from raised in IO.lift(() => base.OnTextChanging(e))
+         select raised).Run();
 }
 ```
 
@@ -279,9 +268,9 @@ internal sealed class Overlay : FloatingForm {
     public Overlay(double opacity, Window owner, Drawable scene) =>
         (Owner, WindowStyle, ShowInTaskbar, Opacity, Content) = (owner, WindowStyle.None, false, opacity, scene);
 
-    protected override void OnThemeChanged(EventArgs e) {
-        base.OnThemeChanged(e);
-        BackgroundColor = SystemColors.WindowBackground;
-    }
+    protected override void OnThemeChanged(EventArgs e) =>
+        (from raised in IO.lift(() => base.OnThemeChanged(e))
+         from filled in IO.lift(() => BackgroundColor = SystemColors.WindowBackground)
+         select filled).Run();
 }
 ```

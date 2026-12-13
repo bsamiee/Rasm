@@ -80,21 +80,16 @@ Cached facts serve repeated consumers of the same semantic inputs:
 
 ## [05]-[EDITS]
 
-Code actions read semantic facts from their captured snapshot, and diagnostic properties and additional locations hold what a fix consumes. Rewrites keep evaluation count, argument order, conversions, and scope. Findings group by original node, and `ReplaceNodes` hands each replacement its rewritten descendants:
+Code actions read semantic facts from their captured snapshot, and diagnostic properties and additional locations hold what a fix consumes. Rewrites keep evaluation count, argument order, conversions, and scope. Findings group by original node in one lookup, and `ReplaceNodes` hands each replacement its rewritten descendants:
 
 ```csharp
 internal static class Edits {
     extension(SyntaxNode root) {
         public SyntaxNode Replace<TNode>(
-            IEnumerable<(TNode Node, Diagnostic Diagnostic)> sites,
-            Func<TNode, ImmutableArray<Diagnostic>, TNode> replace, CancellationToken token) where TNode : SyntaxNode {
-            ILookup<TNode, Diagnostic> findings = sites.ToLookup(static site => site.Node, static site => site.Diagnostic);
-            return root.ReplaceNodes(findings.Select(static group => group.Key), (original, current) => {
-                token.ThrowIfCancellationRequested();
-                return current.CopyAnnotationsTo(replace(current, [.. findings[original]]))
-                    .WithAdditionalAnnotations(Formatter.Annotation);
-            });
-        }
+            ILookup<TNode, Diagnostic> findings, Func<TNode, ImmutableArray<Diagnostic>, TNode> replace, CancellationToken token) where TNode : SyntaxNode =>
+            root.ReplaceNodes(findings.Select(static group => group.Key), (original, current) => token.IsCancellationRequested
+                ? throw new OperationCanceledException(token)
+                : current.CopyAnnotationsTo(replace(current, [.. findings[original]])).WithAdditionalAnnotations(Formatter.Annotation));
     }
 }
 ```
@@ -124,15 +119,15 @@ Analyzer cost is measured on a fresh driver over a compilation parsed, reference
 ```csharp
 internal static class Measurements {
     extension(Compilation compilation) {
-        public async Task<(AnalysisResult Result, Duration Elapsed, long Allocated)> MeasureAsync(
-            ImmutableArray<DiagnosticAnalyzer> analyzers, CompilationWithAnalyzersOptions options,
-            TimeProvider time, CancellationToken token) {
-            CompilationWithAnalyzers driver = compilation.WithAnalyzers(analyzers, options);
-            long allocated = GC.GetTotalAllocatedBytes(precise: true);
-            long started = time.GetTimestamp();
-            AnalysisResult result = await driver.GetAnalysisResultAsync(token).ConfigureAwait(false);
-            return (result, time.GetElapsedTime(started).ToDuration(), GC.GetTotalAllocatedBytes(precise: true) - allocated);
-        }
+        public IO<(AnalysisResult Result, Duration Elapsed, long Allocated)> Measured(
+            ImmutableArray<DiagnosticAnalyzer> analyzers, CompilationWithAnalyzersOptions options, TimeProvider time) =>
+            from driver in IO.lift(() => compilation.WithAnalyzers(analyzers, options))
+            from allocated in IO.lift(static () => GC.GetTotalAllocatedBytes(precise: true))
+            from started in IO.lift(time.GetTimestamp)
+            from result in IO.liftAsync(env => driver.GetAnalysisResultAsync(env.Token))
+            from ended in IO.lift(time.GetTimestamp)
+            from total in IO.lift(static () => GC.GetTotalAllocatedBytes(precise: true))
+            select (result, time.GetElapsedTime(started, ended).ToDuration(), total - allocated);
     }
 }
 ```

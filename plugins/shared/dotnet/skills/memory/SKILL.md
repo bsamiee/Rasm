@@ -15,15 +15,14 @@ Lease length selects storage, and ownership transfers explicitly:
 | :-----: | :------------------------------------------ | :---------------------------------------------------------- |
 |  [01]   | One synchronous call                        | `ReadOnlySpan<T>` input, `Span<T>` destination              |
 |  [02]   | Field, closure, `await`, or parallel action | `ReadOnlyMemory<T>` or `Memory2D<T>`, `.Span` read per step |
-|  [03]   | Scratch of one scope                        | `using SpanOwner<T>`                                        |
-|  [04]   | Scratch a parallel action or builder reads  | `using MemoryOwner<T>`, `.Memory` passed on                 |
-|  [05]   | Buffer its receiver releases                | `IMemoryOwner<T>` in the signature                          |
-|  [06]   | Contiguous published result                 | `ImmutableArray<T>`                                         |
+|  [03]   | Scratch of one effect or parallel action    | `MemoryOwner<T>` under `use`, `.Memory` passed on           |
+|  [04]   | Buffer its receiver releases                | `IMemoryOwner<T>` in the signature                          |
+|  [05]   | Contiguous published result                 | `ImmutableArray<T>`                                         |
 
 - Owners outlive every view and asynchronous consumer, including canceled operations until completion
 - Read-only views restrict writes through the view, and another alias can still mutate storage
 - `MemoryOwner<T>.Slice` moves its array into a returned owner and disposes its parent
-- Buffers one native call reads pin for the call (`using MemoryHandle` from `Pin()`, `fixed`)
+- Buffers one native call reads pin for that call through `Pin()`, its `MemoryHandle` released under `use`
 - Retained native buffers stay rooted through final use, with `MemoryHandle` or `GC.AllocateUninitializedArray<T>(length, pinned: true)`
 
 Effects hold an owner under `use`, release it at `Bracket`, and slice its span by the count each read returns:
@@ -55,16 +54,16 @@ Inputs a stage overwrites and a later step reads take one rented copy:
 
 ```csharp
 internal static class Stages {
-    public static void Mixed(Span<float> row, Action<Span<float>> stage, float amount) {
-        using SpanOwner<float> input = SpanOwner<float>.Allocate(row.Length);
-        row.CopyTo(input.Span);
-        stage(row);
-        TensorPrimitives.Lerp(input.Span, row, amount, row);
-    }
+    public static IO<Unit> Mixed(Memory<float> row, Func<Memory<float>, IO<Unit>> stage, float amount) =>
+        (from input in use(() => MemoryOwner<float>.Allocate(row.Length))
+         from copied in IO.lift(() => row.Span.CopyTo(input.Span))
+         from staged in stage(row)
+         from mixed in IO.lift(() => TensorPrimitives.Lerp(input.Span, row.Span, amount, row.Span))
+         select mixed).Bracket();
 }
 ```
 
-- Small bounded scratch uses one `stackalloc` outside loops, and larger or data-sized scratch takes `SpanOwner<T>`
+- Small bounded scratch is one `stackalloc` per call, and larger or data-sized scratch takes `MemoryOwner<T>` under `use`
 - Uninitialized and rented storage is written before a read, and `AllocationMode.Clear` supplies zeroed pooled scratch
 - Output of unknown length fills an `ArrayPoolBufferWriter<T>` (`Utf8JsonWriter`, `TryFormat` into `GetSpan`) its scope reads as `WrittenSpan`
 - Stencil workspace derives row count and padding from the kernel radius, and a ring keeps only rows later taps read
@@ -92,11 +91,11 @@ internal static class Planes {
 
 ## [04]-[KERNELS]
 
-Elementwise and reduction work uses native bulk kernels per span or row, preserving rounding, NaN, and alias contracts. `MultiplyAdd` combines passes with separate rounding, `FusedMultiplyAdd` rounds once, and `MultiplyAddEstimate` varies with hardware. Loops stay for operations no bulk member supplies, and a varying operation is a small `struct` type argument the JIT specializes. Kernel sets use one private generic subclass over stateless structs:
+Elementwise and reduction work uses native bulk kernels per span or row, preserving rounding, NaN, and alias contracts. `MultiplyAdd` combines passes with separate rounding, `FusedMultiplyAdd` rounds once, and `MultiplyAddEstimate` varies with hardware. Varying operations are a small `struct` type argument the JIT specializes, its static member one bulk call, and kernel sets use one private generic subclass over stateless structs:
 
 ```csharp
 internal interface IBlend {
-    public static abstract Vector4 Blended(Vector4 under, Vector4 over);
+    public static abstract void Blended(ReadOnlySpan<float> under, ReadOnlySpan<float> over, Span<float> destination);
 }
 
 [SmartEnum<string>]
@@ -105,23 +104,31 @@ internal abstract partial class BlendMode {
     public static readonly BlendMode Screen = new Kernel<Screened>("screen");
     public static readonly BlendMode Darken = new Kernel<Darkened>("darken");
 
-    public abstract void Composite(Span<Vector4> under, ReadOnlySpan<Vector4> over, ReadOnlySpan<float> weights);
+    public abstract void Composite(ReadOnlySpan<float> under, ReadOnlySpan<float> over, ReadOnlySpan<float> weights, Span<float> destination);
 
     private sealed class Kernel<T>(string key) : BlendMode(key) where T : struct, IBlend {
-        public override void Composite(Span<Vector4> under, ReadOnlySpan<Vector4> over, ReadOnlySpan<float> weights) {
-            for (int x = 0; x < under.Length; x++)
-                under[x] = Vector4.Lerp(under[x], T.Blended(under[x], over[x]), weights[x]);
+        public override void Composite(ReadOnlySpan<float> under, ReadOnlySpan<float> over, ReadOnlySpan<float> weights, Span<float> destination) {
+            T.Blended(under, over, destination);
+            TensorPrimitives.Lerp(under, destination, weights, destination);
         }
     }
 
-    private readonly struct Multiplied : IBlend { public static Vector4 Blended(Vector4 under, Vector4 over) => under * over; }
-    private readonly struct Screened : IBlend { public static Vector4 Blended(Vector4 under, Vector4 over) => Vector4.One - ((Vector4.One - under) * (Vector4.One - over)); }
-    private readonly struct Darkened : IBlend { public static Vector4 Blended(Vector4 under, Vector4 over) => Vector4.Min(under, over); }
+    private readonly struct Multiplied : IBlend {
+        public static void Blended(ReadOnlySpan<float> under, ReadOnlySpan<float> over, Span<float> destination) => TensorPrimitives.Multiply(under, over, destination);
+    }
+
+    private readonly struct Screened : IBlend {
+        public static void Blended(ReadOnlySpan<float> under, ReadOnlySpan<float> over, Span<float> destination) => TensorPrimitives.Lerp(under, 1f, over, destination);
+    }
+
+    private readonly struct Darkened : IBlend {
+        public static void Blended(ReadOnlySpan<float> under, ReadOnlySpan<float> over, Span<float> destination) => TensorPrimitives.Min(under, over, destination);
+    }
 }
 ```
 
 - Kernel structs sit `private` or `file` beside their set, and a `class` type argument shares one generic body that dispatches every call
-- Kernels holding inputs (weights, a window, a border) are instance structs passed by value into a generic method that owns loop and output
+- Kernels holding inputs (weights, a window, a border) are instance structs passed by value into a generic method that owns the pass and its output
 
 Items over an element type derive key, size, and code range from the type argument, and one `TensorPrimitives.ConvertSaturating`, `ConvertChecked`, or `ConvertTruncating` call changes element type per span:
 
@@ -158,15 +165,16 @@ internal abstract partial class SampleDepth {
 Native kernels select vector widths and handle remainders, and custom SIMD follows a measurement, as `IsHardwareAccelerated` states support alone. Per-pixel work uses `Vector4` or supported intrinsic vectors, and `ConditionalSelect` applies lane masks:
 
 ```csharp
-internal static class Alpha {
-    public static void Unassociated(Span<Vector4> pixels) {
-        for (int x = 0; x < pixels.Length; x++) {
-            Vector128<float> lanes = pixels[x].AsVector128();
-            Vector128<float> alpha = Vector128.Shuffle(lanes, Vector128.Create(3));
-            Vector128<float> color = Vector128.ConditionalSelect(Vector128.GreaterThan(alpha, Vector128<float>.Zero), lanes / alpha, Vector128<float>.Zero);
-            pixels[x] = Vector128.ConditionalSelect(Vector128.Create(-1, -1, -1, 0).AsSingle(), color, lanes).AsVector4();
-        }
-    }
+internal readonly struct Unassociated : IRefAction<Vector4> {
+    public static void Applied(Memory<Vector4> pixels) => ParallelHelper.ForEach<Vector4, Unassociated>(pixels);
+
+    public void Invoke(ref Vector4 pixel) => pixel = Divided(pixel.AsVector128(), Vector128.Shuffle(pixel.AsVector128(), Vector128.Create(3))).AsVector4();
+
+    private static Vector128<float> Divided(Vector128<float> lanes, Vector128<float> alpha) =>
+        Vector128.ConditionalSelect(
+            Vector128.Create(-1, -1, -1, 0).AsSingle(),
+            Vector128.ConditionalSelect(Vector128.GreaterThan(alpha, Vector128<float>.Zero), lanes / alpha, Vector128<float>.Zero),
+            lanes);
 }
 ```
 
@@ -176,30 +184,21 @@ internal static class Alpha {
 
 ## [06]-[PARALLEL_PASSES]
 
-`ParallelHelper` batches ranges through one shared `readonly struct` action writing disjoint output slices. Accumulating passes give each band one row of a `bands × bins` buffer and merge rows with `TensorPrimitives.Add`. Caller-supplied band count bounds workspace and concurrency:
+`ParallelHelper` batches ranges through one shared `readonly struct` action writing disjoint output slices. Accumulating passes give each band one row of a `bands × bins` buffer and sum each bin's column through `Tensor.Sum` over a strided `ReadOnlyTensorSpan<T>`. Caller-supplied band count bounds workspace and concurrency:
 
 ```csharp
-internal interface IRowFold {
+internal interface IBandFold {
     public int Bins { get; }
-    public void Fold(ReadOnlySpan<Vector4> row, Span<int> bins);
+    public void Fold(ReadOnlySpan2D<Vector4> band, Span<int> bins);
 }
 
-internal readonly struct Bands<TFold>(ReadOnlyMemory2D<Vector4> rows, Memory2D<int> counts, TFold fold) : IAction where TFold : struct, IRowFold {
-    public static ImmutableArray<int> Counted(ReadOnlyMemory2D<Vector4> rows, TFold fold, int bands) {
-        Memory2D<int> counts = new(new int[bands * fold.Bins], bands, fold.Bins);
-        ParallelHelper.For(0, bands, new Bands<TFold>(rows, counts, fold));
-        Span2D<int> merged = counts.Span;
-        for (int band = 1; band < bands; band++)
-            TensorPrimitives.Add(merged.GetRowSpan(0), merged.GetRowSpan(band), merged.GetRowSpan(0));
-        return [.. merged.GetRowSpan(0)];
-    }
+internal readonly struct Bands<TFold>(ReadOnlyMemory2D<Vector4> rows, Memory2D<int> counts, TFold fold) : IAction where TFold : struct, IBandFold {
+    public static IO<ImmutableArray<int>> Counted(ReadOnlyMemory2D<Vector4> rows, TFold fold, int bands) =>
+        from counts in IO.lift(() => new int[bands * fold.Bins])
+        from passed in IO.lift(() => ParallelHelper.For(0, bands, new Bands<TFold>(rows, new Memory2D<int>(counts, bands, fold.Bins), fold)))
+        select Enumerable.Range(0, fold.Bins).Select(bin => Tensor.Sum(new ReadOnlyTensorSpan<int>(counts, bin, [bands], [fold.Bins]))).ToImmutableArray();
 
-    public void Invoke(int i) {
-        ReadOnlySpan2D<Vector4> view = rows.Span;
-        Span<int> bins = counts.Span.GetRowSpan(i);
-        for (int line = Start(i); line < Start(i + 1); line++)
-            fold.Fold(view.GetRowSpan(line), bins);
-    }
+    public void Invoke(int i) => fold.Fold(rows.Span[Start(i)..Start(i + 1), ..], counts.Span.GetRowSpan(i));
 
     private int Start(int band) => (int)((long)rows.Height * band / counts.Height);
 }
@@ -223,32 +222,22 @@ public sealed class SequenceEquality<T> : IEqualityComparerAccessor<ImmutableArr
 }
 ```
 
-- `CollectionsMarshal.AsSpan` borrows list storage, and `GetValueRefOrAddDefault` merges with one dictionary lookup
-- Additions and removals wait until the borrowed span or ref goes out of use
 - Byte hashes match byte equality, and numeric hashes fold the representations element equality treats alike
 
 ## [08]-[SPAN_TEXT]
 
-Parsers enumerate source ranges through `Split` or `SplitAny` without token storage, where an empty separator set selects Unicode whitespace, and one builder drains its values into the result:
+Parsers split a row into caller-held `Range` slots through `SplitAny` without token storage, where an empty separator set selects Unicode whitespace, and `Traverse` parses each slot into one `Option`:
 
 ```csharp
 internal static class Numbers {
-    public static Option<ImmutableArray<T>> Parsed<T>(ReadOnlySpan<char> text) where T : struct, INumberBase<T> {
-        ImmutableArray<T>.Builder values = ImmutableArray.CreateBuilder<T>();
-        foreach (System.Range range in text.SplitAny(ReadOnlySpan<char>.Empty)) {
-            ReadOnlySpan<char> token = text[range];
-            if (token.IsEmpty)
-                continue;
-            if (!T.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out T value))
-                return None;
-            values.Add(value);
-        }
-        return values.DrainToImmutable();
-    }
+    public static Option<Seq<T>> Parsed<T>(ReadOnlyMemory<char> row, System.Range[] slots) where T : struct, INumberBase<T> =>
+        toSeq(slots.Take(row.Span.SplitAny(slots, ReadOnlySpan<char>.Empty, StringSplitOptions.RemoveEmptyEntries)))
+            .Traverse(range => T.TryParse(row.Span[range], NumberStyles.Float, CultureInfo.InvariantCulture, out T value) ? Some(value) : Option<T>.None)
+            .As();
 }
 ```
 
-- Line formats walk `EnumerateLines()` into one token span sliced to `width + 1` slots, and a `SplitAny` count past `width` rejects a long row
+- Line formats hold `width + 1` slots, and a `SplitAny` count past `width` rejects a long row
 - Text writers format fields into their destination through `Utf8.TryWrite(span, CultureInfo.InvariantCulture, $"…", out int written)`
 - `ContainsAnyExceptInRange(low, high)` checks every parsed code against its bounds in one call
 - Character sets a pass tests are one `static readonly SearchValues<char>`, and a literal set one site tests stays a pattern (`c is '/' or '\\'`)
@@ -257,54 +246,39 @@ internal static class Numbers {
 
 ## [09]-[BINARY_FORMATS]
 
-Formats read each field through `BinaryPrimitives` at its offset in its stated byte order, and packed words decode through `BitHelper.ExtractRange` in one pass into a reinterpreted destination:
+Formats read each field through `BinaryPrimitives` at its offset in its stated byte order, and packed words decode through `BitHelper.ExtractRange` in one pure function per word:
 
 ```csharp
 internal static class SharedExponent {
-    public static float[] Decoded(ReadOnlySpan<byte> texels) {
-        float[] samples = GC.AllocateUninitializedArray<float>(3 * (texels.Length / sizeof(uint)));
-        Span<Vector3> colors = MemoryMarshal.Cast<float, Vector3>(samples.AsSpan());
-        for (int x = 0; x < colors.Length; x++) {
-            uint texel = BinaryPrimitives.ReadUInt32LittleEndian(texels[(sizeof(uint) * x)..]);
-            colors[x] = new Vector3(BitHelper.ExtractRange(texel, 0, 9), BitHelper.ExtractRange(texel, 9, 9), BitHelper.ExtractRange(texel, 18, 9))
-                * float.ScaleB(1f, (int)BitHelper.ExtractRange(texel, 27, 5) - 24);
-        }
-        return samples;
-    }
+    public static ImmutableArray<Vector3> Decoded(ReadOnlyMemory<byte> texels) =>
+        [.. Enumerable.Range(0, texels.Length / sizeof(uint)).Select(x => Color(BinaryPrimitives.ReadUInt32LittleEndian(texels.Span[(sizeof(uint) * x)..])))];
+
+    private static Vector3 Color(uint texel) =>
+        new Vector3(BitHelper.ExtractRange(texel, 0, 9), BitHelper.ExtractRange(texel, 9, 9), BitHelper.ExtractRange(texel, 18, 9))
+            * float.ScaleB(1f, (int)BitHelper.ExtractRange(texel, 27, 5) - 24);
 }
 ```
 
-- Blocks in machine byte order reinterpret through `MemoryMarshal.Cast<byte, T>`, and a foreign order swaps in place through `ReverseEndianness`
+- Blocks in machine byte order reinterpret through `MemoryMarshal.Cast<byte, T>`, and a foreign order converts through span `ReverseEndianness`
 - Headers read into a `stackalloc` span through `ReadAtLeast(span, span.Length, throwOnEndOfStream: false)`, and a short count refuses the file
 - Headers write each field through `BinaryPrimitives.Write*` into one `stackalloc` span and leave in one `Stream.Write(span)`
 - Offset reads use `RandomAccess.Read` where a consumer handles short counts, and fixed-size records take `ReadExactly`
 - `SequenceReader<byte>` reads segmented input (`TryReadLittleEndian`, `TryReadTo`), and `IsSingleSegment` with `FirstSpan` takes one span
 
-Persisted noncryptographic keys hash canonical bytes through `XxHash128`, as `HashCode` and `string.GetHashCode` seed per process. Each field has a fixed byte order and a length where its size varies, and a numeric key folds NaN payloads and signed zero:
+Persisted noncryptographic keys hash canonical bytes once through `XxHash128.HashToUInt128`, as `HashCode` and `string.GetHashCode` seed per process. Each field has a fixed byte order and a length where its size varies, and a numeric key folds NaN payloads and signed zero:
 
 ```csharp
 internal static class Canonical {
-    extension(XxHash128 digest) {
-        public XxHash128 Integer<T>(T value) where T : unmanaged, IBinaryInteger<T> {
-            Span<byte> field = stackalloc byte[value.GetByteCount()];
-            _ = value.WriteLittleEndian(field);
-            digest.Append(field);
-            return digest;
-        }
+    public static UInt128 Key(Seq<ImmutableArray<byte>> fields) => XxHash128.HashToUInt128([.. fields.SelectMany(static field => field)]);
 
-        public XxHash128 Bytes(ReadOnlySpan<byte> value) {
-            digest.Integer(value.Length).Append(value);
-            return digest;
-        }
+    public static ImmutableArray<byte> Integer<T>(T value) where T : unmanaged, IBinaryInteger<T> =>
+        new byte[value.GetByteCount()] is var field && value.TryWriteLittleEndian(field, out _) ? ImmutableCollectionsMarshal.AsImmutableArray(field) : [];
 
-        public XxHash128 Text(ReadOnlySpan<char> value) {
-            using SpanOwner<byte> bytes = SpanOwner<byte>.Allocate(Encoding.UTF8.GetByteCount(value));
-            _ = Encoding.UTF8.GetBytes(value, bytes.Span);
-            return digest.Bytes(bytes.Span);
-        }
+    public static ImmutableArray<byte> Bytes(ImmutableArray<byte> value) => [.. Integer(value.Length), .. value];
 
-        public XxHash128 Number(double value) => digest.Integer(BitConverter.DoubleToInt64Bits(value switch { double.NaN => double.NaN, 0d => 0d, _ => value }));
-    }
+    public static ImmutableArray<byte> Text(string value) => Bytes(ImmutableCollectionsMarshal.AsImmutableArray(Encoding.UTF8.GetBytes(value)));
+
+    public static ImmutableArray<byte> Number(double value) => Integer(BitConverter.DoubleToInt64Bits(value switch { double.NaN => double.NaN, 0d => 0d, _ => value }));
 }
 ```
 
@@ -312,13 +286,13 @@ internal static class Canonical {
 
 | [INDEX] | [WRONG_FORM]                                                     | [CORRECT_FORM]                                        |
 | :-----: | :--------------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | `ArrayPool<T>.Shared.Rent` with `try/finally` and a manual slice | `using SpanOwner<T>`, or `MemoryOwner<T>` under `use` |
-|  [02]   | `new T[]` scratch per call that never leaves its pass            | Destination written in place, or `SpanOwner<T>`       |
+|  [01]   | `ArrayPool<T>.Shared.Rent` with `try/finally` and a manual slice | `MemoryOwner<T>` under `use`                          |
+|  [02]   | `new T[]` scratch per call that never leaves its pass            | Caller's destination, or `MemoryOwner<T>` under `use` |
 |  [03]   | `for` loop over a float span per element                         | One `TensorPrimitives` call                           |
 |  [04]   | Per-element cast loop between numeric spans                      | `TensorPrimitives.Convert*` call                      |
 |  [05]   | `TensorPrimitives.Max` over a span that can be empty             | `IsEmpty` test returning `Option<T>`                  |
 |  [06]   | Delegate or interface call per element                           | `struct` type argument the JIT specializes            |
-|  [07]   | Item or member per kernel, each with its own loop                | Private generic subclass over a kernel struct         |
+|  [07]   | Item or member per kernel, each with its own body                | Private generic subclass over a kernel struct         |
 |  [08]   | Literal key or byte size per item over an element type           | Facts derived from the type argument                  |
 |  [09]   | Fixed SIMD width selected from processor name                    | Native kernel or runtime-supported vector width       |
 |  [10]   | Branch per pixel on a lane value                                 | `ConditionalSelect` over a comparison mask            |
