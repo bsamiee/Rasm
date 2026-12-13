@@ -12,7 +12,7 @@ import { Array, Console, Effect, FileSystem, Match, Number, Option, Predicate, R
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Arguments = Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString]);
-const Pattern = Schema.TemplateLiteralParser([Schema.String, '*', Schema.String]);
+const decodePattern = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.String, '*', Schema.String]));
 const Subpaths = Schema.Record(Schema.TemplateLiteral(['.', Schema.String]), Schema.Unknown);
 const Manifest = Schema.fromJsonString(
     Schema.Struct({
@@ -61,10 +61,13 @@ const walk = (
                         const inFile = (node: typeof first) => node.getSourceFile() === file;
                         const held = [first, ...rest.filter(inFile)];
                         const [start, end] = [...held, ...(each === target ? [] : declarations(each).filter(inFile))]
-                            .reduce<readonly [number, number]>(([left, right], declaration) => {
-                                const node = isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
-                                return [Math.min(left, node.getStart(file, true)), Math.max(right, node.getEnd())];
-                            }, [Infinity, -Infinity])
+                            .reduce<readonly [number, number]>(
+                                ([left, right], declaration) => {
+                                    const node = isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
+                                    return [Math.min(left, node.getStart(file, true)), Math.max(right, node.getEnd())];
+                                },
+                                [Infinity, -Infinity],
+                            )
                             .map((position) => file.getLineAndCharacterOfPosition(position).line + 1);
                         const summary = Option.orElse(firstLine(checker.getDocumentationCommentOfSymbol(each)), () => firstLine(checker.getDocumentationCommentOfSymbol(target)));
                         return Result.succeed([each.name, Array.dedupe(held.map((node) => SyntaxKind[node.kind])).join('+'), `${relative(process.cwd(), file.fileName)}:${start}-${end}`, Option.getOrElse(summary, () => '')].join('\t'));
@@ -117,15 +120,11 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
                               Option.getOrElse(() => ({ '.': exports })),
                               Record.toEntries,
                           ),
-                          ([key, value]) => Option.match(Schema.decodeUnknownOption(Pattern)(key), { onNone: () => Result.fail({ key, value }), onSome: ([head, , tail]) => Result.succeed({ head, tail, value }) }),
+                          ([key, value]) => Option.match(decodePattern(key), { onNone: () => Result.fail({ key, value }), onSome: ([head, , tail]) => Result.succeed({ head, tail, value }) }),
                       );
-                      const decodePattern = Schema.decodeUnknownOption(Pattern);
-                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.getSomes(leaves(value).map((leaf) => decodePattern(leaf))).map(([from, , to]) => ({ head, tail, from: from.replace(/^\.\//, ''), to })));
+                      const patterns = wildcards.flatMap(({ head, tail, value }) => Array.getSomes(leaves(value).map((leaf) => decodePattern(leaf))).map(([from, , to]) => ({ head, tail, from: from.replace(/^\.\//u, ''), to })));
                       const globbed = yield* Effect.forEach(patterns, ({ head, tail, from, to }) =>
-                          Effect.map(
-                              fs.glob(posix.join(posix.dirname(`${from}*`), '**', `*${to}`), { root: dirname(manifest) }),
-                              (matches) => matches.filter((match) => match.startsWith(from) && match.endsWith(to)).map((match) => `${head}${match.slice(from.length, match.length - to.length)}${tail}`),
-                          ),
+                          Effect.map(fs.glob(posix.join(posix.dirname(`${from}*`), '**', `*${to}`), { root: dirname(manifest) }), (matches) => matches.filter((match) => match.startsWith(from) && match.endsWith(to)).map((match) => `${head}${match.slice(from.length, match.length - to.length)}${tail}`)),
                       );
                       return [...literals.filter(({ value }) => value !== null).map(Struct.get('key')), ...globbed.flat()].map((subpath) => posix.join(name, subpath));
                   })
@@ -133,20 +132,23 @@ Schema.decodeUnknownEffect(Arguments)(process.argv.slice(2)).pipe(
             const located = Array.getSomes(
                 Array.dedupe(specifiers)
                     .filter((entry) => entry !== specifier)
-                    .map((entry) => Option.map(Option.fromUndefinedOr(locate(entry)), ({ resolvedFileName: file }) => ({ entry, file }))),
+                    .map((entry) => Option.map(Option.fromUndefinedOr(locate(entry)), ({ resolvedFileName }) => ({ entry, resolvedFileName }))),
             );
-            const entries = Array.dedupeWith([{ entry: specifier, file: root.resolvedFileName }, ...located], (left, right) => left.file === right.file);
-            const files = entries.map(Struct.get('file'));
+            const entries = Array.dedupeWith([{ entry: specifier, resolvedFileName: root.resolvedFileName }, ...located], (left, right) => left.resolvedFileName === right.resolvedFileName);
+            const files = entries.map(Struct.get('resolvedFileName'));
             const { checker } = api.createProgram(files, options).getProject();
-            const groups = Array.dedupeWith(
-                Array.zip(entries, checker.getSymbolOfSourceFile(files)).flatMap(([{ entry }, module]) => (module === undefined ? [] : walk(checker, { entry, label: entry, module, ancestors: new Set() }))),
-                (left, right) => left.key === right.key,
-            ).filter(({ rows }) => Array.isReadonlyArrayNonEmpty(rows));
+            const groups = yield* Effect.fromOption(
+                Option.liftPredicate(
+                    Array.dedupeWith(
+                        Array.zip(entries, checker.getSymbolOfSourceFile(files)).flatMap(([{ entry }, module]) => (module === undefined ? [] : walk(checker, { entry, label: entry, module, ancestors: new Set() }))),
+                        (left, right) => left.key === right.key,
+                    ).filter(({ rows }) => Array.isReadonlyArrayNonEmpty(rows)),
+                    Array.isReadonlyArrayNonEmpty,
+                ),
+                ExportsError.of({ _tag: 'Empty' }, specifier),
+            );
             const members = Number.sumAll(groups.map(({ rows }) => rows.length));
             const folder = join(tmpdir(), 'exports', `${name}@${version}`);
-            if (members === 0) {
-                return yield* ExportsError.of({ _tag: 'Empty' }, specifier)();
-            }
             yield* Effect.forEach(groups, ({ label, rows }) => Effect.andThen(fs.makeDirectory(dirname(join(folder, label)), { recursive: true }), fs.writeFileString(join(folder, `${label}.tsv`), `${rows.join('\n')}\n`)), { discard: true });
             const [listed, others] = Array.partition(groups, (group) => (group.entry === specifier ? Result.succeed(group) : Result.fail(group)));
             const rest = Record.toEntries(Array.groupBy(others, Struct.get('entry')));
