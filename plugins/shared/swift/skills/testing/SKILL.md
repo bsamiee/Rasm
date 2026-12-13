@@ -1,11 +1,11 @@
 ---
 name: testing
-description: "Use when writing, running, or reviewing Swift tests, covering which tests to keep, Swift Testing suites, traits, expectations, arguments, controlled time and executors, streams, actors, cancellation, doubles, exit tests, generated inputs, snapshots, hosted views, macro tests, Metal shaders, benchmarks, and failure output of swift test and xcodebuild"
+description: "Use when writing, running, or reviewing Swift tests, covering which tests to keep, Swift Testing suites, traits, expectations, arguments, controlled time and executors, streams, actors, cancellation, doubles, exit tests, attachments, tag selection, generated inputs, snapshots, hosted views and UI tests, macro tests, Metal shaders, benchmarks, and failure output of swift test and xcodebuild"
 ---
 
 # [SWIFT_TESTING]
 
-Swift 6.4 tests under Swift Testing, run by `swift test` or `xcodebuild`. Stated behavior holds in Swift 6 language mode with every upcoming feature, strict memory safety, and warnings as errors. Use `code:test` for oracle choice and test-first order. Use `swift:coding` for code rules that tests keep. Use `swift:build` for manifests, workspaces, and test products. Use `swift:debugging` for a failure with no cause in its output.
+Tests under Swift Testing, run by `swift test` or `xcodebuild`. Stated behavior holds in Swift 6 language mode with every upcoming feature, strict memory safety, and warnings as errors. Swift Testing 6.5 members (`.taskLocal`, `#Testing::sourceLocation`, encoded attachments, tag filters) come with the Swift 6.5 toolchain, as Xcode 27.3 links Swift Testing 6.4. Use `code:test` for oracle choice and test-first order, `swift:coding` for code rules that tests keep, `swift:build` for manifests and test products, and `swift:debugging` for a failure with no cause in its output or a sanitizer run.
 
 Tests use each module below before a hand-written equivalent:
 
@@ -21,8 +21,9 @@ Tests use each module below before a hand-written equivalent:
 |  [08]   | Generated inputs                 | `PropertyBased`                               | `x-sheep/swift-property-based`       |
 |  [09]   | Snapshots                        | `SnapshotTesting`, `InlineSnapshotTesting`    | `pointfreeco/swift-snapshot-testing` |
 |  [10]   | Macro expansions                 | `SwiftSyntaxMacrosTestSupport`                | `swiftlang/swift-syntax`             |
-|  [11]   | App Intents                      | `AppIntentsTesting` in a UI testing bundle    | Xcode                                |
-|  [12]   | Benchmarks                       | `Benchmark`                                   | `ordo-one/benchmark`                 |
+|  [11]   | App and its interface            | `XCUIAutomation` in a UI testing bundle       | Xcode                                |
+|  [12]   | App Intents                      | `AppIntentsTesting` in a UI testing bundle    | Xcode                                |
+|  [13]   | Benchmarks                       | `Benchmark`                                   | `ordo-one/benchmark`                 |
 
 [REFERENCES]:
 - [01]-[GENERATED](references/generated.md): Property checks, from generators and shrinking to models and seeded randomness
@@ -94,8 +95,10 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 |  [04]   | One server or process for a suite      | `TestScoping` trait, `isRecursive` as defaulted | Once around it, `testCase` `nil`    |
 |  [05]   | Costly value nothing mutates           | `static let`                                    | Once per process                    |
 |  [06]   | Check before any test starts           | `Trait.prepare(for:)`                           | Once per item, a throw fails it     |
+|  [07]   | Task-local value with no cleanup       | `.taskLocal(Owner.$value, withValue: <value>)`  | Once per case of every nested suite |
 
 - `isRecursive` defaults to `false`, so a folder trait without it hands every parallel case of its suite one folder
+- `.taskLocal` computes its value for each scope and runs no teardown, so a folder or server keeps a `TestScoping` trait
 - Shared fixtures split into a framework-free target release benchmarks link, and one importing `Testing` for traits and snapshot strategies
 - `performing` takes `@concurrent` under `NonisolatedNonsendingByDefault`, as a type without it satisfies no requirement
 - Task locals reach `async let`, groups, and `Task { }`, while `Task.detached` and dispatch callbacks read their default, so that default is `nil`
@@ -105,7 +108,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 - `@MainActor` goes on tests that need it, as a suite under it runs its synchronous parts one after another
 - `.timeLimit` counts whole minutes and cancels the test's task, and a body ignoring cancellation keeps the run alive past it
 - `.enabled(if:)` fits a condition no test controls (GPU family, privacy grant), and a skip leaves the run green, so its job asserts a test count
-- `.tags(.gpu)` on a suite reaches its tests, and test plans select by tag where `swift test` has no such option
+- `.tags(.gpu)` on a suite reaches its tests, which `swift test --filter tag:gpu` and a plan's `selectedTags` both select
 
 ## [03]-[EXPECTATIONS]
 
@@ -130,7 +133,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
     #expect(refusal.reason.is(\.count))
 }
 
-func expectOrdered(_ keys: [Int], _ location: SourceLocation = #_sourceLocation) {
+func expectOrdered(_ keys: [Int], _ location: SourceLocation = #Testing::sourceLocation) {
     let misplaced = keys.adjacentPairs().filter { $0 > $1 }.map(\.0)
     #expect(misplaced == [], sourceLocation: location)
 }
@@ -138,7 +141,7 @@ func expectOrdered(_ keys: [Int], _ location: SourceLocation = #_sourceLocation)
 
 - `#require` stands before a line that reads its value, and `#expect` elsewhere, so one run lists every wrong field
 - Errors leaving a test body are recorded at its `@Test` line, so a step with an expected failure states it through `#expect(throws:)`
-- Expectation helpers take `SourceLocation`, as their failures otherwise all name one line of the helper
+- Expectation helpers take `SourceLocation`, or their failures all name one line of the helper, and Swift Testing 6.4 spells `#_sourceLocation`
 - Expectations in a function that `Task.detached` or a dispatch callback calls are recorded for `Test «unknown»`, and their own test reports a pass
 - Tasks still running at the end of a run lose their expectations, so a test awaits every task and checks values it returned
 - `isApproximatelyEqual(to: 0)` refuses `1e-30`, as its default tolerance is relative, so a zero takes `absoluteTolerance:`
@@ -378,23 +381,26 @@ Exit tests run their body in a child process and judge how it ends, so a precond
 - Returning from the body is success, so `.failure` turns red once an edit removes the precondition
 - Release builds trap in `precondition` with no text and keep the text of `fatalError`, so a test compares the exit and leaves the message unread
 - `observing: [\.standardErrorContent]` fills that field of its result, and an unlisted stream is empty
-- `SWIFT_BACKTRACE=enable=yes` in the environment makes each child write a crash report first, which takes seconds, so test runs set `enable=no`
+- `SWIFT_BACKTRACE=enable=yes` makes each exit test's child write a crash report before it ends, which adds seconds per test
 - Throwing and optional initializers take ordinary tests, so exit tests cover a caller's broken promise alone
 
-`Attachment.record(image, named: "actual.png")` keeps evidence an expectation cannot print (a rendered image, refused bytes), and an image compiles once its file imports `AppKit` or `CoreGraphics`. `xcodebuild` stores it in its result bundle, while `swift test` discards it without `--attachments-path` naming an existing folder.
+`Attachment.record(image, named: "actual.png")` keeps evidence an expectation cannot print (a rendered image, refused bytes), and an image compiles once its file imports `AppKit` or `CoreGraphics`. `xcodebuild` stores it in its result bundle, while `swift test` discards it without `--attachments-path` naming an existing folder:
+- `Attachment.record(try Attachment(encoding: value, as: .json))` attaches an `Encodable` or `NSSecureCoding` value lacking `Attachable`
+- `.propertyListFormat(.xml)` in place of `.json` writes a property list, and `using: <encoder>` takes a configured encoder
 
 ## [10]-[RUNS]
 
 Packages an Xcode workspace builds run their tests through `xcodebuild test -workspace <workspace> -scheme <Package>-Package` and the scheme's default test plan. Packages with no workspace run `swift test`, which builds every test target and runs each in its own process, and a filter narrows the run alone:
 
 ```sh
-export TASK_MEGA_YIELD_COUNT=0 SWIFT_BACKTRACE=enable=no
+export TASK_MEGA_YIELD_COUNT=0
 swift test list
 swift test --filter '^<Target>\.<Suite>/<test>'
+swift test --filter 'tag:<regex>' --skip 'tag:<regex>'
 swift test --skip-build --filter '<test>' --repeat-until fail --maximum-repetitions 500
-swift test --enable-code-coverage
+swift test --enable-coverage --coverage-format json --coverage-format html
 jq -r '.data[0].files[] | select(.filename | contains("/Sources/<Target>/")) | .filename as $file
-  | .segments[] | select(.[2] == 0 and .[3] and .[4]) | "\($file):\(.[0]):\(.[1])"' "${ swift test --show-codecov-path;}"
+  | .segments[] | select(.[2] == 0 and .[3] and .[4]) | "\($file):\(.[0]):\(.[1])"' "${ swift test --show-coverage-path json;}"
 ```
 
 Output phrases name their cause:
@@ -413,6 +419,9 @@ Output phrases name their cause:
 |  [10]   | Green alone, red in a whole run           | Shared state                               | `--no-parallel`                            |
 
 - Green under `--no-parallel` means tests overlap on one value, and red means an earlier test left a value behind
+- Filters OR together, so an AND of tags takes one run per tag, and `id:<regex>` matches a name holding `tag:` as text
+- `--coverage-format html` writes a report a person reads, `json` and `lcov` feed scripts, and `-Xcov` passes a flag on to `llvm-cov`
+- `--event-stream-output-path <file>` writes each event as JSON lines, issue metadata included, which a job reads in place of console text
 - Coverage prints the start of each region no test reached, which is a branch missing its case, and a region reached is no proof of a check
 - Summary lines name each target that failed, XCTest and Swift Testing apart
 - `--xunit-output x.xml` writes Swift Testing results to `x-swift-testing.xml`, so a job reading `x.xml` alone counts none of them

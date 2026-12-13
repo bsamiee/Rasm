@@ -159,8 +159,9 @@ func transfer(chunks: some AsyncSequence<[UInt8], Never>, acks: some AsyncSequen
 }
 ```
 
-- `reduce`, `first(where:)`, `contains(where:)`, and `allSatisfy(_:)` rethrow a stream's `Failure` as `any Error`
-- Those members over a stream failing with `E` crash compilers under `throws(E)`, `try?`, or a plain `do`-`catch`, and compile under untyped `throws`
+- `reduce`, `first(where:)`, `contains(where:)`, and `allSatisfy(_:)` rethrow a stream's `Failure` or a closure's `E` as `any Error`
+- Those members under `throws(E)`, `try?`, or a plain `do`-`catch` pass type checking, then crash Swift 6.4 code generation and fail in Swift 6.5
+- Typed `forEach` pairs replace them: over a sequence failing with `Never` it throws the operation's `E`, over any other its own `Failure`
 - Actors consume a sendable stream through `await events.reduce(into: ()) { @Sendable _, event in await self.apply(event) }`, one update per element
 - `prefix(while:)` over a failing stream is itself a throwing call and crashes in those places, while its elements keep `Failure`
 - `map`, `filter`, `compactMap`, and `drop(while:)` keep `Failure` under a closure that never throws, and widen it to `any Error` under one that does

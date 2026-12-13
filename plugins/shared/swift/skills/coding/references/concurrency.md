@@ -109,15 +109,23 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 
 ## [05]-[CANCELLATION_SHIELDS_AND_THROWING_TEARDOWN]
 
-`withTaskCancellationShield` hides task cancellation flags inside its scope so mandatory cleanup runs uninterrupted while leaving the outer `Task` cancelled. `defer` bodies cannot throw, so throwing teardown runs shielded after a `Result` captures the body outcome, and a teardown failure replaces the body's:
+`withTaskCancellationShield` hides task cancellation flags inside its scope so mandatory cleanup runs uninterrupted while leaving the outer `Task` cancelled. `defer` bodies cannot throw, so a cleanup that can fail (a temporary folder, a descriptor) runs shielded after a `Result` captures the body outcome, and `combine:` keeps both failures:
 
 ```swift
-func withTeardown<Value: Sendable, E: Error>(body: () async throws(E) -> Value, teardown: () async throws(E) -> Void) async throws(E) -> Value {
-    let outcome = await Result { () async throws(E) in try await body() }
-    try await withTaskCancellationShield { () async throws(E) in try await teardown() }
-    return try outcome.get()
+func withTeardown<Value, Failure: Error>(
+    body: () async throws(Failure) -> Value, teardown: () async throws(Failure) -> Void, combine: (Failure, Failure) -> Failure
+) async throws(Failure) -> Value {
+    let outcome = await Result { () async throws(Failure) in try await body() }
+    let cleanup = await withTaskCancellationShield { await Result { () async throws(Failure) in try await teardown() } }
+    return switch (outcome, cleanup) {
+    case (.success(let value), .success): value
+    case (.failure(let failure), .success), (.success, .failure(let failure)): throw failure
+    case (.failure(let operation), .failure(let cleanup)): throw combine(operation, cleanup)
+    }
 }
 ```
+
+- Cleanup failures replacing the body's lose the cause a caller acts on, so `combine:` builds one failure holding both
 
 - Inside `withTaskCancellationShield`, `Task.isCancelled` reads `false` and `clock.sleep` completes normally
 - Child tasks spawned directly inside a shield begin uncancelled; `group.cancelAll()` still cancels children inside that group
@@ -163,23 +171,26 @@ final class Frame {
 @concurrent func processIsolated(_ frame: sending Frame) async -> Int { frame.payload.count }
 ```
 
+- Swift 6.5 runtimes call the handler once at install with the current priority, so a handler acts on a `newPriority` above the one it saw
 - `sending` transfers a non-`Sendable` class instance when the caller performs zero reads or writes after the call
 - Child tasks calling a static member or `init` of a generic `T` need `T: SendableMetatype`, which `Sendable` implies
 - `: ~Sendable` stops inference on a struct, enum, or global-actor class, and any other class infers no `Sendable` without it
 - `isolated deinit` schedules synchronous teardown on the owning actor or `@MainActor` executor when the final reference drops
 - `Task { try await ... }` with its handle dropped fails as `NoUseUnstructuredThrowingTask`, so its body catches, or a caller awaits `value`
 
-## [08]-[ISOLATION_AXES_AND_TARGET_SETTINGS]
+## [08]-[ISOLATION_DEFAULTS]
 
-Target `swiftSettings` decide the isolation rules each module compiles under, so every target takes the first three rows and app targets alone the fourth:
+Target settings (`swift:build`) and file defaults decide where unmarked declarations run:
 
-| [INDEX] | [SETTING]                  | [SWIFTPM_DECLARATION]                                      | [RUNTIME_EFFECT]                             |
-| :-----: | :------------------------- | :--------------------------------------------------------- | :------------------------------------------- |
-|  [01]   | Nonisolated nonsending     | `.enableUpcomingFeature("NonisolatedNonsendingByDefault")` | Nonisolated `async` inherits caller actor    |
-|  [02]   | Infer isolated conformance | `.enableUpcomingFeature("InferIsolatedConformances")`      | Isolated types conform on their actor        |
-|  [03]   | Explicit Sendable error    | `.treatWarning("ExplicitSendable", as: .error)`            | Rejects missing `Sendable` on public types   |
-|  [04]   | Default MainActor          | `.defaultIsolation(MainActor.self)`                        | Unmarked declarations run on `MainActor`     |
+| [INDEX] | [DEFAULT]                           | [UNMARKED_DECLARATIONS]                                   |
+| :-----: | :---------------------------------- | :-------------------------------------------------------- |
+|  [01]   | `NonisolatedNonsendingByDefault`    | Nonisolated `async` functions run on their caller's actor |
+|  [02]   | `InferIsolatedConformances`         | Conformances of isolated types hold on their actor        |
+|  [03]   | `.defaultIsolation(MainActor.self)` | Every declaration of the target runs on `MainActor`       |
+|  [04]   | `default @MainActor` in a file      | Every top-level declaration of the file runs there        |
+|  [05]   | `default nonisolated` in a file     | File stays off a target's `MainActor` default             |
 
-- `nonisolated struct Model: Codable` decodes off the main actor under `.defaultIsolation(MainActor.self)`, where a plain one conforms on `MainActor`
+- `nonisolated struct Model: Codable` decodes off the main actor under a `MainActor` default, where a plain one conforms on `MainActor`
 - Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter
 - `@concurrent` implies `nonisolated` and cannot combine with `@MainActor`, `isolated` parameters, or `@isolated(any)`
+- Actors conform to global-actor-isolated protocols and infer no `@MainActor` from a protocol or property wrapper, so their statics stay nonisolated

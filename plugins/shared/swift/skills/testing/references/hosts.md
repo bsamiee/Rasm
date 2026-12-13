@@ -76,22 +76,23 @@ Grants belong to the process macOS holds responsible, which is the terminal or e
 
 ## [05]-[APP_INTENTS]
 
-`AppIntentsTesting` runs intents by name in the launched app, out of the test's process, so it stands in a UI testing bundle signed by the app's team:
+`AppIntentsTesting` runs intents by name in the launched app, out of the test's process, so it stands in a UI testing bundle signed by the app's team, and Xcode 27.3 runs Swift Testing suites there beside `XCUIAutomation`:
 
 ```swift
 import AppIntentsTesting
-import XCTest
+import Testing
+import XCUIAutomation
 
-final class OrderIntentTests: XCTestCase {
+@MainActor @Suite struct OrderIntentTests {
     let definitions = IntentDefinitions(bundleIdentifier: "com.example.shop")
 
-    override func setUp() async throws { await XCUIApplication().launch() }
+    init() { XCUIApplication().launch() }
 
-    func testPlacedOrderIsFound() async throws {
+    @Test func placedOrderIsFound() async throws {
         try await definitions.intents["ResetOrders"].makeIntent().run()
         let placed: AnyAppEntity = try await definitions.intents["PlaceOrder"].makeIntent(item: "Tea", count: 2).run().value
         let found = try await definitions.entities["OrderEntity"].entities(matching: "Tea")
-        XCTAssertEqual(found, [placed])
+        #expect(found == [placed])
     }
 }
 ```

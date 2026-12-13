@@ -127,7 +127,7 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 ```
 
 - `do throws(E)` binds `error` as `E` in `catch` with no cast, `catch where` answers one reason, and `throw .init(...)` infers `E`
-- Host failures convert once: `catch` throws the domain case holding `error`, and one generic function over `() throws -> T` serves every such call
+- Host failures convert once through one generic `catching(as:_:)` per error type, its case holding the source error as its own type, never its text
 - Closure literals throw `any Error` unless they state `throws(E) in`, function references keep `E`, and non-throwing closures bind `E` to `Never`
 - `map`, `filter`, `count(where:)`, `mapValues`, `merge`, `Optional.map` and `flatMap`, `Result.get()`, `Result(catching:)`, `Mutex.withLock` keep `E`
 - Throwing right operands of `??`, `&&`, or `||` widen `E`. Switch on presence to keep a default's typed failure
@@ -199,3 +199,7 @@ Each smell names its rebuild:
 |  [12]   | Entry copied out of a dictionary, edited, and stored back       | `merging(_:uniquingKeysWith:)`, `Dictionary(grouping:by:)`             |
 |  [13]   | One case tested across many members (`kind == .archive`)        | `traits` column or closure field per case                              |
 |  [14]   | Protocol per closure, wrapper restating a value's fields        | Struct of closures, `@dynamicMemberLookup` over a key path             |
+|  [15]   | Error case holding a `String` message or subject                | Case holding the source error or domain value, text from a `switch`    |
+|  [16]   | `withUnsafeBytes(of:)` or `withUnsafePointer(to:)` on one value | `RawSpan(bytesOf:)`, `Span(ofOne:)`                                    |
+|  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
+|  [18]   | One attribute repeated on each declaration of a file            | `default @MainActor`, `default @available(...)` at file scope          |

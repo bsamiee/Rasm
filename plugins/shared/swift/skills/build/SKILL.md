@@ -1,28 +1,34 @@
 ---
 name: build
-description: "Use when configuring, building, or packaging Swift packages, Xcode workspaces, app projects, or Metal shaders a package compiles, covering Package.swift settings, xcconfig layering, test plans, compilation caching, build tool plugins, and archive, export, and notarization"
+description: "Use when configuring, building, or packaging Swift packages and Xcode projects, covering toolchain selection, Package.swift settings, compiler features and warning groups, xcconfig layering, workspaces and schemes, build caches and traces, build tool plugins, Metal shader builds, and archive, export, and notarization"
 ---
 
 # [SWIFT_BUILD]
 
-Swift 6.4 packages and Xcode 27 workspaces for macOS 27, built by `xcodebuild` or `swift build`. Use `swift:testing` for test selection and runs, `swift:debugging` for sanitizer and optimizer runs, `cpp:build` for CMake and C-family packages, and `cpp:metal` for shader code.
+Swift packages and Xcode workspaces for macOS 27, built by `xcodebuild` or `swift build`. Use `swift:testing` for test plans, selection, and runs, `swift:debugging` for sanitizer and optimizer builds, `cpp:build` for CMake and C-family packages, and `cpp:metal` for shader code.
 
-## [01]-[MANIFEST]
+## [01]-[TOOLCHAIN]
 
-One root manifest declares every module, and target rows are data: a catalog maps each product name to its package, and suites derive from their subjects:
+Xcode 27.3 bundles Swift 6.4, and Swift 6.5 comes from a swift.org `.xctoolchain` that `TOOLCHAINS` selects for `swift`, `xcrun`, and `xcodebuild` alike:
+
+```sh
+export TOOLCHAINS="${ plutil -extract CFBundleIdentifier raw <toolchain>.xctoolchain/Info.plist;}"
+xcrun swift --version
+```
+
+- `swift-tools-version: 6.5` manifests fail under Xcode's own Swift 6.4, so every build of one names the 6.5 toolchain
+- `EXTERNAL_TOOLCHAINS_DIR` adds a folder of toolchains beside `~/Library/Developer/Toolchains` and `/Library/Developer/Toolchains`
+- Snapshot compilers carry assertions and accept experimental features every release compiler refuses, which `-print-supported-features` omits
+- `--build-system swiftbuild` is the SwiftPM default, and `native` and `xcode` are deprecated
+
+## [02]-[MANIFEST]
+
+One root manifest declares every module, and target rows are data: a catalog maps each product name to its package, package defaults hold every setting, and suites derive from their subjects:
 
 ```swift
-// swift-tools-version: 6.4
+// swift-tools-version: 6.5
 import PackageDescription
 
-let swiftSettings: [SwiftSetting] = [
-    .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"),
-    .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
-    .enableExperimentalFeature("CoroutineAccessors"), .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
-    .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
-    .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
-]
-let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 let catalog: [(dependency: Package.Dependency, products: [String])] = [
     (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]),
     (.package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"), ["CustomDump"])
@@ -42,52 +48,69 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 func suite(of subject: Target, _ dependencies: [String]) -> Target {
-    .testTarget(
-        name: "\(subject.name)Tests", dependencies: ([subject.name, "CustomDump"] + dependencies).map(dependency), path: subject.path.map { path in "tests/\(path)" },
-        swiftSettings: swiftSettings, linkerSettings: linkerSettings)
+    .testTarget(name: "\(subject.name)Tests", dependencies: ([subject.name, "CustomDump"] + dependencies).map(dependency), path: subject.path.map { path in "tests/\(path)" })
 }
 
 let modules: [(target: Target, suite: [String]?)] = [
-    (.target(name: "Core", dependencies: ["Algorithms"].map(dependency), path: "libs/core", swiftSettings: swiftSettings), []),
-    (.target(name: "Store", dependencies: ["Core"].map(dependency), path: "libs/store", swiftSettings: swiftSettings), ["Algorithms"])
+    (.target(name: "Core", dependencies: ["Algorithms"].map(dependency), path: "libs/core"), []),
+    (.target(name: "Views", dependencies: ["Core"].map(dependency), path: "libs/views", swiftSettings: [.defaults, .defaultIsolation(MainActor.self)]), nil)
 ]
 
 let package = Package(
-    name: "<Package>", platforms: [.macOS(.v27)], products: modules.map { module in .library(name: module.target.name, targets: [module.target.name]) },
-    dependencies: catalog.map(\.dependency), targets: modules.map(\.target) + modules.compactMap { module in module.suite.map { suite(of: module.target, $0) } })
+    name: "<Package>", platforms: [.macOS(.v27)],
+    defaultSwiftSettings: [
+        .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"),
+        .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+        .enableExperimentalFeature("CoroutineAccessors"), .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
+        .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
+        .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
+    ],
+    defaultLinkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"])],
+    products: modules.map { module in .library(name: module.target.name, targets: [module.target.name]) }, dependencies: catalog.map(\.dependency),
+    targets: modules.map(\.target) + modules.compactMap { module in module.suite.map { suite(of: module.target, $0) } })
 ```
 
-- Settings apply by kind: every Swift target takes the shared `swiftSettings`, and each test, executable, macro, or dynamic library `linkerSettings`
-- Products derive from the module rows, so a new module is one row with its suite's extra dependencies, or `nil` for none
+- Package defaults reach each target that omits a settings array, `[.defaults, <setting>]` adds to them, and `[]` opts a target out
+- `.defaults` takes no condition, and a setting stated twice resolves to its last value
+- Products derive from module rows, so a new module is one row with its suite's extra dependencies, or `nil` for none
 - Traits enabled by another trait's `enabledTraits` stay out of `traits:`, which names `.defaults` and the traits nothing else turns on
 - SwiftPM processes `.xcstrings` and `.xcassets` with no `resources:` row and skips `.xcodeproj` folders, so neither appears in a target row
 - `unsafeFlags` refuses a package as a versioned dependency of another, so a published library keeps them out of the targets its products name
-- Tools 6.5 adds `defaultSwiftSettings`, `defaultLinkerSettings`, and the `.defaults` placeholder (SE-0540), which replace the by-kind mapping
-- SwiftPM compilation caching with a size limit (SE-0547) arrives with the same toolchain, which `TOOLCHAINS` selects ahead of Xcode's
+- `.anyAppleOS(.v27)` states one minimum for every Apple platform in place of a row per platform
+- Mixed Swift and C targets compile both, and `.bridgingHeader("<header>.h", visibility: .internal)` hands C declarations to their Swift files
+- Library targets take `.internal` bridging headers alone, so a C interface clients import stays a C target with its module map
+- `.macro` targets take `publicHeadersPath` and `cSettings`, and `.testTarget` takes C settings, where a C helper target stood beside each
 
-## [02]-[SETTINGS]
+## [03]-[SETTINGS]
 
-`xcrun swiftc -print-supported-features` prints every upcoming and experimental feature the compiler accepts, upcoming ones with the language mode that turns them on:
+`xcrun swiftc -print-supported-features` prints every upcoming and experimental feature a release compiler accepts, upcoming ones with the language mode that turns them on:
 
-| [INDEX] | [NEED]                     | [SETTING]                                                                      |
-| :-----: | :------------------------- | :----------------------------------------------------------------------------- |
-|  [01]   | Swift 7 semantics          | `.enableUpcomingFeature` for each feature `enabled_in` 7                       |
-|  [02]   | Lifetime and yield syntax  | `.enableExperimentalFeature("Lifetimes")`, `("CoroutineAccessors")`            |
-|  [03]   | Warnings as errors         | `.treatAllWarnings(as: .error)`, `.treatWarning("<Group>", as: .error)`        |
-|  [04]   | C-family warnings          | `cSettings` or `cxxSettings` `.treatAllWarnings(as: .error)`, `.enableWarning` |
-|  [05]   | Unsafe constructs marked   | `.strictMemorySafety()`                                                        |
-|  [06]   | App code on the main actor | `.defaultIsolation(MainActor.self)`                                            |
-|  [07]   | Soft-deprecated API        | `.unsafeFlags(["-warn-soft-deprecated"])`                                      |
-|  [08]   | Slow type checks           | `-Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend <ms>`        |
+| [INDEX] | [NEED]                       | [SETTING]                                                                      |
+| :-----: | :--------------------------- | :----------------------------------------------------------------------------- |
+|  [01]   | Swift 7 semantics            | `.enableUpcomingFeature` for each feature `enabled_in` 7                       |
+|  [02]   | Lifetime and yield syntax    | `.enableExperimentalFeature("Lifetimes")`, `("CoroutineAccessors")`            |
+|  [03]   | C arrays as `InlineArray`    | `.enableExperimentalFeature("ModernImportedCArrays")`                          |
+|  [04]   | Field moves in `deinit`      | `.enableExperimentalFeature("MutateAndConsumeInDeinit")`                       |
+|  [05]   | Arithmetic in raw values     | `.enableExperimentalFeature("LiteralExpressions")`                             |
+|  [06]   | Warnings as errors           | `.treatAllWarnings(as: .error)`, `.treatWarning("<Group>", as: .error)`        |
+|  [07]   | Typed failures outside tests | `.treatWarning("UntypedThrows", as: .error)` on every target but a suite       |
+|  [08]   | C-family warnings            | `cSettings` or `cxxSettings` `.treatAllWarnings(as: .error)`, `.enableWarning` |
+|  [09]   | Unsafe constructs marked     | `.strictMemorySafety()`                                                        |
+|  [10]   | Every file on the main actor | `.defaultIsolation(MainActor.self)`                                            |
+|  [11]   | Soft-deprecated API          | `.unsafeFlags(["-warn-soft-deprecated"])`                                      |
+|  [12]   | Slow type checks             | `-Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend <count>`     |
 
 - Features `enabled_in` 6 restate Swift 6 mode, so a manifest names only those of the next mode
 - `StrictLanguageFeatures` is the group of an unknown or misspelled feature name, so its error stops a typo that would enable nothing
-- `LiteralExpressions` in Swift 6.4 refuses string raw values (`case key = "<Key>"`: not supported in a literal expression), so it stays off
+- `.treatWarning` turns on groups off by default (`UntypedThrows`, `ExplicitSendable`), and `throws(any Error)` states an open failure on purpose
+- Swift 6.4 refuses string raw values under `LiteralExpressions` (`not supported in a literal expression`) and Swift 6.5 accepts them
+- Target defaults put whole modules on the main actor, and a file of another module takes `default @MainActor` in place of a split target
+- `-warn-long-expression-type-checking=<ms>` counts milliseconds that move with machine load, where the scope count stays equal everywhere
 - `.enableWarning("all")` and `.enableWarning("extra")` give C targets `-Wall -Wextra` beside their warnings-as-errors setting
 - `CLanguageStandard` tops at `.c2x` and `CXXLanguageStandard` at `.cxx2b`, so a C++26 target sets `cxxSettings: [.unsafeFlags(["-std=c++26"])]`
-- Swift's Clang importer reads no `cLanguageStandard`, so `swiftSettings` add `-Xcc -std=c2x` beside it, or headers parse as `gnu11`
+- Swift's Clang importer reads no `cLanguageStandard`, so Swift settings add `-Xcc -std=c2x` beside it, or headers parse as `gnu11`
 
-## [03]-[XCCONFIG]
+## [04]-[XCCONFIG]
 
 `XCODE_XCCONFIG_FILE` names an xcconfig that `xcodebuild` lays over every target, package targets included, so it owns the settings a manifest cannot state:
 
@@ -106,45 +129,55 @@ MTL_MATH_MODE[target=<Target>] = RELAXED
 - `ARCHS = arm64` matches macOS 27, which runs on Apple silicon alone, where `ARCHS_STANDARD` still lists `x86_64`
 - `SWIFT_WARNINGS_AS_ERRORS_GROUPS = <Group> <Group>` is the typed form of `-Werror <Group>` pairs in `OTHER_SWIFT_FLAGS`
 - `SWIFT_APPROACHABLE_CONCURRENCY = YES` turns on the approachable concurrency upcoming features in one row
+- `SWIFT_PACKAGE_NAME` set to a package's identity joins an Xcode target to that package's `package` access, as SwiftPM passes it as `-package-name`
 - `PRODUCT_BUNDLE_IDENTIFIER = <prefix>.$(PRODUCT_NAME:rfc1034identifier:lower)` derives each app's identifier from its product name
 - SwiftPM gives package targets Debug `-Onone` and `-O0`, so the Debug optimization rows belong to the app xcconfig
 - `COMPILATION_CACHE_LIMIT_SIZE` wins over the `org.swift.swift-build` `CompilationCachingDiskSizeLimit` default, so the cap stays in the file
-- Cache keys include the build folder path, so hits need one DerivedData path, and a workspace settings file turns no caching on
+- Xcode cache keys include the build folder path, so hits need one DerivedData path, and a workspace settings file turns no caching on
 - Projects in the JSON `project.xcproj` format are formatted by `xcrun xcprojformatter` and read by `apple/xcode-project-format`
 
-## [04]-[WORKSPACE]
+## [05]-[WORKSPACE]
 
 Workspaces holding the root package and each app project build every package module once, where separate projects clone and compile packages again:
 
 ```sh
 xcodebuild build -workspace <workspace> -scheme <Package>-Package -destination 'platform=macOS' -onlyUsePackageVersionsFromResolvedFile
 xcodebuild build-for-testing -workspace <workspace> -scheme <Package>-Package -destination 'platform=macOS' -testProductsPath <build>.xctestproducts
-xcodebuild test -workspace <workspace> -scheme <Package>-Package -enableAddressSanitizer YES -enableUndefinedBehaviorSanitizer YES
-xcodebuild test -workspace <workspace> -scheme <Package>-Package -enableThreadSanitizer YES
 ```
 
 - `contents.xcworkspacedata` holds one `group:` reference to the package folder and one to each `*.xcodeproj` that depends on it
 - Shared `<Package>-Package.xcscheme` under the workspace's `xcshareddata/xcschemes` replaces the generated scheme and names its default test plan
 - Scheme build entries and plan `testTargets` list every target, so a generator derives both from the manifest and neither takes a hand edit
-- Test plans hold one configuration, as each configuration reruns every test, and sanitizers stay command switches
 - Workspace `xcshareddata/swiftpm/Package.resolved` links to the root lock, so `-onlyUsePackageVersionsFromResolvedFile` builds from one lock
-- `@testable import` needs `-enable-testing`, which release builds omit, so `swift build -c release --build-tests` refuses it
 
-## [05]-[SWIFTPM]
+## [06]-[SWIFTPM]
 
 `--scratch-path <cache>/swiftpm/<package>/.build` keeps each package's build outside its tree, and products sit at `<scratch>/out/Products/<Configuration>`:
 
 ```sh
 swift build --package-path <package> --scratch-path <cache>/swiftpm/<package>/.build -c release
 swift package --package-path <package> --scratch-path <cache>/swiftpm/<package>/.build --experimental-skip-acquiring-lock dump-package
+swift package build-cache configure --global --enable-caching --size-limit <size>
+swift build --package-path <package> --trace-events-file <trace>.json --enable-task-backtraces
 ```
 
 - `--show-bin-path` leaves a swift-driver temporary folder behind each call, so scripts derive the products folder from the scratch path
 - `--experimental-skip-acquiring-lock` reads a manifest while a build holds the scratch lock
+- `build-cache configure --global` writes one cache for every package, and `get-configuration` prints the one a build takes
+- Prefix mapping comes on with the cache, so copies of a package at different paths share outputs
+- `--enable-build-cache-diagnostic-remarks` prints each hit and miss, which tells a cache that never hits from one that is cold
+- `--trace-events-file` writes Trace Event Format JSON of every task, and `--enable-task-backtraces` adds why each one ran
 
-## [06]-[METAL]
+## [07]-[PLUGINS]
 
-`PackagePlugin` hands a build tool plugin no target build settings. Swift Build runs each plugin command with the target's build-setting environment, so the plugin's tool decodes the `MTL_*` rows as `MetalCompiler.xcspec` maps them, each value in lowercase:
+Build tool plugins read their target through `SourceModuleTarget`, which states `headerSearchPaths`, `publicHeadersDirectoryURL`, `swiftCompilationConditions`, and `clangPreprocessorDefinitions` for Swift and C targets alike:
+- Casts to `SwiftSourceModuleTarget` or `ClangSourceModuleTarget` are deprecated, so under warnings as errors a plugin reads the protocol alone
+- `context.tool(named:)` searches declared dependencies, then directories the host provides
+- Plugins see no other build setting, so a value a plugin's tool needs reaches it through the target's build-setting environment
+
+## [08]-[METAL]
+
+Swift Build compiles `.metal` files a target holds as resources with default flags, and no manifest setting states custom Metal flags or headers of another target, so those take a build tool plugin. Swift Build runs each plugin command with its target's build-setting environment, and the plugin's tool decodes the `MTL_*` rows as `MetalCompiler.xcspec` maps them, each value in lowercase:
 
 | [INDEX] | [SETTING]                 | [VALUES]                  | [FLAGS]                               |
 | :-----: | :------------------------ | :------------------------ | :------------------------------------ |
@@ -165,7 +198,7 @@ swift package --package-path <package> --scratch-path <cache>/swiftpm/<package>/
 - Line tables enlarge a metallib and slow pipeline creation, so `MTL_ENABLE_DEBUG_INFO` takes a value under `[config=Debug]` alone
 - Flags reach `metal` through their owning setting (an `MTL_*` row, a manifest setting, the config file), never an `@file` response file
 
-## [07]-[DISTRIBUTION]
+## [09]-[DISTRIBUTION]
 
 Developer ID releases archive, export, notarize, and staple, then check the image as Gatekeeper reads it:
 

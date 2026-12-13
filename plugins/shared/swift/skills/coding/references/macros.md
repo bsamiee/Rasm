@@ -35,6 +35,7 @@ struct StringifyExpressionMacro: ExpressionMacro {
 - `ExtensionMacro` receives only protocols its type does not already state, so an empty `conformingTo:` returns `[]` in place of a second conformance
 - Macros read syntax with no types, so `T?` is `OptionalTypeSyntax`, while `Optional<T>` and an alias of either are plain identifier types
 - Override `Macro.formatMode` to `.disabled` for verbatim whitespace-sensitive code; `.auto` formats via `SwiftBasicFormat`
+- `FileDefaultDeclSyntax` holds a file default from swift-syntax 605, where a macro in `switch` case position adds an arm to exhaustive switches
 
 ## [02]-[DIAGNOSTICS]
 

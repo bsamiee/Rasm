@@ -20,7 +20,7 @@ xcrun xctrace record --template 'Time Profiler' --no-prompt --time-limit 10s --o
 
 - `--launch` kills its program at the time limit, and `--attach` leaves it running
 - Hangs of an app's main thread record under `--launch` and `--attach` alike
-- `--env <NAME>=<value>` and `--target-stdout -` belong to `--launch`
+- `--env <NAME>=<value>`, `--target-stdout -`, and `--target-stdin <file>` belong to `--launch`
 - Recording starts seconds after the command, so `notifyutil -1 <name>` waits for `--notify-tracing-started <name>` before a script triggers work
 
 Instrument options come from a JSON file that must hold every key of each instrument it names, so write it from the template's own:
@@ -30,7 +30,7 @@ xcrun xctrace record --template 'Time Profiler' --show-recording-options | jq '.
 xcrun xctrace record --template 'Time Profiler' --recording-options <options>.json --no-prompt --time-limit 10s --output <trace> --attach <pid>
 ```
 
-`recordWaitingThreads` samples blocked threads as well, so a call tree weighs time spent waiting in `DispatchSemaphore.wait` or a lock beside time spent running.
+`recordWaitingThreads` samples blocked threads as well, so a call tree weighs time spent waiting in `DispatchSemaphore.wait` or a lock beside time spent running. Allocations, Leaks, and VM Tracker take options the same way.
 
 ## [02]-[READING]
 
@@ -45,7 +45,7 @@ xcrun xctrace triage <trace> --style hangs --limit 3
 - `invert-calltree` puts the function that uses time first with its callers under it, and `--include-source-info` adds files and lines
 - `triage` prints each hang's start and duration, then the `show` command of its time range, which holds frames a short summary leaves out
 - `--time-start 6.4s --duration 900ms` limits any detail to one range and refuses the `00:06.397` form that tables print
-- `--format json` gives a detail to `jq`
+- `--format json` gives a detail to `jq`, and `--format markdown` writes call trees, summaries, and annotated source as a document
 - `--focus <id>` follows a printed row into its samples, tasks, or updates, and repeats
 - `--overview` in place of a detail's rows prints its columns, functions, and filters
 - `list tracks --type 'Process/Thread' <trace>` prints thread tracks, as `toc` shows only their shape
@@ -73,6 +73,7 @@ Async code that is slow with idle processors waits for an executor, which these 
 - High `Enqueued` time beside long holds of one actor is synchronous work inside it, so move that work to a `@concurrent` function
 - Long main actor rows in `Actor Execution` are stalls of the interface, hung or not
 - `addTask(name:)` names rows of every table, where unnamed tasks of one function differ by a number alone
+- `--track 'Swift Tasks' --object-graph 'Task Forest' --format markdown` draws the task tree, and `--seed <id> --depth <n>` narrows it
 
 ## [04]-[SWIFTUI_UPDATES]
 

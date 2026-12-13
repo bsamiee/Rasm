@@ -1,6 +1,6 @@
 # [OWNERSHIP]
 
-Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span`, custom `~Escapable` lifetimes, `borrow`/`mutate` accessors, `Iterable` borrowing iteration, `discard self`, `System.Mach.Port`, and `.strictMemorySafety()`.
+Unique noncopyable containers, `Span`/`RawSpan`/`OutputSpan`/`UTF8Span` and spans of one value, custom `~Escapable` lifetimes, `borrow`/`mutate` accessors, `Iterable` borrowing iteration, `discard self`, `System.Mach.Port`, and `.strictMemorySafety()`.
 
 ## [01]-[UNIQUE_CONTAINERS_AND_SPANS]
 
@@ -24,6 +24,11 @@ func isASCII(_ bytes: Span<UInt8>) -> Bool { (try? UTF8Span(validating: bytes))?
 - `RawSpan.unsafeLoadUnaligned(fromByteOffset:as:)` reads other `BitwiseCopyable` structs under `unsafe` markers
 - `MutableRawSpan.storeBytes(of:toByteOffset:as:_:)` and `OutputRawSpan.append(_:as:_:)` write `ConvertibleToBytes` values in a stated byte order
 - `withTemporaryAllocation` takes stack memory up to 1024 bytes at 16-byte alignment, and heap memory past either limit
+- `Span(ofOne: value)`, `MutableSpan(ofOne: &value)`, `RawSpan(bytesOf: value)`, and `MutableRawSpan(bytesOf: &value)` view one value with no `unsafe`
+- Single-value spans replace `withUnsafeBytes(of:)`, `withUnsafeMutableBytes(of:)`, `withUnsafePointer(to:)`, `withUnsafeMutablePointer(to:)`
+- `MutableSpan.updateAll(copying:)`, `updateSubrange(_:copying:)`, and `updateElements(startingAt:copyingAll:)` copy a run where an element loop stood
+- `updateAll(moving:)` and `updateSubrange(_:moving:)` drain an `OutputSpan`, which moves `~Copyable` elements in place of copying them
+- `Hasher.combine(bytes:)` takes a `RawSpan`, so hashing bytes needs no `withUnsafeBytes`
 
 ## [02]-[CUSTOM_NONESCAPABLE_LIFETIMES]
 
@@ -80,6 +85,7 @@ struct SegmentTable: ~Copyable {
 - Iterators over `rows.span` fail as `lifetime-dependent variable escapes its scope`, so `let span = rows.span` comes first
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
 - Unbound method references on a `~Copyable` type (`Handle.read`) fail to compile; pass a closure (`{ $0.read() }`)
+- Subscript parameters take `borrowing`, `consuming`, and `inout` as function parameters do, and a `~Copyable` key states one of them
 - `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values, which `Array`, `Dictionary`, and tuples refuse
 - `AsyncStream` elements refuse them too, so a handle crosses one in a `final class` over `Mutex<Handle?>` that its reader empties by `take()`
 
@@ -106,6 +112,8 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
 ```
 
 - `discard self` requires all stored properties to be trivially destroyed (`BitwiseCopyable` scalars or non-managed handles)
+- `MutateAndConsumeInDeinit` lets `deinit` mutate and `consume` stored fields, where an `Optional` field stood only for `deinit` to `take()`
+- `deinit` still never consumes `self` whole, so a transfer out of an owner stays a `consuming` method
 - `take()` and `exchange(_:with:)` move a `~Copyable` value out of a stored property, which a plain read refuses, and neither is atomic
 - Keep an owner alive through suspension with `defer { extendLifetime(owner) }` in the async scope
 - SIL ownership verification (`swiftc -O -emit-sil`) catches move-after-consume and partial-move violations missed by `-typecheck`

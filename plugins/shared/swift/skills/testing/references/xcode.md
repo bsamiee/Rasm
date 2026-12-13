@@ -36,7 +36,6 @@ Test plans hold the environment a run needs (`SWIFT_BACKTRACE`, Metal validation
 ```
 
 - Each configuration reruns every selected test, so a plan holds one configuration with its environment in `defaultOptions`
-- Sanitizers are `xcodebuild` switches (`-enableAddressSanitizer YES`, `-enableThreadSanitizer YES`), as Address and Thread refuse one process
 - `testInteropMode` (`none`, `limited` by default, `complete`, `strict`) decides if XCTest API in a Swift Testing test warns, fails, or traps
 - `parallelizationMode: swiftTestingOnly` parallelizes Swift Testing in one process and clones no runner, and `-parallel-testing-enabled` overrides it
 - `testTimeoutsEnabled: true` caps each test at the execution allowance (10 minutes when unset), and `.timeLimit` tightens it per test

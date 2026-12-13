@@ -32,6 +32,7 @@ import Testing
 - `SwiftSyntaxMacrosTestSupport` records Swift Testing issues, and a mismatch prints a line diff followed by the whole expansion
 - `MemberImportVisibility` takes `SwiftSyntaxMacroExpansion` for `MacroSpec` and `SwiftSyntaxMacrosGenericTestSupport` for `DiagnosticSpec`
 - `MacroSpec(type:conformances:)` repeats the list of `@attached(extension, conformances:)`, and `expansion` receives none without it
+- Module-qualified uses (`@Module::Macro`) expand only where `MacroSpec(type:moduleName:)` names that module, from swift-syntax 605
 - Names from `makeUniqueName("value")` expand to `__macro_local_5valuefMu_`, and to `__macro_local_5valuefMu0_` on their second use
 - Declarations written around a call reach `context.lexicalContext`, innermost first, so a macro reading its enclosing type is tested inside one
 - Macro modules build for the host alone, so a suite for another platform places these tests under `#if canImport(WebMacros)`

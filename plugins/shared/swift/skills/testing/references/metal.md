@@ -2,7 +2,61 @@
 
 Kernels and render passes are tested by running them on a device and comparing their output with a plain Swift function over the same input. Use `cpp:metal` for shader code and encoding. Snippets run example functions of one library, which `shaders(on:)` loads as its product does: kernel `shade` writes `input * scale + bias + tint.x` from a `Uniforms` of `scale`, `bias`, and a `float3` `tint`, vertex function `fullscreen` covers the target with one triangle, and fragment function `disc` fills a circle of `center` and `radius` in `(1, 0.5, 0, 1)` with an edge one pixel wide.
 
-## [01]-[DISPATCH]
+## [01]-[DEVICES]
+
+Suites state the capabilities they need as typed trait arguments, and one trait picks the device once, disables the suite through a `ConditionTrait` when no device qualifies, and binds the device for each case:
+
+```swift
+enum MetalCapability: Sendable, Hashable {
+    case family(MTLGPUFamily), textureSampleCount(Int), vertexAmplification(Int), counterSampling(MTLCounterSamplingPoint), raytracing
+
+    func isMet(by device: any MTLDevice) -> Bool {
+        switch self {
+        case .family(let family): device.supportsFamily(family)
+        case .textureSampleCount(let count): device.supportsTextureSampleCount(count)
+        case .vertexAmplification(let count): device.supportsVertexAmplificationCount(count)
+        case .counterSampling(let point): device.supportsCounterSampling(point)
+        case .raytracing: device.supportsRaytracing
+        }
+    }
+}
+
+enum MetalDevice {
+    @TaskLocal static var selected: (any MTLDevice)?
+
+    static func best(meeting needs: [MetalCapability]) -> (any MTLDevice)? {
+        let rank = { (device: any MTLDevice) in [MTLGPUFamily.apple7, .apple8, .apple9, .apple10, .apple11].lastIndex(where: device.supportsFamily) ?? -1 }
+        let devices = MTLCopyAllDevices() + [MTLCreateSystemDefaultDevice()].compactMap(\.self)
+        return devices.filter { device in needs.allSatisfy { $0.isMet(by: device) } }.max { rank($0) < rank($1) }
+    }
+}
+
+struct MetalTrait: SuiteTrait, TestTrait, TestScoping {
+    let needs: [MetalCapability], device: (any MTLDevice)?
+    var isRecursive: Bool { true }
+
+    func prepare(for test: Test) async throws {
+        try await ConditionTrait.enabled(if: device != nil, "No Metal device meets \(needs)").prepare(for: test)
+    }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+        try await MetalDevice.$selected.withValue(device) { try await body() }
+    }
+}
+
+extension Trait where Self == MetalTrait {
+    static func metal(_ needs: MetalCapability...) -> Self { Self(needs: needs, device: MetalDevice.best(meeting: needs)) }
+    static var metal4: Self { .metal(.family(.metal4)) }
+}
+```
+
+- Gates read families and feature queries, never a device name, as virtualized devices on hosted runners report a name and lack features
+- SIMD-group permutes need `.apple6`, and SIMD-group reductions and matrix operations need `.apple7`
+- MetalFX needs take the scaler descriptor's `supportsMetal4FX(_:)` (`MTLFXSpatialScalerDescriptor`, `MTLFXTemporalScalerDescriptor`) as a case
+- Ranking by Apple family picks the strongest qualifying device, and an empty list leaves the suite disabled with its reason
+- Machines holding the hardware run every Metal suite enabled, so a job there counts a skipped Metal test as a failure
+
+## [02]-[DISPATCH]
 
 One helper owns upload, residency, completion, and readback, so every kernel and pass takes one line per test:
 
@@ -66,18 +120,18 @@ extension MTLBuffer {
 - Buffers read before commit feedback arrives hold their contents from before the dispatch
 - Feedback errors report a timeout, memory, or revoked access, while loads from a bad address return zero and stores vanish with no error
 - Buffers missing from the residency set can still read correctly, so shader validation alone finds them
-- Packages compile a `.metal` file under a target's `resources`, and `makeDefaultLibrary(bundle: .module)` loads it with the flags its product runs
+- `makeDefaultLibrary(bundle: .module)` loads the library a package target built, with the flags its product runs
 - Queue and library have no mutable state a test sees, so a suite's cases share them and run in parallel
 
-## [02]-[REFERENCE]
+## [03]-[REFERENCE]
 
 Cases stand at each side of the thread execution width, and an output filled with NaN shows each element no thread wrote:
 
 ```swift
-@Suite(.enabled(if: MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) == true, "needs a Metal 4 device")) struct ShadeTests {
+@Suite(.metal4) struct ShadeTests {
     let gpu: GPU
 
-    init() throws { gpu = try GPU(shaders(on: #require(MTLCreateSystemDefaultDevice()))) }
+    init() throws { gpu = try GPU(shaders(on: #require(MetalDevice.selected))) }
 
     @Test(arguments: [1, 31, 32, 33, 4_097]) func matchesTheReference(count: Int) async throws {
         let input = (0..<count).map { Float($0) * 0.25 - 7 }, output = try gpu.buffer([Float](repeating: .nan, count: count))
@@ -93,7 +147,7 @@ Cases stand at each side of the thread execution width, and an output filled wit
 - `sin` and its family differ from the C library in the last bits, so their tolerance is a multiple of `reference.ulp`
 - Threadgroup kernels take counts below, at, and above one group, and a reduction takes one whose last group is partial
 
-## [03]-[IMAGES]
+## [04]-[IMAGES]
 
 Render passes draw into a float texture, and a reference decides each pixel from its center, so a flipped axis, a shifted origin, or a wrong corner fails:
 
@@ -149,7 +203,7 @@ extension ShadeTests {
 - Source textures enter through `setTexture(_:index:)` under `maxTextureBindCount` and join the residency set
 - SwiftUI `[[stitchable]]` functions draw through `ImageRenderer`, and `Shader.compile(as:)` before it throws for a name that otherwise draws nothing
 
-## [04]-[LAYOUT]
+## [05]-[LAYOUT]
 
 Structures a shader and Swift both declare are compared through pipeline reflection, as a literal size proves neither side:
 
@@ -171,7 +225,7 @@ extension ShadeTests {
 - `SIMD3<Float>` takes 16 bytes as `float3` does, and `packed_float3` takes 12 as a tuple of `Float` does
 - Structures from one C header imported by both sides need no test of layout
 
-## [05]-[VALIDATION]
+## [06]-[VALIDATION]
 
 Out-of-bounds stores leave commit feedback clean and every test green, so a test plan's `defaultOptions.environmentVariableEntries` set `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION`, `MTL_SHADER_VALIDATION_REPORT_TO_STDERR`, and `MTL_SHADER_VALIDATION_ABORT_ON_FAULT` to `1`, and every run of the plan carries them. `swift test` takes the same four from its shell.
 

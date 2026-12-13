@@ -1,6 +1,6 @@
 ---
 name: debugging
-description: "Use when Swift code misbehaves at runtime and its cause is unproven (trap, crash with no message, thrown error, hung task, deadlock, data race, executor violation, leak, wrong value, failure of optimized builds alone, failing or crashing test), covering launches without a window, LLDB on Swift values and tasks, runtime flags, sanitizers, crash reports, memory graphs, Instruments traces, optimizer bisection, and compiler crashes"
+description: "Use when Swift code misbehaves at runtime and its cause is unproven (trap, crash with no message, thrown error, hung task, deadlock, data race, executor violation, leak, wrong value, failure of optimized builds alone, failing or crashing test), covering launches without a window, LLDB on Swift values and tasks, runtime flags, sanitizer runs, crash reports, memory graphs, Instruments traces, optimizer bisection, and compiler crashes"
 ---
 
 # [SWIFT_DEBUGGING]
@@ -66,6 +66,7 @@ codesign --force --sign - --entitlements <dir>/debug.plist <binary>
 - `sample` and `footprint` need nothing of a binary, and LLDB opens each one without that flag
 - Hung release builds without that flag answer `sudo xcrun swift-inspect` as they are, while signing needs a relaunch that loses the hang
 - LLDB compiles expressions with its own Swift, so `xcrun lldb --batch -o version` must print the `swiftlang` build of `xcrun swift --version`
+- `TOOLCHAINS` selects `lldb` and `swift` from one toolchain, so both match under it
 - `xcrun` drops `DYLD_*` variables, so a program that takes one starts by its path
 
 ## [03]-[LAUNCHES]
@@ -113,6 +114,7 @@ xcrun lldb --no-lldbinit --batch -o "settings set target.env-vars $LIBRARIES" -o
 ```
 
 - `<scratch>` is the build's `--scratch-path`, `.build` in the package folder when unset
+- Builds under a `TOOLCHAINS` toolchain run that toolchain's `usr/libexec/swift/pm/swiftpm-testing-helper` in place of Xcode's
 - `$HELPER` without those variables ends in `Fatal error: Failed to open test bundle`, naming the library it missed
 - Both runners hold `get-task-allow`, so `swift-inspect` reads a hung `swift test` under the pid of `pgrep -f swiftpm-testing-helper`
 - Whole bundles run XCTest cases first, then Swift Testing tests in parallel, and `-XCTest` runs no Swift Testing test
@@ -326,12 +328,18 @@ Each report prints its call and stack, then the program continues and exits with
 
 Sanitizers prove each defect they report and nothing about paths a run skipped, and they change timing, so reproduce without one first:
 
-| [INDEX] | [SANITIZER] | [SWIFTPM]            | [XCODEBUILD]                  | [PROVES]                                                            |
-| :-----: | :---------- | :------------------- | :---------------------------- | :------------------------------------------------------------------ |
-|  [01]   | Thread      | `--sanitize=thread`  | `-enableThreadSanitizer YES`  | Unordered accesses to one address, with both stacks                 |
-|  [02]   | Address     | `--sanitize=address` | `-enableAddressSanitizer YES` | Use after free, overflow, and double free, allocation stack printed |
+| [INDEX] | [SANITIZER] | [SWIFTPM]              | [XCODEBUILD]                            | [PROVES]                                                |
+| :-----: | :---------- | :--------------------- | :-------------------------------------- | :------------------------------------------------------ |
+|  [01]   | Thread      | `--sanitize=thread`    | `-enableThreadSanitizer YES`            | Unordered accesses to one address, with both stacks     |
+|  [02]   | Address     | `--sanitize=address`   | `-enableAddressSanitizer YES`           | Use after free, overflow, double free, allocation stack |
+|  [03]   | Undefined   | `--sanitize=undefined` | `-enableUndefinedBehaviorSanitizer YES` | Shifts, overflow, misalignment in C-family code         |
 
-- `swiftc` refuses them together, and `--sanitize=undefined` fails to link a package with a C target
+```sh
+xcodebuild test -workspace <workspace> -scheme <Package>-Package -enableAddressSanitizer YES -enableUndefinedBehaviorSanitizer YES
+xcodebuild test -workspace <workspace> -scheme <Package>-Package -enableThreadSanitizer YES
+```
+
+- Thread and Address refuse one process, so each takes its own run, and `--sanitize=undefined` fails to link a package with a C target
 - `swift build` and `swift test` take a `--scratch-path` of their own for each sanitizer, as a flag change rebuilds each module
 - `swift test` loads a sanitizer into its runner, while a bundle launched through `$AGENT` aborts with `Interceptors are not working`
 - `$AGENT` loads it from `DYLD_INSERT_LIBRARIES="$(xcrun clang --print-file-name=libclang_rt.tsan_osx_dynamic.dylib)"`, or `asan` in that name

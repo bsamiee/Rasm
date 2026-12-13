@@ -1,6 +1,6 @@
 ---
 name: coding
-description: "Use when writing or reviewing Swift, covering pure expression-oriented functions, algebraic types, collections, typed errors, effects, library API, performance, concurrency, and streams"
+description: "Use when writing or reviewing Swift source, covering pure expression-oriented functions, algebraic types, collections, typed errors, effects, file defaults, library API, performance, ownership and spans, concurrency, streams, interoperability, and runtime members macOS 27 lacks"
 ---
 
 # [SWIFT_CODING]
@@ -27,9 +27,9 @@ Functional, expression-oriented Swift with algebraic value types, typed failures
 - [04]-[MACROS](references/macros.md): `SwiftSyntaxMacros` roles, `SwiftDiagnostics`, case switches, tagged enum encoding, stored field tables
 - [05]-[SYSTEM](references/system.md): `FileDescriptor` locks, `Subprocess`, `kqueue` exits, `NetworkListener`, `Configuration`, `ServiceGroup`
 - [06]-[MACOS](references/macos.md): XPC peers, Keychain, post-quantum `CryptoKit`, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`
-- [07]-[INTEROPERABILITY](references/interoperability.md): Swift C++26 bridging, `@objc @implementation`, `@c`, `CFGetTypeID`, `audit_token_t`
+- [07]-[INTEROPERABILITY](references/interoperability.md): C++26, `@objc @implementation`, `@c`, `@section`, C arrays, `CFGetTypeID`, audit tokens
 
-Use `swift:testing` for suites and benchmarks. Use `swift:debugging` for LLDB and Instruments.
+Use `swift:build` for manifests, compiler features, and warning groups, `swift:testing` for suites and benchmarks, and `swift:debugging` for runtime defects.
 
 ## [01]-[FUNCTIONS]
 
@@ -75,7 +75,7 @@ func gather<Root, each Value>(_ roots: [Root], _ paths: repeat KeyPath<Root, [ea
 - Packs sharing an expansion (`(each A, each B)`) take one length
 - `async` closures taking a parameter pack crash the compiler under `NonisolatedNonsendingByDefault`; take the pack as one tuple parameter
 - Closure literals over a generic pack tuple (`Job { values in body(values) }`) crash it or never finish; pass the function (`Job(run: body)`)
-- Value generic parameters take `Int` alone, and a type position refuses arithmetic (`[rows * columns of T]` fails to parse)
+- Value generic parameters take `Int` alone, and a type position refuses arithmetic (`[rows * columns of T]`), `LiteralExpressions` included
 
 ## [02]-[EXPRESSIONS]
 
@@ -269,6 +269,7 @@ Access pattern selects a collection beyond `Array`, `Dictionary`, and `Set`, and
 - `IdentifiedArray.append(_:)` ignores an element with a known ID, `updateOrAppend(_:)` replaces it, and changing an ID through `[id:]` traps
 - `OrderedSet.unordered` compares membership where order is incidental
 - `indices.map { array[$0] }` reads an `InlineArray`, and a `borrowing` parameter passes it without its whole copy
+- `mapKeyedValues { key, value in ... }` maps values beside their keys and keeps the hash table, where `Dictionary(uniqueKeysWithValues:)` rehashes
 
 ## [04]-[ERRORS]
 
@@ -310,56 +311,66 @@ Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 |  [09]   | `Task.sleep(for:)`, `Task.checkCancellation()`                          | `catch` throwing a cancellation case of `E`                  |
 |  [10]   | `MainActor.run`, `TaskLocal.withValue`                                  | Direct typed actor call, or a `Result<T, E>` stored in scope |
 
+- Widening members are `rethrows`, and `map`, `filter`, `count(where:)`, `mapValues`, `Optional.map`, `Mutex.withLock`, `Result` are generic over `E`
+- `??`, `&&`, and `||` take a `rethrows` autoclosure, so a throwing right operand converts as `Result { try a ?? b() }.mapError(Failure.init).get()`
+- Error types adopt a classifying protocol whose `init(_ error: any Error)` returns an error already `Self` unchanged and classifies any other
+- Libraries add a typed overload where a widening member recurs, never a cast at its call site
 - `Task` initializers fix `Failure` at `Never` or `any Error`, so a stored handle is `Task<Result<T, E>, Never>`
 - `catch` after a body failing with `E` holds `error` as `E`, where `catch let error as E` warns and an arm per case never counts as exhaustive
 - `catch let code as Errno` over an untyped body compiles under `throws(E)` only beside a final `catch` for every other error
 
 ### [04.2]-[ERROR_TYPES]
 
-Host failures pass through as themselves where one states the whole failure (`throws(Errno)`), and a struct joins a subject to a reason where callers branch or need the subject. One function converts every host call of its kind, and exhaustive expressions write text and `NSError` bridging:
+Each module states one error type, a `Reason` enum or a struct beside one. Cases hold typed payloads: the source failure as its own type (`Errno`, `DecodingError`, `CocoaError`, a framework error) or the domain value it concerns (URL, offset, key, count), never text describing either. One generic boundary converts host failures once, and one exhaustive conformance derives text and `NSError` bridging from the case:
 
 ```swift
-enum DocumentReason: Equatable, Sendable { case unreadable(Errno), truncated(expected: Int, actual: Int), invalidHeader }
+@CasePathable enum ArchiveReason: Sendable {
+    case unreadable(Errno, at: FilePath), undecodable(DecodingError), truncated(expected: Int, actual: Int)
+}
 
-struct DocumentError: LocalizedError, CustomNSError, Equatable, Sendable {
-    static let errorDomain = "com.example.document"
-    let subject: String, reason: DocumentReason
+struct ArchiveError: Error, Sendable {
+    let reason: ArchiveReason
 
-    static func reading<Value>(_ subject: String, _ body: () throws(Errno) -> Value) throws(Self) -> Value {
-        try Result(catching: body).mapError { Self(subject: subject, reason: .unreadable($0)) }.get()
+    static func catching<Value, Failure>(as reason: (Failure) -> ArchiveReason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
+        try Result(catching: body).mapError { Self(reason: reason($0)) }.get()
     }
+}
 
+extension ArchiveError: LocalizedError, CustomNSError {
     var errorDescription: String? {
-        let detail =
-            switch reason {
-            case .unreadable(let code): "unreadable (\(code))"
-            case .truncated(let expected, let actual): "truncated (expected \(expected), got \(actual))"
-            case .invalidHeader: "invalid header"
-            }
-        return "\(subject) \(detail)"
+        switch reason {
+        case .unreadable(let code, let path): "\(path) is unreadable (\(code))"
+        case .undecodable(let error): "archive index does not decode: \(error)"
+        case .truncated(let expected, let actual): "archive holds \(actual) of \(expected) bytes"
+        }
     }
     var errorCode: Int {
         switch reason {
         case .unreadable: 1
-        case .truncated: 2
-        case .invalidHeader: 3
+        case .undecodable: 2
+        case .truncated: 3
         }
     }
     var errorUserInfo: [String: Any] {
         switch reason {
-        case .unreadable(let code): [NSUnderlyingErrorKey: code as NSError]
-        case .truncated, .invalidHeader: [:]
+        case .unreadable(let code, _): [NSUnderlyingErrorKey: code as NSError]
+        case .undecodable(let error): [NSUnderlyingErrorKey: error as NSError]
+        case .truncated: [:]
         }
     }
 }
 ```
 
+- `try ArchiveError.catching(as: { .unreadable($0, at: path) }) { () throws(Errno) in try Stat(path) }` keeps `Errno` in the case it builds
+- Reasons synthesize `Equatable` when every payload has it, and one holding `DecodingError` or a framework error stays without it
+- `init(from:)` and `encode(to:)` throw `DecodingError` and `EncodingError`, and one converter wraps any other failure as `underlyingError`
+- Targets other than test suites refuse untyped `throws` (`UntypedThrows` group), and `throws(any Error)` states a failure left open on purpose
 - Errors without `LocalizedError` give `localizedDescription` a type name and number, the text an alert or host log prints
-- Bridged errors take their type name as domain and number enum cases with associated values first, so `errorDomain` and `errorCode` fix both
+- Bridged errors take their type name as domain and number cases with associated values first, so `errorCode` fixes each number
 - `String(describing:)` on a reason prints Swift syntax and changes with each rename, so text a person reads comes from a `switch`
 - Modules sharing one error shape state it once as `Failed<Reason: FailureReason>`, each reason enum stating domain, code, and text
 - Generic types refuse static stored properties, so that shared error computes `static var errorDomain: String { Reason.domain }`
-- `@CasePathable` on a reason lets callers and tests read one case (`error.reason.truncated?.expected`)
+- `@CasePathable` on a reason lets callers and tests match one case (`error.reason.truncated?.expected`), never its message text
 
 ## [05]-[EFFECTS]
 
@@ -414,14 +425,15 @@ Dependencies are values a composition root builds once and passes down, held by 
 
 Shared state takes its owner from who reads it and whether an update suspends, and each task belongs to a scope that awaits it:
 
-| [INDEX] | [STATE]                          | [OWNER]                                | [LIMIT]                                         |
-| :-----: | :------------------------------- | :------------------------------------- | :---------------------------------------------- |
-|  [01]   | Immutable, or held by one task   | `Sendable` value, nonisolated function | `@concurrent` alone moves its work off an actor |
-|  [02]   | Read by views or main-thread API | `@MainActor` class                     | Blocking work inside it stops every view        |
-|  [03]   | Shared, each update synchronous  | `Mutex` in a `final class: Sendable`   | Body takes no `await`                           |
-|  [04]   | One shared counter or flag       | `Atomic`                               | Rule across values needs a `Mutex`              |
-|  [05]   | Shared, updates suspend          | `actor`                                | Calls interleave at each `await`                |
-|  [06]   | Shared through a copyable struct | `OSAllocatedUnfairLock`                | Copies share one lock and its state             |
+| [INDEX] | [STATE]                           | [OWNER]                                | [LIMIT]                                         |
+| :-----: | :-------------------------------- | :------------------------------------- | :---------------------------------------------- |
+|  [01]   | Immutable, or held by one task    | `Sendable` value, nonisolated function | `@concurrent` alone moves its work off an actor |
+|  [02]   | Read by views or main-thread API  | `@MainActor` class                     | Blocking work inside it stops every view        |
+|  [03]   | Shared, each update synchronous   | `Mutex` in a `final class: Sendable`   | Body takes no `await`                           |
+|  [04]   | One shared counter or flag        | `Atomic`                               | Rule across values needs a `Mutex`              |
+|  [05]   | Shared, updates suspend           | `actor`                                | Calls interleave at each `await`                |
+|  [06]   | Shared through a copyable struct  | `OSAllocatedUnfairLock`                | Copies share one lock and its state             |
+|  [07]   | Non-`Sendable` value held to send | `Disconnected` in a `Mutex` or actor   | `consume()` ends it, returning `sending Value`  |
 
 - `Mutex` locked again on one thread kills the process, so `withLock` returns the effects of a transition for its caller to perform unlocked
 - Cancellation runs `onCancel` and `onTermination` under the task's own lock, which `yield` and `resume` take to wake that task
@@ -433,6 +445,7 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 - `async let` values a scope never reads are cancelled and awaited at its end, which suits a helper bound to a body and loses work meant to finish
 - `withTaskGroup` keeps every finished result until read, so children without a result take `withDiscardingTaskGroup`
 - Synchronous helpers in async code still block on `DispatchSemaphore` or `flock`, and enough waits stop every task, so await a continuation
+- `Disconnected` replaces `nonisolated(unsafe)` storage and `@unchecked Sendable` boxes that queue a value before sending it
 
 ## [06]-[LIBRARIES]
 
@@ -448,7 +461,6 @@ Declarations take the narrowest level that reaches their callers, as each level 
 |  [04]   | `public`            | Every client                                | Public construction needs a declared `init`                        |
 |  [05]   | `@usableFromInline` | Client copies of `@inlinable` bodies        | Lets such a body call an internal symbol                           |
 
-- SwiftPM passes its package identity as `-package-name`, and an Xcode target joins by setting `SWIFT_PACKAGE_NAME` to the same value
 - `import` is `internal`, so a public signature naming another module's type takes `public import`, and an unused `public import` fails as a warning
 - Keep a distinctly labeled initializer in an extension when the struct also needs synthesized memberwise construction
 - Files import the module defining a member they use or a module that reexports it
@@ -456,7 +468,27 @@ Declarations take the narrowest level that reaches their callers, as each level 
 - `Geometry::Point` reads a type from a module holding a type of its own name, where `Geometry.Point` looks inside that type
 - Targets split by dependency: values and transitions import no UI or C module, and each host adapter is a target of its own
 
-### [06.2]-[ENTRY_POINTS]
+### [06.2]-[FILE_DEFAULTS]
+
+`default` declarations at file scope apply an attribute to every top-level declaration of their file, so one line replaces an attribute each declaration repeats:
+
+```swift
+default @MainActor
+default @available(macOS 27, *)
+
+import AppKit
+
+final class InspectorModel { var selection: Set<Item.ID> = [] }
+nonisolated struct Item: Identifiable, Sendable { let id: UUID }
+```
+
+- Attributes on a declaration override its file default, and a narrower `@available` refines it
+- `default nonisolated` keeps engine files of a target under a `MainActor` setting off the main actor, where a split target stood
+- `default @diagnose(<Group>, as: <error|warning|ignored>, reason: "<text>")` tunes one warning group for a whole file
+- `default` opening a statement parses as a file default, so an expression statement naming a parameter `default` takes backticks
+- Linters built on swift-syntax 604 (SwiftLint, swift-format) misread file defaults, and the toolchain's own `swift format` reads them
+
+### [06.3]-[ENTRY_POINTS]
 
 Call sites read as one short expression with every variant behind implicit members of one generic `init`:
 
@@ -485,8 +517,9 @@ public struct Session<Link: Transport>: Sendable {
 - Resources closing through a plain call are `~Copyable` values closing in `deinit`
 - Long-running work is `func run() async throws(E)` in a task its caller owns, where a `start()` and `stop()` pair hides one
 - Failures ending one item of a running call reach its caller as `Result` elements or a required closure, and `throws(E)` ends the whole call
+- `subscript(dynamicMember name: String, line: Int = #line)` takes defaulted or variadic parameters after the member, where a wrapper type stood
 
-### [06.3]-[RESULT_BUILDERS]
+### [06.4]-[RESULT_BUILDERS]
 
 Builders fit nested declarations with conditions inside, and one generic over its element serves every type:
 
@@ -507,7 +540,7 @@ extension Array { public init(@ListBuilder<Element> _ build: () -> Self) { self 
 - `buildExpression` over the builder's own `Element` types implicit members (`.hide(id)`), which a generic `buildPartialBlock(first:)` alone refuses
 - Empty braces need `buildBlock()`, and a list inside a block needs a second `buildExpression` over `[Element]`
 
-### [06.4]-[PUBLIC_COMMITMENTS]
+### [06.5]-[PUBLIC_COMMITMENTS]
 
 Clients compile against every public detail, so each choice fixes what a later release can change:
 - New cases break exhaustive switches over a frozen enum, and a nonfrozen enum lets clients match known cases beside `@unknown default`
@@ -573,5 +606,21 @@ Overload sets multiply along a chain, so one expression can cost more to compile
 - Overloaded operator references (`reduce(0, +)`) can expand the search, and a closure (`{ total, value in total + value }`) narrows it
 - Split an ambiguous search at a typed `let` or give the relevant closure an explicit parameter or result type
 - `lazy` ahead of a chain adds an overload per step, and importing `Foundation` or `SwiftUI` adds operators to every search
-- `-Xfrontend -warn-long-expression-type-checking=<ms>` names each slow expression, its milliseconds moving with machine load
-- `-Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend <count>` names them by a count equal on every machine
+
+## [08]-[AVAILABILITY]
+
+Standard library members gated as `SwiftStdlib 6.5` map to an OS release after macOS 27, so a macOS 27 target refuses them (`only available in macOS 9999 or newer`) until a macOS release ships the Swift 6.5 runtime. Code keeps the macOS 27 form, as an `#available` branch for them runs on no shipping OS:
+
+| [INDEX] | [UNAVAILABLE]                                                | [MACOS_27_FORM]                                     |
+| :-----: | :----------------------------------------------------------- | :-------------------------------------------------- |
+|  [01]   | `withDeadline(_:tolerance:clock:)`, `withDeadline(in:)`      | Task group racing the operation and `clock.sleep`   |
+|  [02]   | `Task.currentID`, `Task.id`, `UnsafeCurrentTask.id`          | `Task(name:)`, trace context in a `@TaskLocal`      |
+|  [03]   | `withContinuation(of:)` with a waiter, `resumeSynchronously` | One-element `AsyncStream` with `onTermination`      |
+|  [04]   | `InlineArray: Hashable`                                      | `hash(into:)` combining each element over `indices` |
+|  [05]   | `DistributedActorSystem.resignRemoteID(_:)`                  | None, so remote IDs stay held until the system ends |
+|  [06]   | Escalation handler called once at install                    | Handler comparing `newPriority` with the one it saw |
+
+- Members emitted into the client or back-deployed run on macOS 27: `Span(ofOne:)`, `RawSpan(bytesOf:)`, `MutableSpan` bulk updates, `mapKeyedValues`
+- `Disconnected` and `Mutex` back-deploy, so both run on macOS 27
+- Task cancellation scopes exist as underscored `__withTaskCancellationScope` alone, with no public name to call
+- `Float.pi` is the closest representable value from Swift 6.5, so a golden value computed from it changes with the compiler

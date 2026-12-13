@@ -20,6 +20,8 @@ When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports 
 - Convert `std.string` via explicit `String(cxxString)` and `std.string(swiftString)` initializers
 - Mark every C++ function exposed to Swift `noexcept` (`cpp:interoperability`); an exception reaching Swift aborts the process
 - Bridge `std::variant`, `std::expected`, or C++26 modules behind narrow `extern "C"` C23 or Objective-C++ `noexcept` facades
+- Foreign reference types import their primary C++ base as a Swift superclass, so a derived reference passes where its base is taken
+- Unsafe C++ methods import as `@unsafe(always)` under their own name, where a `__<name>Unsafe` rename stood
 
 ## [02]-[OBJC_IMPLEMENTATION_AND_C_EXPORTS]
 
@@ -35,6 +37,7 @@ When a dedicated Swift target enables `.interoperabilityMode(.Cxx)` and imports 
 - Emit C prototypes from Swift via `-emit-clang-header-path <header>.h` for pure C++ and C consumers
 - `@c` rejects CoreFoundation/CoreGraphics handles (`CFStringRef`); pass `UnsafeMutableRawPointer?` via `Unmanaged.passRetained(...).toOpaque()`
 - Stored properties inside `@objc @implementation` extensions must match declared `@property` ownership and types in the Objective-C header
+- `@section("__DATA,<name>")` places a function or global in a named section for a runtime registry, and `@section(default)` stops inference
 
 ## [03]-[NS_REFINED_FOR_SWIFT_AND_OVERLAYS]
 
@@ -51,6 +54,7 @@ Headers annotated `NS_REFINED_FOR_SWIFT` or `.apinotes` `SwiftPrivate: true` imp
 - `NS_SWIFT_ASYNC_NAME` renames an `async` import alone (`await NSColorSampler().sample()` for `show(selectionHandler:)`)
 - Search the SDK `.swiftinterface` under `MacOSX.platform` when a `__`-prefixed member appears in completion to locate its overlay wrapper
 - Import narrow submodules (`CoreServices.FSEvents`, `ApplicationServices.HIServices`, `Carbon.HIToolbox`) over bare umbrella legacy frameworks
+- C arrays in structs import as tuples, and `ModernImportedCArrays` imports them as `InlineArray` (`[4 of Float]`) with no pointer to index
 - Use `internal import` for private C23/ObjC helper modules and wrap their types in Swift values, so C declarations stay out of public interfaces
 
 ## [04]-[CORE_FOUNDATION_TYPEID_AND_UNMANAGED]
@@ -167,7 +171,7 @@ nonisolated final class StreamContext: Sendable {
 }
 ```
 
-- Under `.defaultIsolation(MainActor.self)` callback holders and trampolines state `nonisolated`, as without it they compile and trap on a Rust thread
+- Under a target or file `MainActor` default, callback holders and trampolines state `nonisolated`, or they compile and trap on a Rust thread
 - Respect `MemoryLayout<T>.size` vs `.stride` tail-padding differences by keeping cross-language records `#[repr(C)]` with explicit padding
 - Copy borrowed Rust slice bytes inside synchronous callbacks before returning, then release the retained context once in `finish`
 - Propagate Swift `Task` cancellation to async Rust tasks via `withTaskCancellationHandler` flipping a lock-free `AtomicBool` cancel handle
