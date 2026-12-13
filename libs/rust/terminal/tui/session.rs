@@ -230,7 +230,7 @@ where
                 .map(|(key, action, _)| Line::from_iter([Span::styled(key.as_str(), *styles.get_literal()), Span::raw(" "), Span::styled(action.as_str(), *styles.get_context())]))
                 .map(|line| (line.width(), line))
                 .coalesce(|(occupied, line), (next, hint)| match occupied.saturating_add(gap.width()).saturating_add(next) {
-                    joined if joined <= width => Ok((joined, Line { spans: line.spans.into_iter().chain(iter::once(gap.clone())).chain(hint).collect(), ..line })),
+                    joined if joined <= width => Ok((joined, Line { spans: iter::chain(line.spans, iter::once(gap.clone())).chain(hint).collect(), ..line })),
                     _ => Err(((occupied, line), (next, hint))),
                 })
                 .map(|(_, line)| line)
