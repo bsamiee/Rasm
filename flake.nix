@@ -565,7 +565,7 @@
                 pkgs.zsh
               ];
 
-              pulumi.packages = [ (pkgs.pulumi.withPackages (plugins: [ plugins.pulumi-nodejs ])) ];
+              pulumi.packages = [ pkgs.local.pulumi ];
 
               deploy.packages = [
                 pkgs.jq
