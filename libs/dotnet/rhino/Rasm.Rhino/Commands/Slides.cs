@@ -61,7 +61,7 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
          from typed in IO.lift(() => {
              GeometryBase? geometry = Interop.CreateFromNativePointer((nint)tracked.geometry);
              return Conversions.Cast<TGeometry>(geometry, point).Match(
-                 Succ: Fin.Succ<TGeometry>,
+                 Succ: Fin.Succ,
                  Fail: error => {
                      geometry?.Dispose();
                      return error;

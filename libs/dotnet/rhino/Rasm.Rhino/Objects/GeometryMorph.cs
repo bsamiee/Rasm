@@ -178,7 +178,7 @@ public static class ObjectMorphs {
         select result;
 
     private static IO<Transform> Rigid(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings) =>
-        IO.lift<Transform>(() => {
+        IO.lift(() => {
             Guid id = original.Id;
             Plane frame = original.ObjectFrame(RhinoObject.ObjectFrameFlags.ReturnUnset) is { IsValid: true } existing
                 ? existing
@@ -204,7 +204,7 @@ public static class ObjectMorphs {
         select valid;
 
     private static IO<Guid> Write(RhinoDoc doc, Guid id, uint serial, Func<RhinoObject, Fin<Guid>> write) =>
-        IO.lift<Guid>(env => {
+        IO.lift(env => {
             env.Token.ThrowIfCancellationRequested();
             return Editable(doc, id, serial).Bind(write);
         });

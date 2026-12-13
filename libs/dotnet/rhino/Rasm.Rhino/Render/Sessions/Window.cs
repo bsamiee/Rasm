@@ -233,7 +233,7 @@ public sealed class RenderWindowScope {
     // --- [INTEROP]
 
     private IO<T> Use<T>(Func<RenderWindow, Fin<T>> operate, bool onUiThread = false) {
-        IO<T> work = IO.lift<T>(() => {
+        IO<T> work = IO.lift(() => {
             RenderWindow? window = _borrowed ?? _owned?.Window;
             bool retained = false;
             try {

@@ -106,7 +106,7 @@ public sealed class PointHandler {
         Drawing((_, args) => handle(args));
 
     private static PointHandler Drawing(Func<GetPoint, GetPointDrawEventArgs, IO<Unit>> handle) =>
-        On<GetPointDrawEventArgs>(static (getter, handler) => getter.DynamicDraw += handler, static (getter, handler) => getter.DynamicDraw -= handler, handle);
+        On(static (getter, handler) => getter.DynamicDraw += handler, static (getter, handler) => getter.DynamicDraw -= handler, handle);
 
     public static PointHandler PostDraw(Func<DrawEventArgs, IO<Unit>> handle) =>
         On<DrawEventArgs>(static (getter, handler) => getter.PostDrawObjects += handler, static (getter, handler) => getter.PostDrawObjects -= handler,

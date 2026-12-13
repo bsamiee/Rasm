@@ -252,10 +252,12 @@ public static class DisplayModes {
             : FileKeys(id);
 
     private static IO<ModeTable> FileKeys(Guid id) =>
-        With(id, static mode => Scoped(file =>
-            from exported in Products.Accepted(() => DisplayModeDescription.ExportToFile(mode, file))
-            from table in IO.lift(() => ModeTable.Parse(File.ReadAllText(file)))
-            select table)).OnUiThread();
+        With(id, static mode => Scoped(file => FileExported(mode, file))).OnUiThread();
+
+    private static IO<ModeTable> FileExported(DisplayModeDescription mode, OutputPath file) =>
+        from exported in Products.Accepted(() => DisplayModeDescription.ExportToFile(mode, file))
+        from table in IO.lift(() => ModeTable.Parse(File.ReadAllText(file)))
+        select table;
 
     private static IO<ModeTable> Imported(Guid id, ModeTable table, HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package) {
         IO<ModeTable> Apply(OutputPath file, ModeTable staged) =>
@@ -265,18 +267,15 @@ public static class DisplayModes {
             from matched in IO.lift(Fault.Unless(applied.Restricted(table) == staged.Restricted(table), RhinoReason.Mismatched, id))
             select applied;
 
-        IO<ModeTable> Commit(OutputPath file, ModeTable staged) => Scoped<ModeTable>(backup =>
+        IO<ModeTable> Commit(OutputPath file, ModeTable staged) => Scoped(backup =>
             (from live in Products.Acquired(Products.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
-             from saved in live.Traverse(mode =>
-                 from exported in Products.Accepted(() => DisplayModeDescription.ExportToFile(mode, backup))
-                 from prior in IO.lift(() => ModeTable.Parse(File.ReadAllText(backup)))
-                 select prior).As()
+             from saved in FileSaved(live, backup)
              from result in saved.Exists(prior => prior == staged) ? IO.pure(staged)
                  : Apply(file, staged).Catch(error =>
                      FileRestored(id, backup, saved).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error)).As().Uninterruptible()
              select result).Bracket());
 
-        return Scoped<ModeTable>(file =>
+        return Scoped(file =>
             from preview in IO.lift(Guid.NewGuid)
             from prepared in FilePrepared(file, preview, table)
             from staged in Products.Acquired(FileLoaded(file, preview), static temporary => Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(temporary)))
@@ -297,6 +296,9 @@ public static class DisplayModes {
         from imported in IO.lift(() => Conversions.Present(DisplayModeDescription.ImportFromFile(file, interactive: false)).ToFin(Fault.Of(RhinoReason.Declined, expected)))
         from matched in IO.lift(Fault.Unless(imported == expected, RhinoReason.Mismatched, (expected, imported)))
         select imported;
+
+    private static IO<Option<ModeTable>> FileSaved(Option<DisplayModeDescription> live, OutputPath backup) =>
+        live.Traverse(mode => FileExported(mode, backup)).As();
 
     private static IO<Unit> FileRestored(Guid id, OutputPath backup, Option<ModeTable> saved) =>
         saved.Match(
