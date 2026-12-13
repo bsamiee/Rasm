@@ -346,7 +346,7 @@ const plugin = Plugin({
                                                 ...Record.collect(
                                                     {
                                                         check: { formats: [['style', '--verify-no-changes']], targets: node.checks, settings: { cache: true }, description: `Reports the IDE code style diagnostics of ${node.name}${node.checks.length > 0 ? ` and runs ${node.checks.join(', ')}` : ''}` },
-                                                        fix: { formats: [['style'], ['analyzers']], targets: [], settings: { parallelism: false }, description: `Applies dotnet format style and analyzer fixes to ${node.name}` },
+                                                        fix: { formats: [['style'], ['analyzers'], ['whitespace', '--no-restore']], targets: [], settings: { parallelism: false }, description: `Applies style and analyzer fixes to ${node.name}, then formats whitespace` },
                                                     },
                                                     (verb, { formats, targets, settings, description }) => ({
                                                         verb,

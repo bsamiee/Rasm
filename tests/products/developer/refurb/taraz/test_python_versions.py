@@ -130,15 +130,16 @@ def test_a_proposed_flattening_yields_what_the_expression_it_replaces_yields(fin
 
 def test_generator_unpacking_keeps_late_source_failure(findings: frozendict[str, tuple[Error, ...]], version: str) -> None:
     """Constructing the iterator and taking one item leaves the later failing row untouched."""
-    if version != "3.15":
-        pytest.skip("generator unpacking starts in Python 3.15")
-
     def rows() -> Iterable[tuple[int, ...]]:
         yield (7, 11)
         raise LookupError("later row")
 
-    message = next(error.msg for error in findings["flattened"] if "(*row for row in rows)" in error.msg)
-    flattened = eval(message.split("`")[1], {"rows": rows()})
-    assert (next(flattened), next(flattened)) == (7, 11)
-    with pytest.raises(LookupError, match="later row"):
-        next(flattened)
+    match version:
+        case "3.15":
+            message = next(error.msg for error in findings["flattened"] if "(*row for row in rows)" in error.msg)
+            flattened = eval(message.split("`")[1], {"rows": rows()})
+            assert (next(flattened), next(flattened)) == (7, 11)
+            with pytest.raises(LookupError, match="later row"):
+                next(flattened)
+        case _:
+            pytest.skip("generator unpacking starts in Python 3.15")

@@ -116,7 +116,7 @@ fn sampled_refuses_each_reversed_interval_in_a_daylight_batch() -> Result<(), Fa
     let start = date(2003, 10, 17).at(12, 0, 0, 0).to_zoned_datetime(zone)?.timestamp();
     let end = start.checked_add(SignedDuration::from_hours(1))?;
     let interval = Range { start, end };
-    let reversed = Range { start: end, end: start };
+    let reversed = Range { start: start.checked_add(SignedDuration::from_mins(45))?, end: start.checked_add(SignedDuration::from_mins(15))? };
     let rule = GaussLegendre::new(NonZero::<usize>::MIN);
     assert_matches!(sampled(&sun, [interval, reversed, reversed], &rule), Err(SolarError::Refused { inputs }) if inputs == nev![Input::Duration(1), Input::Duration(2)]);
     Ok(())
@@ -126,9 +126,10 @@ fn sampled_refuses_each_reversed_interval_in_a_daylight_batch() -> Result<(), Fa
 fn sampled_omits_zero_duration_cells_without_renumbering_later_cells() -> Result<(), Failure> {
     let (sun, zone) = golden(Some(Refraction::Standard), None)?;
     let start = date(2003, 10, 17).at(12, 0, 0, 0).to_zoned_datetime(zone)?.timestamp();
+    let midpoint = start.checked_add(SignedDuration::from_mins(30))?;
     let end = start.checked_add(SignedDuration::from_hours(1))?;
     let rule = GaussLegendre::new(NonZero::<usize>::MIN);
-    let result = sampled(&sun, [Range { start, end: start }, Range { start, end }], &rule)?;
+    let result = sampled(&sun, [Range { start: midpoint, end: midpoint }, Range { start, end }], &rule)?;
     assert_matches!(result.as_slice(), [(1, _, _, duration)] if (duration.get::<second>() - 3600.0).abs() < 1.0e-9);
     Ok(())
 }

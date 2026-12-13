@@ -210,7 +210,7 @@ Facts the files cannot show:
 | :-----: | :------------------- | :----------------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable      |
 |  [02]   | `check`              | Every project                              | `dotnet format style --verify-no-changes`, each `NxCheckTarget` |
-|  [03]   | `fix`                | Every project                              | `dotnet format style` and `dotnet format analyzers`             |
+|  [03]   | `fix`                | Every project                              | `dotnet format` runs `style`, `analyzers`, then `whitespace`    |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                           |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                              |
 |  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate               |

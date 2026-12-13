@@ -4,6 +4,7 @@ from contextlib import chdir
 from dataclasses import replace
 from functools import reduce
 from io import StringIO
+from itertools import starmap
 import re
 import sys
 from tokenize import COMMENT, generate_tokens
@@ -40,14 +41,16 @@ def findings(request: pytest.FixtureRequest, version: str, tmp_path_factory: pyt
         Findings of each case, in source order.
     """
     folder = tmp_path_factory.mktemp("refurb")
-    for case, source in request.module.CASES.items():
-        (folder / f"{case}.py").write_text(source, encoding="utf-8")
+
+    def write_case(case: str, source: str, /) -> str:
+        path = folder / f"{case}.py"
+        path.write_text(source, encoding="utf-8")
+        return str(path)
+
     with chdir(folder):
         settings = load_settings(["--python-version", version])
         found = run_refurb(
-            replace(
-                settings, files=sorted(str(folder / f"{case}.py") for case in request.module.CASES), enable_all=False, disable_all=True, enable=set(map(ErrorCode.from_error, request.module.RULES))
-            )
+            replace(settings, files=sorted(starmap(write_case, request.module.CASES.items())), enable_all=False, disable_all=True, enable=set(map(ErrorCode.from_error, request.module.RULES)))
         )
     match tuple(error for error in found if isinstance(error, str)):
         case (_, *_) as messages:
