@@ -360,7 +360,7 @@ public actor ThemeStore {
         }
         let readResult = Result { () throws(InterfaceError) -> ReadSample in
             let metadata = try status.mapError { code in InterfaceError(.system(code, at: file)) }.get()
-            return try Self.withReader(file) { (descriptor, opened) throws(InterfaceError) in
+            return try Self.withReader(file) { descriptor, opened throws(InterfaceError) in
                 switch (opened == metadata, reloadBytes, previous) {
                 case (false, _, _): throw InterfaceError(.staleFile(file))
                 case (true, false, let previous?) where previous.revision?.metadata == opened: .unchanged(previous)
@@ -525,7 +525,7 @@ public actor ThemeStore {
     }
 
     private static func readBytes(_ file: URL) throws(InterfaceError) -> (data: Data, revision: Stat) {
-        try withReader(file) { (descriptor, info) throws(InterfaceError) in (try readBytes(file, from: descriptor, at: info), info) }
+        try withReader(file) { descriptor, info throws(InterfaceError) in (try readBytes(file, from: descriptor, at: info), info) }
     }
 
     private static func readBytes(_ file: URL, from descriptor: FileDescriptor, at info: Stat) throws(InterfaceError) -> Data {
