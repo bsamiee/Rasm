@@ -27,7 +27,7 @@ Google Benchmark members the suites use:
 - `SetBytesProcessed`, `SetItemsProcessed`, and `SetComplexityN` with `Complexity(oN)` or a `BigOFunc` fitting an asymptote across sizes
 - `MemoryManager` (`Start`, `Stop(Result&)`) in a separate pass of `min(16, iterations)` iterations after each timed repetition
 - `ProfilerManager` (`AfterSetupStartWithState`, `BeforeTeardownStopWithState`) in another pass at the timed iteration count
-- `SkipWithError` and `SkipWithMessage`, which the gate refuses, and which end the ranged `for (auto _ : state)` loop
+- `SkipWithError` and `SkipWithMessage`, which the gate refuses; inside a ranged `for (auto _ : state)` loop the body follows each with `break`
 - `AddCustomContext(key, value)` into JSON `context`, and `MaybeReenterWithoutASLR(argc, argv)`, which re-executes on Linux alone
 - `DoNotOptimize(T&)`, an `asm volatile` with a `"memory"` clobber, which makes a following `ClobberMemory` redundant
 
@@ -75,7 +75,7 @@ Benchmark names are ledger keys, stable across commits and spelled from code nam
 - Names take `<package>/<operation>[/<variant>]` in `snake_case`, the operation being the function the case calls (`handles/find/shuffled`)
 - Parameters take `ArgName` or `ArgNames`, so a run reads `handles/find/shuffled/count:16384` in place of a bare number
 - Variants a template parameter selects become a name segment, never an argument holding an enumerator index
-- Counters take canonical names of `docs/benchmarks/gate.md` with `kAvgIterations`, and rates go to run context
+- Counters take canonical names of `docs/benchmarks/gate.md`, per-operation counts with `kAvgIterations` and per-case peaks with `kAvgThreads`, and rates go to run context
 
 Suite members follow `docs/Naming.md`, and these forms name their role:
 - Case functions take the operation they measure (`find`, `prepare`), with variants as template arguments (`find<Order::shuffled>`)
@@ -196,7 +196,7 @@ Native names map to canonical names:
 - `real_time` -> `wall_ns`, `real_time` of a `/manual_time` run -> `gpu_ns`, `cpu_time` -> `cpu_ns`
 - `allocs_per_iter` -> `alloc_count`, `max_bytes_used` -> `peak_bytes`
 - `total_allocated_bytes` and `net_heap_growth` divided by `memory_iterations` -> `alloc_bytes` and `live_bytes`
-- `rasm-bench` counters register with `kAvgIterations` under `instructions`, `cycles`, `energy_nj`, and `footprint_bytes`
+- `rasm-bench` counters register `instructions`, `cycles`, and `energy_nj` with `kAvgIterations`, and `footprint_bytes`, a per-case interval peak, with `kAvgThreads`
 - `ipc`, `p_ipc`, `items_per_second`, `bytes_per_second`, `mpix_per_sec`, and `denoised_mse` go to run context
 - `p_core_ratio` goes to `host`, and GPU time reaches the decoder through `real_time` of a `UseManualTime` case alone
 - Fields outside these rows fail the case, as an unnamed counter holds no class
