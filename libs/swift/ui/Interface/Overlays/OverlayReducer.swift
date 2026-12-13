@@ -416,8 +416,10 @@ public enum OverlayReducer: Sendable {
     }
 
     private static func changedBands(from before: [OverlaySlotEntry], to after: [OverlaySlotEntry]) -> [OverlayEffect] {
-        let previous = Dictionary(grouping: before.filter { entry in entry.request.backend == .inWindow }.sorted { first, second in first.request.position < second.request.position }, by: \.request.band)
-        let current = Dictionary(grouping: after.filter { entry in entry.request.backend == .inWindow }.sorted { first, second in first.request.position < second.request.position }, by: \.request.band)
+        let previous = Dictionary(
+            grouping: before.filter { entry in entry.request.backend == .inWindow }.sorted { first, second in first.request.position < second.request.position }, by: \.request.band)
+        let current = Dictionary(
+            grouping: after.filter { entry in entry.request.backend == .inWindow }.sorted { first, second in first.request.position < second.request.position }, by: \.request.band)
         return OverlayBand.allCases.compactMap { band in previous[band] == current[band] ? nil : .publishBand(band) }
     }
 

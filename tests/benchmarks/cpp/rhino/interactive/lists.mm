@@ -35,13 +35,13 @@ constexpr rasm_rhino_transition animation_step{.seconds = 0.2, .x1 = 0.25, .y1 =
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::aligned(128)]] auto set_list_values(benchmark::State& state) -> void {
-    const auto count = static_cast<std::uint32_t>(state.range(0));
-    Deterministic_lcg lcg{interactive_seed ^ count};
-    const Display_list fixture = display_list_of(listed_parts, count, lcg, chained, sector_of);
+    const auto components = static_cast<std::uint32_t>(state.range(0));
+    Deterministic_lcg lcg{interactive_seed ^ components};
+    const Display_list fixture = display_list_of(listed_parts, components, lcg, chained, sector_of);
     const auto scene = std::make_shared<rhino::scene::State>(std::make_shared<rhino::viewport::State>(1U), 2U, 3U);
     const auto handle = scene->lists.add([&](rasm_rhino_handle added) { return list_of(fixture, scene, added); });
-    const auto frames = std::array{2.0, 5.0} | std::views::transform([&lcg, count](double base) {
-        return std::views::iota(0U, count) | std::views::transform([&lcg, base](std::uint32_t) { return base + lcg.next_unit(); }) | std::ranges::to<std::vector>();
+    const auto frames = std::array{2.0, 5.0} | std::views::transform([&lcg, components](double base) {
+        return std::views::iota(0U, components) | std::views::transform([&lcg, base](std::uint32_t) { return base + lcg.next_unit(); }) | std::ranges::to<std::vector>();
     }) | std::ranges::to<std::vector>();
     const auto now = rhino::scene::Clock::time_point{} + std::chrono::seconds{1};
     const auto matched = handle.transform([&](rasm_rhino_handle added) {
@@ -50,7 +50,7 @@ constexpr rasm_rhino_transition animation_step{.seconds = 0.2, .x1 = 0.25, .y1 =
             frame ^= 1U;
             return rhino::scene::set_list_values(*scene, added, 0U, frames[frame], animation_step, now);
         });
-        state.SetItemsProcessed(state.iterations() * count);
+        state.SetItemsProcessed(state.iterations() * components);
         state.SetComplexityN(state.range(0));
         return last.has_value()
                && scene->lists.find(added)

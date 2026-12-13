@@ -829,5 +829,5 @@ internal static class Descriptors {
 
     // --- [LINKS]
 
-    private static string Link([CallerMemberName] string rule = "") => string.Concat(s_help, char.ToUpperInvariant(rule[2]).ToString(), rule[3..], ".md");
+    private static string Link([CallerMemberName] string rule = "") => s_help + char.ToUpperInvariant(rule[2]).ToString() + rule[3..] + ".md";
 }

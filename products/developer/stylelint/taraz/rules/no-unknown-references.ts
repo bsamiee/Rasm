@@ -149,18 +149,18 @@ const noUnknownReferences = LintRule.make({
                                             },
                                         ],
                                     );
-                                    const rejected = candidates.map(({ parameters, required }) =>
-                                        Array.zip(args, parameters).flatMap(([argument, parameter]) => {
-                                            const syntax = parameter.getParameterType();
-                                            return required === parameter.getName() && parameter.colon === null && mismatch(syntax, argument) ? [{ node, message: 'functionArgumentType' as const, args: [name, required, syntax] as const, span: value.at(Value.span(argument)) }] : [];
-                                        }),
+                                    const rejected = yield* Result.liftPredicate(
+                                        candidates.map(({ parameters, required }) =>
+                                            Array.zip(args, parameters).flatMap(([argument, parameter]) => {
+                                                const syntax = parameter.getParameterType();
+                                                return required === parameter.getName() && parameter.colon === null && mismatch(syntax, argument) ? [{ node, message: 'functionArgumentType' as const, args: [name, required, syntax] as const, span: value.at(Value.span(argument)) }] : [];
+                                            }),
+                                        ),
+                                        (items) => items.every((findings) => findings.length > 0),
+                                        (): readonly Finding[] => [],
                                     );
                                     const first = rejected[0] ?? [];
-                                    return Match.value(rejected).pipe(
-                                        Match.when((items) => items.some(Array.isReadonlyArrayEmpty), Array.empty),
-                                        Match.when((items) => items.every((findings) => findings[0]?.args[1] === first[0]?.args[1] && findings[0]?.args[2] === first[0]?.args[2]), () => first),
-                                        Match.orElse(() => [{ node, message: 'functionSignature' as const, args: [name] as const, span }]),
-                                    );
+                                    return rejected.every((findings) => findings[0]?.args[1] === first[0]?.args[1] && findings[0]?.args[2] === first[0]?.args[2]) ? first : [{ node, message: 'functionSignature' as const, args: [name] as const, span }];
                                 }).pipe(Result.merge),
                         ),
                         Match.orElse(() => (Sheet.at('function')(node) && Value.isCall('media')(fn) ? Value.media(fn).flatMap((feature) => media(node, feature)) : [])),

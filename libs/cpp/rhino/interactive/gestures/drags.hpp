@@ -422,7 +422,7 @@ auto cancel(scene::List& list, Hold held, scene::Clock::time_point now) -> void;
 // --- [ROUTES]
 
 template <std::invocable Step>
-auto settle(Step& step) -> typename std::invoke_result_t<Step&>::value_type {
+auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
     auto settled = std::invoke(step);
     return settled ? *std::move(settled) : settle(step);
 }

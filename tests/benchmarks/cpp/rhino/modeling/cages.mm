@@ -77,7 +77,7 @@ auto cage_of(int side, Deterministic_lcg& lcg) -> Cage_fixture {
 auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const ON_SimpleArray<double>& points, const ON_SimpleArray<double>& knots) -> double {
     ON_NurbsCage refined;
     const bool built = refined.Create(3, false, cage.order[0], cage.order[1], cage.order[2], cage.cv_count[0], cage.cv_count[1], cage.cv_count[2])
-                       && lattice_into(refined, std::span{points.Array(), points.UnsignedCount()}) && knots_into(refined, std::span{knots.Array(), knots.UnsignedCount()});
+                       && lattice_into(refined, std::views::counted(points.Array(), points.Count())) && knots_into(refined, std::views::counted(knots.Array(), knots.Count()));
     const auto at = [&source](int axis, int step) { return source.Domain(axis).ParameterAt(static_cast<double>(step) / (samples_per_axis - 1)); };
     const auto gap = [&](int index) {
         const double first = at(0, index / samples_per_axis / samples_per_axis);

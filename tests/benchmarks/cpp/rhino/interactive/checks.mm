@@ -26,7 +26,9 @@ auto ordered(const rhino::scene::Rows& rows, std::uint32_t count) -> bool {
     const auto rank = std::views::zip_transform([](std::uint32_t part, std::uint32_t position) static { return std::pair{part, position}; }, rows.order, std::views::iota(0U))
                       | std::ranges::to<std::flat_map<std::uint32_t, std::uint32_t>>();
     return rows.order.size() == count && rank.size() == count && rows.facts.size() == count && std::ranges::all_of(std::views::iota(1U, count), [&rank](std::uint32_t part) {
-        return rank.contains(part) && rank.contains(parent_of(part)) && rank.at(parent_of(part)) < rank.at(part);
+        const auto parent = rank.find(parent_of(part));
+        const auto child = rank.find(part);
+        return parent != rank.end() && child != rank.end() && parent->second < child->second;
     });
 }
 

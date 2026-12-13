@@ -11,13 +11,17 @@ const noUncheckedTypePredicate = Rule.make(import.meta.url, {
     check: {
         TSTypePredicate: (node, { sourceCode }) => {
             const owner = node.parent.parent;
+            const bindings = Nodes.isCallable(owner)
+                ? sourceCode.getDeclaredVariables(owner).filter(({ defs, references }) => defs.some(({ type }) => type === 'Parameter') && references.some(({ identifier, isRead }) => identifier.parent?.type !== 'TSTypeQuery' && identifier.parent?.type !== 'TSQualifiedName' && isRead()))
+                : [];
             return Nodes.isCallable(owner) && owner.body !== null
                 ? (owner.typeParameters?.params ?? []).flatMap((parameter) =>
                       parameter.constraint?.type === 'TSNeverKeyword'
                           ? []
                           : sourceCode.getDeclaredVariables(parameter).flatMap((variable) => {
                                 const reads = Scopes.reads(variable);
-                                return reads.some((read) => Nodes.contains(node, read)) && !reads.some((read) => owner.params.some((param) => Nodes.contains(param, read))) ? [{ node: parameter, messageId: 'unchecked', data: { name: variable.name } }] : [];
+                                const checked = owner.params.some((param) => reads.some((read) => Nodes.contains(param, read)) && (param.type === 'TSThisParameter' || bindings.some(({ identifiers }) => identifiers.some((identifier) => Nodes.contains(param, identifier)))));
+                                return reads.some((read) => Nodes.contains(node, read)) && !checked ? [{ node: parameter, messageId: 'unchecked', data: { name: variable.name } }] : [];
                             }),
                   )
                 : [];

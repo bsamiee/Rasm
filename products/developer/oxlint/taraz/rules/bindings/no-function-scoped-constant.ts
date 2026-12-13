@@ -74,7 +74,7 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
                 arguments: [pattern, flags],
             } = node;
             const options = flags === undefined ? '' : Scopes.value(sourceCode, flags)?.value;
-            const declaration = node.parent?.type === 'VariableDeclarator' && node.parent.init === node ? node.parent : undefined;
+            const declaration = node.parent.type === 'VariableDeclarator' && node.parent.init === node ? node.parent : undefined;
             const uses = declaration === undefined ? [node] : sourceCode.getDeclaredVariables(declaration).flatMap(Scopes.reads);
             return typeof options === 'string' &&
                 !/[gy]/u.test(options) &&

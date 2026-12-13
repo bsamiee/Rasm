@@ -177,7 +177,7 @@ extern "C" void rasm_rhino_close(rasm_rhino_session* _Nullable session) noexcept
 
 extern "C" rasm_rhino_status rasm_rhino_release(rasm_rhino_session* session, rasm_rhino_handle handle) noexcept {
     // rasm_rhino_release skips entry's region so an ordinary main-thread release finishes synchronously
-    return boundary(with_session(session, std::bind_back(release_handle, handle)));
+    return boundary(with_session(session_key_of(session), std::bind_back(release_handle, handle)));
 }
 
 }

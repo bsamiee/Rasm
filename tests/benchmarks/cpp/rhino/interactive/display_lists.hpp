@@ -100,7 +100,7 @@ inline auto sector_of(Deterministic_lcg& lcg) -> rasm_rhino_primitive {
                      .from = scalar(0.0),
                      .to = scalar(sweep),
                      .start_arrow = 0,
-                     .end_arrow = 0}},
+                     .end_arrow = 0,},},
         .fill = {},
         .kind = rasm_rhino_primitive_kind_sector,
         .reserved = 0U,
@@ -169,7 +169,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
             .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
             .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
             .reserved = 0U,
-        }},
+        },},
         .styles = {style},
     };
 }

@@ -10,7 +10,7 @@ const noImmediatelyInvokedFunction = Rule.make(import.meta.url, {
     check: {
         CallExpression: (node, { sourceCode }) => {
             const called = Nodes.unwrap(node.callee);
-            const body = Nodes.isCallable(called) && !called.async && !called.generator ? called.body : undefined;
+            const body = Nodes.isCallable(called) && !called.async && !called.generator ? (called.body ?? undefined) : undefined;
             const scoped =
                 body !== undefined &&
                 Nodes.has(sourceCode, body, {

@@ -869,6 +869,7 @@ const CASES: Record.ReadonlyRecord<
         valid: [
             `const is = <K extends keyof Table>(key: K, value: unknown): value is Table[K] => test(key, value);`,
             `const is = <A>(values: readonly A[], value: unknown): value is A => values.some((item) => Object.is(item, value));`,
+            `function is<A>(this: { test: (input: unknown) => input is A }, input: unknown): input is A { return this.test(input); }`,
             `const is = <A extends never>(value: unknown): value is A => false;`,
             `declare function is<A>(value: unknown): value is A;`,
         ],
@@ -876,6 +877,8 @@ const CASES: Record.ReadonlyRecord<
             { code: `const is = <A>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] },
             { code: `const is = <A extends { name: string }>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] },
             { code: `function check<A extends string>(value: unknown): asserts value is A { if (typeof value !== 'string') throw new Error(); }`, errors: [['unchecked', 1]] },
+            { code: `const is = <A>(value: unknown, witness: readonly A[]): value is A => typeof value === 'string';`, errors: [['unchecked', 1]] },
+            { code: `function is<A>(value: unknown, witness: readonly A[]): value is A { type Witness = typeof witness; return typeof value === 'string'; }`, errors: [['unchecked', 1]] },
         ],
     },
     'no-eval-worker': {

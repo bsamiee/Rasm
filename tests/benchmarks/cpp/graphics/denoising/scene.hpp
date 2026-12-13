@@ -106,7 +106,7 @@ inline auto reported(benchmark::State& state, std::expected<void, std::string> o
 
 auto run_fixture(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames, std::size_t per_iteration, std::invocable<Fixture&> auto body) -> void {
     const auto measured =
-        fixture_of(state, quality, frames).and_then([&](Fixture&& fixture) { return body(fixture).transform([&] { state.skipped() ? void() : verify(state, fixture, per_iteration); }); });
+        fixture_of(state, quality, frames).and_then([&](Fixture fixture) { return body(fixture).transform([&] { state.skipped() ? void() : verify(state, fixture, per_iteration); }); });
     verify_oracle(state, measured.has_value(), measured.error_or(""));
 }
 

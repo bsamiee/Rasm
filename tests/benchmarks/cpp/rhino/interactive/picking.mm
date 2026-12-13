@@ -44,7 +44,7 @@ auto screen_of(CRhinoViewport& viewport, Projection projection) -> std::optional
     ON_Xform world_to_screen;
     const bool configured = projected.SetProjection(kind) && projected.SetCameraLocation(ON_3dPoint{45.0, -55.0, 38.0}) && projected.SetCameraDirection(ON_3dVector{-45.0, 55.0, -38.0})
                             && projected.SetCameraUp(ON_3dVector::ZAxis) && projected.SetFrustum(left, right, bottom, top, near, far) && projected.SetScreenPort(0, 1920, 1080, 0, 0, 1)
-                            && viewport.SetVP(projected, false, false) && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, world_to_screen);
+                            && viewport.SetVP(projected, FALSE, FALSE) && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, world_to_screen);
     return configured ? std::optional{world_to_screen} : std::nullopt;
 }
 
