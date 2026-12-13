@@ -553,7 +553,7 @@ public import SwiftUI
         (configuration.wrapsLines && usableWidth > 0 && textView.frame.width != viewportWidth ? viewportWidth : nil).map { width in
             textView.setFrameSize(NSSize(width: width, height: textView.frame.height))
         }
-        (textContainer.containerSize.width != width ? width : nil).map { width in textContainer.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude) }
+        (textContainer.size.width != width ? width : nil).map { width in textContainer.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude) }
     }
 
     private func saveScroll() { editor?.session.scrollOrigin = pendingRestoration ?? scrollView.insetClipView.bounds.origin }

@@ -273,7 +273,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             }
         } label: {
             dropdownLabel(symbol: "chevron.up.chevron.down")
-        }.menuStyle(.borderlessButton).surface(.control(), in: theme.surfaceShape(.control)).accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems))
+        }.menuStyle(.button).buttonStyle(.borderless).surface(.control(), in: theme.surfaceShape(.control)).accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems))
     }
 
     private func dropdownLabel(symbol: String) -> some View {

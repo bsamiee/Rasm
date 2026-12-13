@@ -274,10 +274,9 @@ public struct GradientEditor: View {
         let index = min(max(0, selectedPoint), grid.points.count - 1)
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             ColorCheckerboard().overlay(
-                Rectangle().fill(
-                    MeshGradient(
-                        width: grid.columns, height: grid.rows, points: grid.points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) },
-                        colors: grid.points.map(\.color.swiftUIColor)))
+                MeshGradient(
+                    width: grid.columns, height: grid.rows, points: grid.points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) },
+                    colors: grid.points.map(\.color.swiftUIColor))
             ).clipShape(theme.surfaceShape(.control)).frame(height: 100).accessibilityHidden(true)
             Picker(selection: Binding(get: { index }, set: { selectedPoint = $0 })) {
                 ForEach(Array(grid.points.enumerated()), id: \.offset) { offset, point in

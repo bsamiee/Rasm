@@ -112,7 +112,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             VStack(spacing: theme.spacing.xxs) {
                 item.systemImage.map { SystemSymbol($0).resolved.image.font(theme.typography.headline).accessibilityHidden(true) }
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
-            }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(Capsule().fill(highlighted ? activeFill.swiftUIColor : .clear))
+            }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(highlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
                 .contentShape(.interaction, Capsule())
         }.buttonStyle(.plain).disabled(!item.isEnabled).accessibilityAddTraits(highlighted ? .isSelected : []).scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? 1.08 : 1).motionAnimation(
             .micro, value: highlighted)

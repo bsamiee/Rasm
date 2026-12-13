@@ -79,7 +79,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             } icon: {
                 Image(systemName: "line.3.horizontal.decrease.circle")
             }.font(theme.typography.callout).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
-        }.menuStyle(.borderlessButton).surface(.control(), in: theme.surfaceShape(.control)).disabled(!isEnabled)
+        }.menuStyle(.button).buttonStyle(.borderless).surface(.control(), in: theme.surfaceShape(.control)).disabled(!isEnabled)
     }
 
     private var conjunctionButton: some View {

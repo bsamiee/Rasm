@@ -76,7 +76,7 @@ public struct BreadcrumbBar<ID: Hashable & Sendable>: View {
                     }
                 } label: {
                     crumbLabel(item)
-                }.menuStyle(.borderlessButton)
+                }.menuStyle(.button).buttonStyle(.borderless)
             default:
                 Button {
                     onSelect(item.id)
