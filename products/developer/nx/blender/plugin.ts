@@ -59,7 +59,7 @@ const plugin = Plugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const [fs, { run }, { default: which }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('which'))]);
-        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, targetGlob, resolveOutput, publish, install, options } = context;
+        const { workspaceRoot, glob, relativize, exec, input, executor, nxExecutor, targetName, resolveOutput, publish, install, options } = context;
         const testsRoot = NxWorkspace.normalizeRoot(options.testsRoot);
         const vendorFiles = [Manifest.vendorScript, `${Manifest.vendorScript}.lock`];
         const vendorInputs = NxWorkspace.isWorkspacePath(relativize(Manifest.vendorScript))
@@ -141,7 +141,6 @@ const plugin = Plugin({
                             const suitePackage = members.get(dir) === workspace ? names.get(dir) : undefined;
                             return {
                                 verb: spec.verb,
-                                standalone: true,
                                 target: {
                                     executor: executor('test-host'),
                                     cache: false,
@@ -185,7 +184,7 @@ const plugin = Plugin({
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
-                                    ...(names.has(root) && { dependsOn: [`^${targetGlob('build')}`] }),
+                                    ...(names.has(root) && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, ...inputs, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }, ...vendorInputs],
                                     outputs: [NxWorkspace.fileset(outputPath, '{options.platform ?? .}', '*.zip')],
                                     options: { outputPath, ...(owner !== undefined && { workspace: owner }), ...(options.wheelStore !== undefined && { wheelStore: options.wheelStore }) },

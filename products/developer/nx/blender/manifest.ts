@@ -59,7 +59,7 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
                 (archive) => Effect.map(Manifest.extract(archive), (found) => found.id === this.id && found.version === this.version && !found.foreign),
                 { concurrency: 'unbounded' },
             ),
-        ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'built platform archive' }, subject)));
+        ).pipe(Effect.filterOrFail(Array.isArrayNonEmpty<string>, () => NxError.of({ _tag: 'Missing', expected: 'built platform archive' }, subject)));
     }
 }
 

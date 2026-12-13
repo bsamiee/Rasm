@@ -95,7 +95,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(darkroom?.targets?.['pack']).toMatchObject({
             executor: '@rasm/nx-blender:pack',
             cache: true,
-            dependsOn: ['^build{,--*}'],
+            dependsOn: ['^build'],
             options: { workspace: 'libs/python/blender' },
         });
     });
@@ -295,7 +295,7 @@ describe('@rasm/nx-blender project inference', () => {
         const workflowVars = new Set(
             Record.values(jobs)
                 .flatMap(({ steps }) => steps)
-                .filter(({ run }) => run !== undefined && /^\s*(?:pnpm exec )?nx run-many --targets=nx-release-publish\b/mu.test(run))
+                .filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/u.test(run))
                 .flatMap(({ env = {} }) => Record.keys(env)),
         );
         const graph = await workspace
