@@ -84,7 +84,6 @@
         "stylelint-order": "catalog:",
         "stylelint-plugin-defensive-css": "catalog:",
         "stylelint-taraz": "workspace:*",
-        "stylelint-use-nesting": "catalog:",
         "tsrs": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",

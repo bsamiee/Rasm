@@ -56,7 +56,7 @@ public sealed class StateAndTransformTests {
         ArchBody body = ArchBody.Validated(1d, -2d, requested, Some(Keystone.Validated(1.5, 0.3).ThrowIfFail())).ThrowIfFail();
         Assert.Equal(expected, body.Voussoirs);
         Assert.Equal(-2d, body.Depth);
-        Assert.Equal(Seq(1d, 1.3), body.Rings);
+        Assert.Equal((1d, Some(1.3)), (body.Ring, body.CrownRing));
     }
 
     // --- [RISE]
@@ -132,7 +132,7 @@ public sealed class StateAndTransformTests {
         Assert.Equal(state.Span, mirrored.Span);
         Assert.Equal(-3d, mirrored.Rise, RhinoMath.ZeroTolerance);
         Assert.Equal(2d, mirrored.Body.Depth, RhinoMath.ZeroTolerance);
-        Assert.Equal(state.Body.Rings, mirrored.Body.Rings);
+        Assert.Equal((state.Body.Ring, state.Body.CrownRing), (mirrored.Body.Ring, mirrored.Body.CrownRing));
     }
 
     [Fact]

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
-import { basename, dirname, join, matchesGlob } from 'node:path';
+import { dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
@@ -69,19 +69,16 @@ const uiPackage = manifestOf(DEFAULT_THEME_FILE).pipe(
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
 const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
 
-const [sheets, themeConfigs] = Array.partition(
-    execFileSync('git', ['ls-files', '-z', '--', '*.css', `:(glob)**/${THEME_CONFIG}`], { cwd: TOP, encoding: 'utf-8' })
-        .split('\0')
-        .filter((file) => file.length > 0)
-        .map((file) => join(TOP, file))
-        .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob))),
-    (file) => (basename(file) === THEME_CONFIG ? Result.fail(file) : Result.succeed(file)),
-);
+const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', '*.css'], { cwd: TOP, encoding: 'utf-8' })
+    .split('\0')
+    .filter((file) => file.length > 0)
+    .map((file) => join(TOP, file))
+    .filter((file) => !IGNORE_FILES.some((glob) => matchesGlob(file, glob)) && existsSync(file));
 
-const overrides = Record.toEntries(Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file))).map(([owner, files]) => {
+const overrides = Record.collect(Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file)), (owner, files) => {
     const themes = Option.liftPredicate(owner, (path) => path !== files[0]).pipe(
         Option.flatMap((path) =>
-            Option.liftPredicate(join(dirname(path), THEME_CONFIG), (config) => themeConfigs.includes(config)).pipe(
+            Option.liftPredicate(join(dirname(path), THEME_CONFIG), existsSync).pipe(
                 Option.map((config) => themeAt(config, (module: { readonly default: Theme }) => module.default)),
                 Option.orElse(() =>
                     readManifest(path).pipe(
@@ -101,7 +98,6 @@ const overrides = Record.toEntries(Array.groupBy(sheets, (file) => Option.getOrE
 const stylelintConfig: Config = {
     extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', taraz],
     plugins: [
-        'stylelint-use-nesting',
         'stylelint-order',
         'stylelint-declaration-block-no-ignored-properties',
         'stylelint-plugin-defensive-css',
@@ -128,37 +124,39 @@ const stylelintConfig: Config = {
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
         'comment-pattern': String.raw`^--- \[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\](?: -+(?<=^.{84}))?$`,
-        'csstools/use-nesting': 'always',
         'custom-property-pattern': String.raw`^[a-z][a-z0-9]*(?:-(?:-?\d+|[a-z0-9]+))*$`,
-        'declaration-property-value-disallowed-list': { '/^transition/': [/(?<![\w-])all(?![\w-])/u], '/^(?!--)/': [/(?:^|[\s(,])-(?!-)[a-z]+-/iu] },
+        'declaration-property-value-disallowed-list': { '/^transition(?:-property)?$/i': [/(?<![\w-])all(?![\w-])/iu] },
         'defensive-css/no-accidental-hover': true,
         'defensive-css/no-list-style-none': true,
         'defensive-css/no-unsafe-clamp-font-size': true,
         'defensive-css/no-unsafe-will-change': true,
-        'defensive-css/require-dynamic-viewport-height': [true, { fix: true }],
+        'defensive-css/require-dynamic-viewport-height': [true, { severity: 'error' }],
         'defensive-css/require-focus-visible': true,
         'defensive-css/require-forced-colors-focus': true,
         'defensive-css/require-overscroll-behavior': true,
         'display-notation': 'short',
         'font-weight-notation': ['numeric', { ignore: ['relative'] }],
-        'function-disallowed-list': [`/^(?:${colorFunctions}|device-cmyk)$/i`],
+        'function-disallowed-list': [VENDOR_PREFIX, `/^(?:${colorFunctions}|device-cmyk)$/i`],
         'function-url-no-scheme-relative': true,
         'function-url-scheme-allowed-list': ['data'],
         'gamut/color-no-out-gamut-range': true,
         'import-notation': 'string',
         'keyframe-selector-notation': 'percentage',
-        'max-nesting-depth': [3, { ignore: ['blockless-at-rules'], ignoreAtRules: ['starting-style'] }],
         'media-feature-name-disallowed-list': ['/^(min-|max-)?device-(width|height|aspect-ratio)$/i', VENDOR_PREFIX],
         'media-feature-name-no-vendor-prefix': null,
         'no-unknown-animations': true,
-        'order/order': ['custom-properties', 'declarations', 'rules', 'at-rules'],
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,
         'plugin/no-low-performance-animation-properties': [true, { ignore: 'paint-properties', ignoreProperties: ['display', 'overlay'] }],
         'projectwallace/no-anonymous-layers': true,
         'projectwallace/no-atrule-browserhacks': true,
-        'projectwallace/no-duplicate-custom-properties': null,
+        'projectwallace/no-duplicate-anchor-names': null, // Anchor scopes can reuse a name.
+        'projectwallace/no-duplicate-container-names': null, // Queries resolve names against their own ancestors.
+        'projectwallace/no-duplicate-custom-properties': null, // The core duplicate check owns declarations in the same block.
         'projectwallace/no-duplicate-data-urls': true,
+        'projectwallace/no-duplicate-keyframes': null, // Conditional keyframes and layer overrides can reuse a name.
+        'projectwallace/no-duplicate-registered-properties': null, // Conditional registrations can reuse a name.
+        'projectwallace/no-invalid-property-registration': null, // Core grammar and taraz/require-typed-property own registrations.
         'projectwallace/no-property-browserhacks': true,
         'projectwallace/no-value-browserhacks': true,
         'property-disallowed-list': [VENDOR_PREFIX],
@@ -173,7 +171,6 @@ const stylelintConfig: Config = {
         'unit-layout-mappings': 'flow-relative',
         'value-keyword-case': ['lower', { ignoreKeywords: [`/^(?:${systemColors});?$/i`] }],
         'value-keyword-layout-mappings': 'flow-relative',
-        'value-no-vendor-prefix': null,
         'value-type-custom-property-required-list': [['color', 'easing-function'], { ignoreValues: ['transparent', 'currentcolor', `/^(?:${systemColors}|${easings})$/i`] }],
     },
 };

@@ -64,12 +64,10 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     }
 
     private Fin<nint> Open() {
-        Fin<nint> opened = (_disposed, _opened.Case) switch {
-            (true, _) => Error.New(new ObjectDisposedException(nameof(OidnDevice))),
-            (false, nint held) => held,
-            _ => Try.lift(Created).Run()
-                .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error),
-        };
+        Fin<nint> opened = _disposed
+            ? Error.New(new ObjectDisposedException(nameof(OidnDevice)))
+            : _opened.Match(Fin.Succ, () => Try.lift(Created).Run()
+                .MapFail(static error => error.HasException<DllNotFoundException>() ? Fault.Of(MetalReason.Missing, typeof(NativeMethods), inner: Some(error)) : error));
         opened.IfSucc(handle => _opened = handle);
         return opened;
     }
@@ -91,13 +89,12 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     public void Dispose() {
         lock (_gate) {
             _disposed = true;
-            if (_opened.Case is not nint handle)
-                return;
+            Option<nint> opened = _opened;
             _opened = None;
             try {
                 Settle();
             } finally {
-                NativeMethods.rasm_metal_denoiser_destroy((rasm_metal_denoiser*)handle);
+                opened.Iter(static handle => NativeMethods.rasm_metal_denoiser_destroy((rasm_metal_denoiser*)handle));
             }
         }
     }

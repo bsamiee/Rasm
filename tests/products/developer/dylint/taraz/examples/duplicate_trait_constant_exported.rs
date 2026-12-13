@@ -1,3 +1,5 @@
+#![feature(impl_restriction)]
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub trait Defaults {
@@ -48,5 +50,3 @@ impl Sealed for Last {
 
 #[must_use]
 pub fn values() -> [u32; 6] { [First::VALUE, Last::VALUE, First::COUNT, Last::COUNT, u32::from(First::MINIMUM), u32::from(Last::MINIMUM)] }
-#![feature(impl_restriction)]
-

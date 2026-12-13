@@ -33,13 +33,13 @@ members = [
     "rasm-foundry-tests",
     "rasm-records",
     "rasm-records-tests",
-    "rasm-refurb",
-    "rasm-refurb-tests",
     "rasm-telemetry",
     "rasm-telemetry-tests",
     "rasm-testing",
     "rasm-typography",
     "rasm-typography-tests",
+    "refurb-taraz",
+    "refurb-taraz-tests",
 ]
 
 [[package]]
@@ -7270,8 +7270,8 @@ dev = [
     { name = "openimageio" },
     { name = "pillow" },
     { name = "pydantic" },
-    { name = "rasm-refurb" },
     { name = "refurb" },
+    { name = "refurb-taraz" },
     { name = "scipy-stubs" },
     { name = "ty" },
     { name = "types-grpcio" },
@@ -7665,35 +7665,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rasm-refurb"
-version = "0.1.0"
-source = { editable = "tools/refurb" }
-dependencies = [
-    { name = "expression" },
-    { name = "msgspec" },
-    { name = "mypy" },
-    { name = "rasm-records" },
-    { name = "refurb" },
-    { name = "structlog" },
-]
-
-[[package]]
-name = "rasm-refurb-tests"
-version = "0.1.0"
-source = { virtual = "tests/tools/refurb" }
-dependencies = [
-    { name = "expression" },
-    { name = "fake-bpy-module-latest" },
-    { name = "hypothesis" },
-    { name = "msgspec" },
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "rasm-refurb" },
-    { name = "refurb" },
-    { name = "structlog" },
-]
-
-[[package]]
 name = "rasm-telemetry"
 version = "0.1.0"
 source = { editable = "libs/python/runtime/telemetry" }
@@ -7908,6 +7879,34 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/48/90/572837d7ec45cb9385b85b751bd5f317294a938e1600b2b7190618a2929b/refurb-2.3.1.tar.gz", hash = "sha256:8605ef2cf40804403340396b9cf51b13bd5d0f5f6a84f8b4447484b7ba94bc79", size = 90117, upload-time = "2026-04-03T21:43:51.158Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/17/62/e675136b4b04d2e2910c78763ff264339bd968162d9a7d8dfb9771af3051/refurb-2.3.1-py3-none-any.whl", hash = "sha256:c18f0abdeb478ab86df5bfc352b635fa3543b403950f610814884055115e9a82", size = 141403, upload-time = "2026-04-03T21:43:52.595Z" },
+]
+
+[[package]]
+name = "refurb-taraz"
+version = "0.1.0"
+source = { editable = "products/developer/refurb/taraz" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "mypy" },
+    { name = "refurb" },
+    { name = "structlog" },
+]
+
+[[package]]
+name = "refurb-taraz-tests"
+version = "0.1.0"
+source = { virtual = "tests/products/developer/refurb/taraz" }
+dependencies = [
+    { name = "expression" },
+    { name = "fake-bpy-module-latest" },
+    { name = "hypothesis" },
+    { name = "msgspec" },
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "refurb" },
+    { name = "refurb-taraz" },
+    { name = "structlog" },
 ]
 
 [[package]]

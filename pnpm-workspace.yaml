@@ -581,7 +581,6 @@ catalog:
     stylelint-high-performance-animation: 2.1.0 # Forbids animating layout-triggering properties inside @keyframes and transitions
     stylelint-order: 9.0.0
     stylelint-plugin-defensive-css: 2.10.0
-    stylelint-use-nesting: 7.0.0
     tsrs: 7.1.0-rc.3 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
 
     # --- [VERSIONING]
@@ -732,7 +731,6 @@ overrides:
     'html-validate@11.28.0>vitest:peer': '^3.2.0 || ^4.0.1 || ^5.0.0 || ^5.2.0-0' # Admit the Vitest 5.2 beta used by the validator tests
     'ppu-paddle-ocr@6.11.0>onnxruntime-node:peer': '^1.23.2 || ^1.33.0-0' # Admit the catalog's ONNX Runtime dev build
     'ppu-paddle-ocr@6.11.0>onnxruntime-web:peer': '^1.23.2 || ^1.33.0-0'
-    'stylelint-use-nesting@7.0.0>stylelint:peer': '>=18' # Its published `> 18` excludes the Stylelint 18 release series it builds and tests on
     vite>yaml: 'catalog:'
 
 # --- [BUILDS] ---------------------------------------------------------------------------

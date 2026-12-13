@@ -57,7 +57,8 @@ public struct MeshStop: Codable, Hashable, Sendable {
         self = try DecodingError.converting(at: decoder.codingPath) {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             return try Self(
-                position: values.decode(SIMD2<Double>.self, forKey: .position), color: values.decode(PerceptualColor.self, forKey: .color), handles: values.decodeIfPresent(Handles.self, forKey: .handles))
+                position: values.decode(SIMD2<Double>.self, forKey: .position), color: values.decode(PerceptualColor.self, forKey: .color),
+                handles: values.decodeIfPresent(Handles.self, forKey: .handles))
         }
     }
 
@@ -236,7 +237,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         let stops = rampStops
         let destination = colorSpace ?? (interpolation == .sRGBLinear ? extendedLinearSRGBSpace : extendedLinearDisplayP3Space)
         switch (stops.first, destination) {
-        case let (first?, space?):
+        case (let first?, let space?):
             let isLinearRGB = space == extendedLinearSRGBSpace || space == extendedLinearDisplayP3Space
             let isUniformAlpha = stops.adjacentPairs().allSatisfy { left, right in left.color.alpha == right.color.alpha }
             let samples: [(color: PerceptualColor, location: Double)] =
@@ -262,7 +263,7 @@ public struct ColorGradient: Codable, Hashable, Sendable {
             let straight = lhs.mixed(with: rhs, ratio: ratio, in: .xyzD65, premultiplied: false)
             let matched = usesWorkingSpace ? nil : (matching(lhs)?.components, matching(rhs)?.components)
             switch matched {
-            case let (from?, to?)? where from.count == to.count:
+            case (let from?, let to?)? where from.count == to.count:
                 let components = zip(from, to).map { start, end in start + (end - start) * CGFloat(ratio) }
                 let interpolated = unsafe CGColor(colorSpace: space, components: components)
                 return interpolated.flatMap(PerceptualColor.init(cgColor:)) ?? straight

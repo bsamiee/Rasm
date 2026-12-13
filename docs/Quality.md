@@ -345,7 +345,7 @@ Oxlint runs JavaScript rules under its own costs and limits:
 |  [01]   | Entering JavaScript for a node costs more than a rule's own code | Visit `Program` and read an index, or one uncommon node type |
 |  [02]   | Wildcard and field selectors visit every node                    | Selectors ending in a node type                              |
 |  [03]   | Scope analysis runs once per file, at first read                 | Scopes read after a syntax test passes                       |
-|  [04]   | `createOnce` refuses `options` and `sourceCode` while it runs    | `create`, with equal speed                                   |
+|  [04]   | `createOnce` reuses visitors across files                       | Read file-bound context in visitor callbacks                 |
 |  [05]   | Plugin modules load in every run, and editors lint file by file  | No `effect` import, whose load outweighs most rules          |
 
 ### [06.7]-[EVIDENCE]

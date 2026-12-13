@@ -151,7 +151,8 @@ struct WindowSettingsFile: Sendable {
     // --- [PERSISTENCE]
 
     func load() throws(WindowControlError) -> WindowSettings? {
-        try WindowControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
+        let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
+        return try WindowControlError.catching(as: classify) {
             let url = path.url
             return try url.ifPresent {
                 let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
@@ -171,7 +172,8 @@ struct WindowSettingsFile: Sendable {
     }
 
     func save(_ settings: WindowSettings) throws(WindowControlError) {
-        try WindowControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
+        let classify: (any Error) -> WindowControlError.Reason = { error in .statePersistenceFailed(path: path, cause: error as NSError) }
+        try WindowControlError.catching(as: classify) {
             let base = try fields(of: defaults)
             let current = try fields(of: settings)
             let changed = Set(

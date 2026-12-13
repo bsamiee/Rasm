@@ -144,14 +144,10 @@ public abstract partial record SweepDefinition {
 
     private static IO<Seq<Brep>> Swept((SweepDefinition Sweep, Tolerances Tolerances) at, SweepRail rail, SweepBlend blend, SweepMiter miter, Seq<(Curve Shape, double At)> stations)
         => from host in IO.lift(() => Framed(rail))
-           from sweeper in IO.lift(() => {
-               SweepOneRail made = new() {
-                   SweepTolerance = at.Tolerances.Absolute, AngleToleranceRadians = at.Tolerances.Angle, ClosedSweep = at.Sweep.Closed, GlobalShapeBlending = blend is SweepBlend.Global, MiterType = (int)miter,
-               };
-               if (host.Frame is SweepFrame.Roadlike)
-                   made.SetRoadlikeUpDirection(host.Normal);
-               return made;
+           from sweeper in IO.lift(() => new SweepOneRail {
+               SweepTolerance = at.Tolerances.Absolute, AngleToleranceRadians = at.Tolerances.Angle, ClosedSweep = at.Sweep.Closed, GlobalShapeBlending = blend is SweepBlend.Global, MiterType = (int)miter,
            })
+           from aligned in when(host.Frame is SweepFrame.Roadlike, IO.lift(() => sweeper.SetRoadlikeUpDirection(host.Normal))).As()
            let ordered = toSeq(stations.OrderBy(static row => row.At))
            let shapes = ordered.Map(static row => row.Shape)
            let parameters = ordered.Map(static row => row.At)
