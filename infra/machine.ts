@@ -1,15 +1,17 @@
-import { Provider as Cloudflare, R2Bucket, R2BucketCors, R2BucketLifecycle } from '@pulumi/cloudflare';
+import { Provider as Cloudflare } from '@pulumi/cloudflare';
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
 import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, output, secret } from '@pulumi/pulumi';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
-import { R2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
-import { Array, Config, Data, Duration, Effect, Record, Redacted, String, Struct, UndefinedOr } from 'effect';
+import { Array, Config, Data, Effect, Record, Redacted, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
+import { Store } from '#/store';
+import { Workspace } from '#/workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Site = Effect.Success<typeof Machine.local>;
 type Secrets = Readonly<Record<(typeof Machine.secrets)[number], string>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -28,16 +30,17 @@ class Machine extends Data.Class<{
 }> {
     // --- [IDENTITY]
 
-    static readonly local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
+    static readonly local = Effect.map(Workspace.read, (workspace) => {
+        const name = 'local';
+        const zone = `${workspace.name}.localhost`;
+        return { name, zone, host: `${name}.${zone}`, owner: `owner@${zone}` };
+    });
 
     // --- [CONSTRUCTION]
 
-    static readonly connect = ({ network, hub }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined }) => {
-        const { host } = Machine.local;
-        const [name, ...labels] = String.split(host, '.');
-        const zone = labels.join('.');
-        const pulling = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }]);
-        const provider = new Provider(host, { registryAuth: pulling });
+    static readonly connect = ({ name, zone, host }: Site, { network, hub }: { readonly network?: Input<string>; readonly hub?: Readonly<Record<'DOCKERHUB_USERNAME' | 'DOCKERHUB_TOKEN', string>> | undefined }) => {
+        const registryAuth = UndefinedOr.map(hub, (rows) => [{ address: 'registry-1.docker.io', username: rows.DOCKERHUB_USERNAME, password: rows.DOCKERHUB_TOKEN }]);
+        const provider = new Provider(host, { registryAuth });
         return new Machine({ name, zone, provider, builder: new dockerBuild.Provider(host), network: network ?? new Network(host, { name: getProject() }, { provider }).name });
     };
 
@@ -172,23 +175,15 @@ class Machine extends Data.Class<{
             onNonEmpty: Effect.fnUntraced(function* (entries) {
                 const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
                 const provider = new Cloudflare(name, { apiToken: Redacted.value(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')) });
-                const age = (maxAge: Duration.Duration) => ({ condition: { type: 'Age' as const, maxAge: Math.ceil(Duration.toSeconds(maxAge)) } });
-                const created = Array.map(entries, ([bucket, { protect, abortMultipartUpload, expire, cors }]) => {
-                    const store = new R2Bucket(bucket, { accountId, name: bucket, forceDestroy: !protect }, { provider, protect });
-                    const rules = [{ id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: age(abortMultipartUpload) }, ...Record.collect(expire, (prefix, after) => ({ id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition: age(after) }))];
-                    const allowed = cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({ allowed: { origins: [...origins], methods: [...methods], headers: [...headers] }, exposeHeaders: [...exposeHeaders], maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)) }));
-                    const lifecycle = new R2BucketLifecycle(bucket, { accountId, bucketName: store.name, rules }, { provider });
-                    return { store, configured: [lifecycle, ...Array.match(allowed, { onEmpty: () => [], onNonEmpty: (corsRules) => [new R2BucketCors(bucket, { accountId, bucketName: store.name, rules: corsRules }, { provider })] })] };
-                });
-                const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(name, { buckets: Array.map(created, Struct.get('store')), access: ['Write'] }, { provider });
-                return { env: { AWS_ENDPOINT_URL_S3: endpoint.origin, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: accessKeyId, AWS_SECRET_ACCESS_KEY: secretAccessKey }, dependsOn: created.flatMap(Struct.get('configured')) };
+                const { endpoint, accessKeyId, secretAccessKey, configured } = Store(name, { accountId, buckets: entries, access: ['Write'] }, { provider });
+                return { env: { AWS_ENDPOINT_URL_S3: endpoint.origin, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: accessKeyId, AWS_SECRET_ACCESS_KEY: secretAccessKey }, dependsOn: configured };
             }),
         });
 
     // --- [STACKS]
 
     static readonly secrets = ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'] as const;
-    static readonly install = (rows: Secrets) => Effect.sync(() => Machine.#hostApps(Machine.connect({ hub: rows }), Machine.local.owner, rows));
+    static readonly install = (site: Site, rows: Secrets) => Effect.sync(() => Machine.#hostApps(Machine.connect(site, { hub: rows }), site.owner, rows));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -64,13 +64,13 @@ const cloudRepository = Effect.gen(function* () {
     const { Repository } = yield* Effect.tryPromise({ try: () => import('#/repository'), catch: InfraError.from({ _tag: 'Unloadable' }, 'repository program') });
     const [repository, rows] = yield* Effect.all([Repository.read, Effect.flatMap(read('deploy'), Schema.decodeEffect(Rows([...Repository.secrets, ...automationSecrets])))], { concurrency: 'unbounded' });
     const { program, GOOGLE_PROJECT } = repository.stack(rows);
-    return { stackName: repository.project, program, env: { ...cloudEnv(rows), GOOGLE_PROJECT } };
+    return { stackName: repository.workspace.name, program, env: { ...cloudEnv(rows), GOOGLE_PROJECT } };
 });
 
 const localMachine = Effect.gen(function* () {
     const { Machine } = yield* Effect.tryPromise({ try: () => import('#/machine'), catch: InfraError.from({ _tag: 'Unloadable' }, 'machine program') });
-    const rows = yield* Effect.flatMap(read('dev'), Schema.decodeEffect(Rows(Machine.secrets)));
-    return { stackName: Machine.local.host, program: Machine.install(rows), env: yield* localBackend };
+    const [site, rows, env] = yield* Effect.all([Machine.local, Effect.flatMap(read('dev'), Schema.decodeEffect(Rows(Machine.secrets))), localBackend], { concurrency: 'unbounded' });
+    return { stackName: site.host, program: Machine.install(site, rows), env };
 });
 
 const infrastructureStacks = { install: localMachine, deploy: cloudRepository };
@@ -91,7 +91,7 @@ const stacks = Command.make(
         const { stackName, program, env } = yield* Option.match(config, {
             onNone: () => infrastructureStacks[action],
             onSome: Effect.fnUntraced(function* (file) {
-                const [{ hostingStack }, published, rows, { cloudflare }] = yield* Effect.all(
+                const [{ Hosting }, published, rows, { cloudflare }] = yield* Effect.all(
                     [
                         Effect.tryPromise({ try: () => import('#/hosting'), catch: InfraError.from({ _tag: 'Unloadable' }, 'hosting program') }),
                         deploy ? Effect.asSome(readPublished) : Effect.succeedNone,
@@ -100,8 +100,8 @@ const stacks = Command.make(
                     ],
                     { concurrency: 'unbounded' },
                 );
-                const plan = yield* hostingStack(resolve(file), published, { ...rows, CLOUDFLARE_ACCOUNT_ID: cloudflare.accountId });
-                return { ...plan, env: deploy ? rows : yield* localBackend };
+                const hosting = yield* Hosting.load(resolve(file));
+                return { ...(yield* hosting.plan(published, { ...rows, CLOUDFLARE_ACCOUNT_ID: cloudflare.accountId })), env: deploy ? rows : yield* localBackend };
             }),
         });
         const services = yield* Effect.context<Effect.Services<typeof program>>();
