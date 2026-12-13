@@ -1,5 +1,6 @@
+import { calc } from '@csstools/css-calc';
 import { type ComponentValue, type FunctionNode, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenDelim, isTokenDimension } from '@csstools/css-tokenizer';
+import { isTokenComma, isTokenDelim, isTokenDimension } from '@csstools/css-tokenizer';
 import { Array, Effect, Match, Option, Schema, Struct } from 'effect';
 import type { PostcssResult } from 'stylelint';
 import { Selector } from '#/ast/selector';
@@ -26,7 +27,10 @@ const alternatives = (fn: FunctionNode): readonly (readonly ComponentValue[])[] 
         Match.when('if', () => Value.branches(fn).map(({ value }) => value)),
         Match.when(
             (name) => SUBSTITUTIONS.has(name),
-            () => Value.args(fn).slice(1),
+            () => {
+                const comma = fn.value.findIndex((node) => isTokenNode(node) && isTokenComma(node.value));
+                return comma === -1 ? [] : [fn.value.slice(comma + 1)];
+            },
         ),
         Match.orElse(Array.empty<ComponentValue[]>),
     );
@@ -45,9 +49,16 @@ const inspectCall = Match.fn((track: FunctionNode, _result: PostcssResult, _repe
     Match.orElse((_name, fn, result, autoRepeat) => alternatives(fn).flatMap((value) => tracks(value, result, autoRepeat))),
 );
 
-const autoMinimum = (track: ComponentValue, minimum: readonly ComponentValue[], result: PostcssResult): readonly Track[] => {
+const autoMinimum = (track: ComponentValue | undefined, minimum: readonly ComponentValue[], result: PostcssResult): readonly Track[] => {
     const [floor] = minimum;
-    return minimum.length === 1 && floor !== undefined && isTokenNode(floor) && isTokenDimension(floor.value) && floor.value[4].value > 0 && Value.matches(result, 'length', minimum) ? [{ message: 'rejectedAutoRepeat', track, floor }] : [];
+    const resolved = floor !== undefined && isFunctionNode(floor) && Value.isMath(floor) ? Value.significant(Value.parse(calc(floor.toString()))) : minimum;
+    const [length] = resolved;
+    const isLength = resolved.length === 1 && length !== undefined && isTokenNode(length) && isTokenDimension(length.value) && length.value[4].value > 0 && Value.matches(result, 'length', resolved);
+    return minimum.length === 1 && floor !== undefined
+        ? isLength
+            ? [{ message: 'rejectedAutoRepeat', track: track ?? floor, floor }]
+            : isFunctionNode(floor) ? alternatives(floor).flatMap((branch) => autoMinimum(undefined, Value.significant(branch), result)) : []
+        : [];
 };
 
 const inspect = Match.fn((track: ComponentValue, _result: PostcssResult, autoRepeat: boolean) => ({ track, autoRepeat })).pipe(
@@ -104,13 +115,16 @@ const gridMinmax = LintRule.make(import.meta.url, {
             );
             return inspected.length === 0 || Option.exists(Sheet.owner(decl), (rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.canonical(rule)))
                 ? []
-                : inspected.map(({ message, track, floor }) => ({
-                      node: decl,
-                      message,
-                      args: [track.toString()] as const,
-                      span: Value.at(decl, Value.span(track)),
-                      fix: Value.fix(decl, Value.span(floor), REWRITES[message](floor.toString())),
-                  }));
+                : inspected.map(({ message, track, floor }) => {
+                      const value = Value.parsed(decl);
+                      return {
+                          node: decl,
+                          message,
+                          args: [track.toString()] as const,
+                          span: value.at(Value.span(track)),
+                          fix: value.fix({ ...Value.span(floor), text: REWRITES[message](floor.toString()) }),
+                      };
+                  });
         });
     },
 });

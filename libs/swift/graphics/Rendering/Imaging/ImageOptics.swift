@@ -1,6 +1,6 @@
 public import ImagingLayout
-public import ShadingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -68,7 +68,8 @@ public struct ImageDiffraction: Sendable {
     public func passes(spectrum: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireDisjoint([spectrum], from: target)
         try RenderingError.require(spectrum.textureType == .type2D && spectrum.width >= spectrum.height / 2 + 1, .parameters)
-        try RenderingError.require(matching.texture.height == 1 && spread.width > 0 && spread.height > 0 && spread.left >= 0 && spread.top >= 0 && target.width <= Int(spread.width) - Int(spread.left)
+        try RenderingError.require(
+            matching.texture.height == 1 && spread.width > 0 && spread.height > 0 && spread.left >= 0 && spread.top >= 0 && target.width <= Int(spread.width) - Int(spread.left)
                 && target.height <= Int(spread.height) - Int(spread.top), .parameters)
         let normalization = try ImageGPU.surface(target, width: matching.count, height: 1)
         let sections = try ImageGPU.surface(normalization, height: min(Int(spread.height), 64), format: .r32Float)
@@ -94,7 +95,8 @@ public struct ImageLocalTone: Sendable {
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source, logLuminance], target)
         try ImageGPU.requireDisjoint([source, slabs, cells], from: target)
-        try RenderingError.require(stops.slices >= 2 && stops.slices.isMultiple(of: 2) && stops.density >= 0 && grade.scale > 0 && range.width >= 2 && slabs.textureType == .type2DArray
+        try RenderingError.require(
+            stops.slices >= 2 && stops.slices.isMultiple(of: 2) && stops.density >= 0 && grade.scale > 0 && range.width >= 2 && slabs.textureType == .type2DArray
                 && slabs.arrayLength >= Int(stops.slices) / 2 && cells.width == slabs.width && cells.height == slabs.height, .parameters)
         let samples = try ImageGPU.surface(target)
         return [

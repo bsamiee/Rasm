@@ -87,7 +87,12 @@ const Exports = {
     has: (sourceCode: SourceCode, declaration: ESTree.Node): boolean => Exports.list(sourceCode).some(({ declared }) => declared === declaration),
     members: (sourceCode: SourceCode): readonly Member[] =>
         memberCache.getOrInsertComputed(sourceCode.ast, () =>
-            Map.groupBy(Exports.list(sourceCode).values().flatMap(({ declared }) => members(sourceCode, declared)), ({ node }) => node)
+            Map.groupBy(
+                Exports.list(sourceCode)
+                    .values()
+                    .flatMap(({ declared }) => members(sourceCode, declared)),
+                ({ node }) => node,
+            )
                 .values()
                 .flatMap((group) => (group.length === 1 ? group : new Map(group.map((member) => [member.key, member])).values()))
                 .toArray(),

@@ -8,7 +8,8 @@ public struct ImageCubeLUT: Sendable {
     let lattice: ImageColorTable
 
     public init(size: Int, lattice: ImageColorTable, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
-        try RenderingError.require((2...1_290).contains(size) && lattice.count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
+        try RenderingError.require(
+            (2...1_290).contains(size) && lattice.count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, .parameters)
         self.lattice = lattice
         settings = .init(
             interpolation: interpolation, size: UInt32(size), domainMinimum: .init(x: minimum.x, y: minimum.y, z: minimum.z), domainMaximum: .init(x: maximum.x, y: maximum.y, z: maximum.z),

@@ -33,7 +33,8 @@ public struct ImageParticles: Sendable {
     public init(lattice: [Lattice], colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable) throws(RenderingError) {
         let limit = colors.texture.device.maximumTexture2DExtent
         let candidates = lattice.reduce(0) { count, cell in count + cell.width }
-        try RenderingError.require((1...limit).contains(candidates) && !lattice.isEmpty && lattice.allSatisfy { cell in cell.spacing.isFinite && cell.spacing > 0 && cell.width > 0 } && colors.texture.height == 1
+        try RenderingError.require(
+            (1...limit).contains(candidates) && !lattice.isEmpty && lattice.allSatisfy { cell in cell.spacing.isFinite && cell.spacing > 0 && cell.width > 0 } && colors.texture.height == 1
                 && shutter.texture.height == 1 && quadrature.texture.height == 1, .parameters)
         self.lattice = try ImageColorTable(lattice.flatMap(\.entries), on: colors.texture.device, rowWidth: 3 * lattice.count)
         candidateCount = candidates
@@ -44,7 +45,8 @@ public struct ImageParticles: Sendable {
 
     public func passes(_ parameters: ParticleLayer, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let count = Int(parameters.colorCount) + Int(parameters.coatingCount) + Int(parameters.glowCount)
-        try RenderingError.require(parameters.band > 0 && parameters.depth > 0 && parameters.cells.disc.squeeze > 0 && parameters.colorCount > 0 && (parameters.covering == 0 || parameters.coatingCount > 0)
+        try RenderingError.require(
+            parameters.band > 0 && parameters.depth > 0 && parameters.cells.disc.squeeze > 0 && parameters.colorCount > 0 && (parameters.covering == 0 || parameters.coatingCount > 0)
                 && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count, .parameters)
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let candidates = try ImageGPU.surface(target, width: candidateCount, height: bands)

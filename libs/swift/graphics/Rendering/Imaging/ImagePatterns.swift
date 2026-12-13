@@ -24,7 +24,8 @@ public enum ImageAtmosphere: Sendable {
         switch self {
         case .fog(let depth, let colors, let settings):
             try ImageGPU.match([depth], target)
-            try RenderingError.require(target.width == Int(settings.lens.width) && target.height == Int(settings.lens.height) && colors.texture.height == 1 && settings.start.isFinite && settings.start >= 0
+            try RenderingError.require(
+                target.width == Int(settings.lens.width) && target.height == Int(settings.lens.height) && colors.texture.height == 1 && settings.start.isFinite && settings.start >= 0
                     && settings.extinction.isFinite && settings.extinction >= 0 && settings.cutoff >= settings.start && settings.variation.isFinite && settings.variation >= 0, .parameters)
             return ImageGPU.kernel("fog_layer", into: target, reading: [colors.texture, depth], buffers: [.value(settings)])
         case .stars(let colors, let settings):
@@ -60,7 +61,8 @@ public enum ImageMosaic: Sendable {
         case .glyphs(let atlas, let glyphCount, let cell, let colors, let settings):
             try ImageGPU.requireDisjoint([atlas], from: target)
             let side = Int(settings.side)
-            try RenderingError.require(side > 0 && atlas.width.isMultiple(of: side) && atlas.height.isMultiple(of: side) && glyphCount > 0 && glyphCount <= (atlas.width / side) * (atlas.height / side)
+            try RenderingError.require(
+                side > 0 && atlas.width.isMultiple(of: side) && atlas.height.isMultiple(of: side) && glyphCount > 0 && glyphCount <= (atlas.width / side) * (atlas.height / side)
                     && colors.texture.width >= 2, .parameters)
             let means = try Self.means(for: source, cell: cell)
             let glyphMeans = try ImageGPU.surface(target, width: atlas.width / side, height: atlas.height / side)
@@ -108,10 +110,8 @@ public struct ImageHalftone: Sendable {
     public let luminance: SIMD3<Float>
     public let inks: ImageColorTable
 
-    public init(
-        separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1,
-        luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat
-    ) {
+    public init(separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1, luminance: SIMD3<Float> = PerceptualColor.rec709LuminanceWeightsFloat)
+    {
         self.separation = separation
         self.pitch = pitch
         self.shape = shape
@@ -128,7 +128,8 @@ public struct ImageHalftone: Sendable {
             case .monochrome(let key): (.monochrome, key, key, key, key)
             case .process(let cyan, let magenta, let yellow, let key): (.process, cyan, magenta, yellow, key)
             }
-        try RenderingError.require([plates.cyan, plates.magenta, plates.yellow, plates.key].allSatisfy { plate in plate.radians.isFinite && plate.phase.x.isFinite && plate.phase.y.isFinite }, .parameters)
+        try RenderingError.require(
+            [plates.cyan, plates.magenta, plates.yellow, plates.key].allSatisfy { plate in plate.radians.isFinite && plate.phase.x.isFinite && plate.phase.y.isFinite }, .parameters)
         let settings = HalftonePlates(
             cyan: plates.cyan.frame(pitch: pitch), magenta: plates.magenta.frame(pitch: pitch), yellow: plates.yellow.frame(pitch: pitch), key: plates.key.frame(pitch: pitch),
             luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), crossOnset: crossOnset, spot: shape, separation: plates.code)
@@ -152,7 +153,8 @@ public enum ImageGlassRelief: Sendable {
             case .frosted(let settings): ("surface_frosted", settings.surface, .value(settings))
             case .tinyLens(let settings): ("surface_tiny_lens", settings, .value(settings))
             }
-        try RenderingError.require(specification.surface.scale.isFinite && specification.surface.scale > 0 && specification.surface.time.isFinite
+        try RenderingError.require(
+            specification.surface.scale.isFinite && specification.surface.scale > 0 && specification.surface.time.isFinite
                 && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
         return ImageGPU.kernel(specification.function, into: target, buffers: [specification.record])
     }

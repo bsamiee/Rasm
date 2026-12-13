@@ -371,7 +371,8 @@ public struct Pass: Sendable {
     public static func vector(_ scene: VectorSceneData, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
 
     public static func encode(
-        label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit], _ body: @escaping @Sendable (inout ComputePassScope) throws(RenderingError) -> Void
+        label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit],
+        _ body: @escaping @Sendable (inout ComputePassScope) throws(RenderingError) -> Void
     ) -> Self {
         let usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: stages)) } + writes.map { PassResourceUsage(resource: $0, access: .write(stages: stages)) }
         return Self(.native(label: label, usages: usages, body: body))
@@ -422,9 +423,7 @@ struct ReflectedArguments: Sendable {
         }
     }
 
-    init(
-        _ reflection: [any MTLBinding], arguments: [String: Pass.Argument], stages: MTLStages, device: any MTLDevice, overriding overrides: [String: Pass.Argument]? = nil
-    ) throws(RenderingError) {
+    init(_ reflection: [any MTLBinding], arguments: [String: Pass.Argument], stages: MTLStages, device: any MTLDevice, overriding overrides: [String: Pass.Argument]? = nil) throws(RenderingError) {
         switch overrides {
         case let overrides?: try Self.validateNames(overrides, reflected: reflection)
         case nil: ()
@@ -541,16 +540,11 @@ struct ReflectedArguments: Sendable {
             }
         let layout = binding.type == .buffer ? Self.references(in: bufferBinding, bytes: inlineBytes) : []
         switch layout {
-        case _ where layout.contains(.allocations) && references.accesses?.isEmpty != false:
-            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where layout.contains(.samplers) && references.samplers.isEmpty:
-            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where layout.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty:
-            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil:
-            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
-        case _ where references.samplers.contains(where: { $0.device !== device }):
-            throw .init(.unmet(.sameDevice))
+        case _ where layout.contains(.allocations) && references.accesses?.isEmpty != false: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+        case _ where layout.contains(.samplers) && references.samplers.isEmpty: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+        case _ where layout.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+        case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
+        case _ where references.samplers.contains(where: { $0.device !== device }): throw .init(.unmet(.sameDevice))
         default: ()
         }
         let access: ResourceAccess =
@@ -573,8 +567,7 @@ struct ReflectedArguments: Sendable {
                     }
                 let textureUsage: MTLTextureUsage = [narrowed.readStages.isEmpty ? [] : .shaderRead, narrowed.writeStages.isEmpty ? [] : .shaderWrite]
                 switch resource as? any MTLTexture {
-                case let texture? where !Self.canBind(texture, for: textureUsage):
-                    throw .init(.unmet(.textureUsage(textureUsage)))
+                case let texture? where !Self.canBind(texture, for: textureUsage): throw .init(.unmet(.textureUsage(textureUsage)))
                 default: ()
                 }
                 return PassResourceUsage(resource: resource, access: narrowed)

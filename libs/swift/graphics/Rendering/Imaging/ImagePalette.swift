@@ -70,7 +70,7 @@ private struct ImagePaletteExtractor: Sendable {
 
     init?(context: CIContext?) {
         switch (ImagingContextCache.linearSRGBSpace, context ?? ImagingContextCache.linearSRGBUnpremultiplied) {
-        case let (space?, context?): (self.space, self.context) = (space, context)
+        case (let space?, let context?): (self.space, self.context) = (space, context)
         default: return nil
         }
     }
@@ -80,7 +80,8 @@ private struct ImagePaletteExtractor: Sendable {
     func palette(in image: CIImage, extent: CGRect, count: Int) throws(RenderingError) -> ImagePalette? {
         let maximum = CGFloat(Self.maximumDimension)
         let target = CGSize(width: min(maximum, extent.width.rounded(.up)), height: min(maximum, extent.height.rounded(.up)))
-        let scaleX = target.width / extent.width, scaleY = target.height / extent.height
+        let scaleX = target.width / extent.width
+        let scaleY = target.height / extent.height
         let transform = CGAffineTransform(translationX: -extent.minX, y: -extent.minY).concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
         let prepared = image.transformed(by: transform, highQualityDownsample: true).cropped(to: CGRect(origin: .zero, size: target))
         let clamp = CIFilter.colorClamp()
@@ -198,7 +199,7 @@ private struct ImagePaletteExtractor: Sendable {
         try RenderingError.require(extent.width <= maximumPixels / extent.height, .capacity(extent.width, limit: maximumPixels / extent.height))
         let count = extent.width * extent.height
         let pixels = try RenderingError.bridging(as: { error in .renderFailed(error) }) {
-            try unsafe Array<SIMD4<Float>>(unsafeUninitializedCapacity: count) { buffer, initialized in
+            try unsafe [SIMD4<Float>](unsafeUninitializedCapacity: count) { buffer, initialized in
                 try unsafe context.renderFloatRGBA(image, into: buffer.baseAddress.unsafelyUnwrapped, bounds: extent.integral, colorSpace: targetSpace, alphaMode: .unpremultiplied)
                 initialized = count
             }

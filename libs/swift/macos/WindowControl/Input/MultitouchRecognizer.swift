@@ -16,8 +16,6 @@ public enum GestureActivationRegion: Codable, Hashable, Sendable {
     case titlebar(height: Double = MultitouchPolicy.Defaults.standard.titlebarHeight)
 }
 
-extension NSHapticFeedbackManager.FeedbackPattern: @retroactive Codable {}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct HapticActuation: Hashable, Codable, Sendable {
@@ -25,11 +23,52 @@ public struct HapticActuation: Hashable, Codable, Sendable {
     public static let alignment = Self()
     public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
 
-    public var actuationID: Int32 = 1
-    public var flags: UInt32 = 0
-    public var intensity: Float = 1
-    public var duration: Float = 0.01
-    public var fallback = NSHapticFeedbackManager.FeedbackPattern.alignment
+    public var actuationID: Int32
+    public var flags: UInt32
+    public var intensity: Float
+    public var duration: Float
+    public var fallback: NSHapticFeedbackManager.FeedbackPattern
+
+    private enum CodingKeys: String, CodingKey {
+        case actuationID
+        case flags
+        case intensity
+        case duration
+        case fallback
+    }
+
+    public init(actuationID: Int32 = 1, flags: UInt32 = 0, intensity: Float = 1, duration: Float = 0.01, fallback: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
+        self.actuationID = actuationID
+        self.flags = flags
+        self.intensity = intensity
+        self.duration = duration
+        self.fallback = fallback
+    }
+
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let container = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+        actuationID = try container.decodeField(forKey: .actuationID, as: Int32.self)
+        flags = try container.decodeField(forKey: .flags, as: UInt32.self)
+        intensity = try container.decodeField(forKey: .intensity, as: Float.self)
+        duration = try container.decodeField(forKey: .duration, as: Float.self)
+        let rawFallback = try container.decodeField(forKey: .fallback, as: Int.self)
+        fallback =
+            switch NSHapticFeedbackManager.FeedbackPattern(rawValue: rawFallback) {
+            case let pattern?: pattern
+            case nil: throw DecodingError.dataCorruptedError(forKey: .fallback, in: container, debugDescription: "Unknown feedback pattern rawValue \(rawFallback)")
+            }
+    }
+
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(actuationID, forKey: .actuationID)
+            try container.encode(flags, forKey: .flags)
+            try container.encode(intensity, forKey: .intensity)
+            try container.encode(duration, forKey: .duration)
+            try container.encode(fallback.rawValue, forKey: .fallback)
+        }
+    }
 }
 
 public struct MultitouchPolicy: Codable, Equatable, Sendable {

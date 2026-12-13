@@ -70,14 +70,12 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
             }));
     }
 
-    private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated)
-        => Optional(ordered)
-            .Filter(tensors => tensors.Length == stated.Count)
-            .Bind(tensors => toSeq(tensors).Traverse(tensor => toSeq(stated.Index()).Filter(entry => entry.Item.Handle == tensor.Handle) switch {
-                [var only] => Some(only.Index),
-                _ => Option<int>.None,
-            }).As())
-            .Map(static order => order.Strict());
+    internal static Option<Seq<int>> Ordered(MPSGraphTensor[]? compiled, Seq<MPSGraphTensor> stated)
+        => compiled is { Length: var count } && count == stated.Count
+            && stated.Map(static (tensor, index) => (tensor.Handle, index)).ToHashMap() is var indices && indices.Count == count
+                ? toSeq(compiled).TraverseM(tensor => indices.Find(tensor.Handle)).As()
+                    .Map(static order => order.Strict()).Filter(order => order.Distinct().Count() == count)
+                : None;
 
     // --- [RELEASE]
 

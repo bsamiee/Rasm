@@ -31,8 +31,7 @@ Rasm/
 │   └── support/              # Test and benchmark harnesses by language
 ├── tools/                    # Checks other checkers lack
 │   ├── ast-grep/             # Rules and outline catalogs per language
-│   ├── conformance/          # Nx project graph and workspace files
-│   └── refurb/               # Python
+│   └── conformance/          # Nx project graph and workspace files
 ├── assets/                   # Repo submodule durable assets no product owns
 ├── infra/                    # Pulumi programs for cloud resources and local services
 ├── plugins/                  # Agent harness plugins, shared or per host
@@ -202,7 +201,7 @@ Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web S
 Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
-- First publishes to crates.io, NuGet, npm, and dashboard-only stores run once by hand
+- First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand
 - `attach` uploads built files to GitHub Releases. `nx-release-publish` publishes tagged packages, extensions, and Sparkle updates
 - `doppler run --config release --command 'nx pack <app> -c release'` exports a Developer ID `.dmg` and notarizes it with `ASC_API_*` credentials
 
@@ -213,6 +212,7 @@ The `taraz` checkers release as independent projects tagged `<project>@<version>
 - `stylelint-taraz` -> `catalog` row `stylelint-taraz: <version>`, and root `package.json` `"stylelint-taraz": "catalog:"` in place of `workspace:*`
 - `Taraz.Analyzers` -> `Directory.Packages.props` `Analyzers` row `<GlobalPackageReference Include="Taraz.Analyzers" Version="<version>" Condition="'$(IsRoslynComponent)' != 'true'" />`, deleting the `Workspace Analyzers` items and `Taraz.Analyzers.targets` import of root `Directory.Build.targets`
 - `taraz` -> `Cargo.toml` `[workspace.metadata.dylint]` row `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]`
+- `refurb-taraz` -> both uv roots pin the published version in the `dev` group and drop its workspace source. The suite keeps a member-local workspace source to exercise the checkout
 
 ## [08]-[MACHINES]
 

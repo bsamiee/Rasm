@@ -23,7 +23,8 @@ public enum ImageFinish: Sendable {
         case .jpeg(let quality, let color, let generations, let codedSize):
             let limit = UInt32(target.device.maximumTexture2DExtent)
             let colorCodes = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
-            try RenderingError.require((1...100).contains(quality) && colorCodes.contains(color.rawValue) && generations >= 0
+            try RenderingError.require(
+                (1...100).contains(quality) && colorCodes.contains(color.rawValue) && generations >= 0
                     && (codedSize.map { size in (1...limit).contains(size.x) && (1...limit).contains(size.y) } ?? true), .parameters)
             let record = JPEGParameters(quality: quality, color: color, generations: generations, hasCodedSize: codedSize == nil ? 0 : 1, width: codedSize?.x ?? 0, height: codedSize?.y ?? 0)
             return ImageGPU.kernel("jpeg", into: target, reading: [image], buffers: [.value(record), ImageGPU.origin])
@@ -55,7 +56,8 @@ public enum ImageQuantization: Sendable {
 
         public init(weights: [[Float]], offset: Int32, on device: any MTLDevice) throws(RenderingError) {
             let width = weights.first?.count ?? 0
-            try RenderingError.require(offset >= 0 && offset < width && weights.allSatisfy { row in row.count == width && row.allSatisfy { weight in weight.isFinite && weight >= 0 } }
+            try RenderingError.require(
+                offset >= 0 && offset < width && weights.allSatisfy { row in row.count == width && row.allSatisfy { weight in weight.isFinite && weight >= 0 } }
                     && weights[0].prefix(Int(offset) + 1).allSatisfy { $0 == 0 } && weights.flatMap(\.self).reduce(0, +) <= 1 + Float.ulpOfOne, .parameters)
             self.offset = offset
             self.weights = try ImageColorTable(weights.flatMap { row in row.map { SIMD4($0, 0, 0, 0) } }, on: device, rowWidth: width)

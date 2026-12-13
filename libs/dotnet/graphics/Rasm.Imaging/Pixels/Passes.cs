@@ -47,11 +47,12 @@ public sealed record PixelTable {
     public ImmutableArray<Vector4> Texels { get; }
     public int Width { get; }
 
-    public static PixelTable Row(ReadOnlySpan<Vector4> texels) => new([.. texels], texels.Length);
+    public static Fin<PixelTable> Row(ReadOnlySpan<Vector4> texels) => Validated([.. texels], texels.Length);
 
-    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width)
-        => Fault.Unless(width > 0 && texels.Length > 0 && texels.Length % width is 0, ImagingReason.Miscounted, (width, texels.Length))
-            .Map(_ => new PixelTable(texels, width));
+    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width) {
+        int count = texels.AsSpan().Length;
+        return width > 0 && count > 0 && count % width is 0 ? new PixelTable(texels, width) : Fault.Of(ImagingReason.Miscounted, (width, count));
+    }
 
     public bool Equals([NotNullWhen(true)] PixelTable? other) => other is not null && Width == other.Width && Texels.AsSpan().SequenceEqual(other.Texels.AsSpan());
 

@@ -91,6 +91,7 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`, errors: [['singleUse', 1]] },
             { code: `const hint = 'use strict';\nhint;\nconnect();`, errors: [['singleUse', 1, null]] },
             { code: `connect()\nconst label = 'x';\n[1].map(() => label);`, errors: [['singleUse', 2, null]] },
+            { code: 'const label = `x`;\nconnect()\nlabel.trim();', errors: [['singleUse', 1, null]] },
             {
                 code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
                 errors: [
@@ -464,6 +465,10 @@ const CASES: Record.ReadonlyRecord<
             },
             {
                 code: `const /* external channel order */ inputChannels = readChannels();\nexport const transform = { inputChannels };`,
+                errors: [['local', 2, null]],
+            },
+            {
+                code: `const Transform = class {};\nexport const registry = { transform: Transform };`,
                 errors: [['local', 2, null]],
             },
             {

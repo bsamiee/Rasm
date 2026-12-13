@@ -1,12 +1,16 @@
 public import ImagingLayout
-public import ShadingLayout
 @unsafe @preconcurrency public import Metal
+public import ShadingLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct ImageWarp: Sendable {
     public enum Displacement: Sendable {
-        case twirl(TwirlParameters), bulge(BulgeParameters), wave(WaveParameters), turbulence(TurbulenceParameters), kaleidoscope(KaleidoscopeParameters)
+        case twirl(TwirlParameters)
+        case bulge(BulgeParameters)
+        case wave(WaveParameters)
+        case turbulence(TurbulenceParameters)
+        case kaleidoscope(KaleidoscopeParameters)
 
         fileprivate var payload: (DisplacementKind, ImageRecord) {
             switch self {

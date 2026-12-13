@@ -157,7 +157,7 @@ internal static class Sorting {
     internal static IO<Unit> Ranked(CommandScope scope, Seq<float> ranks, PixelExtent extent, MPSImage levels, MPSImage destination)
         => (from strip in IO.lift(PixelExtent.Validated(ranks.Count, 1).Bind(TexturePool.Bounded))
             from validated in IO.lift(Fault.Unless(ranks.ForAll(static rank => rank is >= 0f and <= 1f), ImagingReason.Range, ranks))
-            from held in scope.Table(PixelTable.Row([.. ranks.Map(static rank => new Vector4(rank, 0f, 0f, 0f))]))
+            from held in IO.lift(PixelTable.Row([.. ranks.Map(static rank => new Vector4(rank, 0f, 0f, 0f))])).Bind(scope.Table)
             from ranked in scope.Execute(new Quantiles(extent, strip, Depth(extent, ranks)), [levels, held], [destination])
             select ranked).Bracket();
 

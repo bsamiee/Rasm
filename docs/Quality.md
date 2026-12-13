@@ -280,7 +280,8 @@ Placement:
 Checker products extend one host each (oxlint, Stylelint, Roslyn, Dylint, refurb) and meet the bar of any published plugin:
 - Products sit under `products/developer/<host>/<product>`, the host folder a category holding any number of products
 - Products share one family name (`taraz`), from which each registry ID, rule namespace, and diagnostic ID prefix derives (`oxlint-plugin-taraz`, `taraz/<rule>`, `TRZ####`)
-- Each rule has a page at `rules/<rule>.md` that its docs or help link names at the product's release tag, and products ship no README or CHANGELOG, as release notes go to GitHub releases
+- Rules with documentation URLs point to `rules/<rule>.md` at their release tag. Refurb serves rule docstrings through `refurb --explain`
+- Products ship no README or CHANGELOG. Release notes go to GitHub releases
 - Releases publish to the registry their host resolves, and repository configs consume each by a root catalog version, as any third-party plugin
 - Rule changes reach repository code through a published release alone, and the change raising a pin deletes each row the release supersedes
 - Products the owner has yet to publish load from source, and README Delivery lists the catalog rows their first release sets

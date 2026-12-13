@@ -87,9 +87,7 @@ public enum ImageEncodingRange: Sendable {
         destination.colorSpace = colorSpace
         destination.alphaMode = .premultiplied
         destination.isFlipped = true
-        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) {
-            try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
-        }
+        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) { try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
     }
 
     func makeCGImage(width: Int, height: Int, bytesPerRow: Int, layout: StreamingPixelLayout, colorSpace: CGColorSpace) -> CGImage? {
@@ -175,7 +173,8 @@ public enum ImageStreamExporter: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RasterRevision {
-    @concurrent public func preview(maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) async throws(RenderingError) -> CGImage {
+    @concurrent public func preview(maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) async throws(RenderingError) -> CGImage
+    {
         try RenderingError.require(maximumPixelDimension > 0, .parameters)
         try RenderingError.checkCancellation()
         let (bounds, width, height) = try pixelBounds(in: region).finitePixelExtent()
@@ -211,9 +210,7 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFD
     case (true, true, true): ()
     default: throw .init(.exportFailed(nil))
     }
-    let staging = try RenderingError.bridging(as: { error in .exportFailed(error) }) {
-        try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
-    }
+    let staging = try RenderingError.bridging(as: { error in .exportFailed(error) }) { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true) }
     defer { _ = Result { try manager.removeItem(at: staging) } }
     let file = staging.appending(path: url.lastPathComponent)
     switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {
@@ -244,8 +241,8 @@ extension CGImage {
         switch supportedImageTypes.contains(type.identifier) ? CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) : nil {
         case let destination?:
             try destination.write(
-                self, compressionQuality: compressionQuality, range: range, metadata: metadata, orientation: nil,
-                optimizeColorForSharing: optimizeColorForSharing, embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
+                self, compressionQuality: compressionQuality, range: range, metadata: metadata, orientation: nil, optimizeColorForSharing: optimizeColorForSharing, embedThumbnail: embedThumbnail,
+                auxiliaryData: auxiliaryData
             ) { CGImageSourceCreateWithData(encoded as Data as CFData, nil) }
             return encoded as Data
         case nil: throw .init(.exportFailed(nil))

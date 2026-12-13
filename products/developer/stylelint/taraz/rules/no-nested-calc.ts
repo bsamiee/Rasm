@@ -12,10 +12,8 @@ const isCalcSize = Value.isCall('calc-size');
 const operands = (nodes: readonly ComponentValue[], result: PostcssResult): readonly { readonly calc: FunctionNode; readonly unwrap: boolean }[] => {
     const parts = Value.significant(nodes);
     return parts.flatMap((part) => {
-        const matched = isCalc(part) && isTokenCloseParen(part.endToken);
-        return isSimpleBlockNode(part) && isTokenOpenParen(part.startToken)
-            ? operands(part.value, result)
-            : matched ? [{ calc: part, unwrap: parts.length === 1 && Value.matches(result, 'calc-sum', part.value) }] : [];
+        const found = isCalc(part) && isTokenCloseParen(part.endToken) ? [{ calc: part, unwrap: parts.length === 1 && Value.matches(result, 'calc-sum', part.value) }] : [];
+        return isSimpleBlockNode(part) && isTokenOpenParen(part.startToken) ? operands(part.value, result) : found;
     });
 };
 
