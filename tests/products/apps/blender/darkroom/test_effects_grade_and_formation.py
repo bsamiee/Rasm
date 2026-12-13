@@ -284,8 +284,6 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     """Placing `Formation` unforms scene `view_settings` to the display's data view and restores it on removal; `PeakMapping` preserves below-knee PQ codes and rolls off highlights."""
     display_mod = darkroom.module("effects.formation.display")
     view, display = camera_scene.view_settings, camera_scene.display_settings
-    assert view is not None
-    assert display is not None
     prior_view, prior_exposure = view.view_transform, view.exposure
     view.exposure = 1.25
 

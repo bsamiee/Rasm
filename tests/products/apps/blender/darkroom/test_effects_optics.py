@@ -112,7 +112,6 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     dof = cam_data.dof
-    assert dof is not None
     dof.use_dof = True
     dof.aperture_fstop = 4.0
     dof.aperture_blades = 7
