@@ -28,7 +28,13 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         ImmutableArray<IMethodSymbol> inPlace = [.. writable.SelectMany(static view => Members(view, nameof(Span<int>.Fill), nameof(Span<int>.Clear)))];
         ImmutableArray<IMethodSymbol> textWriters = Members(types.Resolved(typeof(StringBuilder)), nameof(StringBuilder.Append))
             .Where(static method => method.Parameters.Any(static parameter => parameter.RefKind is RefKind.Ref && parameter.Type.IsRefLikeType)).ToImmutableArray();
+        ImmutableArray<IMethodSymbol> statements = [
+            .. Members(types.GetOrCreateTypeByMetadataName("SkiaSharp.SKCanvas"), "SaveLayer"),
+            .. Members(types.GetOrCreateTypeByMetadataName("SkiaSharp.SKPathBuilder"), "Close"),
+        ];
         ImmutableArray<IMethodSymbol> asSpan = Members(types.Resolved(typeof(MemoryExtensions)), nameof(MemoryExtensions.AsSpan));
+        ImmutableArray<IMethodSymbol> asMemory = [.. types.Present("System.Memory`1", "System.ReadOnlyMemory`1")
+            .Where(static type => !Sourced(type)).SelectMany(static type => Members(type, WellKnownMemberNames.ImplicitConversionName))];
         ConcurrentDictionary<ILoopOperation, (bool Required, ImmutableHashSet<ISymbol> State)> kernels = [];
         ConditionalWeakTable<IOperation, ImmutableHashSet<ISymbol>> arrays = new();
 
@@ -56,12 +62,18 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                         _ => false,
                     })
                     && reads[declared.Symbol].All(read => Extent(read) == extent && (Consumer(read) switch {
-                        IArrayElementReferenceOperation element => element.Syntax.Parent is not RefExpressionSyntax
-                            && Consumer(element) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None }),
+                        IArrayElementReferenceOperation element => Chain<IOperation>(element,
+                            static held => held.Parent is IFieldReferenceOperation { Field.ContainingType.IsValueType: true } field && field.Instance == held ? field : null)
+                            .Last() is { } slot && slot.Syntax.Parent is not RefExpressionSyntax
+                            && Consumer(slot) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None }),
                         IPropertyReferenceOperation { Property: { Name: nameof(Array.Length), ContainingType.SpecialType: SpecialType.System_Array } } => true,
                         IArgumentOperation { Parent: IInvocationOperation view } when Among(view.TargetMethod, asSpan) =>
                             Consumer(view) is IInvocationOperation writer && writer.Instance == view && BufferCall(writer),
-                        _ => Chain<IOperation>(read, static held => held.Parent is ITupleOperation or IConversionOperation { OperatorMethod: null } or IArgumentOperation or IInvocationOperation or IObjectCreationOperation ? held.Parent : null)
+                        _ => Chain<IOperation>(read, held => held.Parent switch {
+                            ITupleOperation or IConversionOperation { OperatorMethod: null } or IArgumentOperation or IInvocationOperation or IObjectCreationOperation => held.Parent,
+                            IConversionOperation conversion when Among(conversion.OperatorMethod, asMemory) => conversion,
+                            _ => null,
+                        })
                             .Last().Parent is IReturnOperation,
                     })))
                 .Select(static declared => (ISymbol)declared.Symbol).ToImmutableHashSet(SymbolEqualityComparer.Default);
@@ -100,7 +112,8 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
             };
             ImmutableArray<IOperation> writes = [.. body.Where(WritesBuffer)];
             bool stepped = body.OfType<IExpressionStatementOperation>().All(statement => Fits(statement.Operation));
-            return (stepped && (writes.Length > 0 || (loop is IWhileLoopOperation { Condition: { } condition } && ReadsView(condition))
+            return (stepped && (writes.Length > 0 || (loop is IWhileLoopOperation { Condition: { } condition } && ReadsView(condition)
+                        && body.Select(Destination).OfType<ILocalReferenceOperation>().Any(local => Locals(condition).Contains(local.Local, SymbolEqualityComparer.Default)))
                     || body.OfType<IInvocationOperation>().Any(call => Among(call.TargetMethod, textWriters) && ReadsView(call))))
                 ? (true, State())
                 : (false, ImmutableHashSet<ISymbol>.Empty);
@@ -128,12 +141,15 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
         static bool Returned(IOperation? branch) => Single(branch) is IReturnOperation { ReturnedValue: not null };
         static ImmutableArray<IOperation> Steps(ISwitchCaseOperation section) => [.. section.Body.Where(static step => step is not IBranchOperation { BranchKind: BranchKind.Break })];
         static bool Chained(IConditionalOperation conditional) => conditional.Parent is IConditionalOperation outer && outer.WhenFalse == conditional;
-        static bool Shaped(IOperation statement) =>
+        bool DirectEffect(IOperation? branch) => Single(branch) is IInvocationOperation call
+            && ((!Sourced(call.TargetMethod) && call.TargetMethod.ReturnsVoid) || Among(call.TargetMethod, statements) || BufferCall(call));
+        bool Shaped(IOperation statement) =>
             statement switch {
                 IConditionalOperation { WhenTrue: var yes, WhenFalse: { } no } =>
                     (Assigned(Single(yes)) is { } target && Same(Assigned(Single(no)), target)) || (Returned(yes) && Returned(no)),
                 IConditionalOperation { WhenTrue: var yes, WhenFalse: null, Parent: IBlockOperation { Operations: var steps } } conditional =>
-                    Returned(yes) && steps.ElementAtOrDefault(steps.IndexOf(conditional) + 1) is IReturnOperation { ReturnedValue: not null },
+                    DirectEffect(yes) || (Returned(yes) && steps.ElementAtOrDefault(steps.IndexOf(conditional) + 1) is IReturnOperation { ReturnedValue: not null }),
+                IConditionalOperation { WhenTrue: var yes, WhenFalse: null } => DirectEffect(yes),
                 ISwitchOperation { Cases: var cases } =>
                     cases.Select(Steps).ToImmutableArray() is var bodies
                     && bodies.All(static body => body is [var only] && (Returned(only) || Assigned(Single(only)) is not null))
@@ -157,7 +173,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                 ISwitchOperation switched when !Shaped(switched) => (Head: switched.Syntax.GetFirstToken().ValueText, Kind: "switch statement", Form: "a `switch` expression"),
                 _ when Reassigned(operation) is { } local
                     && Ancestor<ILoopOperation>(operation, loop => loop.Locals.Contains(local, SymbolEqualityComparer.Default)) is null
-                    && Ancestor<IOperation>(operation, static held => held is IConditionalOperation or ISwitchOperation && Shaped(held)) is null
+                    && Ancestor<IOperation>(operation, held => held is IConditionalOperation or ISwitchOperation && Shaped(held)) is null
                     && !KernelState(operation, local, analysis.CancellationToken) =>
                     (Head: local.Name, Kind: "reassigned local", Form: "one binding per value, or `with` for a changed copy"),
                 _ => default,
