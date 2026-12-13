@@ -223,6 +223,14 @@
                   docker.log-driver = "local";
                 }
               }")' ${pkgs.local.colima.src}/embedded/defaults/colima.yaml >"$out"'';
+          colima = pkgs.symlinkJoin {
+            name = "colima";
+            paths = [ pkgs.local.colima ];
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            postBuild = ''
+              wrapProgram "$out/bin/colima" --run ${lib.escapeShellArg ''${lib.getExe' pkgs.coreutils "mkdir"} -p "''${COLIMA_HOME:?}/_templates" && ${lib.getExe' pkgs.coreutils "ln"} -sfn ${colimaTemplate} "$COLIMA_HOME/_templates/default.yaml"''}
+            '';
+          };
 
           # --- [GRAMMARS] -------------------------------------------------------------------
 
@@ -605,7 +613,7 @@
                   pkgs.swiftlint
                   pkgs.local.app-store-connect
                   pkgs.local.sparkle-tools
-                  pkgs.local.colima
+                  colima
                   pkgs.local.lima
                   pkgs.docker-credential-helpers
                 ];
@@ -618,7 +626,6 @@
                   DOCKER_HOST = "unix://${colimaHome}/${projectName}/docker.sock";
                   TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE = "/var/run/docker.sock";
                 };
-                setup.colima = ''${lib.getExe' pkgs.coreutils "ln"} -sfn ${colimaTemplate} "$(colima template --print)"'';
               };
 
               swift.setup = {

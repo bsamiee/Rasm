@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Effect, FileSystem, flow, Number, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, flow, Number, Option, Order, Record, Schema, String, Struct } from 'effect';
 import { applyEdits, type Edit, modify } from 'jsonc-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PIN_PATTERN = /^(?<repository>[^@]+):(?<version>v?\d+(?:\.\d+)*)(?<tail>[\w.-]*)$/u;
+const REFERENCE = /^(?<repository>[^@]+):(?<tag>\w[\w.-]*)(?<digest>@[^@]+)?$/u;
 const NUMERIC_ORDER = Order.make(flow(new Intl.Collator('en', { numeric: true }).compare, Number.sign));
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -23,7 +23,7 @@ const upgrade = executor(
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         dryRun: executor.dryRun,
     }).annotate({
-        description: 'Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl',
+        description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
     }),
     function* ({ manifest, dockerfiles, dryRun }, { root }) {
         const fs = yield* FileSystem.FileSystem;
@@ -71,15 +71,20 @@ const upgrade = executor(
             ...dockerSources,
         ];
         const read = ({ file, pins }: (typeof sources)[number]) => fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => Effect.map(pins(text), (stated) => ({ file, text, stated }))));
-        const queries = Array.dedupe((yield* Effect.forEach(sources, read, { concurrency: 'unbounded' })).flatMap(({ stated }) => stated.map(Struct.get('value')))).flatMap((from) =>
-            Array.fromNullishOr(PIN_PATTERN.exec(from)?.groups).map(({ repository = '', version = '', tail = '' }) => ({ from, repository, tag: `${version}${tail}`, form: new RegExp(`^${`${version.replaceAll(/\d+/gu, '[0-9]+')}${tail}`.replaceAll('.', '[.]')}$`, 'u') })),
+        const pins = Array.dedupe((yield* Effect.forEach(sources, read, { concurrency: 'unbounded' })).flatMap(({ stated }) => stated.map(Struct.get('value')))).flatMap((from) =>
+            Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })),
         );
         const [moved, failures] = yield* Effect.partition(
-            Record.toEntries(Array.groupBy(queries, Struct.get('repository'))),
-            ([repository, group]) => Effect.map(run(['regctl', 'tag', 'ls', repository], { cwd: root }), ({ stdout }) => group.map(({ from, tag, form }) => [from, `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/u).filter((listed) => form.test(listed))], NUMERIC_ORDER)}`] as const)),
+            pins,
+            ({ from, repository, tag, digested }) =>
+                run(['regctl', 'tag', 'ls', repository, '--include', tag.split(/\d+/u).map(RegExp.escape).join('[0-9]+')], { cwd: root }).pipe(
+                    Effect.map(({ stdout }) => `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/u).filter(String.isNonEmpty)], NUMERIC_ORDER)}`),
+                    Effect.flatMap((newest) => (digested ? Effect.map(run(['regctl', 'image', 'digest', newest], { cwd: root }), ({ stdout }) => `${newest}@${String.trim(stdout)}`) : Effect.succeed(newest))),
+                    Effect.map((to) => [from, to] as const),
+                ),
             { concurrency: 16 },
         );
-        const moves = new Map(moved.flat().filter(([from, to]) => from !== to));
+        const moves = new Map(moved.filter(([from, to]) => from !== to));
         yield* Effect.forEach(
             sources,
             Effect.fnUntraced(function* (source) {

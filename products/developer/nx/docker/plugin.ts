@@ -61,14 +61,13 @@ const plugin = Plugin({
         return (file) =>
             Match.value(file).pipe(
                 Match.when('nx.json', () => {
-                    const start = ['colima', 'start'];
                     const base = { name: 'docker', metadata: { technologies: ['docker'] } };
                     const colimaProject = {
                         ...base,
                         targets: [
                             engineTarget({
                                 verb: 'serve',
-                                command: start,
+                                command: ['colima', 'start'],
                                 description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place',
                                 help: { command: 'colima start --help', example: { args: ['--verbose'] } },
                             }),
@@ -81,10 +80,10 @@ const plugin = Plugin({
                             }),
                         ],
                         clean: {
-                            commands: [start, ['docker', 'system', 'prune', '--all', '--force']],
+                            commands: [{ command: ['docker', 'system', 'prune', '--all', '--force'], when: ['colima', 'status'] }],
                             configurations: { cache: { commands: [['colima', 'delete', '--data', '--force'], ...Option.toArray(readEnv('COLIMA_CACHE_HOME')).map(() => ['colima', 'prune', '--force'])] } },
                             metadata: {
-                                description: 'Prunes unused images, build cache, stopped containers, and networks, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
+                                description: 'Prunes unused images, build cache, stopped containers, and networks of a running workspace VM, leaving a stopped VM untouched, or under the cache configuration deletes the workspace VM with its data and prunes the downloads COLIMA_CACHE_HOME names',
                                 help: { command: 'colima delete --help', example: { args: [] } },
                             },
                         },
@@ -136,7 +135,7 @@ const plugin = Plugin({
                                                     options: { ...(images && { manifest }), dockerfiles },
                                                     inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
                                                     metadata: {
-                                                        description: 'Upgrades image tag pins in nx.metadata.docker.images and Dockerfile FROM instructions via regctl',
+                                                        description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
                                                         help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
                                                     },
                                                 },

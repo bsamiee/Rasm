@@ -7,9 +7,14 @@ import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DIGEST = 'sha256:d1';
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const manifest = (service: string, { sidecar = 'docker.io/library/busybox', vitest = '4.1.0' } = {}) => `{\n\t"name": "stack",\n\t"nx": {"metadata": {"docker": {"images": {"service": "${service}", "sidecar": "${sidecar}"}}}},\n\t"devDependencies": {\n\t\t"vitest": "${vitest}"\n\t}\n}\n`;
+const regctl = (listing: string, { recorded = '/dev/null', before = '' } = {}) => `if [ "$2" = digest ]; then printf '%s\\n' "$3" >> '${recorded}'; echo ${DIGEST}; exit; fi\n${before}\nprintf '%s %s\\n' "$3" "$5" >> '${recorded}'\n${listing}`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,18 +22,24 @@ const test = it.extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').m
 
 describe('docker upgrade', () => {
     test.for([
-        { case: 'numbers compared as numbers', service: 'docker.io/library/postgres:17.2', listed: ['17.2', '17.9', '17.10'], moved: 'docker.io/library/postgres:17.10', asked: ['docker.io/library/postgres'] },
-        { case: 'tags of another count, lead, tail, or no version passed over', service: 'docker.io/library/postgres:17.2', listed: ['18', '18.1.0', 'v18.1', '18.1-alpine', 'latest', '17.3'], moved: 'docker.io/library/postgres:17.3', asked: ['docker.io/library/postgres'] },
-        { case: 'leading v', service: 'ghcr.io/acme/gateway:v2.3.1', listed: ['v2.3.1', '2.5.0', 'v2.4.0'], moved: 'ghcr.io/acme/gateway:v2.4.0', asked: ['ghcr.io/acme/gateway'] },
-        { case: 'tail after numbers', service: 'docker.io/library/nginx:1.27.3-alpine', listed: ['1.27.3-alpine', '1.29.0', '1.29.0-alpine-slim', '1.28.0-alpine'], moved: 'docker.io/library/nginx:1.28.0-alpine', asked: ['docker.io/library/nginx'] },
-        { case: 'registry port and tag', service: 'localhost:5000/app:1.2.0', listed: ['1.2.0', '1.3.0'], moved: 'localhost:5000/app:1.3.0', asked: ['localhost:5000/app'] },
-        { case: 'digest', service: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', listed: ['17.2', '17.3'], moved: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', asked: [] },
+        { case: 'numbers compared as numbers', service: 'docker.io/library/postgres:17.2', listed: ['17.2', '17.9', '17.10'], moved: 'docker.io/library/postgres:17.10', asked: [String.raw`docker.io/library/postgres [0-9]+\.[0-9]+`] },
+        {
+            case: 'base OS suffix moved with the version',
+            service: 'postgres:19.0-alpine3.24@sha256:0123456789abcdef',
+            listed: ['19.0-alpine3.24', '19.0-alpine3.25', '19.1-alpine3.24', '19.1-alpine3.25'],
+            moved: `postgres:19.1-alpine3.25@${DIGEST}`,
+            asked: [String.raw`postgres [0-9]+\.[0-9]+\x2dalpine[0-9]+\.[0-9]+`, 'postgres:19.1-alpine3.25'],
+        },
+        { case: 'leading v', service: 'ghcr.io/acme/gateway:v2.3.1', listed: ['v2.3.1', 'v2.4.0'], moved: 'ghcr.io/acme/gateway:v2.4.0', asked: [String.raw`ghcr.io/acme/gateway \x76[0-9]+\.[0-9]+\.[0-9]+`] },
+        { case: 'registry port and tag', service: 'localhost:5000/app:1.2.0', listed: ['1.2.0', '1.3.0'], moved: 'localhost:5000/app:1.3.0', asked: [String.raw`localhost:5000/app [0-9]+\.[0-9]+\.[0-9]+`] },
+        { case: 'digest moved with its tag', service: 'docker.io/library/postgres:17.2@sha256:0123456789abcdef', listed: ['17.2', '17.3'], moved: `docker.io/library/postgres:17.3@${DIGEST}`, asked: [String.raw`docker.io/library/postgres [0-9]+\.[0-9]+`, 'docker.io/library/postgres:17.3'] },
+        { case: 'digest of the newest tag refreshed', service: 'debian:13.8-slim@sha256:0123456789abcdef', listed: ['13.8-slim'], moved: `debian:13.8-slim@${DIGEST}`, asked: [String.raw`debian [0-9]+\.[0-9]+\x2dslim`, 'debian:13.8-slim'] },
         { case: 'registry port and no tag', service: 'localhost:5000/app', listed: ['5000/app', '6000/app'], moved: 'localhost:5000/app', asked: [] },
-    ])('moves an image to the newest tag regctl lists in its form, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
+    ])('moves an image to the newest tag regctl lists in its form and a pinned digest with it, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace }) => {
         const file = join(workspace.root, 'stack/package.json');
         const recorded = join(workspace.root, 'asked');
         const graph = await workspace.write({ 'stack/package.json': manifest(service), asked: '' }).graph(docker);
-        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `printf '%s\\n' "$3" >> '${recorded}'\nprintf '%s\\n' ${listed.join(' ')}` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(`printf '%s\\n' ${listed.join(' ')}`, { recorded }) });
 
         await workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' });
 
@@ -47,7 +58,7 @@ describe('docker upgrade', () => {
 
     test('prints each move under a dry run and writes nothing', async ({ workspace, log }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
-        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: String.raw`printf '%s\n' 17.2 17.3` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`) });
 
         await workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' }, { dryRun: true });
 
@@ -58,7 +69,7 @@ describe('docker upgrade', () => {
         const file = join(workspace.root, 'stack/package.json');
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
         workspace.write({ upgraded: manifest('docker.io/library/postgres:17.2', { vitest: '5.0.0' }) });
-        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `cp '${join(workspace.root, 'upgraded')}' '${file}'\nprintf '%s\\n' 17.2 17.3` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`, { before: `cp '${join(workspace.root, 'upgraded')}' '${file}'` }) });
 
         await workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' });
 
@@ -67,14 +78,14 @@ describe('docker upgrade', () => {
 
     test('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace }) => {
         const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', { sidecar: 'ghcr.io/acme/gone:1.0.0' }) }).graph(docker);
-        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: `if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi\nprintf '%s\\n' 17.2 17.3` });
+        Workspace.prependPath(join(workspace.root, '.bin'), { regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`, { before: 'if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi' }) });
 
         await expect(workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' })).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/u);
 
         expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
     });
 
-    test('moves Dockerfile FROM pins while skipping stages, scratch, ARG interpolations, and digests, handles escaped trailing backslashes and CRLF regctl output, and honors custom upgrade target names', async ({ workspace }) => {
+    test('moves Dockerfile FROM pins and their pinned digests while skipping stages, scratch, and ARG interpolations, handles escaped trailing backslashes and CRLF regctl output, and honors custom upgrade target names', async ({ workspace }) => {
         const dockerfile = [
             '# syntax=docker/dockerfile:1',
             'FROM --platform=linux/amd64 alpine:3.24 AS builder',
@@ -97,7 +108,7 @@ describe('docker upgrade', () => {
             .graph(docker);
         const renamed = await workspace.graph(docker, { upgradeDockerTargetName: 'upgrade--containers', upgradeTargetName: 'bump' });
         Workspace.prependPath(join(workspace.root, '.bin'), {
-            regctl: String.raw`if [ "$3" = alpine ]; then printf '%s\r\n' 3.24 3.25; else printf '%s\r\n' 17.2 17.3; fi`,
+            regctl: regctl(String.raw`if [ "$3" = alpine ]; then printf '%s\r\n' 3.24 3.25; else printf '%s\r\n' 17.2 17.3; fi`),
         });
 
         const dry = await workspace.execute(upgrade, { graph, project: 'stack', target: 'upgrade--docker' }, { dryRun: true });
@@ -116,7 +127,7 @@ describe('docker upgrade', () => {
         }).toStrictEqual({
             flags: [true, true, true, true],
             manifest: manifest('docker.io/library/postgres:17.3'),
-            dockerfile: dockerfile.replace('FROM --platform=linux/amd64 alpine:3.24 AS builder', 'FROM --platform=linux/amd64 alpine:3.25 AS builder').replace('FROM alpine:3.24 AS tools', 'FROM alpine:3.25 AS tools'),
+            dockerfile: dockerfile.replaceAll('alpine:3.24 AS', 'alpine:3.25 AS').replace('alpine:3.24@sha256:0123456789abcdef', `alpine:3.25@${DIGEST}`),
             dockerfileOnly: 'FROM alpine:3.25\nRUN true\n',
             technologies: [undefined, undefined],
             renamedTargets: ['@rasm/nx-docker:upgrade', 'nx:noop', undefined],
