@@ -26,7 +26,6 @@ Test plans hold the environment a run needs (`SWIFT_BACKTRACE`, Metal validation
   "configurations": [{ "id": "<uuid>", "name": "<name>", "options": {} }],
   "defaultOptions": {
     "environmentVariableEntries": [{ "key": "MTL_SHADER_VALIDATION", "value": "1" }],
-    "parallelizationMode": "swiftTestingOnly",
     "testInteropMode": "strict",
     "testTimeoutsEnabled": true
   },
@@ -37,7 +36,6 @@ Test plans hold the environment a run needs (`SWIFT_BACKTRACE`, Metal validation
 
 - Each configuration reruns every selected test, so a plan holds one configuration with its environment in `defaultOptions`
 - `testInteropMode` (`none`, `limited` by default, `complete`, `strict`) decides if XCTest API in a Swift Testing test warns, fails, or traps
-- `parallelizationMode: swiftTestingOnly` parallelizes Swift Testing in one process and clones no runner, and `-parallel-testing-enabled` overrides it
 - `testTimeoutsEnabled: true` caps each test at the execution allowance (10 minutes when unset), and `.timeLimit` tightens it per test
 - `TEST_RUNNER_<NAME>=<value>` before `xcodebuild` sets `<NAME>` in the test process for one run, without an edit to a plan
 - Tests needing a grant, a device, or a person stand in a plan that a machine holding them runs, as a skip elsewhere reads as green

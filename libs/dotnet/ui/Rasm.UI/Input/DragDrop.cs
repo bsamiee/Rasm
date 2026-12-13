@@ -22,8 +22,8 @@ public sealed partial class Placement {
     public static readonly Placement Inside = new();
     public static readonly Placement After = new();
 
-    internal static Placement At(Fraction along, bool nests) =>
-        (nests ? toSeq(Items) : [Before, After]) switch { var bands => bands[int.Min((int)((float)along * bands.Count), bands.Count - 1)] };
+    internal static Placement At(Fraction along, bool nests)
+        => (nests ? toSeq(Items) : [Before, After]) switch { var bands => bands[int.Min((int)((float)along * bands.Count), bands.Count - 1)] };
 }
 
 public sealed record Lift(Func<Seq<Key>, IO<Transfer>> Payload) {
@@ -37,8 +37,8 @@ public sealed record Lift(Func<Seq<Key>, IO<Transfer>> Payload) {
 public sealed record Drop(Func<Transfer, Option<Key>, Placement, Option<IO<Unit>>> Accepted) {
     public bool Nests { get; init; }
 
-    public static Drop Of<TCase>(Func<TCase, Option<Key>, Placement, IO<Unit>> accepted) where TCase : Transfer =>
-        new((transfer, target, placement) => Optional(transfer as TCase).Map(held => accepted(held, target, placement)));
+    public static Drop Of<TCase>(Func<TCase, Option<Key>, Placement, IO<Unit>> accepted) where TCase : Transfer
+        => new((transfer, target, placement) => Optional(transfer as TCase).Map(held => accepted(held, target, placement)));
 }
 
 public sealed record Lifted(IO<Transfer> Transfer, SKPoint At);

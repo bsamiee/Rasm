@@ -1,4 +1,7 @@
-#![cfg_attr(dylint_lib = "taraz", allow(discarded_error, forwarding_function, statement_control_flow, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(
+    dylint_lib = "taraz",
+    allow(discarded_error, forwarding_function, statement_control_flow, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures")
+)]
 
 use core::alloc::{Layout, LayoutError};
 use core::hint::black_box;
@@ -33,6 +36,10 @@ fn parse(text: &str) -> Result<u16, ParseIntError> { text.parse() }
 fn named(text: &str) -> Result<u16, Failure> { parse(text).map_err(|_error| Failure::Missing) } //~ discarded_error_source
 
 fn ignored(text: &str) -> Result<u16, Failure> { parse(text).map_err(|_| Failure::Missing) } //~ discarded_error_source
+
+fn resolved(text: &str) -> Result<u16, Failure> { Result::map_err(parse(text), |_| Failure::Missing) } //~ discarded_error_source
+
+fn resolved_preserving(text: &str) -> Result<u16, Failure> { Result::map_err(parse(text), Failure::Parse) }
 
 fn retried(text: &str) -> Result<u16, Failure> { parse(text).or_else(|_| Err(Failure::Missing)) } //~ discarded_error_source
 
@@ -139,6 +146,7 @@ async fn main() {
     black_box(&(sender.send(1), received(answer).await));
     black_box(&external());
     black_box(&[named("1"), ignored("1"), retried("2"), retried_named("3"), destructured("1"), kept("4"), read("5"), recovered("6"), port(vec![0, 80])]);
+    black_box(&[resolved("bogus"), resolved_preserving("intact")]);
     black_box(&[text_restated("auto"), text_dropped("never"), text_retried("always")]);
     black_box(&(
         [unsigned(1), negative_only(-2), implicit(3), composed(4), two_sided(-5), opaque(|| u16::try_from(6_i32)), reserved(Err(Reserved))],

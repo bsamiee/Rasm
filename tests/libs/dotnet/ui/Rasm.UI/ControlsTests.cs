@@ -31,8 +31,8 @@ public sealed class ControlsTests {
         return surface.Snapshot();
     }
 
-    private static Seq<View> DirectChildren(View view) =>
-        view.Switch(
+    private static Seq<View> DirectChildren(View view)
+        => view.Switch(
             box: static _ => [],
             flex: static flex => flex.Children,
             grid: static grid => grid.Rows.Flatten(),
@@ -49,30 +49,30 @@ public sealed class ControlsTests {
             image: static _ => [],
             slot: static _ => []);
 
-    private static Seq<View> Flatten(View root) =>
-        Seq(root) + DirectChildren(root).Bind(Flatten);
+    private static Seq<View> Flatten(View root)
+        => Seq(root) + DirectChildren(root).Bind(Flatten);
 
-    private static Seq<LayoutNode> Flatten(LayoutNode root) =>
-        Seq(root) + root.Children.Bind(Flatten);
+    private static Seq<LayoutNode> Flatten(LayoutNode root)
+        => Seq(root) + root.Children.Bind(Flatten);
 
-    private static Seq<string> AllTexts(View root) =>
-        Flatten(root).Choose(static view => Optional(view as View.Text)).Map(static text => string.Concat(text.Spans.Map(static span => span.Text)));
+    private static Seq<string> AllTexts(View root)
+        => Flatten(root).Choose(static view => Optional(view as View.Text)).Map(static text => string.Concat(text.Spans.Map(static span => span.Text)));
 
-    private static Mount RunEffects(Mount mount) {
-        mount.Output.Effects.Iter(static effects => effects.Iter(static effect => effect.Run()));
-        return mount;
-    }
+    private static Mount Send(Mount mount, params (InputEvent Event, int At, Func<View>? Rebuild)[] steps)
+        => steps.Aggregate(mount, static (current, step) => {
+            Mount next = current.Receive(step.Event, Duration.FromMilliseconds(step.At));
+            next.Output.Effects.Iter(static effects => effects.Iter(static effect => effect.Run()));
+            return step.Rebuild is { } rebuild ? next.Show(rebuild(), Duration.FromMilliseconds(step.At + 1)).ThrowIfFail() : next;
+        });
 
-    private static Mount Send(Mount mount, InputEvent input, int ms) =>
-        RunEffects(mount.Receive(input, Duration.FromMilliseconds(ms)));
+    private static Func<T, IO<Unit>> Observe<T>(Atom<Seq<T>> events) where T : notnull
+        => value => events.SwapIO(prior => prior.Add(value)).Map(unit);
 
-    private static Mount Send(Mount mount, InputEvent input, int ms, Func<View> rebuild) {
-        Mount next = RunEffects(mount.Receive(input, Duration.FromMilliseconds(ms)));
-        return next.Show(rebuild(), Duration.FromMilliseconds(ms + 1)).ThrowIfFail();
-    }
+    private static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial)
+        => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
 
-    private static InputEvent.Pointer PointerEvent(EditPhase phase, SKPoint at, int clicks = 1) =>
-        new(Edit.Of(phase, new PointerSample(at)), clicks);
+    private static InputEvent.Pointer PointerEvent(EditPhase phase, SKPoint at, int clicks = 1)
+        => new(Edit.Of(phase, new PointerSample(at)), clicks);
 
     // --- [TILE_CACHE]
 
@@ -205,35 +205,30 @@ public sealed class ControlsTests {
     public void TableHeaderSortCyclesAscendingDescendingThenRemoved() {
         using Shaping shaping = new();
         Key colA = new Key.Named("a");
-        Seq<ColumnSort> sort = [];
-        Table<TableRow> Make() =>
-            new(new Content<Seq<TableRow>>.Ready([new("r1", "one", "g")]),
+        Atom<Seq<Edit<Seq<ColumnSort>>>> sorts = Atom(Seq<Edit<Seq<ColumnSort>>>());
+        Table<TableRow> Make()
+            => new(new Content<Seq<TableRow>>.Ready([new("r1", "one", "g")]),
                 static row => new Key.Named(row.Id),
                 [new Column<TableRow>(colA, new View.Text(["Alpha"])) { Width = new Sizing.Fixed(120f), Text = Some<Func<TableRow, string>>(static row => row.Name) }],
                 static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
-                Sort = sort,
-                Sorted = Some<Func<Edit<Seq<ColumnSort>>, IO<Unit>>>(edit => IO.lift(() => {
-                    edit.Value.IfSome(next => sort = next);
-                    return unit;
-                })),
+                Sort = Latest(sorts, []),
+                Sorted = Some(Observe(sorts)),
             };
+        View Draw() => Make().Drawn(CultureInfo.InvariantCulture);
 
-        Mount mount = Mount.Create(s_host, StyleSheet.Base, Make().Drawn(CultureInfo.InvariantCulture), shaping).ThrowIfFail();
+        Mount mount = Mount.Create(s_host, StyleSheet.Base, Draw(), shaping).ThrowIfFail();
         LayoutNode headerCell = Flatten(mount.Scene.Layout).Find(node => node.View.Key == Some(colA)).IfNone(static () => throw new InvalidOperationException("Header cell missing"));
         SKRect frame = mount.Scene.Frame(headerCell.Path).IfNone(static () => throw new InvalidOperationException("Header frame missing"));
         SKPoint center = new(frame.MidX, frame.MidY);
 
-        mount = Send(mount, PointerEvent(EditPhase.Begin, center), 10);
-        mount = Send(mount, PointerEvent(EditPhase.Commit, center), 20, () => Make().Drawn(CultureInfo.InvariantCulture));
-        Assert.Equal(Seq(new ColumnSort(colA, Descending: false)), sort);
+        Mount ascending = Send(mount, (PointerEvent(EditPhase.Begin, center), 10, null), (PointerEvent(EditPhase.Commit, center), 20, Draw));
+        Assert.Equal(Seq(new ColumnSort(colA, Descending: false)), Latest(sorts, []));
 
-        mount = Send(mount, PointerEvent(EditPhase.Begin, center), 30);
-        mount = Send(mount, PointerEvent(EditPhase.Commit, center), 40, () => Make().Drawn(CultureInfo.InvariantCulture));
-        Assert.Equal(Seq(new ColumnSort(colA, Descending: true)), sort);
+        Mount descending = Send(ascending, (PointerEvent(EditPhase.Begin, center), 30, null), (PointerEvent(EditPhase.Commit, center), 40, Draw));
+        Assert.Equal(Seq(new ColumnSort(colA, Descending: true)), Latest(sorts, []));
 
-        mount = Send(mount, PointerEvent(EditPhase.Begin, center), 50);
-        _ = Send(mount, PointerEvent(EditPhase.Commit, center), 60, () => Make().Drawn(CultureInfo.InvariantCulture));
-        Assert.Empty(sort);
+        _ = Send(descending, (PointerEvent(EditPhase.Begin, center), 50, null), (PointerEvent(EditPhase.Commit, center), 60, Draw));
+        Assert.Empty(Latest(sorts, []));
     }
 
     // --- [IMAGE_REGION]
@@ -321,15 +316,13 @@ public sealed class ControlsTests {
 
     [Fact]
     public void FieldVectorLinkedScalesProportionallyAndSkipsReadOnly() {
-        float x = 2f;
-        float y = 4f;
-        float z = 6f;
+        Atom<Seq<(int Axis, Edit<float> Edit)>> changes = Atom(Seq<(int Axis, Edit<float> Edit)>());
+        Func<(int Axis, Edit<float> Edit), IO<Unit>> record = Observe(changes);
         AxisRange range = new(0f, 100f);
-        Field.Vector vector = new("Scale", [
-            new Field.Number("X", Some(x), edit => IO.lift(() => { edit.Value.IfSome(v => x = v); return unit; }), range) { Key = new Key.Named("x") },
-            new Field.Number("Y", Some(y), edit => IO.lift(() => { edit.Value.IfSome(v => y = v); return unit; }), range) { Key = new Key.Named("y") },
-            new Field.Number("Z", Some(z), edit => IO.lift(() => { edit.Value.IfSome(v => z = v); return unit; }), range) { Key = new Key.Named("z"), ReadOnly = true },
-        ]) {
+        Field.Vector vector = new("Scale", Seq((Name: "X", At: 2f, Locked: false), (Name: "Y", At: 4f, Locked: false), (Name: "Z", At: 6f, Locked: true))
+            .Map((axis, index) => new Field.Number(axis.Name, Some(axis.At), edit => record((index, edit)), range) {
+                Key = new Key.Ordinal((uint)index), ReadOnly = axis.Locked,
+            })) {
             Key = new Key.Named("scale"),
             Linked = new Field.Boolean("Lock", Some(value: true), static _ => IO.pure(unit)) { Key = new Key.Named("lock") },
         };
@@ -338,9 +331,7 @@ public sealed class ControlsTests {
         Handles<Seq<float>> xSlider = Flatten(drawn).Choose(static view => view.Part).OfType<Handles<Seq<float>>>().First();
         xSlider.Edited(Edit.Of(EditPhase.Commit, Seq(6f))).Run();
 
-        Assert.Equal(6f, x, 3);
-        Assert.Equal(12f, y, 3);
-        Assert.Equal(6f, z, 3);
+        Assert.Equal(Seq((0, Edit.Of(EditPhase.Commit, 6f)), (1, Edit.Of(EditPhase.Commit, 12f))), changes.Value);
     }
 
     [Fact]
@@ -442,7 +433,11 @@ public sealed class ControlsTests {
 
         (Seq<ClipItem> shifted, _) = handles.Points.Moved(
             [clip, mark],
-            [new HandlePoint(new Key.Ordinal(0u), new Vector2(35f, 0.5f)), new HandlePoint(new Key.Ordinal(3u), new Vector2(70f, 0.5f))],
+            [
+                new HandlePoint(new Key.Ordinal(0u), new Vector2(35f, 0.5f)),
+                new HandlePoint(new Key.Ordinal(4u), new Vector2(90f, 0.5f)),
+                new HandlePoint(new Key.Ordinal(3u), new Vector2(70f, 0.5f)),
+            ],
             KeyModifiers.Unmodified);
         Assert.Equal(new Timing.Clip(new AxisRange(30f, 40f)), shifted[0].Timing);
         Assert.Equal(new Timing.Point(70f, StyleRole.Handle), shifted[1].Timing);
@@ -504,7 +499,7 @@ public sealed class ControlsTests {
 
     [Fact]
     public void DocumentDrawnRendersMarkdownBlocksInlinesLinksAndPipeTables() {
-        Uri? followed = null;
+        Atom<Seq<Uri>> followed = Atom(Seq<Uri>());
         const string Markdown = """
             # Main Title
 
@@ -522,10 +517,7 @@ public sealed class ControlsTests {
             | A   |   1 |
             """;
         Document doc = new(Markdown) {
-            Followed = Some<Func<Uri, IO<Unit>>>(uri => IO.lift(() => {
-                followed = uri;
-                return unit;
-            })),
+            Followed = Some(Observe(followed)),
             Tokens = static (lang, line) => [new Span(line) { Role = lang == Some("csharp") ? Some(StyleRole.Accent) : None }],
         };
 
@@ -543,7 +535,7 @@ public sealed class ControlsTests {
         Span linkSpan = allSpans.Find(static span => span.Role == Some(StyleRole.Link)).IfNone(static () => throw new InvalidOperationException("Link span missing"));
         Part.Press linkPress = Assert.IsType<Part.Press>(linkSpan.Part.IfNone(static () => throw new InvalidOperationException()));
         linkPress.Run(SKRect.Empty).Run();
-        Assert.Equal(new Uri("https://example.com/guide"), followed);
+        Assert.Equal(new Uri("https://example.com/guide"), Assert.Single(followed.Value));
     }
 
     // --- [GRAPH]
@@ -559,22 +551,20 @@ public sealed class ControlsTests {
         Key inOther = new Key.Named("in-other");
 
         Seq<Wire> wires = [new(new Socket(n1, outPort), new Socket(n2, inSingle))];
+        Atom<Seq<Edit<Seq<Wire>>>> rewired = Atom(Seq<Edit<Seq<Wire>>>());
         PlotPlane.Cartesian plane = new(new Axis.Linear(new AxisRange(0f, 400f)), new Axis.Linear(new AxisRange(0f, 300f)));
-        Graph<Key> Make(Seq<Wire> current) =>
-            new([n1, n2, n3], static k => k, static k => k.Identifier, new Vector2(80f, 24f), plane, new Part.Viewport(plane, static _ => IO.pure(unit))) {
+        Graph<Key> Make(Seq<Wire> current)
+            => new([n1, n2, n3], static k => k, static k => k.Identifier, new Vector2(80f, 24f), plane, new Part.Viewport(plane, static _ => IO.pure(unit))) {
                 Inputs = key => key == n2
                     ? [new Port(inSingle, new DataSeries(0)), new Port(inMany, new DataSeries(0)) { Many = true }, new Port(inOther, new DataSeries(1))]
                     : [],
                 Outputs = key => key == n1 || key == n3 ? [new Port(outPort, new DataSeries(0))] : [],
                 Wires = current,
-                Wired = Some<Func<Edit<Seq<Wire>>, IO<Unit>>>(edit => IO.lift(() => {
-                    edit.Value.IfSome(next => wires = next);
-                    return unit;
-                })),
+                Wired = Some(Observe(rewired)),
             };
 
-        static Seq<(Option<Key> Key, Vector2 At)> Pins(View root) =>
-            Flatten(root).Choose(static view => Optional(view as View.Pin)).Filter(static pin => pin.Role == Some(StyleRole.Card)).Map(static pin => (pin.Key, pin.At));
+        static Seq<(Option<Key> Key, Vector2 At)> Pins(View root)
+            => Flatten(root).Choose(static view => Optional(view as View.Pin)).Filter(static pin => pin.Role == Some(StyleRole.Card)).Map(static pin => (pin.Key, pin.At));
 
         View first = Make(wires).Drawn;
         View second = Make(wires).Drawn;
@@ -585,7 +575,7 @@ public sealed class ControlsTests {
         Seq<IO<Unit>> accepted = drops.Choose(drop => drop.Accepted(fromN3, None, Placement.Inside));
         Assert.True(accepted.Count >= 2);
         accepted.Head.IfSome(static effect => effect.Run());
-        Wire wired = Assert.Single(wires);
+        Wire wired = Assert.Single(Latest(rewired, []));
         Assert.Equal(new Wire(new Socket(n3, outPort), new Socket(n2, inSingle)), wired);
     }
 
@@ -594,64 +584,54 @@ public sealed class ControlsTests {
     [Fact]
     public void PartPressAndPartChoiceRespondToPointerAndKeyboardThroughMount() {
         using Shaping shaping = new();
-        int pressed = 0;
+        Atom<Seq<SKRect>> presses = Atom(Seq<SKRect>());
         View button = new View.Flex(PhysicalAxis.Vertical, [
-            new Part.Press(_ => IO.lift(() => { pressed++; return unit; })).Drawn(new View.Box {
+            new Part.Press(Observe(presses)).Drawn(new View.Box {
                 Key = new Key.Named("btn"),
                 Width = new Sizing.Fixed(80f),
                 Height = new Sizing.Fixed(30f),
             }),
         ]);
         Mount btnMount = Mount.Create(s_host, StyleSheet.Base, button, shaping).ThrowIfFail();
-        btnMount = Send(btnMount, PointerEvent(EditPhase.Begin, new SKPoint(40f, 15f)), 10);
-        btnMount = Send(btnMount, PointerEvent(EditPhase.Commit, new SKPoint(40f, 15f)), 20);
-        Assert.Equal(1, pressed);
+        SKPoint center = new(40f, 15f);
+        Mount pressed = Send(btnMount, (PointerEvent(EditPhase.Begin, center), 10, null), (PointerEvent(EditPhase.Commit, center), 20, null));
+        Assert.Single(presses.Value);
 
-        btnMount = Send(btnMount, PointerEvent(EditPhase.Begin, new SKPoint(40f, 15f)), 30);
-        _ = Send(btnMount, PointerEvent(EditPhase.Commit, new SKPoint(250f, 250f)), 40);
-        Assert.Equal(1, pressed);
+        _ = Send(pressed, (PointerEvent(EditPhase.Begin, center), 30, null), (PointerEvent(EditPhase.Commit, new SKPoint(250f, 250f)), 40, null));
+        Assert.Single(presses.Value);
 
         Key k1 = new Key.Named("k1");
         Key k2 = new Key.Named("k2");
         Key k3 = new Key.Named("k3");
-        Selection selection = new Selection.Many([]);
-        Seq<Key> removed = [];
-        View MakeChoice() => new Part.Choice([k1, k2, k3], selection, edit => IO.lift(() => {
-            edit.Value.IfSome(next => selection = next);
-            return unit;
-        })) {
-            Removed = Some<Func<Seq<Key>, IO<Unit>>>(keys => IO.lift(() => {
-                removed = keys;
-                return unit;
-            })),
+        Atom<Seq<Either<Seq<Key>, Edit<Selection>>>> choices = Atom(Seq<Either<Seq<Key>, Edit<Selection>>>());
+        Func<Either<Seq<Key>, Edit<Selection>>, IO<Unit>> record = Observe(choices);
+        Selection Selected() => choices.Value.Rev().Choose(static choice => choice.ToOption().Bind(static edit => edit.Value)).Head.IfNone(Selection.Unselected);
+        View MakeChoice() => new Part.Choice([k1, k2, k3], Selected(), edit => record(edit)) {
+            Removed = Some<Func<Seq<Key>, IO<Unit>>>(keys => record(keys)),
         }.Drawn(
             static key => new View.Box { Key = key, Width = new Sizing.Fixed(100f), Height = new Sizing.Fixed(24f) },
             static items => new View.Flex(PhysicalAxis.Vertical, items));
 
         Mount choiceMount = Mount.Create(s_host, StyleSheet.Base, MakeChoice(), shaping).ThrowIfFail();
-        choiceMount = Send(choiceMount, PointerEvent(EditPhase.Begin, new SKPoint(20f, 12f)), 10);
-        choiceMount = Send(choiceMount, PointerEvent(EditPhase.Commit, new SKPoint(20f, 12f)), 20, MakeChoice);
-        Assert.True(selection.Holds(k1));
+        SKPoint first = new(20f, 12f);
+        Mount chosen = Send(choiceMount, (PointerEvent(EditPhase.Begin, first), 10, null), (PointerEvent(EditPhase.Commit, first), 20, MakeChoice));
+        Assert.True(Selected().Holds(k1));
 
-        choiceMount = Send(choiceMount, new InputEvent.Perform(Act.SelectAll, new Input.Target.Focused()), 30, MakeChoice);
-        Assert.True(selection.Holds(k1) && selection.Holds(k2) && selection.Holds(k3));
+        Mount selected = Send(chosen, (new InputEvent.Perform(Act.SelectAll, new Input.Target.Focused()), 30, MakeChoice));
+        Assert.True(Seq(k1, k2, k3).ForAll(Selected().Holds));
 
-        _ = Send(choiceMount, new InputEvent.Perform(Act.Delete, new Input.Target.Focused()), 40, MakeChoice);
-        Assert.Equal(Seq(k1, k2, k3), removed);
+        _ = Send(selected, (new InputEvent.Perform(Act.Delete, new Input.Target.Focused()), 40, MakeChoice));
+        Assert.Equal(Seq(k1, k2, k3), Assert.Single(choices.Value.Choose(static choice => choice.Swap().ToOption())));
     }
 
     [Fact]
     public void HandlesDragsResetsAndIncrementsThroughMount() {
         using Shaping shaping = new();
         PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(new AxisRange(0f, 100f)));
-        float value = 20f;
-        Seq<EditPhase> phases = [];
+        const float Initial = 20f;
+        Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
         View Make() => new View.Flex(PhysicalAxis.Vertical, [
-            new Handles<float>(value, Points.Scalar(plane, Lens.identity<float>()), edit => IO.lift(() => {
-                phases = phases.Add(edit.Phase);
-                edit.Value.IfSome(next => value = next);
-                return unit;
-            })) {
+            new Handles<float>(Latest(moves, Initial), Points.Scalar(plane, Lens.identity<float>()), Observe(moves)) {
                 Rest = Some(50f),
             }.Drawn(plane, [new View.Box()]) with {
                 Width = new Sizing.Fixed(200f),
@@ -660,80 +640,77 @@ public sealed class ControlsTests {
         ]);
 
         Mount mount = Mount.Create(s_host, StyleSheet.Base, Make(), shaping).ThrowIfFail();
-        mount = Send(mount, PointerEvent(EditPhase.Begin, new SKPoint(40f, 20f)), 10);
-        mount = Send(mount, PointerEvent(EditPhase.Preview, new SKPoint(80f, 20f)), 15, Make);
-        mount = Send(mount, PointerEvent(EditPhase.Preview, new SKPoint(120f, 20f)), 20, Make);
-        mount = Send(mount, PointerEvent(EditPhase.Commit, new SKPoint(120f, 20f)), 30, Make);
+        SKPoint target = new(120f, 20f);
+        Mount dragged = Send(mount,
+            (PointerEvent(EditPhase.Begin, new SKPoint(40f, 20f)), 10, null),
+            (PointerEvent(EditPhase.Preview, new SKPoint(80f, 20f)), 15, Make),
+            (PointerEvent(EditPhase.Preview, target), 20, Make),
+            (PointerEvent(EditPhase.Commit, target), 30, Make));
+        Seq<EditPhase> phases = moves.Value.Map(static edit => edit.Phase);
         Assert.Contains(EditPhase.Begin, phases);
         Assert.Contains(EditPhase.Preview, phases);
         Assert.Contains(EditPhase.Commit, phases);
-        Assert.InRange(value, 55f, 65f);
+        Assert.InRange(Latest(moves, Initial), 55f, 65f);
 
-        mount = Send(mount, PointerEvent(EditPhase.Begin, new SKPoint(120f, 20f), clicks: 2), 40);
-        mount = Send(mount, PointerEvent(EditPhase.Commit, new SKPoint(120f, 20f), clicks: 2), 50, Make);
-        Assert.Equal(50f, value, 3);
+        Mount reset = Send(dragged, (PointerEvent(EditPhase.Begin, target, clicks: 2), 40, null), (PointerEvent(EditPhase.Commit, target, clicks: 2), 50, Make));
+        Assert.Equal(50f, Latest(moves, Initial), 3);
 
-        _ = Send(mount, new InputEvent.Perform(Act.Right, new Input.Target.Focused()), 60, Make);
-        Assert.True(value > 50f);
+        _ = Send(reset, (new InputEvent.Perform(Act.Right, new Input.Target.Focused()), 60, Make));
+        Assert.True(Latest(moves, Initial) > 50f);
     }
 
     [Fact]
     public void PartViewportTraceAndSelectingRespondToPointerGesturesThroughMount() {
         using Shaping shaping = new();
         PlotPlane rest = new PlotPlane.Cartesian(new Axis.Linear(new AxisRange(0f, 100f)), new Axis.Linear(new AxisRange(0f, 100f)));
-        PlotPlane current = rest;
-        View MakeViewport() => new View.Plot(current, [new View.Box()]) {
+        Atom<Seq<Edit<PlotPlane>>> pans = Atom(Seq<Edit<PlotPlane>>());
+        View MakeViewport() => new View.Plot(Latest(pans, rest), [new View.Box()]) {
             Width = new Sizing.Fixed(200f),
             Height = new Sizing.Fixed(200f),
-            Part = new Part.Viewport(rest, edit => IO.lift(() => {
-                edit.Value.IfSome(next => current = next);
-                return unit;
-            })),
+            Part = new Part.Viewport(rest, Observe(pans)),
         };
 
         Mount vpMount = Mount.Create(s_host, StyleSheet.Base, MakeViewport(), shaping).ThrowIfFail();
-        vpMount = Send(vpMount, PointerEvent(EditPhase.Begin, new SKPoint(100f, 100f)), 10);
-        vpMount = Send(vpMount, PointerEvent(EditPhase.Preview, new SKPoint(140f, 100f)), 20, MakeViewport);
-        vpMount = Send(vpMount, PointerEvent(EditPhase.Commit, new SKPoint(140f, 100f)), 30, MakeViewport);
-        Assert.NotEqual(rest, current);
+        SKPoint center = new(100f, 100f);
+        SKPoint aside = new(140f, 100f);
+        Mount panned = Send(vpMount, (PointerEvent(EditPhase.Begin, center), 10, null),
+            (PointerEvent(EditPhase.Preview, aside), 20, MakeViewport), (PointerEvent(EditPhase.Commit, aside), 30, MakeViewport));
+        Assert.NotEqual(rest, Latest(pans, rest));
 
-        vpMount = Send(vpMount, PointerEvent(EditPhase.Begin, new SKPoint(100f, 100f), clicks: 2), 40);
-        _ = Send(vpMount, PointerEvent(EditPhase.Commit, new SKPoint(100f, 100f), clicks: 2), 50, MakeViewport);
-        Assert.Equal(rest, current);
+        _ = Send(panned, (PointerEvent(EditPhase.Begin, center, clicks: 2), 40, null), (PointerEvent(EditPhase.Commit, center, clicks: 2), 50, MakeViewport));
+        Assert.Equal(rest, Latest(pans, rest));
 
-        Seq<PointerSample> traced = [];
+        Atom<Seq<Edit<Seq<PointerSample>>>> traces = Atom(Seq<Edit<Seq<PointerSample>>>());
         View traceView = new View.Plot(rest, [new View.Box()]) {
             Width = new Sizing.Fixed(200f),
             Height = new Sizing.Fixed(200f),
-            Part = new Part.Trace(edit => IO.lift(() => {
-                edit.Value.IfSome(next => traced = next);
-                return unit;
-            })) { Closed = true },
+            Part = new Part.Trace(Observe(traces)) { Closed = true },
         };
         Mount traceMount = Mount.Create(s_host, StyleSheet.Base, traceView, shaping).ThrowIfFail();
-        traceMount = Send(traceMount, PointerEvent(EditPhase.Begin, new SKPoint(20f, 20f)), 10);
-        traceMount = Send(traceMount, PointerEvent(EditPhase.Preview, new SKPoint(100f, 20f)), 20);
-        traceMount = Send(traceMount, PointerEvent(EditPhase.Preview, new SKPoint(100f, 100f)), 30);
-        _ = Send(traceMount, PointerEvent(EditPhase.Commit, new SKPoint(100f, 100f)), 40);
+        _ = Send(traceMount,
+            (PointerEvent(EditPhase.Begin, new SKPoint(20f, 20f)), 10, null),
+            (PointerEvent(EditPhase.Preview, new SKPoint(100f, 20f)), 20, null),
+            (PointerEvent(EditPhase.Preview, center), 30, null),
+            (PointerEvent(EditPhase.Commit, center), 40, null));
+        Seq<PointerSample> traced = Latest(traces, []);
         Assert.True(traced.Count >= 4);
         Assert.Equal(traced.Head, traced.Last);
 
-        TextRange range = new(0);
+        TextRange initial = new(0);
+        Atom<Seq<Edit<TextRange>>> selected = Atom(Seq<Edit<TextRange>>());
         View MakeText() => new View.Text(["Hello World"]) {
-            Selected = Some(range),
+            Selected = Some(Latest(selected, initial)),
             Accessible = new Accessible { Role = AccessRole.Text },
-            Part = new Part.Selecting(edit => IO.lift(() => {
-                edit.Value.IfSome(next => range = next);
-                return unit;
-            })),
+            Part = new Part.Selecting(Observe(selected)),
         };
         Mount textMount = Mount.Create(s_host, StyleSheet.Base, MakeText(), shaping).ThrowIfFail();
-        textMount = Send(textMount, PointerEvent(EditPhase.Begin, new SKPoint(10f, 6f), clicks: 2), 10);
-        textMount = Send(textMount, PointerEvent(EditPhase.Commit, new SKPoint(10f, 6f), clicks: 2), 20, MakeText);
-        Assert.Equal(new TextRange(0, 6), range);
+        SKPoint first = new(10f, 6f);
+        Mount selectedWord = Send(textMount,
+            (PointerEvent(EditPhase.Begin, first, clicks: 2), 10, null), (PointerEvent(EditPhase.Commit, first, clicks: 2), 20, MakeText));
+        Assert.Equal(new TextRange(0, 6), Latest(selected, initial));
 
-        _ = Send(textMount, new InputEvent.Perform(Act.SelectAll, new Input.Target.Focused()), 30, MakeText);
-        Assert.Equal(new TextRange(0, 11), range);
+        _ = Send(selectedWord, (new InputEvent.Perform(Act.SelectAll, new Input.Target.Focused()), 30, MakeText));
+        Assert.Equal(new TextRange(0, 11), Latest(selected, initial));
     }
 
     // --- [SUPPORT]

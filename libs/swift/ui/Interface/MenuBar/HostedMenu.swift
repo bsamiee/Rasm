@@ -1,10 +1,12 @@
 public import AppKit
-public import SwiftUI
 private import Caching
+public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct HostedMenuCardContent<Label: View, Accessory: View>: View {
+    @Environment(\.theme) private var theme
+
     let label: Label
     let accessory: Accessory
     var title = ""
@@ -24,24 +26,12 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
             }
             accessory
         }.font(Font(font)).foregroundStyle(isHighlighted ? Color(nsColor: .selectedMenuItemTextColor) : .primary).frame(width: width, alignment: .leading).background {
-            isHighlighted ? MenuSelectionBackground() : nil
+            isHighlighted ? RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous).fill(.selection) : nil
         }.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self, of: \.size.height) { resize?($0) }
     }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
-
-private struct MenuSelectionBackground: NSViewRepresentable {
-    func makeNSView(context _: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .selection
-        view.blendingMode = .withinWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_: NSVisualEffectView, context _: Context) {}
-}
 
 @MainActor enum HostedMenu {
     static func makeMenuItem(
@@ -49,8 +39,14 @@ private struct MenuSelectionBackground: NSViewRepresentable {
         modifierMask: NSEvent.ModifierFlags? = nil, action: Selector? = nil, target: AnyObject? = nil
     ) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
-        modifierMask.map { item.keyEquivalentModifierMask = $0 }
-        preferredImageVisibility.map { item.preferredImageVisibility = $0 }
+        switch modifierMask {
+        case let mask?: item.keyEquivalentModifierMask = mask
+        case nil: break
+        }
+        switch preferredImageVisibility {
+        case let visibility?: item.preferredImageVisibility = visibility
+        case nil: break
+        }
         item.target = target
         item.image = image
         item.badge = badge
@@ -224,7 +220,7 @@ private struct MenuSelectionBackground: NSViewRepresentable {
     public func menu(_: NSMenu, willHighlight item: NSMenuItem?) {
         let next = item?.view as? any HostedMenuRow
         switch (highlightedRow, next) {
-        case let (previous?, next?) where previous === next: next.updateHighlight(true)
+        case (let previous?, let next?) where previous === next: next.updateHighlight(true)
         default:
             highlightedRow?.updateHighlight(false)
             highlightedRow = next

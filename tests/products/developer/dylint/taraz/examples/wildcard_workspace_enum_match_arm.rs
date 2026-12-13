@@ -4,6 +4,8 @@ use core::cmp::Ordering;
 use core::hint::black_box;
 use std::collections::{HashSet, VecDeque};
 
+use itertools::Either;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,6 +73,22 @@ fn windowed(read: Result<u8, Fault>) -> Result<u8, Fault> {
         other => other?,
     };
     Ok(held)
+}
+
+fn recovered(read: Result<u8, Fault>) -> Result<u16, Fault> {
+    match read {
+        Err(Fault::Held { signal: Signal::Stop }) => Ok(0),
+        Err(other) => Err(other),
+        Ok(value) => Ok(u16::from(value)),
+    }
+}
+
+const fn remapped(read: Result<u8, Fault>) -> Result<u8, Outer> {
+    match read {
+        Err(Fault::Busy) => Ok(0),
+        Err(other) => Err(Outer::Fault(other)), //~ wildcard_workspace_enum_match_arm
+        Ok(value) => Ok(value),
+    }
 }
 
 const fn weighed(fault: Fault) -> u8 {
@@ -219,6 +237,31 @@ const fn paired_count(left: Signal, count: u8) -> u8 {
     }
 }
 
+const fn routed(lane: Either<(), ()>, signal: Signal) -> u8 {
+    match (lane, signal) {
+        (Either::Left(()), _) => 0,
+        (Either::Right(()), Signal::Start) => 1,
+        (Either::Right(()), _) => 2, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn enabled(active: bool, signal: Signal) -> u8 {
+    match (active, signal) {
+        (false, _) => 0,
+        (true, Signal::Start) => 1,
+        (true, _) => 2, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
+const fn sequenced(index: i8, signal: Signal) -> u8 {
+    match (index, signal) {
+        (-1, Signal::Start) => 1,
+        (-1_i8, _) => 2, //~ wildcard_workspace_enum_match_arm
+        (0, _) => 3,
+        _ => 4, //~ wildcard_workspace_enum_match_arm
+    }
+}
+
 const fn outcome(value: Result<Signal, Signal>) -> u8 {
     match value {
         Ok(Signal::Start) => 0,
@@ -324,6 +367,9 @@ fn main() {
         nested,
         paired,
         paired_count,
+        routed,
+        enabled,
+        sequenced,
         outcome,
         expanded,
         listed,
@@ -345,6 +391,8 @@ fn main() {
         enclosed,
         tagged,
         windowed,
+        recovered,
+        remapped,
         weighed,
         [Fault::Lost, Fault::Busy, Fault::Gone, Fault::Held { signal: Signal::Pause }],
     ));

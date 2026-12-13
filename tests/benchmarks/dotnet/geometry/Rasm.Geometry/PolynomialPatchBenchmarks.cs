@@ -36,6 +36,6 @@ public class PolynomialPatchBenchmarks {
 
     private string Label => string.Create(CultureInfo.InvariantCulture, $"PolynomialPatch.Net degree {Degree}");
 
-    private ulong Digest(HomogeneousGrid net) =>
-        DigestValidator.RequireNonZeroDigest(Label, DigestValidator.HashSpan<double>([.. net.X.ToColumnMajorArray(), .. net.Y.ToColumnMajorArray(), .. net.Z.ToColumnMajorArray(), .. net.W.ToColumnMajorArray()]));
+    private ulong Digest(HomogeneousGrid net)
+        => DigestValidator.RequireNonZeroDigest(Label, DigestValidator.HashSpan([.. net.X.ToColumnMajorArray(), .. net.Y.ToColumnMajorArray(), .. net.Z.ToColumnMajorArray(), .. net.W.ToColumnMajorArray()]));
 }

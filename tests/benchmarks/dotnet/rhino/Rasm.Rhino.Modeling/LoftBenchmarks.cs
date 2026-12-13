@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
@@ -7,7 +8,6 @@ namespace Rasm.Rhino.Modeling.Benchmarks;
 
 [BenchmarkCategory("Modeling")]
 public class LoftBenchmarks {
-    private Seq<Curve> _floors = [];
     private Loft? _loft;
     private ulong _expected;
 
@@ -16,9 +16,8 @@ public class LoftBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _floors = ModelingFixtures.Floors(Sections);
-        _loft = new Loft(_floors);
-        _expected = DigestValidator.RequireNonZeroDigest($"floors-{Sections}", Digest(ToBreps()));
+        _loft = new Loft(ModelingFixtures.Floors(Sections));
+        _expected = DigestValidator.RequireNonZeroDigest(string.Create(CultureInfo.InvariantCulture, $"{Sections} loft sections"), Digest(ToBreps()));
     }
 
     [Benchmark]
@@ -27,16 +26,16 @@ public class LoftBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual($"floors-{Sections}", _expected, Digest(ToBreps()));
+            DigestValidator.RequireEqual(string.Create(CultureInfo.InvariantCulture, $"{Sections} loft sections"), _expected, Digest(ToBreps()));
         } finally {
-            _floors.Iter(static floor => floor.Dispose());
+            _loft?.Sections.Iter(static floor => floor.Dispose());
         }
     }
 
     private ulong Digest(Seq<Brep> skins) {
         BoundingBox bounds = skins.Fold(BoundingBox.Empty, static (box, skin) => BoundingBox.Union(box, skin.GetBoundingBox(accurate: true)));
-        DigestValidator.Require($"floors-{Sections}-height", double.Abs(bounds.Min.Z) <= ModelingFixtures.Tolerances.Absolute
+        DigestValidator.Require(nameof(BoundingBox.Max), double.Abs(bounds.Min.Z) <= ModelingFixtures.Tolerances.Absolute
             && double.Abs(bounds.Max.Z - ((Sections - 1) * ModelingFixtures.Storey)) <= ModelingFixtures.Tolerances.Absolute);
-        return DigestValidator.HashSpan<double>([bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y, ModelingFixtures.Faces(skins)]);
+        return DigestValidator.HashSpan([bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Max.Y, ModelingFixtures.Faces(skins)]);
     }
 }

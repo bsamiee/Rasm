@@ -145,6 +145,24 @@ describe('running the batched check executor', () => {
         await expect(workspace.execute(check, { graph, project: 'lib', target: 'check' })).resolves.toMatchObject({ success });
     });
 
+    it('uses the nearest Oxlint warning policy even when an ancestor config has a longer path', async ({ workspace }) => {
+        const graph = await workspace
+            .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'))
+            .write({
+                'package.json': '{"name":"root","workspaces":["a"]}',
+                'package-lock.json': '',
+                'oxlint.config.mts': 'export default { options: { denyWarnings: false } };',
+                'a/package.json': '{"name":"a"}',
+                'a/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+                'a/index.ts': 'debugger;',
+                'a/.oxlintrc.json': '{"options":{"denyWarnings":true},"rules":{"no-debugger":"warn"}}',
+            })
+            .graph(plugin);
+
+        expect(graph.nodes['a']?.data.targets?.['check']?.options).toMatchObject({ oxlint: { denyWarnings: true } });
+        await expect(workspace.execute(check, { graph, project: 'a', target: 'check' })).resolves.toMatchObject({ success: false });
+    });
+
     it('runs Oxlint across multiple projects in one batch alongside noEmit tsc checks and forwards explicit oxlintConfig', async ({ workspace }) => {
         workspace.install(Workspace.typescript, import.meta.resolve('oxlint/package.json')).write({
             'package.json': '{"name":"root","workspaces":["libs/*"]}',

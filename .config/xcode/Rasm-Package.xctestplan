@@ -29,7 +29,6 @@
         "value": "enable=yes"
       }
     ],
-    "parallelizationMode": "swiftTestingOnly",
     "testInteropMode": "strict",
     "testTimeoutsEnabled": true
   },

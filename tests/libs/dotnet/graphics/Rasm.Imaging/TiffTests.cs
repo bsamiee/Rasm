@@ -9,14 +9,16 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.Imaging.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Collection(ImageProbeGroup.Name)]
+[Collection<ImageProbeGroup>]
 public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Empty);
+    private static readonly Lock s_tagRegistration = new();
 
     // --- [WRITING]
 
@@ -84,14 +86,16 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Dng(frame, Gamut.Acescg, "Rasm-Cam", Some(1.5f), Some(Length.FromMillimeters(50d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(cancellation);
 
-        using Tiff? tiff = Tiff.Open(path, "r");
-        Assert.NotNull(tiff);
+        using Tiff tiff = OpenTagged(path, [.. Seq(TiffTag.EXIF_FNUMBER, TiffTag.EXIF_FOCALLENGTH)
+            .Map(static tag => new TiffFieldInfo(tag, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: false, passCount: false, tag.ToString()))]);
         Assert.Equal(32, tiff.GetField(TiffTag.BITSPERSAMPLE)[0].ToInt());
         Assert.Equal((int)SampleFormat.IEEEFP, tiff.GetField(TiffTag.SAMPLEFORMAT)[0].ToInt());
         Assert.Equal("Rasm-Cam", tiff.GetField(TiffTag.UNIQUECAMERAMODEL)[0].ToString());
         Assert.Equal([1, 4, 0, 0], tiff.GetField(TiffTag.DNGVERSION)[0].ToByteArray());
         Assert.Equal(21, tiff.GetField(TiffTag.CALIBRATIONILLUMINANT1)[0].ToInt());
         Assert.Equal(1.5f, tiff.GetField(TiffTag.BASELINEEXPOSURE)[0].ToFloat(), 1e-5f);
+        Assert.Equal(2.8f, Assert.Single(tiff.GetField(TiffTag.EXIF_FNUMBER)).ToFloat(), 1e-5f);
+        Assert.Equal(50f, Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(), 1e-5f);
 
         await using MemoryStream sink = new();
         _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", Some(float.PositiveInfinity), None, None).Write(s_metadata, sink), ImagingReason.Range);
@@ -128,7 +132,8 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     [InlineData(64)]
     public async Task FloatingTiffDecodesHalfSingleAndDoublePrecisionSamples(int bits) {
         string path = Path.Combine(_folder.FullName, string.Create(CultureInfo.InvariantCulture, $"fp-{bits}.tif"));
-        using (Tiff tiff = Tiff.Open(path, "w")) {
+        using (Tiff tiff = Tiff.Open(path, "w"))
+        {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 2));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
             Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, bits));
@@ -152,7 +157,8 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     [Fact]
     public async Task FloatingTiffDecodesPlanarSeparateTiledAndGrayscaleMinIsBlack() {
         string separatePath = Path.Combine(_folder.FullName, "separate.tif");
-        using (Tiff tiff = Tiff.Open(separatePath, "w")) {
+        using (Tiff tiff = Tiff.Open(separatePath, "w"))
+        {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 2));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
             Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
@@ -170,7 +176,8 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal([0.1f, 0.2f, 0.3f, 1f, 0.4f, 0.5f, 0.6f, 1f], separate.Block.ToArray());
 
         string grayPath = Path.Combine(_folder.FullName, "gray.tif");
-        using (Tiff tiff = Tiff.Open(grayPath, "w")) {
+        using (Tiff tiff = Tiff.Open(grayPath, "w"))
+        {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 2));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 1));
             Assert.True(tiff.SetField(TiffTag.BITSPERSAMPLE, 32));
@@ -185,7 +192,8 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal([0.25f, 0.25f, 0.25f, 1f, 0.75f, 0.75f, 0.75f, 1f], gray.Block.ToArray());
 
         string tiledPath = Path.Combine(_folder.FullName, "tiled.tif");
-        using (Tiff tiff = Tiff.Open(tiledPath, "w")) {
+        using (Tiff tiff = Tiff.Open(tiledPath, "w"))
+        {
             Assert.True(tiff.SetField(TiffTag.IMAGEWIDTH, 18));
             Assert.True(tiff.SetField(TiffTag.IMAGELENGTH, 17));
             Assert.True(tiff.SetField(TiffTag.TILEWIDTH, 16));
@@ -208,6 +216,23 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
 
     public void Dispose() => _folder.Delete(recursive: true);
+
+    internal static Tiff OpenTagged(string path, params TiffFieldInfo[] fields) {
+        lock (s_tagRegistration)
+        {
+            Tiff.TiffExtendProc? previous = Tiff.SetTagExtender(tiff => {
+                if (string.Equals(tiff.FileName(), path, StringComparison.Ordinal))
+                    tiff.MergeFieldInfo(fields, fields.Length);
+            });
+            try
+            {
+                return Tiff.Open(path, "r") ?? throw FailException.ForFailure($"Could not read TIFF {path}");
+            } finally
+            {
+                Tiff.SetTagExtender(previous);
+            }
+        }
+    }
 
     private static void CreateTiff(string path, ExtraSample[] extras, ReadOnlySpan<float> samples) {
         using Tiff? tiff = Tiff.Open(path, "w");

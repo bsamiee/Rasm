@@ -15,23 +15,23 @@ public sealed class UnitTextTests {
     // --- [LENGTHS]
 
     [CulturedFact(["en-US", "de-DE"])]
-    public Task LengthTextReadsInTheSpaceUnitByRhinoUnitScale() =>
-        s_suffixed.Select(s_spaces, Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, space, steps) =>
+    public Task LengthTextReadsInTheSpaceUnitByRhinoUnitScale()
+        => s_suffixed.Select(s_spaces, Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, space, steps) =>
             Assert.Equal(
                 steps * ModelGrid.Model.Absolute * RhinoMath.UnitScale(suffix.System, space.System),
                 Quantities.As(await RhinoHost.RunAsync(UnitText.ParseLength(Text(steps, suffix.Text), StringParserSettings.DefaultParseSettings, space.Unit)), space.Unit),
                 RhinoMath.SqrtEpsilon * Math.Max(1d, steps * ModelGrid.Model.Absolute * RhinoMath.UnitScale(suffix.System, space.System))));
 
     [Fact]
-    public Task UnitBearingTextInAUnitlessSpaceFailsAsUnreadable() =>
-        s_suffixed.Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, steps) =>
-            Assert.Equal(RhinoReason.Unreadable, ((await UnitText.ParseLength(Text(steps, suffix.Text), StringParserSettings.DefaultParseSettings, LengthUnit.None).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason));
+    public Task UnitBearingTextInAUnitlessSpaceFailsAsUnreadable()
+        => s_suffixed.Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (suffix, steps) =>
+            Assert.Equal(RhinoReason.Unreadable, (await UnitText.ParseLength(Text(steps, suffix.Text), StringParserSettings.DefaultParseSettings, LengthUnit.None).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason));
 
     // --- [SCALES]
 
     [CulturedFact(["en-US", "de-DE"])]
-    public Task ScaleTextReducesToItsLowestTerms() =>
-        Gen.Int[1, 1000].Select(Gen.Int[1, 1000]).SampleAsync(static async (paper, model) => {
+    public Task ScaleTextReducesToItsLowestTerms()
+        => Gen.Int[1, 1000].Select(Gen.Int[1, 1000]).SampleAsync(static async (paper, model) => {
             int common = (int)BigInteger.GreatestCommonDivisor(paper, model);
             Assert.Equal(
                 (new BigInteger(paper / common), new BigInteger(model / common)),
@@ -45,8 +45,8 @@ public sealed class UnitTextTests {
     [InlineData("1:")]
     [InlineData(":1")]
     [InlineData("1")]
-    public async Task MalformedScaleTextFailsAsUnreadable(string text) =>
-        Assert.Equal(RhinoReason.Unreadable, ((await UnitText.ParseScale(text, StringParserSettings.DefaultParseSettings, LengthUnit.Millimeters).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
+    public async Task MalformedScaleTextFailsAsUnreadable(string text)
+        => Assert.Equal(RhinoReason.Unreadable, (await UnitText.ParseScale(text, StringParserSettings.DefaultParseSettings, LengthUnit.Millimeters).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
 
     // --- [GENERATORS]
 

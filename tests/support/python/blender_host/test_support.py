@@ -1,6 +1,7 @@
 """Unit tests and live Blender smoke tests for `rasm.blender_host`."""
 
 from pathlib import Path
+import tempfile
 from zipfile import ZipFile
 
 import numpy as np
@@ -8,7 +9,7 @@ import pytest
 
 from rasm.blender_host.archive import ArchiveManifest, read_manifest, verify_archive_members
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr, write_exr
-from rasm.blender_host.runner import BlenderProfile, collect_profile_faults, GpuBackend, mode_flags, run_blender_pytest, RunMode, SessionOptions
+from rasm.blender_host.runner import collect_profile_faults, run_blender_pytest, SessionOptions
 from rasm.records import Reason
 from rasm.testing import refused, settled
 
@@ -117,27 +118,6 @@ def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tm
         assert_pixels_close(with_nan, nan_ref, atol=1e-4, label="nan-pair")
 
 
-def test_profile_sanitizes_environment_and_mode_flags_cover_all_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`BlenderProfile.create` isolates resources and environment, and `mode_flags` routes headless, UI, bench, and viewport modes."""
-    monkeypatch.setenv("BLENDER_USER_SCRIPTS", "/leaked/scripts")
-    monkeypatch.setenv("PYTHONPATH", "/leaked/python")
-    monkeypatch.setenv("VIRTUAL_ENV", "/leaked/venv")
-    profile = BlenderProfile.create(tmp_path / "prof")
-
-    assert (profile.resources / "config").is_dir()
-    assert (profile.resources / "extensions" / "user_default").is_dir()
-    assert profile.system_extensions.is_dir()
-    assert profile.environment["BLENDER_USER_RESOURCES"] == str(profile.resources)
-    assert "BLENDER_USER_SCRIPTS" not in profile.environment
-    assert "PYTHONPATH" not in profile.environment
-    assert "VIRTUAL_ENV" not in profile.environment
-
-    assert mode_flags(RunMode.HEADLESS, None, debug_cycles=False) == ("--background",)
-    assert mode_flags(RunMode.UI, GpuBackend.METAL, debug_cycles=False) == ("--enable-event-simulate", "--no-window-focus", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
-    assert mode_flags(RunMode.BENCH, GpuBackend.VULKAN, debug_cycles=True) == ("--background", "--python-use-system-env", "--gpu-backend", "vulkan", "--debug-gpu-backend-no-fallback", "--debug-cycles", "--verbose", "2")
-    assert mode_flags(RunMode.VIEWPORT, GpuBackend.METAL, debug_cycles=False) == ("--no-window-focus", "--python-use-system-env", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
-
-
 def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: Path) -> None:
     """`collect_profile_faults` reports `.crash.txt` files and `severity_number` 17..24 records while ignoring INFO/WARN."""
     profile = tmp_path / "profile"
@@ -154,14 +134,25 @@ def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: P
     assert any("blender.crash.txt" in entry for entry in faults)
     assert any('"severity_number": 17' in entry for entry in faults)
 
+    (profile / "err.log").unlink()
+    (profile / "blender.crash.txt").unlink()
+    assert collect_profile_faults(profile, artifacts) == ()
+
 
 @pytest.mark.timeout(900)
-def test_smoke_probe_extension_headless_and_leak_detection(tmp_path: Path) -> None:
+def test_smoke_probe_extension_headless_and_leak_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Single-session headless `rasm-blender-pytest` installs `probe_extension`, runs parametrized pytest cases, enforces leak detection, and writes JUnit XML."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("BLENDER_USER_RESOURCES", str(tmp_path / "unused-profile"))
+    monkeypatch.setenv("BLENDER_USER_SCRIPTS", str(tmp_path / "unused-scripts"))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "unused-python"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "unused-venv"))
     archive = _write_probe_zip(tmp_path / "rasm_extension_probe-0.1.0.zip")
     suite = tmp_path / "test_probe_smoke.py"
     suite.write_text(
         """
+import os
+
 import bpy
 import pytest
 
@@ -176,6 +167,8 @@ class _ProbeProps(bpy.types.PropertyGroup):
 def test_addon_and_identity_loaded(addon, identity, pytestconfig):
     assert vars(addon).get("__addon_enabled__") is True
     assert identity.manifest.id == "rasm_extension_probe"
+    assert not {"BLENDER_USER_SCRIPTS", "PYTHONPATH", "VIRTUAL_ENV"} & os.environ.keys()
+    assert bpy.app.background
     assert not bpy.app.online_access
     assert pytestconfig.getini("strict") is True
     assert pytestconfig.getoption("--disable-plugin-autoload") is True
@@ -183,9 +176,12 @@ def test_addon_and_identity_loaded(addon, identity, pytestconfig):
     assert float(pytestconfig.getini("timeout")) == 30.0
 
 
-@pytest.mark.parametrize("value", [1, 2, 3])
-def test_clean_scene_isolates_objects_across_tests(value):
+@pytest.mark.parametrize("value", [pytest.param(1, id="1+2"), pytest.param(2, id="1 2")])
+def test_scene_and_artifacts_are_isolated(blender_artifacts, value):
     assert len(bpy.data.objects) == 0
+    receipt = blender_artifacts / "frame"
+    assert not receipt.exists()
+    receipt.write_text(str(value), encoding="utf-8")
     mesh = bpy.data.meshes.new(f"TempMesh_{value}")
     obj = bpy.data.objects.new(f"TempObj_{value}", mesh)
     assert bpy.context.scene is not None
@@ -211,7 +207,7 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
     )
     xml = tmp_path / "junit.xml"
     artifacts = tmp_path / "artifacts"
-    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, artifacts=artifacts, mode=RunMode.HEADLESS, pytest_args=(str(suite), "--junitxml", str(xml))), echo=False)
+    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, artifacts=artifacts, pytest_args=(suite.name, "--junitxml", xml.name)), echo=False)
 
     assert result.exit_code == 0, (artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
     assert not result.profile_faults
@@ -219,8 +215,9 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
     assert result.verdict.exit_code == 0
     assert result.verdict.origins is not None
     assert result.verdict.origins.verified_members == 3
+    assert not (tmp_path / "unused-profile").exists()
     xml_text = xml.read_text(encoding="utf-8")
-    assert 'tests="6"' in xml_text
+    assert 'tests="5"' in xml_text
     assert 'failures="0"' in xml_text
     assert 'errors="0"' in xml_text
 
@@ -230,13 +227,21 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
 import bpy
 
 
-def test_leaked_handler_fails_teardown():
-    bpy.app.handlers.load_post.append(lambda *_args: None)
+@bpy.app.handlers.persistent
+def active(*_args):
+    pass
+
+
+bpy.app.handlers.load_post.append(active)
+
+
+def test_duplicate_handler_fails_teardown():
+    bpy.app.handlers.load_post.append(active)
 """,
         encoding="utf-8",
     )
-    leak_result = run_blender_pytest(
-        SessionOptions(archive=archive, test_dependencies=True, artifacts=tmp_path / "leak-artifacts", mode=RunMode.HEADLESS, pytest_args=(str(leaking_suite),)), echo=False
-    )
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    leak_result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, pytest_args=(str(leaking_suite),)), echo=False)
     assert leak_result.exit_code == 1
-    assert "handlers.load_post: +1 leaked" in (tmp_path / "leak-artifacts" / "blender.log").read_text(encoding="utf-8", errors="replace")
+    assert leak_result.artifacts is not None
+    assert "handlers.load_post: +1 leaked" in (leak_result.artifacts / "blender.log").read_text(encoding="utf-8")

@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
-import { dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { env } from 'node:process';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJson, PluginCache } from '@nx/devkit/internal';
@@ -60,7 +60,12 @@ const packageResolutions = new Map<string, { readonly installed: readonly string
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const findManifest = UndefinedOr.liftThrowable(findPackageJSON);
+const findManifest = flow(
+    UndefinedOr.liftThrowable(findPackageJSON),
+    Option.fromUndefinedOr,
+    Option.filter((file) => basename(file) === 'package.json'),
+    Option.getOrUndefined,
+);
 
 const isContained = (relativePath: string): boolean => relativePath === '' || (!isAbsolute(relativePath) && !posix.isAbsolute(relativePath) && relativePath !== '..' && !relativePath.startsWith('../') && !relativePath.startsWith('..\\'));
 

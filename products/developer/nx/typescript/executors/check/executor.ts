@@ -73,33 +73,29 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                     tasks,
                     Effect.fnUntraced(function* ({ options, project }) {
                         const startTime = yield* Clock.currentTimeMillis;
-                        const owned = resolve(context.root, project.data.root);
                         const passthrough = Struct.keys(CheckOptions.fields).filter((tool) => options[tool] !== undefined).length === 1 ? options.__unparsed__ : [];
+                        const execute = ({ command, cwd = project.data.root, env }: typeof executor.Command.Type) => {
+                            const workingDirectory = resolve(context.root, cwd);
+                            return run(Array.appendAll(command, passthrough), { cwd: workingDirectory, env: { ...npmRunPathEnv({ cwd: workingDirectory }), ...env } }).pipe(
+                                Effect.catchTag('ExitError', Effect.succeed),
+                                Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
+                            );
+                        };
                         const tarballs = yield* Option.fromUndefinedOr(options.publint).pipe(
                             Option.map(({ tarballs: folder }) => resolve(context.root, folder)),
                             Option.map((folder) => fs.glob('*.tgz', { root: folder }).pipe(Effect.map(Array.map((file) => join(folder, file))))),
                             Effect.transposeOption,
                             Effect.map(Option.getOrElse(Array.empty<string>)),
                         );
-                        const lanes: readonly (readonly (typeof executor.Command.Type & { readonly cwd: string })[])[] = [
-                            Array.fromNullishOr(options.tsc).flatMap(({ commands, cwd }) => commands.map((command) => ({ command, cwd: cwd === undefined ? owned : resolve(context.root, cwd) }))),
-                            ...tarballs.map((tarball) => [{ command: ['publint', 'run', tarball, '--strict'] as const, cwd: owned }]),
-                            Array.fromNullishOr(options.knip).map(({ config, workspaces }) => ({ command: ['knip', ...Array.fromNullishOr(config).flatMap((at) => ['--config', at]), ...workspaces.flatMap((workspace) => ['--workspace', workspace])] as const, cwd: context.root })),
-                            Array.fromNullishOr(options.stylelint).map(({ command, cwd, env }) => ({ command, cwd: resolve(context.root, cwd ?? '.'), ...(env !== undefined && { env }) })),
-                            Array.fromNullishOr(options.jscpd).map(({ config }) => ({ command: ['jscpd', '--config', config, '.'] as const, cwd: context.root })),
+                        const parallel = [
+                            ...tarballs.map((file) => execute({ command: ['publint', 'run', file, '--strict'] })),
+                            ...Array.fromNullishOr(options.knip).map(({ config, workspaces }) => execute({ command: ['knip', ...Array.fromNullishOr(config).flatMap((at) => ['--config', at]), ...workspaces.flatMap((workspace) => ['--workspace', workspace])], cwd: '.' })),
+                            ...Array.fromNullishOr(options.stylelint).map((command) => execute({ ...command, cwd: command.cwd ?? '.' })),
+                            ...Array.fromNullishOr(options.jscpd).map(({ config }) => execute({ command: ['jscpd', '--config', config, '.'], cwd: '.' })),
                         ];
-                        const outcomes = yield* Effect.forEach(
-                            lanes,
-                            (lane) =>
-                                Effect.forEach(lane, ({ command, cwd, env }) =>
-                                    run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...env } }).pipe(
-                                        Effect.catchTag('ExitError', Effect.succeed),
-                                        Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
-                                    ),
-                                ),
-                            { concurrency: 'unbounded' },
-                        );
-                        return { outcomes: outcomes.flat(), startTime, endTime: yield* Clock.currentTimeMillis };
+                        const { commands = [], cwd = project.data.root } = options.tsc ?? {};
+                        const [serial, independent] = yield* Effect.all([Effect.forEach(commands, (command) => execute({ command, cwd })), Effect.all(parallel, { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
+                        return { outcomes: [...serial, ...independent], startTime, endTime: yield* Clock.currentTimeMillis };
                     }),
                     { concurrency: availableParallelism() },
                 ),
@@ -136,14 +132,14 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
         );
         const lint = new Map(Option.match(batches, { onNone: Array.empty, onSome: Struct.get('results') }).map(({ task, result }) => [task, result]));
         return Array.zipWith(tasks, checked, ({ id }, { outcomes, startTime, endTime }) => {
-            const result = Array.fromNullishOr(lint.get(id));
+            const result = lint.get(id);
             return {
                 task: id,
                 result: {
-                    success: outcomes.every(({ success }) => success) && result.every(({ success }) => success),
-                    terminalOutput: [...outcomes.map(({ output }) => output), ...result.map(({ terminalOutput }) => terminalOutput)].filter(String.isNonEmpty).join('\n'),
-                    startTime: Math.min(startTime, ...result.map((entry) => entry.startTime)),
-                    endTime: Math.max(endTime, ...result.map((entry) => entry.endTime)),
+                    success: outcomes.every(({ success }) => success) && (result?.success ?? true),
+                    terminalOutput: [...outcomes.map(({ output }) => output), result?.terminalOutput ?? ''].filter(String.isNonEmpty).join('\n'),
+                    startTime: Math.min(startTime, result?.startTime ?? startTime),
+                    endTime: Math.max(endTime, result?.endTime ?? endTime),
                 },
             };
         });

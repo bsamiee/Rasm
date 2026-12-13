@@ -49,13 +49,13 @@ public abstract partial record Decomposition {
 
     public Fin<Transform> Interpolate(Decomposition other, double t)
         => from ends in (Conversions.Within(new Interval(0d, 1d), t), Polar.ToFin(Fault.Of(RhinoReason.Unsupported, this)), other.Polar.ToFin(Fault.Of(RhinoReason.Unsupported, other))).Apply(static (_, start, end) => (Start: start, End: end)).As()
-        let start = ends.Start
-        let end = ends.End
-        from oriented in Fault.Unless(start.Orientation == end.Orientation, RhinoReason.Mismatched, (start.Orientation, end.Orientation))
-        select Transform.Translation(start.Translation + (t * (end.Translation - start.Translation)))
-            * Turned(Silk.NET.Maths.Quaternion<double>.Slerp(Turn(start.Rotation), Turn(end.Rotation), t))
-            * Transform.Diagonal(start.Orientation, start.Orientation, start.Orientation)
-            * Blend(start.Stretch, end.Stretch, t);
+           let start = ends.Start
+           let end = ends.End
+           from oriented in Fault.Unless(start.Orientation == end.Orientation, RhinoReason.Mismatched, (start.Orientation, end.Orientation))
+           select Transform.Translation(start.Translation + (t * (end.Translation - start.Translation)))
+               * Turned(Silk.NET.Maths.Quaternion<double>.Slerp(Turn(start.Rotation), Turn(end.Rotation), t))
+               * Transform.Diagonal(start.Orientation, start.Orientation, start.Orientation)
+               * Blend(start.Stretch, end.Stretch, t);
 
     private static Silk.NET.Maths.Quaternion<double> Turn(Transform rotation)
         => Silk.NET.Maths.Quaternion<double>.CreateFromRotationMatrix(new Silk.NET.Maths.Matrix3X3<double>(rotation.M00, rotation.M01, rotation.M02, rotation.M10, rotation.M11, rotation.M12, rotation.M20, rotation.M21, rotation.M22));
@@ -81,41 +81,6 @@ public abstract partial record Decomposition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Transformations {
-
-    // --- [TRANSFORMS]
-
-    public static IO<T> Transformed<T>(T source, Transform xform) where T : GeometryBase
-        => from copy in Products.Copied(source)
-        from subject in xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Deformable(copy, None) : IO.pure(copy)
-        from reverse in IO.lift(() => xform.Determinant < 0d && (subject switch {
-            Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
-            Mesh mesh => mesh.SolidOrientation() > 0,
-            SubD subdivision => subdivision.IsSolid,
-            _ => false,
-        }))
-        from moved in Products.Accepted(() => subject.Transform(xform))
-        from flipped in subject switch {
-            Brep brep when reverse => IO.lift(brep.Flip),
-            Mesh mesh when reverse => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
-            SubD subdivision when reverse => Products.Accepted(subdivision.Flip),
-            _ => IO.pure(unit),
-        }
-        select subject;
-
-    // --- [DEFORMABLE]
-
-    internal static IO<T> Deformable<T>(T copy, Option<int> index) where T : GeometryBase
-        => IO.lift(copy.MakeDeformable).Bind(deformable => deformable ? IO.pure(copy) : (GeometryBase)copy switch {
-            Extrusion extrusion => Successor<T>(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
-            Surface surface => Successor<T>(Products.Of<GeometryBase>(surface.ToNurbsSurface)),
-            Curve curve => Successor<T>(Products.Of<GeometryBase>(curve.ToNurbsCurve)),
-            _ => IO.fail<T>(Fault.Of(RhinoReason.Unsupported, copy.ObjectType, index)),
-        });
-
-    internal static IO<T> Successor<T>(IO<GeometryBase> successor) where T : GeometryBase
-        => successor.Bind(static made => IO.lift(Conversions.Cast<T>(made)));
-
-    // --- [CONVERSIONS]
 
     extension(Point3d point) {
         public Vector3D<double> ToVector3D() => new(point.X, point.Y, point.Z);

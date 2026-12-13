@@ -7,6 +7,7 @@ using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Viewport;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.Rhino.Tests.Viewport;
@@ -41,6 +42,29 @@ public sealed class MotionTests(Fixtures fixtures) {
     public void InterpolatedTargetIsTheLinearBlendOfBothTargets()
         => s_pose.Select(s_pose, ModelGrid.Fraction).Sample(static (start, end, t) =>
             Assert.InRange(start.Toward(end, t).ThrowIfFail().Target.DistanceTo(start.Target + (t * (end.Target - start.Target))), 0d, s_close.Absolute));
+
+    [Fact]
+    public async Task TwoPointProjectionKeepsTheRequestedLocationAfterRhinoAdjustsTheCamera() {
+        Point3d eye = new(8, 4, 13);
+        Point3d target = new(1, 2, 4);
+        Vector3d up = Vector3d.ZAxis;
+        Vector3d away = eye - target;
+        Vector3d right = Vector3d.CrossProduct(up, away);
+        CameraPose pose = new(new Plane(eye, right, Vector3d.CrossProduct(away, right)), target,
+            new CameraLens.TwoPoint(UnitsNet.Angle.FromDegrees(Quantities.Exact(35d)), up));
+
+        (bool twoPoint, Point3d location, Point3d aimed) = await RhinoHost.RunAsync(IO.lift(() => {
+            using RhinoViewport viewport = new();
+            using ViewportInfo camera = new(viewport);
+            Assert.True(camera.ChangeToParallelProjection(symmetricFrustum: true));
+            Cameras.Pose(camera, pose).ThrowIfFail();
+            return (camera.IsTwoPointPerspectiveProjection, camera.CameraLocation, camera.TargetPoint);
+        }).OnUiThread());
+
+        Assert.True(twoPoint);
+        Assert.InRange(location.DistanceTo(eye), 0d, s_close.Absolute);
+        Assert.InRange(aimed.DistanceTo(target), 0d, s_close.Absolute);
+    }
 
     // --- [DRIVING]
 

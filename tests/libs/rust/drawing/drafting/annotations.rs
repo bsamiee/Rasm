@@ -292,9 +292,7 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
     }?;
     assert_abs_diff_eq!(scale_outline.bounding_box().x0, -10.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(scale_outline.bounding_box().x1, 20.0, epsilon = 1.0e-6);
-    insta::with_settings!({ prepend_module_to_snapshot => false }, {
-        insta::assert_snapshot!("scale-bar", scale_outline.to_svg());
-    });
+    insta::assert_snapshot!("scale-bar", scale_outline.to_svg());
     let (short, long) = match center.elements.as_slice() {
         [Element::Stroke { path: short, .. }, Element::Stroke { path: long, .. }] => Ok((short, long)),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
@@ -370,9 +368,6 @@ fn legend_symbol_with_zero_height_refuses_geometry_extent() -> Result<(), Failur
         }),
     };
     let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Legend(zero_height_symbol)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
-    assert_matches!(
-        errors.first(),
-        DraftingError::Within { source: DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. } | DraftingError::Geometry(Geometry::Extent), .. }
-    );
+    assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. } | DraftingError::Geometry(Geometry::Extent), .. });
     Ok(())
 }

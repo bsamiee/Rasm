@@ -1,5 +1,6 @@
+import { getEventListeners } from 'node:events';
 import { createContext, runInContext } from 'node:vm';
-import { Array, Cause, Effect, Option, Record, Ref, Schema } from 'effect';
+import { Array, Cause, Effect, Number, Option, Record, Ref, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -10,7 +11,7 @@ const DIALOG_NAMES = ['alert', 'confirm', 'prompt'] as const;
 
 class HostEmitter extends EventTarget {
     readonly #accepts: (event: string) => boolean;
-    readonly #listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    readonly #events = new Set<string>();
     readonly #onAdd: ((type: string) => void) | undefined;
 
     constructor({
@@ -30,26 +31,16 @@ class HostEmitter extends EventTarget {
     }
 
     override addEventListener(type: string, callback: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
+        const before = getEventListeners(this, type).length;
         super.addEventListener(type, callback, options);
-        const listener = Option.fromNullishOr(callback);
-        if (Option.isSome(listener)) {
-            const held = this.#listeners.get(type) ?? new Set<EventListenerOrEventListenerObject>();
-            held.add(listener.value);
-            this.#listeners.set(type, held);
-        }
-        this.#onAdd?.(type);
-    }
-
-    override removeEventListener(type: string, callback: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) {
-        super.removeEventListener(type, callback, options);
-        const listener = Option.fromNullishOr(callback);
-        if (Option.isSome(listener)) {
-            this.#listeners.get(type)?.delete(listener.value);
+        if (getEventListeners(this, type).length > before) {
+            this.#events.add(type);
+            this.#onAdd?.(type);
         }
     }
 
     listenerCount(type?: string) {
-        return type === undefined ? [...this.#listeners.values()].reduce((sum, set) => sum + set.size, 0) : (this.#listeners.get(type)?.size ?? 0);
+        return type === undefined ? Number.sumAll(this.#events.values().map((event) => getEventListeners(this, event).length)) : getEventListeners(this, type).length;
     }
 }
 

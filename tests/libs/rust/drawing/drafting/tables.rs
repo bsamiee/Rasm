@@ -55,9 +55,7 @@ fn table_handles_colspan_rowspan_and_pagination_repeating_headers() -> Result<()
     let texts: Vec<String> = drawn.graphics[0].elements.iter().filter_map(glyph_run).map(|run| run.text.to_string()).collect();
     assert_eq!(texts, ["HDR", "VAL", "R1", "A1", "10", "HDR", "VAL", "SPAN", "A2", "20", "A3", "30", "HDR", "VAL", "R4", "A4", "40"]);
     let svg_paths = drawn.graphics[0].elements.iter().filter_map(stroke_path).map(|path| path.to_svg()).collect::<Vec<_>>().join("\n");
-    insta::with_settings!({ prepend_module_to_snapshot => false }, {
-        insta::assert_snapshot!("paginated-table-grid", svg_paths);
-    });
+    insta::assert_snapshot!("paginated-table-grid", svg_paths);
     Ok(())
 }
 
@@ -98,7 +96,8 @@ fn table_refuses_overlapping_or_overflowing_cells_and_too_narrow_fixed_column() 
     let overlap_errs = draw(&mut typesetter, &style, Placement::default(), [Annotation::Table(Box::new(overflow))]).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(overlap_errs.first(), DraftingError::Within { source: DraftingError::Within { source: DraftingError::Geometry(Geometry::Overlap), .. }, .. });
 
-    let too_narrow = Table { at: Point::ORIGIN, columns: nev![Column { width: Some(as_const!(PositiveFinite, 0.5)), .. }], rows: nev![vec![cell("X")]], header: 0, rules: enum_map! { _ => None }, height: None };
+    let too_narrow =
+        Table { at: Point::ORIGIN, columns: nev![Column { width: Some(as_const!(PositiveFinite, 0.5)), .. }], rows: nev![vec![cell("X")]], header: 0, rules: enum_map! { _ => None }, height: None };
     let gap_errs = draw(&mut typesetter, &style, Placement::default(), [Annotation::Table(Box::new(too_narrow))]).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(gap_errs.first(), DraftingError::Within { source: DraftingError::Within { source: DraftingError::Geometry(Geometry::Gap), .. }, .. });
     Ok(())

@@ -55,7 +55,12 @@ public class ErrorDiagnosticsBenchmarks {
 
     private ulong Digest() {
         _ = Failed();
-        return TelemetryFixtures.Digest(Case.Name, _logger.Record);
+        string logged = _logger.Record;
+        return _error is ManyErrors many &&
+            (logged.AsSpan().Count('\n') + 1 != many.Errors.Count ||
+             !logged.EndsWith(string.Join(Environment.NewLine, many.Errors.Map(static failure => failure.Message)), StringComparison.Ordinal))
+            ? throw new InvalidDataException($"{Case.Name} did not record every accumulated error in order.")
+            : TelemetryFixtures.Digest(Case.Name, logged);
     }
 
     private static Error Accumulated(int faults) => Error.Many(toSeq(Range(0, faults)).Map(static Error (index) => Fault.Of(TelemetryFixtures.Reason, "station", index)));

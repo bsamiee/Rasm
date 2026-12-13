@@ -69,7 +69,7 @@ public sealed class FilteringGradeToneTests {
         Assert.True(neutralHue.Graded(GradingStyle.Linear, Gamut.StandardRgb).IsNone);
         PointCurve shifted = PointCurve.Create([new(0f, 0.1f), new(0.25f, 0.3f), new(0.5f, 0.5f), new(0.75f, 0.8f)]);
         GradingHueCurve edited = GradingHueCurve.Create(neutralHue.Curves.SetItem(HueCurveKind.HueHue, shifted));
-        ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).Match(Some: identity, None: static () => throw new InvalidOperationException()));
+        ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
         CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
         Assert.Equal(Some(1f), knots.Period);
         Assert.Equal(knots.Slopes[1], knots.Slopes[^1], 1e-4f);
@@ -109,7 +109,7 @@ public sealed class FilteringGradeToneTests {
             new(new(0.1f, 0.2f, 0.9f), new(0.8f, 0.8f), 0.4f),
         ], Gamut.StandardRgb);
         Assert.Equal(2, merged.Count);
-        Assert.Equal(1f, merged.Fold(0f, static (sum, entry) => sum + entry.Share), 1e-5f);
+        Assert.Equal(1f, merged.Sum(static entry => entry.Share), 1e-5f);
         Assert.Equal(0.6f, merged[0].Share, 1e-5f);
 
         LightingReading highKey = new(new MeasuredValue.Lighting(Vector3.One, Vector3.One, Vector3.One, 1.5f, 2f, 0f, 0.5f, Vector2.UnitX, 0.5f, 0.2f, Backlit: false, merged));

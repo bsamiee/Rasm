@@ -30,7 +30,10 @@ public static class SectionStyles {
 
     public static TableKind<SectionStyle> References { get; } = Kind with { Add = static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row) };
 
-    /// <summary>Section style table that deletes rows while releasing only the hatch pattern and linetype links this plan prunes, as Rhino checks table links on deleted section styles too.</summary>
+    /// <summary>
+    /// Releases only hatch and linetype links removed by the style plan.
+    /// Rhino checks links on deleted section style rows during table pruning.
+    /// </summary>
     /// <param name="plan">Style plan whose hatch pattern and linetype removals the deletes release.</param>
     internal static TableKind<SectionStyle> Pruning(StylePlan plan) {
         static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent

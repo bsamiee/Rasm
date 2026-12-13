@@ -42,7 +42,7 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
         Assert.False(PresetShelf.Matches(presetValues, captured, []));
         Assert.True(PresetShelf.Matches(presetValues, captured, HashSet(iso)));
         Assert.False(PresetShelf.Matches(presetValues, captured, HashSet(exposure, iso)));
-        Assert.Equal(ValueDiff.Empty, PresetShelf.Preview(presetValues, captured, HashSet(iso)));
+        Assert.Equal(ValueDiff.Unchanged, PresetShelf.Preview(presetValues, captured, HashSet(iso)));
 
         Preset stock = new(PresetName.Validated("Daylight").ThrowIfFail(), presetValues);
         PresetShelf shelf = new([stock], []);

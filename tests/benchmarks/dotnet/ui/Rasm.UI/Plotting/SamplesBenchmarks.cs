@@ -46,11 +46,11 @@ public class SamplesBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Seq<Vector2>> Decimated() =>
-        ProceduralFixtures.Required(_samples).Decimated(ProceduralFixtures.Required(_frame), ProceduralFixtures.Required(_domain), Columns, _runs).Map(static run => run.Strict()).Strict();
+    public Seq<Seq<Vector2>> Decimated()
+        => ProceduralFixtures.Required(_samples).Decimated(ProceduralFixtures.Required(_frame), ProceduralFixtures.Required(_domain), Columns, _runs).Map(static run => run.Strict()).Strict();
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Decimated), _expected, Digest());
 
-    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Decimated), DigestValidator.HashSpan<Vector2>([.. Decimated().Bind(static run => run)]));
+    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Decimated), DigestValidator.HashSpan([.. Decimated().Bind(static run => run)]));
 }

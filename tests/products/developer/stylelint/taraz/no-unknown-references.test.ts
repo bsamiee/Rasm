@@ -26,6 +26,22 @@ testRuleConfig({
 });
 
 testRule({
+    description: 'matches each runtime property independently of earlier regex matches',
+    config: [true, { ignoreCustomProperties: [/^--runtime$/gu, '/--host/uy'] }],
+    accept: [{ code: '.a { margin: var(--runtime) var(--runtime); padding: var(--host) var(--host); }' }],
+    reject: [
+        {
+            code: '.a { padding: var(--not--host); }',
+            message: `Unexpected unknown custom property "--not--host" (${RULE_NAME})`,
+            line: 1,
+            column: 19,
+            endLine: 1,
+            endColumn: 30,
+        },
+    ],
+});
+
+testRule({
     description: 'verifies var() and style() references against sheet, @property, @function scope, and ignoreCustomProperties',
     config: [true, { ignoreCustomProperties: ['--viewport-height', '/^--ext-/'] }],
     accept: [
@@ -116,6 +132,7 @@ testRule({
         { description: 'declared boolean @custom-media in if(media())', code: '@custom-media --flag true; .a { display: if(media(--flag): grid; else: block); }' },
         { description: 'decodes escaped, case-sensitive custom media references', code: String.raw`@custom-media --Wide (width > 48rem); @media (--W\69 de) { .a { display: grid; } }` },
         { description: 'standard media features', code: '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }' },
+        { description: 'leaves an invalid query to the media grammar rule', code: '@media (--missing) and (width > 0px) or (height > 0px) { .a { display: block; } }' },
         { description: 'ignored custom media', code: '@media (--external) { .a { display: block; } }' },
     ],
     reject: [
@@ -154,6 +171,15 @@ testRule({
             column: 9,
             endLine: 1,
             endColumn: 24,
+        },
+        {
+            description: 'unknown media query in a function parameter default',
+            code: '@function --f(--size: if(media(--missing): 0; else: 1)) { result: var(--size); }',
+            message: `Unexpected unknown custom media query "--missing" (${RULE_NAME})`,
+            line: 1,
+            column: 32,
+            endLine: 1,
+            endColumn: 41,
         },
         {
             description: 'unknown custom media inside compound query with negation',

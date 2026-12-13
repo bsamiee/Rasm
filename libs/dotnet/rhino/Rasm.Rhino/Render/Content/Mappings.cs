@@ -55,7 +55,7 @@ public sealed record ChannelMapping(int Channel, TextureMapping Mapping) {
             .Map(read => new ChannelMapping(channel, read.Value) { Local = Some(read.Out) })).As());
 
     public IO<Unit> Assign(RhinoObject rhinoObject)
-        => IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (Mapping.MappingType, Channel))).Bind(accepted => Products.Accepted(() => Local.Match(
+        => IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (Mapping.MappingType, Channel))).Bind(_ => Products.Accepted(() => Local.Match(
             Some: local => rhinoObject.SetTextureMapping(Channel, Mapping, local),
             None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0));
 

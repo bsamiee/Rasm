@@ -1,8 +1,8 @@
 #include <benchmark/state.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
-#include <ranges>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -24,8 +24,11 @@ constexpr std::size_t mebibyte = std::size_t{1U} << 20U;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto words_of(const Compute_harness& harness, std::size_t bytes, std::uint32_t frame) -> std::expected<id<MTLBuffer>, Compute_error> {
-    Deterministic_lcg lcg{imaging_seed ^ (frame * 0x9E37'79B9U)};
-    return uploaded(harness, std::views::indices(bytes / sizeof(std::uint64_t)) | std::views::transform([&lcg](std::size_t) { return lcg.next_u64(); }) | std::ranges::to<std::vector>());
+    return harness.buffer(NSUInteger{bytes}).transform([frame](id<MTLBuffer> _Nonnull buffer) {
+        Deterministic_lcg lcg{imaging_seed ^ (frame * 0x9E37'79B9U)};
+        std::ranges::generate(test::metal::buffer_span<std::uint64_t>(buffer), [&lcg] { return lcg.next_u64(); });
+        return buffer;
+    });
 }
 
 }

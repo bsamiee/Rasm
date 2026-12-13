@@ -4,11 +4,11 @@
 #error "Denoising benchmarks compile with -fobjc-arc"
 #endif
 
+#import <Foundation/NSArray.h>
 #import <Foundation/NSObject.h>
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLCommandQueue.h>
-
 #include <benchmark/state.h>
 
 #include <concepts>
@@ -28,7 +28,7 @@
 @interface RASMCapturingQueue : NSObject
 - (instancetype _Nonnull)initWithQueue:(id<MTLCommandQueue> _Nonnull)queue;
 - (std::size_t)count;
-- (std::vector<id<MTLCommandBuffer>>)take:(std::size_t)count;
+- (NSArray<id<MTLCommandBuffer>>* _Nonnull)take:(std::size_t)count;
 @end
 
 namespace rasm::bench::denoising {
@@ -69,7 +69,7 @@ struct Queue_timing {
 };
 
 struct Destroys_denoiser {
-    static auto operator()(rasm_metal_denoiser* denoiser) noexcept -> void { rasm_metal_denoiser_destroy(denoiser); }
+    static auto operator()(rasm_metal_denoiser* _Nullable denoiser) noexcept -> void { rasm_metal_denoiser_destroy(denoiser); }
 };
 
 struct Session {
@@ -91,7 +91,7 @@ auto sync(Session& session) -> std::expected<void, std::string>;
 
 auto submit(Fixture& fixture) -> std::expected<void, std::string>;
 
-auto timing_of(std::span<const id<MTLCommandBuffer>> commands) -> std::expected<Queue_timing, std::string>;
+auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands) -> std::expected<Queue_timing, std::string>;
 
 auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string>;
 

@@ -7,7 +7,7 @@ namespace Rasm.Rhino.Render.Sessions;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SceneBatch {
-    public static SceneBatch Empty { get; } = new();
+    public static SceneBatch Unchanged { get; } = new();
 
     public Option<ViewportInfo> View { get; init; }
     public Option<LinearWorkflow> Workflow { get; init; }

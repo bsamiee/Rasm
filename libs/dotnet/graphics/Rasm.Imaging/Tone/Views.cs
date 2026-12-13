@@ -23,21 +23,21 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100HlgHdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_high, Gamut.Rec2020);
     public static DisplayDevice Rec2100HlgSdr { get; } = new(new(Gamut.Rec2020, Transfer.Hlg.High), s_standard, Gamut.StandardRgb);
 
-    public Option<ColorTransform> Eetf(Luminance source, float black = 0f, float kneeOffset = 0.5f) =>
-        Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
+    public Option<ColorTransform> Eetf(Luminance source, float black = 0f, float kneeOffset = 0.5f)
+        => Encoding.Transfer is Transfer.Pq signal && (source > Peak || black is not 0f) ? new ColorTransform.Eetf(source, Peak, black, kneeOffset, signal) : None;
 }
 
 public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Steps, Option<ColorEncoding> Signal) {
 
     // --- [FORMATION]
 
-    public ColorTransform Formed(ColorEncoding source, ColorEncoding target) =>
-        ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
+    public ColorTransform Formed(ColorEncoding source, ColorEncoding target)
+        => ColorTransform.Of([source.To(Scene), .. Steps, .. Signal.Map(signal => signal.To(target)).ToSeq()]);
 
     // --- [LEGEND]
 
-    public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples) =>
-        new PixelPass.Point(
+    public PixelPass Legend(ColorEncoding working, float low, float high, PixelExtent samples)
+        => new PixelPass.Point(
             new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, samples, samples, static block => {
                 Span<Vector4> ramp = MemoryMarshal.Cast<float, Vector4>(block);
                 for (int x = 0; x < ramp.Length; x++)
@@ -66,18 +66,18 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static ColorTransform AgXGreyscale { get; } =
         new ColorTransform.Affine(Gamut.Columns(static rgb => new Vector3(Vector3.Dot(new(0.2589235355689848f, 0.6104985346066525f, 0.13057792982436284f), rgb))));
 
-    public static ViewTransform AgX(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, ColorEncoding signal) =>
-        new(s_agXScene, [.. looks.IsEmpty ? [] : Seq(space.Around(s_agXScene, ColorTransform.Of(looks))), LutSpace.Filmic.Into, table], Some(signal));
+    public static ViewTransform AgX(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, ColorEncoding signal)
+        => new(s_agXScene, [.. looks.IsEmpty ? [] : Seq(space.Around(s_agXScene, ColorTransform.Of(looks))), LutSpace.Filmic.Into, table], Some(signal));
 
-    public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key) =>
-        AgX(space, looks, table, DisplayDevice.Rec1886.Encoding) switch {
+    public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key)
+        => AgX(space, looks, table, DisplayDevice.Rec1886.Encoding) switch {
             var view => view with {
                 Steps = [.. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale, new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2.5f), Vector3.Zero), new ColorTransform.ChannelCurve(key)],
             },
         };
 
-    public static ViewTransform Filmic(Lut3D desaturation, Option<Lut1D> look) =>
-        new(LutSpace.Filmic.Encoding, [
+    public static ViewTransform Filmic(Lut3D desaturation, Option<Lut1D> look)
+        => new(LutSpace.Filmic.Encoding, [
             LutSpace.Filmic.Into,
             new ColorTransform.Cube(desaturation, LutInterpolation.Tetrahedral),
             new ColorTransform.Range(Some((0f, 0f)), Some((0.66f, 1f)), Clamps: false),
@@ -90,17 +90,17 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     public static ViewTransform PbrNeutral { get; } = Of(new(Gamut.StandardRgb, new Transfer.Linear()), new ColorTransform.PbrNeutral());
 
-    public static Fin<ViewTransform> Aces(DisplayDevice device) =>
-        AcesRendering.Of(device).Map(rendering => new ViewTransform(
+    public static Fin<ViewTransform> Aces(DisplayDevice device)
+        => AcesRendering.Of(device).Map(rendering => new ViewTransform(
             new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), [new ColorTransform.Aces(rendering)], Some(new ColorEncoding(device.LimitingGamut, new Transfer.Linear()))));
 
-    public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default) =>
-        (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => new ColorEncoding(basis, new Transfer.Linear()) switch {
+    public static Fin<ViewTransform> Curve(Gamut basis, ToneCurveShape shape, float preserveHue = 1f, float purity = 0f, Vector3 inset = default, Vector3 rotation = default)
+        => (basis.Inset(inset, rotation), basis.Inset(purity * inset, rotation)).Apply((rendering, recovery) => new ColorEncoding(basis, new Transfer.Linear()) switch {
             var linear => Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery })),
         }).As();
 
-    public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic) =>
-        Of(new(working, new Transfer.Linear()), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
+    public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
+        => Of(new(working, new Transfer.Linear()), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
 
     private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps) => new(linear, [new ColorTransform.NegativeDesaturation(), .. steps], Some(linear));
 }

@@ -106,7 +106,7 @@ pub async fn scoped<T: Termination>(within: &Path, test: impl AsyncFnOnce(&Path)
 
 `catch_unwind` comes from `futures::FutureExt`, and a test calls `scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| { .. }).await?`:
 - Sync tests take a `scoped_sync` over `impl FnOnce(&Path) -> T`, its `match` reading `panic::catch_unwind(AssertUnwindSafe(|| test(folder.path())))`
-- `CARGO_TARGET_TMPDIR` puts folders in the target folder, outside the source tree a glob or a build reads
+- `CARGO_TARGET_TMPDIR` points to Cargo's temporary directory for integration tests and benchmarks
 - Unix socket paths fit `sun_path` (104 bytes on macOS, 108 on Linux, its NUL included), so a test binding one passes `scoped` a `within` of `/tmp`
 
 Folder cleanup blind to the verdict rebuilds to `scoped`:
@@ -131,7 +131,7 @@ One process per test decides what state a test can share:
 
 Processes a test starts run in its folder, isolated from the host:
 - `Command::env_clear()` comes first, then `PATH` and each variable the case states, with `current_dir`, `HOME`, and `TMPDIR` inside the folder
-- Harnesses end every child before the verdict through tokio's `kill_on_drop(true)`, or `kill` then `wait` on a `std` `Child` its drop leaves running
+- Harnesses await the child's exit before the verdict. Tokio's `kill_on_drop(true)` requests termination if a dropped handle still owns a running child
 - Children ignoring SIGTERM outlive a test that exits on `slow-timeout`'s SIGTERM, as its SIGKILL follows only a test still running
 
 ## [09]-[CONFIGURATION]

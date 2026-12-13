@@ -75,9 +75,9 @@ public sealed class ValueSetsAndHistoryTests {
                 toHashSet(first.Entries.Keys.Concat(second.Entries.Keys).Where(key => first.Entries.Find(key) != second.Entries.Find(key))),
                 toHashSet(ab.Changes.Keys));
             Assert.Equal(second.Entries.Filter((key, text) => first.Entries.Find(key) != Some(text)), ab.After().Entries);
-            Assert.Equal(ValueDiff.Empty, first.Diff(first));
-            Assert.Equal(ValueDiff.Empty, ab.Then(ab.Inverse()));
-            Assert.Equal(ValueDiff.Empty, ab.Inverse().Then(ab));
+            Assert.Equal(ValueDiff.Unchanged, first.Diff(first));
+            Assert.Equal(ValueDiff.Unchanged, ab.Then(ab.Inverse()));
+            Assert.Equal(ValueDiff.Unchanged, ab.Inverse().Then(ab));
             Assert.Equal(ac, ab.Then(bc));
             Assert.Equal(second.Diff(first), ab.Inverse());
 
@@ -100,7 +100,7 @@ public sealed class ValueSetsAndHistoryTests {
         ValueDiff a20 = new ValueSet(HashMap((keyA, "2"))).Diff(new ValueSet(HashMap((keyA, "0"))));
         ValueDiff b01 = new ValueSet(HashMap((keyB, "0"))).Diff(new ValueSet(HashMap((keyB, "1"))));
 
-        ValueHistory h1 = ValueHistory.Empty.Committed(a01, t0, limits);
+        ValueHistory h1 = ValueHistory.Initial.Committed(a01, t0, limits);
         Assert.Single(h1.Done);
 
         ValueHistory coalesced = h1.Committed(a12, t0 + Duration.FromSeconds(4), limits);
@@ -124,7 +124,7 @@ public sealed class ValueSetsAndHistoryTests {
         Assert.Empty(committedOverUndo.Undone);
         Assert.Equal(2, committedOverUndo.Done.Count);
 
-        ValueHistory capped = Enumerable.Range(0, 6).Aggregate(ValueHistory.Empty, (history, i) => {
+        ValueHistory capped = Enumerable.Range(0, 6).Aggregate(ValueHistory.Initial, (history, i) => {
             string key = string.Create(CultureInfo.InvariantCulture, $"k{i}");
             return history.Committed(
                 new ValueSet(HashMap((EntryKey.Named("s", key), "0"))).Diff(new ValueSet(HashMap((EntryKey.Named("s", key), "1")))),
@@ -167,7 +167,7 @@ public sealed class ValueSetsAndHistoryTests {
 
         await history.Clear.RunAsync(TestContext.Current.CancellationToken);
         ValueHistory cleared = await history.History.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(ValueHistory.Empty, cleared);
+        Assert.Equal(ValueHistory.Initial, cleared);
     }
 
     // --- [GENERATORS]

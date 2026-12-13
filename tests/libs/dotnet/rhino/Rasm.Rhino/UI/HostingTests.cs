@@ -93,7 +93,7 @@ public sealed class HostingTests {
                 Identity = typeof(ProbePanel),
                 Caption = "Probe preferences",
                 Kind = PageDialog.DocumentProperties,
-                Commit = new CommitMode.Deferred(ValueSet.Empty),
+                Commit = new CommitMode.Deferred(ValueSet.Of([])),
                 Store = new ViewStore {
                     Bindings = Some<Func<RhinoDoc, IO<BindingGroup>>>(_ => IO.pure(new BindingGroup([ValueBinding.Of(nameof(value), 7, preference)]))),
                 },

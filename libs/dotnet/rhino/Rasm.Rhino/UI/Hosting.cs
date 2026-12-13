@@ -49,10 +49,10 @@ internal sealed class ViewBody {
 
     public static IO<ViewBody> Open(View row, Option<RhinoDoc> document, CommitMode mode, Option<Func<ViewBody, IO<Unit>>> listening)
         => from enclosing in RowScope.Open(document, mode)
-        from bindings in ViewOps.Tree(row, enclosing)
-        from body in Nested(row, [], enclosing, bindings, listening)
-        from opened in body.Scope.Opened(body.Group)
-        select body;
+           from bindings in ViewOps.Tree(row, enclosing)
+           from body in Nested(row, [], enclosing, bindings, listening)
+           from opened in body.Scope.Opened(body.Group)
+           select body;
 
     private static IO<ViewBody> Nested(View row, Seq<Command<Invoke>> actions, RowScope enclosing, BindingGroup bindings, Option<Func<ViewBody, IO<Unit>>> listening)
         => from history in IO.lift(
@@ -64,23 +64,23 @@ internal sealed class ViewBody {
                  .Map(reach => new HistoryBinding(row.Identity.GUID, row.Title.Local, bindings, reach, frame.Limits, frame.Clock)))
             .Traverse(static held => held)
             .As())
-        let nested = enclosing.Nested(
-            SettingsNode.Current.Child(EntryKey.TypeOwner(row.Identity.GUID)),
-            history,
-            from doc in enclosing.Document
-            from locks in row.Store.Bind(static store => store.Locks)
-            select locks(doc, row.Identity.GUID))
-        from body in Built(row, actions, enclosing, bindings, nested, listening)
-        select body;
+           let nested = enclosing.Nested(
+               SettingsNode.Current.Child(EntryKey.TypeOwner(row.Identity.GUID)),
+               history,
+               from doc in enclosing.Document
+               from locks in row.Store.Bind(static store => store.Locks)
+               select locks(doc, row.Identity.GUID))
+           from body in Built(row, actions, enclosing, bindings, nested, listening)
+           select body;
 
     private static IO<ViewBody> Built(View row, Seq<Command<Invoke>> actions, RowScope enclosing, BindingGroup bindings, RowScope nested, Option<Func<ViewBody, IO<Unit>>> listening)
         => from scope in IO.env
-        from hidden in nested.Shown(visible: false)
-        from content in ViewOps.Realize(row.Children, nested)
-        from clicks in actions.TraverseM(action => CommandRows.Press(action, nested)).As()
-        from built in use(IO.lift(() => new ViewBody(row, content, nested, enclosing, bindings, clicks, listening, scope)), static body => body.Scope.Shown(visible: false))
-        from visibility in enclosing.OnVisibility(_ => built.Evaluated)
-        select built;
+           from hidden in nested.Shown(visible: false)
+           from content in ViewOps.Realize(row.Children, nested)
+           from clicks in actions.TraverseM(action => CommandRows.Press(action, nested)).As()
+           from built in use(IO.lift(() => new ViewBody(row, content, nested, enclosing, bindings, clicks, listening, scope)), static body => body.Scope.Shown(visible: false))
+           from visibility in enclosing.OnVisibility(_ => built.Evaluated)
+           select built;
 
     // --- [CALLBACKS]
 
@@ -95,61 +95,54 @@ internal sealed class ViewBody {
 
     private IO<Unit> Evaluated
         => from shows in Scope.Holds(_row.Visible)
-        from enables in Scope.Holds(_row.Enabled)
-        from visible in _enclosing.Visibility
-        from swapped in _hidden.SwapIO(_ => !shows)
-        from fitted in SectionHolder.Fitted(Content)
-        from set in IO.lift(() => { (Content.Visible, Content.Enabled) = (shows, enables); })
-        from availability in Scope.Shown(_showing && visible && shows && enables)
-        from sections in SectionHolder.HolderVisible(Content, _showing && visible && shows && enables)
-        select unit;
+           from enables in Scope.Holds(_row.Enabled)
+           from visible in _enclosing.Visibility
+           from swapped in _hidden.SwapIO(_ => !shows)
+           from fitted in SectionHolder.Fitted(Content)
+           from set in IO.lift(() => { (Content.Visible, Content.Enabled) = (shows, enables); })
+           from availability in Scope.Shown(_showing && visible && shows && enables)
+           from sections in SectionHolder.HolderVisible(Content, _showing && visible && shows && enables)
+           select unit;
 
     private IO<Unit> Listening
         => from heard in Scope.Listen(_ => Evaluated)
-        from changed in Subscriptions.Merged((_row.Visible.ToSeq() + _row.Enabled.ToSeq()).Bind(rule => rule.Changes(Scope))).Attach(_ => Evaluated)
-        from extra in _listening.Traverse(listen => listen(this)).As()
-        from reread in Reread
-        select unit;
+           from changed in Subscriptions.Merged((_row.Visible.ToSeq() + _row.Enabled.ToSeq()).Bind(rule => rule.Changes(Scope))).Attach(_ => Evaluated)
+           from extra in _listening.Traverse(listen => listen(this)).As()
+           from reread in Reread
+           select unit;
 }
 
-internal sealed class HostedView {
+internal sealed class HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) : IDisposable {
 
     // --- [STATE]
 
-    private readonly Func<IO<(ViewBody Body, Control Frame)>> _realize;
-
     private readonly Ref<Option<Owned<ViewBody>>> _realized = Ref(Option<Owned<ViewBody>>.None);
-
-    internal HostedView(Func<IO<(ViewBody Body, Control Frame)>> realize) {
-        _realize = realize;
-        Frame = new HostFrame(this);
-    }
-
-    internal HostedView(Panel frame, Func<IO<(ViewBody Body, Control Frame)>> realize) => (Frame, _realize) = (frame, realize);
+    private int _closed;
 
     // --- [REALIZATION]
 
     internal EnvIO Scope { get; } = EnvIO.New(token: CancellationToken.None);
 
-    internal Panel Frame { get; }
-
     internal Option<ViewBody> Current => _realized.Value.Map(static held => held.Value);
 
     internal IO<(ViewBody Body, Control Frame)> Realizing
-        => IO.lift(() => _realized.Value).Bind(held => held.Match(
+        => IO.lift(() => {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) is not 0, this);
+            return _realized.Value;
+        }).Bind(held => held.Match(
             Some: static owned => IO.pure(owned.Value),
             None: () => Products.Replace(_realized,
-                from made in _realize()
-                from placed in IO.lift(() => { Frame.Content = made.Frame; })
+                from made in realize()
+                from placed in IO.lift(() => { frame.Content = made.Frame; })
                 select made.Body).Scoped(Scope)))
-            .Map(body => (body, (Control)Frame));
+            .Map(body => (body, (Control)frame));
 
     internal static IO<(ViewBody Body, Control Frame)> Opened(View row, Option<RhinoDoc> document, CommitMode mode, Option<Func<ViewBody, IO<Unit>>> listening)
         => from body in ViewBody.Open(row, document, mode, listening)
-        from frame in row.Children.Exists(static child => child.Fill)
-            ? IO.pure(body.Content)
-            : Containers.Frame(() => new RhinoScrollableDialogPanel { Content = body.Content }).Map(static Control (scroll) => scroll)
-        select (body, frame);
+           from frame in row.Children.Exists(static child => child.Fill)
+               ? IO.pure(body.Content)
+               : Containers.Frame(() => new RhinoScrollableDialogPanel { Content = body.Content }).Map(static Control (scroll) => scroll)
+           select (body, frame);
 
     internal static IO<(ViewBody Body, Control Frame)> Styled(IO<(ViewBody Body, Control Frame)> opened)
         => opened.Bind(static held => IO.lift(() => {
@@ -183,8 +176,7 @@ internal sealed class HostedView {
                 from bindings in ViewOps.Tree(row, scope)
                 let fields = bindings.Keys().Map(static key => (Caption: EntryKey.Name(key.Path), Key: key))
                 let pass =
-                    from shown in scope.Shown(bindings)
-                    from ended in Getters.Choice(doc, new GetterRequest<GetOption, bool>(row.Caption) {
+                    scope.Shown(bindings).Bind(shown => Getters.Choice(doc, new GetterRequest<GetOption, bool>(row.Caption) {
                         Accept = new() { Nothing = Some(new NothingEntry<bool>(None, IO.pure(value: true))) },
                         Options =
                             from field in fields
@@ -198,42 +190,48 @@ internal sealed class HostedView {
                                     new EntryRequest<GetString, string, bool>(field.Caption) { Default = text },
                                     literal: true,
                                     entered => scope.Commit(bindings, new ValueSet(HashMap((field.Key, entered.Value)))).Map(value: false))),
-                    })
-                    select ended
+                    }))
                 from ended in pass.RepeatUntil(static ended => ended)
                 select unit),
             Result.Failure);
 
     // --- [RELEASE]
 
-    internal IO<Unit> Cleared => Products.Clear(_realized).Scoped(Scope);
+    internal IO<Unit> Cleared
+        => IO.lift(() => { frame.Content = null; }).OnUiThread().Finally(Products.Clear(_realized)).Scoped(Scope);
 
-    internal void Release() {
-        Session.Run(IO.lift(Scope.DisposeResources));
-        Scope.Dispose();
-    }
+    public void Dispose()
+        => Session.Run(when(IO.lift(() => Interlocked.Exchange(ref _closed, 1) is 0), Cleared.Finally(IO.lift(Scope.Dispose))).As());
 }
 
-internal sealed class HostFrame(HostedView hosted) : Panel {
+internal sealed class HostFrame : Panel {
+    internal HostFrame(Func<IO<(ViewBody Body, Control Frame)>> realize) => Hosted = new HostedView(this, realize);
+
+    internal HostedView Hosted { get; }
+
     protected override void OnPreLoad(EventArgs e) {
         base.OnPreLoad(e);
-        Session.Run(hosted.Realizing);
+        Session.Run(Hosted.Realizing);
     }
 
     protected override void Dispose(bool disposing) {
         if (disposing)
-            hosted.Release();
+            Hosted.Dispose();
         base.Dispose(disposing);
     }
 }
 
 internal sealed class HostedWindow : Form {
-    internal HostedWindow(View.Window row, RhinoDoc document) : base(row.Handler())
-        => (Row, Hosted) = (row, new HostedView(() => HostedView.Opened(row, Some(document), new CommitMode.Immediate(), None)));
+    private readonly HostFrame _frame;
+
+    internal HostedWindow(View.Window row, RhinoDoc document) : base(row.Handler()) {
+        Row = row;
+        _frame = new HostFrame(() => HostedView.Opened(row, Some(document), new CommitMode.Immediate(), None));
+    }
 
     internal View.Window Row { get; }
 
-    internal HostedView Hosted { get; }
+    internal HostedView Hosted => _frame.Hosted;
 
     protected override void OnClosed(EventArgs e) {
         base.OnClosed(e);
@@ -242,24 +240,26 @@ internal sealed class HostedWindow : Form {
 
     protected override void Dispose(bool disposing) {
         if (disposing)
-            Hosted.Frame.Dispose();
+            _frame.Dispose();
         base.Dispose(disposing);
     }
 }
 
 public abstract class HostedPanel<TSelf, TView> : Panel, IHelp where TSelf : HostedPanel<TSelf, TView>, IDefined<TView> where TView : View {
+    private readonly HostFrame _frame;
+
     private protected HostedPanel(RhinoDoc document, Func<IO<(ViewBody Body, Control Frame)>, IO<(ViewBody Body, Control Frame)>> finish) {
-        Hosted = new HostedView(() => finish(HostedView.Opened(TSelf.Definition, Some(document), new CommitMode.Immediate(), None)));
-        Content = Hosted.Frame;
+        _frame = new HostFrame(() => finish(HostedView.Opened(TSelf.Definition, Some(document), new CommitMode.Immediate(), None)));
+        Content = _frame;
     }
 
-    private protected HostedView Hosted { get; }
+    private protected HostedView Hosted => _frame.Hosted;
 
     public string HelpUrl => HostedView.HelpUrl(TSelf.Definition);
 
     protected override void Dispose(bool disposing) {
         if (disposing)
-            Hosted.Frame.Dispose();
+            _frame.Dispose();
         base.Dispose(disposing);
     }
 }
@@ -275,13 +275,13 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, View.Panel>, IPan
     public void PanelClosing(uint documentSerialNumber, bool onCloseDocument) => Hosted.Shown(visible: false);
 }
 
-internal sealed class DefinedOptionsPage : OptionsDialogPage {
+internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly View.Page _row;
-    private readonly HostedView _hosted;
+    private readonly Option<RhinoDoc> _document;
+    private HostFrame? _frame;
 
     internal DefinedOptionsPage(View.Page row, Option<RhinoDoc> document) : base(row.Caption) {
-        _row = row;
-        _hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, document, row.Commit, Some(Marking))));
+        (_row, _document) = (row, document);
         (NavigationTextIsBold, NavigationTextColor) = (row.NavigationBold, Conversions.Unset(row.NavigationColor));
     }
 
@@ -293,54 +293,51 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage {
                 None: () => IO.lift(Image? () => Session.PlugIn.Icon(pixels)))),
             failed: null);
 
-    public override object? PageControl => _hosted.Frame;
+    public override HostFrame PageControl
+        => _frame ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(_row, _document, _row.Commit, Some(Marking))));
 
     public override bool ShowApplyButton => _row.Commit.Drafts;
 
     public override bool ShowDefaultsButton => _row.Store.IsSome;
 
-    public override bool OnActivate(bool active) => _hosted.Activated(active);
+    public override bool OnActivate(bool active) => active ? PageControl.Hosted.Activated(active) : _frame?.Hosted.Activated(active) ?? true;
 
     public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
 
-    public override bool OnApply() => _hosted.Run(static body => body.Scope.Apply(body.Group));
+    public override bool OnApply() => _frame?.Hosted.Run(static body => body.Scope.Apply(body.Group)) ?? true;
 
-    public override void OnCancel() => _hosted.Run(static body => body.Scope.Revert(body.Group));
+    public override void OnCancel() => _frame?.Hosted.Run(static body => body.Scope.Revert(body.Group));
 
-    public override void OnDefaults() => _hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
+    public override void OnDefaults() => _frame?.Hosted.Run(static body => body.Scope.Commit(body.Group, body.Group.Defaults).Map(unit));
 
     public override Result RunScript(RhinoDoc doc, RunMode mode) => HostedView.Scripted(_row, IO.pure(doc), new CommitMode.Immediate());
 
+    public void Dispose() => _frame?.Dispose();
+
     private IO<Unit> Marking(ViewBody body)
         => from listened in body.Scope.Listen(_ => Marked(body))
-        from marked in Marked(body)
-        select unit;
+           from marked in Marked(body)
+           select unit;
 
     private IO<Unit> Marked(ViewBody body)
         => from pending in body.Scope.Pending
-        from shows in body.Scope.Holds(_row.Visible)
-        from written in IO.lift(() => {
-            Modified = pending;
-            if (!shows)
-                RemovePage();
-        })
-        select unit;
+           from shows in body.Scope.Holds(_row.Visible)
+           from written in IO.lift(() => {
+               Modified = pending;
+               if (!shows)
+                   RemovePage();
+           })
+           select unit;
 }
 
-internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
-    private readonly View.PropertiesPage _row;
-    private readonly HostedView _hosted;
+internal sealed class DefinedPropertiesPage(View.PropertiesPage row) : ObjectPropertiesPage, IDisposable {
+    private HostFrame? _frame;
 
-    internal DefinedPropertiesPage(View.PropertiesPage row) {
-        _row = row;
-        _hosted = new HostedView(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
-    }
+    public override string EnglishPageTitle => row.Caption;
 
-    public override string EnglishPageTitle => _row.Caption;
+    public override string LocalPageTitle => row.Title.Local;
 
-    public override string LocalPageTitle => _row.Title.Local;
-
-    public override PropertyPageType PageType => _row.Subject.Switch(() => base.PageType, objects: static (fallback, held) => held.PageType.IfNone(fallback), viewport: static (_, _) => PropertyPageType.View);
+    public override PropertyPageType PageType => row.Subject.Switch(() => base.PageType, objects: static (fallback, held) => held.PageType.IfNone(fallback), viewport: static (_, _) => PropertyPageType.View);
 
     public override ObjectType SupportedTypes => Objects.Bind(static held => held.SupportedTypes).IfNone(() => base.SupportedTypes);
 
@@ -348,38 +345,39 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage {
 
     public override bool SupportsSubObjects => Objects.Bind(static held => held.SupportsSubObjects).IfNone(() => base.SupportsSubObjects);
 
-    public override int Index => _row.Index.IfNone(() => base.Index);
+    public override int Index => row.Index.IfNone(() => base.Index);
 
     public override Icon? PageIcon(Size sizeInPixels)
-        => Session.Run(_row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
+        => Session.Run(row.Icon.TraverseM(icon => Icons.DrawingIcon(icon, sizeInPixels)).As(), Option<Icon>.None).ValueUnsafe();
 
-    public override object? PageControl => _hosted.Frame;
+    public override HostFrame PageControl
+        => _frame ??= new HostFrame(() => HostedView.Styled(HostedView.Opened(row, Optional(new ObjectPropertiesPageEventArgs(this).Document), new CommitMode.Targets(this), Refreshing)));
 
-    private Option<PageSubject.Objects> Objects => _row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
+    private Option<PageSubject.Objects> Objects => row.Subject.Switch(objects: static held => Some(held), viewport: static _ => Option<PageSubject.Objects>.None);
 
     public override bool ShouldDisplay(ObjectPropertiesPageEventArgs e)
         => Session.Run(
-            from included in IO.lift(() => _row.Subject.Switch(
+            IO.lift(() => row.Subject.Switch(
                 (Args: e, Objects: (Func<ObjectPropertiesPageEventArgs, bool>)base.ShouldDisplay),
                 objects: static (state, _) => state.Objects(state.Args),
-                viewport: static (state, held) => Optional(state.Args.Viewport).Exists(port => held.ViewportTypes.Contains(port.ViewportType))))
-            from shown in included
-                ? RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(scope => scope.Holds(_row.Visible))
-                : IO.pure(value: false)
-            select shown,
+                viewport: static (state, held) => Optional(state.Args.Viewport).Exists(port => held.ViewportTypes.Contains(port.ViewportType)))).Bind(included => included
+                ? RowScope.Open(Optional(e.Document), new CommitMode.Targets(this)).Bind(scope => scope.Holds(row.Visible))
+                : IO.pure(value: false)),
             failed: false);
 
-    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _hosted.Reread();
+    public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _frame?.Hosted.Reread();
 
-    public override bool OnActivate(bool active) => _hosted.Activated(active);
+    public override bool OnActivate(bool active) => active ? PageControl.Hosted.Activated(active) : _frame?.Hosted.Activated(active) ?? true;
 
-    public override void OnHelp() => Session.Run(HelpTopic.Shown(_row.Help));
+    public override void OnHelp() => Session.Run(HelpTopic.Shown(row.Help));
+
+    public void Dispose() => _frame?.Dispose();
 
     public override Result RunScript(ObjectPropertiesPageEventArgs e)
-        => HostedView.Scripted(_row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
+        => HostedView.Scripted(row, IO.lift(() => Conversions.Required(e.Document)), new CommitMode.Targets(this));
 
     private Option<Func<ViewBody, IO<Unit>>> Refreshing
-        => _row.Subject.Switch(
+        => row.Subject.Switch(
             this,
             objects: static (page, _) => Some<Func<ViewBody, IO<Unit>>>(body =>
                 from attached in Subscriptions.Merged(body.Scope.Document.ToSeq()
@@ -411,12 +409,12 @@ internal static class ViewOps {
 
     public static IO<Control> Realize(Seq<Child> children, RowScope scope)
         => from stack in Containers.Frame(static () => new RhinoNestedStackLayout(Orientation.Vertical, RhinoLayout.SpacingType.Panel))
-        from parts in Runs(children).TraverseM(run => Part(run, scope)).As()
-        from configured in IO.lift(() => {
-            stack.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            parts.Iter(part => stack.Items.Add(new StackLayoutItem(part.Body, part.Fill)));
-        })
-        select (Control)stack;
+           from parts in Runs(children).TraverseM(run => Part(run, scope)).As()
+           from configured in IO.lift(() => {
+               stack.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+               parts.Iter(part => stack.Items.Add(new StackLayoutItem(part.Body, part.Fill)));
+           })
+           select (Control)stack;
 
     private static Seq<(Child Lead, Seq<Child> Run)> Runs(Seq<Child> children)
         => toSeq(children.Segment(static (current, previous, _) => !current.IsControl || !previous.IsControl))
@@ -440,13 +438,13 @@ internal static class ViewOps {
 
     public static IO<Unit> Loaded(Control control, IO<Unit> listen)
         => from scope in IO.env
-        from held in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-        from changes in Subscriptions.Merged(
-                Subscriptions.On<EventArgs>(h => control.LoadComplete += h, h => control.LoadComplete -= h).Choose(static _ => Some(value: true)),
-                Subscriptions.On<EventArgs>(h => control.UnLoad += h, h => control.UnLoad -= h).Choose(static _ => Some(value: false)))
-            .Attach(shown => Toggled(held, shown, listen).Scoped(scope))
-        from current in IO.lift(() => control.Loaded).Bind(shown => Toggled(held, shown, listen))
-        select unit;
+           from held in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           from changes in Subscriptions.Merged(
+                   Subscriptions.On<EventArgs>(h => control.LoadComplete += h, h => control.LoadComplete -= h).Choose(static _ => Some(value: true)),
+                   Subscriptions.On<EventArgs>(h => control.UnLoad += h, h => control.UnLoad -= h).Choose(static _ => Some(value: false)))
+               .Attach(shown => Toggled(held, shown, listen).Scoped(scope))
+           from current in IO.lift(() => control.Loaded).Bind(shown => Toggled(held, shown, listen))
+           select unit;
 
     public static IO<Unit> Toggled(Ref<Option<Owned<Unit>>> held, bool shown, IO<Unit> acquire)
         => shown

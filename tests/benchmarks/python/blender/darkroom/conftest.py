@@ -32,17 +32,7 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
     def graded(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
         return (place(scene, catalog.exposure, values={catalog.STOPS.key: 0.5}), place(scene, catalog.glare), place(scene, catalog.primary))
 
-    return SimpleNamespace(
-        identity=identity,
-        render=render,
-        catalog=catalog,
-        records=load(".rasm.records"),
-        rendering=load(".rasm.rendering"),
-        renders=load(".render.renders"),
-        temporal=load(".render.temporal"),
-        place=place,
-        graded=graded,
-    )
+    return SimpleNamespace(identity=identity, render=render, catalog=catalog, renders=load(".render.renders"), temporal=load(".render.temporal"), place=place, graded=graded)
 
 
 @pytest.fixture

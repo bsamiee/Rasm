@@ -4,7 +4,7 @@ import { Presigned } from '@rasm/object-storage/presigned';
 import { S3 } from '@rasm/object-storage/providers/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { containers } from '@rasm/testing/containers';
-import { ByteSize, ConfigProvider, Effect, Layer, Option, Record, Schema } from 'effect';
+import { ByteSize, ConfigProvider, Effect, Layer, Option, Record, Schema, Struct } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest } from 'effect/http';
 import { GenericContainer, Wait } from 'testcontainers';
 
@@ -31,14 +31,20 @@ const sent = Effect.fnUntraced(function* (request: typeof Presigned.UploadReques
     const text = yield* response.text;
     return { status: response.status, code: Option.fromNullishOr(failure.exec(text)?.groups?.['code']), etag: Headers.get(response.headers, 'etag'), text };
 });
-const stat = (key: string) => ObjectStorage.use((storage) => storage.head(key)).pipe(Effect.map(Option.map(({ size, contentType }) => ({ size: ByteSize.toNumberUnsafe(size), mime: contentType }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const served = Layer.unwrap(
     Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(
-            Effect.promise(() => new GenericContainer(containers.rustfs).withEnvironment({ RUSTFS_ACCESS_KEY: credentials.accessKeyId, RUSTFS_SECRET_KEY: credentials.secretAccessKey, RUSTFS_CONSOLE_ENABLE: 'false' }).withExposedPorts(port).withWaitStrategy(Wait.forHttp('/health/ready', port)).start()),
+            Effect.promise(() =>
+                new GenericContainer(containers.rustfs)
+                    .withEnvironment({ RUSTFS_ACCESS_KEY: credentials.accessKeyId, RUSTFS_SECRET_KEY: credentials.secretAccessKey, RUSTFS_CONSOLE_ENABLE: 'false' })
+                    .withTmpFs(Struct.Record(['/data', '/logs'], 'rw,uid=10001,gid=10001,mode=0700'))
+                    .withExposedPorts(port)
+                    .withWaitStrategy(Wait.forHttp('/health/ready', port))
+                    .start(),
+            ),
         );
         const endpoint = `http://${container.getHost()}:${container.getMappedPort(port)}`;
         const client = yield* Effect.acquireRelease(
@@ -56,14 +62,17 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
         Effect.fnUntraced(function* () {
             const first = { method: 'PUT', key: 'media/first.mp4' } as const;
             const second = { method: 'PUT', key: 'media/second.mp4' } as const;
+            const bytes = body(21);
             const outcomes = {
-                accepted: yield* sent(first, 21, body(21)),
-                repeated: yield* sent(first, 21, body(21).toReversed()),
-                resized: yield* sent(second, 21, body(22)),
+                accepted: yield* sent(first, bytes.byteLength, bytes),
+                repeated: yield* sent(first, bytes.byteLength, bytes.toReversed()),
+                resized: yield* sent(second, bytes.byteLength, body(22)),
             };
+            const storage = yield* ObjectStorage;
+            const firstObject = yield* storage.get(first.key);
             assert.deepStrictEqual(
-                { ...Record.map(outcomes, ({ status, code }) => [status, code]), first: yield* stat(first.key), second: yield* stat(second.key) },
-                { accepted: [200, Option.none()], repeated: [412, Option.some('PreconditionFailed')], resized: [403, Option.some('SignatureDoesNotMatch')], first: Option.some({ size: 21, mime }), second: Option.none() },
+                { ...Record.map(outcomes, ({ status, code }) => [status, code]), first: [firstObject.info.contentType, yield* firstObject.bytes], second: yield* storage.head(second.key) },
+                { accepted: [200, Option.none()], repeated: [412, Option.some('PreconditionFailed')], resized: [403, Option.some('SignatureDoesNotMatch')], first: [mime, bytes], second: Option.none() },
             );
         }),
     );
@@ -73,10 +82,12 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
         Effect.fnUntraced(function* () {
             const key = 'media/parted.mp4';
             const uploadId = yield* Effect.fromNullishOr(uploaded.exec((yield* sent({ method: 'POST', key }, 0)).text)?.groups?.['id']);
-            const etag = yield* Effect.fromOption((yield* sent({ method: 'PUT', key, uploadId, partNumber: 1 }, 34, body(34))).etag);
+            const bytes = body(34);
+            const etag = yield* Effect.fromOption((yield* sent({ method: 'PUT', key, uploadId, partNumber: 1 }, bytes.byteLength, bytes)).etag);
             const parts = yield* sent({ method: 'GET', key, uploadId }, 0);
             const completed = yield* sent({ method: 'POST', key, uploadId }, 0, encoder.encode(`<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>${etag}</ETag></Part></CompleteMultipartUpload>`));
-            assert.deepStrictEqual({ listed: Array.from(parts.text.matchAll(listed), (match) => match.groups?.['part']), completed: [completed.status, completed.code], assembled: yield* stat(key) }, { listed: ['1'], completed: [200, Option.none()], assembled: Option.some({ size: 34, mime }) });
+            const object = yield* ObjectStorage.use((storage) => storage.get(key));
+            assert.deepStrictEqual({ listed: Array.from(parts.text.matchAll(listed), (match) => match.groups?.['part']), completed: [completed.status, completed.code], assembled: [object.info.contentType, yield* object.bytes] }, { listed: ['1'], completed: [200, Option.none()], assembled: [mime, bytes] });
         }),
     );
 
@@ -89,7 +100,7 @@ layer(served, { excludeTestServices: true })('presigned requests to S3', (it) =>
             const held = yield* sent({ method: 'GET', key, uploadId }, 0);
             yield* ObjectStorage.use((storage) => storage.abortUpload(key, uploadId).pipe(Effect.andThen(storage.delete(key))));
             const gone = yield* sent({ method: 'GET', key, uploadId }, 0);
-            assert.deepStrictEqual({ held: Array.from(held.text.matchAll(listed), (match) => match.groups?.['part']), gone: [gone.status, gone.code], stored: yield* stat(key) }, { held: ['1'], gone: [404, Option.some('NoSuchUpload')], stored: Option.none() });
+            assert.deepStrictEqual({ held: Array.from(held.text.matchAll(listed), (match) => match.groups?.['part']), gone: [gone.status, gone.code], stored: yield* ObjectStorage.use((storage) => storage.head(key)) }, { held: ['1'], gone: [404, Option.some('NoSuchUpload')], stored: Option.none() });
         }),
     );
 });

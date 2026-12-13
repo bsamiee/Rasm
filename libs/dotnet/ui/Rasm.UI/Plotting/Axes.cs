@@ -24,13 +24,13 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
 
     public bool Contains(float value) => value >= Low && value <= High;
 
-    public Option<AxisRange> Scaled(float from, float to, float factor) =>
-        Factor.Validated(factor).ToOption().Bind(scale => Validated((float)(to + (((double)From - from) * (float)scale)), (float)(to + (((double)To - from) * (float)scale))).ToOption());
+    public Option<AxisRange> Scaled(float from, float to, float factor)
+        => Factor.Validated(factor).ToOption().Bind(scale => Validated((float)(to + (((double)From - from) * (float)scale)), (float)(to + (((double)To - from) * (float)scale))).ToOption());
 
     public Option<AxisRange> Shifted(float delta) => Validated(From + delta, To + delta).ToOption();
 
-    public static Fin<AxisRange> Validated(float from, float to) =>
-        Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from) && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
+    public static Fin<AxisRange> Validated(float from, float to)
+        => Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from) && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
 
     public Option<AxisRange> Toward(AxisRange to, float progress) => Validated(float.Lerp(From, to.From, progress), float.Lerp(To, to.To, progress)).ToOption();
 }
@@ -61,8 +61,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
     public Option<Axis> Toward(Axis to, float progress) => Some(to with { Domain = Domain }).Filter(same => same == this).Bind(_ => Domain.Toward(to.Domain, progress)).Bind(WithDomain);
 
-    public Fin<float> Parsed(AxisRange band, string text, CultureInfo culture) =>
-        float.TryParse(text, NumberStyles.Float, culture, out float parsed)
+    public Fin<float> Parsed(AxisRange band, string text, CultureInfo culture)
+        => float.TryParse(text, NumberStyles.Float, culture, out float parsed)
             ? Fault.Unless(Contains(band, parsed), UIReason.Range, parsed).Map(_ => parsed)
             : Fault.Of(UIReason.Unreadable, text);
 
@@ -84,8 +84,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
     internal virtual bool Contains(AxisRange band, float value) => band.Contains(value);
 
-    internal virtual Seq<(float Low, float High)> Spans(AxisRange band) =>
-        (Fraction(band.From), Fraction(band.To)) switch { var (from, to) => [(float.Min(from, to), float.Max(from, to))] };
+    internal virtual Seq<(float Low, float High)> Spans(AxisRange band)
+        => (Fraction(band.From), Fraction(band.To)) switch { var (from, to) => [(float.Min(from, to), float.Max(from, to))] };
 
     internal virtual float Snapped(float value, int steps, float least) {
         Seq<float> ticks = Ticks(least).Map(static tick => tick.Value).Strict();
@@ -110,8 +110,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
     private protected virtual void Transformed(ReadOnlySpan<float> values, Span<float> into) => values.CopyTo(into);
 
-    private protected float Rounded(float value, int steps, Option<float> step) =>
-        step.Map(held => Constrained((MathF.Round(value / held, MidpointRounding.ToEven) + (steps * MathF.Sign(Domain.Span))) * held)).IfNone(value);
+    private protected float Rounded(float value, int steps, Option<float> step)
+        => step.Map(held => Constrained((MathF.Round(value / held, MidpointRounding.ToEven) + (steps * MathF.Sign(Domain.Span))) * held)).IfNone(value);
 
     private protected static void Mirrored(ReadOnlySpan<float> values, Span<float> into, Action<Span<float>> magnitude) {
         using SpanOwner<float> owner = SpanOwner<float>.Allocate(values.Length);
@@ -131,8 +131,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
     public sealed record Linear(AxisRange Domain) : Axis(Domain) {
         public Factor Exponent { get; init; } = Factor.Unit;
 
-        public override Seq<Tick> Ticks(float least) =>
-            (from step in Nice(least * MathF.Abs(Domain.Span))
+        public override Seq<Tick> Ticks(float least)
+            => (from step in Nice(least * MathF.Abs(Domain.Span))
              let divisions = MathF.Round(step / float.Exp10(MathF.Floor(MathF.Log10(step))), MidpointRounding.ToEven) is 2f ? 4 : 5
              let minor = step / divisions
              where minor is > 0f and < float.PositiveInfinity
@@ -171,8 +171,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
         private protected override float Inverted(float transformed) => MathF.CopySign(float.ExpM1(MathF.Abs(transformed)), transformed) * (float)Constant;
 
-        private protected override void Transformed(ReadOnlySpan<float> values, Span<float> into) =>
-            Mirrored(values, into, held => {
+        private protected override void Transformed(ReadOnlySpan<float> values, Span<float> into)
+            => Mirrored(values, into, held => {
                 TensorPrimitives.Divide(held, (float)Constant, held);
                 TensorPrimitives.LogP1(held, held);
             });
@@ -243,8 +243,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
             return toSeq(majors.Map(static at => new Tick(at, Major: true)).Concat(minors.Map(static at => new Tick(at, Major: false))).OrderBy(static tick => tick.Value));
         }
 
-        internal override string Formatted(float value, CultureInfo culture) =>
-            LocalDateTimePattern.Create(Chosen(Resolution).Unit switch {
+        internal override string Formatted(float value, CultureInfo culture)
+            => LocalDateTimePattern.Create(Chosen(Resolution).Unit switch {
                 PeriodUnits.Seconds => culture.DateTimeFormat.LongTimePattern,
                 PeriodUnits.Minutes or PeriodUnits.Hours => culture.DateTimeFormat.ShortTimePattern,
                 PeriodUnits.Days or PeriodUnits.Weeks => culture.DateTimeFormat.MonthDayPattern,
@@ -285,8 +285,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
         public static Fin<Band> Validated(Seq<string> labels, Fraction padding) => AxisRange.Validated(-0.5f, labels.Count - 0.5f).Map(domain => new Band(domain, labels, padding));
 
-        public override Seq<Tick> Ticks(float least) =>
-            (int)float.Max(1f, MathF.Ceiling(least * MathF.Abs(Domain.Span))) switch {
+        public override Seq<Tick> Ticks(float least)
+            => (int)float.Max(1f, MathF.Ceiling(least * MathF.Abs(Domain.Span))) switch {
                 var stride => toSeq(Range(0, Labels.Count)).Filter(index => index % stride is 0 && index >= Domain.Low && index <= Domain.High).Map(static index => new Tick(index, Major: true)),
             };
 
@@ -302,8 +302,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
     }
 
     public sealed record Scale(AxisRange Domain, Func<float, float> Forward, Func<float, float> Inverse) : Axis(Domain) {
-        public override Seq<Tick> Ticks(float least) =>
-            least > 0f ? toSeq(Range(0, (int)MathF.Floor(1f / least) + 1)).Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => new Tick(at, Major: true)) : [];
+        public override Seq<Tick> Ticks(float least)
+            => least > 0f ? toSeq(Range(0, (int)MathF.Floor(1f / least) + 1)).Map(index => Snapped(Value(index * least), 0, least)).Distinct().Map(static at => new Tick(at, Major: true)) : [];
 
         internal override float Snapped(float value, int steps, float least) => Rounded(value, steps, Nice(MathF.Abs(Value(Fraction(value) + least) - value)));
 
@@ -330,8 +330,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
         internal override float Constrained(float value) => Value(Wrapped(Fraction(value)));
 
-        internal override Seq<(float Low, float High)> Spans(AxisRange band) =>
-            (Fraction(band.From), Fraction(band.To)) switch {
+        internal override Seq<(float Low, float High)> Spans(AxisRange band)
+            => (Fraction(band.From), Fraction(band.To)) switch {
                 var (from, to) when MathF.Abs(to - from) >= 1f => [(0f, 1f)],
                 var (from, to) => (Wrapped(from), Wrapped(to)) switch {
                     var (low, high) when high > low => [(low, high)],
@@ -340,8 +340,8 @@ public abstract partial record Axis : IInterpolated<Axis> {
                 },
             };
 
-        internal override float Snapped(float value, int steps, float least) =>
-            Snap > 0 ? (Domain.Span / Snap) switch { var step => Constrained(Domain.From + ((MathF.Round((value - Domain.From) / step, MidpointRounding.ToEven) + steps) * step)) } : value;
+        internal override float Snapped(float value, int steps, float least)
+            => Snap > 0 ? (Domain.Span / Snap) switch { var step => Constrained(Domain.From + ((MathF.Round((value - Domain.From) / step, MidpointRounding.ToEven) + steps) * step)) } : value;
 
         internal override bool Contains(AxisRange band, float value) => band.Contains(band.Low + Euclid.Modulus(value - band.Low, Period));
     }

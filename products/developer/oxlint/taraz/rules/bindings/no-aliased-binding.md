@@ -4,14 +4,19 @@
 
 ## [01]-[REASON]
 
-A second name splits one value across 2 spellings, so a search for the declared name misses every read through the alias, and a rename reaches only one of them. Renames that resolve a collision stay: a reserved word, a quoted key, a key dropped before a rest element, and one name imported from 2 modules.
+Aliases hide readers from searches and renames. Keep renames for reserved words, keys without valid binding names, keys dropped before a rest element, and imports with colliding names.
+
+Local copies of imported Effect members can use their module name where every reader can see that import.
 
 ## [02]-[REFUSED]
 
 ```ts
 import { a as b } from 'x';
+import { Effect } from 'effect';
 const { left: first } = pair;
 const c = b;
+const transform = Effect.map;
+transform(work, f);
 export { c as d };
 ```
 
@@ -19,6 +24,8 @@ export { c as d };
 
 ```ts
 import { a } from 'x';
+import { Effect } from 'effect';
 const { left } = pair;
+Effect.map(work, f);
 export { a, left };
 ```

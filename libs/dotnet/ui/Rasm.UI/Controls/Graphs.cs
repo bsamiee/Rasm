@@ -155,8 +155,8 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
         };
     }
 
-    private View.Flex Labeled(Node node, HashSet<StyleState> marks, Sizing share) =>
-        new(PhysicalAxis.Vertical, Seq<View>(Header(node, marks) with { Height = share }) + toSeq(Range(0, Rows(node) - 1)).Map(index => (View)new View.Flex(PhysicalAxis.Horizontal, [
+    private View.Flex Labeled(Node node, HashSet<StyleState> marks, Sizing share)
+        => new(PhysicalAxis.Vertical, Seq<View>(Header(node, marks) with { Height = share }) + toSeq(Range(0, Rows(node) - 1)).Map(index => (View)new View.Flex(PhysicalAxis.Horizontal, [
                 PortLabel(node.Inputs.At(index), TextAlignment.Left),
                 PortLabel(node.Outputs.At(index), TextAlignment.Right),
             ]) {
@@ -164,16 +164,16 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
             Height = share,
         }));
 
-    private View.Flex Header(Node node, HashSet<StyleState> marks) =>
-        Panel.Header(Panel.Icon(Glyph.Map(glyph => glyph(node.Item))), node.Title, None, Panel.StatusGlyph(marks).ToSeq());
+    private View.Flex Header(Node node, HashSet<StyleState> marks)
+        => Panel.Header(Panel.Icon(Glyph.Map(glyph => glyph(node.Item))), node.Title, None, Panel.StatusGlyph(marks).ToSeq());
 
-    private static View PortLabel(Option<Port> port, TextAlignment alignment) =>
-        port.Bind(static held => held.Label)
+    private static View PortLabel(Option<Port> port, TextAlignment alignment)
+        => port.Bind(static held => held.Label)
             .Map(label => (View)new View.Text([label]) { MaxLines = 1, Alignment = alignment, Width = Sizing.Grow.Unit })
             .IfNone(static () => new View.Box { Width = Sizing.Grow.Unit });
 
-    private View.Pin Ported(Slot slot, HashMap<Socket, Slot> slots, Seq<Key> keys) =>
-        new(slot.Unit, new Part.Choice([slot.Socket.Port], new Selection.One(None), edit => Selected.Map(selected => selected(edit.Map(_ => Selection.Navigated(keys, slot.Socket.Node, extend: false)).As())).IfNone(unitIO)) {
+    private View.Pin Ported(Slot slot, HashMap<Socket, Slot> slots, Seq<Key> keys)
+        => new(slot.Unit, new Part.Choice([slot.Socket.Port], new Selection.One(None), edit => Selected.Map(selected => selected(edit.Map(_ => Selection.Navigated(keys, slot.Socket.Node, extend: false)).As())).IfNone(unitIO)) {
             Hover = hovered => Hover.Map(report => report(hovered.Map(_ => slot.Socket))),
         }.Drawn(
             _ => new View.Box {
@@ -198,8 +198,8 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
 
     // --- [WIRES]
 
-    private View.Mark Line(Vector2 start, Vector2 end, DataSeries type, HashSet<StyleState> marks) =>
-        new(new Figure.Path([start, end]) { Interpolation = Curve.IfNone(() => Flow.Map(horizontal: Interpolation.BumpX, vertical: Interpolation.BumpY)) }) {
+    private View.Mark Line(Vector2 start, Vector2 end, DataSeries type, HashSet<StyleState> marks)
+        => new(new Figure.Path([start, end]) { Interpolation = Curve.IfNone(() => Flow.Map(horizontal: Interpolation.BumpX, vertical: Interpolation.BumpY)) }) {
             Role = StyleRole.Wire,
             Series = type,
             States = marks,
@@ -217,14 +217,14 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
                select Wires.Filter(held => !attached.Exists(moved => moved == held) && (input.Port.Many || held.To != wire.To)).Add(wire);
     }
 
-    private Option<IO<Unit>> Detached(Transfer transfer, HashMap<Socket, Slot> slots, Func<Edit<Seq<Wire>>, IO<Unit>> wired) =>
-        from source in Source(transfer)
+    private Option<IO<Unit>> Detached(Transfer transfer, HashMap<Socket, Slot> slots, Func<Edit<Seq<Wire>>, IO<Unit>> wired)
+        => from source in Source(transfer)
         let attached = Attached(source, slots)
         where !attached.IsEmpty
         select wired(Edit.Of(EditPhase.Commit, Wires.Filter(wire => !attached.Exists(held => held == wire))));
 
-    private static Option<Socket> Source(Transfer transfer) =>
-        from keys in Optional(transfer as Transfer.Keys)
+    private static Option<Socket> Source(Transfer transfer)
+        => from keys in Optional(transfer as Transfer.Keys)
         from path in keys.Paths.Head
         from node in path.Init.Last
         from port in path.Last
@@ -249,8 +249,8 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
         }));
     }
 
-    private Seq<Slot> Slots(Node node, SKRect box) =>
-        Seq((Ports: node.Inputs, Output: false), (Ports: node.Outputs, Output: true)).Bind(side => side.Ports.Map((port, index) =>
+    private Seq<Slot> Slots(Node node, SKRect box)
+        => Seq((Ports: node.Inputs, Output: false), (Ports: node.Outputs, Output: true)).Bind(side => side.Ports.Map((port, index) =>
             Flow.Cross.With(Flow.With(Vector2.Zero, side.Output ? 1f : 0f), Flow == PhysicalAxis.Horizontal ? (index + 1.5f) / Rows(node) : (index + 0.5f) / side.Ports.Count) switch {
                 var placed => new Slot(new Socket(node.Key, port.Key), port, side.Output, placed,
                     new Vector2(Along(PhysicalAxis.Horizontal, box.Left, box.Right, placed.X), Along(PhysicalAxis.Vertical, box.Top, box.Bottom, 1f - placed.Y))),
@@ -260,8 +260,8 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
 
     private Vector2 Size(Node node) => Row with { Y = Row.Y * Rows(node) };
 
-    private static Option<AxisRange> Spanned(AxisRange domain, float middle, float span) =>
-        (MathF.CopySign(span, domain.Span) / 2f) switch { var half => AxisRange.Validated(middle - half, middle + half).ToOption() };
+    private static Option<AxisRange> Spanned(AxisRange domain, float middle, float span)
+        => (MathF.CopySign(span, domain.Span) / 2f) switch { var half => AxisRange.Validated(middle - half, middle + half).ToOption() };
 
     private float Along(PhysicalAxis along, float low, float high, float fraction) => Rising(along) ? float.Lerp(low, high, fraction) : float.Lerp(high, low, fraction);
 

@@ -45,7 +45,7 @@ public class PassEncoderBenchmarks : IDisposable {
     [GlobalSetup(Target = nameof(Rendered))]
     public void PrepareRendered() {
         PixelPass pass = Case.Pass(MetalFixtures.Data(Size.Extent, MetalFixtures.Plate(Size.Extent, 263u)));
-        _rendered = (pass, Digest(PassEncoder.Rendered(pass, Case.Output(Size.Extent)).Run()), (ulong)MetalFixtures.Device.CurrentAllocatedSize);
+        _rendered = (pass, Digest(PassEncoder.Rendered(pass, Case.Output(Size.Extent)).Run()), MetalFixtures.Device.CurrentAllocatedSize);
     }
 
     [Benchmark]
@@ -70,13 +70,13 @@ public class PassEncoderBenchmarks : IDisposable {
     [GlobalCleanup(Target = nameof(Rendered))]
     public void VerifyRendered() {
         DigestValidator.RequireEqual("Metal.Rendered.Repeat", Rendering.Digest, Digest(Rendered()));
-        DigestValidator.Require("Metal.TexturePool.NoGrowth", (ulong)MetalFixtures.Device.CurrentAllocatedSize <= Rendering.Allocated);
+        DigestValidator.Require("Metal.TexturePool.NoGrowth", MetalFixtures.Device.CurrentAllocatedSize <= Rendering.Allocated);
     }
 
     private (PixelPass Pass, ulong Digest, ulong Allocated) Rendering => _rendered ?? throw new InvalidOperationException("Rendered readback has not been prepared.");
 
-    private static PixelPass Convolved(PixelPass input, int side) =>
-        new PixelPass.Filtered(input, new ImageFilter.Convolution(side, side, [.. Enumerable.Repeat(1f / (side * side), side * side)], WrapMode.Clamp));
+    private static PixelPass Convolved(PixelPass input, int side)
+        => new PixelPass.Filtered(input, new ImageFilter.Convolution(side, side, [.. Enumerable.Repeat(1f / (side * side), side * side)], WrapMode.Clamp));
 
     private static ulong Digest(PixelFrame frame) => MetalFixtures.Digest(MemoryMarshal.Cast<float, Vector4>(frame.Block));
 

@@ -1,3 +1,4 @@
+use core::iter;
 use core::ops::ControlFlow;
 
 use clippy_utils::macros::macro_backtrace;
@@ -21,6 +22,7 @@ pub(crate) struct Pass {
     join_macros: FxHashSet<DefId>,
     maybe_done: FxHashSet<DefId>,
     drains: FxHashSet<DefId>,
+    adapters: FxHashSet<DefId>,
     wrappers: FxHashSet<DefId>,
     senders: FxHashSet<DefId>,
     subscriptions: FxHashSet<DefId>,
@@ -48,6 +50,21 @@ impl Pass {
                     "futures::stream::StreamExt::for_each_concurrent",
                     "futures::stream::StreamExt::unzip",
                     "tokio_stream::StreamExt::fold",
+                ],
+            ),
+            adapters: paths(
+                tcx,
+                PathNS::Value,
+                &[
+                    "futures::stream::StreamExt::map",
+                    "futures::stream::StreamExt::filter",
+                    "futures::stream::StreamExt::filter_map",
+                    "futures::stream::StreamExt::inspect",
+                    "futures::stream::StreamExt::enumerate",
+                    "futures::stream::StreamExt::fuse",
+                    "tokio_stream::StreamExt::map",
+                    "tokio_stream::StreamExt::filter",
+                    "tokio_stream::StreamExt::filter_map",
                 ],
             ),
             wrappers: paths(tcx, PathNS::Value, &["tokio_stream::wrappers::WatchStream::new", "tokio_stream::wrappers::WatchStream::from_changes", "tokio_stream::wrappers::BroadcastStream::new"]),
@@ -120,14 +137,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
         let drains = operands.iter().filter_map(|operand| {
             let drain = expr_or_init(cx, operand);
-            let ExprKind::MethodCall(segment, receiver, ..) = drain.kind else { return None };
-            self.drains.get(&fn_def_id(cx, drain)?)?;
-            let built = expr_or_init(cx, receiver);
+            let method = *self.drains.get(&fn_def_id(cx, drain)?)?;
+            let receiver = |call: &'tcx Expr<'tcx>| match call.kind {
+                ExprKind::MethodCall(_, source, ..) | ExprKind::Call(_, [source, ..]) => Some(expr_or_init(cx, source)),
+                _ => None,
+            };
+            let built = iter::successors(receiver(drain), |source| fn_def_id(cx, source).filter(|adapter| self.adapters.contains(adapter)).and_then(|_| receiver(source))).last()?;
             let ExprKind::Call(_, [subscribed]) = built.kind else { return None };
             self.wrappers.get(&fn_def_id(cx, built)?)?;
             let subscribed = expr_or_init(cx, subscribed);
             let held = match subscribed.kind {
-                ExprKind::MethodCall(_, sender, ..) if fn_def_id(cx, subscribed).is_some_and(|method| self.subscriptions.contains(&method)) => {
+                ExprKind::MethodCall(_, sender, ..) if fn_def_id(cx, subscribed).is_some_and(|subscribe| self.subscriptions.contains(&subscribe)) => {
                     let base = peel_hir_expr_while(sender, |step| match step.kind {
                         ExprKind::Field(base, _) => Some(base),
                         _ => None,
@@ -154,20 +174,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     outlives(binding).then_some(span),
                 _ => None,
             }?;
-            Some((drain, segment.ident, typeck.expr_ty(built).opt_def_id()?, held))
+            Some((drain, cx.tcx.item_name(method), typeck.expr_ty(built).opt_def_id()?, held))
         });
         for (drain, method, stream, held) in drains {
-            emit(
-                cx,
-                UNENDING_JOIN,
-                drain.hir_id,
-                drain.span,
-                format!("`{method}` over `{}` can keep `{join}` pending while a sender remains alive", cx.tcx.item_name(stream)),
-                |diag| {
-                    diag.span_note(held, "sender held here")
-                        .help(format!("pin the futures, combine any remaining futures, and race `{method}` against them through `futures::future::select` in place of `{join}`"));
-                },
-            );
+            emit(cx, UNENDING_JOIN, drain.hir_id, drain.span, format!("`{method}` over `{}` can keep `{join}` pending while a sender remains alive", cx.tcx.item_name(stream)), |diag| {
+                diag.span_note(held, "sender held here")
+                    .help(format!("pin the futures, combine any remaining futures, and race `{method}` against them through `futures::future::select` in place of `{join}`"));
+            });
         }
     }
 }

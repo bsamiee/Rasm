@@ -15,8 +15,8 @@ public abstract partial record Timing {
 
     internal StyleRole Role { get; }
 
-    internal Timing Moved(Seq<(int Handle, float To)> moves) =>
-        Switch(
+    internal Timing Moved(Seq<(int Handle, float To)> moves)
+        => Switch(
             moves,
             clip: static (held, clip) => held.Find(static move => move.Handle is 0).Match(
                 Some: body => clip.Span.Shifted(body.To - clip.Span.Mid),
@@ -88,8 +88,8 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         };
     }
 
-    private Option<View> Previewing =>
-        from span in Preview
+    private Option<View> Previewing
+        => from span in Preview
         from previewed in Previewed
         from plane in Plane.WithDomain(PhysicalAxis.Horizontal, span)
         select (View)new View.Plot(Plane, [
@@ -136,14 +136,14 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         };
     }
 
-    private View Flag(StyleRole glyph, bool on, Func<bool, Lane<TItem>> lane) =>
-        new Toggle(on, edit => Edited(edit.Map(lane).As())) {
+    private View Flag(StyleRole glyph, bool on, Func<bool, Lane<TItem>> lane)
+        => new Toggle(on, edit => Edited(edit.Map(lane).As())) {
             Content = [Toggle.Glyphed(glyph, Check.Of(on))],
             Kind = ToggleKind.Button,
         }.Drawn;
 
-    private View.Pin Faced(Lane<TItem> lane, TItem item, HandlePoint point, bool lead) =>
-        lead
+    private View.Pin Faced(Lane<TItem> lane, TItem item, HandlePoint point, bool lead)
+        => lead
             ? Timed.Get(item) switch {
                 var timing => new View.Pin(point.At, Face.Map(face => face(item)).IfNone(static () => new View.Box())) {
                     Role = timing.Role,
@@ -156,8 +156,8 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
 
     // --- [HANDLES]
 
-    private Seq<(HandlePoint Point, int Item, int Handle)> Placed(Seq<TItem> items) =>
-        items.Map((item, index) => Timed.Get(item).Switch<Seq<float>>(clip: static clip => [clip.Span.Mid, clip.Span.From, clip.Span.To], point: static point => [point.At])
+    private Seq<(HandlePoint Point, int Item, int Handle)> Placed(Seq<TItem> items)
+        => items.Map((item, index) => Timed.Get(item).Switch<Seq<float>>(clip: static clip => [clip.Span.Mid, clip.Span.From, clip.Span.To], point: static point => [point.At])
                 .Map((along, handle) => (At: new Vector2(along, (float)Fraction.Half), Item: index, Handle: handle))).Flatten()
             .Map(static (held, index) => (new HandlePoint(new Key.Ordinal((uint)index), held.At), held.Item, held.Handle));
 

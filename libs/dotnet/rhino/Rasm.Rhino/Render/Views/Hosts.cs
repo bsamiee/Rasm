@@ -26,23 +26,18 @@ public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, 
 
     public void Destroy() => Dispose();
 
-    public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId)
-        => IO.lift(() => Optional(RenderTabs.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId) as TSelf));
 }
 
 public abstract class DefinedPane<TSelf>(RhinoDoc document) : HostedPanel<TSelf, View.Pane>(document, HostedView.Styled) where TSelf : DefinedPane<TSelf>, IDefined<View.Pane> {
     public IO<Option<RenderWindow>> Window
-        => IO.lift(() => Optional(RenderPanelInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
-            .Bind(data => Conversions.Present(RenderPanelInstances.SidePaneUiIdFromPanelObject(data, this)))
+        => IO.lift(() => Optional(RenderViewInstances.FindExistingPanelData(owner: null, Session.PlugIn.Id, typeof(TSelf).GUID))
+            .Bind(data => Conversions.Present(RenderViewInstances.SidePaneUiIdFromPanelObject(data, this)))
             .Bind(static id => Optional(RenderWindow.FromSessionId(id))));
 
     public void OnVisibilityChanged(bool visible) => Hosted.Shown(visible);
 
     public void Destroy() => Dispose();
 
-    public static IO<Option<TSelf>> FromRenderSessionId(Guid renderSessionId)
-        => IO.lift(() => Optional(RenderPanels.FromRenderSessionId(Session.PlugIn, typeof(TSelf), renderSessionId))
-            .Bind(static instance => Optional(RenderPanelInstances.PanelObject(instance) as TSelf)));
 }
 
 internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsibleSection {
@@ -76,16 +71,16 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     private IO<ViewBody> Realized
         => from rows in RowScope.Open(Selected.Head.Bind(static content => Optional(content.DocumentOwner)), new CommitMode.Contents(this))
-        from held in ViewBody.Realize(_row, _row.Actions, rows)
-        from fields in FieldChanges(rows)
-        select held;
+           from held in ViewBody.Realize(_row, _row.Actions, rows)
+           from fields in FieldChanges(rows)
+           select held;
 
     private IO<Unit> FieldChanges(RowScope rows)
         => from attached in Subscriptions.On<RenderContentFieldChangedEventArgs>(static h => RenderContent.ContentFieldChanged += h, static h => RenderContent.ContentFieldChanged -= h)
             .Documents(static args => args.Document)
             .Coalesced(static args => EntryKey.Named(EntryKey.TypeOwner(args.Content.TypeId), args.FieldName), static args => args.Content.Id)
             .Attach(changed => IO.lift(() => toHashSet(Selected.Map(static content => content.Id))).Bind(selected => rows.Changed(toSeq(changed.Filter(selected.Contains).Keys))))
-        select unit;
+           select unit;
 
     protected override void Dispose(bool disposing) {
         if (disposing)
@@ -96,7 +91,17 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-file static class RenderPanelInstances {
+public static class RenderViewInstances {
+    extension(RenderTabs) {
+        public static IO<Option<T>> FindTab<T>(Guid session) where T : DefinedTab<T>, IDefined<View.Tab>
+            => IO.lift(() => Optional(RenderTabs.FromRenderSessionId(Session.PlugIn, typeof(T), session) as T)).OnUiThread();
+    }
+
+    extension(RenderPanels) {
+        public static IO<Option<T>> FindPane<T>(Guid session) where T : DefinedPane<T>, IDefined<View.Pane>
+            => IO.lift(() => Optional(RenderPanels.FromRenderSessionId(Session.PlugIn, typeof(T), session))
+                .Bind(static instance => Optional(PanelObject(instance) as T))).OnUiThread();
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     [return: UnsafeAccessorType("Rhino.Render.RenderPanelData, RhinoCommon")]
@@ -106,5 +111,5 @@ file static class RenderPanelInstances {
     internal static extern Guid SidePaneUiIdFromPanelObject([UnsafeAccessorType("Rhino.Render.RenderPanelInstances, RhinoCommon")] object instances, object panelObject);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelObject")]
-    internal static extern object PanelObject([UnsafeAccessorType("Rhino.UI.PanelInstance, RhinoCommon")] object instance);
+    private static extern object PanelObject([UnsafeAccessorType("Rhino.UI.PanelInstance, RhinoCommon")] object instance);
 }

@@ -58,6 +58,8 @@ enum Problem {
     Silenced { path: PathBuf, lint: String },
     #[display("{lint} fires in no fixture")]
     Unfired { lint: String },
+    #[display("{} names target `{target}`, but Cargo compiled no such target", path.display())]
+    Uncompiled { path: PathBuf, target: String },
 }
 
 #[derive(Debug, Error)]
@@ -86,7 +88,7 @@ enum Failure {
 
 #[test]
 fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -> Result<(), Report<Failure>> {
-    let metadata = MetadataCommand::new().no_deps().exec().map_err(|source| Failure::Metadata { source })?;
+    let metadata = MetadataCommand::new().no_deps().other_options(["--locked".to_owned()]).exec().map_err(|source| Failure::Metadata { source })?;
     let root = metadata.workspace_root.as_std_path();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (library, allowed) = manifest
@@ -115,8 +117,7 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
             _ => None,
         })
         .collect::<BTreeSet<_>>();
-    (listed.status.success() && !declared.is_empty())
-        .ok_or_else(|| Failure::List { errors: String::from_utf8_lossy(&listed.stderr).into_owned(), status: listed.status })?;
+    (listed.status.success() && !declared.is_empty()).ok_or_else(|| Failure::List { errors: String::from_utf8_lossy(&listed.stderr).into_owned(), status: listed.status })?;
     let fixtures = ["examples", "expansions", "stable/examples"]
         .into_iter()
         .flat_map(|folder| WalkDir::new(manifest.join(folder)).sort_by_file_name())
@@ -156,11 +157,19 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         .iter()
         .map(|(path, source)| Ok::<_, Failure>((path.clone(), annotations(path, source)?.into_iter().map(|(_, annotation)| annotation).collect::<Vec<_>>())))
         .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let targets = metadata
+        .packages
+        .iter()
+        .filter(|package| package.manifest_path.as_std_path().starts_with(manifest))
+        .flat_map(|package| package.targets.iter().filter(|target| target.is_example() || target.is_test() && !target.test).map(|target| (package.name.as_str(), target)))
+        .collect::<Vec<_>>();
     let output = Command::new(env!("CARGO"))
         .current_dir(root)
         .args(["dylint", "--path"])
         .arg(&library)
-        .args(["-p", concat!(env!("CARGO_PKG_NAME"), "*"), "--fail-on-no-libraries", "--", "--locked", "--keep-going", "--examples", "--test", "expansions", "--message-format=json"])
+        .args(targets.iter().map(|(package, _)| *package).unique().flat_map(|package| ["-p", package]))
+        .args(["--fail-on-no-libraries", "--", "--locked", "--keep-going", "--examples", "--message-format=json"])
+        .args(targets.iter().filter(|(_, target)| target.is_test()).flat_map(|(_, target)| ["--test", target.name.as_str()]))
         .output()
         .map_err(|source| Failure::Io { stage: Stage::Start, source })?;
     let worded = |diagnostic: &Diagnostic| {
@@ -169,33 +178,44 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         });
         iter::once(diagnostic.message.clone()).chain(helps).join("\n")
     };
-    let (errors, mut found, checked) =
-        Message::parse_stream(output.stdout.as_slice()).try_fold((String::new(), BTreeMap::<PathBuf, Vec<Finding>>::new(), false), |(mut errors, mut found, checked), message| {
-            let message = message.map_err(|source| Failure::Io { stage: Stage::Output, source })?;
-            if let Message::CompilerMessage(message) = &message {
-                let diagnostic = &message.message;
-                let rendered = diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end();
-                match &diagnostic.code {
-                    Some(code) if declared.contains(&code.code) => {
-                        let primaries = diagnostic.spans.iter().filter(|span| span.is_primary).collect::<Vec<_>>();
-                        let (path, line) = primaries.first().map_or((PathBuf::new(), 0), |span| (root.join(&span.file_name), span.line_start));
-                        found.entry(path).or_default().push(Finding {
-                            line,
-                            lint: code.code.clone(),
-                            level: diagnostic.level,
-                            target: message.target.name.clone(),
-                            primaries: primaries.len(),
-                            wording: worded(diagnostic),
-                            rendered: rendered.to_owned(),
-                        });
+    let (errors, mut found, compiled, finished) = Message::parse_stream(output.stdout.as_slice()).try_fold(
+        (String::new(), BTreeMap::<PathBuf, Vec<Finding>>::new(), BTreeSet::new(), None),
+        |(mut errors, mut found, mut compiled, mut finished), message| {
+            match message.map_err(|source| Failure::Io { stage: Stage::Output, source })? {
+                Message::CompilerArtifact(artifact) => _ = compiled.insert((artifact.target.src_path, artifact.target.name)),
+                Message::CompilerMessage(message) => {
+                    let diagnostic = &message.message;
+                    let rendered = diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end();
+                    match &diagnostic.code {
+                        Some(code) if declared.contains(&code.code) => {
+                            let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
+                            let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
+                            found.entry(path).or_default().push(Finding {
+                                line,
+                                lint: code.code.clone(),
+                                level: diagnostic.level,
+                                target: message.target.name.clone(),
+                                primaries,
+                                wording: worded(diagnostic),
+                                rendered: rendered.to_owned(),
+                            });
+                            _ = compiled.insert((message.target.src_path, message.target.name));
+                        }
+                        _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => errors.extend([rendered, "\n\n"]),
+                        _ => (),
                     }
-                    _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => errors.extend([rendered, "\n\n"]),
-                    _ => (),
                 }
+                Message::BuildFinished(build) => finished = Some(build.success),
+                _ => (),
             }
-            Ok::<_, Failure>((errors, found, checked || matches!(message, Message::BuildFinished(_))))
-        })?;
-    (checked && errors.is_empty()).ok_or_else(|| Failure::Compile { errors, status: output.status, stderr: String::from_utf8_lossy(&output.stderr).into_owned() })?;
+            Ok::<_, Failure>((errors, found, compiled, finished))
+        },
+    )?;
+    (output.status.code().is_some() && finished == Some(found.is_empty()) && output.status.success() == found.is_empty() && errors.is_empty()).ok_or_else(|| Failure::Compile {
+        errors,
+        status: output.status,
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })?;
     let paths = expected.keys().chain(found.keys()).cloned().collect::<BTreeSet<_>>();
     let meets = |annotation: &Annotation, finding: &Finding| {
         finding.line == annotation.line
@@ -219,6 +239,13 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         (problems, met)
     });
     problems.extend(declared.iter().filter(|lint| !met.contains(*lint)).map(|lint| Problem::Unfired { lint: lint.clone() }));
+    problems.extend(
+        targets
+            .into_iter()
+            .map(|(_, target)| (target.src_path.clone(), target.name.clone()))
+            .filter(|id| !compiled.contains(id))
+            .map(|(path, target)| Problem::Uncompiled { path: path.into_std_path_buf(), target }),
+    );
     problems.extend(fixtures.iter().flat_map(|(path, text)| {
         let subject = path.strip_prefix(manifest).ok().and_then(|relative| relative.iter().nth(1)).and_then(|name| Path::new(name).file_stem().unwrap_or(name).to_str().map(str::to_owned));
         text.lines()

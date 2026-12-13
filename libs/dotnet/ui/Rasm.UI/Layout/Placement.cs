@@ -42,8 +42,8 @@ internal abstract partial record LayoutNode {
 
     internal virtual SKRect Painted => SKRect.Inflate(Frame, Overhang, Overhang);
 
-    internal SKRect SubtreeBounds =>
-        Painted.Cons(Children.Filter(child => !View.Clips(child.View)).Map(child => Place.Absolute(child.SubtreeBounds, Frame.Location))).Filter(static reach => !reach.IsEmpty) switch {
+    internal SKRect SubtreeBounds
+        => Painted.Cons(Children.Filter(child => !View.Clips(child.View)).Map(child => Place.Absolute(child.SubtreeBounds, Frame.Location))).Filter(static reach => !reach.IsEmpty) switch {
             var reached => reached.Head.Map(first => reached.Tail.Fold(first, SKRect.Union)).IfNone(Painted),
         };
 
@@ -89,8 +89,8 @@ internal abstract partial record LayoutNode {
         return Matrix4x4.CreateTranslation(-pivot) * turn * Matrix4x4.CreateTranslation(pivot);
     }
 
-    private static Sizing Declared(View node, PhysicalAxis along) =>
-        SuperEnumerable.TraverseBreadthFirst(node, static current => current.Inner.AsEnumerable())
+    private static Sizing Declared(View node, PhysicalAxis along)
+        => SuperEnumerable.TraverseBreadthFirst(node, static current => current.Inner.AsEnumerable())
             .Select(current => along.Map(horizontal: current.Width, vertical: current.Height)).FirstOrDefault(static sizing => sizing.IsSome).IfNone(Sizing.Fit.Content);
 
     internal sealed record Box : LayoutNode;
@@ -116,14 +116,14 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
 
     internal static Place Root(LayoutNode layout, SKRect window) => new Place(SKPoint.Empty, window, None).Turned(layout);
 
-    internal static HashMap<Seq<Key>, Place> Placing(LayoutNode layout, Place place, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, Place> placed) =>
-        SuperEnumerable.TraverseDepthFirst((Layout: layout, Place: place), held => held.Layout.Children.Map(child => (Layout: child, Place: held.Place.Within(held.Layout, child, offsets))))
+    internal static HashMap<Seq<Key>, Place> Placing(LayoutNode layout, Place place, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, Place> placed)
+        => SuperEnumerable.TraverseDepthFirst((Layout: layout, Place: place), held => held.Layout.Children.Map(child => (Layout: child, Place: held.Place.Within(held.Layout, child, offsets))))
             .Aggregate(placed, static (index, held) => index.AddOrUpdate(held.Layout.Path, held.Place));
 
     internal static SKRect Absolute(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location + origin, frame.Size);
 
-    internal static SKPoint Scrolled(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets) =>
-        (from scroller in Layouts.Scroller(parent, None, offsets)
+    internal static SKPoint Scrolled(LayoutNode parent, LayoutNode child, HashMap<Seq<Key>, float> offsets)
+        => (from scroller in Layouts.Scroller(parent, None, offsets)
          where !Layouts.IsHandle(child)
          select (SKPoint)scroller.Axis.With(Vector2.Zero, -scroller.Value)).IfNone(SKPoint.Empty);
 
@@ -143,8 +143,8 @@ internal sealed record Place(SKPoint Origin, SKRect Clip, Option<PlotFrame> Plot
         return new Place(origin + stuck, parent.View.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plotted(parent)) { Transform = Transform }.Turned(child);
     }
 
-    private Place Turned(LayoutNode layout) =>
-        layout.View.Transform.Map(turn => this with { Transform = Transform.PreConcat(((SKMatrix44)layout.Turned(turn, Absolute(layout.Frame, Origin).Location)).Matrix) }).IfNone(this);
+    private Place Turned(LayoutNode layout)
+        => layout.View.Transform.Map(turn => this with { Transform = Transform.PreConcat(((SKMatrix44)layout.Turned(turn, Absolute(layout.Frame, Origin).Location)).Matrix) }).IfNone(this);
 }
 
 internal sealed record PlacedNode(LayoutNode Layout, Place Place) {

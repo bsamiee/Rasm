@@ -117,13 +117,14 @@ struct Compute_error {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::ranges::input_range Outcomes, typename Outcome = std::ranges::range_value_t<Outcomes>>
+template <std::ranges::sized_range Outcomes, typename Outcome = std::ranges::range_value_t<Outcomes>>
 auto collected(Outcomes&& outcomes) -> std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type> {
-    auto held = std::forward<Outcomes>(outcomes) | std::ranges::to<std::vector>();
-    const auto refused = std::ranges::find_if_not(held, [](const Outcome& outcome) { return outcome.has_value(); });
-    return refused == held.end() ? std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type>{held
-                                       | std::views::transform([](Outcome& outcome) { return *std::move(outcome); }) | std::ranges::to<std::vector>()}
-                                 : std::unexpected{refused->error()};
+    std::vector<typename Outcome::value_type> values;
+    values.reserve(std::ranges::size(outcomes));
+    std::optional<typename Outcome::error_type> error;
+    const bool accepted =
+        std::ranges::all_of(outcomes, [&](Outcome outcome) { return outcome ? (values.emplace_back(*std::move(outcome)), true) : (error.emplace(std::move(outcome).error()), false); });
+    return accepted ? std::expected<std::vector<typename Outcome::value_type>, typename Outcome::error_type>{std::move(values)} : std::unexpected{*std::move(error)};
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

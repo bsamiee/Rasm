@@ -56,6 +56,7 @@ add_subdirectory(libs/cpp/rhino/session)
 
 # --- [TEST_SUPPORT] ---------------------------------------------------------------------
 
+include(tests/support/cpp/package.cmake)
 add_subdirectory(tests/support/cpp/catch2)
 add_subdirectory(tests/support/cpp/bench)
 add_subdirectory(tests/support/cpp/metal)

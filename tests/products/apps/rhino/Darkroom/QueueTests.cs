@@ -262,7 +262,7 @@ public sealed class QueueTests {
 
     [Fact]
     public void IdenticalEffectsReadOnlyTheTimeOfTheirOwnFrameBinding() {
-        ChainState state = new([], ValueSet.Empty);
+        ChainState state = new([], ValueSet.Of([]));
         ChainFrame first = new(state, new ChainScene { Time = Some(Duration.FromSeconds(2)) }, [], None);
         ChainFrame second = first with { Scene = new ChainScene { Time = Some(Duration.FromSeconds(5)) } };
         PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();

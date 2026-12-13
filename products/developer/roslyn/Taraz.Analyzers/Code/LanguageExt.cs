@@ -606,37 +606,67 @@ public sealed class OptionalFailureFieldAnalyzer() : RuleAnalyzer(Descriptors.Op
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), package.Error }.OfType<INamedTypeSymbol>()];
-        INamedTypeSymbol? wire = types.GetOrCreateTypeByMetadataName("System.Text.Json.Serialization.JsonPropertyNameAttribute");
-        INamedTypeSymbol? equatable = types.Resolved(typeof(IEquatable<>));
-        static ITypeSymbol? Held(ISymbol member) =>
-            member switch {
-                IPropertySymbol property => property.Type,
-                IFieldSymbol field => field.Type,
-                _ => null,
-            };
-        static bool Stored(INamedTypeSymbol owner, ISymbol member) =>
-            member is IFieldSymbol || owner.GetMembers().OfType<IFieldSymbol>().Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, member));
-        bool Contracted(INamedTypeSymbol type) =>
-            type.Interfaces.Any(face => !(Same(face, equatable) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], type)));
-        bool Failure(ITypeSymbol type) => failures.Any(root => Derives(type, root));
-        bool Optional(ISymbol member) =>
-            Held(member) switch {
+        ImmutableArray<ISymbol> discriminators = Declared(compilation,
+            "P:LanguageExt.Option`1.IsSome", "P:LanguageExt.Option`1.IsNone", "P:LanguageExt.Fin`1.IsSucc", "P:LanguageExt.Fin`1.IsFail",
+            "P:LanguageExt.Either`2.IsRight", "P:LanguageExt.Either`2.IsLeft", "P:LanguageExt.Validation`2.IsSuccess", "P:LanguageExt.Validation`2.IsFail");
+        ImmutableArray<ISymbol> none = Declared(compilation, "F:LanguageExt.Prelude.None", "F:LanguageExt.Option`1.None");
+        ImmutableArray<IMethodSymbol> some = Members(package.Prelude, "Some");
+        bool Failure(ITypeSymbol? type) => failures.Any(root => Derives(type, root));
+        bool Optional(ITypeSymbol? type) =>
+            type switch {
                 { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } annotated => Failure(annotated),
                 INamedTypeSymbol { TypeArguments: [var element] } named when Same(named, package.Option) => Failure(element),
                 INamedTypeSymbol { TypeArguments: [var element] } named when Same(named, package.Fin) => Same(element, package.Unit),
                 INamedTypeSymbol { TypeArguments: [var left, var right] } named when Same(named, package.Either) || Same(named, package.Validation) => Failure(left) && Same(right, package.Unit),
                 _ => false,
             };
-        return [new Rule.Symbols([SymbolKind.NamedType], (symbol, _) =>
-            symbol is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsImplicitlyDeclared: false } type
-            && !(type is { IsRecord: true, IsValueType: false } && (type.BaseType is { SpecialType: not SpecialType.System_Object } || Contracted(type)))
-            && type.GetMembers().Where(static member => member is IPropertySymbol { IsStatic: false, IsIndexer: false } or IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false }).ToImmutableArray() is var members
-            && !members.Any(member => Marked(member, wire) is not null)
-            && members.Where(member => Stored(type, member)).ToImmutableArray() is var stored
-            && stored.Where(static member => Held(member) is { SpecialType: SpecialType.System_Boolean }).ToImmutableArray() is [var flag, ..] flags
-                ? stored.Where(Optional).Select(member =>
-                    Diagnostic.Create(Descriptors.OptionalFailureField, member.Locations.FirstOrDefault(), flags.SelectMany(static held => held.Locations), member.Name, flag.Name))
-                : [])];
+        static IMemberReferenceOperation? Stored(IOperation value, CancellationToken token) =>
+            value is IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } read
+            && read.Member switch {
+                IFieldSymbol { IsReadOnly: true } => true,
+                IPropertySymbol { IsIndexer: false, GetMethod: { } getter, SetMethod: null } =>
+                    getter.IsImplicitlyDeclared || getter.DeclaringSyntaxReferences.Any(declaration =>
+                        declaration.GetSyntax(token) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null }),
+                _ => false,
+            }
+                ? read
+                : null;
+        static IOperation Unnegated(IOperation value) =>
+            Stripped(value) switch {
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var inner } => Stripped(inner),
+                var held => held,
+            };
+        static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
+        IOperation? Tested(IOperation value) =>
+            Unnegated(value) switch {
+                IPropertyReferenceOperation test when Among(test.Property, discriminators) => test.Instance,
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null } test when Null(test.RightOperand) => Stripped(test.LeftOperand),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null } test when Null(test.LeftOperand) => Stripped(test.RightOperand),
+                IIsPatternOperation { Pattern: IConstantPatternOperation nil, Value: var operand } when Null(nil.Value) => Stripped(operand),
+                IIsPatternOperation { Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation nil }, Value: var operand } when Null(nil.Value) => Stripped(operand),
+                _ => null,
+            };
+        bool? Present(IOperation value) => Stripped(value) switch {
+            var held when Null(held) => false,
+            IDefaultValueOperation held when Same(held.Type, package.Option) => false,
+            IFieldReferenceOperation field when Among(field.Field, none) => false,
+            IConversionOperation { Operand: IFieldReferenceOperation field, OperatorMethod.ContainingType: var owner } when Same(owner, package.Option) && Among(field.Field, none) => false,
+            IInvocationOperation call when Among(call.TargetMethod, some) => true,
+            IObjectCreationOperation made when Failure(made.Type) => true,
+            _ => null,
+        };
+        return [new Rule.Operations<ISimpleAssignmentOperation>([OperationKind.SimpleAssignment], (assignment, analysis) =>
+            (assignment.Target.Type, Stripped(assignment.Value)) switch {
+                ({ SpecialType: SpecialType.System_Boolean }, var value) when Tested(value) is { } tested && Optional(tested.Type)
+                    && Stored(tested, analysis.CancellationToken) is { } member && Stored(assignment.Target, analysis.CancellationToken) is { } flag =>
+                    [Diagnostic.Create(Descriptors.OptionalFailureField, assignment.Syntax.GetLocation(), member.Member.Name, flag.Member.Name)],
+                (var type, IConditionalOperation { WhenFalse: { } otherwise } choice) when Optional(type)
+                    && (Present(choice.WhenTrue), Present(otherwise)) is (true, false) or (false, true)
+                    && Stored(Unnegated(choice.Condition), analysis.CancellationToken) is { Type.SpecialType: SpecialType.System_Boolean } flag
+                    && Stored(assignment.Target, analysis.CancellationToken) is { } member =>
+                    [Diagnostic.Create(Descriptors.OptionalFailureField, assignment.Syntax.GetLocation(), member.Member.Name, flag.Member.Name)],
+                _ => [],
+            })];
     }
 }
 

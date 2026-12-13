@@ -1,6 +1,6 @@
 # [STATEMENT_CONTROL_FLOW]
 
-Reports loops, `if` statements without `else`, `return` before the tail, and assignment to locals.
+Reports loops, `if` statements without `else`, `return` before the tail, and reassignment of local variables.
 
 ## [01]-[REASON]
 
@@ -23,5 +23,7 @@ fn first_even(values: &[u32]) -> Option<u32> {
 fn first_even(values: &[u32]) -> Option<u32> { values.iter().copied().find(|value| value % 2 == 0) }
 ```
 
-- Loops become iterator or stream chains, `if` without `else` becomes `bool::then` or `Option::filter`, an early `return` becomes `?` or a tail `match`, and a reassigned local binds each value once with `let`
+- Use an iterator or stream operation for repeated work and `let` for each resulting value
+- Gate effects with `bool::then` or `Option::filter` and choose results with `?` or a tail `match`
+- Inline `FnOnce` callbacks with fixed unit or boolean output can transfer one value through a captured local
 - Diagnostics state the rewrite in their help, with no automatic fix

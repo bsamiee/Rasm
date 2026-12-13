@@ -10,7 +10,7 @@ import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { Event } from '@rasm/macos-automation/application/event';
-import { Instance, Window } from '@rasm/macos-automation/application/instance';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import type { Element } from '@rasm/macos-automation/interface/element';
 import { DateTime, Deferred, Duration, Effect, Fiber, Match, Option, PubSub, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
@@ -98,16 +98,7 @@ it.effect('returns StaleImage if a captured window has moved since the image was
     Effect.gen(function* () {
         const { run } = yield* fixture();
         yield* run(sendFrame);
-        const moved = Window.make({
-            number: window.number,
-            onScreen: true,
-            presented: true,
-            kind: 'window',
-            frame: [
-                [101, 200],
-                [240, 160],
-            ],
-        });
+        const moved = { ...window, frame: [[101, 200], window.frame[1]] } as const;
         const state = Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows: [moved] });
         const { value } = yield* run(View.point(target, { state, within: undefined }));
         const error = yield* value([25, 60]).pipe(Effect.fromResult, Effect.flip);

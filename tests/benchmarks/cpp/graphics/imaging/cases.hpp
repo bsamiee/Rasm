@@ -10,11 +10,9 @@ namespace rasm::bench::imaging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <std::uint32_t Side, bool Tiled>
-auto convolution(benchmark::State& state) -> void;
+auto convolution(benchmark::State& state, std::uint32_t side, bool tiled) -> void;
 
-template <Content Shape>
-auto histogram(benchmark::State& state) -> void;
+auto histogram(benchmark::State& state, Content content) -> void;
 
 auto luminance_samples(benchmark::State& state) -> void;
 

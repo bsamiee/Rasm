@@ -13,8 +13,8 @@ public sealed record CurveKnots(ImmutableArray<float> X, ImmutableArray<float> Y
 public sealed partial class PointCurve {
     public Seq<Vector2> Points { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Seq<Vector2> points) =>
-        validationError = points.Count >= 2 && points.ForAll(static point => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(point))) && points.Zip(points.Tail).ForAll(static pair => pair.First.X < pair.Second.X)
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Seq<Vector2> points)
+        => validationError = points.Count >= 2 && points.ForAll(static point => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(point))) && points.Zip(points.Tail).ForAll(static pair => pair.First.X < pair.Second.X)
             ? null
             : Fault.Of(ImagingReason.Degenerate, points);
 }
@@ -22,8 +22,8 @@ public sealed partial class PointCurve {
 public sealed record GradingRgbCurve(PointCurve Red, PointCurve Green, PointCurve Blue, PointCurve Master) {
     public static GradingRgbCurve Neutral(GradingStyle style) => HueCurveKind.LumLum.Neutral(style) switch { var diagonal => new(diagonal, diagonal, diagonal, diagonal) };
 
-    public Option<ColorTransform> Graded(GradingStyle style, float preserveHue) =>
-        Seq(Red, Green, Blue, Master).ForAll(HueCurveKind.LumLum.IsIdentity) ? None : Some<ColorTransform>(new ColorTransform.RgbCurve(
+    public Option<ColorTransform> Graded(GradingStyle style, float preserveHue)
+        => Seq(Red, Green, Blue, Master).ForAll(HueCurveKind.LumLum.IsIdentity) ? None : Some<ColorTransform>(new ColorTransform.RgbCurve(
             style, HueCurveKind.LumLum.Fit(Red), HueCurveKind.LumLum.Fit(Green), HueCurveKind.LumLum.Fit(Blue), HueCurveKind.LumLum.Fit(Master), preserveHue));
 }
 
@@ -63,8 +63,8 @@ public sealed partial class HueCurveKind {
 
     private static HueCurveKind Saturation(string key, float slope, float level) => new(key, periodic: false, static _ => Seq(0f, 0.5f, 1f), slope, level);
 
-    private static HueCurveKind Luminance(string key, float slope, float level) =>
-        new(key, periodic: false, static style => Seq(style.Low, float.Lerp(style.Low, style.High, 0.5f), style.High), slope, level);
+    private static HueCurveKind Luminance(string key, float slope, float level)
+        => new(key, periodic: false, static style => Seq(style.Low, float.Lerp(style.Low, style.High, 0.5f), style.High), slope, level);
 }
 
 [ComplexValueObject]
@@ -74,12 +74,12 @@ public sealed partial class GradingHueCurve {
 
     public static GradingHueCurve Neutral(GradingStyle style) => new(toHashMap(HueCurveKind.Items.Select(kind => (kind, kind.Neutral(style)))));
 
-    public Option<ColorTransform> Graded(GradingStyle style, Gamut working) =>
-        Curves.Filter(static (kind, curve) => !kind.IsIdentity(curve)) switch {
+    public Option<ColorTransform> Graded(GradingStyle style, Gamut working)
+        => Curves.Filter(static (kind, curve) => !kind.IsIdentity(curve)) switch {
             { IsEmpty: true } => None,
             var shaped => Some<ColorTransform>(new ColorTransform.HueCurve(style, working, shaped.Map(static (kind, curve) => kind.Fit(curve)))),
         };
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref HashMap<HueCurveKind, PointCurve> curves) =>
-        validationError = toSeq(HueCurveKind.Items.Except(curves.Keys)) switch { [] => null, var missing => Fault.Of(ImagingReason.Missing, missing) };
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref HashMap<HueCurveKind, PointCurve> curves)
+        => validationError = toSeq(HueCurveKind.Items.Except(curves.Keys)) switch { [] => null, var missing => Fault.Of(ImagingReason.Missing, missing) };
 }

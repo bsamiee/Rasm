@@ -6,7 +6,8 @@ public import System
 
 public enum UnixSocket: Sendable {
     public static func withClient(
-        at path: FilePath, receiveTimeout: Duration = .zero, serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void, _ body: (FileDescriptor) async throws -> Void
+        at path: FilePath, receiveTimeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void,
+        client body: (FileDescriptor) async throws -> Void
     ) async throws {
         try await withThrowingTaskGroup(of: Void.self) { servers in
             let (readiness, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
@@ -79,15 +80,19 @@ public enum UnixSocket: Sendable {
 
 extension FileDescriptor {
     public func readLine() throws -> Data {
-        let bytes = sequence(state: ()) { _ -> Result<UInt8, any Error>? in
-            var byte: UInt8 = 0
-            let count = Result { try withUnsafeMutableBytes(of: &byte) { target in try unsafe read(into: target) } }
-            return switch count {
-            case .success(1) where byte != UInt8(ascii: "\n"): .success(byte)
-            case .success: nil
-            case .failure(let error): .failure(error)
+        let receive = { () -> Result<UInt8?, any Error> in
+            Result {
+                var byte: UInt8 = 0
+                let count = try withUnsafeMutableBytes(of: &byte) { target in try unsafe read(into: target) }
+                return count == 1 ? byte : nil
             }
         }
-        return Data(try bytes.map { byte in try byte.get() })
+        let bytes = sequence(first: receive()) { last in
+            switch last {
+            case .success(let byte?) where byte != UInt8(ascii: "\n"): receive()
+            case .success, .failure: nil
+            }
+        }
+        return Data(try bytes.compactMap { try $0.get() })
     }
 }

@@ -17,8 +17,8 @@ public sealed class CachedInstanceAnalyzer() : RuleAnalyzer(Descriptors.CachedIn
         ImmutableArray<IMethodSymbol> lifts = Members(languageExt.IOModule, "lift", "pure");
         ControlFlow flow = ControlFlow.For(compilation);
         bool Disposes(IMethodSymbol method) => disposals.Any(dispose => Implements(method, dispose));
-        IEnumerable<IOperation> Disposed(IOperation operation) =>
-            operation switch {
+        IEnumerable<IOperation> Disposed(IOperation operation)
+            => operation switch {
                 IInvocationOperation { Instance: { } receiver } call when Disposes(call.TargetMethod) => [receiver],
                 IMethodReferenceOperation { Instance: { } receiver } group when Disposes(group.Method) => [receiver],
                 IInvocationOperation call when Among(call.TargetMethod, uses) => [call.Arguments[0].Value],
@@ -27,8 +27,8 @@ public sealed class CachedInstanceAnalyzer() : RuleAnalyzer(Descriptors.CachedIn
                 IUsingDeclarationOperation declared => declared.Descendants().OfType<IVariableInitializerOperation>().Select(static initializer => initializer.Value),
                 _ => [],
             };
-        IEnumerable<ISymbol> Cached(IOperation disposed, CancellationToken token) =>
-            ControlFlow.Trace<ControlFlow.Value, ISymbol>([ControlFlow.At(disposed)], current => current.Operation switch {
+        IEnumerable<ISymbol> Cached(IOperation disposed, CancellationToken token)
+            => ControlFlow.Trace<ControlFlow.Value, ISymbol>([ControlFlow.At(disposed)], current => current.Operation switch {
                 var read when Target(read) is { } member && Among(member.ContainingType, caches) && disposals.Any(dispose => read.Type?.FindImplementationForInterfaceMember(dispose) is not null) => ([], [member]),
                 IInvocationOperation call when Among(call.TargetMethod, lifts) => ([current.With(call.Arguments[0].Value)], []),
                 IAnonymousFunctionOperation function when Sole(function.Body) is { } made => ([ControlFlow.At(made)], []),

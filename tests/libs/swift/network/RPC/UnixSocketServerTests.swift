@@ -5,9 +5,9 @@ internal import Encoding
 internal import Foundation
 internal import RPC
 internal import System
+internal import TestSupport
 internal import Testing
 internal import TestingSupport
-internal import TestSupport
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,15 +30,16 @@ private enum SocketRequest: Decodable, Sendable {
         let directory = try #require(TemporaryDirectory.current)
         let socketPath = FilePath(directory.appending(component: "rpc.sock").path(percentEncoded: false))
         var info = stat()
-        try await UnixSocket.withClient(
-            at: socketPath, serving: { ready in try await RPCServer(on: .socket(URL(filePath: socketPath.string)), onReady: ready) { (request: SocketRequest) in request.response }.run() }
-        ) { client in
+        try await UnixSocket.withClient(at: socketPath) { ready in
+            try await RPCServer(on: .socket(URL(filePath: socketPath.string)), onReady: ready) { (request: SocketRequest) in request.response }.run()
+        } client: { client in
             let statResult = unsafe socketPath.withPlatformString { path in unsafe Darwin.lstat(path, &info) }
             expectNoDifference(statResult, 0)
             expectNoDifference(info.st_mode & 0o777, 0o600)
             let request = #"{"jsonrpc":"2.0","id":1,"method":"add","params":{"left":19,"right":23}}"# + "\n"
             try client.writeAll(Data(request.utf8))
             let line = try client.readLine()
+            #expect(line.last == UInt8(ascii: "\n"))
             let reply = try JSONDecoder().decode(JSONValue.self, from: line)
             expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(1), "result": .integer(42)]))
         }
@@ -53,15 +54,15 @@ private enum SocketRequest: Decodable, Sendable {
         let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
         let (dropped, drop) = AsyncStream<RPCError>.makeStream()
         defer { drop.finish() }
-        try await UnixSocket.withClient(
-            at: socketPath, receiveTimeout: .seconds(2),
-            serving: { ready in
-                try await RPCServer(on: .socket(URL(filePath: socketPath.string)), allowedUID: Darwin.geteuid() &+ 1, onReady: ready, onDrop: { error in drop.yield(error) }) { (_: SocketRequest) in
+        try await UnixSocket.withClient(at: socketPath, receiveTimeout: .seconds(2)) { ready in
+            try await RPCServer(
+                on: .socket(URL(filePath: socketPath.string)), allowedUID: Darwin.geteuid() &+ 1, onReady: ready, onDrop: { error in drop.yield(error) },
+                { (_: SocketRequest) in
                     Issue.record("Unauthorized peer reached the request handler")
                     return .value(nil)
-                }.run()
-            }
-        ) { client in
+                }
+            ).run()
+        } client: { client in
             var drops = dropped.makeAsyncIterator()
             let failure = try #require(await drops.next(isolation: nil))
             expectNoDifference(failure.reason[case: \.peer], Darwin.geteuid())
@@ -74,14 +75,11 @@ private enum SocketRequest: Decodable, Sendable {
         let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
         let (dropped, drop) = AsyncStream<RPCError>.makeStream()
         defer { drop.finish() }
-        try await UnixSocket.withClient(
-            at: socketPath,
-            serving: { ready in
-                try await RPCServer(on: .socket(URL(filePath: socketPath.string)), maxLineBytes: 32, onReady: ready, onDrop: { error in drop.yield(error) }) { (request: SocketRequest) in
-                    request.response
-                }.run()
-            }
-        ) { client in
+        try await UnixSocket.withClient(at: socketPath) { ready in
+            try await RPCServer(
+                on: .socket(URL(filePath: socketPath.string)), maxLineBytes: 32, onReady: ready, onDrop: { error in drop.yield(error) }, { (request: SocketRequest) in request.response }
+            ).run()
+        } client: { client in
             let oversized = String(repeating: "x", count: 64) + "\n"
             try client.writeAll(Data(oversized.utf8))
             var drops = dropped.makeAsyncIterator()
@@ -113,7 +111,9 @@ private enum SocketRequest: Decodable, Sendable {
         let stale = try UnixSocket.bind(to: socketPath)
         _ = Darwin.close(stale.rawValue)
 
-        try await UnixSocket.withClient(at: socketPath, serving: { ready in try await RPCServer(on: .socket(socketURL), onReady: ready) { (_: SocketRequest) in .value("ok") }.run() }) { client in
+        try await UnixSocket.withClient(at: socketPath) { ready in
+            try await RPCServer(on: .socket(socketURL), onReady: ready) { (_: SocketRequest) in .value("ok") }.run()
+        } client: { client in
             let conflict = try await #require(throws: RPCError.self) { try await RPCServer(on: .socket(socketURL)) { (_: SocketRequest) in .value("conflict") }.run() }
             #expect(conflict.reason.is(\.socket))
             try client.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8))

@@ -3,7 +3,7 @@
         "bench": {
             "implementation": "./dist/executors/bench/executor#bench",
             "schema": "./executors/bench/schema.json",
-            "description": "Runs Release ordo-one/benchmark targets once per measurement mode, decodes histogram sample exports into one Suite per target with timed rounds, and gates regressions via @rasm/nx/benchmark, or runs a companion benchmark executable"
+            "description": "Measures Swift Release benchmarks in isolated process rounds and gates count and paired timing regressions"
         },
         "codegen": {
             "implementation": "./dist/executors/codegen/executor#codegen",

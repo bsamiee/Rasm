@@ -1,4 +1,5 @@
 internal import Benchmark
+internal import BenchmarkSupport
 internal import Concurrency
 internal import Encoding
 internal import Foundation
@@ -6,9 +7,7 @@ internal import RPC
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage private struct ConcurrencyRPCBenchmarkError: DomainError {
-    @ErrorReason enum Reason { case coding(CodingError) }
-}
+@ErrorStorage private struct ConcurrencyRPCBenchmarkError: DomainError { @ErrorReason enum Reason { case coding(CodingError) } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,7 +67,7 @@ private func encodedFaults(_ faults: [RPCError], using encoder: JSONEncoder) thr
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    Benchmark.defaultConfiguration = .init(metrics: .default + .arc)
+    Benchmark.defaultConfiguration = Measurement.current.configuration()
     [1, 4, 16].forEach { subscribers in
         Benchmark("Broadcast.yield", configuration: .init(tags: ["subscribers": "\(subscribers)", "messages": "1024"])) { benchmark, payloads in
             let broadcast = Broadcast<UInt64>()
@@ -96,8 +95,14 @@ let benchmarks: @Sendable () -> Void = {
             try transportChunks(frames: 1_024, chunkBytes: chunkBytes)
         }
     }
-    Benchmark("RPCError.encode", configuration: .init(tags: ["faults": "1024"])) { benchmark, fixture in blackHole(try encodedFaults(fixture.faults, using: fixture.encoder)) } setup: {
+    Benchmark("RPCError.encode", configuration: .init(tags: ["faults": "1024"])) { _, fixture in
+        blackHole(try encodedFaults(fixture.faults, using: fixture.encoder))
+    } setup: {
         (faults: faults(1_024), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
     }
-    Benchmark("RPCError.reason", configuration: .init(tags: ["failures": "1024"])) { benchmark, input in blackHole(input.map(RPCError.reason(classifying:))) } setup: { failures(1_024) }
+    Benchmark("RPCError.reason", configuration: .init(tags: ["failures": "1024"])) { _, input in
+        blackHole(input.map(RPCError.reason(classifying:)))
+    } setup: {
+        failures(1_024)
+    }
 }

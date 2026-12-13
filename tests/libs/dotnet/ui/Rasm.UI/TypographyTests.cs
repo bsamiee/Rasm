@@ -145,7 +145,7 @@ public sealed class TypographyTests {
 
         Typeset masked = Typesetting.Set(shaping, new View.Text(["a😀b"]), cascade, style, float.PositiveInfinity, CultureInfo.InvariantCulture);
         Typeset.Line maskedLine = Assert.Single(masked.Lines);
-        Assert.Equal(3, maskedLine.Runs.Fold(0, static (sum, held) => sum + held.Run.Glyphs.Length));
+        Assert.Equal(3, maskedLine.Runs.Sum(static held => held.Run.Glyphs.Length));
 
         TextStyle plainStyle = Typesetting.Resolve(shaping, cascade, cascade.Enclosing);
         Typeset normal = Typesetting.Set(shaping, new View.Text(["Rasm UI"]), cascade, plainStyle, float.PositiveInfinity, CultureInfo.InvariantCulture);

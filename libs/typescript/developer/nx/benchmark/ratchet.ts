@@ -1,53 +1,38 @@
 import { join, relative } from 'node:path';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Order, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Policy } from '#/benchmark/policy';
 import { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
 import { NxWorkspace } from '#/workspace';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const IS_LOOSENED = { lower: (prior: number, updated: number) => updated > prior, higher: (prior: number, updated: number) => updated < prior } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('Ratchet')({
     root: Schema.NonEmptyString,
     force: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)), Schema.withConstructorDefault(Effect.succeed(false))),
-    policy: Schema.optionalKey(Policy),
+    policy: Policy.pipe(Schema.withConstructorDefault(Effect.sync(() => new Policy({})))),
 }) {
     // --- [VALIDATORS]
 
-    static readonly reconcileSuites = (prior: Suite, updated: Suite, policy?: Policy): Result.Result<{ readonly suite: Suite; readonly retained: readonly string[] }, Array.NonEmptyReadonlyArray<string>> => {
-        const { missingBenchmarks, missingMetrics, paired } = prior.align(updated);
-        const structural = [...missingBenchmarks.map((name) => `${name}: removed benchmark from baseline`), ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]: removed metric from baseline`)];
-        return UndefinedOr.match(policy, {
-            onUndefined: () => {
-                const findings = [...structural, ...paired.flatMap(loosenedFindings)];
-                return Array.isReadonlyArrayNonEmpty(findings) ? Result.fail(findings) : Result.succeed({ suite: updated, retained: Array.empty<string>() });
-            },
-            onDefined: (definedPolicy) => {
-                const evaluation = definedPolicy.evaluateSuite(prior, updated);
-                const findings = [...structural, ...evaluation.regressed.map(Policy.formatComparison)];
-                return Array.match(findings, {
-                    onNonEmpty: Result.fail,
-                    onEmpty: () => {
-                        const retained = Array.zip(paired, evaluation.comparisons).flatMap(([pair, { status }]) => (status !== 'improved' && Array.isReadonlyArrayNonEmpty(loosenedFindings(pair)) ? [pair] : []));
-                        const series = Record.map(Array.groupBy(retained, Struct.get('benchmark')), (pairs) => Record.fromEntries(pairs.map(({ metric, baseline }) => [metric, baseline] as const)));
-                        return Result.succeed({
-                            suite: Array.isReadonlyArrayEmpty(retained)
-                                ? updated
-                                : new Suite({
-                                      ...updated,
-                                      benchmarks: updated.benchmarks.map((entry) => ({
-                                          ...entry,
-                                          metrics: Record.map(entry.metrics, (updatedSeries, metric) => series[entry.name]?.[metric] ?? updatedSeries),
-                                      })),
-                                  }),
-                            retained: retained.map(({ benchmark, metric }) => `${benchmark} [${metric}]`),
-                        });
-                    },
+    static readonly reconcileSuites = (prior: Suite, updated: Suite, policy: Policy): Result.Result<{ readonly suite: Suite; readonly retained: readonly string[] }, Array.NonEmptyReadonlyArray<string>> => {
+        const evaluation = policy.evaluateSuite(prior, updated);
+        const findings = [...evaluation.missing.map((name) => `${name}: removed from baseline`), ...evaluation.incompatible, ...[...evaluation.insufficient, ...evaluation.regressed].map(Policy.formatComparison)];
+        return Array.match(findings, {
+            onNonEmpty: Result.fail,
+            onEmpty: () => {
+                const previous = Record.fromIterableWith(prior.benchmarks, ({ name, metrics }) => [name, metrics] as const);
+                const retained = evaluation.comparisons.filter(({ status }) => status === 'unchanged');
+                const series = Record.map(Array.groupBy(retained, Struct.get('benchmark')), (rows) => new Set(rows.map(Struct.get('metric'))));
+                return Result.succeed({
+                    suite: new Suite({
+                        ...updated,
+                        benchmarks: updated.benchmarks.map((entry) => ({
+                            ...entry,
+                            metrics: Record.map(entry.metrics, (value, metric) => (series[entry.name]?.has(metric) === true ? (previous[entry.name]?.[metric] ?? value) : value)),
+                        })),
+                    }),
+                    retained: retained.map(({ benchmark, metric }) => `${benchmark} [${metric}]`),
                 });
             },
         });
@@ -125,15 +110,6 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const loosenedFindings = ({ benchmark, metric, baseline, unit, baseSample, candSample }: ReturnType<Suite['align']>['paired'][number]): readonly string[] => {
-    const suffix = unit === undefined ? '' : ` ${unit}`;
-    return [
-        ...(baseline.budget === 'zero-tolerance' && baseSample.max === 0 && candSample.max > 0 ? [`${benchmark} [${metric}]: loosened zero-tolerance baseline from 0 to ${candSample.max}${suffix}`] : []),
-        ...(IS_LOOSENED[baseline.polarity](baseSample.median, candSample.median) ? [`${benchmark} [${metric}, prefers ${baseline.polarity}]: loosened baseline median from ${baseSample.median} to ${candSample.median}${suffix}`] : []),
-        ...(baseline.polarity === 'lower' && candSample.p90 > baseSample.p90 ? [`${benchmark} [${metric}]: loosened baseline P90 from ${baseSample.p90} to ${candSample.p90}${suffix}`] : []),
-    ];
-};
 
 const readDiskFiles = Effect.fnUntraced(function* (directory: string, suffix: string) {
     const fs = yield* FileSystem.FileSystem;

@@ -10,8 +10,8 @@
         },
         "mode": {
             "type": "string",
-            "enum": ["bench", "smoke", "stacks", "executable"],
-            "description": "Gated instructions, counted, and timed runs, a smoke run of one iteration each, an allocation stack run, or a companion executable run",
+            "enum": ["bench", "paired", "smoke", "stacks", "executable"],
+            "description": "Count gate, paired timing, one smoke iteration per case, allocation stacks, or a companion executable",
             "default": "bench"
         },
         "target": {
@@ -33,8 +33,14 @@
             "type": "integer",
             "maximum": 9007199254740991,
             "exclusiveMinimum": 0,
-            "description": "Timed runs, each a separate tool run starting every benchmark in a new process",
+            "description": "Timing rounds when running without a baseline directory",
             "default": 5
+        },
+        "baseRef": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Ref whose merge base with HEAD a paired run measures",
+            "default": "origin/main"
         },
         "dryRun": {
             "type": "boolean",
@@ -63,43 +69,43 @@
         "allocToleranceBytes": {
             "type": "number",
             "minimum": 0,
-            "description": "Absolute byte ceiling tolerance for allocation metrics"
+            "description": "Additional absolute tolerance for sampled byte counts"
         },
         "alpha": {
             "type": "number",
-            "minimum": 0,
-            "maximum": 1,
-            "description": "Two-sided Mann-Whitney U-test significance level",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1,
+            "description": "Two-sided significance level after Benjamini-Hochberg adjustment",
             "default": 0.01
         },
         "minDeltaRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Minimum relative median regression ratio for timing metrics",
+            "description": "Minimum relative regression in paired timing",
             "default": 0.05
         },
         "instructionMinDeltaRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio",
+            "description": "Maximum tolerated relative rise in retired instructions",
             "default": 0.01
         },
         "noiseFloorNs": {
             "type": "number",
             "minimum": 0,
-            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "description": "Absolute nanosecond noise floor for paired time metrics",
             "default": 50
         },
         "tailRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "description": "Maximum tolerated relative rise in paired P90",
             "default": 0.1
         },
         "allocTolerance": {
             "type": "number",
             "minimum": 0,
-            "description": "Relative ceiling tolerance for allocation metrics",
+            "description": "Relative tolerance for sampled counts",
             "default": 0.01
         },
         "__unparsed__": {
@@ -116,5 +122,5 @@
     },
     "required": ["packagePath"],
     "additionalProperties": true,
-    "description": "Runs Release ordo-one/benchmark targets once per measurement mode, decodes histogram sample exports into one Suite per target with timed rounds, and gates regressions via @rasm/nx/benchmark, or runs a companion benchmark executable"
+    "description": "Measures Swift Release benchmarks in isolated process rounds and gates count and paired timing regressions"
 }

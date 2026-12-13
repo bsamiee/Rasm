@@ -34,8 +34,8 @@ public static class Framing {
             scope.Settings.UseViewportSize = size.Viewport;
             size.Size.Iter(pixels => scope.Settings.ImageSize = pixels);
         }))
-        from preset in SectionModels.Write(section.Host, Provider.RhinoSettings, data => IO.lift(() => data.CustomImageSizeIsPreset = size.Preset))
-        select unit;
+           from preset in SectionModels.Write(section.Host, Provider.RhinoSettings, data => IO.lift(() => data.CustomImageSizeIsPreset = size.Preset))
+           select unit;
 
     // --- [GUIDES]
 

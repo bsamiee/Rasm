@@ -44,15 +44,15 @@ public sealed class TestDetectionTests(TestDetectionWorkspace analyzed) : IClass
     [InlineData("DeclinedWithTestSdk", false)]
     [InlineData("NoPlatformWithTestSdk", true)]
     [InlineData("OneFramework", true)]
-    public void ProjectIsATestProjectByItsTestPropertiesElseItsTestPlatformPackages(string project, bool test) =>
-        Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").Test);
+    public void ProjectIsATestProjectByItsTestPropertiesElseItsTestPlatformPackages(string project, bool test)
+        => Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").Test);
 
     [Fact]
     public void ProjectReportsBenchHostAndEachOptimizedConfigurationOfItsBenchmarkAssembliesWithItsArgumentsAndSuite() {
         Node node = analyzed.Node("cases/RhinoBench/RhinoBench.csproj");
         Assert.Equal("rhino", node.BenchHost);
         Assert.Equal("Headless", node.Evaluated.Configuration);
-        Assert.Equal<(string, string, string)>(
+        Assert.Equal(
             [("Headless", "", ""), ("Interface", "--anyCategories Interface", "Interface")],
             node.Benchmarks.Select(static benchmark => (benchmark.Configuration, string.Join(' ', benchmark.Arguments), benchmark.Suite)).OrderBy(static benchmark => benchmark.Configuration, StringComparer.Ordinal));
     }

@@ -55,34 +55,20 @@ Each form on the left hides a defect or pins a value a source states:
 
 ## [02]-[CHECK]
 
-`.config/insta.yaml` at the workspace root holds the choices every run shares:
-
-```yaml
-behavior:
-    update: "no"
-test:
-    runner: nextest
-    unreferenced: reject
-    disable_nextest_doctest: true
-```
-
-Checks before merge run every test and every snapshot through nextest:
-
 ```bash
-cargo insta test --workspace --check
+nx test <project> -c snapshots
 ```
 
-- `update: "no"` keeps plain runs from writing `.snap.new` or `.pending-snap` files, and `cargo insta test` sets `INSTA_UPDATE` to collect them
-- `runner: nextest` replaces `cargo test`, and `disable_nextest_doctest` drops the `cargo test --doc` pass `cargo insta test` adds after nextest
-- `--check` fails each changed or missing snapshot, where a run without it passes each mismatch and exits 1 with snapshots to review
-- `unreferenced: reject` fails a passing run on each `.snap` no assertion reached, a skipped test (doctest, `#[ignore]`, filter) leaving its own
+- `INSTA_UPDATE=no` keeps ordinary tests from writing `.snap.new` or `.pending-snap` files
+- Run the whole suite when checking unused snapshots. `--unreferenced reject` refuses any `.snap` a test did not read
+- `cargo insta test --check` fails on changed and missing snapshots
 - Arguments after `--` reach nextest's test-binary slot, where a substring selects tests and an `-E` filterset fails
 - Snapshots of a value every source edit moves (a line-count ratchet) catch every mutant, and mutation runs drop their tests by `-E` filterset
 
 ## [03]-[REVIEW]
 
 New and changed snapshots are written as `.snap.new` files and `.pending-snap` entries, accepted one at a time:
-1. Run `cargo insta test`, which writes each pending snapshot
+1. Run `cargo insta test -p <package> --test-runner nextest --disable-nextest-doctest` to write each pending snapshot
 2. Run `cargo insta pending-snapshots`, which lists each by `.snap` path, or by `file:line` for an inline snapshot
 3. Run `cargo insta review --snapshot <path>`, `<path>` as step 2 prints it, which prints the old and new value when no terminal is attached
 4. Read the new value against its input, where a value it does not state (`59.99999999999999` for 60°) sends the fix to code and the run to step 1

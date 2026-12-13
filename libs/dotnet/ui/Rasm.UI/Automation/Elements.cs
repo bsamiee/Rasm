@@ -20,8 +20,8 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
 
     internal static Option<string> Joined(Seq<string> parts) => parts.IsEmpty ? None : Some(string.Join(' ', parts));
 
-    private static Trampoline<Seq<AutomationElement>> Projected(Scene scene, Seq<LayoutNode> layouts, Option<PartOwner> owner, Accessible inherited, Func<Seq<AutomationElement>, Trampoline<Seq<AutomationElement>>> next) =>
-        layouts.AsEnumerable().AggregateRight(next, (layout, remaining) => elements => scene.Inert.Contains(layout.Path)
+    private static Trampoline<Seq<AutomationElement>> Projected(Scene scene, Seq<LayoutNode> layouts, Option<PartOwner> owner, Accessible inherited, Func<Seq<AutomationElement>, Trampoline<Seq<AutomationElement>>> next)
+        => layouts.AsEnumerable().AggregateRight(next, (layout, remaining) => elements => scene.Inert.Contains(layout.Path)
             ? Trampoline.More(() => remaining(elements))
             : Trampoline.More(() => Described(scene, layout, scene.PartAt(layout.Path) || owner, inherited, described => remaining(elements + described))))([]);
 
@@ -63,8 +63,8 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
         })));
     }
 
-    private static Seq<AutomationElement> Spanned(Scene scene, LayoutNode layout) =>
-        layout.TextNode.Map(text => toSeq(text.Typeset.Parts.AsIterable()).Choose(laid =>
+    private static Seq<AutomationElement> Spanned(Scene scene, LayoutNode layout)
+        => layout.TextNode.Map(text => toSeq(text.Typeset.Parts.AsIterable()).Choose(laid =>
             from owner in scene.PartAt(layout.Path.Add(new Key.Ordinal((uint)laid.Key)))
             let span = text.Typeset.Text.Spans[laid.Key]
             let role = span.Role.Exists(static held => held == StyleRole.Link) ? AccessRole.Link : AccessRole.Button
@@ -73,13 +73,13 @@ public sealed record AutomationElement(Seq<Key> Id, AccessRole Role, Accessible 
 
     private static Accessible Pictured(View node) => node.Accessible.Label.Map(static _ => new Accessible { Role = AccessRole.Image }).IfNone(Accessible.Empty);
 
-    private static Seq<string> Texts(LayoutNode layout) =>
-        toSeq(SuperEnumerable.TraverseDepthFirst(layout, static node => node.Children)).Choose(static node => node.TextNode.Map(static text => text.Typeset.Text.Content));
+    private static Seq<string> Texts(LayoutNode layout)
+        => toSeq(SuperEnumerable.TraverseDepthFirst(layout, static node => node.Children)).Choose(static node => node.TextNode.Map(static text => text.Typeset.Text.Content));
 
     // --- [ACTIONS]
 
-    private static Seq<Act> Offered(Scene scene, PartOwner owner, Seq<Key> path) =>
-        toSeq(Act.Items).Filter(act => act.Offered && owner.Part.Performed(new Gesture.Perform(act), new HitTarget(scene, owner, path)).IsSome);
+    private static Seq<Act> Offered(Scene scene, PartOwner owner, Seq<Key> path)
+        => toSeq(Act.Items).Filter(act => act.Offered && owner.Part.Performed(new Gesture.Perform(act), new HitTarget(scene, owner, path)).IsSome);
 }
 
 [SmartEnum]
@@ -91,8 +91,8 @@ public sealed partial class ElementChange {
     [UseDelegateFromConstructor]
     internal partial bool Differs(AutomationElement prior, AutomationElement next);
 
-    private static HashSet<Seq<Key>> Selected(AutomationElement element) =>
-        toHashSet(element.Children.Filter(static child => child.States.Contains(StyleState.Selected)).Map(static child => child.Id));
+    private static HashSet<Seq<Key>> Selected(AutomationElement element)
+        => toHashSet(element.Children.Filter(static child => child.States.Contains(StyleState.Selected)).Map(static child => child.Id));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]

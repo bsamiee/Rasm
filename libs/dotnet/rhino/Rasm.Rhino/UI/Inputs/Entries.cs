@@ -26,48 +26,48 @@ public sealed record EntryRow(Option<string> Value, EntryForm Form, Func<Edit<st
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<EntryRow> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<EntryRow>.Realize(IO<EntryRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from entry in first.Form.Switch(
-            singleLine: static _ =>
-                from box in use(static () => new TextBox())
-                select new Entry(box, box, () => box.Text, text => (box.PlaceholderText, box.Text) = (text.IsNone ? LocalText.Varies : "", Conversions.Unset(text))),
-            multiLine: static multi =>
-                from made in multi.Rich
-                    ? from rich in use(static () => new RichTextAreaWithAlternateText { AlternateText = LocalText.Varies })
-                      select new Entry(rich, rich.RichTextArea, () => rich.RichTextArea.Rtf, rtf => (rich.RichTextArea.Rtf, rich.ShowAlternateText) = (Conversions.Unset(rtf), rtf.IsNone))
-                    : from area in use(static () => new TextArea { Wrap = true, AcceptsReturn = true, AcceptsTab = false, SpellCheck = false })
-                      select new Entry(area, area, () => area.Text, text => area.Text = Conversions.Unset(text))
-                from fitted in IO.lift(() => { made.Shown.Height = (int)MathF.Ceiling(made.Field.Font.LineHeight * multi.Visible); })
-                select made,
-            secret: static _ =>
-                from box in use(static () => new PasswordBox())
-                select new Entry(box, box, () => box.Text, text => box.Text = Conversions.Unset(text)))
-        from show in Values.Bound(entry.Field,
-            new BindableBinding<TextControl, Option<string>>(entry.Field,
-                _ => Some(entry.Read()),
-                (_, value) => entry.Write(value),
-                static (held, handler) => held.TextChanged += handler,
-                static (held, handler) => held.TextChanged -= handler),
-            static field => field.HasFocus,
-            Some(Entries.Committing(entry.Field)),
-            first.Value, edit => latest.Bind(row => row.Edited(edit)))
-        let shown = latest.Bind(row => show(row.Value))
-        let commit = fun((string path) => latest.Bind(row => row.Edited(new Edit<string>.Changed(Applies: true, path))))
-        from escaped in Subscriptions.Inline<KeyEventArgs>(h => entry.Field.KeyDown += h, h => entry.Field.KeyDown -= h).Attach(args =>
-            when(args.KeyData is Keys.Escape, IO.lift(() => { args.Handled = true; }) >> latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown).As())
-        from picked in first.Browse.Traverse(browse =>
-            from button in CommandControl.Button(
-                new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
-                    new Invoke.Effect(held =>
-                        from current in IO.lift(() => entry.Field.Text)
-                        from path in browse.Asked(label, current, first.Types, held.Document).Map(static chosen => Some(chosen)) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
-                        from committed in path.Traverse(commit).As()
-                        select unit)),
-                IconSlot.Small, scope)
-            from dropped in DataTransfer.Drops(entry.Field, first.Types, commit)
-            select button.Control).As()
-        select new RowCells(entry.Shown, shown) { Pick = picked };
+           from entry in first.Form.Switch(
+               singleLine: static _ =>
+                   from box in use(static () => new TextBox())
+                   select new Entry(box, box, () => box.Text, text => (box.PlaceholderText, box.Text) = (text.IsNone ? LocalText.Varies : "", Conversions.Unset(text))),
+               multiLine: static multi =>
+                   from made in multi.Rich
+                       ? from rich in use(static () => new RichTextAreaWithAlternateText { AlternateText = LocalText.Varies })
+                         select new Entry(rich, rich.RichTextArea, () => rich.RichTextArea.Rtf, rtf => (rich.RichTextArea.Rtf, rich.ShowAlternateText) = (Conversions.Unset(rtf), rtf.IsNone))
+                       : from area in use(static () => new TextArea { Wrap = true, AcceptsReturn = true, AcceptsTab = false, SpellCheck = false })
+                         select new Entry(area, area, () => area.Text, text => area.Text = Conversions.Unset(text))
+                   from fitted in IO.lift(() => { made.Shown.Height = (int)MathF.Ceiling(made.Field.Font.LineHeight * multi.Visible); })
+                   select made,
+               secret: static _ =>
+                   from box in use(static () => new PasswordBox())
+                   select new Entry(box, box, () => box.Text, text => box.Text = Conversions.Unset(text)))
+           from show in Values.Bound(entry.Field,
+               new BindableBinding<TextControl, Option<string>>(entry.Field,
+                   _ => Some(entry.Read()),
+                   (_, value) => entry.Write(value),
+                   static (held, handler) => held.TextChanged += handler,
+                   static (held, handler) => held.TextChanged -= handler),
+               static field => field.HasFocus,
+               Some(Entries.Committing(entry.Field)),
+               first.Value, edit => latest.Bind(row => row.Edited(edit)))
+           let shown = latest.Bind(row => show(row.Value))
+           let commit = fun((string path) => latest.Bind(row => row.Edited(new Edit<string>.Changed(Applies: true, path))))
+           from escaped in Subscriptions.Inline<KeyEventArgs>(h => entry.Field.KeyDown += h, h => entry.Field.KeyDown -= h).Attach(args =>
+               when(args.KeyData is Keys.Escape, IO.lift(() => { args.Handled = true; }) >> latest.Bind(static row => row.Edited(new Edit<string>.Cancel())) >> shown).As())
+           from picked in first.Browse.Traverse(browse =>
+               from button in CommandControl.Button(
+                   new Command<Invoke>.Run(new CommandAppearance("text-browse", "Browse") { Icon = Some(new IconResource(Assets.Rhino.Assembly, ResourceIds.OpenSvg)) },
+                       new Invoke.Effect(held =>
+                           from current in IO.lift(() => entry.Field.Text)
+                           from path in browse.Asked(label, current, first.Types, held.Document).Map(static chosen => Some(chosen)) | @catch(static error => error.IsCancellation, IO.pure(Option<string>.None))
+                           from committed in path.Traverse(commit).As()
+                           select unit)),
+                   IconSlot.Small, scope)
+               from dropped in DataTransfer.Drops(entry.Field, first.Types, commit)
+               select button.Control).As()
+           select new RowCells(entry.Shown, shown) { Pick = picked };
 }
 
 internal sealed record Entry(Control Shown, TextControl Field, Func<string> Read, Action<Option<string>> Write);

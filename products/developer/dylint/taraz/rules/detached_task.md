@@ -6,6 +6,8 @@ Reports task and thread handle drops that detach work, and `JoinSet::detach_all`
 
 Dropping a task or thread handle detaches its work: panics and errors go unobserved, and nothing waits for it at shutdown.
 
+Reading the handle's ID or completion flag leaves it in the same scope. Join the handle or hand it to an owner that joins it.
+
 ## [02]-[REWRITE]
 
 ```rust

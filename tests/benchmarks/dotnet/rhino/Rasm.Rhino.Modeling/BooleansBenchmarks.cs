@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
@@ -22,10 +24,12 @@ public class BooleansBenchmarks {
     [ParamsSource(nameof(Cases))]
     public BooleansCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<BooleansCase> Cases() =>
-        from operation in new[] { (Label: "union", Value: SetOperation.Union), (Label: "difference", Value: SetOperation.Difference), (Label: "intersection", Value: SetOperation.Intersection) }
-        from solids in new[] { 4, 32 }
-        select new BooleansCase($"{operation.Label}-{solids}", operation.Value, solids);
+    public static IEnumerable<BooleansCase> Cases()
+        => from operation in Seq((Name: nameof(SetOperation.Union), Value: SetOperation.Union),
+                                  (Name: nameof(SetOperation.Difference), Value: SetOperation.Difference),
+                                  (Name: nameof(SetOperation.Intersection), Value: SetOperation.Intersection))
+           from solids in Seq(4, 32)
+           select new BooleansCase(string.Create(CultureInfo.InvariantCulture, $"{JsonNamingPolicy.KebabCaseLower.ConvertName(operation.Name)}-{solids}"), operation.Value, solids);
 
     [GlobalSetup]
     public void Prepare() {
@@ -56,6 +60,6 @@ public class BooleansBenchmarks {
 
     private static ulong Digest(Seq<Grouped<Brep, int>> grouped) {
         DigestValidator.Require("booleans-solid", !grouped.IsEmpty && grouped.ForAll(static group => group.Value.IsValid && group.Value.IsSolid));
-        return DigestValidator.HashSpan<int>([grouped.Count, ModelingFixtures.Faces(grouped.Map(static group => group.Value)), .. grouped.Bind(static group => group.From)]);
+        return DigestValidator.HashSpan([grouped.Count, ModelingFixtures.Faces(grouped.Map(static group => group.Value)), .. grouped.Bind(static group => group.From)]);
     }
 }

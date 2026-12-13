@@ -86,14 +86,14 @@ public static class DisplayBenchHarness {
     public static SpeedTestResult RunSpeedTest(RhinoView view, SpeedTestOptions options) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.FrameCount, nameof(options));
         ArgumentOutOfRangeException.ThrowIfNegative(options.WarmupFrames, nameof(options));
-        return RhinoBenchHost.OnUiThread(() => {
-            if (options.WarmupFrames > 0)
+        return RhinoBenchHost.Run((
+            from _ in when(options.WarmupFrames > 0, IO.lift(() => {
                 _ = view.SpeedTest(options.WarmupFrames, options.FreezeDrawList, options.Direction, options.AngleDeltaRadians);
-            double elapsed = view.SpeedTest(options.FrameCount, options.FreezeDrawList, options.Direction, options.AngleDeltaRadians);
-            return double.IsFinite(elapsed) && elapsed > 0d
+            })).As()
+            from elapsed in IO.lift(() => view.SpeedTest(options.FrameCount, options.FreezeDrawList, options.Direction, options.AngleDeltaRadians))
+            select double.IsFinite(elapsed) && elapsed > 0d
                 ? new SpeedTestResult(options.FrameCount, options.FreezeDrawList, elapsed)
-                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"RhinoView.SpeedTest returned invalid elapsed seconds: {elapsed}."));
-        });
+                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"RhinoView.SpeedTest returned invalid elapsed seconds: {elapsed}."))).OnUiThread());
     }
 
     // --- [AUDIT]

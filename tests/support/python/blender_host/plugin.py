@@ -9,6 +9,7 @@ import inspect
 from pathlib import Path
 import re
 import sys
+from tempfile import mkdtemp
 from time import monotonic
 from types import MappingProxyType, ModuleType, TracebackType
 from typing import Literal, Protocol
@@ -188,8 +189,7 @@ def record_pre_teardown_peak() -> PeakTelemetry:
     """Keeps the session's highest `bpy.app.memory_usage_undo()` and largest live `bpy.data` ID census, sampled before teardown resets the scene."""
     counts, prior = datablock_counts(), _PEAK.snapshot
     _PEAK.snapshot = PeakTelemetry(
-        undo_memory_bytes=max(bpy.app.memory_usage_undo(), prior.undo_memory_bytes),
-        datablock_counts=counts if sum(counts.values()) >= sum(prior.datablock_counts.values()) else prior.datablock_counts,
+        undo_memory_bytes=max(bpy.app.memory_usage_undo(), prior.undo_memory_bytes), datablock_counts=counts if sum(counts.values()) >= sum(prior.datablock_counts.values()) else prior.datablock_counts
     )
     return _PEAK.snapshot
 
@@ -284,6 +284,8 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "blender_ui: tests requiring a Blender UI window (--enable-event-simulate --no-window-focus)")
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
     config.addinivalue_line("markers", "blender_gpu: benchmarks requiring an explicit hardware graphics backend")
+    if folder := config.getoption("--blender-artifacts"):
+        Path(folder).mkdir(parents=True, exist_ok=True)
     if config.getoption("--blender-mode") in {"bench", "viewport"}:
         active = tuple(name for name in ("randomly", "timeout") if config.pluginmanager.has_plugin(name))
         if active:
@@ -355,9 +357,8 @@ def blender_artifacts(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     raw = request.config.getoption("--blender-artifacts", default=None)
     if not isinstance(raw, str) or not raw:
         return tmp_path
-    folder = Path(raw).resolve() / (_SAFE_NODE.sub("_", request.node.nodeid).strip("_") or "test")
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder
+    label = _SAFE_NODE.sub("_", request.node.name).strip("_")[:64] or "test"
+    return Path(mkdtemp(prefix=f"{label}-", dir=Path(raw).resolve()))
 
 
 @pytest.fixture(scope="session")
@@ -408,11 +409,13 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
 
     def _drain_handler(name: str, entries: list[object]) -> str | None:
         prior = baseline_handlers.get(name, ())
-        extra = tuple(entry for entry in entries if entry not in prior)
-        if not extra:
+        if tuple(map(id, entries)) == tuple(map(id, prior)):
             return None
-        entries[:] = [entry for entry in entries if entry in prior]
-        return f"handlers.{name}: +{len(extra)} leaked ({extra!r})"
+        before, after = (Counter(map(id, handlers)) for handlers in (prior, entries))
+        leaked = sum((after - before).values())
+        removed = sum((before - after).values())
+        entries[:] = prior
+        return f"handlers.{name}: +{leaked} leaked, -{removed} removed" if leaked or removed else f"handlers.{name}: reordered"
 
     try:
         yield
@@ -456,12 +459,12 @@ def camera_scene() -> bpy.types.Scene:
 @pytest.fixture
 def release_benchmark_data() -> Iterator[None]:
     """Releases deliberate benchmark allocations after per-round leak assertions."""
-    before = frozenset((type(block), block.name_full) for block in bpy.data.all_ids)
+    before = frozenset(block.session_uid for block in bpy.data.all_ids)
     counts = datablock_counts()
     try:
         yield
     finally:
-        owned =tuple(block for block in bpy.data.all_ids if (type(block), block.name_full) not in before)
+        owned = tuple(block for block in bpy.data.all_ids if block.session_uid not in before)
         if owned:
             bpy.data.batch_remove(ids=owned)
         assert datablock_counts() == counts

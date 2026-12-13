@@ -24,8 +24,8 @@ public class PlacementsBenchmarks {
     [ParamsSource(nameof(Cases))]
     public PlacementsCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<PlacementsCase> Cases() =>
-        from components in new[] { 102, 1_002 }
+    public static IEnumerable<PlacementsCase> Cases()
+        => from components in new[] { 102, 1_002 }
         from placement in new[] {
             (Label: "tidy", Value: (ObjectPlacement)new ObjectPlacement.Tidy()),
             (Label: "layered", Value: new ObjectPlacement.Layered()),
@@ -59,6 +59,6 @@ public class PlacementsBenchmarks {
     private ulong Settled() {
         Ladder ladder = ProceduralFixtures.Required(_ladder);
         DigestValidator.Require($"{Case.Name}-settled", !Arrange());
-        return DigestValidator.HashSpan<float>([.. ladder.Objects.Bind(id => Optional(ladder.Document.Objects.Find(id)).ToSeq()).Bind(static found => Seq(found.Attributes.Pivot.X, found.Attributes.Pivot.Y))]);
+        return DigestValidator.HashSpan([.. ladder.Objects.Bind(id => Optional(ladder.Document.Objects.Find(id)).ToSeq()).Bind(static found => Seq(found.Attributes.Pivot.X, found.Attributes.Pivot.Y))]);
     }
 }

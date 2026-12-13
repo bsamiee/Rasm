@@ -91,8 +91,8 @@ public static class EffectList {
 
     public static IO<Unit> Edit(RenderSettings settings, Seq<Step<PostEffectCollection>> steps)
         => (from effects in use(Products.Of(() => settings.PostEffects))
-         from edited in Edits.Apply(Stage.InPlace<PostEffectCollection>(), effects, steps)
-         select unit).Bracket();
+            from edited in Edits.Apply(Stage.InPlace<PostEffectCollection>(), effects, steps)
+            select unit).Bracket();
 
     public static Step<PostEffectCollection> Shown(Guid effect, bool on, bool shown)
         => new(effects => Found(effects, effect).Map(data => {
@@ -130,19 +130,19 @@ public static class EffectList {
 
     private static IO<Unit> Synced(RhinoDoc changed)
         => from running in IO.lift(static () => toSeq(s_running.Values).Strict())
-        from tuned in when(!running.IsEmpty,
-            from stored in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static documents => Products.Each(documents.Map(static doc =>
-                RenderSettingsSource.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
-                        held.Traverse(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
-                            .Map(static rows => toHashMap(rows.Somes()))))
-                    .Map(states => (doc.RuntimeSerialNumber, States: states)))))
-            let current = toHashMap(stored)
-            from synced in Products.Each(current.Find(changed.RuntimeSerialNumber).ToSeq().Bind(states => running.Choose(instance =>
-                from text in states.Find(instance.Effect.Id)
-                where instance.Accepts(text) && !current.Values.Exists(other => other.Find(instance.Effect.Id).Exists(instance.Holds))
-                select Products.Accepted(() => instance.Effect.SetParam(StateKey, text)))))
-            select unit).As()
-        select unit;
+           from tuned in when(!running.IsEmpty,
+               from stored in IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments())).Bind(static documents => Products.Each(documents.Map(static doc =>
+                   RenderSettingsSource.Read(doc, static scope => Within(scope.Settings, static (_, held) =>
+                           held.Traverse(static data => ContentField.Unwrapped<string>(() => data.GetParameter(StateKey), StateKey).Map(text => text.Map(stored => (data.Id, stored)))).As()
+                               .Map(static rows => toHashMap(rows.Somes()))))
+                       .Map(states => (doc.RuntimeSerialNumber, States: states)))))
+               let current = toHashMap(stored)
+               from synced in Products.Each(current.Find(changed.RuntimeSerialNumber).ToSeq().Bind(states => running.Choose(instance =>
+                   from text in states.Find(instance.Effect.Id)
+                   where instance.Accepts(text) && !current.Values.Exists(other => other.Find(instance.Effect.Id).Exists(instance.Holds))
+                   select Products.Accepted(() => instance.Effect.SetParam(StateKey, text)))))
+               select unit).As()
+           select unit;
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     internal static extern uint RhinoDocumentId([UnsafeAccessorType("Rhino.Render.Rendering, RhinoCommon")] object rendering);
@@ -166,9 +166,9 @@ public static class EffectList {
 
     private static IO<T> Within<T>(RenderSettings settings, Func<PostEffectCollection, Seq<PostEffectData>, IO<T>> body)
         => (from effects in use(Products.Of(() => settings.PostEffects))
-         from held in Products.Acquired(Products.Many(() => effects, required: false))
-         from value in body(effects, held)
-         select value).Bracket();
+            from held in Products.Acquired(Products.Many(() => effects, required: false))
+            from value in body(effects, held)
+            select value).Bracket();
 
     private static IO<PostEffectData> Found(PostEffectCollection effects, Guid id)
         => Products.Acquired(Products.Many(() => effects, required: false)).Bind(held => IO.lift(held.Find(data => data.Id == id).ToFin(Fault.Of(RhinoReason.Missing, id))));

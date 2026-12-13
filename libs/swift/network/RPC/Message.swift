@@ -74,7 +74,7 @@ private struct EnvelopeHeader {
 extension Message: Decodable where Payload: Decodable, Fault: Decodable {
     init(from decoder: any Decoder) throws(DecodingError) {
         let header = try EnvelopeHeader(from: decoder)
-        body = try DecodingError.converting(at: decoder.codingPath) { () throws -> Body in
+        body = try DecodingError.converting(at: decoder.codingPath) { () throws(any Error) -> Body in
             switch header.kind {
             case .call(let id, let method): try .call(id: id, method: method, params: header.fields.decodeIfPresent(Payload.self, forKey: .params))
             case .result(let id, let chunk): try .result(id: id, value: header.fields.decode(Payload.self, forKey: .result), chunk: chunk)
@@ -132,8 +132,7 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
                         id: id, method: method,
                         trace: Trace(
                             version: header.version?.rawValue, traceId: header.fields.ifPresent(String.self, at: .traceId), spanId: header.fields.ifPresent(String.self, at: .spanId),
-                            sampled: header.fields.ifPresent(Bool.self, at: .sampled)),
-                        request: Self.decodeRequest(method: method, from: header))
+                            sampled: header.fields.ifPresent(Bool.self, at: .sampled)), request: Self.decodeRequest(method: method, from: header))
                 default: .ignored
                 }
             case .result, .failure: .ignored
@@ -204,14 +203,26 @@ private struct MethodContainer<Key: CodingKey>: KeyedDecodingAdapter {
     func decode<Value: Decodable>(_ type: Value.Type, forKey key: Key) throws(DecodingError) -> Value { try params(for: key, decodeEmpty: Value.init(from:)) { try base.decode(type, forKey: $0) } }
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) throws(DecodingError) -> KeyedDecodingContainer<NestedKey> {
-        try params(for: key, decodeEmpty: { (empty: EmptyObjectDecoder) in empty.container(keyedBy: type) }) { try base.nestedContainer(keyedBy: type, forKey: $0) }
+        try params(for: key) { empty in
+            empty.container(keyedBy: type)
+        } decode: { parameter in
+            try base.nestedContainer(keyedBy: type, forKey: parameter)
+        }
     }
 
     func superDecoder() -> any Decoder { MethodDecoder(method: method, fields: base, codingPath: codingPath, userInfo: userInfo) }
 
-    func superDecoder(forKey key: Key) throws(DecodingError) -> any Decoder { try params(for: key, decodeEmpty: { $0 }) { try base.superDecoder(forKey: $0) } }
+    func superDecoder(forKey key: Key) throws(DecodingError) -> any Decoder {
+        try params(for: key) { empty in
+            empty
+        } decode: { parameter in
+            try base.superDecoder(forKey: parameter)
+        }
+    }
 
-    private func params<Value>(for key: Key, decodeEmpty: (EmptyObjectDecoder) throws -> Value, _ decode: (EnvelopeCodingKeys) throws -> Value) throws(DecodingError) -> Value {
+    private func params<Value, EmptyFailure: Error, Failure: Error>(
+        for key: Key, decodeEmpty: (EmptyObjectDecoder) throws(EmptyFailure) -> Value, decode: (EnvelopeCodingKeys) throws(Failure) -> Value
+    ) throws(DecodingError) -> Value {
         let key = try prepareKey(key)
         let empty = try isAbsentOrNil()
         return try DecodingError.converting(at: codingPath) { try empty ? decodeEmpty(emptyObject) : decode(key) }

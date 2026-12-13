@@ -252,22 +252,7 @@ Runners per configuration:
 
 ## [06]-[PATTERNS]
 
-C++ cases pass the GPU interval of each iteration to the timer, alternate prebuilt frames, and check the output once after the loop:
-
-```cpp
-auto convolution(benchmark::State& state) -> void {
-    const auto extent = Extent{static_cast<std::uint32_t>(state.range(0)), static_cast<std::uint32_t>(state.range(1))};
-    auto opened = Gpu_case::open("convolution", extent, frame_seeds).and_then(&Gpu_case::warmed);
-    const auto digest = opened.transform([&](Gpu_case& gpu) {
-        return rasm::bench::measure_gpu(state, [&] { return gpu.submit(gpu.frame(state.iterations() % frame_seeds.size())); });
-    });
-    rasm::bench::verify_oracle(state, opened && digest == opened->warm_digest(), "convolution output differs from its warm digest");
-    state.SetBytesProcessed(state.iterations() * extent.bytes(2));
-    state.SetComplexityN(extent.pixels());
-}
-```
-
-`Gpu_case::open` creates the queue, pipeline, residency set, and frames, `warmed` submits until `gpu_ns` windows agree, `submit` commits one command buffer behind its predecessor and returns its `std::expected<double, std::string>` GPU seconds, and `measure_gpu` calls `SetIterationTime` with each value and `SkipWithError` on the first error. The case registers with `UseManualTime()`.
+C++ cases register with `UseManualTime()` and pass prebuilt frames to `Gpu_case::open`. The harness checks bindings against pipeline reflection before encoding. `Gpu_case::measure` warms until consecutive GPU timing windows agree and groups short frames into submissions. Each submission advances one frame in the rotation and contributes GPU seconds per frame. The last readback must match its frame's complete output digest, and copy cases derive that digest from the source buffer.
 
 Swift cases record `gpu_ns` from the commit feedback of each iteration in the `timed` mode of `docs/benchmarks/swift.md`, keep 2 commits in flight, and warm in setup:
 

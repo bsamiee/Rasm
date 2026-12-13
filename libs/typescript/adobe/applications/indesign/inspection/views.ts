@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import type indesign from 'adobe:indesign';
-import { Effect, Number, Option, Schema, Struct } from 'effect';
+import { Schema, Struct } from 'effect';
 import { preflight } from '#/preflight';
 import { Collection } from '#/scripting/collection';
 import type { Properties } from '#/scripting/properties';
@@ -10,7 +10,6 @@ import { TextSettings } from '#/text/settings';
 
 // --- [DOCUMENT]
 
-class Extent extends Schema.Class<Extent, { readonly brand: unique symbol }>('Extent')(Struct.Record(['top', 'left', 'bottom', 'right'], Schema.Finite)) {}
 const Layer = Schema.TaggedStruct('Layer', {
     index: Schema.Int,
     ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly (keyof indesign.Layer)[], Schema.Boolean),
@@ -31,7 +30,7 @@ const Link = Schema.TaggedStruct('Link', {
 const Page = Schema.TaggedStruct('Page', {
     documentOffset: Schema.Int,
     side: Schema.String,
-    extent: Extent,
+    extent: Schema.Struct(Struct.Record(['top', 'left', 'bottom', 'right'], Schema.Finite)),
     parent: Specifier.Reference,
     appliedMaster: Schema.OptionFromOptionalKey(Specifier.Reference),
     appliedSection: Specifier.Reference,
@@ -57,7 +56,7 @@ const ParagraphAttributes = {
     numberingLevel: Schema.Int,
     bulletChar: Schema.Struct({ characterValue: Schema.Int } satisfies Properties<indesign.Bullet>),
     numberingFormat: Schema.Json,
-    settings: TextSettings.Settings,
+    settings: TextSettings,
 } satisfies Properties<indesign.ParagraphStyle | indesign.Text | indesign.TextDefault, 'settings'>;
 const Document = Schema.TaggedStruct('Document', {
     saved: Schema.Boolean,
@@ -170,7 +169,7 @@ const Text = Schema.TaggedStruct('Text', {
                 appliedConditions: Schema.Array(Specifier.Reference),
                 rubyFlag: Schema.Boolean,
                 rubyString: Schema.String,
-                settings: TextSettings.Settings,
+                settings: TextSettings,
                 differing: Schema.JsonObject,
             } satisfies Properties<indesign.TextStyleRange, 'settings' | 'differing'>),
         ),
@@ -180,16 +179,6 @@ const Text = Schema.TaggedStruct('Text', {
 
 // --- [VIEWS]
 
-class Slice extends Schema.Class<Slice, { readonly brand: unique symbol }>('Slice')({
-    offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
-    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
-}) {
-    static readonly Every = Slice.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
-
-    of<A>(items: readonly A[]): readonly A[] {
-        return items.slice(this.offset, this.limit.pipe(Option.map(Number.sum(this.offset)), Option.getOrUndefined));
-    }
-}
 const Application = Schema.TaggedStruct('Application', {
     version: Schema.String,
     toolBoxTools: Schema.Struct({ currentTool: Schema.String, currentToolName: Schema.String, currentToolHint: Schema.String, tools: Schema.Array(Schema.String) } satisfies Properties<indesign.ToolBox, 'tools'>),
@@ -207,12 +196,11 @@ const Application = Schema.TaggedStruct('Application', {
 } satisfies Properties<indesign.Application, 'current'>);
 const Readings = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Result(Schema.Json, Schema.Defect()) }));
 const View = Schema.Union([Application, Document, Page, Spread, MasterSpread, Layer, Link, Story, Text, Font, ParagraphStyle, CharacterStyle, ObjectStyle, TableStyle, CellStyle, Swatch, Color, Tint, Gradient, MixedInk, MixedInkGroup, preflight.PreflightProcess]).pipe(Schema.toTaggedUnion('_tag'));
-class ObjectView extends Schema.Opaque<ObjectView>()(Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) })) {
-    static readonly View = View;
-    static readonly Readings = Readings;
-}
-class Items extends Schema.Opaque<Items>()(Schema.TaggedStruct('Items', { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) })) {}
+const Inspection = Schema.Union([
+    Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) }),
+    Schema.TaggedStruct('Items', { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) }),
+]).pipe(Schema.toTaggedUnion('_tag'));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Extent, Items, ObjectView, Slice };
+export { Inspection };

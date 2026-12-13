@@ -42,8 +42,8 @@ internal static class LayerStack {
     internal static Seq<LayoutNode> Declared(LayoutNode root) => root.Preorder.Bind(static layout => layout.Layers);
 
     internal static (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) Stacked(
-        LayoutPass pass, Seq<LayoutNode> declared, HashMap<Seq<Key>, Option<SKPoint>> opened, SKRect window, (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) stack) =>
-        declared.Fold(stack, (held, layer) =>
+        LayoutPass pass, Seq<LayoutNode> declared, HashMap<Seq<Key>, Option<SKPoint>> opened, SKRect window, (Seq<LayoutNode> Laid, HashMap<Seq<Key>, LayoutNode> Index, HashMap<Seq<Key>, Place> Places) stack)
+        => declared.Fold(stack, (held, layer) =>
             (from placed in PlacedLayer.Of(layer)
              let opening = opened.Find(layer.Path)
              where placed.Layer.Trigger.IsNone || opening.IsSome
@@ -64,8 +64,8 @@ internal static class LayerStack {
 
     // --- [QUERIES]
 
-    internal static Option<Hosted> Popup(LayoutNode layer, SKRect window) =>
-        from content in layer.Children.Find(static child => !IsScrim(child))
+    internal static Option<Hosted> Popup(LayoutNode layer, SKRect window)
+        => from content in layer.Children.Find(static child => !IsScrim(child))
         let frame = Place.Absolute(content.Frame, layer.Frame.Location)
         where !window.Contains(frame)
         select (Hosted)new Hosted.Popup(content.Corners) { Path = layer.Path, Frame = frame, Clip = frame };

@@ -50,8 +50,8 @@ internal static class PersistenceFixtures {
         return building;
     }
 
-    internal static Seq<Guid> Placed(Building building, int objects, int start, uint seed) =>
-        toSeq(new DeterministicLcg(seed).Generate(objects, (rng, offset) => {
+    internal static Seq<Guid> Placed(Building building, int objects, int start, uint seed)
+        => toSeq(new DeterministicLcg(seed).Generate(objects, (rng, offset) => {
             (Point3d point, DeterministicLcg next) = rng.NextPoint(60d);
             int index = start + offset;
             using ObjectAttributes attributes = new() {
@@ -75,6 +75,6 @@ internal static class PersistenceFixtures {
         return broken.Count;
     }
 
-    internal static ulong Digest(ArchiveGraph graph) =>
-        DigestValidator.HashSpan<int>([graph.Components.VertexCount, graph.Components.EdgeCount, graph.Dangling.Count, .. toSeq(RelationKind.Items).Map(kind => graph.Coverage.Find(kind).IfNone(0))]);
+    internal static ulong Digest(ArchiveGraph graph)
+        => DigestValidator.HashSpan([graph.Components.VertexCount, graph.Components.EdgeCount, graph.Dangling.Count, .. toSeq(RelationKind.Items).Map(kind => graph.Coverage.Find(kind).IfNone(0))]);
 }

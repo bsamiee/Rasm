@@ -6,7 +6,7 @@ execute_process(
     OUTPUT_VARIABLE output
     ERROR_VARIABLE loaded
 )
-if(NOT result STREQUAL "0" AND NOT result STREQUAL "${skip_code}")
+if(NOT result STREQUAL "0")
     message(FATAL_ERROR "Installed consumer failed (${result}):\n${output}\n${loaded}")
 endif()
 
@@ -16,8 +16,3 @@ foreach(name IN ITEMS librasm-denoising librasm-oidn librasm-oidn_core librasm-o
         message(FATAL_ERROR "Expected dyld to load ${prefix}/lib/${name}.dylib. Actual images:\n${loaded}")
     endif()
 endforeach()
-
-if(result STREQUAL "${skip_code}")
-    message(NOTICE "${output}")
-    cmake_language(EXIT ${skip_code})
-endif()

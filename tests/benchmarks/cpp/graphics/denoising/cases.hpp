@@ -8,11 +8,9 @@ namespace rasm::bench::denoising {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <rasm_metal_denoise_quality Quality>
-auto execute(benchmark::State& state) -> void;
+auto execute(benchmark::State& state, rasm_metal_denoise_quality quality) -> void;
 
-template <rasm_metal_denoise_quality Quality>
-auto commit(benchmark::State& state) -> void;
+auto commit(benchmark::State& state, rasm_metal_denoise_quality quality) -> void;
 
 auto pipelined(benchmark::State& state) -> void;
 

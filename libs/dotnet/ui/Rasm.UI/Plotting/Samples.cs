@@ -26,8 +26,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
 
     public Option<AxisRange> Extent => _extent.Value;
 
-    public Option<Samples> Toward(Samples to, float progress) =>
-        Some(to).Filter(other => other.Values.Length == Values.Length).Map(other => {
+    public Option<Samples> Toward(Samples to, float progress)
+        => Some(to).Filter(other => other.Values.Length == Values.Length).Map(other => {
             float[] blended = new float[Values.Length];
             TensorPrimitives.Lerp(Values.Span, other.Values.Span, progress, blended);
             return new Samples(blended);
@@ -55,8 +55,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
         return (start, int.Clamp((int)MathF.Ceiling(float.Max(first, last)) + 2, start, Values.Length));
     }
 
-    internal Seq<(int Start, int End)> Runs((int Start, int End) window, Option<Samples> paired) =>
-        paired.IsNone && TensorPrimitives.IsFiniteAll(Values.Span[window.Start..window.End])
+    internal Seq<(int Start, int End)> Runs((int Start, int End) window, Option<Samples> paired)
+        => paired.IsNone && TensorPrimitives.IsFiniteAll(Values.Span[window.Start..window.End])
             ? [window]
             : toSeq(Enumerable.Range(window.Start, window.End - window.Start).GroupAdjacent(index => float.IsFinite(Values.Span[index]) && paired.ForAll(other => other.At(index).Exists(float.IsFinite)))
                 .Where(static run => run.Key).Select(static run => (run.First(), run.Last() + 1)));
@@ -123,17 +123,17 @@ public sealed partial class Summary : IInterpolated<Summary> {
     public float Upper { get; }
     public float Maximum { get; }
 
-    public static Fin<Summary> Validated(float minimum, float firstQuartile, float median, float thirdQuartile, float maximum) =>
-        Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= firstQuartile && firstQuartile <= median && median <= thirdQuartile && thirdQuartile <= maximum, UIReason.Order, (minimum, firstQuartile, median, thirdQuartile, maximum))
+    public static Fin<Summary> Validated(float minimum, float firstQuartile, float median, float thirdQuartile, float maximum)
+        => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= firstQuartile && firstQuartile <= median && median <= thirdQuartile && thirdQuartile <= maximum, UIReason.Order, (minimum, firstQuartile, median, thirdQuartile, maximum))
             .Map(_ => new Summary(minimum, firstQuartile, median, thirdQuartile, maximum));
 
-    public static Fin<Summary> Of(Samples samples) =>
-        samples.Finite.AsIterableNE().ToFin(Fault.Of(UIReason.Missing, nameof(samples))).Map(static values => values.FiveNumberSummary() switch {
+    public static Fin<Summary> Of(Samples samples)
+        => samples.Finite.AsIterableNE().ToFin(Fault.Of(UIReason.Missing, nameof(samples))).Map(static values => values.FiveNumberSummary() switch {
             var five => new Summary(five[0], five[1], five[2], five[3], five[4]),
         });
 
-    public Option<Summary> Toward(Summary to, float progress) =>
-        Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
+    public Option<Summary> Toward(Summary to, float progress)
+        => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
 }
 
 internal sealed class Indexed(int index, Envelope envelope) : ISpatialData {
@@ -143,21 +143,21 @@ internal sealed class Indexed(int index, Envelope envelope) : ISpatialData {
 
     public ref readonly Envelope Envelope => ref _envelope;
 
-    internal static Option<int> Nearest(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance) =>
-        frame.Plane.Separable ? Grown(tree, frame, local, along, distance, 1f) : Closest(toSeq(tree.Search()).Map(static held => held.Index), distance);
+    internal static Option<int> Nearest(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance)
+        => frame.Plane.Separable ? Grown(tree, frame, local, along, distance, 1f) : Closest(toSeq(tree.Search()).Map(static held => held.Index), distance);
 
-    internal static Option<T> Closest<T>(Seq<T> items, Func<T, float> distance, float reach = float.PositiveInfinity) =>
-        toSeq(items.Map(item => (Item: item, Distance: distance(item))).Filter(held => float.IsFinite(held.Distance) && held.Distance <= reach).MinItemsBy(static held => held.Distance)).Head.Map(static held => held.Item);
+    internal static Option<T> Closest<T>(Seq<T> items, Func<T, float> distance, float reach = float.PositiveInfinity)
+        => toSeq(items.Map(item => (Item: item, Distance: distance(item))).Filter(held => float.IsFinite(held.Distance) && held.Distance <= reach).MinItemsBy(static held => held.Distance)).Head.Map(static held => held.Item);
 
-    private static Option<int> Grown(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance, float reach) =>
-        Boxed(frame, local, along, reach).Bind(box => Closest(toSeq(tree.Search(in box)).Map(static held => held.Index), distance).Match(
+    private static Option<int> Grown(RBush<Indexed> tree, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, Func<int, float> distance, float reach)
+        => Boxed(frame, local, along, reach).Bind(box => Closest(toSeq(tree.Search(in box)).Map(static held => held.Index), distance).Match(
             Some: index => distance(index) <= reach ? Some(index) : Grown(tree, frame, local, along, distance, distance(index)),
             None: () => box.Contains(tree.Envelope) ? None : Grown(tree, frame, local, along, distance, 2f * reach)));
 
     private static Option<Envelope> Boxed(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along, float reach) {
         Vector2 offset = along.Match(Some: axis => axis.With(Vector2.Zero, reach), None: () => new Vector2(reach));
-        (double Low, double High) Bound(PhysicalAxis dimension, float one, float two) =>
-            along.Exists(axis => axis.Cross == dimension) ? (double.NegativeInfinity, double.PositiveInfinity) : (float.Min(one, two), float.Max(one, two));
+        (double Low, double High) Bound(PhysicalAxis dimension, float one, float two)
+            => along.Exists(axis => axis.Cross == dimension) ? (double.NegativeInfinity, double.PositiveInfinity) : (float.Min(one, two), float.Max(one, two));
         return from low in frame.Valued(local - (SKPoint)offset)
                from high in frame.Valued(local + (SKPoint)offset)
                select (Bound(PhysicalAxis.Horizontal, low.X, high.X), Bound(PhysicalAxis.Vertical, low.Y, high.Y)) switch {

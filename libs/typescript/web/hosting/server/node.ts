@@ -4,7 +4,7 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, type Predicate, Record, Schedule, Schema } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, type Predicate, Record, Result, Schedule, Schema } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { PersistedQueue, RateLimiter } from 'effect/persistence';
@@ -12,6 +12,16 @@ import { App } from '#/app';
 import { HostingError } from '#/errors';
 import { Renderer } from '#/html/renderer';
 import { Mount } from '#/mount';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Listen = Config.schema(
+    Schema.Struct({ HOST: Schema.optionalKey(Schema.NonEmptyString), PORT: Schema.Port }).check(
+        Schema.makeFilter(({ HOST, PORT }) => PORT !== 0 || (HOST !== undefined && Result.match(NetAddress.ipFromString(HOST), { onSuccess: NetAddress.isLoopback, onFailure: Function.constFalse })), {
+            expected: 'a nonzero port or port 0 with an explicit loopback IP address',
+        }),
+    ),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -74,7 +84,7 @@ const serve = Function.flow(
                     ),
                 }),
             Layer.tap(() => Effect.addFinalizer(() => draining)),
-            Layer.provide(layerConfig(createServer, { port: Config.Port('PORT'), host: Config.NonEmptyString('HOST').pipe(Config.withDefault(undefined)), gracefulShutdownTimeout: Config.succeed(options.gracefulShutdownTimeout) })),
+            Layer.provide(layerConfig(createServer, Listen.pipe(Config.map(({ HOST, PORT }) => ({ host: HOST, port: PORT, gracefulShutdownTimeout: options.gracefulShutdownTimeout }))))),
             Layer.provide(NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))))),
             Layer.launch,
         ),

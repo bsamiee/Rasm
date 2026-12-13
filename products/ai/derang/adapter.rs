@@ -184,12 +184,10 @@ pub(crate) struct Environment {
 #[derive(Debug, derive_more::Display)]
 pub(crate) enum Transport {
     Tcp(SocketAddr),
-    Stdio(Invocation),
     #[display("{invocation}")]
-    Server {
+    Process {
         invocation: Invocation,
-        announcement: &'static str,
-        temporary: TempDir,
+        server: Option<(&'static str, TempDir)>,
     },
 }
 
@@ -385,11 +383,7 @@ impl Environment {
     }
 
     async fn has_program(&self, name: &'static str) -> Result<bool, DerangError> {
-        match self.program(name).await {
-            Ok(_) => Ok(true),
-            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(false),
-            Err(error) => Err(error),
-        }
+        self.program(name).await.map(|_| true).or_else(|error| matches!(error, DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })).then_some(false).ok_or(error))
     }
 
     async fn interpreter(&self, python: Option<&Utf8Path>, script: Option<&Utf8Path>) -> Result<Utf8PathBuf, DerangError> {
@@ -481,7 +475,8 @@ impl Environment {
     }
 
     async fn transport(&mut self, language: Language, interpreter: Option<&Utf8Path>) -> Result<(Transport, Option<Row>), DerangError> {
-        Ok(match language {
+        let direct = |program: Utf8PathBuf| Invocation::new(program.as_str(), iter::empty::<&str>());
+        let (invocation, server, report) = match language {
             Language::Javascript => {
                 let server = self.program("js-debug").await?;
                 let invocation = Invocation::new(server.as_str(), ["0", Ipv4Addr::LOCALHOST.to_string().as_str()]);
@@ -489,33 +484,30 @@ impl Environment {
                     .prefix("derang-")
                     .tempdir_in(["TMPDIR", "TEMP"].iter().find_map(|name| self.variables.get(OsStr::new(name))).map_or_else(|| Path::new("/tmp"), Path::new))?;
                 self.variables.insert("TMPDIR".into(), temporary.path().into());
-                (Transport::Server { invocation, announcement: "Debug server listening at ", temporary }, None)
+                (invocation, Some(("Debug server listening at ", temporary)), None)
             }
             Language::Python => {
                 let Debugpy { python, version: (major, minor), .. } = self.debugpy(interpreter).await?;
                 let row = interpreter.map(|found| Row::new(["python"]).value(found).facts([format_args!("{major}.{minor}")]));
-                (Transport::Stdio(Invocation::new(python.as_str(), ["-m", "debugpy.adapter"])), row)
+                (Invocation::new(python.as_str(), ["-m", "debugpy.adapter"]), None, row)
             }
             Language::Dotnet => {
                 let limit = HANDSHAKE.as_millis().to_string();
                 self.variables.extend(["DNCDBG_STARTUP_TIMEOUT", "DNCDBG_DAP_REQUEST_TIMEOUT"].map(|name| (name.into(), limit.clone().into())));
-                let binary = self.program("dncdbg").await?;
-                (Transport::Stdio(Invocation::new(binary.as_str(), iter::empty::<&str>())), None)
+                (direct(self.program("dncdbg").await?), None, None)
             }
             Language::Cpp => {
-                let invocation = match self.program("lldb-dap").await {
-                    Ok(binary) => Ok(Invocation::new(binary.as_str(), iter::empty::<&str>())),
-                    #[cfg(target_os = "macos")]
-                    Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(Invocation::new("xcrun", ["lldb-dap"])),
-                    Err(error) => Err(error),
+                let selected = self.program("lldb-dap").await.map(direct);
+                let invocation = cfg_select! {
+                    target_os = "macos" => selected.or_else(|error| {
+                        matches!(error, DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })).then(|| Invocation::new("xcrun", ["lldb-dap"])).ok_or(error)
+                    }),
+                    _ => selected,
                 }?;
-                (Transport::Stdio(invocation), None)
+                (invocation, None, None)
             }
-            Language::Swift => (Transport::Stdio(Invocation::new("xcrun", ["lldb-dap"])), None),
-            Language::Rust => {
-                let binary = self.program("codelldb").await?;
-                (Transport::Stdio(Invocation::new(binary.as_str(), iter::empty::<&str>())), None)
-            }
+            Language::Swift => (Invocation::new("xcrun", ["lldb-dap"]), None, None),
+            Language::Rust => (direct(self.program("codelldb").await?), None, None),
             Language::Extendscript => {
                 let codes = CODE.iter().format_with(", ", |code, write| write(&format_args!("'{code}'")));
                 let urls = format!("[{codes}].map((code) => $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier(code))");
@@ -528,9 +520,10 @@ impl Environment {
                 self.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
                 self.folder = env!("CARGO_MANIFEST_DIR").into();
                 let started = "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugSession }) => ExtendScriptDebugSession.start())";
-                (Transport::Stdio(Invocation::new(&helper, ["-e", started])), None)
+                (Invocation::new(&helper, ["-e", started]), None, None)
             }
-        })
+        };
+        Ok((Transport::Process { invocation, server }, report))
     }
 
     async fn toolchain(&mut self, binary: Option<&Utf8Path>) -> Result<(Option<Value>, Option<Row>), DerangError> {

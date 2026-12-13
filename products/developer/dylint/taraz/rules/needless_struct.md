@@ -1,6 +1,6 @@
 # [NEEDLESS_STRUCT]
 
-Reports crate-private one-field structs with no impl beyond `Debug` that every use builds or destructures whole.
+Reports crate-private one-field records that every use builds or destructures whole. A derived `Debug` is the only implementation these records can carry.
 
 ## [01]-[REASON]
 
@@ -10,7 +10,7 @@ One-field structs with no impl beyond `Debug`, built and destructured whole at e
 
 ```rust
 #[derive(Debug)]
-struct Window(Range<u32>);
+struct Window { range: Range<u32> }
 ```
 
 ```rust

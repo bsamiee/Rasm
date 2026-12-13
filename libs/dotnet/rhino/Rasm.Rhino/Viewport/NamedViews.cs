@@ -95,7 +95,7 @@ public static class NamedViews {
 
     internal static IO<NamedWrite> Staged(RhinoDoc doc, string name, Func<RhinoViewport> copy, Func<RhinoViewport, ViewInfo, IO<Unit>> stage, [CallerMemberName] string action = "")
         => Products.Transfer(copy, held =>
-            use(() => new ViewInfo(held)).Bind(view => stage(held, view)).Bracket().Bind(staged => Written(doc, name, use(() => new ViewInfo(held) { Name = name }).Bind(view => Added(doc, view)).Bracket(), action)));
+            use(() => new ViewInfo(held)).Bind(view => stage(held, view)).Bracket().Bind(_ => Written(doc, name, use(() => new ViewInfo(held) { Name = name }).Bind(view => Added(doc, view)).Bracket(), action)));
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
         => Rows(doc, view => moves.Find(view.DisplayModeId).Traverse(target => IO.lift(() => { view.DisplayModeId = target; }) >> Added(doc, view)).As()).Map(unit);

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Drawing;
+using System.Globalization;
 using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -11,6 +12,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.Imaging.Tests;
 
@@ -80,7 +82,13 @@ public sealed class DocumentPsdTests : IDisposable {
 
         byte[] baseRedCompressed = reader.ReadBytes((int)parsed[0].ChannelLengths[1]);
         byte[] baseRedRaw = DecompressZlib(baseRedCompressed.AsSpan(2));
-        float decodedRed = DecodeFirstBigEndian(baseRedRaw, depth);
+        Assert.Equal(extent.Width * extent.Height * sampleBytes, baseRedRaw.Length);
+        float decodedRed = sampleBytes switch {
+            sizeof(byte) when baseRedRaw is [var sample, ..] => (float)sample / byte.MaxValue,
+            sizeof(ushort) when BinaryPrimitives.TryReadUInt16BigEndian(baseRedRaw, out ushort sample) => (float)sample / ushort.MaxValue,
+            sizeof(float) when BinaryPrimitives.TryReadSingleBigEndian(baseRedRaw, out float sample) => sample,
+            _ => throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"Could not read a {sampleBytes}-byte sample from the red channel")),
+        };
         Assert.Equal(0.25f, decodedRed, depth == OutputDepth.UInt8 ? 1e-2f : 1e-4f);
     }
 
@@ -113,9 +121,7 @@ public sealed class DocumentPsdTests : IDisposable {
         => new(Point.Empty, extent, extent, block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));
 
     private static byte[] ReadTag37724(string path) {
-        using Tiff tiff = Tiff.Open(path, "r");
-        TiffFieldInfo[] custom = [new((TiffTag)37724, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData")];
-        tiff.MergeFieldInfo(custom, 1);
+        using Tiff tiff = TiffTests.OpenTagged(path, new TiffFieldInfo((TiffTag)37724, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData"));
         FieldValue[] field = tiff.GetField((TiffTag)37724);
         Assert.NotNull(field);
         return field[1].GetBytes();
@@ -158,11 +164,4 @@ public sealed class DocumentPsdTests : IDisposable {
         zlib.CopyTo(output);
         return output.ToArray();
     }
-
-    private static float DecodeFirstBigEndian(ReadOnlySpan<byte> raw, OutputDepth depth)
-        => depth.Bits switch {
-            8 => raw[0] / 255f,
-            16 => BinaryPrimitives.ReadUInt16BigEndian(raw) / 65535f,
-            _ => BinaryPrimitives.ReadSingleBigEndian(raw),
-        };
 }

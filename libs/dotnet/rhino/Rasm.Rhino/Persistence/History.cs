@@ -17,7 +17,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 
     // --- [TRANSITIONS]
 
-    public static ValueHistory Empty { get; } = new([], []);
+    public static ValueHistory Initial { get; } = new([], []);
 
     internal ValueHistory Swapped => new(Undone, Done);
 
@@ -43,7 +43,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
 
     public Option<ValueSet> Toward(long serial)
         => Done.Find(entry => entry.Serial == serial)
-            .Map(_ => Done.TakeWhile(entry => entry.Serial >= serial).Fold(ValueDiff.Empty, static (later, entry) => entry.Diff.Then(later)).Inverse().After());
+            .Map(_ => Done.TakeWhile(entry => entry.Serial >= serial).Fold(ValueDiff.Unchanged, static (later, entry) => entry.Diff.Then(later)).Inverse().After());
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -83,7 +83,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
     public IO<ValueHistory> History
         => from histories in Scope.Histories
         from held in histories.ValueIO
-        select held.Find(Id).IfNone(ValueHistory.Empty);
+        select held.Find(Id).IfNone(ValueHistory.Initial);
 
     // --- [WRITES]
 
@@ -115,7 +115,7 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     private IO<Unit> Updated(Func<ValueHistory, ValueHistory> step)
         => from histories in Scope.Histories
-        from swapped in histories.SwapIO(held => held.AddOrUpdate(Id, step(held.Find(Id).IfNone(ValueHistory.Empty))))
+        from swapped in histories.SwapIO(held => held.AddOrUpdate(Id, step(held.Find(Id).IfNone(ValueHistory.Initial))))
         select unit;
 
     // --- [STEPS]
@@ -142,5 +142,5 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
             entry => Commit(entry.Diff.Inverse().After().Scoped(Some(IterableNE.singleton(key))), []));
 
     private IO<ValueDiff> Taken(Func<ValueHistory, Option<HistoryEntry>> entry, Func<HistoryEntry, IO<ValueDiff>> step)
-        => History.Bind(history => entry(history).Match(Some: step, None: static () => IO.pure(ValueDiff.Empty)));
+        => History.Bind(history => entry(history).Match(Some: step, None: static () => IO.pure(ValueDiff.Unchanged)));
 }

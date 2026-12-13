@@ -23,8 +23,6 @@ extern crate rustc_type_ir;
 use core::fmt::{self, Display, Formatter};
 use core::{iter, mem};
 use std::env::{self, VarError};
-use std::ffi::OsStr;
-use std::path::Path;
 use std::sync::Arc;
 
 use clippy_utils::consts::ConstEvalCtxt;
@@ -218,11 +216,12 @@ fn emit(cx: &LateContext<'_>, lint: &'static Lint, node: HirId, span: impl Into<
     span_lint_hir_and_then(cx, lint, node, span, message, |diag| {
         decorate(diag);
         _ = diag.help(format!(
-            "for further information visit {}/blob/{}@{}/{}",
+            "for further information visit {}/blob/{}@{}/{}/{}.md",
             env!("CARGO_PKG_REPOSITORY"),
             env!("CARGO_CRATE_NAME"),
             env!("CARGO_PKG_VERSION"),
-            Path::new(file!()).with_file_name("rules").join(lint.name_lower()).with_extension("md").iter().map(OsStr::to_string_lossy).join("/"),
+            file!().split(['/', '\\']).dropping_back(1).chain(["rules"]).format("/"),
+            lint.name_lower(),
         ));
     });
 }
@@ -618,8 +617,8 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::assertions_outside_tests::Pass::new(tcx))));
     store.register_lints(&expressions::explicit_iter_chain_zip::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::explicit_iter_chain_zip::Pass::new(tcx))));
-    store.register_lints(&expressions::nested_logic::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::nested_logic::Pass::new(tcx))));
+    store.register_lints(&expressions::reflexive_assertion::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::reflexive_assertion::Pass::new(tcx))));
     store.register_lints(&expressions::redundant_clone_in_closure::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::redundant_clone_in_closure::Pass::new(tcx))));
     store.register_lints(&expressions::statement_control_flow::Pass::lint_vec());
@@ -642,7 +641,10 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&macros::renamed_function_params_in_macro::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(macros::renamed_function_params_in_macro::Pass::new(tcx))));
     store.register_lints(&macros::restriction_in_macro::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(macros::restriction_in_macro::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new({
+        let format_args = format_args.clone();
+        move |tcx: TyCtxt<'_>| Box::new(macros::restriction_in_macro::Pass::new(tcx, format_args.clone()))
+    }));
     store.register_lints(&manual::manual_anonymous_impl::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_anonymous_impl::Pass::new(tcx, stable))));
     store.register_lints(&manual::manual_bool_toggle::Pass::lint_vec());

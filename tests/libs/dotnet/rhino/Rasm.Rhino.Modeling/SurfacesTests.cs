@@ -57,8 +57,8 @@ public sealed class SurfacesTests {
     [InlineData(2, 1, 21d)]
     [InlineData(1, 2, 12d)]
     [InlineData(0, 3, 3d)]
-    public void JetFindsEachMixedPartialAtItsTriangularIndex(int du, int dv, double expected) =>
-        Assert.Equal(Some(new Vector3d(expected, 0d, 0d)), IndexedJet().Partial(du, dv));
+    public void JetFindsEachMixedPartialAtItsTriangularIndex(int du, int dv, double expected)
+        => Assert.Equal(Some(new Vector3d(expected, 0d, 0d)), IndexedJet().Partial(du, dv));
 
     [Theory]
     [InlineData(0, 0)]
@@ -67,8 +67,8 @@ public sealed class SurfacesTests {
     [InlineData(3, 1)]
     [InlineData(0, 4)]
     [InlineData(int.MaxValue, int.MaxValue)]
-    public void JetHasNoDerivativeOfZeroNegativeOrUnsampledOrder(int du, int dv) =>
-        Assert.True(IndexedJet().Partial(du, dv).IsNone);
+    public void JetHasNoDerivativeOfZeroNegativeOrUnsampledOrder(int du, int dv)
+        => Assert.True(IndexedJet().Partial(du, dv).IsNone);
 
     [Fact]
     public async Task HermiteSurfaceReproducesTheQuadraticPointTangentsAndMixedPartialsBetweenStations() {
@@ -98,7 +98,7 @@ public sealed class SurfacesTests {
     [InlineData(0.5, 2.001)]
     public async Task JetRejectsCoordinatesOutsideEitherIndependentDomain(double u, double v) {
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 1d), new Interval(0d, 2d));
-        Assert.Equal(RhinoReason.OutOfRange, ((await SurfaceEvaluation.Jet(plane, new Point2d(u, v), 1).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
+        Assert.Equal(RhinoReason.OutOfRange, (await SurfaceEvaluation.Jet(plane, new Point2d(u, v), 1).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [ISOCURVES]
@@ -183,8 +183,8 @@ public sealed class SurfacesTests {
     // --- [LOWERINGS]
 
     [Fact]
-    public Task HyperboloidSatisfiesItsImplicitEquationAfterRigidPlacement() =>
-        ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Offset, ModelGrid.Turn).SampleAsync(static async (waist, axial, offset, turn) => {
+    public Task HyperboloidSatisfiesItsImplicitEquationAfterRigidPlacement()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Offset, ModelGrid.Turn).SampleAsync(static async (waist, axial, offset, turn) => {
             Transform frameTransform = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
             Plane frame = new(frameTransform * Point3d.Origin, frameTransform * Vector3d.XAxis, frameTransform * Vector3d.YAxis);
             using RevSurface surface = await RhinoHost.RunAsync(SurfaceConstruction.Hyperboloid(frame, waist, axial, new Interval(-2d, 3d)));
@@ -226,6 +226,6 @@ public sealed class SurfacesTests {
 
     private static Point3d Quadratic(double u, double v) => new(u, v, (2d * u * u) + (3d * u * v) + (5d * v * v));
 
-    private static void AssertPartial(SurfaceJet jet, int du, int dv, Vector3d expected) =>
-        jet.Partial(du, dv).Match(Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon), None: () => Assert.Fail(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));
+    private static void AssertPartial(SurfaceJet jet, int du, int dv, Vector3d expected)
+        => jet.Partial(du, dv).Match(Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon), None: () => Assert.Fail(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));
 }

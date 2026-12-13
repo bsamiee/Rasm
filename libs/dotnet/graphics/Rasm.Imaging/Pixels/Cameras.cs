@@ -15,8 +15,8 @@ public sealed partial class ViewWindow {
 
     public Fin<ViewWindow> Raised(float height) => Validated(Center + new Vector2(0f, height), Size);
 
-    public static Fin<ViewWindow> Validated(Vector2 center, Vector2 size) =>
-        Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center) & Vector2.IsFinite(size) & Vector2.GreaterThan(size, Vector2.Zero)), ImagingReason.Range, (center, size))
+    public static Fin<ViewWindow> Validated(Vector2 center, Vector2 size)
+        => Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center) & Vector2.IsFinite(size) & Vector2.GreaterThan(size, Vector2.Zero)), ImagingReason.Range, (center, size))
             .Map(_ => new ViewWindow(center, size));
 }
 
@@ -26,8 +26,8 @@ public sealed partial class LensFocus {
     public Length FocusDistance { get; }
     public double FNumber { get; }
 
-    public static Fin<LensFocus> Validated(Length focalLength, Length focusDistance, double fNumber) =>
-        Fault.Unless(
+    public static Fin<LensFocus> Validated(Length focalLength, Length focusDistance, double fNumber)
+        => Fault.Unless(
                 focalLength > Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber > 0d && double.IsFinite(fNumber),
                 ImagingReason.Range, (focalLength, focusDistance, fNumber))
             .Map(_ => new LensFocus(focalLength, focusDistance, fNumber));
@@ -42,16 +42,16 @@ public sealed partial class LensDistortion {
     public double P2 { get; }
     public double K3 { get; }
 
-    public double Fold =>
-        1d / FindRoots.Polynomial([7d * K3, 5d * K2, 3d * K1, 1d])
+    public double Fold
+        => 1d / FindRoots.Polynomial([7d * K3, 5d * K2, 3d * K1, 1d])
             .Where(static root => root.Real > 0d && double.Abs(root.Imaginary) <= Precision.PositiveSinglePrecision * root.Real)
             .Select(static root => root.Real).Append(0d).Max();
 
-    public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3) =>
-        TryCreate(k1, k2, p1, p2, k3, out LensDistortion? lens, out Fault<ImagingReason>? fault) ? lens : fault;
+    public static Fin<LensDistortion> Validated(double k1, double k2, double p1, double p2, double k3)
+        => TryCreate(k1, k2, p1, p2, k3, out LensDistortion? lens, out Fault<ImagingReason>? fault) ? lens : fault;
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref double k1, ref double k2, ref double p1, ref double p2, ref double k3) =>
-        validationError = Seq(k1, k2, p1, p2, k3).ForAll(static coefficient => float.IsFinite((float)coefficient)) ? null : Fault.Of(ImagingReason.Range, (k1, k2, p1, p2, k3));
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref double k1, ref double k2, ref double p1, ref double p2, ref double k3)
+        => validationError = Seq(k1, k2, p1, p2, k3).ForAll(static coefficient => float.IsFinite((float)coefficient)) ? null : Fault.Of(ImagingReason.Range, (k1, k2, p1, p2, k3));
 }
 
 public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensFocus> Focus) {

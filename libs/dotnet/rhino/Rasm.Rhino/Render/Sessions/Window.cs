@@ -149,7 +149,7 @@ public sealed class RenderWindowScope {
     [SupportedOSPlatform("macos")]
     public unsafe IO<Unit> Add(RenderChannel.Custom channel)
         => Use(window =>
-            Fault.Unless(channel.PixelSize > 0, RhinoReason.OutOfRange, channel).Bind(valid => Native.Invoke<Unit>(channel, (_, _) => NativeMethods.rasm_rhino_render_window_channel_add((void*)ConstPointer(window), channel.Id, (uint)channel.PixelSize))), onUiThread: true);
+            Fault.Unless(channel.PixelSize > 0, RhinoReason.OutOfRange, channel).Bind(_ => Native.Invoke<Unit>(channel, (_, _) => NativeMethods.rasm_rhino_render_window_channel_add((void*)ConstPointer(window), channel.Id, (uint)channel.PixelSize))), onUiThread: true);
 
     private static Seq<RenderWindow.StandardChannels> Known(RenderWindow.StandardChannels[] channels)
         => toSeq(channels).Filter(static channel => channel is not RenderWindow.StandardChannels.None).Strict();
@@ -158,7 +158,7 @@ public sealed class RenderWindowScope {
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel)
         => Use(window =>
-            (channel is RenderWindow.StandardChannels.RGBA ? Seq(channel) : Channels.Components(channel)).TraverseM(part => ReadStandard(window, part)).As().Bind(parts => Channels.Widened(parts)));
+            (channel is RenderWindow.StandardChannels.RGBA ? Seq(channel) : Channels.Components(channel)).TraverseM(part => ReadStandard(window, part)).As().Bind(Channels.Widened));
 
     [SupportedOSPlatform("macos")]
     public unsafe IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Rectangle region)
@@ -168,7 +168,7 @@ public sealed class RenderWindowScope {
     [SupportedOSPlatform("macos")]
     public unsafe IO<Unit> Write(RenderChannel channel, Rectangle region, ReadOnlyMemory<byte> pixels, int stride)
         => Use(window =>
-            Fault.Unless(channel.PixelBytes > 0 && stride > 0, RhinoReason.OutOfRange, (channel, stride)).Bind(valid => Native.Invoke<Unit>(channel, (_, _) => {
+            Fault.Unless(channel.PixelBytes > 0 && stride > 0, RhinoReason.OutOfRange, (channel, stride)).Bind(_ => Native.Invoke<Unit>(channel, (_, _) => {
                 rasm_rhino_pixel_buffer buffer = Channels.Buffer(region, channel.PixelBytes, stride, pixels.Length);
                 fixed (byte* first = pixels.Span)
                     return NativeMethods.rasm_rhino_render_window_channel_write((void*)ConstPointer(window), channel.Id, &buffer, first);
@@ -230,13 +230,16 @@ public sealed class RenderWindowScope {
         IO<T> work = IO.lift(() => {
             RenderWindow? window = _borrowed ?? _owned?.Window;
             bool retained = false;
-            try {
+            try
+            {
                 ObjectDisposedException.ThrowIf(window is null, this);
                 _owned?.DangerousAddRef(ref retained);
-                return Fault.Unless(ConstPointer(window) != nint.Zero, RhinoReason.Unavailable, typeof(RenderWindowScope)).Bind(live => operate(window));
-            } catch (ObjectDisposedException) when (_owned is not null && !retained) {
+                return Fault.Unless(ConstPointer(window) != nint.Zero, RhinoReason.Unavailable, typeof(RenderWindowScope)).Bind(_ => operate(window));
+            } catch (ObjectDisposedException) when (_owned is not null && !retained)
+            {
                 return Fault.Of(RhinoReason.Unavailable, typeof(RenderWindowScope));
-            } finally {
+            } finally
+            {
                 if (retained)
                     _owned!.DangerousRelease();
                 GC.KeepAlive(window);

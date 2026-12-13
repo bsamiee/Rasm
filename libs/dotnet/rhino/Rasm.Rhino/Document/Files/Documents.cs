@@ -162,7 +162,7 @@ public static class Documents {
             from shown in use(() => NSWindow.Notifications.ObserveDidBecomeMain((_, _) => Session.Run(changed)))
             from closed in use(() => NSWindow.Notifications.ObserveWillClose((_, _) => Session.Run(changed)))
             from initial in changed
-            from found in IO.liftAsync(environment => changes.WaitAsync(environment.Token).ToUnit()).Bind(notified => IO.lift(() => Available(model, path)).OnUiThread()).RepeatUntil(static current => current.IsSome)
+            from found in IO.liftAsync(environment => changes.WaitAsync(environment.Token).ToUnit()).Bind(_ => IO.lift(() => Available(model, path)).OnUiThread()).RepeatUntil(static current => current.IsSome)
             from doc in IO.lift(found.ToFin())
             select doc).Bracket();
 

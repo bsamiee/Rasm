@@ -46,8 +46,8 @@ public sealed class ExpectTests {
     // --- [FAILED_ALL]
 
     [Fact]
-    public void FailedAllCollectsEveryMatchingLeafAcrossNestedManyErrors() =>
-        Gen.Int[1, 6].Select(Gen.Int[0, 4]).Sample(static (matchingCount, noiseCount) => {
+    public void FailedAllCollectsEveryMatchingLeafAcrossNestedManyErrors()
+        => Gen.Int[1, 6].Select(Gen.Int[0, 4]).Sample(static (matchingCount, noiseCount) => {
             Seq<Fault<ProbeReason>> matching = toSeq(Enumerable.Range(0, matchingCount).Select(static index => Fault.Of(ProbeReason.Invalid, index, index))).Strict();
             Seq<Error> matched = matching.Map<Error>(static fault => fault).Strict();
             Seq<Error> noise = toSeq(Enumerable.Range(0, noiseCount).Select(static index => (Error)Fault.Of(OtherReason.Denied, index))).Strict();
@@ -89,7 +89,7 @@ public sealed class ExpectTests {
         Assert.Same(fault, (await IO.fail<int>(Error.Many(Error.New("other"), fault)).RequireFailureAsync()).Single<Fault<ProbeReason>>());
         Assert.Same(fault, await Expect.FailReasonAsync(IO.fail<int>(Error.Many(Error.New("other"), fault)), ProbeReason.Taken));
         InvalidOperationException thrown = new("boom");
-        Assert.Same(thrown, ((await IO.lift<int>(() => throw thrown).RequireFailureAsync()).Single<Error>()).ToException());
+        Assert.Same(thrown, (await IO.lift<int>(() => throw thrown).RequireFailureAsync()).Single<Error>().ToException());
         await Assert.ThrowsAsync<FailException>(static () => IO.pure(1).RequireFailureAsync());
     }
 }

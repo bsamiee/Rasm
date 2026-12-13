@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from rasm.blender_host.bench.scenes import build_turntable_scene, digest_scene_geometry, wait_shaders_headless
+from rasm.blender_host.bench.scenes import build_turntable_scene, digest_scene_geometry
 from rasm.blender_host.pixels import assert_non_black, read_exr
 from rasm.blender_host.plugin import UiPump
 from rasm.testing import settled
@@ -35,7 +35,7 @@ _SIZES = (pytest.param(1920, 1080, id="size=1920x1080"), pytest.param(3840, 2160
 
 @pytest.mark.parametrize("width,height", _SIZES)
 def test_eevee_offscreen(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, blender_artifacts: Path, width: int, height: int) -> None:
-    """Measures one Darkroom render of a graded EEVEE turntable frame, the next frame set and every shader job settled in setup, the result saved and read back outside the rounds."""
+    """Measures a Darkroom EEVEE turntable render after two warmup renders compile the scene's shaders, with EXR readback outside the rounds."""
     build_turntable_scene(camera_scene, object_count=_OBJECTS, frame_count=_TURNTABLE)
     camera_scene.render.engine = "BLENDER_EEVEE"
     camera_scene.render.resolution_x, camera_scene.render.resolution_y = width, height
@@ -44,7 +44,6 @@ def test_eevee_offscreen(benchmark: BenchmarkFixture, darkroom: SimpleNamespace,
 
     def advanced() -> None:
         camera_scene.frame_set(camera_scene.frame_current % _TURNTABLE + 1)
-        wait_shaders_headless()
 
     rendered = partial(darkroom.catalog.render.rendered, darkroom.identity, camera_scene, darkroom.render.RenderCall(review=False))
     assert settled(benchmark.pedantic(rendered, setup=advanced, rounds=30, warmup_rounds=2)) == {"FINISHED"}

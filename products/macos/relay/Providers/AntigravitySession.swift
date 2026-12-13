@@ -4,12 +4,12 @@ internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
+internal import Hosting
 internal import Logging
 internal import Processes
 internal import RPC
 internal import Subprocess
 internal import System
-internal import Hosting
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -126,9 +126,9 @@ nonisolated struct AntigravitySession: Sendable {
                     case nil: try await Task.withTimeout(Self.planGrace) { () async throws(AccountError) in try await Self.waitForReading(frame, watching: watched, includesPlan: true) } ?? first
                     }
                 } against: { () async throws(AccountError) in
-                    do throws(ProcessError) {
-                        try await invocation.run(input: .fileDescriptor(secondary, closeAfterSpawningProcess: false), output: .discarded, error: .discarded) { _ in }
-                    } catch { throw Self.processFailure(error) }
+                    do throws(ProcessError) { try await invocation.run(input: .fileDescriptor(secondary, closeAfterSpawningProcess: false), output: .discarded, error: .discarded) { _ in } } catch {
+                        throw Self.processFailure(error)
+                    }
                     return switch try Self.reading(from: frame) {
                     case let reading?: reading
                     case nil: throw AccountError(.usageUnavailable(.antigravity))
@@ -196,16 +196,15 @@ nonisolated struct AntigravitySession: Sendable {
     private func acp<Value: Sendable>(
         in directory: URL, timeout: Duration, isolated: Bool = false, _ body: @escaping @Sendable (RPCConnection<ACPMethod, AccountError>) async throws(AccountError) -> Value
     ) async throws(AccountError) -> Value {
-        let executable: FilePath
-        do throws(SubprocessError) { executable = try await Self.executable.resolveExecutablePath(in: .custom(environment)) } catch {
-            throw Self.processFailure(ProcessError(.subprocess(error)))
-        }
+        let executable = try await Result { () async throws(SubprocessError) in try await Self.executable.resolveExecutablePath(in: .custom(environment)) }.mapError { failure in
+            Self.processFailure(ProcessError(.subprocess(failure)))
+        }.get()
         let invocation = invocation(
             isolated ? ["acp", "--gemini-dir", directory.filePath.string] : ["acp"], in: directory, updating: isolated ? ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"] : [:], executable: .path(executable))
         let response = try await RPCConnection<ACPMethod, AccountError>.open(
-            to: .process(invocation), timeout: timeout, handler: { _, _ throws(RPCError) in throw RPCError(.refused(JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method"))) },
-            failure: { failure in AccountError(AccountError.reason(classifying: failure)) }
-        ) { connection in await Result { () async throws(AccountError) in try await body(connection) } }
+            to: .process(invocation), timeout: timeout,
+            handler: { _, _ throws(RPCError) in throw RPCError(.refused(JSONRPCError(code: ACPErrorCode.methodNotFound.rawValue, message: "Unsupported client method"))) },
+            failure: { failure in AccountError(AccountError.reason(classifying: failure)) }, { connection in await Result { () async throws(AccountError) in try await body(connection) } })
         return try response.value.get()
     }
 
@@ -222,7 +221,8 @@ nonisolated struct AntigravitySession: Sendable {
                     switch initialization.agentCapabilities.sessionCapabilities?.list {
                     case .some where initialization.protocolVersion == params.protocolVersion && !Task.isCancelled:
                         do throws(AccountError) { try await connection.request(.listSessions, params: ["cwd": directory.filePath.string]) } catch
-                            where error.reason[case: \.rpc]?.reason[case: \.refused]?.code == ACPErrorCode.authenticationRequired.rawValue { return true }
+                            where error.reason[case: \.rpc]?.reason[case: \.refused]?.code == ACPErrorCode.authenticationRequired.rawValue
+                        { return true }
                     default: break
                     }
                     return false
@@ -327,9 +327,8 @@ nonisolated struct AntigravitySession: Sendable {
 
     private static func login(in held: Data?) throws(AccountError) -> AntigravityLogin? {
         try held.flatMap { data throws(AccountError) in
-            let encoded = String(decoding: data, as: UTF8.self)
             let prefix = AntigravityLogin.keyringPrefix
-            let document = encoded.hasPrefix(prefix) ? Data(base64Encoded: String(encoded.dropFirst(prefix.count))) : nil
+            let document = String(bytes: data, encoding: .utf8).flatMap { encoded in encoded.hasPrefix(prefix) ? Data(base64Encoded: String(encoded.dropFirst(prefix.count))) : nil }
             return switch document {
             case let document?: try AntigravityLogin(document)
             case nil: throw AccountError(.keychainItemUnreadable(activeLogin))
@@ -353,12 +352,11 @@ nonisolated struct AntigravitySession: Sendable {
 
     private func inTemporaryDirectory<Value>(_ work: (URL) async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         try AccountError.catching { try Task.checkCancellation() }
-        return try await URL.withTemporaryDirectory(failing: { error in AccountError(.file(error)) }, combine: { operation, release in operation.releasing(.failure(release)) }, work)
+        return try await URL.temporaryDirectory.withTemporaryDirectory(
+            failing: { error in AccountError(.file(error)) }, combine: { operation, release in operation.releasing(.failure(release)) }, work)
     }
 
-    private func invocation(
-        _ arguments: [String], in directory: URL, updating overrides: [Subprocess.Environment.Key: String?] = [:], executable: Executable = AntigravitySession.executable
-    ) -> Configuration {
+    private func invocation(_ arguments: [String], in directory: URL, updating overrides: [Subprocess.Environment.Key: String?] = [:], executable: Executable = Self.executable) -> Configuration {
         Configuration(
             executable: executable, arguments: Arguments(arguments + ["--log-file", "/dev/null"]), environment: .custom(environment).updating(overrides), workingDirectory: directory.filePath,
             platformOptions: .session(shutDownWithin: .seconds(1)))

@@ -62,16 +62,16 @@ public static class Definitions {
         // --- [PREVIEW]
 
         public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels)
-            => new PreviewKey(doc.RuntimeSerialNumber, definition.Index, displayMode, projection, camera, decorations, pixels) switch {
-                var key =>
-                    from watched in Watched
-                    from cached in IO.lift(() => s_previews.Value.Find(key))
-                    from held in cached.Match(
-                        Some: static owned => IO.pure(owned.Value),
-                        None: () => Products.Replace(s_previews, key, use(Products.Of(() => definition.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))).Scoped())
-                    from copy in Products.Of(() => held.Clone() as Bitmap)
-                    select copy,
-            };
+            => (from id in IO.lift(() => definition.Id)
+                from local in use(IO.lift(Conversions.Required(doc.InstanceDefinitions.FindId(id), subject: id)))
+                let key = new PreviewKey(doc.RuntimeSerialNumber, local.Index, displayMode, projection, camera, decorations, pixels)
+                from watched in Watched
+                let cached = s_previews.Value.Find(key)
+                from held in cached.Match(
+                    Some: static owned => IO.pure(owned.Value),
+                    None: () => Products.Replace(s_previews, key, use(Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true)))).Scoped())
+                from copy in Products.Of(() => held.Clone() as Bitmap)
+                select copy).Bracket();
     }
 
     private static IO<Unit> Watched

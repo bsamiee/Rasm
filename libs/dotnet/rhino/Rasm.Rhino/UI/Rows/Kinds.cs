@@ -69,28 +69,28 @@ public sealed record GroupRow(Seq<Row> Rows) : IRow<GroupRow> {
 
     public RowShape Shape { get; init; } = RowShape.Nested;
 
-    public static IO<RowCells> Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<GroupRow>.Realize(IO<GroupRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        let stored = scope.Settings.Map(node => Preference.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
-        from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
-        from table in RowTable.Made(scope)
-        from header in use(() => new Label { Text = label.Local, VerticalAlignment = VerticalAlignment.Center })
-        from expander in use(
-            () => new Expander { Header = header, Content = table.View, Expanded = expanded },
-            static held => {
-                (held.Content, held.Header) = (null, null);
-                held.Dispose();
-            })
-        from persisted in stored.Traverse(held => Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
-            .Attach(_ => IO.lift(() => expander.Expanded).Bind(held.Write))).As()
-        select new RowCells(expander, latest.Bind(current => table.Show(current.Rows)));
+           let stored = scope.Settings.Map(node => Preference.Setting(node.Child("Groups"), label.English, first.Expanded, hidden: true))
+           from expanded in stored.Map(static held => held.Read).IfNone(IO.pure(first.Expanded))
+           from table in RowTable.Made(scope)
+           from header in use(() => new Label { Text = label.Local, VerticalAlignment = VerticalAlignment.Center })
+           from expander in use(
+               () => new Expander { Header = header, Content = table.View, Expanded = expanded },
+               static held => {
+                   (held.Content, held.Header) = (null, null);
+                   held.Dispose();
+               })
+           from persisted in stored.Traverse(held => Subscriptions.Inline<EventArgs>(h => expander.ExpandedChanged += h, h => expander.ExpandedChanged -= h)
+               .Attach(_ => IO.lift(() => expander.Expanded).Bind(held.Write))).As()
+           select new RowCells(expander, latest.Bind(current => table.Show(current.Rows)));
 }
 
 public sealed record CommandRow(Command<Invoke> Command) : IRow<CommandRow> {
     public RowShape Shape { get; init; } = RowShape.Unlabeled;
 
-    public static IO<RowCells> Realize(IO<CommandRow> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<CommandRow>.Realize(IO<CommandRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from button in CommandControl.Button(first.Command, IconSlot.PanelButton, scope)
-        select new RowCells(button.Control, button.Refresh);
+           from button in CommandControl.Button(first.Command, IconSlot.PanelButton, scope)
+           select new RowCells(button.Control, button.Refresh);
 }

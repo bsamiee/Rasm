@@ -58,6 +58,12 @@ impl Progress {
         let (sampled, ()) = future::join(WatchStream::new(self.0.subscribe()).take(2).collect::<Vec<_>>(), task::yield_now()).await;
         sampled
     }
+
+    async fn transformed(&self) -> Vec<u32> {
+        let events = WatchStream::from_changes(self.0.subscribe()).map(u32::reverse_bits);
+        let updates = events.filter(|sample| ready(*sample > 1)).collect(); //~ unending_join
+        future::join(updates, task::yield_now()).await.0
+    }
 }
 
 struct Holder {
@@ -259,6 +265,7 @@ async fn main() {
     let progress = Progress::default();
     black_box(&(progress.joined(ready(1_u8)).await, progress.relayed(Some(2), ready(3_u8)).await, progress.raced(ready(4_u8)).await, progress.sampled().await));
     black_box(&(tallied().await, handed(5).await));
+    black_box(&progress.transformed().await);
     black_box(&(dropped_after().await, dropped_before().await, callback_after_drop().await, borrowed_sender().await, macro_handed(6).await, nested_sender().await, nested_handed(7).await));
     black_box(&(
         holder_handed(Holder { sender: watch::Sender::new(0) }).await,

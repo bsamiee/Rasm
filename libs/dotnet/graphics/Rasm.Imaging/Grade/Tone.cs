@@ -103,11 +103,11 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
 
     private static float Slope(float value) => float.Max(float.Min(value, 2f - value), 0.01f);
 
-    private static CurveKnots FauxCubic(float low, float high, float lowSlope, float highSlope) =>
-        Knots((low, low, lowSlope), [(low + ((high - low) * 0.5f), 2f - ((lowSlope + highSlope) * 0.5f)), (high, highSlope)]);
+    private static CurveKnots FauxCubic(float low, float high, float lowSlope, float highSlope)
+        => Knots((low, low, lowSlope), [(low + ((high - low) * 0.5f), 2f - ((lowSlope + highSlope) * 0.5f)), (high, highSlope)]);
 
-    private static CurveKnots Knots((float X, float Y, float Slope) first, Seq<(float X, float Slope)> rest) =>
-        rest.Scan(first, static (knot, next) => (next.X, knot.Y + ((knot.Slope + next.Slope) * (next.X - knot.X) * 0.5f), next.Slope)) switch {
+    private static CurveKnots Knots((float X, float Y, float Slope) first, Seq<(float X, float Slope)> rest)
+        => rest.Scan(first, static (knot, next) => (next.X, knot.Y + ((knot.Slope + next.Slope) * (next.X - knot.X) * 0.5f), next.Slope)) switch {
             var knots => new([.. knots.Map(static knot => knot.X)], [.. knots.Map(static knot => knot.Y)], [.. knots.Map(static knot => knot.Slope)], None),
         };
 

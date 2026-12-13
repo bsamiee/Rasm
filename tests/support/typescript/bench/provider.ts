@@ -1,4 +1,5 @@
 import { platform } from 'node:process';
+import { inspect } from 'node:util';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Effect, FileSystem, Formatter, Option, Schema } from 'effect';
 import type { BenchmarkProvider } from 'vitest';
@@ -37,6 +38,7 @@ const provider: BenchmarkProvider = {
             const measured = yield* Sampler.measure(group, {
                 smoke,
                 batches: held,
+                format: (value) => inspect(value, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, customInspect: false }),
                 probe: (subject) => (timing) => Effect.zipWith(COUNTED ? Counters.probe(subject)(timing) : Sampler.bare(timing), HeapProfiler.measure(subject), ([value, counted], metrics) => [value, { host: counted.host, metrics: { ...counted.metrics, ...metrics } }] as const),
             });
             yield* FileSystem.FileSystem.use((fs) => Option.match(smoke ? Option.none() : batchFile, { onNone: () => Effect.void, onSome: (file) => fs.writeFileString(file, Formatter.formatJson({ ...held, ...measured.batches })) }));

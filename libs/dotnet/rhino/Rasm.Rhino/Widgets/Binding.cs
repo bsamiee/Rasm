@@ -26,8 +26,8 @@ public sealed record WidgetBinding<T>(IO<T> Read, Func<Edit<Func<T, Fin<T>>>, IO
     public bool Follows { get; init; }
     public IO<WidgetPresence> Presence { get; init; } = IO.pure(WidgetPresence.Shown);
 
-    public static WidgetBinding<T> Of(Preference<T> held) => Of(held.Read, held.Write) with { Changed = Some(held.Signal) };
+    public WidgetBinding(Preference<T> held) : this(held.Write, held.Read) => Changed = Some(held.Signal);
 
-    internal static WidgetBinding<T> Of(IO<T> read, Func<T, IO<Unit>> write)
-        => new(read, edit => edit.Applied.Traverse(change => read.Bind(current => IO.lift(change(current))).Bind(write)).As().Map(static _ => unit));
+    internal WidgetBinding(Func<T, IO<Unit>> write, IO<T> read)
+        : this(read, edit => edit.Applied.Traverse(change => read.Bind(current => IO.lift(change(current))).Bind(write)).As().Map(static _ => unit)) { }
 }

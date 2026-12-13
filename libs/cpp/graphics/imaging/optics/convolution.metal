@@ -45,12 +45,20 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     const uint2 extent = uint2(parameters.width, parameters.height);
     const uint2 span = size + extent - 1U;
     gathered(input, parameters, int2(position - local) + int2(parameters.origin_x, parameters.origin_y), span, [&](const auto read) {
-        for (uint y = local.y; y < span.y; y += size.y) {
-            const auto row = read(y);
-            for (uint x = local.x; x < span.x; x += size.x) {
-                tile[y * span.x + x] = row(x);
+        const auto fill_rows = [&](const auto& self_y, const uint y) -> void {
+            if (y < span.y) {
+                const auto row = read(y);
+                const auto fill_cols = [&](const auto& self_x, const uint x) -> void {
+                    if (x < span.x) {
+                        tile[y * span.x + x] = row(x);
+                        [[clang::musttail]] return self_x(self_x, x + size.x);
+                    }
+                };
+                fill_cols(fill_cols, local.x);
+                [[clang::musttail]] return self_y(self_y, y + size.y);
             }
-        }
+        };
+        fill_rows(fill_rows, local.y);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto read = [&](const uint y) { return [tile, base = (local.y + y) * span.x + local.x](const uint x) { return tile[base + x]; }; };

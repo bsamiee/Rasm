@@ -75,6 +75,25 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
         case nil: ConcentricRectangle(corners: uniform, isUniform: true)
         }
     }
+
+    func resolvedCornerRadii(in theme: Theme, direction: LayoutDirection) -> RectangleCornerRadii {
+        let fallback: CGFloat =
+            switch cornerPolicy.resolved(in: theme) {
+            case .fixed(let radius), .concentricMinimum(let radius): max(0, radius)
+            case .themed(let tier): theme.radii.value(for: tier)
+            case .concentric: theme.radii.sheet
+            case .capsule(let maximum): max(0, maximum ?? theme.radii.pill)
+            }
+        let leadingIsLeft = direction == .leftToRight
+        func resolve(_ radius: CGFloat?) -> CGFloat { radius.map { max(0, $0) } ?? fallback }
+        return switch cornerRadii {
+        case let radii?:
+            RectangleCornerRadii(
+                topLeading: resolve(leadingIsLeft ? radii.topLeft : radii.topRight), bottomLeading: resolve(leadingIsLeft ? radii.bottomLeft : radii.bottomRight),
+                bottomTrailing: resolve(leadingIsLeft ? radii.bottomRight : radii.bottomLeft), topTrailing: resolve(leadingIsLeft ? radii.topRight : radii.topLeft))
+        case nil: RectangleCornerRadii(topLeading: fallback, bottomLeading: fallback, bottomTrailing: fallback, topTrailing: fallback)
+        }
+    }
 }
 
 public struct PanelDismissalPolicy: Equatable, Sendable {
@@ -107,6 +126,16 @@ public struct PanelProfile: Equatable, Sendable {
         archetype: .notch, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], takesKeyOnPresentation: false, constrainToVisibleFrame: false,
         chrome: .init(glassStyle: nil, hasShadow: false))
 
+    public static func hudOverlay(
+        level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: SurfaceCornerPolicy? = nil, interactive: Bool = false,
+        sharingType: NSWindow.SharingType = .readOnly
+    ) -> Self {
+        Self(
+            archetype: .hud, level: level, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
+            usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
+            chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual, sharingType: sharingType)
+    }
+
     public let archetype: PanelArchetype
     public var level: NSWindow.Level = .popUpMenu
     public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
@@ -125,4 +154,5 @@ public struct PanelProfile: Equatable, Sendable {
     public var motionPolicy = MotionPolicy.system
     public var dismissal = PanelDismissalPolicy()
     public var notchPresentation: NotchPresentation = .expanded
+    public var sharingType: NSWindow.SharingType = .readOnly
 }

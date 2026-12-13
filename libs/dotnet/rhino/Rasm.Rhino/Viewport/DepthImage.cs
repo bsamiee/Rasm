@@ -22,9 +22,9 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
     public static IO<DepthImage> Render(DepthScene scene, Size extent, int? workers = null)
         => (from valid in IO.lift(() => Fault.Unless(extent is { Width: > 0, Height: > 0 }
              && (long)extent.Width * extent.Height <= System.Array.MaxLength && workers is null or > 0, RhinoReason.OutOfRange, (extent, workers)))
-         from snapshot in Products.Acquired(IO.lift(() => Capture(scene)).OnUiThread(), static held => IO.lift(() => Release(held)))
-         from rendered in Rasterize(snapshot, extent, int.Min(workers ?? System.Environment.ProcessorCount, extent.Height))
-         select rendered).Bracket();
+            from snapshot in Products.Acquired(IO.lift(() => Capture(scene)).OnUiThread(), static held => IO.lift(() => Release(held)))
+            from rendered in Rasterize(snapshot, extent, int.Min(workers ?? System.Environment.ProcessorCount, extent.Height))
+            select rendered).Bracket();
 
     [SupportedOSPlatform("macos")]
     private static IO<DepthImage> Rasterize(nint scene, Size extent, int bands)
@@ -51,7 +51,8 @@ public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D
         Plane[] clipping = [.. scene.InwardClippingPlanes];
         rasm_rhino_depth_scene* snapshot = null;
         fixed (rasm_rhino_depth_object* geometry = objects)
-        fixed (Plane* planes = clipping) {
+        fixed (Plane* planes = clipping)
+        {
             rasm_rhino_status status = NativeMethods.rasm_rhino_depth_scene_create((void*)Interop.NativeNonConstPointer(scene.Projection), geometry, (nuint)objects.Length,
                 planes, (nuint)clipping.Length, &snapshot);
             GC.KeepAlive(scene.Projection);

@@ -89,25 +89,30 @@ TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const std::array<std::int32_t, 4> source{1, 2, 3, 4};
-        const std::array<std::int32_t, 1> bias{5};
         const std::vector<std::int32_t> initialized(source.size(), 0);
+        const auto input = upload_buffer(harness, source);
         const auto output = upload_buffer(harness, initialized);
-        const std::array<Step, 2> steps{
-            Fill{.buffer = output, .value = 0U},
-            Dispatch{
-                .entry = "compute_probe",
-                .grid = MTLSizeMake(source.size(), 1, 1),
-                .buffers = {{.index = 2, .buffer = upload_buffer(harness, source)}, {.index = 5, .buffer = upload_buffer(harness, bias)}, {.index = 7, .buffer = output}},
-            },
+        const auto frame = [&](std::int32_t bias) {
+            const std::array<Step, 2> steps{
+                Fill{.buffer = output, .value = 0U},
+                Dispatch{
+                    .entry = "compute_probe",
+                    .grid = MTLSizeMake(source.size(), 1, 1),
+                    .buffers = {{.index = 2, .buffer = input}, {.index = 5, .buffer = upload_buffer(harness, std::array{bias})}, {.index = 7, .buffer = output}},
+                },
+            };
+            return checked(harness.compile(steps));
         };
-        const auto commands = checked(harness.compile(steps));
-        const auto first = checked(harness.commit(commands));
-        const auto second = checked(harness.commit(commands));
+        const auto first_frame = frame(5);
+        const auto second_frame = frame(11);
+        const auto first = checked(harness.commit(first_frame));
+        const auto second = checked(harness.commit(second_frame));
         const auto earlier = checked(first.wait());
         const auto later = checked(second.wait());
-        CHECK(earlier.seconds() >= 0.0);
+        CHECK(earlier.seconds() > 0.0);
+        CHECK(later.seconds() > 0.0);
         CHECK(later.start >= earlier.end);
-        REQUIRE_THAT(checked(harness.read<std::int32_t>(output)), Catch::Matchers::RangeEquals(std::array{6, 7, 8, 9}));
+        REQUIRE_THAT(checked(harness.read<std::int32_t>(output)), Catch::Matchers::RangeEquals(std::array{12, 13, 14, 15}));
     }
 }
 
@@ -119,6 +124,10 @@ TEST_CASE("Compute harness classifies invalid function, grid, and binding reques
         CHECK(missing.error().kind == Compute_failure::function);
         CHECK(missing.error().detail.find("no_such_function") != std::string::npos);
 
+        const auto empty_commit = harness.commit({});
+        REQUIRE_FALSE(empty_commit.has_value());
+        CHECK(empty_commit.error().kind == Compute_failure::command);
+
         const auto empty_grid = harness.dispatch("compute_probe", MTLSizeMake(0, 1, 1), {});
         REQUIRE_FALSE(empty_grid.has_value());
         CHECK(empty_grid.error().kind == Compute_failure::grid);
@@ -129,6 +138,20 @@ TEST_CASE("Compute harness classifies invalid function, grid, and binding reques
         const auto rejected = harness.dispatch("compute_probe", MTLSizeMake(1, 1, 1), bad_offset);
         REQUIRE_FALSE(rejected.has_value());
         CHECK(rejected.error().kind == Compute_failure::binding);
+
+        const auto slot = GENERATE(2U, 5U, 7U);
+        CAPTURE(slot);
+        const std::array valid{Buffer_binding{.index = 2, .buffer = buf}, Buffer_binding{.index = 5, .buffer = buf}, Buffer_binding{.index = 7, .buffer = buf}};
+        const auto omitted = valid | std::views::filter([slot](const Buffer_binding& binding) { return binding.index != slot; }) | std::ranges::to<std::vector>();
+        const std::array<Step, 2> malformed{
+            Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = omitted},
+            Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {valid[0], valid[1], valid[2], Buffer_binding{.index = slot, .buffer = buf}}},
+        };
+        std::ranges::for_each(malformed, [&](const Step& step) {
+            const auto result = harness.compile(std::span{&step, 1});
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error().kind == Compute_failure::binding);
+        });
     }
 }
 

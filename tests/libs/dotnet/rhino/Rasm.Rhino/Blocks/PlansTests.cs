@@ -26,9 +26,10 @@ public sealed class PlansTests {
                 from first in Plans.Reconcile(doc, plans, Prune.Keep, new RedrawPolicy.Silent())
                 from second in Plans.Plan(doc, plans, Prune.Keep)
                 select (first.Value.Choose(static step => step is RowPlan<InstanceDefinition, PlannedDefinition>.Create create ? Some(create.Spec.Metadata.Name) : None).ToArray(), second.Count, RhinoHost.Audit(doc))));
-            Assert.Equal(nesting.Count, created.Length);
+            Assert.Equal(Enumerable.Range(0, nesting.Count).Select(Named).Order(StringComparer.Ordinal), created.Order(StringComparer.Ordinal));
+            FrozenDictionary<string, int> positions = created.Index().ToFrozenDictionary(static row => row.Item, static row => row.Index, StringComparer.Ordinal);
             Assert.All(Enumerable.Range(0, nesting.Count), at =>
-                Assert.All(placed[at], member => Assert.True(System.Array.IndexOf(created, Named(member)) < System.Array.IndexOf(created, Named(at)), $"{Named(at)} places {Named(member)}")));
+                Assert.All(placed[at], member => Assert.True(positions[Named(member)] < positions[Named(at)], $"{Named(at)} places {Named(member)}")));
             Assert.Equal(0, again);
             Assert.True(audit.Valid, audit.Log);
         });
@@ -71,10 +72,34 @@ public sealed class PlansTests {
     [Fact]
     public async Task PurgedStaleDefinitionLeavesTheTable() {
         using Point mark = new(Point3d.Origin);
-        Assert.Equal(0, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Assert.True(await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from added in Plans.Reconcile(doc, [new PlannedDefinition.Embedded(Metadata("Stale"), Point3d.Origin, [new PlannedMember.Shape(mark)])], Prune.Keep, new RedrawPolicy.Silent())
+            let id = doc.InstanceDefinitions.Find("Stale").Id
             from purged in Plans.Reconcile(doc, [], Prune.Purge, new RedrawPolicy.Silent())
-            select doc.InstanceDefinitions.GetList(ignoreDeleted: false).Length)));
+            select doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: false) is null)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UndoRestoresReferencesAfterPruningRewrittenDefinitions(bool purge) {
+        using Point original = new(new Point3d(2d, 3d, 5d));
+        using Point replacement = new(new Point3d(7d, 11d, 13d));
+        PlannedDefinition.Embedded child = new(Metadata("Child"), Point3d.Origin, [new PlannedMember.Shape(original)]);
+        PlannedDefinition.Embedded parent = new(Metadata("Parent"), Point3d.Origin, [new PlannedMember.Instance(child.Metadata.Name, Transform.Identity)]);
+        (bool kept, Guid childId, Guid restored, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from added in Plans.Reconcile(doc, [parent, child], Prune.Keep, new RedrawPolicy.Silent())
+            let childId = doc.InstanceDefinitions.Find(child.Metadata.Name).Id
+            let parentId = doc.InstanceDefinitions.Find(parent.Metadata.Name).Id
+            from changed in Plans.Reconcile(doc, [parent with { Members = [new PlannedMember.Shape(replacement)] }], purge ? Prune.Purge : Prune.Delete, new RedrawPolicy.Silent())
+            let kept = doc.InstanceDefinitions.FindId(childId) is not null
+            from undone in Commits.Step(doc, doc.Undo)
+            let restored = Assert.IsType<InstanceReferenceGeometry>(Assert.Single(doc.InstanceDefinitions.FindId(parentId).GetObjects()).Geometry)
+            select (kept, childId, restored.ParentIdefId, RhinoHost.Audit(doc))));
+
+        Assert.Equal(purge, kept);
+        Assert.Equal(childId, restored);
+        Assert.True(audit.Valid, audit.Log);
     }
 
     // --- [GENERATORS]

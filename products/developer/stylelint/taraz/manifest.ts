@@ -1,30 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { findPackageJSON } from 'node:module';
-import { Option, Schema } from 'effect';
+import packageManifest from '#/package.json' with { type: 'json' };
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-class Manifest extends Schema.Class<Manifest>('Manifest')({
-    name: Schema.TemplateLiteralParser(['stylelint-', Schema.String]),
-    version: Schema.String,
-    repository: Schema.Struct({ url: Schema.TemplateLiteralParser(['git+', Schema.String, '.git']), directory: Schema.String }),
-}) {
-    get namespace(): string {
-        return this.name[1];
-    }
-
-    page(rule: string): string {
-        return `${this.repository.url[1]}/blob/${this.name.join('')}@${this.version}/${this.repository.directory}/rules/${rule}.md`;
-    }
-}
+const { name, version, repository } = packageManifest;
+const PAGES = new URL(`blob/${name}@${version}/${repository.directory}/rules/`, repository.url.replace(/^git\+(?<origin>.+)\.git$/u, '$<origin>/'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const manifest = Option.fromNullishOr(findPackageJSON(import.meta.url)).pipe(
-    Option.map((path) => readFileSync(path, 'utf8')),
-    Option.getOrThrow,
-    Schema.decodeUnknownSync(Schema.fromJsonString(Manifest)),
-);
+const manifest = {
+    namespace: name.slice('stylelint-'.length),
+    page: (rule: string): string => new URL(`${rule}.md`, PAGES).href,
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

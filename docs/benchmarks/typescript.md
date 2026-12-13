@@ -9,7 +9,7 @@ Vitest registers and reports benchmarks, and Rasm's provider measures them:
 | [INDEX] | [PACKAGE]                | [ROLE]                    | [MEMBERS]                                                                 |
 | :-----: | :----------------------- | :------------------------ | :------------------------------------------------------------------------ |
 |  [01]   | `vitest`                 | Registration and oracles  | `bench` fixture, `bench.compare`, `toBeSlowerThan`, `benchmark.provider`  |
-|  [02]   | `tinybench`              | Timing engine in provider | `Bench`, `hrtimeNowTimestampProvider`, `classifyTimerSaturation`          |
+|  [02]   | `tinybench`              | Timing engine in provider | `Bench`, automatic host timestamps, `classifyTimerSaturation`             |
 |  [03]   | `node:v8`                | Heap measurement          | `startHeapProfile`, `getHeapStatistics().external_memory`                 |
 |  [04]   | `@rasm/darwin/processes` | Hardware counters         | `resourceUsage` over `proc_pid_rusage(RUSAGE_INFO_V6)` through `node:ffi` |
 |  [05]   | `hyperfine`              | Whole-process harnesses   | `--metrics`, `--export-json`                                              |
@@ -38,9 +38,9 @@ Each library category holds one benchmark project, and hosts and products keep t
 
 ```text
 tests/benchmarks/typescript/
+  vitest.config.ts            Discovers Vitest packages for the whole benchmark tree
   libraries/<category>/       @rasm/bench-<category>, one project per libs/typescript/<category>
     package.json              devDependencies on the category's packages alone
-    vitest.config.ts          vitestConfig.benchmark(import.meta.dirname, ['**/*.bench.ts'])
     tsconfig.json
     <package>.bench.ts        benchmarks of one package (vector.bench.ts for @rasm/vector)
     <package>-<module>.bench.ts  one module of a package spanning regimes (pdf-content.bench.ts)
@@ -53,7 +53,7 @@ tests/benchmarks/typescript/
 tests/support/typescript/bench/
   case.ts                     BenchmarkCase: registration with output capture and validation
   oracle.ts                   Oracle.scale: size-scaling assertion over registration rows
-  sink.ts                     Sink: SHA-256 digest of the last output
+  sink.ts                     Sink: captures the last output's fingerprint
   heap.ts                     HeapProfiler: allocation and retention per operation
   counters.ts                 Counters: instructions per operation and p_core_ratio
   environment.ts              BenchEnvironment: sampling profile, smoke switch, host record
@@ -62,7 +62,8 @@ tests/support/typescript/bench/
 
 Layout rules:
 - One project per category limits `nx affected -t bench` and each paired run to the categories a change reaches
-- One aggregate project reruns every category on any change, and per-library projects split shared corpora from their consumers
+- Shared configuration retains each package's root and benchmark IDs, so changes select each affected package independently
+- `*.browser.bench.ts` files select a separate headless Chromium project with the browser provider, and Node excludes those files
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
 - Harnesses outside Vitest declare `bench` in their manifest and call `BenchGate` from `cli.ts`
@@ -93,29 +94,29 @@ Benchmarks measure public Rasm operations over inputs shaped like production dat
 - Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
 - Fixtures come from pinned corpora under `fixtures/` (stylesheets, Material Symbols, packaged fonts, ICC profiles) or domain-shaped generators
 - Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
-- Generators draw from the `random` fixture with `seed: 'bench'`, split per input with `random.fork(<label>)`, never `Math.random`
+- The benchmark config sets `seed: 'bench'` for the run, and generators split the `random` fixture per input with `random.fork(<label>)`
 - Each family runs at least 2 sizes a decade apart, and `Oracle.scale` fails a run growing less than the family's ratio, 2 by default
 - Regimes that change an algorithm's path (Latin against Nastaliq shaping, holes against no holes) take separate families
 
 Results stay observable so V8 keeps the work:
 - `BenchmarkCase` stores each `work` result in one preallocated slot, and `afterAll` validates the last one and hands its fingerprint to `Sink`
 - Slots hold the raw value, as wrapping each result in `Option.some` allocates per call and enters `alloc_bytes`
-- Provider runs one call before sampling and one after, and fails a benchmark whose output digest changed
+- Provider computes SHA-256 digests of the calibration output and the last measured output, and fails a benchmark whose digest changed
 - Executor compares digests across rounds, so an operation returning different output per process fails
 - Inputs live in closures built at registration, never literals V8 folds, and cheap pure operations rotate through a precomputed input array
 
-Provider batches short operations so every sample spans at least 100 µs:
-- Batch size `k` is the power of ten that first passes 100 µs, measured from one calibration call, and latency samples divide by `k`
+The provider batches short operations against a 100 µs target in Node and 1 ms in Chromium.
+- Batch size `k` is the power of ten selected from one calibration call. Latency samples divide by `k`
 - Paired runs calibrate on the merge base and reuse its `k` on head, as V8 compiles a loop differently per batch size
 - `classifyTimerSaturation` over the batched samples refuses a benchmark, so no family needs a batch count in its name
 
 Setup stays outside the measured call:
 - Layers build once per `it` through `Layer.build` inside `Effect.scoped`, and `work` runs programs with `Effect.runPromiseWith(context)`
-- WASM modules, fonts, and database connections load in the `it` body, and per-call state resets in `beforeEach`
+- WASM modules, fonts, and database connections load in the `it` body. Each per-call reset uses `beforeEach` and a batch of one, with setup and cleanup outside timing, counters, and heap sampling
 - Cold starts run in a fresh worker or child process that measures its own load and returns `{ overriddenDuration }`, so process startup stays out
-- Projects load modules natively (`experimental.viteModuleRunner: false`), as Vite's module runner reads each export through a getter
+- Node loads modules natively (`experimental.viteModuleRunner: false`), and Chromium loads its provider through Vitest's browser module runner
 
-Sampling uses `BenchEnvironment.profile()`: at least 250 ms and 25 iterations per task after 8 warmup iterations and 100 ms, and 1 iteration with no warmup under `BENCH_SMOKE=1`. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing, `Math.random`, and heap-profile sampling per process otherwise.
+Measured tasks use at least 250 ms and 25 iterations after 8 warmup iterations and 100 ms. A task with per-call hooks uses the iteration counts alone, and `BENCH_SMOKE=1` takes one timed iteration with no warmup. Runs pass `--expose-gc`, `--hash-seed=1`, and `--random-seed=1` to Node, as V8 seeds string hashing, `Math.random`, and heap-profile sampling per process otherwise.
 
 Noise sources and their control:
 
@@ -143,7 +144,7 @@ Provider measures each registration in separate passes, so no profiler runs whil
 |  [02]   | `instructions`        | `ri_instructions` delta per operation, one per batch     | Sampled |
 |  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation           | Exact   |
 |  [04]   | `alloc_count`         | Heap-profile sample count per operation                  | Exact   |
-|  [05]   | `live_bytes`          | Live samples after forced GC, slope across 2 batch sizes | Exact   |
+|  [05]   | `live_bytes`          | Live samples after forced GC, net of the empty batch      | Exact   |
 |  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation   | Exact   |
 |  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process                | Timing  |
 |  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process           | Sampled |
@@ -155,6 +156,7 @@ Measurement rules:
 - Heap batches call `fn` in a plain loop, as an Effect loop around each call allocates and those bytes join the operation's
 - `sampleInterval` default of 512 KiB samples nothing below a megabyte
 - Each heap batch subtracts an empty registration measured the same way, the profiler's own floor
+- Retention uses the difference between two batch sizes. For isolated calls it uses the larger of two samples with a fresh reset each time
 - `getHeapStatistics().total_allocated_bytes` stays unused, as each reading pair adds allocation-buffer bias of hundreds of kilobytes
 - `used_heap_size` deltas stay unused, as `isLive` samples after `forceGC` give retention with its allocation sites
 - Typed array and `Buffer` contents sit outside the V8 heap, so `external_memory` holds them
@@ -163,7 +165,7 @@ Measurement rules:
 - `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass into `host`, and cold-start worker cases record it without the floor
 - Type-check counts repeat exactly only with a fresh `--tsBuildInfoFile`, as a composite project otherwise reuses its build info and checks nothing
 - `Memory allocs` and `Check time` from `tsc` vary between runs and stay out of `Suite` metrics
-- Browser benchmarks write `Performance.getMetrics` layout, style, and script durations from `cdp()` into test meta
+- Browser benchmarks require layout, style, and script durations from CDP `Performance.getMetrics` and record their deltas in test metadata
 - Tinybench throughput goes to run context, as it derives per sample from latency
 
 ## [05]-[INTEGRATION]

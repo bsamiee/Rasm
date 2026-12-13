@@ -1,10 +1,6 @@
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Diagnostics.Metrics;
-using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
@@ -20,22 +16,6 @@ namespace Rasm.Hosting.Tests;
 
 [CollectionDefinition(nameof(HostingProcessGlobals), DisableParallelization = true)]
 public sealed class HostingProcessGlobals;
-
-internal sealed class ProbeHostApplicationBuilder(string applicationName) : IHostApplicationBuilder, IHostEnvironment, ILoggingBuilder, IMetricsBuilder {
-    public IDictionary<object, object> Properties { get; } = new Dictionary<object, object>();
-    public IConfigurationManager Configuration { get; } = new ConfigurationManager();
-    public IServiceCollection Services { get; } = new ServiceCollection().AddLogging();
-    public IHostEnvironment Environment => this;
-    public ILoggingBuilder Logging => this;
-    public IMetricsBuilder Metrics => this;
-
-    string IHostEnvironment.EnvironmentName { get; set; } = "Development";
-    string IHostEnvironment.ApplicationName { get; set; } = applicationName;
-    string IHostEnvironment.ContentRootPath { get; set; } = Path.GetTempPath();
-    IFileProvider IHostEnvironment.ContentRootFileProvider { get; set; } = new NullFileProvider();
-
-    public void ConfigureContainer<TContainerBuilder>(IServiceProviderFactory<TContainerBuilder> factory, Action<TContainerBuilder>? configure = null) where TContainerBuilder : notnull { }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,8 +35,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
 
-            Activity? observed = null;
-            string observedName = "";
+            TaskCompletionSource<(string Name, Activity? Span)> observed = new(TaskCreationOptions.RunContinuationsAsynchronously);
             using ActivityListener listener = new() {
                 ShouldListenTo = static source => string.Equals(source.Name, AppDomain.CurrentDomain.FriendlyName, StringComparison.Ordinal),
                 Sample = static (ref _) => ActivitySamplingResult.AllDataAndRecorded,
@@ -64,14 +43,14 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             ActivitySource.AddActivityListener(listener);
 
             int ok = ProcessEntry.Run(services => IO.lift(() => {
-                observed = Activity.Current;
-                observedName = services.Name;
+                observed.SetResult((services.Name, Activity.Current));
                 return 0;
             }));
             Assert.Equal(0, ok);
+            (string observedName, Activity? span) = await observed.Task.WaitAsync(TestContext.Current.CancellationToken);
             Assert.Equal(AppDomain.CurrentDomain.FriendlyName, observedName);
-            Assert.NotNull(observed);
-            Assert.Equal($"{AppDomain.CurrentDomain.FriendlyName}.Run", observed.OperationName);
+            Assert.NotNull(span);
+            Assert.Equal($"{AppDomain.CurrentDomain.FriendlyName}.Run", span.OperationName);
 
             int custom = ProcessEntry.Run(static _ => IO.pure(7));
             Assert.Equal(7, custom);
@@ -100,11 +79,12 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         TextMapPropagator priorPropagator = Propagators.DefaultTextMapPropagator;
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
-            WeakReference leaked = RunThrowingDelegate();
-            for (int cycle = 0; cycle < 5 && leaked.IsAlive; cycle++) {
+            WeakReference leaked = await RunThrowingDelegateAsync().WaitAsync(TestContext.Current.CancellationToken);
+            toSeq(Enumerable.Range(0, 5)).TakeWhile(_ => leaked.IsAlive).Iter(static _ => {
                 GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
                 GC.WaitForPendingFinalizers();
-            }
+            });
+
             Assert.False(leaked.IsAlive);
         } finally {
             Baggage.Current = priorBaggage;
@@ -114,15 +94,14 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference RunThrowingDelegate() {
-        WeakReference? held = null;
+    private static Task<WeakReference> RunThrowingDelegateAsync() {
+        TaskCompletionSource<WeakReference> held = new(TaskCreationOptions.RunContinuationsAsynchronously);
         InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() => ProcessEntry.Run(services => {
-            held = new WeakReference(services.Settings);
+            held.SetResult(new WeakReference(services.Settings));
             throw new InvalidOperationException("sync-boom");
         }));
         Assert.Equal("sync-boom", thrown.Message);
-        Assert.NotNull(held);
-        return held;
+        return held.Task;
     }
 
     // --- [ADD_TELEMETRY]
@@ -136,21 +115,21 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         try {
             Environment.SetEnvironmentVariable(EnvKey, folder.FullName);
 
-            ProbeHostApplicationBuilder builder = new("probe-host");
-            _ = builder.Configuration.AddInMemoryCollection([new KeyValuePair<string, string?>("OUTPUT_DIR", Path.Join(folder.FullName, "default"))]);
+            HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings {
+                ApplicationName = "probe-host",
+                ContentRootPath = folder.FullName,
+            });
+            builder.Configuration["OUTPUT_DIR"] = Path.Join(folder.FullName, "default");
             _ = builder.AddTelemetry();
 
             Assert.Equal(folder.FullName, builder.Configuration["OUTPUT_DIR"]);
 
-            await using (ServiceProvider services = builder.Services.BuildServiceProvider()) {
-                IHostedService[] hosted = [.. services.GetServices<IHostedService>()];
-                foreach (IHostedService service in hosted)
-                    await service.StartAsync(TestContext.Current.CancellationToken);
+            using (IHost host = builder.Build()) {
                 try {
-                    services.GetRequiredService<ILoggerFactory>().CreateLogger("probe-host.work").Failed(Error.New("hosted failure"));
+                    await host.StartAsync(TestContext.Current.CancellationToken);
+                    host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("probe-host.work").Failed(Error.New("hosted failure"));
                 } finally {
-                    foreach (IHostedService service in hosted.Reverse())
-                        await service.StopAsync(CancellationToken.None);
+                    await host.StopAsync(CancellationToken.None);
                 }
             }
 

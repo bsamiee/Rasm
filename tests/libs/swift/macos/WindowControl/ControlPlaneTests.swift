@@ -1,19 +1,20 @@
 internal import CasePathsCore
-internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
 internal import Darwin
+internal import Desktop
+internal import Encoding
 internal import Foundation
 internal import RPC
 internal import Synchronization
 internal import System
 internal import Tagged
+internal import TestSupport
 internal import Testing
 internal import TestingSupport
-internal import TestSupport
-@testable internal import WindowControl
-internal import Desktop
 internal import WindowServer
+
+@testable internal import WindowControl
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,9 +23,17 @@ private struct SocketReply<Result: Decodable>: Decodable {
     let result: Result
 }
 
+private struct ScheduledClock: Clock {
+    let now = ContinuousClock.now
+    let minimumResolution = Duration.zero
+    let wait: @Sendable (Duration) async throws -> Void
+
+    func sleep(until deadline: ContinuousClock.Instant, tolerance _: Duration?) async throws { try await wait(now.duration(to: deadline)) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite("WindowControlPlane") struct ControlPlaneTests {
+@Suite("WindowControlPlane", .timeLimit(.minutes(1))) struct ControlPlaneTests {
     // --- [URL_ROUTER]
 
     @Test func urlRouterParsesInjectedSchemeCommandsTargetsAndQueries() throws {
@@ -67,7 +76,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let wrongScheme = #expect(throws: ControlError.self) { try router("other://maximize") }
         let scheme: (expected: String, actual: String?)? =
             switch wrongScheme?.reason {
-            case .unsupportedScheme(let expected, let actual)?: (expected, actual)
+            case .unsupportedScheme(let expected, let actual): (expected, actual)
             default: nil
             }
         expectNoDifference(scheme?.expected, "custom-wm")
@@ -85,18 +94,12 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
     // --- [KEYED_CODEC]
 
-    @Test func windowControlRequestRoundTripsKeyedJSON() throws {
-        let executeRequest: WindowControlRequest = .execute(command: .place(action: .region(rect: WindowPlacement.rightHalf)), target: .window(id: 99))
-        let executeData = try JSONEncoder().encode(executeRequest)
-        let executeText = String(decoding: executeData, as: UTF8.self)
-        #expect(executeText.contains("{\"execute\":{"))
-        expectNoDifference(try JSONDecoder().decode(WindowControlRequest.self, from: executeData), executeRequest)
-
-        let queryRequest: WindowControlRequest = .query(kind: .windows)
-        let queryData = try JSONEncoder().encode(queryRequest)
-        let queryText = String(decoding: queryData, as: UTF8.self)
-        #expect(queryText == #"{"query":{"kind":"windows"}}"#)
-        expectNoDifference(try JSONDecoder().decode(WindowControlRequest.self, from: queryData), queryRequest)
+    @Test(arguments: [
+        (#"{"execute":{"command":{"_tag":"tileBalance"}}}"#, WindowControlRequest.execute(command: .tileBalance)), (#"{"query":{"kind":"windows"}}"#, .query(kind: .windows)),
+        (#"{"query":{}}"#, .query())
+    ]) func decodesKeyedClientRequestsAndAppliesOmittedDefaults(payload: String, expected: WindowControlRequest) throws {
+        let request = try JSONDecoder().decode(WindowControlRequest.self, from: Data(payload.utf8))
+        expectNoDifference(request, expected)
     }
 
     // --- [WINDOW_CONTROLLER_AND_SERVER]
@@ -111,12 +114,24 @@ private struct SocketReply<Result: Decodable>: Decodable {
             default: break
             }
         }
-        let initialState = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 77, pid: 700)])
+        var policy = DesktopPolicy.standard
+        policy.stash.hoverRevealDebounce = .milliseconds(620)
+        let initialState = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 77, pid: 700)], policy: policy)
         let layouts = Mutex<[WorkspaceLayoutSnapshot]>([])
         let persistence = LayoutPersistence(
             loadAll: { layouts.withLock { $0 } }, save: { layout in layouts.withLock { items in items = items.filter { item in item.id != layout.id } + [layout] } },
             delete: { id in layouts.withLock { items in items.removeAll { item in item.id == id } } })
-        let clock = TestClock()
+        let (requests, requested) = AsyncStream<Duration>.makeStream()
+        let (releases, release) = AsyncStream<Void>.makeStream()
+        defer {
+            requested.finish()
+            release.finish()
+        }
+        let clock = ScheduledClock { delay in
+            requested.yield(delay)
+            _ = await releases.first { _ in true }
+            try Task.checkCancellation()
+        }
         let controller = WindowController(stateDirectory: nil, initialState: initialState, layoutPersistence: persistence, effects: effects, clock: clock)
 
         let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.maximize)))
@@ -130,14 +145,17 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, lane: .ordinary, placement: placement)])
 
         _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
+        let snapshots = await controller.snapshots()
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
-        let revealedBeforeDelay = await controller.state.stash.entries[77]?.isRevealed
-        expectNoDifference(revealedBeforeDelay, false)
+        let scheduled = await requests.first { _ in true }
+        #expect(scheduled == .milliseconds(620))
+        let beforeDelay = await controller.snapshot.stashed.first
+        #expect(beforeDelay?.windowID == 77)
+        #expect(beforeDelay?.isRevealed == false)
 
-        await clock.advance(by: .milliseconds(80))
-        await Task.yield()
-        let revealedAfterDelay = await controller.state.stash.entries[77]?.isRevealed
-        expectNoDifference(revealedAfterDelay, true)
+        release.finish()
+        let afterDelay = await snapshots.first { snapshot in snapshot.stashed.contains { $0.windowID == 77 && $0.isRevealed } }
+        #expect(afterDelay?.stashed.first?.windowID == 77)
 
         _ = await controller.dispatch(.execute(command: .workspace(action: .capture(named: "Daily"))))
         let saved = layouts.withLock { $0 }
@@ -156,10 +174,9 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let controller = WindowController(effects: { _ in })
         let (failures, drop) = AsyncStream<ControlError>.makeStream()
         defer { drop.finish() }
-        try await UnixSocket.withClient(
-            at: socketPath, receiveTimeout: .seconds(2),
-            serving: { ready in try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUID: Darwin.geteuid() &+ 1, onReady: ready, onDrop: { error in drop.yield(error) }) }
-        ) { peer in
+        try await UnixSocket.withClient(at: socketPath, receiveTimeout: .seconds(2)) { ready in
+            try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUID: Darwin.geteuid() &+ 1, onReady: ready, onDrop: { error in drop.yield(error) })
+        } client: { peer in
             let failure = try #require(await failures.first { _ in true })
             let error = try #require(failure.reason[case: \.rpc]?.reason[case: \.transport])
             expectNoDifference(error.domain, NSPOSIXErrorDomain)
@@ -171,9 +188,9 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test(.socketDirectory) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "allowed.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        try await UnixSocket.withClient(
-            at: socketPath, receiveTimeout: .seconds(2), serving: { ready in try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: ready, onDrop: { Issue.record($0) }) }
-        ) { peer in
+        try await UnixSocket.withClient(at: socketPath, receiveTimeout: .seconds(2)) { ready in
+            try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: ready, onDrop: { Issue.record($0) })
+        } client: { peer in
             _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
             let executed = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
             expectNoDifference(executed.id, 1)
@@ -256,8 +273,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test func roundTripsTaggedWindowCommandJSONAndMatchesRules() throws {
         let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
         let json = try JSONEncoder().encode(command)
-        let text = try #require(String(data: json, encoding: .utf8))
-        #expect(text.contains("\"_tag\":\"paired\""))
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: json)
+        #expect(encoded["_tag"] == .string("paired"))
         expectNoDifference(try JSONDecoder().decode(WindowCommand.self, from: json), command)
 
         let matcher = RuleMatcher(rules: [WindowRule(outcome: WindowRuleOutcome(zoneIndex: 2), appBundlePattern: RulePattern(rawValue: "^com\\.example\\."))], excludedApps: ["com.example.ignored"])
@@ -287,8 +304,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(rule.titlePattern?.rawValue, "^Document$")
         expectNoDifference(rule.appBundlePattern, nil)
         #expect(rule.matches(RuleTarget(appBundleID: "app", title: "Document")))
-        let encodedRule = try String(decoding: JSONEncoder().encode(rule), as: UTF8.self)
-        #expect(encodedRule.contains("\"titlePattern\":\"^Document$\""))
-        #expect(!encodedRule.contains("titleExpression"))
+        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(rule))
+        #expect(encoded["titlePattern"] == .string("^Document$"))
+        #expect(encoded["titleExpression"] == nil)
     }
 }

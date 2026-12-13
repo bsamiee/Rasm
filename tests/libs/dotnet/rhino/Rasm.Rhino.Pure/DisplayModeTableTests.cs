@@ -102,7 +102,7 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
         Assert.False(owned.Rows.ContainsKey(ModeKey.s_derivedFrom));
         Assert.True(owned.Rows.ContainsKey(ModeKey.s_englishName));
         Assert.True(table.Covers(owned));
-        Assert.False(table.Covers(ModeTable.Empty));
+        Assert.False(table.Covers(ModeTable.Unconfigured));
         Assert.True(table.Holds(owned, declared, package));
 
         ModeTable edited = table.With(new ModeTable(HashMap((new ModeKey(@"Objects\Lines", "LineWidth"), "4"))));

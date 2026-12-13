@@ -48,11 +48,11 @@ public sealed class HostingAndAutomationTests {
             new View.Slot { Key = new Key.Named("slot1"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
         ]);
         Mount m1 = Mount.Create(host, StyleSheet.Empty, v1, shaping).ThrowIfFail();
-        placed = await placed.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
+        PlacedControls<string> added = await placed.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(["add:slot1"], events.Value);
-        Assert.Single(placed.Controls);
+        Assert.Single(added.Controls);
 
-        placed = await placed.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
+        PlacedControls<string> repeated = await added.Reconciled(m1).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(["add:slot1"], events.Value);
 
         View v2 = new View.Flex(PhysicalAxis.Horizontal, [
@@ -61,17 +61,17 @@ public sealed class HostingAndAutomationTests {
             new View.Slot { Key = new Key.Named("slot2"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
         ]);
         Mount m2 = m1.Show(v2, Duration.FromMilliseconds(10)).ThrowIfFail();
-        placed = await placed.Reconciled(m2).RunAsync(TestContext.Current.CancellationToken);
+        PlacedControls<string> moved = await repeated.Reconciled(m2).RunAsync(TestContext.Current.CancellationToken);
         Assert.Contains("move:slot1:30", events.Value, StringComparer.Ordinal);
         Assert.Contains("add:slot2", events.Value, StringComparer.Ordinal);
-        Assert.Equal(2, placed.Controls.Count);
+        Assert.Equal(2, moved.Controls.Count);
 
         Mount m3 = m2.Show(v1, Duration.FromMilliseconds(20)).ThrowIfFail();
-        placed = await placed.Reconciled(m3).RunAsync(TestContext.Current.CancellationToken);
+        PlacedControls<string> removed = await moved.Reconciled(m3).RunAsync(TestContext.Current.CancellationToken);
         Assert.Contains("remove:slot2", events.Value, StringComparer.Ordinal);
-        Assert.Single(placed.Controls);
+        Assert.Single(removed.Controls);
 
-        await placed.Released.RunAsync(TestContext.Current.CancellationToken);
+        await removed.Released.RunAsync(TestContext.Current.CancellationToken);
         Assert.Contains("remove:slot1", events.Value, StringComparer.Ordinal);
     }
 

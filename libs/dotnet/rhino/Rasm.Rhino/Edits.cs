@@ -102,10 +102,39 @@ public static class Stage {
                 IO.lift(() => Optional(staged as SubD).Iter(static subd => {
                     subd.UpdateAllTagsAndSectorCoefficients();
                     subd.ClearEvaluationCache();
-                })).Bind(settled => IO.lift(staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log)))));
+                })) >> IO.lift(() => staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log))));
 }
 
 public static class Edits {
+
+    // --- [TRANSFORMS]
+
+    public static IO<T> Transformed<T>(T source, Transform xform) where T : GeometryBase
+        => Staged(Stage.Geometry<T>(), source, copy =>
+                from shape in xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Retained(copy, Deformable(copy, None)) : IO.pure(copy)
+                let reversed = xform.Determinant < 0d && shape switch {
+                    Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
+                    Mesh mesh => mesh.SolidOrientation() > 0,
+                    SubD subdivision => subdivision.IsSolid,
+                    _ => false,
+                }
+                from moved in Products.Accepted(() => shape.Transform(xform))
+                from oriented in shape switch {
+                    Brep brep when reversed => IO.lift(brep.Flip),
+                    Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
+                    SubD subdivision when reversed => Products.Accepted(subdivision.Flip),
+                    _ => IO.pure(unit),
+                }
+                select (shape, ReferenceEquals(shape, copy) ? Seq(copy) : Seq(copy, shape), unit))
+            .Map(static edited => edited.Value);
+
+    internal static IO<T> Deformable<T>(T copy, Option<int> index) where T : GeometryBase
+        => IO.lift(copy.MakeDeformable).Bind(ready => ready ? IO.pure(copy) : Products.Acquired(copy switch {
+            Extrusion extrusion => Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)),
+            Surface surface => Products.Of<GeometryBase>(surface.ToNurbsSurface),
+            Curve curve => Products.Of<GeometryBase>(curve.ToNurbsCurve),
+            _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Unsupported, copy.ObjectType, index)),
+        }).Bind(static made => IO.lift(Conversions.Cast<T>(made))).BracketFail());
 
     // --- [APPLICATION]
 

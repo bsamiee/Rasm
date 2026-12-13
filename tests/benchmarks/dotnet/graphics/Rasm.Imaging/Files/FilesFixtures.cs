@@ -22,11 +22,11 @@ internal static class FilesFixtures {
 
     internal static PixelExtent Extent(int lines) => PixelExtent.Validated(lines * 16 / 9, lines).ThrowIfFail();
 
-    internal static PixelFrame Frame(PixelExtent extent, uint seed) =>
-        new(Point.Empty, extent, extent, block => ProceduralFixtures.CreateHdrPlate(extent.Width, extent.Height, seed).CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
+    internal static PixelFrame Frame(PixelExtent extent, uint seed)
+        => new(Point.Empty, extent, extent, block => ProceduralFixtures.CreateHdrPlate(extent.Width, extent.Height, seed).CopyTo(MemoryMarshal.Cast<float, Vector4>(block)));
 
-    internal static Seq<ExrLayer<PixelFrame>> Render(PixelExtent extent, int aovs) =>
-        s_aovs.Take(aovs).Map((aov, index) => new ExrLayer<PixelFrame>(aov.Name, Frame(extent, (uint)(301 + index)), aov.Channels)).Strict();
+    internal static Seq<ExrLayer<PixelFrame>> Render(PixelExtent extent, int aovs)
+        => s_aovs.Take(aovs).Map((aov, index) => new ExrLayer<PixelFrame>(aov.Name, Frame(extent, (uint)(301 + index)), aov.Channels)).Strict();
 
     // --- [STREAMS]
 
@@ -38,6 +38,6 @@ internal static class FilesFixtures {
             return stream.Length;
         }
 
-        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan<byte>(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
+        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
     }
 }

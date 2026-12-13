@@ -6,7 +6,7 @@ internal import Concurrency
 public import CoreGraphics
 internal import Desktop
 public import Foundation
-internal import PrivateSPI
+internal import MacOSSPI
 internal import Processes
 internal import Synchronization
 

@@ -50,8 +50,8 @@ public sealed record Mount {
 
     public Option<Seq<Key>> Focused => Routing.Focus.Map(static focus => focus.Element);
 
-    public CursorShape Cursor =>
-        Routing.Capture.IsSome
+    public CursorShape Cursor
+        => Routing.Capture.IsSome
             ? Routing.ActiveTrack.Map(static track => track.Cursor).IfNone(CursorShape.Default)
             : (from path in Hover.Head from pointer in Routing.Pointer select Prospective(path, pointer)).IfNone(CursorShape.Default);
 
@@ -59,8 +59,8 @@ public sealed record Mount {
 
     public bool Covered => Routing.Pointer.Exists(Scene.Covers);
 
-    public Option<string> Help =>
-        Hover.Head.Bind(path => path.Inits.Rev().Choose(Elements.Find) switch {
+    public Option<string> Help
+        => Hover.Head.Bind(path => path.Inits.Rev().Choose(Elements.Find) switch {
             var above => AutomationElement.Joined(Seq(
                     above.Choose(static element => element.Accessible.Help).Head
                     | Scene.Index.Find(path).Bind(static layout => layout.Preorder.Choose(static held => held.TextNode.Filter(static text => text.Typeset.Truncated).Map(static text => text.Typeset.Text.Content)).Head),
@@ -68,8 +68,8 @@ public sealed record Mount {
                 .Somes()),
         });
 
-    internal bool Animating(Seq<Seq<Key>> animated) =>
-        Host.Visibility.Drawn && (!Animations.Fades.IsEmpty || !Animations.Morphing.IsEmpty || !Animations.Leaving.IsEmpty || !Clocks(animated).IsEmpty);
+    internal bool Animating(Seq<Seq<Key>> animated)
+        => Host.Visibility.Drawn && (!Animations.Fades.IsEmpty || !Animations.Morphing.IsEmpty || !Animations.Leaving.IsEmpty || !Clocks(animated).IsEmpty);
 
     internal HashMap<InteractionState, float> StateLayers(Duration now) => Animations.StateLayers(Active(), now);
 
@@ -79,16 +79,16 @@ public sealed record Mount {
 
     // --- [TRANSITIONS]
 
-    public static Fin<Mount> Create(Host host, StyleSheet sheet, View view, Shaping shaping) =>
-        Scene.Of(Cascade.Root(host.Theme, sheet, host.Root), view, host, shaping).Map(static scene => scene.Revealed(None).Scene).Map(scene => new Mount(host, scene) switch {
+    public static Fin<Mount> Create(Host host, StyleSheet sheet, View view, Shaping shaping)
+        => Scene.Of(Cascade.Root(host.Theme, sheet, host.Root), view, host, shaping).Map(static scene => scene.Revealed(None).Scene).Map(scene => new Mount(host, scene) switch {
             var mount => mount with { Output = mount.WithEffects(mount.Watched(None)).Output with { Damage = [SKRect.Create(host.Size)] } },
         });
 
-    public Fin<Mount> Show(View view, Duration now) =>
-        Scene.Reconcile(view).Map(moved => Completed((this with { Animations = Animations.Started(Scene, moved.Scene, now) }).Applied(moved), now));
+    public Fin<Mount> Show(View view, Duration now)
+        => Scene.Reconcile(view).Map(moved => Completed((this with { Animations = Animations.Started(Scene, moved.Scene, now) }).Applied(moved), now));
 
-    public Mount Rehost(Host host, StyleSheet sheet, Duration now) =>
-        Completed(Restyled(host, sheet, now).Then(mount => Host.Visibility.HasKeyFocus && !host.Visibility.HasKeyFocus ? mount.Cancel() : mount.Unhandled), now);
+    public Mount Rehost(Host host, StyleSheet sheet, Duration now)
+        => Completed(Restyled(host, sheet, now).Then(mount => Host.Visibility.HasKeyFocus && !host.Visibility.HasKeyFocus ? mount.Cancel() : mount.Unhandled), now);
 
     public Mount Receive(InputEvent input, Duration now) => Completed(this.Dispatched(input), now);
 
@@ -153,16 +153,16 @@ public sealed record Mount {
 
     private bool Projected(Mount prior) => !ReferenceEquals(prior.Scene, Scene) || !prior.Host.Culture.Equals(Host.Culture);
 
-    private Mount Opening() =>
-        Opened.Filter((path, _) => Scene.Triggered.Exists(held => held.Layout.Path == path && (held.Delay.IsNone || Over(held) || (!held.Acts.IsEmpty && Focused.Exists(focus => held.Holds(focus) || held.Anchor.Exists(anchor => focus.StartsWith(anchor))))))) switch {
+    private Mount Opening()
+        => Opened.Filter((path, _) => Scene.Triggered.Exists(held => held.Layout.Path == path && (held.Delay.IsNone || Over(held) || (!held.Acts.IsEmpty && Focused.Exists(focus => held.Holds(focus) || held.Anchor.Exists(anchor => focus.StartsWith(anchor))))))) switch {
             var opened when opened == Opened => Unhandled,
             var opened => Reopened(opened),
         };
 
     private Mount Reopened(HashMap<Seq<Key>, Option<SKPoint>> opened) => (this with { Opened = opened }).Applied(Scene.Opened(opened));
 
-    private Mount Revealing(Mount prior) =>
-        Projected(prior)
+    private Mount Revealing(Mount prior)
+        => Projected(prior)
             ? Scene.Revealed(Some(prior.Scene)) switch { var revealed => (this with { Tree = AutomationElement.Projected(revealed.Scene) }).Applied(revealed) }
             : Unhandled;
 
@@ -180,8 +180,8 @@ public sealed record Mount {
         }).WithEffects(uncaptured.Bind(static held => held.Cancelled) + unlatched.Bind(static held => held.Cancelled));
     }
 
-    private Focus Followed(Mount prior, Focus focus) =>
-        (from owner in Scene.Owner(focus.Element)
+    private Focus Followed(Mount prior, Focus focus)
+        => (from owner in Scene.Owner(focus.Element)
          from lead in owner.Layout.Lead
          where lead != focus.Element && Elements.ContainsKey(lead) && (prior.Scene.Index.Find(owner.Path).Bind(static layout => layout.Lead) != Some(lead) || !prior.Elements.ContainsKey(lead))
          select focus with { Element = lead }).IfNone(focus);
@@ -199,16 +199,16 @@ public sealed record Mount {
             .Refocused(entered | returned | Routing.Focus).Then(next => next.Closed(left));
     }
 
-    private Mount Hovering() =>
-        (this with {
+    private Mount Hovering()
+        => (this with {
             Hover = Routing.Pointer.Map(Scene.Hit).Map(hits => Routing.Pressed.Match(
                 Some: pressing => hits.Filter(hit => hit == pressing || (Routing.ActiveTrack.Exists(static track => track.Lifted.IsSome) && hit.Inits.Exists(prefix => Scene.Index.Find(prefix).Exists(static layout => layout.View.Drop.IsSome)))),
                 None: () => hits.Filter(hit => Thumb(hit).IsSome || hit.Inits.Exists(prefix =>
                     Scene.PartAt(prefix).IsSome || !Scene.Anchoring(prefix).IsEmpty || Scene.Index.Find(prefix).Exists(static layout => layout.View is View.Plot { Hovered.IsSome: true }))))).IfNone([]),
         }).Unhandled;
 
-    private Mount Nearing(Mount prior) =>
-        (this with {
+    private Mount Nearing(Mount prior)
+        => (this with {
             Nearest = ReferenceEquals(prior.Scene, Scene) && prior.Routing.Pointer == Routing.Pointer
                 ? Nearest.Filter(near => Scene.Index.Find(near.Plot).Exists(static layout => layout.View is View.Plot))
                 : from at in Routing.Pointer
@@ -217,31 +217,31 @@ public sealed record Mount {
                   select near,
         }).Unhandled;
 
-    private Mount Fragmenting(Mount prior) =>
-        ReferenceEquals(prior.Scene, Scene) && prior.Nearest == Nearest && prior.Routing.Capture.IsNone && Routing.Capture.IsNone
+    private Mount Fragmenting(Mount prior)
+        => ReferenceEquals(prior.Scene, Scene) && prior.Nearest == Nearest && prior.Routing.Capture.IsNone && Routing.Capture.IsNone
             ? Unhandled
             : Overlays switch {
                 var wanted => toSeq(wanted.Keys).Concat(Scene.Fragments.Keys).Distinct().Fold(Unhandled, (routed, path) =>
                     wanted.Find(path) == routed.Scene.Fragments.Find(path).Map(static layout => layout.View) ? routed : routed.Then(next => next.Applied(next.Scene.Fragment(path, wanted.Find(path))))),
             };
 
-    private Mount Watching(Mount prior) =>
-        ReferenceEquals(prior.Scene, Scene) && prior.Hover == Hover && prior.Routing.Pointer == Routing.Pointer && prior.Nearest == Nearest ? Unhandled : WithEffects(Watched(Some(prior)));
+    private Mount Watching(Mount prior)
+        => ReferenceEquals(prior.Scene, Scene) && prior.Hover == Hover && prior.Routing.Pointer == Routing.Pointer && prior.Nearest == Nearest ? Unhandled : WithEffects(Watched(Some(prior)));
 
     private Mount Tweening(Mount prior, Duration now) {
         (Animations Animations, Seq<SKRect> Damage) faded = Animations.Pruned(Scene).Fading(prior.Scene, Scene, prior.Active(), Active(), now);
         return this with { Animations = faded.Animations, Timers = Timers.Rearmed(Scene, Routing.Pointer, Pending, now), LastTick = now, Output = new Output(faded.Damage, [], None) };
     }
 
-    private Seq<IO<Unit>> Watched(Option<Mount> prior) =>
-        Scene.Order.Bind(layout => Watched(
+    private Seq<IO<Unit>> Watched(Option<Mount> prior)
+        => Scene.Order.Bind(layout => Watched(
                 from held in prior
                 from was in held.Scene.Index.Find(layout.Path)
                 select new HoverState(held.Scene, was, held.Hover, held.Routing.Pointer, held.Nearest),
                 new HoverState(Scene, layout, Hover, Routing.Pointer, Nearest)));
 
-    private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after) =>
-        after.Layout.View.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Part.IsSome), after)).IfNone([])
+    private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
+        => after.Layout.View.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Part.IsSome), after)).IfNone([])
         + Optional(after.Layout.View as View.Plot).ToSeq().Bind(plot =>
             (from hovered in plot.Hovered where before.Bind(static held => held.Plotted) != after.Plotted select hovered(after.Plotted)).ToSeq()
             + (from pointed in plot.Pointed where before.Bind(static held => held.Near) != after.Near select pointed(after.Near)).ToSeq());
@@ -262,8 +262,8 @@ public sealed record Mount {
 
     // --- [LAYERS]
 
-    internal Mount Toggled(PlacedLayer held, Option<SKPoint> at) =>
-        at.Filter(_ => held.Layer.Trigger.Exists(static trigger => trigger.AtPointer)) switch {
+    internal Mount Toggled(PlacedLayer held, Option<SKPoint> at)
+        => at.Filter(_ => held.Layer.Trigger.Exists(static trigger => trigger.AtPointer)) switch {
             var pointed when Opened.ContainsKey(held.Layout.Path) && pointed.IsNone => Closed([held]).Handled,
             var pointed => Refocused(held.Anchor.Bind(anchor => Focusing(Element(anchor, anchor), traversed: false)) | Routing.Focus)
                 .Then(next => next.Closed(next.Dismissible.Filter(open => !open.Holds(held.Layout.Path))))
@@ -271,20 +271,20 @@ public sealed record Mount {
                 .Handled,
         };
 
-    internal Mount Closed(Seq<PlacedLayer> closing) =>
-        Reopened(Opened.RemoveRange(closing.Map(static held => held.Layout.Path))).Then(next => next.WithEffects(closing.Choose(static held => held.Layer.Dismissed)));
+    internal Mount Closed(Seq<PlacedLayer> closing)
+        => Reopened(Opened.RemoveRange(closing.Map(static held => held.Layout.Path))).Then(next => next.WithEffects(closing.Choose(static held => held.Layer.Dismissed)));
 
-    internal Mount Picked(Seq<Key> owner) =>
-        Closed(Layers.Filter(held => held.Holds(owner) && owner.Inits.Skip(held.Layout.Path.Count)
+    internal Mount Picked(Seq<Key> owner)
+        => Closed(Layers.Filter(held => held.Holds(owner) && owner.Inits.Skip(held.Layout.Path.Count)
             .Exists(prefix => Scene.Index.Find(prefix).Exists(static layout => layout.View.Accessible.Role.Exists(static role => role.Picks)))));
 
     // --- [FOCUS]
 
-    internal Option<Focus> Focusing(Option<Seq<Key>> element, bool traversed) =>
-        element.Map(target => Routing.Focus.Filter(focus => focus.Element == target).IfNone(() => new Focus(target, traversed)));
+    internal Option<Focus> Focusing(Option<Seq<Key>> element, bool traversed)
+        => element.Map(target => Routing.Focus.Filter(focus => focus.Element == target).IfNone(() => new Focus(target, traversed)));
 
-    internal Mount Refocused(Option<Focus> next) =>
-        next.Map(static focus => focus.Element) == Focused ? Unhandled : (this with { Routing = Routing with { Focus = next } }).Unhandled;
+    internal Mount Refocused(Option<Focus> next)
+        => next.Map(static focus => focus.Element) == Focused ? Unhandled : (this with { Routing = Routing with { Focus = next } }).Unhandled;
 
     internal Option<Seq<Key>> Element(Seq<Key> owner, Seq<Key> over) => over.Inits.Rev().TakeWhile(prefix => prefix.Count >= owner.Count).Find(Elements.ContainsKey)
         | Scene.Index.Find(owner).Bind(layout => (layout.Lead.ToSeq() + layout.Preorder.Map(static held => held.Path))
@@ -294,19 +294,19 @@ public sealed record Mount {
 
     internal Option<Scroller> Thumb(Seq<Key> path) => Scene.Scroller(path).Filter(scroller => scroller.Owner != path);
 
-    private HashMap<Seq<Key>, Duration> Pending =>
-        toHashMap(Scene.Triggered.Filter(held => held.Delay.IsSome && !Opened.ContainsKey(held.Layout.Path) && Over(held)).Choose(static held => held.Delay.Map(delay => (held.Layout.Path, delay))));
+    private HashMap<Seq<Key>, Duration> Pending
+        => toHashMap(Scene.Triggered.Filter(held => held.Delay.IsSome && !Opened.ContainsKey(held.Layout.Path) && Over(held)).Choose(static held => held.Delay.Map(delay => (held.Layout.Path, delay))));
 
-    private bool Over(PlacedLayer held) =>
-        Routing.Pointer.Exists(at => held.Anchor.Match(Some: anchor => Scene.Visible(anchor).Exists(shown => shown.Contains(at)), None: static () => true)
+    private bool Over(PlacedLayer held)
+        => Routing.Pointer.Exists(at => held.Anchor.Match(Some: anchor => Scene.Visible(anchor).Exists(shown => shown.Contains(at)), None: static () => true)
             || (Opened.ContainsKey(held.Layout.Path) && Scene.Visible(held.Layout.Path).Exists(shown => shown.Contains(at))));
 
-    private Seq<Seq<Key>> Clocks(Seq<Seq<Key>> animated) =>
-        Scene.Timed.Map(static layout => layout.Path).Concat(in animated).Filter(path =>
+    private Seq<Seq<Key>> Clocks(Seq<Seq<Key>> animated)
+        => Scene.Timed.Map(static layout => layout.Path).Concat(in animated).Filter(path =>
             !Host.Theme.States.Contains(StyleState.ReduceMotion) || path.Inits.Exists(above => Scene.Index.Find(above).Exists(static layout => layout.Style.States.Contains(StyleState.Busy))));
 
-    private HashMap<Seq<Key>, View> Overlays =>
-        toHashMap((from near in Nearest
+    private HashMap<Seq<Key>, View> Overlays
+        => toHashMap((from near in Nearest
                    from layout in Scene.Index.Find(near.Plot)
                    from plot in Optional(layout.View as View.Plot)
                    from crosshair in plot.Crosshair
@@ -315,14 +315,14 @@ public sealed record Mount {
                                from overlay in Previewed(part) | part.Track.Preview.Map(figure => Selected(part.Owner, figure))
                                select (part.Owner, overlay)).ToSeq());
 
-    private View Selected(Seq<Key> owner, Figure figure) =>
-        new View.Mark(figure) { Role = StyleRole.Selection } switch {
+    private View Selected(Seq<Key> owner, Figure figure)
+        => new View.Mark(figure) { Role = StyleRole.Selection } switch {
             var mark when (from layout in Scene.Index.Find(owner) from place in Scene.Places.Find(owner) from plot in place.Plotted(layout) select plot).IsSome => mark,
             var mark => new View.Plot(PlotPlane.Cartesian.Unit, [mark]).Grown,
         };
 
-    private Option<View> Previewed(PointerCapture.Part part) =>
-        from lifting in part.Track.Lifted
+    private Option<View> Previewed(PointerCapture.Part part)
+        => from lifting in part.Track.Lifted
         from layout in Scene.Index.Find(part.Owner)
         from lift in layout.View.Lift
         from preview in lift.Preview
@@ -332,15 +332,15 @@ public sealed record Mount {
         from at in place.Plotted(layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - frame.Location)))
         select preview(at);
 
-    private CursorShape Prospective(Seq<Key> path, SKPoint pointer) =>
-        Thumb(path).IsSome ? CursorShape.Default
+    private CursorShape Prospective(Seq<Key> path, SKPoint pointer)
+        => Thumb(path).IsSome ? CursorShape.Default
         : path.Inits.Rev().Choose(Scene.PartAt).Head.Exists(static owner => !owner.Enabled) ? CursorShape.NotAllowed
         : Scene.Owners(path).Choose(owner => owner.Part.Began(new Gesture.Press(pointer, None, 1) { Modifiers = Routing.Modifiers }, new HitTarget(Scene, owner, path))
                 .Map(static reply => reply.Track.Map(static track => track.Cursor).IfNone(CursorShape.Default)))
             .Head.IfNone(CursorShape.Default);
 
-    private HashSet<InteractionState> Active() =>
-        toHashSet((Hover.Head.Filter(path => Scene.Index.Find(path).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))).ToSeq() + Scene.Highlighted).Map(static path => new InteractionState(path, Interaction.Hover))
+    private HashSet<InteractionState> Active()
+        => toHashSet((Hover.Head.Filter(path => Scene.Index.Find(path).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))).ToSeq() + Scene.Highlighted).Map(static path => new InteractionState(path, Interaction.Hover))
             .Concat(Routing.Pressed.Map(static path => new InteractionState(path, Interaction.Pressed)).ToSeq())
             .Concat(Routing.Focus.Filter(focus => Host.Visibility.HasKeyFocus && focus.Traversed).Map(static focus => new InteractionState(focus.Element, Interaction.Focused)).ToSeq()));
 }
@@ -350,6 +350,6 @@ public sealed record Output(Seq<SKRect> Damage, Seq<AccessibilityNotice> Notices
 
     public Option<Lifted> Lifted { get; init; }
 
-    public Output Combine(Output rhs) =>
-        new(Damage + rhs.Damage, Notices + rhs.Notices, (Effects | rhs.Effects).Map(_ => Effects.IfNone([]) + rhs.Effects.IfNone([]))) { Lifted = Lifted | rhs.Lifted };
+    public Output Combine(Output rhs)
+        => new(Damage + rhs.Damage, Notices + rhs.Notices, (Effects | rhs.Effects).Map(_ => Effects.IfNone([]) + rhs.Effects.IfNone([]))) { Lifted = Lifted | rhs.Lifted };
 }

@@ -32,18 +32,18 @@ public sealed record DefinitionLink : IEdge<LinkedModel> {
     public LinkedModel Target { get; }
     public Guid Definition { get; }
     public string Name { get; }
-    public UnitSystem Units { get; }
+    public UnitSystem UnitSystem { get; }
     public Option<InstanceDefinitionArchiveFileStatus> Status { get; }
     public bool Outdated => Status.Exists(static status => status.Outdated);
 
     // --- [CONSTRUCTION]
 
     internal DefinitionLink(LinkedModel source, LinkedModel.Stored target, InstanceDefinitionGeometry definition)
-        => (Source, Target, Definition, Name, Units, Status) = (source, target, definition.Id, definition.Name, definition.UnitSystem,
+        => (Source, Target, Definition, Name, UnitSystem, Status) = (source, target, definition.Id, definition.Name, definition.UnitSystem,
             Optional(definition as InstanceDefinition).Map(static row => row.ArchiveFileStatus));
 }
 
-public sealed record LinkReading(UnitSystem Units, Option<string> Log, Seq<DefinitionLink> Links);
+public sealed record LinkReading(UnitSystem UnitSystem, Option<string> Log, Seq<DefinitionLink> Links);
 
 public sealed record LinkClosure(LinkedModel Root, ArrayBidirectionalGraph<LinkedModel, DefinitionLink> Graph, HashMap<LinkedModel, Fin<LinkReading>> Readings) {
     public Seq<(DefinitionLink Link, Error Error)> Broken
@@ -55,8 +55,8 @@ public sealed record LinkClosure(LinkedModel Root, ArrayBidirectionalGraph<Linke
     public Seq<(DefinitionLink Link, UnitSystem FileUnits)> Mismatched
         => from edge in toSeq(Graph.Edges)
         from reading in Readings[edge.Target].ToSeq()
-        where reading.Units != edge.Units
-        select (Link: edge, FileUnits: reading.Units);
+        where reading.UnitSystem != edge.UnitSystem
+        select (Link: edge, FileUnits: reading.UnitSystem);
 }
 
 public sealed record LayerLook(Color Color, bool Visible, int LinetypeIndex);
@@ -146,10 +146,9 @@ public static class Links {
     // --- [UPDATES]
 
     public static IO<Committed<Seq<Guid>>> Update(RhinoDoc doc, bool repair, Option<bool> relative, bool reload, string name, RedrawPolicy redraw)
-        => from pending in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
+        => IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static definition => definition.IsLinkedType && !definition.IsReference)
             .Map(definition => (definition.Id, Writes: Pending(doc, definition, repair, relative, reload))).Filter(static row => !row.Writes.IsEmpty).Strict())
-        from committed in Commits.Commit(doc, name, redraw, pending.TraverseM(static row => row.Writes.TraverseM(static write => write).As().Map(_ => row.Id)).As())
-        select committed;
+            .Bind(pending => Commits.Commit(doc, name, redraw, pending.TraverseM(static row => row.Writes.TraverseM(static write => write).As().Map(_ => row.Id)).As()));
 
     internal static IO<Unit> Relink(RhinoDoc doc, InstanceDefinition definition, InputPath path, InstanceDefinitionUpdateType type, InstanceDefinitionLayerStyle style, bool relative)
         => (from folder in IO.lift(() => relative

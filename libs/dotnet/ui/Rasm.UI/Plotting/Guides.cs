@@ -26,8 +26,8 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     internal static Gutter Zero { get; } = new(Vector2.Zero, Vector2.Zero);
 
-    private static Gutter Outside(SKRect data, SKRect reach) =>
-        new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
+    private static Gutter Outside(SKRect data, SKRect reach)
+        => new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));
 
     private Gutter Max(Gutter other) => new(Vector2.Max(Start, other.Start), Vector2.Max(End, other.End));
 
@@ -80,8 +80,8 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             });
     }
 
-    internal static Seq<LayoutNode> Shared(AvailableSpace available, Seq<LayoutNode> placed, PhysicalAxis axis, Func<int, int> line) =>
-        available.Along.Switch(
+    internal static Seq<LayoutNode> Shared(AvailableSpace available, Seq<LayoutNode> placed, PhysicalAxis axis, Func<int, int> line)
+        => available.Along.Switch(
             (Room: available, Placed: placed, Axis: axis, Line: line),
             horizontal: static held => held.Placed,
             vertical: static held => {
@@ -96,8 +96,8 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     // --- [LABELS]
 
-    private static Seq<Marked> Marks(AvailableSpace available, Seq<Guide> guides, PlotFrame frame, RoleStyle tick, float overlap, Seq<LayoutNode> earlier) =>
-        guides.Choose(guide => frame.Plane.Dimension(guide.Along).Map(axis => (Guide: guide, Axis: axis))).Fold((Offset: 0u, Marks: Seq<Marked>()), (held, row) => {
+    private static Seq<Marked> Marks(AvailableSpace available, Seq<Guide> guides, PlotFrame frame, RoleStyle tick, float overlap, Seq<LayoutNode> earlier)
+        => guides.Choose(guide => frame.Plane.Dimension(guide.Along).Map(axis => (Guide: guide, Axis: axis))).Fold((Offset: 0u, Marks: Seq<Marked>()), (held, row) => {
             (Guide guide, Axis axis) = row;
             Func<float, string> format = guide.Format.IfNone(value => axis.Formatted(value, available.Pass.Culture));
             float spacing = tick.Metrics[Metric.Spacing];
@@ -113,11 +113,11 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             Option<LayoutNode> title = guide.Title.Map(text => Text(text, StyleRole.Caption, guide.Along.Map(horizontal: 0f, vertical: -90f), kept.Count));
             return (held.Offset + (uint)(kept.Count + title.Count()), held.Marks.Add(new Marked(guide, fitted, kept, title)));
 
-            Seq<(float Value, LayoutNode Layout)> Labels(float least) =>
-                axis.Ticks(least / frame.Pixels(guide.Along)).Filter(static at => at.Major).Map((at, index) => (at.Value, Text(format(at.Value), StyleRole.Tick, guide.Angle, index)));
+            Seq<(float Value, LayoutNode Layout)> Labels(float least)
+                => axis.Ticks(least / frame.Pixels(guide.Along)).Filter(static at => at.Major).Map((at, index) => (at.Value, Text(format(at.Value), StyleRole.Tick, guide.Angle, index)));
 
-            LayoutNode Text(string text, StyleRole role, float degrees, int index) =>
-                Built(available, s_labels, held.Offset + (uint)index, new View.Text([text]) {
+            LayoutNode Text(string text, StyleRole role, float degrees, int index)
+                => Built(available, s_labels, held.Offset + (uint)index, new View.Text([text]) {
                     Role = role,
                     Align = UnitPoint.Center,
                     Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => Matrix4x4.CreateRotationZ(float.DegreesToRadians(turn))),
@@ -128,8 +128,8 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
     private static SKRect Centered(Vector2 center, SKSize size) => SKRect.Create(center.X - (size.Width / 2f), center.Y - (size.Height / 2f), size.Width, size.Height);
 
-    private static LayoutNode Built(AvailableSpace available, Key layer, uint ordinal, View node, Seq<LayoutNode> earlier) =>
-        available.Layout.Path.Add(layer).Add(new Key.Ordinal(ordinal)) switch {
+    private static LayoutNode Built(AvailableSpace available, Key layer, uint ordinal, View node, Seq<LayoutNode> earlier)
+        => available.Layout.Path.Add(layer).Add(new Key.Ordinal(ordinal)) switch {
             var path => Layouts.Built(available.Pass, available.Layout.Inner, path, node, Layouts.Held(available.Pass, earlier, path)),
         };
 

@@ -16,22 +16,22 @@ public static class StandardObserver {
         At("LED-B5", new(0.3118d, 0.3236d)), At("LED-BH1", new(0.4474d, 0.4066d)), At("LED-RGB1", new(0.4557d, 0.4211d)), At("LED-V1", new(0.4548d, 0.4044d)), At("LED-V2", new(0.3781d, 0.3775d)),
     ];
 
-    public static Arr<(float Wavelength, Vector3 Matching)> Matching(Gamut working) =>
-        working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz)));
+    public static Arr<(float Wavelength, Vector3 Matching)> Matching(Gamut working)
+        => working.Configuration.Xyz.Observer.Tabulated.Map(row => (row.Wavelength, Vector3.Transform(row.Matching, working.FromXyz)));
 
     extension(Observer observer) {
-        internal Arr<(float Wavelength, Vector3 Matching)> Tabulated =>
-            [.. Functions(observer).OrderBy(static row => row.Key).Select(static row => ((float)row.Key, new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
+        internal Arr<(float Wavelength, Vector3 Matching)> Tabulated
+            => [.. Functions(observer).OrderBy(static row => row.Key).Select(static row => ((float)row.Key, new Vector3((float)row.Value.x, (float)row.Value.y, (float)row.Value.z)))];
 
-        public Arr<Vector2> Locus =>
-            observer.Tabulated.Map(static row => row.Matching).Filter(static matching => Vector3.Dot(matching, Vector3.One) > 0f).Map(static matching => new Vector2(matching.X, matching.Y) / Vector3.Dot(matching, Vector3.One));
+        public Arr<Vector2> Locus
+            => observer.Tabulated.Map(static row => row.Matching).Filter(static matching => Vector3.Dot(matching, Vector3.One) > 0f).Map(static matching => new Vector2(matching.X, matching.Y) / Vector3.Dot(matching, Vector3.One));
     }
 
     extension(Wacton.Unicolour.Temperature temperature) {
         public WhitePoint WhitePoint => new Unicolour(Configuration.Default, temperature).Chromaticity switch { var (x, y) => new WhitePoint(x, y) };
 
-        public Unicolour Emission(Gamut gamut) =>
-            new Unicolour(gamut.Configuration, temperature).RgbLinear switch {
+        public Unicolour Emission(Gamut gamut)
+            => new Unicolour(gamut.Configuration, temperature).RgbLinear switch {
                 var rgb => double.Max(double.Abs(rgb.R), double.Max(double.Abs(rgb.G), double.Abs(rgb.B))) switch {
                     var peak => new(gamut.Configuration, new Unicolour(gamut.Configuration, ColourSpace.RgbLinear, rgb.R / peak, rgb.G / peak, rgb.B / peak).MapToRgbGamut().Chromaticity),
                 },

@@ -1,5 +1,4 @@
 internal import Concurrency
-internal import DarwinC.IOMessage
 internal import Desktop
 internal import Encoding
 public import Foundation
@@ -67,11 +66,12 @@ package struct SurfaceSleepState: Equatable, Sendable {
     public private(set) var state: SurfaceSleepState {
         didSet {
             let next = state.resolveRenderActivity()
-            switch next {
-            case activity: break
-            default:
-                activity = next
-                broadcast.yield(next)
+            let updated = next == activity ? nil : next
+            switch updated {
+            case let changed?:
+                activity = changed
+                broadcast.yield(changed)
+            case nil: break
             }
         }
     }
@@ -163,7 +163,10 @@ package struct SurfaceSleepState: Equatable, Sendable {
     }
 
     private func detachWindowObserver() {
-        windowToken.take().map { observedWindowObserver?.removeHandler($0) }
+        switch windowToken.take() {
+        case let token?: observedWindowObserver?.removeHandler(token)
+        case nil: break
+        }
         observedWindowObserver = nil
     }
 }

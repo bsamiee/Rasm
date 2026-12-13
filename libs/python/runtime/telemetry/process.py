@@ -21,8 +21,7 @@ from typing import Final, IO, TextIO
 
 from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
-from opentelemetry.instrumentation.structlog import StructlogProcessor
-from opentelemetry.logs import get_logger_provider
+from opentelemetry.logs import get_logger, get_logger_provider
 from opentelemetry.propagators._envcarrier import EnvironmentGetter
 from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
@@ -32,7 +31,6 @@ import portalocker
 import structlog
 from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
-from structlog.typing import EventDict, WrappedLogger
 
 from ._entries import PROCESSORS, unhandled
 from ._settings import LogSettings
@@ -111,14 +109,17 @@ def instrumented(
 
     with ExitStack() as stack:
         OpenTelemetryConfigurator().configure(resource_attributes=dict(detected(service, version).attributes), span_processors=span_processors, log_record_processors=log_record_processors)
-        exporter = StructlogProcessor()
-
-        def exported(_logger: WrappedLogger, method: str, event_dict: EventDict, /) -> EventDict:
-            if not _SDK.filter(record := event_dict["_record"]):
-                exporter(record, method, dict(ProcessorFormatter.remove_processors_meta(None, method, add_log_level(None, method, dict(event_dict)))))
-            return event_dict
-
-        entries = stack.enter_context(closing(settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, exported, service=service, version=version)))
+        provider = get_logger_provider()
+        entries = stack.enter_context(
+            closing(
+                settings.handler(
+                    sink / f"{service}.log" if isinstance(sink, Path) else sink,
+                    service=service,
+                    version=version,
+                    export=lambda record: None if _SDK.filter(record) else get_logger(record.name, logger_provider=provider),
+                )
+            )
+        )
         entries.addFilter(lambda record: not _SDK.filter(record) or not next(sites[record.name, record.lineno]))
         stack.callback(root.removeHandler, entries)
         root.addHandler(entries)

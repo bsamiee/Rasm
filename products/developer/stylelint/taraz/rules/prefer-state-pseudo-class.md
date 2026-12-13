@@ -8,7 +8,7 @@ Presence selectors report when the compound or nesting restricts every match to 
 
 | [INDEX] | [ATTRIBUTE]  | [PSEUDO]    | [ELEMENTS]           |
 | :-----: | :----------- | :---------- | :------------------- |
-|  [01]   | `[open]`     | `:open`     | `details`, `dialog`   |
+|  [01]   | `[open]`     | `:open`     | `details`, `dialog`  |
 |  [02]   | `[required]` | `:required` | `select`, `textarea` |
 
 Checkedness can change independently of `[checked]`. Controls without a `[disabled]` attribute can inherit `:disabled`.

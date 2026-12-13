@@ -11,7 +11,7 @@ internal import Foundation
 @unsafe @preconcurrency package import IOSurface
 package import Rendering
 @unsafe @preconcurrency package import Metal
-internal import PrivateSPI
+internal import MacOSSPI
 @unsafe @preconcurrency package import ScreenCaptureKit
 internal import Desktop
 internal import Synchronization

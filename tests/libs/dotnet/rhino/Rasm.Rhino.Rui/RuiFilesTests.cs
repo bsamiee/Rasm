@@ -15,7 +15,7 @@ namespace Rasm.Rhino.Rui.Tests;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed class FixturePlugIn : IDefined<PlugInDefinition> {
+public abstract class FixturePlugIn : IDefined<PlugInDefinition> {
     private static readonly Command<Macro>.Run s_run = new(
         new CommandAppearance("SampleRun", "Sample Run") {
             Help = Some("Run the sample command"),
@@ -25,12 +25,16 @@ public sealed class FixturePlugIn : IDefined<PlugInDefinition> {
 
     private static readonly ToolbarRow s_bar = new(new CommandAppearance("SampleBar", "Sample Bar"), [[s_run]]);
 
-    public static PlugInDefinition Definition { get; } = new() {
+    static PlugInDefinition IDefined<PlugInDefinition>.Definition { get; } = new() {
         Toolbars = Some(new RuiFile {
             Toolbars = [s_bar],
             Groups = [new ToolbarGroupRow(new CommandAppearance("SampleGroup", "Sample Group"), IterableNE.create(new ToolbarTab(s_bar)))],
         }),
     };
+}
+
+public sealed class DerivedFixturePlugIn : FixturePlugIn {
+    public static PlugInDefinition Definition { get; } = new();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -76,13 +80,16 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
 
         ToolbarRow mainBar = new(new CommandAppearance("MainBar", "Main Bar") { Display = Some(ButtonDisplay.Icon) }, [[primary], [flyoutChoice, subMenu]]);
         ToolbarRow sideBar = new(new CommandAppearance("SideBar", "Side Bar"), [[choiceB]]);
-        ToolbarGroupRow sideGroup = new(new CommandAppearance("SideGroup", "Side Group"), IterableNE.create(new ToolbarTab(sideBar)));
+        ToolbarRow detailBar = new(new CommandAppearance("DetailBar", "Details"), [[choiceB]]);
+        ToolbarGroupRow detailGroup = new(new CommandAppearance("DetailGroup", "Detail Group"), IterableNE.create(new ToolbarTab(detailBar)));
+        ToolbarGroupRow sideGroup = new(new CommandAppearance("SideGroup", "Side Group") { Platforms = RuiPlatforms.Mac },
+            IterableNE.create(new ToolbarTab(sideBar) { Sidebar = Some(detailGroup) }));
         ToolbarGroupRow mainGroup = new(new CommandAppearance("MainGroup", "Main Group"), IterableNE.create(new ToolbarTab(mainBar) { Sidebar = Some(sideGroup) })) {
             Placement = new ToolbarPlacement.Floating(ToolbarSide.Left, Some(new Rectangle(12, 24, 300, 120))),
             HideSingleTab = true,
             Selected = Some(mainBar),
         };
-        MenuExtension extension = MenuExtension.Of(["Tools", "Sample"], [[choiceA]])
+        MenuExtension extension = MenuExtension.Of(["Tools", "Sample"], [[choiceA], [choiceB]])
             .ThrowIfFail() with { Platforms = RuiPlatforms.Mac };
 
         RuiFile declared = new() {
@@ -106,10 +113,11 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         const string ExpectedBarId = "2b13b34c-b1c7-5564-ac52-e9b3b2fbca3e";
         XElement mainBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], static e => string.Equals(e.Attribute("guid")?.Value, ExpectedBarId, StringComparison.Ordinal));
         XElement[] items = [.. mainBarXml.Elements("tool_bar_item")];
-        Assert.Equal(4, items.Length);
+        Assert.Equal(5, items.Length);
         Assert.Equal("spacer", items[1].Attribute("button_style")?.Value);
-        Assert.Equal("float_to_top", items[2].Element("link")?.Attribute("style")?.Value);
-        Assert.Equal("normal", items[3].Element("link")?.Attribute("style")?.Value);
+        Assert.All(items[2..4], static item => Assert.Equal("float_to_top", item.Element("link")?.Attribute("style")?.Value));
+        Assert.Equal(items[2].Element("link")?.Value, items[3].Element("link")?.Value);
+        Assert.Equal("normal", items[4].Element("link")?.Attribute("style")?.Value);
 
         XElement mainGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Main Group");
         Assert.Equal("true", mainGroupXml.Attribute("hide_single_tab")?.Value);
@@ -118,6 +126,11 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         Assert.Equal(ExpectedBarId, mainTabXml.Element("tool_bar_id")?.Value);
         XElement sideGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Side Group");
         Assert.Equal(sideGroupXml.Attribute("guid")?.Value, mainTabXml.Element("sidebar")?.Value);
+        XElement sideTabXml = Assert.Single(sideGroupXml.Elements("tool_bar_group_item"));
+        XElement detailGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Detail Group");
+        Assert.Equal(detailGroupXml.Attribute("guid")?.Value, sideTabXml.Element("sidebar")?.Value);
+        XElement sideBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => bar.Attribute("guid")?.Value == sideTabXml.Element("tool_bar_id")?.Value);
+        Assert.Equal("Mac", sideBarXml.Attribute("platforms")?.Value);
         XElement dockInfo = Assert.IsType<XElement>(mainGroupXml.Element("dock_bar_info"));
         Assert.Equal("true", dockInfo.Attribute("floating")?.Value);
         Assert.Equal("12,24", dockInfo.Attribute("float_point")?.Value);
@@ -127,12 +140,17 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         XElement extendedItem = Assert.Single(root.Element("extend_rhino_menus")?.Descendants("menu_item") ?? []);
         Assert.Equal("Mac", extendedItem.Attribute("platforms")?.Value);
         Assert.Equal("Tools::Sample", extendedItem.Attribute("ExtendRhinoMenu")?.Value);
+        Assert.Equal("Choice B", extendedItem.Element("text")?.Element("locale_1033")?.Value);
 
         XElement[] macros = [.. root.Element("macros")?.Elements("macro_item") ?? []];
         XElement primaryMacro = Assert.Single(macros, static m => m.Element("text")?.Element("locale_1033")?.Value is "Primary Action");
         XElement alternateMacro = Assert.Single(macros, static m => m.Element("text")?.Element("locale_1033")?.Value is "Alternate");
         Assert.Equal(primaryMacro.Attribute("guid")?.Value, items[0].Element("left_macro_id")?.Value);
         Assert.Equal(alternateMacro.Attribute("guid")?.Value, items[0].Element("right_macro_id")?.Value);
+        XElement macChoice = Assert.Single(items[2..4], static item => item.Attribute("platforms")?.Value is "Mac");
+        XElement windowsChoice = Assert.Single(items[2..4], static item => item.Attribute("platforms")?.Value is "Win");
+        Assert.Equal("! _CmdB", Assert.Single(macros, macro => macro.Attribute("guid")?.Value == macChoice.Element("left_macro_id")?.Value).Element("script")?.Value);
+        Assert.Equal("! _CmdA", Assert.Single(macros, macro => macro.Attribute("guid")?.Value == windowsChoice.Element("left_macro_id")?.Value).Element("script")?.Value);
         Assert.Equal("! _AltCommand", alternateMacro.Element("script")?.Value);
         Assert.Equal("! _PrimaryCommand _All", primaryMacro.Element("script")?.Value);
         Assert.Equal("Hauptaktion", primaryMacro.Element("text")?.Element("locale_1031")?.Value);
@@ -198,7 +216,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task WriterWritesValidRuiForPlugInWithToolbarsAndRejectsMalformedArguments() {
+    public async Task WriterUsesTheStaticInterfaceDefinitionAcrossInheritedHandlersAndRejectsMalformedArguments() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string ruiPath = Path.Combine(folder.FullName, "sample.rui");
         string refsPath = Path.Combine(folder.FullName, "sample.rui.references");

@@ -28,10 +28,10 @@ public abstract partial record GumballDirections {
                 : Some<GumballDirections>(new Compass(Toward(grip, 1, 0, u), Toward(grip, -1, 0, -u), Toward(grip, 0, 1, v), Toward(grip, 0, -1, -v), normal))
             : None;
 
-    internal Seq<Vector3d> Lowered
+    internal Seq<Option<Vector3d>> Axes
         => Switch(
-            compass: static held => Seq(held.East, held.West, held.North, held.South, held.Normal),
-            edges: static held => Seq(Vector3d.Unset, Vector3d.Unset, Vector3d.Unset, Vector3d.Unset, held.Normal) + held.Along);
+            compass: static held => Seq(Some(held.East), Some(held.West), Some(held.North), Some(held.South), Some(held.Normal)),
+            edges: static held => Seq(None, None, None, None, Some(held.Normal)) + held.Along.Map(Some));
 
     private static GumballDirections Around(SubDVertex vertex, Vector3d normal)
         => toSeq(vertex.Edges).Map(edge => (edge.VertexFrom.Id == vertex.Id ? edge.VertexTo : edge.VertexFrom).ControlNetPoint - vertex.ControlNetPoint).Strict() switch {
@@ -361,32 +361,33 @@ public static class Gizmos {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<GumballMove> Gumball(RhinoDoc doc, GumballDrag drag)
         => from units in IO.lift(() => Space.Model.Read(doc))
-        let along = drag.Directions.Map(static held => held.Lowered).IfNone([])
-        let move = drag.Snap.Step.Map(step => Quantities.As(step, units.LengthUnit))
-        let turn = drag.Snap.Turn.Map(static step => step.Radians.ToDouble())
-        from result in move.Exists(static step => step <= 0d) || turn.Exists(static step => step <= 0d)
-            ? IO.fail<rasm_rhino_gumball_drag>(Fault.Of(RhinoReason.OutOfRange, drag.Snap))
-            : Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, drag.Objects), (_, output) => {
-                fixed (Guid* ids = drag.Objects.AsSpan())
-                fixed (Vector3d* vectors = along.AsSpan()) {
-                    rasm_rhino_gumball spec = new() {
-                        frame = new() { plane = drag.Frame.Plane, scale_grip_distance = drag.Frame.ScaleGripDistance, scale_mode = drag.Frame.ScaleMode },
-                        appearance = drag.Appearance.Lowered,
-                        objects = ids, object_count = (nuint)drag.Objects.Count,
-                        directions = vectors, direction_count = (nuint)along.Count,
-                        move_step = move.IfNone(0d), turn_step = turn.IfNone(0d),
-                        document = doc.RuntimeSerialNumber,
-                        menu = (rasm_rhino_gumball_menu)drag.Menu,
-                    };
-                    return NativeMethods.rasm_rhino_gumball_drag_run(&spec, output);
-                }
-            })
-        select new GumballMove(result.xform, Raised(result.frame), Conversions.Present(result.direction).Filter(index => index < along.Count).Map(index => along[index]).ToEither(result.mode));
+           let along = drag.Directions.Map(static held => held.Axes).IfNone([])
+           let move = drag.Snap.Step.Map(step => Quantities.As(step, units.LengthUnit))
+           let turn = drag.Snap.Turn.Map(static step => step.Radians.ToDouble())
+           from result in move.Exists(static step => step <= 0d) || turn.Exists(static step => step <= 0d)
+               ? IO.fail<rasm_rhino_gumball_drag>(Fault.Of(RhinoReason.OutOfRange, drag.Snap))
+               : Native.Call<rasm_rhino_gumball_drag>((doc.RuntimeSerialNumber, drag.Objects), (_, output) => {
+                   fixed (Guid* ids = drag.Objects.AsSpan())
+                   fixed (Vector3d* vectors = along.Map(Conversions.Unset).AsSpan())
+                   {
+                       rasm_rhino_gumball spec = new() {
+                           frame = new() { plane = drag.Frame.Plane, scale_grip_distance = drag.Frame.ScaleGripDistance, scale_mode = drag.Frame.ScaleMode },
+                           appearance = drag.Appearance.Lowered,
+                           objects = ids, object_count = (nuint)drag.Objects.Count,
+                           directions = vectors, direction_count = (nuint)along.Count,
+                           move_step = move.IfNone(0d), turn_step = turn.IfNone(0d),
+                           document = doc.RuntimeSerialNumber,
+                           menu = (rasm_rhino_gumball_menu)drag.Menu,
+                       };
+                       return NativeMethods.rasm_rhino_gumball_drag_run(&spec, output);
+                   }
+               })
+           select new GumballMove(result.xform, Raised(result.frame), Conversions.Present(result.direction).Bind(index => along.At(index)).Flatten().ToEither(result.mode));
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<GumballFrame> Frame(RhinoDoc doc, Seq<Guid> objects, Option<Plane> plane)
         => Native.Call<rasm_rhino_gumball_frame>((doc.RuntimeSerialNumber, objects, plane), (_, framed) => {
-            Plane stated = plane.IfNone(Plane.Unset);
+            Plane stated = plane.ToNullable().GetValueOrDefault();
             fixed (Guid* ids = objects.AsSpan())
                 return NativeMethods.rasm_rhino_gumball_frame_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, plane.IsSome ? &stated : null, framed);
         }).Map(static framed => Raised(framed));

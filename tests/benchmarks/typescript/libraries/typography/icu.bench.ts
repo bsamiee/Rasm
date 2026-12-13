@@ -17,13 +17,11 @@ const { TypographyCorpus } = await import('#/corpus');
 
 describe('@rasm/icu', () => {
     it('loads the ICU4X WASM module graph in a fresh worker', async ({ bench }) => {
-        await bench.compare(
-            BenchmarkCase.async(bench, 'icu.load cold', {
-                work: () => Effect.runPromise(Wasm.cold('icu')),
-                validate: ({ proof }) => assert.strictEqual(proof, '0,2,3,4,5,6,7'),
-                fingerprint: Struct.get('proof'),
-            }),
-        );
+        await BenchmarkCase.async(bench, 'icu.load cold', {
+            work: () => Effect.runPromise(Wasm.cold('icu')),
+            validate: ({ proof }) => assert.strictEqual(proof, '0,2,3,4,5,6,7'),
+            fingerprint: Struct.get('proof'),
+        }).run();
     });
 
     it('segments, reorders, and case-maps mixed-script paragraphs over baked data', async ({ bench }) => {

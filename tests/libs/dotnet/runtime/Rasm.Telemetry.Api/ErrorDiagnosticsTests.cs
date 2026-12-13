@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using Rasm.Testing;
 using Xunit;
 
@@ -43,13 +44,13 @@ public sealed class ErrorDiagnosticsTests {
     [Fact]
     public void MessagesTraversesNestedManyErrorsAndInnerChainsDepthFirst() {
         Error leafA = Error.New("leaf-a");
-        Error outerA = Error.New("outer-a", leafA);
+        Error outerA = Error.New("outer-a", Error.Many(leafA, Error.New("leaf-c")));
         Error leafB = Error.New(new InvalidOperationException("ex-b"));
         Error outerB = Error.New("outer-b", leafB);
-        Error combined = Error.Many(outerA, outerB);
+        Error combined = Error.Many(outerA, Error.Many(outerB, Error.New("leaf-d")));
 
         Assert.Equal(
-            string.Join(Environment.NewLine, ["outer-a", "leaf-a", "outer-b", "ex-b"]),
+            string.Join(Environment.NewLine, ["outer-a", "leaf-a", "leaf-c", "outer-b", "ex-b", "leaf-d"]),
             combined.Messages());
     }
 
@@ -137,6 +138,16 @@ public sealed class ErrorDiagnosticsTests {
     }
 
     // --- [LOGGING]
+
+    [Fact]
+    public async Task LoggerFailedPreservesTheOrderOfThousandsOfAccumulatedErrors() {
+        string[] expected = [.. Enumerable.Range(0, 4_096).Select(static index => index.ToString(CultureInfo.InvariantCulture))];
+        Error accumulated = Error.Many(toSeq(expected.Select(static message => Error.New(message))));
+        RecordingLogger logger = new();
+        _ = await Task.Run(() => logger.Failed(accumulated), TestContext.Current.CancellationToken);
+
+        Assert.EndsWith(string.Join(Environment.NewLine, expected), Assert.Single(logger.Entries).Message, StringComparison.Ordinal);
+    }
 
     [Fact]
     public void LoggerFailedDispatchesCanceledExpectedExceptionalAndAggregateErrors() {

@@ -89,7 +89,7 @@ const test = Workspace.it
             transport.scheduler = undefined;
         });
         return {
-            asked: () => Chunk.toReadonlyArray(MutableRef.get(asked)),
+            asked: () => MutableRef.get(asked).pipe(Chunk.toReadonlyArray),
             awaitRequest: (count: number) => waiters.getOrInsertComputed(count, () => Deferred.makeUnsafe<void>()),
             answer: (said: string, ...responses: readonly Response[]) => answers.set(said, responses),
         };

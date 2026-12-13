@@ -6,7 +6,7 @@ use std::sync::Arc;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use rasm_mcp::{Hub, HubService, Progress, Routers, Server, Settings};
 use rmcp::handler::server::common::Extension;
-use rmcp::model::Implementation;
+use rmcp::model::{Implementation, InitializeResult, JsonRpcResponse, ListToolsResult, ProtocolVersion, RequestId};
 use rmcp::service::{QuitReason, ServerInitializeError};
 use rmcp::{ServerHandler, ServiceExt as _, tool, tool_router};
 use serde_json::{Value, json};
@@ -47,10 +47,11 @@ impl Client {
         }));
         let (reader, writer) = tokio::io::split(near);
         let mut client = Self { lines: BufReader::new(reader).lines(), writer, _serving: serving };
-        let params = json!({ "protocolVersion": "2025-11-25", "capabilities": capabilities, "clientInfo": { "name": "raw", "version": "1.0.0" } });
+        let version = ProtocolVersion::V_2025_11_25;
+        let params = json!({ "protocolVersion": version, "capabilities": capabilities, "clientInfo": { "name": "raw", "version": "1.0.0" } });
         client.send(json!({ "id": 0, "method": "initialize", "params": params })).await?;
-        let answer = client.next().await?;
-        assert_eq!(answer["id"], 0, "initialize is answered first");
+        let answer: JsonRpcResponse<InitializeResult> = serde_path_to_error::deserialize(client.next().await?)?;
+        assert_eq!((answer.id, answer.result.protocol_version), (RequestId::Number(0), version), "initialize succeeds on the requested version");
         client.send(json!({ "method": "notifications/initialized" })).await?;
         Ok(client)
     }
@@ -71,6 +72,12 @@ impl Client {
         let answer = self.next().await?;
         assert_eq!(answer["id"], id, "{method} is answered before any other message: {answer}");
         Ok(answer)
+    }
+
+    async fn tools(&mut self, id: u64, cursor: Option<&str>) -> Result<ListToolsResult, Failure> {
+        let params = cursor.map_or_else(|| json!({}), |token| json!({ "cursor": token }));
+        let answer: JsonRpcResponse<ListToolsResult> = serde_path_to_error::deserialize(self.asked(id, "tools/list", params).await?)?;
+        Ok(answer.result)
     }
 
     async fn silent(&mut self) {
@@ -197,14 +204,15 @@ async fn resource_updates_reach_subscribers_of_that_uri_alone() -> Result<(), Fa
 async fn tool_list_changes_are_told_once_and_identical_lists_never() -> Result<(), Failure> {
     let (hub, app) = everything().await?;
     let mut client = Client::opened(&hub).await?;
-    let before = client.asked(1, "tools/list", json!({})).await?["result"]["tools"].take();
+    let before = client.tools(1, None).await?;
     app.routers.tools(Everything::tool_router())?;
-    assert_eq!(client.asked(2, "tools/list", json!({})).await?["result"]["tools"], before, "an identical router lists the same tools");
+    assert_eq!(client.tools(2, None).await?, before, "an identical router lists the same tools");
     app.routers.disable("greet");
     assert_eq!(client.next().await?["method"], "notifications/tools/list_changed", "a disabled tool changes the list");
     client.silent().await;
-    let listed = client.asked(3, "tools/list", json!({})).await?;
-    assert!(listed["result"]["tools"].as_array().is_some_and(|tools| tools.iter().all(|tool| tool["name"] != "greet")), "a disabled tool leaves the list: {listed}");
+    let (disabled, remaining): (Vec<_>, Vec<_>) = before.tools.into_iter().partition(|tool| tool.name == "greet");
+    assert_matches!(disabled.as_slice(), [_], "the initial list includes one greet tool");
+    assert_eq!(client.tools(3, None).await?.tools, remaining, "only the disabled tool leaves the list");
     Ok(())
 }
 
@@ -216,14 +224,13 @@ async fn pagination_cursors_walk_every_tool_in_sorted_order_without_duplicates_o
     })
     .await?;
     let mut client = Client::opened(&hub).await?;
-    let pages = [(["alpha", "beta"], json!("beta")), (["delta", "epsilon"], json!("epsilon")), (["gamma", "noisy_progress"], Value::Null)];
-    let walked = stream::iter(iter::zip(1_u64.., pages)).map(Ok).try_fold((&mut client, Value::Null), async |(session, cursor), (request_id, (expected, next))| {
-        let params = cursor.as_str().map_or_else(|| json!({}), |token| json!({ "cursor": token }));
-        let page = session.asked(request_id, "tools/list", params).await?;
-        let names = page["result"]["tools"].as_array().ok_or(Failure::Missing(Missing::ToolsArray))?.iter().map(|item| item["name"].as_str()).collect::<Vec<_>>();
-        assert_eq!(names, expected.map(Some), "each page contains the expected tool names exactly once");
-        assert_eq!(page["result"]["nextCursor"], next, "the continuation belongs to the last returned tool until the final page");
-        Ok::<_, Failure>((session, page["result"]["nextCursor"].clone()))
+    let pages = [(["alpha", "beta"], Some("beta")), (["delta", "epsilon"], Some("epsilon")), (["gamma", "noisy_progress"], None)];
+    let walked = stream::iter(iter::zip(1_u64.., pages)).map(Ok).try_fold((&mut client, None), async |(session, cursor), (request_id, (expected, next))| {
+        let page = session.tools(request_id, cursor.as_deref()).await?;
+        let names = page.tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<_>>();
+        assert_eq!(names, expected, "each page contains the expected tool names exactly once");
+        assert_eq!(page.next_cursor.as_deref(), next, "the continuation belongs to the last returned tool until the final page");
+        Ok::<_, Failure>((session, page.next_cursor))
     });
     drop(walked.await?);
     Ok(())

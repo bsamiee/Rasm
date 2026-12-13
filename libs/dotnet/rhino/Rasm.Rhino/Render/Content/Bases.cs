@@ -45,8 +45,8 @@ internal sealed class ContentBody<TState> where TState : notnull {
 
     private IO<RenderContent> Written(Func<TState, TState> change)
         => from next in IO.lift(() => change(State()))
-        from written in Products.Each(_fields.Map(bound => ContentField.SetParameter(_content, bound.Field.Name, bound.Row.Value(next))))
-        select _content;
+           from written in Products.Each(_fields.Map(bound => ContentField.SetParameter(_content, bound.Field.Name, bound.Row.Value(next))))
+           select _content;
 
     public string TypeName => LocalText.Of(_definition.Caption).Local;
 

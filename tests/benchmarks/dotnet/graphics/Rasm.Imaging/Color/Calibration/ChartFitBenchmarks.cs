@@ -36,7 +36,7 @@ public class ChartFitBenchmarks {
         };
         ChartSamples reference = ChartSamples.Reference(chart, Gamut.Acescg);
         Seq<Vector3> measured = Regime switch {
-            ChartFitRegime.Measured => reference.Patches.Zip(Drawn(reference.Patches.Count, seed: 342u, -0.004f, 0.004f)).Map(static pair => Vector3.Transform(pair.Item1, s_camera) + pair.Item2),
+            ChartFitRegime.Measured => reference.Patches.Zip(Drawn(reference.Patches.Count, seed: 342u, -0.004f, 0.004f)).Map(static pair => Vector3.Transform(pair.First, s_camera) + pair.Second),
             ChartFitRegime.RankDeficient => reference.Patches.Map(static patch => new Vector3(Vector3.Dot(patch, Vector3.One) / 3f)),
         };
         (_source, _target) = (ChartSamples.Validated(chart, Gamut.Acescg, measured.Strict()).ThrowIfFail(), reference);
@@ -49,13 +49,13 @@ public class ChartFitBenchmarks {
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Solve), _expected, Digest());
 
-    private ulong Digest() =>
-        DigestValidator.RequireNonZeroDigest(nameof(Solve), Solve().Match(
-            Succ: static fit => DigestValidator.HashSpan<Matrix4x4>([fit.Transform.Matrix]),
+    private ulong Digest()
+        => DigestValidator.RequireNonZeroDigest(nameof(Solve), Solve().Match(
+            Succ: static fit => DigestValidator.HashSpan([fit.Transform.Matrix]),
             Fail: static error => DigestValidator.HashSpan(error.Message.AsSpan())));
 
-    private static Seq<Vector3> Drawn(int count, uint seed, float low, float high) =>
-        toSeq(new DeterministicLcg(seed).Generate(count, (rng, _) => {
+    private static Seq<Vector3> Drawn(int count, uint seed, float low, float high)
+        => toSeq(new DeterministicLcg(seed).Generate(count, (rng, _) => {
             (double x, DeterministicLcg drawn) = rng.NextRange(low, high);
             (double y, DeterministicLcg further) = drawn.NextRange(low, high);
             (double z, DeterministicLcg next) = further.NextRange(low, high);

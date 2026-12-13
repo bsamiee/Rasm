@@ -23,9 +23,10 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
     // --- [STATES]
 
-    public static ValueSet Empty { get; } = new(HashMap<EntryKey, string>());
+    private static readonly ValueSet s_blank = new(HashMap<EntryKey, string>());
 
-    public static ValueSet Of(Seq<ValueSet> parts) => new(parts.Fold(Empty.Entries, static (held, part) => held + part.Entries));
+    public static ValueSet Of(Seq<ValueSet> parts)
+        => parts.IsEmpty ? s_blank : new(parts.Fold(s_blank.Entries, static (held, part) => held + part.Entries));
 
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default)
         => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, ArchivableDictionaries.Options));
@@ -97,7 +98,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
 
 [JsonConverter(typeof(ValueDiffConverter))]
 public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
-    public static ValueDiff Empty { get; } = new(HashMap<EntryKey, Change<string>>());
+    public static ValueDiff Unchanged { get; } = new(HashMap<EntryKey, Change<string>>());
 
     public ValueSet After()
         => new(toHashMap(toSeq(Changes.AsIterable()).Choose(static entry => entry.Value.ToOption().Map(text => (entry.Key, text)))));
@@ -108,7 +109,7 @@ public sealed record ValueDiff(HashMap<EntryKey, Change<string>> Changes) {
         => new(Changes.Union(later.Changes, static (_, earlier, next) => Between(Before(earlier), next.ToOption())).Filter(static change => change.HasChanged));
 
     public static ValueDiff Together(Seq<ValueDiff> diffs)
-        => new(diffs.Fold(Empty.Changes, static (earlier, later) => earlier + later.Changes));
+        => new(diffs.Fold(Unchanged.Changes, static (earlier, later) => earlier + later.Changes));
 
     internal static Change<T> Between<T>(Option<T> before, Option<T> after)
         => (before.Case, after.Case) switch {

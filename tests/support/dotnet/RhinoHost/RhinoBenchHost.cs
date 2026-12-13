@@ -60,11 +60,8 @@ internal static partial class RhinoProcess {
 
     internal const string HostKind = "benchmark";
 
-    [STAThread]
-    private static int Main(string[] args) => Run(args, Benchmarks(Environment.CurrentDirectory));
-
-    private static Func<string[], Task<int>> Benchmarks(string launchDirectory) => args =>
-        (BenchmarkEntry.ParseArguments(args), RhinoBenchHost.CreateConfig(launchDirectory)) switch {
+    private static partial Task<int> RunAsync(string[] args, string launchDirectory)
+        => (BenchmarkEntry.ParseArguments(args), RhinoBenchHost.CreateConfig(launchDirectory)) switch {
             ((true, _, { } options), var config) when !options.Informational =>
                 Boot.Bind(_ => Finished(
                         IO.liftAsync(environment => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, config, environment.Token)),

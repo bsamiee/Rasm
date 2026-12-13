@@ -52,7 +52,7 @@ internal abstract record Rule {
             ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> bodies = new(SymbolEqualityComparer.Default);
             void Record(IEnumerable<(ISymbol Key, T Seen)> sightings) =>
                 Emit(sightings, sighting => seen.AddOrUpdate(sighting.Key, _ => [sighting.Seen], (_, held) => held.Add(sighting.Seen)));
-            start.RegisterOperationAction(analysis => Record(Sight(analysis.Operation, analysis)), Kinds);
+            if (!Kinds.IsEmpty) start.RegisterOperationAction(analysis => Record(Sight(analysis.Operation, analysis)), Kinds);
             start.RegisterOperationBlockAction(block => {
                 ImmutableArray<IOperation> added = [
                     .. block.OperationBlocks.Where(static held => held is not (IAttributeOperation or IParameterInitializerOperation)).Select(static held => held switch {

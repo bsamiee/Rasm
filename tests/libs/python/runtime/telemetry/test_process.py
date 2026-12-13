@@ -7,6 +7,7 @@ import functools
 import logging
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ import warnings
 
 import msgspec
 from opentelemetry import baggage, trace
+from opentelemetry.logs import SeverityNumber
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
@@ -141,15 +143,22 @@ def test_warnings_are_captured_under_py_warnings(scope: Scope, tmp_path: Path) -
 
 
 def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path: Path) -> None:
-    """Each entry reaches the log record processors with its fields, while an SDK logger's record reaches the log once per call site and no exporter."""
+    """Both logging sources export their redacted fields, severity, and trace context. SDK diagnostics reach the log once per call site."""
     exported = InMemoryLogRecordExporter()
-    with scope(scopes=("suite",), log_record_processors=(SimpleLogRecordProcessor(exported),)):
-        structlog.get_logger("suite.part").warning("frame late", frame=12)
+    with scope(scopes=("suite",), log_record_processors=(SimpleLogRecordProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("render") as span:
+        structlog.get_logger("suite.part").warning("frame late", frame=12, password=secrets.token_urlsafe(), **{"otel.event.name": "frame.delayed"})
+        logging.getLogger("suite.part").log(logging.WARNING + 2, "schedule adjusted")
         for _ in range(3):
             logging.getLogger("opentelemetry.sdk.trace").warning("exporter down")
-    (record,) = (held.log_record for held in exported.get_finished_logs())
-    assert (record.body, record.severity_text, dict(record.attributes or {})["frame"]) == ("frame late", "WARN", 12)
-    assert _bodies(tmp_path) == [("suite.part", "frame late"), ("opentelemetry.sdk.trace", "exporter down")]
+    structured, standard = exported.get_finished_logs()
+    assert structured.instrumentation_scope is not None
+    assert structured.instrumentation_scope.name == "suite.part"
+    record = structured.log_record
+    assert (record.body, record.severity_text, record.event_name) == ("frame late", "WARN", "frame.delayed")
+    assert {"frame": 12, "password": "[redacted]"}.items() <= (record.attributes or {}).items()
+    assert (record.trace_id, record.span_id) == (span.get_span_context().trace_id, span.get_span_context().span_id)
+    assert (standard.log_record.body, standard.log_record.severity_number) == ("schedule adjusted", SeverityNumber.WARN3)
+    assert _bodies(tmp_path) == [("suite.part", "frame late"), ("suite.part", "schedule adjusted"), ("opentelemetry.sdk.trace", "exporter down")]
 
 
 def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5,7 +5,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use super::{UntypedKind, failing, failure_cause, singular, unread, untyped_kind};
+use super::{UntypedKind, failing, failure_cause, receiver_and_arguments, singular, unread, untyped_kind};
 use crate::{constructed, emit, expanded_externally, impl_owner, is_error, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -16,10 +16,11 @@ lint!(DISCARDED_ERROR_SOURCE: "`map_err` and `or_else` closures that replace a f
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let ExprKind::MethodCall(segment, receiver, [handler], _) = expr.kind
-            && let name @ (sym::map_err | sym::or_else) = segment.ident.name
+        if let Some((span, receiver, [handler])) = receiver_and_arguments(expr)
             && !expanded_externally(cx, expr.span)
-            && fn_def_id(cx, expr).and_then(|method| impl_owner(cx.tcx, method)).is_diag_item(cx, sym::Result)
+            && let Some(method) = fn_def_id(cx, expr)
+            && let name @ (sym::map_err | sym::or_else) = cx.tcx.item_name(method)
+            && impl_owner(cx.tcx, method).is_diag_item(cx, sym::Result)
             && let Some(body) = unread(cx, handler)
             && (name == sym::map_err || fn_def_id(cx, body).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr))
             && let built = if let (sym::or_else, ExprKind::Call(_, [wrapped])) = (name, body.kind) { peel_blocks(wrapped) } else { body }
@@ -34,7 +35,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let error = with_forced_trimmed_paths!(error.to_string());
             let help =
                 if text { String::from("hold the text or the subject it names as a field the message prints") } else { format!("hold `{error}` as `#[source]` of the error the closure builds") };
-            emit(cx, DISCARDED_ERROR_SOURCE, expr.hir_id, segment.ident.span.to(expr.span.shrink_to_hi()), format!("`{name}` replaces `{error}` without reading it"), |diag| _ = diag.help(help));
+            emit(cx, DISCARDED_ERROR_SOURCE, expr.hir_id, span.to(expr.span.shrink_to_hi()), format!("`{name}` replaces `{error}` without reading it"), |diag| _ = diag.help(help));
         }
     }
 }

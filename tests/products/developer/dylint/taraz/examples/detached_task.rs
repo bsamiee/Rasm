@@ -46,6 +46,19 @@ fn dropped() { drop(tokio::spawn(async {})); } //~ detached_task
 
 fn finished() -> bool { tokio::spawn(async {}).is_finished() } //~ detached_task
 
+fn inspected() -> (bool, tokio::task::Id) {
+    let worker = tokio::spawn(async {}); //~ detached_task
+    (JoinHandle::is_finished(&worker), worker.id())
+}
+
+fn detached_by_path(set: &mut JoinSet<u64>) { JoinSet::detach_all(set); } //~ detached_task
+
+async fn observed_then_joined() -> Result<(), JoinError> {
+    let worker = tokio::spawn(async {});
+    black_box(worker.is_finished());
+    worker.await
+}
+
 fn restart(worker: &mut Worker) { worker.task = tokio::spawn(async { 2 }); }
 
 fn detached(set: &mut JoinSet<u64>) { set.detach_all(); } //~ detached_task
@@ -59,6 +72,11 @@ fn tracked(tracker: &TaskTracker) { tracker.spawn(async {}); }
 fn tracked_path(tracker: &TaskTracker) { TaskTracker::spawn(tracker, async {}); }
 
 fn tracked_future(tracker: &TaskTracker) { tokio::spawn(tracker.track_future(async {})); }
+
+fn temporary_tracker() {
+    TaskTracker::new().spawn(async {}); //~ detached_task
+    tokio::spawn(TaskTracker::new().track_future(async {})); //~ detached_task
+}
 
 fn replaced_tracked(tracker: &TaskTracker) {
     let mut worker = Worker { task: tracker.spawn(async { 1 }), guard: AbortOnDropHandle::new(tracker.spawn(async { 1 })) };
@@ -126,9 +144,11 @@ async fn main() {
     dropped();
     expanded();
     detached(&mut JoinSet::new());
+    detached_by_path(&mut JoinSet::new());
     tracked(&tracker);
     tracked_path(&tracker);
     tracked_future(&tracker);
+    temporary_tracker();
     bound_tracked(&tracker);
     restart(&mut worker);
     rearm(&mut worker);
@@ -140,5 +160,5 @@ async fn main() {
     black_box(&tokio::runtime::Runtime::new().as_ref().map(runtime_statement));
     tracker.close();
     tracker.wait().await;
-    black_box(&(finished(), kept_abort().await, deferred(true).await, worker.task.await, worker.guard.await));
+    black_box(&(finished(), inspected(), observed_then_joined().await, kept_abort().await, deferred(true).await, worker.task.await, worker.guard.await));
 }

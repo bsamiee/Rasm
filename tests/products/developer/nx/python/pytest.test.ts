@@ -56,12 +56,27 @@ describe('pytest and benchmark targets', () => {
                 ...uv.library,
                 ...uv.tested,
                 [posix.join(folder, 'pyproject.toml')]:
-                    `${files['pyproject.toml'].replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1", "bench-support"]\n\n[tool.uv.workspace]').replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*'))}bench-support = { workspace = true }\n`,
-                'proj/bench-support/pyproject.toml': `[project]\nname = "bench-support"\nversion = "0.1.0"\n[project.entry-points.pytest11]\nbench_support = "bench_support"\nmemray = "bench_support.memory"\n${uv.built}`,
+                    `${files['pyproject.toml'].replace('\n[tool.uv.workspace]', `\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1", "pytest-memray==1.11.0; sys_platform != 'win32'", "bench-support"]\n\n[tool.uv.workspace]`).replace('proj/*', posix.join(posix.relative(folder, '.'), 'proj/*'))}bench-support = { workspace = true }\n`,
+                'proj/bench-support/pyproject.toml': `[project]\nname = "bench-support"\nversion = "0.1.0"\n[project.entry-points.pytest11]\nbench_support = "bench_support"\n${uv.built}`,
                 'proj/bench-support/src/bench_support/__init__.py': 'import pytest\n\n@pytest.fixture\ndef bench_probe():\n    return 17\n',
-                'proj/bench-support/src/bench_support/memory.py': '',
                 'pytest.toml': '[pytest]\npython_files = ["*.py"]\nstrict = true\ntimeout = "30"\n',
-                'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark, bench_probe) -> None:\n    assert benchmark(one) == 1\n    assert bench_probe == 17\n',
+                'proj/library/tests/bench_library.py': `import tracemalloc
+
+from library import one
+
+
+def test_bench(benchmark, bench_probe) -> None:
+    size = one() + bench_probe
+    assert benchmark(bytes, size) == bytes(18)
+    tracemalloc.start()
+    try:
+        result = bytes(size)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(result) == size
+    benchmark.extra_info["peak_bytes"] = peak
+`,
                 'proj/hosted/pyproject.toml': '[project]\nname = "hosted"\nversion = "0.1.0"\n',
                 'proj/hosted/blender_manifest.toml': 'id = "hosted"\nversion = "0.1.0"\n',
                 'proj/hosted/case_blender.py': 'def test_blender() -> None:\n    assert True\n',

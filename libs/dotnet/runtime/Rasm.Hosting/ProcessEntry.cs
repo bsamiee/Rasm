@@ -35,7 +35,9 @@ public static partial class ProcessEntry {
     public static int Run(Func<ProcessServices, IO<int>> program) {
         string name = AppDomain.CurrentDomain.FriendlyName;
         IConfigurationRoot settings = new ConfigurationBuilder().AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), "")).Build();
+        using IDisposable? settingsLifetime = settings as IDisposable;
         IConfigurationRoot configuration = new ConfigurationBuilder().AddEnvironmentVariables().AddConfiguration(settings).Build();
+        using IDisposable? configurationLifetime = configuration as IDisposable;
         using ActivitySource activities = new(name, Version);
         using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(sdk => Exported(sdk, configuration, name, [], [])
             .AddSingleton<IConfiguration>(configuration)

@@ -1,0 +1,47 @@
+using Taraz.Analyzers.Rhino;
+using Taraz.Analyzers.Tests.Verifiers;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<LocationBeforeTwoPointAnalyzer> {
+    [Fact]
+    public Task FollowsViewportIdentityAndDetectsPathsLeavingTheLocationOverwritten()
+        => VerifyAnalyzerAsync("""
+        using Rhino.Display;
+        using Rhino.Geometry;
+
+        internal static class Views {
+            internal static bool PartialRestore(RhinoViewport camera, Point3d position, bool restore) {
+                RhinoViewport alias = camera;
+                alias.SetCameraLocation(position, true);
+                bool changed = {|#0:camera.ChangeToTwoPointPerspectiveProjection(10)|};
+                if (restore) alias.SetCameraLocation(position, true);
+                return changed;
+            }
+
+            internal static bool Distinct(RhinoViewport camera, RhinoViewport other, Point3d position) {
+                RhinoViewport selected = camera;
+                selected.SetCameraLocation(position, true);
+                selected = other;
+                return selected.ChangeToTwoPointPerspectiveProjection(10);
+            }
+
+            internal static bool Restored(RhinoViewport camera, Point3d position) {
+                RhinoViewport alias = camera;
+                alias.SetCameraLocation(position, true);
+                bool changed = camera.ChangeToTwoPointPerspectiveProjection(10);
+                if (changed) alias.SetCameraLocation(position, true);
+                return changed;
+            }
+
+            internal static bool InSeparateBranches(RhinoViewport camera, Point3d position, bool place) {
+                if (!place) return camera.ChangeToTwoPointPerspectiveProjection(10);
+                camera.SetCameraLocation(position, true);
+                return true;
+            }
+        }
+        """, Diagnostic().WithLocation(0).WithArguments("camera"));
+}

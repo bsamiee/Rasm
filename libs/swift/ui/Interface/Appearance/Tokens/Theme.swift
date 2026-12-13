@@ -78,6 +78,8 @@ public struct Theme: Equatable, Sendable {
     public var elevation: Elevation
     public var motion: MotionScale
     public var surface: SurfaceConfiguration
+    public var controls: ControlMetrics
+    public var panels: PanelMetrics
 
     private var spacingOverride: SpacingScale?
     private var radiiOverride: CornerRadii?
@@ -85,7 +87,7 @@ public struct Theme: Equatable, Sendable {
 
     public init(
         colors: Palette = .default, typography: Typography = Typography(), spacing: SpacingScale? = nil, radii: CornerRadii? = nil, elevation: Elevation = .standard, motion: MotionScale = .standard,
-        surface: SurfaceConfiguration = .default
+        surface: SurfaceConfiguration = .default, controls: ControlMetrics = .standard, panels: PanelMetrics = .standard
     ) {
         self.colors = colors
         self.typography = typography
@@ -94,6 +96,8 @@ public struct Theme: Equatable, Sendable {
         self.elevation = elevation
         self.motion = motion
         self.surface = surface
+        self.controls = controls
+        self.panels = panels
     }
 
     public init(accent: SwiftUI.Color) {

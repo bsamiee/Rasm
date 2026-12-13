@@ -20,7 +20,7 @@ public enum SpanOutcome {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("ErrorDiagnostics")]
-public class ErrorDiagnosticsSpanBenchmarks {
+public class ErrorDiagnosticsSpanBenchmarks : IDisposable {
     private ActivitySource? _source;
     private ActivityListener? _listener;
     private Activity? _stopped;
@@ -41,7 +41,7 @@ public class ErrorDiagnosticsSpanBenchmarks {
                 SpanRegime.Unlistened => null,
                 SpanRegime.Recorded => new ActivityListener {
                     ShouldListenTo = candidate => ReferenceEquals(candidate, _source),
-                    Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                    Sample = static (ref _) => ActivitySamplingResult.AllDataAndRecorded,
                     ActivityStopped = activity => _stopped = activity,
                 },
             };
@@ -53,7 +53,7 @@ public class ErrorDiagnosticsSpanBenchmarks {
             _expected = Digest();
             _stopped = null;
         } catch {
-            Release();
+            Dispose();
             throw;
         }
     }
@@ -67,7 +67,7 @@ public class ErrorDiagnosticsSpanBenchmarks {
             DigestValidator.Require(Label, ObservedSpan);
             DigestValidator.RequireEqual(Label, _expected, Digest());
         } finally {
-            Release();
+            Dispose();
         }
     }
 
@@ -84,8 +84,13 @@ public class ErrorDiagnosticsSpanBenchmarks {
         return TelemetryFixtures.Digest(Label, string.Create(CultureInfo.InvariantCulture, $"{outcome} {_stopped?.StatusDescription} {_stopped?.GetTagItem("error.type")}"));
     }
 
-    private void Release() {
-        using ActivitySource? source = _source;
-        _listener?.Dispose();
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
+        using ActivitySource? source = disposing ? Interlocked.Exchange(ref _source, value: null) : null;
+        using ActivityListener? listener = disposing ? Interlocked.Exchange(ref _listener, value: null) : null;
     }
 }

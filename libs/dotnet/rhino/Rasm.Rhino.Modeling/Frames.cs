@@ -45,10 +45,10 @@ public abstract partial record Alignment {
 
     private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop)
         => from frames in Whole(path.GetPerpendicularFrames(loop.Add(path.Domain.T1)), loop.Count + 1)
-        let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, new Plane(frames[0].Origin, frames[0].ZAxis))
-        select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Transform.Rotation(residual * path.Domain.NormalizedParameterAt(at[index]), frame.ZAxis, frame.Origin) switch {
-            var turn => new Plane(frame.Origin, turn * frame.XAxis, turn * frame.YAxis),
-        }).Strict();
+           let residual = Vector3d.VectorAngle(frames[^1].XAxis, frames[0].XAxis, new Plane(frames[0].Origin, frames[0].ZAxis))
+           select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Transform.Rotation(residual * path.Domain.NormalizedParameterAt(at[index]), frame.ZAxis, frame.Origin) switch {
+               var turn => new Plane(frame.Origin, turn * frame.XAxis, turn * frame.YAxis),
+           }).Strict();
 
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Vector3d up) {
         using NurbsCurve? converted = path is NurbsCurve ? null : path.ToNurbsCurve();
@@ -216,7 +216,7 @@ public abstract partial record Frames {
         => Stations(tolerances).Map(stations => stations.Map(station => (Station: station, Xform: placement.At(basis, station.Frame, station.Normalized))).Strict());
 
     public IO<Seq<(Station Station, T Copy)>> Arrayed<T>(Tolerances tolerances, T geometry, Plane basis, LawPlacement placement) where T : GeometryBase
-        => IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row => Transformations.Transformed(geometry, row.Xform).Map(moved => (row.Station, Copy: moved)))));
+        => IO.lift(() => Placements(tolerances, basis, placement)).Bind(placed => Products.Each(placed.Map(row => Edits.Transformed(geometry, row.Xform).Map(moved => (row.Station, Copy: moved)))));
 
     private static Seq<Station> Indexed(Seq<Plane> planes)
         => planes.Map((plane, index) => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)).Strict();

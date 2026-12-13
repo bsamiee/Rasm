@@ -21,7 +21,7 @@ public sealed record DocumentStatistics(
 
     // --- [MEASURES]
 
-    public int ObjectCount => Kinds.Values.Fold(0, static (sum, count) => sum + count);
+    public int ObjectCount => Enumerable.Sum(Kinds.Values);
 
     public int LayerLevelCount => LayerDepths.Values.Fold(0, static (levels, depth) => int.Max(levels, depth + 1));
 

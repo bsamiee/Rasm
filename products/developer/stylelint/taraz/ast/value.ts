@@ -1,10 +1,10 @@
 import { mathFunctionNames } from '@csstools/css-calc';
 import { type ColorData, color, SyntaxFlag } from '@csstools/css-color-parser';
-import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isCommentNode, isFunctionNode, isSimpleBlockNode, isTokenNode, isWhiteSpaceOrCommentNode, parseListOfComponentValues, type SimpleBlockNode, sourceIndices, stringify, type TokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, type TokenIdent, tokenize, TokenType } from '@csstools/css-tokenizer';
+import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionNode, isSimpleBlockNode, isTokenNode, isWhiteSpaceOrCommentNode, parseListOfComponentValues, type SimpleBlockNode, sourceIndices, stringify, type TokenNode } from '@csstools/css-parser-algorithms';
+import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, isTokenWhitespace, type TokenIdent, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { isMediaFeature, isMediaQueryInvalid, type MediaFeature, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Filter, Function, Match, Option, Predicate, pipe, Record } from 'effect';
+import { Array, Data, Filter, Option, Predicate, pipe, Record } from 'effect';
 import { type AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 
@@ -15,7 +15,6 @@ type Read = { readonly name: string; readonly span: ReturnType<typeof Value.span
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WHITESPACE = /\s+/gu;
 const RANGE_DELIMS = new Set(['<', '>']);
 const SKIP = { recurse: false } as const;
 const DELIMITERS = { comma: isTokenComma, semicolon: isTokenSemicolon } as const;
@@ -92,9 +91,14 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     }
 
     static text(nodes: readonly ComponentValue[]): string {
-        return stringify([nodes.filter(Predicate.not(isCommentNode))])
-            .replaceAll(WHITESPACE, ' ')
-            .trim();
+        const isSignificant = Predicate.not(isWhiteSpaceOrCommentNode);
+        return nodes
+            .slice(nodes.findIndex(isSignificant), nodes.findLastIndex(isSignificant) + 1)
+            .values()
+            .flatMap((node) => node.tokens())
+            .map((token) => (isTokenWhitespace(token) ? ' ' : token[1]))
+            .toArray()
+            .join('');
     }
 
     // --- [TOKENS]
@@ -132,8 +136,15 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [READS]
 
-    static reads(nodes: readonly ComponentValue[], { kind, rangeOnly = false, guarded = false }: { readonly kind: keyof typeof Reader.entries; readonly rangeOnly?: boolean; readonly guarded?: boolean }): readonly Read[] {
-        return pipe(new Reader({ rangeOnly, guarded }), (reader) => Value.collect(nodes, (node) => (isFunctionNode(node) && Reader.entries[kind](node) ? reader.handle(node) : {})));
+    static reads<A>(nodes: readonly ComponentValue[], { kind, rangeOnly = false, guarded = false, property, call = Array.empty }: {
+        readonly kind: 'var' | 'style';
+        readonly rangeOnly?: boolean;
+        readonly guarded?: boolean;
+        readonly property: (read: Read) => readonly A[];
+        readonly call?: (node: FunctionNode) => readonly A[];
+    }): readonly A[] {
+        const reader = new Reader({ rangeOnly, guarded, property, call });
+        return Value.collect(nodes, (node) => (isFunctionNode(node) ? reader.handle(node, kind) : {}));
     }
 
     // --- [MEDIA]
@@ -225,51 +236,55 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     }
 }
 
-class Reader extends Data.Class<{ readonly rangeOnly: boolean; readonly guarded: boolean }> {
+class Reader<A> extends Data.Class<{
+    readonly rangeOnly: boolean;
+    readonly guarded: boolean;
+    readonly property: (read: Read) => readonly A[];
+    readonly call: (node: FunctionNode) => readonly A[];
+}> {
     // --- [DISPATCH]
 
-    static readonly entries = { var: Function.constTrue, style: Value.isCall('style') };
+    static readonly #calls = {
+        attr: () => SKIP,
+        url: () => SKIP,
+        var: <A>(fn: FunctionNode, reader: Reader<A>) => ({ emit: reader.reference(fn), recurse: false }),
+        style: <A>(fn: FunctionNode, reader: Reader<A>) => ({ emit: reader.style(fn.value), recurse: false }),
+    };
 
-    static readonly #calls = Match.fn((fn: FunctionNode, _reader: Reader) => fn.getName().toLowerCase()).pipe(
-        Match.withReturnType<Visit<Read>>(),
-        Match.whenOr('attr', 'url', () => SKIP),
-        Match.when('var', (_name, fn, reader) => ({ emit: reader.reference(fn), recurse: false })),
-        Match.when('style', (_name, fn, reader) => ({ emit: reader.style(fn.value), recurse: false })),
-        Match.orElse(() => ({})),
-    );
-
-    handle(fn: FunctionNode): Visit<Read> {
-        return Reader.#calls(fn, this);
+    handle(fn: FunctionNode, kind: 'var' | 'style' = 'var'): Visit<A> {
+        const name = fn.getName().toLowerCase();
+        return (kind === 'var' || name !== 'var') && Record.has(Reader.#calls, name) ? Reader.#calls[name](fn, this) : { emit: this.call(fn) };
     }
 
     // --- [WALK]
 
-    reference(fn: FunctionNode): readonly Read[] {
+    reference(fn: FunctionNode): readonly A[] {
         return Array.matchLeft(Value.args(fn), {
             onEmpty: Array.empty,
-            onNonEmpty: (first, fallbacks) => [...(this.guarded || Array.isReadonlyArrayEmpty(fallbacks) ? Array.filterMap(first, Filter.fromPredicateOption(Value.dashed)) : []), ...this.fallback(fallbacks.flat())],
+            onNonEmpty: (first, fallbacks) => [...(this.guarded || Array.isReadonlyArrayEmpty(fallbacks) ? first.flatMap((node) => Option.toArray(Value.dashed(node)).flatMap(this.property)) : []), ...this.fallback(fallbacks.flat())],
         });
     }
 
-    fallback(nodes: readonly ComponentValue[]): readonly Read[] {
-        return pipe(new Reader({ rangeOnly: false, guarded: this.guarded }), (reader) => Value.collect(nodes, (node) => (isFunctionNode(node) ? reader.handle(node) : {})));
+    fallback(nodes: readonly ComponentValue[]): readonly A[] {
+        const reader = this.rangeOnly ? new Reader({ ...this, rangeOnly: false }) : this;
+        return Value.collect(nodes, (node) => (isFunctionNode(node) ? reader.handle(node) : {}));
     }
 
-    segment(nodes: readonly ComponentValue[]): readonly Read[] {
-        return Value.collect(nodes, (node) => (isFunctionNode(node) ? this.handle(node) : Option.match(Value.dashed(node), { onNone: () => ({}), onSome: (read) => ({ emit: [read], recurse: false }) })));
+    segment(nodes: readonly ComponentValue[]): readonly A[] {
+        return Value.collect(nodes, (node) => (isFunctionNode(node) ? this.handle(node) : { emit: Option.toArray(Value.dashed(node)).flatMap(this.property) }));
     }
 
-    style(nodes: readonly ComponentValue[]): readonly Read[] {
+    style(nodes: readonly ComponentValue[]): readonly A[] {
         return Option.match(Array.findFirstIndex(nodes, isColon), {
             onSome: (index) => (this.rangeOnly ? [] : [...this.segment(nodes.slice(0, index)), ...this.fallback(nodes.slice(index + 1))]),
             onNone: () =>
                 nodes.some((node) => isTokenNode(node) && isTokenDelim(node.value) && RANGE_DELIMS.has(node.value[4].value))
                     ? this.segment(nodes)
                     : nodes.flatMap((node) =>
-                          Value.match<readonly Read[]>(node, {
+                          Value.match<readonly A[]>(node, {
                               onBlock: (block) => this.style(block.value),
                               onFunction: (fn) => (this.rangeOnly ? [] : this.fallback([fn])),
-                              onToken: (token) => (this.rangeOnly ? [] : Option.toArray(Value.dashed(token))),
+                              onToken: (token) => (this.rangeOnly ? [] : Option.toArray(Value.dashed(token)).flatMap(this.property)),
                               onOther: Array.empty,
                           }),
                       ),

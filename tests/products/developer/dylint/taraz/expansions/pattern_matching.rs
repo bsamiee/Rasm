@@ -190,3 +190,21 @@ fn constant_assertions() {
         assert!(matches!(value, Some(_)));
     }
 }
+
+#[test]
+fn reflexive_assertions() {
+    let actual = black_box(4_u8);
+    assert_eq!(actual, actual); //~ reflexive_assertion
+    debug_assert!(actual <= actual); //~ reflexive_assertion
+    let expected = 4_u8;
+    assert_eq!(actual, expected);
+    let partial = black_box(4.0_f64);
+    assert_eq!(partial, partial);
+    assert_eq!(black_box(4_u8), black_box(4_u8));
+}
+
+#[tokio::test]
+async fn wrapped_reflexive_assertion() {
+    let actual = core::future::ready(black_box(9_u16)).await;
+    core::assert_eq!(actual, actual, "received count"); //~ reflexive_assertion
+}

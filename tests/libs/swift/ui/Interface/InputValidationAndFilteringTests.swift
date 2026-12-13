@@ -2,12 +2,11 @@ internal import AppKit
 internal import Clocks
 internal import CustomDump
 internal import Foundation
-@testable internal import Interface
-internal import SnapshotTesting
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
-internal import TestingSupport
+
+@testable internal import Interface
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -135,6 +134,7 @@ private struct SampleRecord: Sendable {
 
     @MainActor @Test func secretClipboardWritesConcealedTypesAndExpiresWithTestClock() async {
         let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
         let clock = TestClock()
         let count = pasteboard.writeSecret("top-secret-token", expiringAfter: .seconds(5), on: clock)
         let storedTypes = pasteboard.types ?? []
@@ -153,7 +153,7 @@ private struct SampleRecord: Sendable {
         expectNoDifference(pasteboard.string(forType: .string), "user-replacement")
     }
 
-    @MainActor @Test func filterQueryEvaluatesAllOperatorsConjunctionsCodableAndRendersFilterBar() throws {
+    @Test func filterQueryMatchesEnabledCriteriaThroughAllAndAnyConjunctions() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
         calendar.locale = .testPOSIX
@@ -190,7 +190,7 @@ private struct SampleRecord: Sendable {
         expectNoDifference(matched.count, 1)
         expectNoDifference(matched.first?.title, "Café Launch")
 
-        var anyQuery = FilterQuery<RecordField>(
+        let anyQuery = FilterQuery<RecordField>(
             conjunction: .any, criteria: [FilterCriterion(fieldID: .archived, condition: .flag(true)), FilterCriterion(fieldID: .score, condition: .number(.greaterThan, 80))])
         let anyCount = records.count { record in anyQuery.matches(record, value: readField, calendar: calendar, locale: .testPOSIX) }
         expectNoDifference(anyCount, 2)
@@ -210,15 +210,6 @@ private struct SampleRecord: Sendable {
 
         let mismatched = FilterCondition.number(.equal, 1).matches(.flag(true), calendar: calendar, locale: .testPOSIX)
         #expect(!mismatched)
-
-        let descriptors = [
-            FilterFieldDescriptor<RecordField>(id: .title, title: "Title", kind: .text, systemImage: "textformat"),
-            FilterFieldDescriptor<RecordField>(id: .archived, title: "Archived", kind: .flag, systemImage: "archivebox")
-        ]
-        let binding = Binding(get: { anyQuery }, set: { updated in anyQuery = updated })
-        let barView = FilterBar(query: binding, fields: descriptors)
-        let rendered = ViewSnapshotEnvironment.deterministic.renderImage(of: barView, layout: .fixed(width: 480, height: 84))
-        expectNoDifference(rendered.size, CGSize(width: 480, height: 84))
     }
 
     @Test func shortcutDisplayFormatterFormatsSwiftUIAndModifierFlags() {

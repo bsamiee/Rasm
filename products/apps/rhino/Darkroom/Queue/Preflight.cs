@@ -100,7 +100,7 @@ internal sealed record Preflight(Seq<Error> Refusals, Seq<Error> Cautions, Map<i
             links.Stale.Choose(static link => Stored(link.Target).Map<Error>(file => Fault.Of(DarkroomReason.Stale, (link.Name, file))))
             + links.Graph.Condensed.Cycles.Map<Error>(static files => Fault.Of(DarkroomReason.Cyclic, files.Choose(Stored)))
             + links.Mismatched.Choose(static row => Stored(row.Link.Target).Map<Error>(file =>
-                Fault.Of(DarkroomReason.Units, (row.Link.Name, row.Link.Units, file, row.FileUnits))))
+                Fault.Of(DarkroomReason.Units, (row.Link.Name, row.Link.UnitSystem, file, row.FileUnits))))
             + textures.Absent.Map<Error>(static path => Fault.Of(DarkroomReason.Texture, path))
             + fonts.RhinoCount.Filter(static count => count > 0u)
                 .Map<Error>(static count => new Fault<RhinoReason>($"Missing document fonts reported by Rhino ({count})", None)).ToSeq()

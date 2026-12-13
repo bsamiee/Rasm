@@ -310,6 +310,10 @@ fn dropped_error(value: Result<u32, DroppedError>) -> Option<u32> { value.ok() }
 
 fn multiple_causes(value: Result<u32, Reason>) -> Option<u32> { value.ok() } //~ discarded_error
 
+fn resolved_fallback(text: &str) -> u32 { Result::unwrap_or_default(text.parse()) } //~ discarded_error
+
+fn resolved_inspection(text: &str) -> bool { Result::is_ok(&text.parse::<u32>()) }
+
 fn singleton_outcomes(read: impl Fn() -> Result<u32, SingleError>) -> (bool, u32, Result<u32, SingleError>) {
     drop(read()); //~ discarded_error
     //
@@ -442,6 +446,7 @@ fn main() {
     black_box(&(native_saturation(-28), opaque_saturation(|| u8::try_from(29_i64)), reversed_saturation(-30)));
     black_box(&(local_singleton(Err(Refusal::Reserved)), foreign_singleton(Err(SingleError)), singleton_items([Ok(31), Err(Refusal::Reserved)]), singleton_translation(Err(Refusal::Reserved))));
     black_box(&(open_error(Err(OpenError::default())), dropped_error(Err(DroppedError)), multiple_causes(Err(Reason::Closed)), singleton_outcomes(|| Err(SingleError))));
+    black_box(&(resolved_fallback("bad"), resolved_inspection("good")));
     black_box(&(optional_fallback(Err(SingleError)), optional_view(Err(SingleError)), optional_success(Err(SingleError)), optional_absence(Err(SingleError)), optional_relays(Err(SingleError))));
     black_box(&(optional_predicate(Err(SingleError)), optional_success_closure(Err(SingleError)), optional_absence_closure(Err(SingleError))));
     black_box(&(optional_iteration(Err(SingleError)), optional_exit(Err(SingleError))));

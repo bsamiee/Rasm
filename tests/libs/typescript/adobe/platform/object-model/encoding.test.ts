@@ -90,9 +90,9 @@ describe(encode, () => {
         assert.strictEqual(encode(host), '<>');
     });
 
-    it('uses a host description in preference to replacement or toJSON', () => {
+    it.each([{ type: 'Swatch' }, null])('uses a host description in preference to replacement or toJSON ($0)', (description) => {
         const host = { toJSON: () => 'serializer' };
-        assert.deepStrictEqual(encode(host, { describe: () => ({ type: 'Swatch' }), replace: () => 'replacement' }), { type: 'Swatch' });
+        assert.deepStrictEqual(encode(host, { describe: () => description, replace: () => 'replacement' }), description);
     });
 
     it('traverses a host replacement recursively and suppresses the original toJSON', () => {

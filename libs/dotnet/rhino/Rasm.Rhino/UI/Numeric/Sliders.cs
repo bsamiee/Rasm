@@ -12,26 +12,26 @@ public sealed record SliderRow(Option<double> Value, NumberRange Range, Func<Edi
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<SliderRow> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<SliderRow>.Realize(IO<SliderRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from following in IO.lift(static () => Ref(Option<Func<Option<double>, IO<Unit>>>.None))
-        from field in NumberFields.Scalar(first.Range, edit =>
-            from sent in latest.Bind(current => current.Edited(edit))
-            from track in following.ValueIO
-            from followed in track.Traverse(show => show(edit.Held)).As()
-            select unit)
-        from track in use(static () => new Slider { MinValue = 0, MaxValue = Ticks, SnapToTick = false })
-        from moved in Values.Bound(track, Ticked(track, first.Range), static _ => true, Some(Released(track)), first.Value, edit =>
-            from shown in field.Show(edit.Held)
-            from sent in latest.Bind(current => current.Edited(edit))
-            select unit)
-        from kept in atomicIO(() => following.Value = Some(moved))
-        from line in RowTable.Lined([new TableCell(track, scaleWidth: true), new TableCell(field.Control)])
-        select new RowCells(line,
-            from current in latest
-            from shown in field.Show(current.Value)
-            from placed in moved(current.Value)
-            select unit);
+           from following in IO.lift(static () => Ref(Option<Func<Option<double>, IO<Unit>>>.None))
+           from field in NumberFields.Scalar(first.Range, edit =>
+               from sent in latest.Bind(current => current.Edited(edit))
+               from track in following.ValueIO
+               from followed in track.Traverse(show => show(edit.Held)).As()
+               select unit)
+           from track in use(static () => new Slider { MinValue = 0, MaxValue = Ticks, SnapToTick = false })
+           from moved in Values.Bound(track, Ticked(track, first.Range), static _ => true, Some(Released(track)), first.Value, edit =>
+               from shown in field.Show(edit.Held)
+               from sent in latest.Bind(current => current.Edited(edit))
+               select unit)
+           from kept in atomicIO(() => following.Value = Some(moved))
+           from line in RowTable.Lined([new TableCell(track, scaleWidth: true), new TableCell(field.Control)])
+           select new RowCells(line,
+               from current in latest
+               from shown in field.Show(current.Value)
+               from placed in moved(current.Value)
+               select unit);
 
     private static BindableBinding<Slider, Option<double>> Ticked(Slider track, NumberRange range)
         => new(track,

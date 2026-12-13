@@ -22,6 +22,10 @@ const CASES: Record.ReadonlyRecord<
             `const read = (a) => { const { a: own } = other; return a === own; };`,
             `type Target = State; const Target = make(State); type Names = keyof typeof table; type Listed = Set<string>;`,
             `import { port } from 'x'; if (port !== null) { const own = port; run(() => own.close()); }`,
+            `import { Effect } from 'effect'; const operation = Effect.map; export const compose = (Effect) => operation(Effect);`,
+            `const Effect = { get map() { return change(); } }; const operation = Effect.map; use(operation);`,
+            `import { Effect } from 'effect'; export const make = () => Effect.sync(() => connect());`,
+            `import { Effect } from 'effect'; const operation = Effect.map<Result>; use(operation);`,
         ],
         invalid: [
             {
@@ -34,6 +38,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             { code: `type Requirements = Registry.Service;\ntype Own<A> = Registry.Entry;`, errors: [['aliased', 1]] },
+            { code: `import { Effect } from 'effect';\nconst operation = Effect.map; compose(operation, operation);`, errors: [['aliased', 2]] },
+            { code: `import * as FX from 'effect/Effect';\nconst operation = FX['map']; compose(operation, operation);`, errors: [['aliased', 2]] },
         ],
     },
     'no-packed-binding': {
@@ -178,6 +184,19 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`],
         invalid: [{ code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] }],
     },
+    'no-guarded-unwrap': {
+        valid: [
+            `import { Option } from 'effect'; const read = (x) => Option.isSome(x) ? list.map((x) => x.value) : [];`,
+            `import { Option } from 'effect'; const read = () => Option.isSome(next()) ? next().value : null;`,
+            `import { Option } from 'effect'; const read = (x) => Option.isSome(x) ? true : x.value;`,
+            `import { Result } from 'other'; const read = (x) => Result.isSuccess(x) ? x.success : null;`,
+        ],
+        invalid: [
+            { code: `import { Option } from 'effect';\nconst read = (x) => Option.isNone(x) ? fallback : x.value.name;`, errors: [['unwrapped', 2]] },
+            { code: `import { Result } from 'effect';\nconst read = (x) => !Result.isFailure(x) ? fallback : x.failure;`, errors: [['unwrapped', 2]] },
+            { code: `import { isSuccess } from 'effect/Exit';\nconst read = (x) => isSuccess(x) ? f(x.value) : fallback;`, errors: [['unwrapped', 2]] },
+        ],
+    },
     'no-immediately-invoked-function': {
         valid: [`const a = (function* () { yield 1; })();`, `run(() => 1);`],
         invalid: [{ code: `const a = (() => 1)();`, errors: [['invoked', 1]] }],
@@ -289,39 +308,17 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));`],
         invalid: [{ code: `import { Option } from 'effect';\nconst a = Option.match(Option.fromUndefinedOr(x), { onNone, onSome });`, errors: [['wrapped', 2]] }],
     },
-    'max-nested-callbacks': {
-        valid: [`describe('a', () => { it('b', () => { c(() => { d(() => { e(); }); }); }); });`],
-        invalid: [{ code: `a(() => { b(() => { c(() => {\n d(() => { e(); }); }); }); });`, errors: [['nested', 2]] }],
-    },
-    'max-params': {
-        valid: [`const f = (a: A, b: B, c: C) => a; host((a, b, c, d) => a); class X extends Y { override f(a: A, b: B, c: C, d: D) {} }`],
-        invalid: [{ code: `const f = (a: A, b: B, c: C, d: D) => a;`, errors: [['caller', 1]] }],
-    },
     'single-export': {
         valid: [
-            `export type A = string; export const b = 1;`,
-            `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {} export class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`,
-            `import { Context, Effect, Layer } from 'effect'; class Cache extends Context.Service<Cache>()('Cache') {} const local = (input: Value) => Layer.effect(Cache)(allocate(input)).pipe(Layer.provide(dependency)); const shared = local(defaults); export { local, Cache, shared };`,
-            `import { Service } from 'effect/Context'; import { succeed } from 'effect/Layer'; const Cache = Service('Cache'); export { Cache }; export const offline = succeed(Cache, storage);`,
-            `import { Context, Layer } from 'effect'; import { scopedCache } from './host'; export class Cache extends Context.Service<Cache>()('Cache') {} export const cached = (): Layer.Layer<Cache> => scopedCache(Cache);`,
-            `import { Context, Effect, Layer } from 'effect'; const Cache = Context.Service('Cache'); const shared = Effect.fnUntraced(function* () { const store = yield* allocate; return Context.make(Other, other).pipe(Context.add(Cache, store)); }, Layer.effectContext); export { Cache, shared };`,
-            `import { Context, Effect, Layer } from 'effect'; const Cache = Context.Service('Cache'); const setup = Cache.pipe(Effect.andThen(open), Layer.effectDiscard, Layer.provide(dependency)); export { Cache, setup };`,
-            `import { Context, Effect, Layer } from 'effect'; export const Host = Context.Service('Host'); const report = Effect.tapCauseIf(canReport, Effect.logError); export const connection = Effect.gen(function* () { const host = yield* Host; yield* open(host); }).pipe(report, Effect.forkScoped, Layer.effectDiscard);`,
-            `import { Context, Effect, Layer } from 'effect'; import { McpServer } from 'effect/ai'; const Server = Context.Service('Server'); const options = Effect.fnUntraced(function* () { yield* app.pipe(Layer.provideMerge(Layer.succeed(Server, handlers)), Layer.build); return metadata; }); export { Server }; export const stdio = options().pipe(Effect.map(McpServer.layerStdio), Layer.unwrap);`,
-            `import { Context, Layer } from 'effect'; import { BrowserHost } from 'effect/ui/html'; export class Overlay extends Context.Service<Overlay>()('Overlay') { static readonly Host = component; } export const page = Layer.mergeAll(BrowserHost.defineElement(tag, Overlay.Host, config), mount);`,
+            `export type Entry = string; export const Entry = parse;`,
+            `import { Context } from 'effect'; export class Cache extends Context.Service<Cache>()('Cache', { make: open }) {}`,
+            `export function read(input: string): string; export function read(input: number): number; export function read(input: string | number) { return input; }`,
         ],
         invalid: [
             { code: `const a = 1;\nexport const b = 2;\nexport { a };`, errors: [['second', 3]] },
-            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache'); const Other = Context.Service('Other');\nexport const other = Layer.succeed(Other, {} as typeof Cache.Service);`, errors: [['second', 2]] },
-            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const other = (Cache: Key) => Layer.succeed(Cache, store);`, errors: [['second', 2]] },
-            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const other = (Layer: Api) => Layer.succeed(Cache, store);`, errors: [['second', 2]] },
-            { code: `import { Context } from 'effect'; import { Layer } from 'another-kit'; export class Cache extends Context.Service<Cache>()('Cache') {}\nexport const other = (): Layer.Layer<Cache> => differentApi();`, errors: [['second', 2]] },
-            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const other = Layer.provide(Layer.effect(Other, impl), Layer.succeed(Cache, store));`, errors: [['second', 2]] },
-            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport function scoped(fork: boolean) { if (fork) return Layer.succeed(Cache, cache); return Layer.succeed(Other, other); }`, errors: [['second', 2]] },
-            {
-                code: `import { Context, Effect, Layer } from 'effect'; import { McpServer } from 'effect/ai'; export const Server = Context.Service('Server'); const prepare = Effect.fnUntraced(function* () { const unbuilt = Layer.succeed(Server, handlers); return metadata; });\nexport const stdio = prepare().pipe(Effect.map(McpServer.layerStdio), Layer.unwrap);`,
-                errors: [['second', 2]],
-            },
+            { code: `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {}\nexport class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`, errors: [['second', 2]] },
+            { code: `import { Context, Layer } from 'effect'; export const Cache = Context.Service('Cache');\nexport const local = Layer.succeed(Cache, store);\nexport const shared = local;`, errors: [['second', 2], ['second', 3]] },
+            { code: `export const entry = make();\nexport default entry;`, errors: [['second', 2]] },
         ],
     },
     'no-reexport': {
@@ -386,6 +383,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(host.client), detach);`,
             `import { Effect } from 'effect'; const connect = (Effect) => Effect.acquireRelease(Effect.succeed(new Session()), close);`,
             `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(shared.lookup()), release);`,
+            `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(new URL(address)), record);`,
+            `import { Effect } from 'effect'; const scope = (Worker) => Effect.acquireRelease(Effect.succeed(new Worker(metadata)), detach);`,
         ],
         invalid: [
             {
@@ -398,6 +397,10 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { acquireRelease, succeed } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = succeed(fd(path, 'r'));\nacquireRelease(alreadyOpen, close);`,
                 errors: [['eager', 3]],
+            },
+            {
+                code: `import { Effect } from 'effect';\nimport { Worker as Thread } from 'node:worker_threads';\nconst started = new Thread(file);\nconst held = started;\nconst acquire = Effect.succeed(held);\nconst initial = acquire;\nEffect.acquireRelease(initial, terminate);`,
+                errors: [['eager', 5]],
             },
         ],
     },
@@ -418,6 +421,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Stream } from 'effect'; const ticks = Stream.tick(10); function f(ticks) { return Stream.runCollect(ticks); }`,
             `import { Stream } from 'effect'; const options = { once: false }; start(options); Stream.fromEventListener(target, 'change', options).pipe(Stream.runCollect);`,
             `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.timeout(10));`,
+            `import { Effect, Stream } from 'effect'; Effect.timeout(10)(Stream.runCollect(Stream.tick(0)));`,
         ],
         invalid: [
             {
@@ -445,6 +449,10 @@ const CASES: Record.ReadonlyRecord<
                     ['unbounded', 4],
                 ],
             },
+            {
+                code: `import { Duration, Effect, Schedule, Stream } from 'effect';\nconst continuous = Schedule.forever;\nconst schedule = continuous;\nStream.runCollect(Stream.fromSchedule(schedule));\nStream.succeed(1).pipe(Stream.map(read), Stream.forever, Stream.runCollect);\nEffect.timeout(Duration.infinity)(Stream.runCollect(Stream.tick(0)));`,
+                errors: [['unbounded', 4], ['unbounded', 5], ['unbounded', 6]],
+            },
         ],
     },
     'no-ignored-exit-code': {
@@ -460,6 +468,27 @@ const CASES: Record.ReadonlyRecord<
             },
         ],
     },
+    'no-immediately-closed-fork': {
+        valid: [
+            `import { Effect, Fiber } from 'effect'; Effect.scoped(Effect.flatMap(Effect.forkScoped(work), Fiber.join));`,
+            `import { Effect } from 'effect'; Effect.scoped(Effect.forkScoped(work, { startImmediately: true }));`,
+            `import { Effect } from 'effect'; work.pipe(Effect.forkScoped({ uninterruptible: 'inherit' }), Effect.scoped);`,
+            `import { Effect } from 'effect'; work.pipe(Effect.forkScoped({ startImmediately: false, ...options }), Effect.scoped);`,
+            `import { Effect } from 'effect'; Effect.scoped(Effect.forkDetach(work));`,
+            `import { Effect } from 'effect'; run((Effect) => Effect.scoped(Effect.forkScoped(work)));`,
+            `import { Effect } from 'effect'; Effect.scoped(Effect.gen(function* () { yield* Effect.forkScoped(background); yield* use(background); }));`,
+            `import { Effect } from 'effect'; Effect.scoped(Effect.forkScoped({ startImmediately: false }));`,
+            `import { Effect } from 'effect'; custom.pipe(Effect.forkScoped, Effect.scoped);`,
+            `import { Effect } from 'effect'; Effect.succeed(1).pipe(Effect.forkScoped({ get startImmediately() { return false; } }), Effect.scoped);`,
+        ],
+        invalid: [
+            { code: `import { Effect } from 'effect';\nEffect.scoped(Effect.forkScoped(work));`, errors: [['closed', 2]] },
+            { code: `import { Effect, pipe } from 'effect';\npipe(work, Effect.forkScoped({ uninterruptible: false }), Effect.scoped);`, errors: [['closed', 2]] },
+            { code: `import { forkScoped, scoped, sync } from 'effect/Effect';\nsync(run).pipe(forkScoped, scoped);`, errors: [['closed', 2]] },
+            { code: `import * as FX from 'effect/Effect';\nFX.scoped(FX.forkScoped({ startImmediately: false })(work));`, errors: [['closed', 2]] },
+            { code: `import { Effect } from 'effect';\nEffect.scoped(Effect.asVoid(Effect.forkScoped(work, undefined)));`, errors: [['closed', 2]] },
+        ],
+    },
     'no-ineffective-retry-limit': {
         valid: [
             `import { Effect, Schedule } from 'effect'; Effect.retry(work, Schedule.forever);`,
@@ -470,6 +499,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; function f(Infinity: number) { return Effect.retry(work, { times: Infinity }); }`,
             `import { Effect } from 'effect'; Effect.retry(work, { times: Infinity, ...options });`,
             `import { Effect } from 'effect'; Effect.retry(work, { times: Infinity, until: enough });`,
+            `import { Effect, Schedule } from 'effect'; Effect.retry(work, Schedule.max([Schedule.recurs(Infinity), Schedule.recurs(2)]));`,
         ],
         invalid: [
             {
@@ -482,6 +512,10 @@ const CASES: Record.ReadonlyRecord<
                     ['ineffective', 7],
                     ['ineffective', 8],
                 ],
+            },
+            {
+                code: `import { Effect, Schedule } from 'effect';\nconst attempts = [Schedule.recurs(Infinity), Schedule.once] as const;\nEffect.retry(work, Schedule.min(attempts));\nEffect.retry(work, Schedule.concat(Schedule.once, Schedule.recurs(Infinity)));`,
+                errors: [['ineffective', 3], ['ineffective', 4]],
             },
         ],
     },
@@ -528,6 +562,28 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { Effect } from 'effect'; Effect.callback((resume) => { host.once('x', () => resume(Effect.void)); });`],
         invalid: [{ code: `import { Effect } from 'effect';\nEffect.callback((resume) => {\nrun().then((n) => resume(Effect.succeed(n))); });`, errors: [['settled', 3]] }],
     },
+    'no-projection-generator': {
+        valid: [
+            `import { Effect } from 'effect'; Effect.gen(function* () { const row = yield* open(); return row.count; });`,
+            `import { Effect } from 'effect'; const open = makeYieldable(); Effect.gen(function* () { const row = yield* open; return row.count; });`,
+            `import { Effect } from 'effect'; const open = Effect.sync(load); Effect.gen(function* () { return yield* open; });`,
+            `import { Effect } from 'effect'; const open = Effect.sync(load); Effect.gen(function* () { const row = yield* open; return yield* validate(row); });`,
+            `import { Effect } from 'effect'; const open = Effect.sync(load); Effect.gen(function* () { const row = yield* open; return [row, arguments]; });`,
+            `import { Effect } from 'effect'; const open = Effect.sync(load); Effect.gen(function* () { const row = yield* open; return () => ({ row, own: this }); });`,
+            `import { Effect } from 'effect'; const operation = Effect.gen(function* () { const row = yield* open; return row.count; }); const open = Effect.sync(load);`,
+            `import { Effect } from 'effect'; const operation = project(); const open = Effect.sync(load); function project() { return Effect.gen(function* () { const row = yield* open; return row.count; }); }`,
+            `import { Effect } from 'effect'; const open = Effect.sync(load); use((Effect) => Effect.gen(function* () { const row = yield* open; return row.count; }));`,
+            `import { Effect } from 'effect'; function project(open: Effect.Effect<Row>) { const plan = Effect.gen(function* () { const row = yield* open; return row.count; }); open = replacement; return plan; }`,
+            `import { Effect } from 'effect'; function project(plan = Effect.gen(function* () { const row = yield* open; return row.count; }), open: Effect.Effect<Row>) { return plan; }`,
+            `import { Effect } from 'effect'; function project(open: Yieldable<Row>) { return Effect.gen(function* () { const row = yield* open; return row.count; }); }`,
+        ],
+        invalid: [
+            { code: `import { Effect } from 'effect';\nconst open = Effect.sync(load);\nEffect.gen(function* () { const row = yield* open; return row.count; });`, errors: [['project', 3]] },
+            { code: `import { gen, sync } from 'effect/Effect';\nconst open = sync(load);\nuse(gen(function* () { const { count } = yield* open; return { count }; }));`, errors: [['project', 3]] },
+            { code: `import * as FX from 'effect/Effect';\nfunction project() { const open = FX.sync(load);\nreturn FX.gen(function* () { const row = yield* open; return row; }); }`, errors: [['identity', 3]] },
+            { code: `import { Effect } from 'effect';\nfunction project(open: Effect.Effect<Row>) { return Effect.gen(function* () { const row = yield* open; return row.count; }); }`, errors: [['project', 2]] },
+        ],
+    },
     'no-run-outside-program': {
         valid: [`import { NodeRuntime } from '@effect/platform-node'; NodeRuntime.runMain(program);`, `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`],
         invalid: [
@@ -569,6 +625,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; const make = (fetch) => Effect.promise(() => fetch('https://example.test'));`,
             `import { Effect } from 'effect'; Effect.promise(() => deferredContainer.fetch('https://example.test'));`,
             `import { Effect } from 'effect'; Effect.promise(() => watchSdk()).pipe(Effect.timeout('2 seconds'));`,
+            `import { Effect } from 'effect'; Effect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: undefined })).pipe(Effect.timeout(100));`,
         ],
         invalid: [
             {
@@ -595,6 +652,10 @@ const CASES: Record.ReadonlyRecord<
                     ['dropped', 3],
                     ['defaulted', 4],
                 ],
+            },
+            {
+                code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: null }));\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: AbortSignal.timeout(5_000) }); }).pipe(Effect.timeout(100));\nEffect.promise((signal = fallback) => { const current = signal; const owner = current; return fetch('https://example.test', { signal: owner }); });`,
+                errors: [['dropped', 2], ['timeout', 3], ['defaulted', 4]],
             },
         ],
     },
@@ -632,6 +693,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row, { readonly row: unique symbol }>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }`,
             `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) { static empty() { return Row.make({}); } } export class Owner { static readonly Row = Row; }`,
             `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const rows = Schema.Array(Row); export class Owner { static readonly Row = Row; }`,
+            `import { Context, Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Store extends Context.Service<Store>()('Store', { make: (row: Row) => load(row) }) { static readonly Row = Row; }`,
             `import { Schema } from 'other'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }`,
         ],
         invalid: [
@@ -665,8 +727,11 @@ const CASES: Record.ReadonlyRecord<
         valid: [
             `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); Html.component('a').make({ update: (m) => m, view: (h, m) => h.span(fmt.format(m)) });`,
             `import { Html } from 'effect/ui/html'; const cache = new Map(); Html.component('a').make({ update: (m) => m, view: (h) => cache.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag)) });`,
-            `import { Function } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ update: (m) => m, view: (h) => Function.memoize((opts: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
+            `import { Function } from 'effect'; import { Html } from 'effect/ui/html'; const format = Function.memoize((opts: Intl.NumberFormatOptions) => new Intl.NumberFormat('en', opts)); Html.component('a').make({ update: (m) => m, view: (h) => format(h.props.opts) });`,
             `import { Html } from 'effect/ui/html'; Html.component('a').make({ init: () => new Intl.NumberFormat('en'), update: (m) => m, view: (h) => h.div() });`,
+            `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => subscribe(() => new Intl.NumberFormat('en')) });`,
+            `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(new Intl.Locale(h.props.locale).language) });`,
+            `import { Html } from 'effect/ui/html'; const cache = new WeakMap(); Html.component('a').make({ view: (h) => cache.getOrInsertComputed(h.props.settings, ({ locale }) => new Intl.NumberFormat(locale)) });`,
         ],
         invalid: [
             {
@@ -682,17 +747,85 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => {\nconst local = new Map();\nreturn local.getOrInsertComputed(h.props.locale, (tag) => new Intl.Segmenter(tag));\n} });`,
                 errors: [['allocated', 5]],
             },
+            {
+                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Function.memoize((opts) => new Intl.NumberFormat('en', opts))(h.props.opts) });`,
+                errors: [['allocated', 2]],
+            },
+            {
+                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => {\nconst format = Function.memoize((opts) => new Intl.NumberFormat('en', opts));\nreturn format(h.props.opts);\n} });`,
+                errors: [['allocated', 3]],
+            },
+            {
+                code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed({ locale: h.props.locale }, ({ locale }) => new Intl.NumberFormat(locale)) });`,
+                errors: [['allocated', 3]],
+            },
+            {
+                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Intl.NumberFormat(h.props.locale).format(h.props.count) });`,
+                errors: [['allocated', 2]],
+            },
+            {
+                code: `import { Array } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Array.map(h.props.values, (value) => new Intl.NumberFormat(h.props.locale).format(value)) });`,
+                errors: [['allocated', 2]],
+            },
         ],
     },
     'no-undetached-listener': {
-        valid: [`const a = () => { process.on('exit', stop); return () => process.off('exit', stop); }; const b = (signal) => { window.addEventListener('x', run, { signal }); }; process.on('exit', stop);`],
+        valid: [
+            `const a = () => { process.on('exit', stop); return () => process.off('exit', stop); }; const b = (signal) => { window.addEventListener('x', run, { signal }); }; process.on('exit', stop);`,
+            `const listen = (handler) => { window.addEventListener('focus', handler, { capture: true, passive: true }); return () => globalThis.removeEventListener(\`focus\`, handler, true); };`,
+            `const listen = (options) => window.addEventListener('focus', handle, options);`,
+            `const listen = () => { document.addEventListener('focus', handle, { once: true }); process.once('exit', handle); };`,
+            `const listen = () => { const controller = new AbortController(); addEventListener('focus', handle, { signal: controller.signal }); return () => controller.abort(); };`,
+            `const listen = () => { const signal = AbortSignal.timeout(100); window.addEventListener('focus', handle, { signal }); };`,
+            `const listen = () => { const kind = 'focus'; window.addEventListener(kind, handle); return () => window.removeEventListener('focus', handle, { passive: true }); };`,
+            `const listen = () => { window.addEventListener('focus', function handle() { window.removeEventListener('focus', handle); }); };`,
+            `const listen = (window) => window.addEventListener('focus', handle); widget.off('focus', () => true);`,
+            `const listen = () => { window.addEventListener('focus', null); document.addEventListener('focus', undefined); };`,
+            `const listen = (handle) => { const same = handle; window.addEventListener('focus', same); return () => window.removeEventListener('focus', handle); };`,
+            `import proc from 'node:process'; const listen = (handler) => { proc.on('exit', handler); return () => process.off('exit', handler); };`,
+        ],
         invalid: [
             {
-                code: `const a = () => {\nprocess.on('exit', stop); };\nemitter.off('x', () => stop());`,
+                code: `const a = () => {\nprocess.on('exit', stop); };\nprocess.off('x', () => stop());`,
                 errors: [
                     ['attached', 2],
                     ['unmatched', 3],
                 ],
+            },
+            {
+                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn () => document.removeEventListener('focus', handler); };`,
+                errors: [['attached', 2]],
+            },
+            {
+                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn () => window.removeEventListener('blur', handler); };`,
+                errors: [['attached', 2]],
+            },
+            {
+                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler, true);\nreturn () => window.removeEventListener('focus', handler, { capture: false }); };`,
+                errors: [['attached', 2]],
+            },
+            {
+                code: `const listen = (handler) => {\nwindow.addEventListener('focus', handler);\nreturn (handler) => window.removeEventListener('focus', handler); };`,
+                errors: [['attached', 2]],
+            },
+            {
+                code: `const listen = (signal) => {\nwindow.addEventListener('focus', handle, { signal: undefined, once: false });\ndocument.addEventListener('focus', handle, { signal, ...other, signal: null, once: false });\nprocess.on('exit', handle, { once: true, signal });\n};`,
+                errors: [
+                    ['attached', 2],
+                    ['attached', 3],
+                    ['attached', 4],
+                ],
+            },
+            {
+                code: `const listen = () => {\nconst controller = new AbortController();\nwindow.addEventListener('focus', handle, { signal: controller.signal });\ndocument.addEventListener('focus', handle, { signal: new AbortController().signal });\n};`,
+                errors: [
+                    ['attached', 3],
+                    ['attached', 4],
+                ],
+            },
+            {
+                code: `import proc from 'node:process';\nconst listen = (handler) => {\nproc.prependListener('exit', handler);\nreturn () => process.removeListener('beforeExit', handler); };`,
+                errors: [['attached', 3]],
             },
         ],
     },
@@ -751,6 +884,7 @@ Record.toEntries(
 
 describe('rule set', () => {
     it('turns every rule of the plugin on as an error from one absolute plugin path', () => {
+        expect(new Set(Record.keys(CASES))).toStrictEqual(new Set(Record.keys(plugin.rules)));
         expect(Record.keys(plugin.rules).map((name) => config.rules[`${plugin.meta.name}/${name}`])).toStrictEqual(Record.keys(plugin.rules).map(() => 'error'));
         expect(config.jsPlugins.map(isAbsolute)).toStrictEqual([true]);
     });

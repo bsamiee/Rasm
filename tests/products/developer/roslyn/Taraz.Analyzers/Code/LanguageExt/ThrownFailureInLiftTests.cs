@@ -18,6 +18,11 @@ public sealed class ThrownFailureInLiftTests : CSharpAnalyzerVerifier<ThrownFail
 
             internal static Option<int> Required(Option<int> found) =>
                 {|TRZ1023:found.IfNone(static () => throw new InvalidOperationException())|};
+
+            internal static Option<int> OuterRequired(Option<Option<int>> found) => {|TRZ1023:found.Unpack()|};
+
+            private static Option<int> Unpack(this Option<Option<int>> found) =>
+                {|TRZ1023:found.IfNone(static () => throw new InvalidOperationException())|};
         }
         """);
 }

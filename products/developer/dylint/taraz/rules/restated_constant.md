@@ -1,20 +1,20 @@
 # [RESTATED_CONSTANT]
 
-Reports string literals equal to a public `&str` constant of a direct dependency named after the uppercased literal.
+Reports an environment key or OpenTelemetry identifier that a direct dependency already names.
 
 ## [01]-[REASON]
 
-Literals spelling a dependency's public `&str` constant restate it, and drift when the dependency renames the value.
+Environment methods and OpenTelemetry constructors identify the role of each string. Read the exported constant so edits to its value reach consumers.
 
 ## [02]-[REWRITE]
 
 ```rust
-const ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+std::env::var_os("OTEL_EXPORTER_OTLP_ENDPOINT")
 ```
 
 ```rust
-opentelemetry_otlp::OTEL_EXPORTER_OTLP_ENDPOINT
+std::env::var_os(opentelemetry_otlp::OTEL_EXPORTER_OTLP_ENDPOINT)
 ```
 
-- Constants named after the uppercased literal match, so `"service.name"` reads `SERVICE_NAME`
-- Diagnostics hold the rewrite as a suggestion to review, as it can change meaning in some reported cases
+- OpenTelemetry attributes and metric names read their constants from the corresponding semantic conventions table
+- Matching text in labels, serialized fields, and general string expressions stays independent

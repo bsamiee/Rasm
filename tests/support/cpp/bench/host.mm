@@ -1,7 +1,7 @@
 #include "bench/host.hpp"
 
-#import <Foundation/NSProcessInfo.h>
 #include <CoreFoundation/CoreFoundation.h>
+#import <Foundation/NSProcessInfo.h>
 #include <IOKit/ps/IOPSKeys.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <benchmark/benchmark_api.h>
@@ -46,7 +46,7 @@ auto thermal_state() noexcept -> Thermal_state {
 
 auto record_host_context() -> void {
     @autoreleasepool {
-        benchmark::AddCustomContext("pcore_pinned", pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? "true" : "false");
+        benchmark::AddCustomContext("user_interactive_qos", pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? "true" : "false");
         benchmark::AddCustomContext("thermal_state", std::string{thermal_names[std::to_underlying(thermal_state())]});
         benchmark::AddCustomContext("power_source", std::string{power_source()});
         benchmark::AddCustomContext("low_power_mode", NSProcessInfo.processInfo.lowPowerModeEnabled ? "true" : "false");

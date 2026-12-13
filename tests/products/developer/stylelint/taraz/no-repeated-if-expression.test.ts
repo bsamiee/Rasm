@@ -22,8 +22,18 @@ testRule({
         { description: '2 declarations with same if(media(...)) condition allowed by default', code: '.card { padding: if(media(width < 40rem): 8px; else: 16px); gap: if(media(width < 40rem): 4px; else: 12px); }' },
         { description: '3 declarations with distinct if() conditions', code: '.card { padding: if(media(width < 40rem): 8px; else: 16px); gap: if(media(width < 50rem): 4px; else: 12px); margin: if(media(width < 60rem): 0; else: 8px); }' },
         { description: 'same if(media(...)) condition across separate rules', code: '.a { padding: if(media(width < 40rem): 8px; else: 16px); } .b { gap: if(media(width < 40rem): 4px; else: 12px); } .c { margin: if(media(width < 40rem): 0; else: 8px); }' },
+        { description: 'whitespace inside strings distinguishes style() conditions', code: '.card { padding: if(style(--mode: "a  b"): 8px); gap: if(style(--mode: "a b"): 4px); margin: if(style(--mode: "a   b"): 0); }' },
     ],
     reject: [
+        {
+            description: 'whitespace between tokens keeps the same condition',
+            code: '.card { padding: if(media(width  <  40rem): 8px); gap: if(media(width < 40rem): 4px); margin: if(media(width < 40rem): 0); }',
+            message: `Repeated if(media(width < 40rem): ...) across 3 declarations in the same rule; consolidate into a single @media block or toggled custom property (${RULE_NAME})`,
+            line: 1,
+            column: 9,
+            endLine: 1,
+            endColumn: 50,
+        },
         {
             description: '3 declarations with identical if(media(...)) condition in same rule',
             code: '.card { padding: if(media(width < 40rem): 8px; else: 16px); gap: if(media(width < 40rem): 4px; else: 12px); margin: if(media(width < 40rem): 0; else: 8px); }',

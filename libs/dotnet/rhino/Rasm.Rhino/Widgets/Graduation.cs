@@ -86,7 +86,7 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
             DocObjects.DimensionStyle.AngleDisplayFormat.Radians => (Rows: Decades(s_second.Radians), Unit: AngleUnit.Radian),
             DocObjects.DimensionStyle.AngleDisplayFormat.Grads => (Rows: Decades(s_second.Gradians), Unit: AngleUnit.Gradian),
         } switch {
-            var (rows, unit) => Spanned(rows, count => Angle.From(count, unit).Radians.ToDouble(), new ValueFormat.Angle(display), Angle.FromRevolutions(1).Radians.ToDouble()),
+            var (rows, angleUnit) => Spanned(rows, count => Angle.From(count, angleUnit).Radians.ToDouble(), new ValueFormat.Angle(display), Angle.FromRevolutions(1).Radians.ToDouble()),
         };
 
     public static Seq<Graduation> Compass(DocObjects.DimensionStyle.AngleDisplayFormat display)

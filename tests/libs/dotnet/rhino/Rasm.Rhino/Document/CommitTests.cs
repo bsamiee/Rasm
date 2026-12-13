@@ -1,6 +1,5 @@
 using Rasm.Rhino.Document;
 using Rasm.Rhino.Document.Tables;
-using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -41,7 +40,7 @@ public sealed class CommitTests {
             from failure in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)).RequireFailure().Single<Error>())
             from checkedState in IO.lift(() => {
                 Assert.Same(refused, failure);
-                Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex));
+                Assert.Null(doc.Layers.FindName("A"));
                 Assert.Empty(doc.GetUndoRecords());
                 Assert.Empty(doc.GetRedoRecords());
                 Assert.False(doc.Redo());
@@ -59,8 +58,8 @@ public sealed class CommitTests {
             from checkedState in IO.lift(() => {
                 Assert.Same(refused, failure);
                 Assert.Equal(Assert.Single(kept.Record.ToSeq()), Assert.Single(doc.GetUndoRecords()).SerialNumber);
-                Assert.Equal(kept.Value.Id, doc.Layers[doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex)].Id);
-                Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("B", RhinoMath.UnsetIntIndex));
+                Assert.Equal(kept.Value.Id, Assert.IsType<Layer>(doc.Layers.FindName("A")).Id);
+                Assert.Null(doc.Layers.FindName("B"));
                 Assert.Empty(doc.GetRedoRecords());
             })
             select unit));
@@ -72,7 +71,7 @@ public sealed class CommitTests {
             from fault in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), [])).RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from verified in IO.lift(() => {
                 Assert.Equal(RhinoReason.Unavailable, fault.Reason);
-                Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex));
+                Assert.Null(doc.Layers.FindName("A"));
             })
             select unit));
 

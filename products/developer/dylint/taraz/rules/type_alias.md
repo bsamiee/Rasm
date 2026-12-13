@@ -1,6 +1,6 @@
 # [TYPE_ALIAS]
 
-Reports type aliases renaming a type every use can write directly.
+Reports aliases that rename an existing type or a single trait bound.
 
 ## [01]-[REASON]
 
@@ -17,4 +17,5 @@ fn open(ports: Vec<u16>) -> Listener { Listener::bind(ports) }
 ```
 
 - Each use writes the aliased type, and the alias is deleted
-- Diagnostics state the rewrite in their help, with no automatic fix
+- Trait aliases composing distinct bounds keep the combined requirement in one place
+- Opaque declarations own their type's identity, including inside another type

@@ -55,17 +55,6 @@ pub(super) struct PreviousStop {
 
 impl PreviousStop {
     pub(super) fn frames_at(&self, stop: &Stop, thread: Option<i64>) -> Option<Vec<StackFrame>> { (self.sequence == stop.sequence && self.thread == thread).then(|| self.stack.clone()) }
-
-    fn changed(&self, values: &BTreeMap<String, String>) -> Vec<Row> {
-        let changed = self.values.iter().merge_join_by(values, |(was, _), (now, _)| was.cmp(now)).filter_map(|pair| match pair {
-            EitherOrBoth::Both((_, was), (_, now)) if was == now => None,
-            EitherOrBoth::Both((name, was), (_, now)) => Some((name, was.as_str(), now.as_str())),
-            EitherOrBoth::Left((name, was)) => Some((name, was.as_str(), "(gone)")),
-            EitherOrBoth::Right((name, now)) => Some((name, "(none)", now.as_str())),
-        });
-        let rows = changed.map(|(name, was, now)| Row::new(["changed", name.as_str()]).value(format_args!("{was} -> {now}")));
-        rows.pad_using(1, |_| Row::new(["changed"]).value("none")).collect()
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -85,6 +74,7 @@ pub(crate) async fn settle(session: &Core, after: Option<(u64, usize)>, limit: D
 }
 
 pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
+    fn path(frame: &StackFrame) -> Option<&str> { frame.source.as_ref()?.path.as_deref() }
     const SHOWN_FRAMES: usize = 5;
     const SHOWN_LOCALS: usize = 60;
     let unread = |subject: &str, error: &DerangError| Row::new([subject]).value("unread").facts([Report::new(error)]);
@@ -130,11 +120,12 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                     let stepped =
                         stop.originating_thread_stopped() && (stop.cause.is_some() || matches!(stop.event.reason, StoppedEventReason::Step | StoppedEventReason::Goto | StoppedEventReason::Entry));
                     let focus = frames.iter().position(|located| located.class == FrameClass::Program).filter(|_| !stepped).unwrap_or_default();
-                    let path = |frame: &StackFrame| frame.source.as_ref().and_then(|source| source.path.clone());
-                    let before = previous.filter(|before| {
-                        (before.program, before.thread) == (stop.program, thread)
-                            && before.stack.iter().eq_by(&frames, |was, located| was.name == located.frame.name && path(was) == path(&located.frame))
-                    });
+                    let before = previous
+                        .filter(|before| {
+                            (before.program, before.thread) == (stop.program, thread)
+                                && before.stack.iter().eq_by(&frames, |was, located| was.name == located.frame.name && path(was) == path(&located.frame))
+                        })
+                        .map(|before| before.values);
                     let excerpt = async {
                         match frames.get(focus) {
                             Some(ResolvedFrame { frame: frame @ StackFrame { line: 1.., .. }, source: Some(source), .. }) => Ok::<_, DerangError>(match source {
@@ -190,7 +181,19 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                             let more = NonZero::new(listed.len().saturating_sub(SHOWN_LOCALS))
                                 .map(|more| Row::new(["locals"]).value(format_args!("{more} more")).call(Call::new(Derang::read_tool_attr, &scopes)));
                             let shown = match &before {
-                                Some(earlier) => earlier.changed(&values),
+                                Some(earlier) => earlier
+                                    .iter()
+                                    .merge_join_by(&values, |(was, _), (now, _)| was.cmp(now))
+                                    .filter_map(|pair| {
+                                        let (name, was, now) = match pair {
+                                            EitherOrBoth::Both((name, was), (_, now)) => (name, Some(was.as_str()), Some(now.as_str())),
+                                            EitherOrBoth::Left((name, was)) => (name, Some(was.as_str()), None),
+                                            EitherOrBoth::Right((name, now)) => (name, None, Some(now.as_str())),
+                                        };
+                                        (was != now).then(|| Row::new(["changed", name.as_str()]).value(format_args!("{} -> {}", was.unwrap_or("(none)"), now.unwrap_or("(gone)"))))
+                                    })
+                                    .pad_using(1, |_| Row::new(["changed"]).value("none"))
+                                    .collect(),
                                 None => listed.into_iter().take(SHOWN_LOCALS).map(|(row, _)| row).chain(more).collect(),
                             };
                             (shown, Some(PreviousStop { program, thread, sequence: stop.sequence, stack: frames.iter().map(|located| located.frame.clone()).collect(), values }))

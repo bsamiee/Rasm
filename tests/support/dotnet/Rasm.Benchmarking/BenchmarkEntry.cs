@@ -20,22 +20,14 @@ public static class BenchmarkEntry {
     }
 
     public static async Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host) {
-        using CancellationTokenSource interruption = new();
-        ConsoleCancelEventHandler onInterrupt = (_, request) => {
-            request.Cancel = !interruption.IsCancellationRequested;
-            interruption.Cancel();
-        };
-        Console.CancelKeyPress += onInterrupt;
         try {
-            return await RunAsync(assembly, args, Configured(host, ResolveArtifactsPath(assembly)), interruption.Token).ConfigureAwait(false);
-        } catch (OperationCanceledException) when (interruption.IsCancellationRequested) {
+            return await RunAsync(assembly, args, Configured(host, ResolveArtifactsPath(assembly)), CancellationToken.None).ConfigureAwait(false);
+        } catch (OperationCanceledException interrupted) when (interrupted.CancellationToken.IsCancellationRequested) {
             return 130;
-        } finally {
-            Console.CancelKeyPress -= onInterrupt;
         }
     }
 
-    public static async Task<int> RunAsync(Assembly assembly, string[] args, IConfig config, CancellationToken cancellationToken = default) {
+    public static async Task<int> RunAsync(Assembly assembly, string[] args, IConfig config, CancellationToken cancellationToken) {
         BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(assembly);
         (bool parsed, _, CommandLineOptions? options) = ParseArguments(args);
         bool informational = options?.Informational ?? false;
@@ -61,9 +53,11 @@ public static class BenchmarkEntry {
     public static (bool IsSuccess, IConfig? Config, CommandLineOptions? Options) ParseArguments(string[] args) =>
         ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance);
 
-    public static string ResolveArtifactsPath(Assembly assembly, string? launchDirectory = null) =>
-        (Environment.GetEnvironmentVariable("ARTIFACTS_DIR"), assembly.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName) switch {
-            ({ Length: > 0 } artifacts, var name) => Path.Combine(Path.GetFullPath(artifacts, launchDirectory ?? Environment.CurrentDirectory), "dotnet", "bench", name),
-            (_, var name) => Path.Combine(AppContext.BaseDirectory, "bench", name),
+    public static string ResolveArtifactsPath(Assembly assembly, string? launchDirectory = null) {
+        string name = assembly.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName;
+        return Environment.GetEnvironmentVariable("ARTIFACTS_DIR") switch {
+            { Length: > 0 } artifacts => Path.Combine(Path.GetFullPath(artifacts, launchDirectory ?? Environment.CurrentDirectory), "dotnet", "bench", name),
+            _ => Path.Combine(AppContext.BaseDirectory, "bench", name),
         };
+    }
 }

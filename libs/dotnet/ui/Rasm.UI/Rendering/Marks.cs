@@ -40,8 +40,8 @@ internal static class Marks {
 
     // --- [MARKS]
 
-    internal static void Mark(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, Figure figure, PlotFrame frame) =>
-        figure.SwitchPartially(
+    internal static void Mark(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, Figure figure, PlotFrame frame)
+        => figure.SwitchPartially(
             (Canvas: canvas, Pass: pass, Layout: layout, Context: context, Key: new MarkKey(figure, frame, context.Pen(layout.Style)), Lead: context.Lead(layout)),
             @default: static (held, _) => Traced(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, held.Lead),
             points: static (held, points) => Points(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, points, held.Lead),
@@ -91,8 +91,8 @@ internal static class Marks {
 
     // --- [SPRITES]
 
-    private static Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> Placed(Figure.Points points, PlotFrame frame, Pen pen) =>
-        points.At.Map((at, index) => (At: frame.Point(at), Degrees: 0f,
+    private static Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> Placed(Figure.Points points, PlotFrame frame, Pen pen)
+        => points.At.Map((at, index) => (At: frame.Point(at), Degrees: 0f,
             Diameter: points.Marker.Map(static marker => marker.Size).IfNone(() => points.Sizes.Bind(sizes => sizes.At(index)).Map(size => size * pen.Icon).IfNone(pen.Stroke)),
             Value: from values in points.Values
                    from extent in values.Extent
@@ -134,14 +134,13 @@ internal static class Marks {
 
     // --- [FIELDS]
 
-    private static void Field(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead) =>
-        pass.Cache.Fields.GetOrAdd((key, lead), () => Ramp(layout.Style.Cascaded.Scale.Match(
+    private static void Field(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead)
+        => pass.Cache.Fields.GetOrAdd((key, lead), () => Ramp(layout.Style.Cascaded.Scale.Match(
                 Some: scale => Resolved(layout, scale),
                 None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))))
-            .Map(ramp => FieldPaint(ramp, field, key.Frame))).Iter(paint => {
-                if (key.Frame.Plane.Separable) canvas.DrawPath(pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen))).Path, paint);
-                else pass.Cache.Meshes.GetOrAdd(key, () => Meshes(field, key.Frame)).Iter(vertices => canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint));
-            });
+            .Map(ramp => FieldPaint(ramp, field, key.Frame))).Iter(key.Frame.Plane.Separable
+                ? paint => canvas.DrawPath(pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen))).Path, paint)
+                : paint => pass.Cache.Meshes.GetOrAdd(key, () => Meshes(field, key.Frame)).Iter(vertices => canvas.DrawVertices(vertices, SKBlendMode.Modulate, paint)));
 
     private static SKPaint FieldPaint(SKImage ramp, Figure.Field field, PlotFrame frame) {
         using SKImage owned = ramp;
@@ -159,8 +158,8 @@ internal static class Marks {
         }
     }
 
-    internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling) =>
-        Ramp(Resolved(layout, scale)).Map(ramp => {
+    internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling)
+        => Ramp(Resolved(layout, scale)).Map(ramp => {
             using SKImage owned = ramp;
             using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
             using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
@@ -174,8 +173,8 @@ internal static class Marks {
         return s_lookup.Effect.ToShader(uniforms, children);
     }
 
-    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale) =>
-        fraction => scale.At(fraction).Bind(stop => layout.Cascade.Theme.Color(stop, layout.Style));
+    private static Func<Fraction, Option<SKColorF>> Resolved(LayoutNode layout, ColorRamp scale)
+        => fraction => scale.At(fraction).Bind(stop => layout.Cascade.Theme.Color(stop, layout.Style));
 
     private static float[] Fractions(Figure.Field field) {
         float[] fractions = field.Values.Values.ToArray();
@@ -210,8 +209,8 @@ internal static class Marks {
 
     // --- [LABELS]
 
-    internal static void Label(SKCanvas canvas, Painter.Pass pass, LayoutNode.Text layout, Context context, Figure.Label label, SKColorF color) =>
-        context.Plot.Iter(frame => {
+    internal static void Label(SKCanvas canvas, Painter.Pass pass, LayoutNode.Text layout, Context context, Figure.Label label, SKColorF color)
+        => context.Plot.Iter(frame => {
             Pen pen = context.Pen(layout.Style);
             MarkKey key = new(label.Along, frame, pen);
             Outline.Traced along = pass.Cache.Contours.GetOrAdd(key, () => Outline.Of(path => label.Along.Edges(path, frame, pen)));

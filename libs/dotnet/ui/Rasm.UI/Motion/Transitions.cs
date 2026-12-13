@@ -21,8 +21,8 @@ internal sealed record Morph<T>(T From, T To, Duration Start, TimingCurve Curve)
 
     internal bool Settled(Duration now) => Curve.At(now - Start).IsNone;
 
-    internal Morph<T> Retargeted(T to, Duration now, TimingCurve curve, Func<T, T, float> distance) =>
-        To.Equals(to) ? this : At(now) switch {
+    internal Morph<T> Retargeted(T to, Duration now, TimingCurve curve, Func<T, T, float> distance)
+        => To.Equals(to) ? this : At(now) switch {
             var at => new(at, to, now, curve.WithVelocity(distance(at, to) switch {
                 0f => 0d,
                 var remaining => Curve.At(now - Start).Map(static held => held.Rate).IfNone(0d) * distance(From, To) / remaining,
@@ -33,8 +33,8 @@ internal sealed record Morph<T>(T From, T To, Duration Start, TimingCurve Curve)
 internal sealed record Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
     private Vector4 Edges => new(Frame.Left, Frame.Top, Frame.Right, Frame.Bottom);
 
-    public Option<Tween> Toward(Tween to, float progress) =>
-        Alpha.Toward(to.Alpha, progress).Map(alpha => Vector4.Lerp(Edges, to.Edges, progress) switch { var edges => new Tween(new SKRect(edges.X, edges.Y, edges.Z, edges.W), alpha) });
+    public Option<Tween> Toward(Tween to, float progress)
+        => Alpha.Toward(to.Alpha, progress).Map(alpha => Vector4.Lerp(Edges, to.Edges, progress) switch { var edges => new Tween(new SKRect(edges.X, edges.Y, edges.Z, edges.W), alpha) });
 
     internal SKPoint Shift(LayoutNode layout) => Frame.Location - layout.Frame.Location;
 
@@ -46,8 +46,8 @@ internal sealed record Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween
 internal sealed record Decomposition(Vector3 Scale, Quaternion Rotation, Vector3 Translation) : IInterpolated<Decomposition> {
     internal Matrix4x4 Matrix => Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Rotation) * Matrix4x4.CreateTranslation(Translation);
 
-    public Option<Decomposition> Toward(Decomposition to, float progress) =>
-        new Decomposition(Vector3.Lerp(Scale, to.Scale, progress), Quaternion.Slerp(Rotation, to.Rotation, progress), Vector3.Lerp(Translation, to.Translation, progress));
+    public Option<Decomposition> Toward(Decomposition to, float progress)
+        => new Decomposition(Vector3.Lerp(Scale, to.Scale, progress), Quaternion.Slerp(Rotation, to.Rotation, progress), Vector3.Lerp(Translation, to.Translation, progress));
 }
 
 internal sealed record ExitTransition(LayoutNode Last, Place Place, Morph<Fraction> Opacity) {
@@ -87,16 +87,16 @@ internal sealed record Animations {
 
     internal Seq<ExitTransition> Leaving => toSeq(Exiting.Values) + toSeq(Departing.Values);
 
-    internal HashMap<InteractionState, float> StateLayers(HashSet<InteractionState> active, Duration now) =>
-        toHashMap(active.ToSeq().Map(key => (Key: key, Weight: Fades.Find(key).Map(fade => (float)fade.At(now)).IfNone(1f)))
+    internal HashMap<InteractionState, float> StateLayers(HashSet<InteractionState> active, Duration now)
+        => toHashMap(active.ToSeq().Map(key => (Key: key, Weight: Fades.Find(key).Map(fade => (float)fade.At(now)).IfNone(1f)))
             .Concat(toSeq(Fades.Filter((key, _) => !active.Contains(key)).AsIterable()).Map(entry => (entry.Key, Weight: (float)entry.Value.At(now))))
             .Filter(static entry => entry.Weight > 0f));
 
-    internal Seq<Hosted> Hosted(Scene scene, Duration now) =>
-        scene.Hosted.Map(hosted => hosted with { Frame = Place.Absolute(hosted.Frame, Shift(scene, hosted.Path, now)) });
+    internal Seq<Hosted> Hosted(Scene scene, Duration now)
+        => scene.Hosted.Map(hosted => hosted with { Frame = Place.Absolute(hosted.Frame, Shift(scene, hosted.Path, now)) });
 
-    private Seq<SKRect> Reach(Scene scene, Duration at) =>
-        Fades.Keys.ToSeq().Choose(key => Bounds(scene, key).Map(static held => held.Damage))
+    private Seq<SKRect> Reach(Scene scene, Duration at)
+        => Fades.Keys.ToSeq().Choose(key => Bounds(scene, key).Map(static held => held.Damage))
         + (Transitions.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()).Choose(path =>
             from layout in scene.Index.Find(path)
             from place in scene.Places.Find(path)
@@ -104,8 +104,8 @@ internal sealed record Animations {
         + Transforms.Keys.ToSeq().Choose(path => scene.Places.Find(path).Map(static place => place.Clip))
         + Leaving.Map(static left => SKRect.Intersect(Place.Absolute(left.Last.SubtreeBounds, left.Place.Origin), left.Place.Clip));
 
-    private SKPoint Shift(Scene scene, Seq<Key> path, Duration now) =>
-        path.Inits.Choose(above =>
+    private SKPoint Shift(Scene scene, Seq<Key> path, Duration now)
+        => path.Inits.Choose(above =>
             from transition in Transitions.Find(above)
             from layout in scene.Index.Find(above)
             select transition.At(now).Shift(layout)).Fold(SKPoint.Empty, static (sum, shift) => sum + shift);
@@ -114,8 +114,8 @@ internal sealed record Animations {
 
     // --- [TRANSITIONS]
 
-    internal Animations Started(Scene prior, Scene next, Duration now) =>
-        this with {
+    internal Animations Started(Scene prior, Scene next, Duration now)
+        => this with {
             Transitions = toHashMap(next.Order.Filter(static layout => layout.View.Key.IsSome).Choose(layout => Transited(prior, layout, now, Reduced(next)).Map(transition => (layout.Path, transition)))),
             Transforms = Morphs(prior, next, Transforms, now, s_turned),
             Planes = Morphs(prior, next, Planes, now, s_plotted),
@@ -127,16 +127,16 @@ internal sealed record Animations {
             Departing = Departed(prior, next, now),
         };
 
-    internal Animations Restyled(Scene prior, Scene next, Duration now) =>
-        ReferenceEquals(prior, next) ? this : (Reduced(next) && !Reduced(prior) ? (this with {
+    internal Animations Restyled(Scene prior, Scene next, Duration now)
+        => ReferenceEquals(prior, next) ? this : (Reduced(next) && !Reduced(prior) ? (this with {
             Transitions = Transitions.Map(static open => open with { From = open.From with { Frame = open.To.Frame } }).Filter(static open => open.From != open.To),
             Transforms = [],
             Planes = [],
             Figures = [],
         }) : this) with { Departing = Departed(prior, next, now) };
 
-    internal Animations Pruned(Scene scene) =>
-        this with {
+    internal Animations Pruned(Scene scene)
+        => this with {
             Transitions = Kept(Transitions, scene, s_framed),
             Transforms = Kept(Transforms, scene, s_turned),
             Planes = Kept(Planes, scene, s_plotted),
@@ -147,8 +147,8 @@ internal sealed record Animations {
     private Option<Morph<Tween>> Transited(Scene prior, LayoutNode layout, Duration now, bool settled) {
         Tween target = Tween.Of(layout);
         Tween Aligned(Tween held) => settled ? held with { Frame = target.Frame } : held;
-        Option<Morph<Tween>> Moved(Morph<Tween> open, TimingCurve curve) =>
-            Some((open with { From = Aligned(open.From), To = Aligned(open.To) }).Retargeted(target, now, curve, Tween.Distance)).Filter(static moved => moved.From != moved.To);
+        Option<Morph<Tween>> Moved(Morph<Tween> open, TimingCurve curve)
+            => Some((open with { From = Aligned(open.From), To = Aligned(open.To) }).Retargeted(target, now, curve, Tween.Distance)).Filter(static moved => moved.From != moved.To);
         Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
         return Some(layout.Style.Transition).Filter(static transition => transition.Animates)
             .Bind(curve => Transitions.Find(layout.Path).Match(
@@ -161,8 +161,8 @@ internal sealed record Animations {
     }
 
     private HashMap<Seq<Key>, ExitTransition> Departed(Scene prior, Scene next, Duration now) {
-        bool Restyled(Seq<Key> path) =>
-            prior.Index.Find(path).Exists(was => next.Index.Find(path).Exists(kept => kept.View.Key.IsSome && kept.Style.Transition.Animates && was.Style.States != kept.Style.States));
+        bool Restyled(Seq<Key> path)
+            => prior.Index.Find(path).Exists(was => next.Index.Find(path).Exists(kept => kept.View.Key.IsSome && kept.Style.Transition.Animates && was.Style.States != kept.Style.States));
         return Departing.Filter((path, _) => next.Index.ContainsKey(path)).AddOrUpdateRange(next.Order
             .Filter(layout => Restyled(layout.Path) && !layout.Path.Inits.Init.Exists(Restyled))
             .Choose(layout =>
@@ -171,8 +171,8 @@ internal sealed record Animations {
                 select (layout.Path, new ExitTransition(was, place, new Morph<Fraction>(Departing.Find(layout.Path).Map(held => held.Opacity.At(now)).IfNone(Fraction.MaxValue), Fraction.MinValue, now, layout.Style.Transition)))));
     }
 
-    private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(Scene prior, Scene next, HashMap<Seq<Key>, Morph<T>> open, Duration now, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T> =>
-        Reduced(next) ? [] : toHashMap(next.Order.Filter(static layout => layout.Style.Transition.Animates).Choose(layout =>
+    private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(Scene prior, Scene next, HashMap<Seq<Key>, Morph<T>> open, Duration now, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
+        => Reduced(next) ? [] : toHashMap(next.Order.Filter(static layout => layout.Style.Transition.Animates).Choose(layout =>
             from to in value(layout)
             from was in prior.Index.Find(layout.Path).Bind(value)
             let held = open.Find(layout.Path)
@@ -180,8 +180,8 @@ internal sealed record Animations {
                 | Some(held.Map(running => running.At(now)).IfNone(was)).Filter(start => !start.Equals(to) && start.Toward(to, 0f).IsSome).Map(start => new Morph<T>(start, to, now, layout.Style.Transition))
             select (layout.Path, morph)));
 
-    private static HashMap<Seq<Key>, Morph<T>> Kept<T>(HashMap<Seq<Key>, Morph<T>> open, Scene scene, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T> =>
-        open.Filter((path, morph) => scene.Index.Find(path).Bind(value) == Some(morph.To));
+    private static HashMap<Seq<Key>, Morph<T>> Kept<T>(HashMap<Seq<Key>, Morph<T>> open, Scene scene, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
+        => open.Filter((path, morph) => scene.Index.Find(path).Bind(value) == Some(morph.To));
 
     // --- [FADE]
 
@@ -203,8 +203,8 @@ internal sealed record Animations {
         return fade.Settled(now) ? fades.Remove(key) : fades.AddOrUpdate(key, fade);
     }
 
-    private static Option<(SKRect Damage, Option<SKRect> Beyond, TimingCurve Transition)> Bounds(Scene scene, InteractionState key) =>
-        key.Interaction == Interaction.Focused
+    private static Option<(SKRect Damage, Option<SKRect> Beyond, TimingCurve Transition)> Bounds(Scene scene, InteractionState key)
+        => key.Interaction == Interaction.Focused
             ? scene.FocusRing(key.Path).Map(static ring => SKRect.Intersect(SKRect.Inflate(ring.Frame, ring.Style.Overhang, ring.Style.Overhang), ring.Place.Clip) switch {
                 var reach => (reach, Some(reach), ring.Style.Transition),
             })
@@ -214,8 +214,8 @@ internal sealed record Animations {
 
     // --- [TICK]
 
-    internal (Animations Animations, Seq<SKRect> Damage) Tick(Scene scene, Duration prior, Duration now) =>
-        (this with {
+    internal (Animations Animations, Seq<SKRect> Damage) Tick(Scene scene, Duration prior, Duration now)
+        => (this with {
             Fades = Fades.Filter(fade => !fade.Settled(now)),
             Transitions = Transitions.Filter(morph => !morph.Settled(now)),
             Transforms = Transforms.Filter(morph => !morph.Settled(now)),

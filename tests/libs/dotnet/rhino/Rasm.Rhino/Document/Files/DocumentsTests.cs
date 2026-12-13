@@ -54,14 +54,14 @@ public sealed class DocumentsTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string template = Path.Combine(folder.FullName, "template.txt");
         await File.WriteAllTextAsync(template, nameof(HeadlessTemplateOfAnotherFormatFailsAsUnreadable), TestContext.Current.CancellationToken);
-        Assert.Equal(RhinoReason.Unreadable, ((await IO.lift(InputPath.Of(template)).Bind(static path => Documents.With(new DocumentSource.Headless(Some(path)), static doc => IO.pure(doc.RuntimeSerialNumber))).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
+        Assert.Equal(RhinoReason.Unreadable, (await IO.lift(InputPath.Of(template)).Bind(static path => Documents.With(new DocumentSource.Headless(Some(path)), static doc => IO.pure(doc.RuntimeSerialNumber))).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [SCRIPTS]
 
     [Fact]
-    public async Task ScriptedRefusesAHeadlessDocumentAsUnsupported() =>
-        Assert.Equal(RhinoReason.Unsupported, ((await RhinoHost.Headless(static held => IO.lift(() => Documents.Scripted(held))).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
+    public async Task ScriptedRefusesAHeadlessDocumentAsUnsupported()
+        => Assert.Equal(RhinoReason.Unsupported, (await RhinoHost.Headless(static held => IO.lift(() => Documents.Scripted(held))).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -82,6 +82,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
             model.Objects.AddPoint(new Point3d(1.5, -2.25, 4));
             Assert.True(model.Write(archive, new File3dmWriteOptions()));
         }
+
         Atom<uint> serial = Atom(0u);
         Fin<Point3d[]> read = await RhinoHost.RunSafeAsync(
             IO.lift(InputPath.Of(archive)).Bind(path => Documents.With(new DocumentSource.Archive(path, None), doc =>

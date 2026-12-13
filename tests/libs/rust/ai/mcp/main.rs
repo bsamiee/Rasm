@@ -35,6 +35,8 @@ enum Failure {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
+    Protocol(#[from] serde_path_to_error::Error<serde_json::Error>),
+    #[error(transparent)]
     Mcp(#[from] McpError),
     #[error(transparent)]
     Handle(#[from] HandleError<Uuid>),

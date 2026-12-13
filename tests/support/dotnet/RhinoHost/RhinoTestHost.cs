@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 using Rasm.Rhino.Document.Files;
 using Rhino;
 using Rhino.FileIO;
+using Rhino.Runtime;
 using Xunit;
 using Xunit.MicrosoftTestingPlatform;
+using Xunit.Sdk;
 using Xunit.v3;
 
 [assembly: AssemblyFixture(typeof(RhinoHost))]
@@ -24,14 +26,14 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         Diagnose($"Rhino is licensed in {RhinoPlatform.Mode} mode.");
     }
 
-    public async ValueTask DisposeAsync() =>
-        _ = await when(RhinoProcess.Booted, RhinoProcess.Finished(IO.pure(unit), "after the last test", Diagnose)).As().RunAsync(CancellationToken.None).ConfigureAwait(false);
+    public async ValueTask DisposeAsync()
+        => _ = await when(RhinoProcess.Booted, RhinoProcess.Finished(IO.pure(unit), "after the last test", Diagnose)).As().RunAsync(CancellationToken.None).ConfigureAwait(false);
 
-    public async ValueTask OnTestStartingAsync(IXunitTest test) =>
-        _ = await RhinoFaults.Current.Checked($"before {test.TestDisplayName}", Diagnose).RunAsync(CancellationToken.None).ConfigureAwait(false);
+    public async ValueTask OnTestStartingAsync(IXunitTest test)
+        => _ = await RhinoFaults.Current.Checked($"before {test.TestDisplayName}", Diagnose).RunAsync(CancellationToken.None).ConfigureAwait(false);
 
-    public async ValueTask OnTestFinishedAsync(IXunitTest test) =>
-        _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)).RunAsync(CancellationToken.None).ConfigureAwait(false);
+    public async ValueTask OnTestFinishedAsync(IXunitTest test)
+        => _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)).RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
 
@@ -43,10 +45,9 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
-    public static IO<T> Bound<T>(IO<T> body) =>
-        (from session in use(Session.Bind(new TestSkin(), typeof(RhinoHost)), static _ => Session.Close)
-         from result in body
-         select result).Bracket().OnUiThread();
+    public static IO<T> Bound<T>(IO<T> body)
+        => use(Session.Bind(new TestSkin(), typeof(RhinoHost)), static _ => Session.Close)
+            .Bind(_ => body).Bracket().OnUiThread();
 
     // --- [DOCUMENTS]
 
@@ -64,12 +65,12 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         return (doc.Audit(log, attemptRepair: false), log.ToString());
     }
 
-    private static IO<Unit> Attached(RhinoDoc doc) =>
-        (from folder in use(static () => Directory.CreateTempSubdirectory(), static folder => IO.lift(() => folder.Delete(recursive: true)))
-         let file = Path.Combine(folder.FullName, $"{doc.RuntimeSerialNumber}.3dm")
-         from written in Products.Accepted(() => doc.Write3dmFile(file, new FileWriteOptions { SuppressDialogBoxes = true }))
-         from attached in IO.lift(() => TestContext.Current.AddAttachment(Path.GetFileName(file), File.ReadAllBytes(file)))
-         select unit).Bracket();
+    private static IO<Unit> Attached(RhinoDoc doc)
+        => (from folder in use(static () => Directory.CreateTempSubdirectory(), static folder => IO.lift(() => folder.Delete(recursive: true)))
+            let file = Path.Combine(folder.FullName, $"{doc.RuntimeSerialNumber}.3dm")
+            from written in Products.Accepted(() => doc.Write3dmFile(file, new FileWriteOptions { SuppressDialogBoxes = true }))
+            from attached in IO.lift(() => TestContext.Current.AddAttachment(Path.GetFileName(file), File.ReadAllBytes(file)))
+            select unit).Bracket();
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -78,7 +79,6 @@ internal static partial class RhinoProcess {
 
     internal const string HostKind = "test";
 
-    [STAThread]
-    private static int Main(string[] args) =>
-        Run(args, static arguments => TestPlatformTestFramework.RunAsync(arguments, TestExtensions.AddSelfRegisteredExtensions));
+    private static partial Task<int> RunAsync(string[] args, string launchDirectory)
+        => TestPlatformTestFramework.RunAsync(args, TestExtensions.AddSelfRegisteredExtensions);
 }

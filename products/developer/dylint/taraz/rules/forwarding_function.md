@@ -1,6 +1,6 @@
 # [FORWARDING_FUNCTION]
 
-Reports functions and inherent methods whose body calls another function with each parameter once, in any order, and returns its result unchanged.
+Reports a function or inherent method that calls another operation with each unchanged argument and returns the same result.
 
 ## [01]-[REASON]
 
@@ -18,5 +18,5 @@ fn forwarded(value: u32, factor: u32) -> u32 { scaled(value, factor) }
 fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) }
 ```
 
-- Call sites of the forwarding function call its target
-- Diagnostics state the rewrite in their help, with no automatic fix
+- Call the target directly, preserving the order in which arguments are evaluated
+- Fixed generic choices, input conversions, and safe interfaces over unsafe calls add behavior

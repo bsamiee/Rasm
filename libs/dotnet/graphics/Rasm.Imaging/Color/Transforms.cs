@@ -16,8 +16,8 @@ namespace Rasm.Imaging.Color;
 public sealed class Lut1D {
     private readonly float[] _data;
 
-    private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) =>
-        (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows.ToArray(), domainMinimum, domainMaximum, halfDomain);
+    private Lut1D(ReadOnlySpan<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain)
+        => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows.ToArray(), domainMinimum, domainMaximum, halfDomain);
 
     public int Length => _data.Length / 3;
     public ReadOnlySpan<float> Data => _data;
@@ -25,8 +25,8 @@ public sealed class Lut1D {
     public Vector3 DomainMaximum { get; }
     public bool HalfDomain { get; }
 
-    public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false) =>
-        (Fault.Unless(rows.Length % 3 is 0 && (halfDomain, rows.Length) is (true, 3 * (ushort.MaxValue + 1)) or (false, >= 6), ImagingReason.Miscounted, rows.Length),
+    public static Fin<Lut1D> From(ReadOnlyMemory<float> rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain = false)
+        => (Fault.Unless(rows.Length % 3 is 0 && (halfDomain, rows.Length) is (true, 3 * (ushort.MaxValue + 1)) or (false, >= 6), ImagingReason.Miscounted, rows.Length),
          halfDomain ? unit : Luts.Checked(rows.Span, domainMinimum, domainMaximum))
             .Apply((_, _) => new Lut1D(rows.Span, domainMinimum, domainMaximum, halfDomain)).As();
 
@@ -38,8 +38,8 @@ public sealed record CurveInversion {
 
     public Seq<(bool Rising, int Start, int End)> Channels { get; }
 
-    internal static Fin<CurveInversion> Of(Lut1D table) =>
-        Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
+    internal static Fin<CurveInversion> Of(Lut1D table)
+        => Fault.Unless(!table.HalfDomain, ImagingReason.Unsupported, nameof(table.HalfDomain))
             .Bind(_ => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As())
             .Map(static channels => new CurveInversion(channels));
 
@@ -54,11 +54,11 @@ public sealed record CurveInversion {
 }
 
 public sealed record LogCurve(float Base, Vector3 LogSideSlope, Vector3 LogSideOffset, Vector3 LinSideSlope, Vector3 LinSideOffset, Option<(Vector3 LinSideBreak, Vector3 LinearSlope)> Camera = default) {
-    public static LogCurve Allocation(float minimum, float maximum, float offset) =>
-        new(2f, new(1f / (maximum - minimum)), new(-minimum / (maximum - minimum)), Vector3.One, new(offset));
+    public static LogCurve Allocation(float minimum, float maximum, float offset)
+        => new(2f, new(1f / (maximum - minimum)), new(-minimum / (maximum - minimum)), Vector3.One, new(offset));
 
-    public static LogCurve Of(float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default) =>
-        new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
+    public static LogCurve Of(float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
+        => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / (((linSideSlope * linSideBreak) + linSideOffset) * float.Log(logBase))))));
 }
 
@@ -82,8 +82,8 @@ public sealed partial class ExponentStyle {
 
     internal ExponentStyle Inverse => Items.First(item => (item.MonCurve, item.Mirror, item.PassThru, item.Forward) == (MonCurve, Mirror, PassThru, !Forward));
 
-    internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) =>
-        (offset / (power - Vector3.One)) switch { var knee => (knee, Vector3.Exp(power * Vector3.Log(knee * power / (Vector3.One + offset))) / knee) };
+    internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset)
+        => (offset / (power - Vector3.One)) switch { var knee => (knee, Vector3.Exp(power * Vector3.Log(knee * power / (Vector3.One + offset))) / knee) };
 }
 
 [SmartEnum<string>]
@@ -248,13 +248,13 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
 public static class Luts {
     extension(Lut3D) {
-        public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum) =>
-            Checked(samples.Span, domainMinimum, domainMaximum).Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
+        public static Fin<Lut3D> From(int size, ReadOnlyMemory<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
+            => Checked(samples.Span, domainMinimum, domainMaximum).Bind(_ => Try.lift(() => new Lut3D(size, samples.Span, domainMinimum, domainMaximum)).Run()
                 .MapFail(cause => Fault.Of(ImagingReason.Refused, size, inner: cause)));
     }
 
-    internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum) =>
-        (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
+    internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
+        => (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
          Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)), ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
             .Apply(static (_, _) => unit).As();
 }

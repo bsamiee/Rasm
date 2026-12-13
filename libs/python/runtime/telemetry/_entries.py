@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Final, override
 
 from opentelemetry import trace
-from opentelemetry.instrumentation.log_utils import std_to_otel
+from opentelemetry.logs import Logger, SeverityNumber
 from opentelemetry.semconv.attributes.code_attributes import CODE_FILE_PATH, CODE_FUNCTION_NAME, CODE_LINE_NUMBER
 from opentelemetry.semconv.attributes.exception_attributes import EXCEPTION_MESSAGE, EXCEPTION_STACKTRACE, EXCEPTION_TYPE
 from opentelemetry.semconv.attributes.otel_attributes import OTEL_EVENT_NAME
@@ -29,6 +29,14 @@ from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
 _CORRELATION: Final = ("trace_id", "span_id", "trace_flags")
 _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE_PATH, CallsiteParameter.LINENO.value: CODE_LINE_NUMBER, CallsiteParameter.FUNC_NAME.value: CODE_FUNCTION_NAME})
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
+_SEVERITIES: Final = (
+    *((SeverityNumber.UNSPECIFIED,) * logging.DEBUG),
+    *(
+        SeverityNumber(base + min(offset, SeverityNumber.DEBUG4 - SeverityNumber.DEBUG))
+        for base in (SeverityNumber.DEBUG, SeverityNumber.INFO, SeverityNumber.WARN, SeverityNumber.ERROR, SeverityNumber.FATAL)
+        for offset in range(logging.DEBUG)
+    ),
+)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -49,7 +57,7 @@ class _Entry(UserDict[str, object]):
 _CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
 
 
-def formatter(*added: Processor, service: str, version: str) -> ProcessorFormatter:
+def formatter(*added: Processor, service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None = None) -> ProcessorFormatter:
     """Returns the formatter rendering each record it receives as one JSON line, a structlog entry and a `logging` record alike.
 
     Lines hold, in order, `timestamp` in UTC, `severity_text`, `severity_number`, `body`, `event_name` of an entry holding `otel.event.name`, `scope` naming the logger, the current span's `trace_id`, `span_id`, and `trace_flags`, `attributes`, and `resource`.
@@ -60,6 +68,7 @@ def formatter(*added: Processor, service: str, version: str) -> ProcessorFormatt
         added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
         service: Service name of every line, the program or plug-in.
         version: Service version of every line.
+        export: Logger receiving the normalized entry when the record is exported.
     """
     return ProcessorFormatter(
         foreign_pre_chain=(ExtraAdder(), _CALLSITE),
@@ -70,7 +79,7 @@ def formatter(*added: Processor, service: str, version: str) -> ProcessorFormatt
             correlated,
             ExceptionRenderer(_failure),
             EventRenamer("body"),
-            partial(_nested, service, version),
+            partial(_nested, service, version, export),
             JSONRenderer(ensure_ascii=False, separators=(",", ":")),
         ),
     )
@@ -117,23 +126,25 @@ def _failure(exc_info: ExcInfo) -> dict[str, str]:
     return {EXCEPTION_TYPE: exc_info[0].__name__, EXCEPTION_MESSAGE: str(exc_info[1]), EXCEPTION_STACKTRACE: "".join(traceback.format_exception(*exc_info))}
 
 
-def _nested(service: str, version: str, logger: WrappedLogger, method: str, event_dict: EventDict, /) -> EventDict:
+def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None, logger: WrappedLogger, method: str, event_dict: EventDict, /) -> EventDict:
     """Returns an entry as one log record in key order: severity, scope, and process id from its stdlib record, a record holding no level unspecified, event name and trace context beside the body, every other field under `attributes`."""
     record = event_dict["_record"]
-    severity = std_to_otel(record.levelno or logging.NOTSET)
+    severity = _SEVERITIES[min(max(record.levelno or logging.NOTSET, logging.NOTSET), len(_SEVERITIES) - 1)]
+    timestamp, body = event_dict.pop("timestamp"), event_dict.pop("body")
+    event = {"event_name": event_dict.pop(OTEL_EVENT_NAME)} if OTEL_EVENT_NAME in event_dict else {}
+    correlation = {key: event_dict.pop(key) for key in _CORRELATION if key in event_dict}
+    attributes = {**(event_dict.pop("exception") if isinstance(event_dict.get("exception"), Mapping) else {}), **ProcessorFormatter.remove_processors_meta(logger, method, event_dict)}
+    if export is not None and (target := export(record)) is not None:
+        target.emit(timestamp=round(record.created * 1_000_000_000), severity_text=severity.name, severity_number=severity, body=body, attributes=attributes, **event)
     return {
-        "timestamp": event_dict.pop("timestamp"),
+        "timestamp": timestamp,
         "severity_text": severity.name,
         "severity_number": severity.value,
-        "body": event_dict.pop("body"),
-        **({"event_name": event_dict.pop(OTEL_EVENT_NAME)} if OTEL_EVENT_NAME in event_dict else {}),
+        "body": body,
+        **event,
         "scope": record.name,
-        **{key: event_dict.pop(key) for key in _CORRELATION if key in event_dict},
-        **(
-            {"attributes": held}
-            if (held := {**(event_dict.pop("exception") if isinstance(event_dict.get("exception"), Mapping) else {}), **ProcessorFormatter.remove_processors_meta(logger, method, event_dict)})
-            else {}
-        ),
+        **correlation,
+        **({"attributes": attributes} if attributes else {}),
         "resource": {SERVICE_NAME: service, SERVICE_VERSION: version, "process.pid": record.process},
     }
 

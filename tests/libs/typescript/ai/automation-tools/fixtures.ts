@@ -8,7 +8,7 @@ import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Event } from '@rasm/macos-automation/application/event';
 import type { Installation } from '@rasm/macos-automation/application/installation';
-import { Instance, Window } from '@rasm/macos-automation/application/instance';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
@@ -37,7 +37,7 @@ interface FixtureOptions {
 
 const bundle = new URL('file:///Applications/Sketchbook.app');
 const row = ApplicationCatalog.Application.make({ url: bundle, identifier: 'test.sketchbook', name: 'Sketchbook', product: 'Sketchbook', channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' });
-const window = Window.make({
+const window = Instance.State.cases.running.fields.windows.value.make({
     number: 7,
     frame: [
         [100, 200],

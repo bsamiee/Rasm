@@ -101,5 +101,5 @@ public abstract class DefinedMeshProvider(string name) : RenderMeshProvider {
     // --- [REGISTRATION]
 
     public static IO<Unit> Register(Func<DefinedMeshProvider> create)
-        => use(create).Bind(provider => Products.Accepted(() => RegisterProvider(provider, Session.PlugIn)));
+        => use(create).Bind(static provider => Products.Accepted(() => RegisterProvider(provider, Session.PlugIn)));
 }

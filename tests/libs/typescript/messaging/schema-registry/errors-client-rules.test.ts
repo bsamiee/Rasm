@@ -126,6 +126,7 @@ it.effect(
         const failure = yield* Rules.make({ executors: [registered, rejected] }).pipe(Effect.flip);
         assert.deepStrictEqual(failure.reason, { _tag: 'Configuration' });
         assert.strictEqual(failure.cause, original);
+
         expect(rejection).toHaveBeenCalledOnce();
         expect(closed).toHaveBeenCalledOnce();
     }),

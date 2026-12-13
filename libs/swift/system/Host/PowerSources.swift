@@ -163,6 +163,11 @@ extension PowerSources {
     {
         let names = Trigger.allCases.filter { triggers.contains($0) }.map(\.notificationName)
         let wakes = try HostError.catching(as: { status in .notify(.powerSources, status) }) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
-        return chain([()].async, wakes).map { _ in Result { () throws(HostError) in try Self() } }.removeDuplicates()
+        return chain([()].async, wakes).map { _ in Result { () throws(HostError) in try Self() } }.removeDuplicates { previous, current in
+            switch (previous, current) {
+            case let (.success(left), .success(right)): left == right
+            default: false
+            }
+        }
     }
 }

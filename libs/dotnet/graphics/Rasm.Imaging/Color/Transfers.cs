@@ -51,8 +51,8 @@ public abstract partial record Transfer : IConvertible<string> {
         acesCc: static _ => "acescc",
         log: static log => log.Key);
 
-    public static Fin<Transfer> Read(string value) =>
-        s_named.TryGetValue(value, out Transfer? named) ? named
+    public static Fin<Transfer> Read(string value)
+        => s_named.TryGetValue(value, out Transfer? named) ? named
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
                 [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
@@ -64,17 +64,17 @@ public abstract partial record Transfer : IConvertible<string> {
 
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
 
-    private static Fin<DynamicRange> Display(string[] levels) =>
-        toSeq(levels).Traverse(Number<double>).As().Map(static read => new DynamicRange(read[0], read.Tail.Head.IfNone(DynamicRange.High.MaxLuminance), DynamicRange.High.MinLuminance));
+    private static Fin<DynamicRange> Display(string[] levels)
+        => toSeq(levels).Traverse(Number<double>).As().Map(static read => new DynamicRange(read[0], read.Tail.Head.IfNone(DynamicRange.High.MaxLuminance), DynamicRange.High.MinLuminance));
 
-    private static Fin<DynamicRange> Displayed(DynamicRange range) =>
-        Fault.Unless(
+    private static Fin<DynamicRange> Displayed(DynamicRange range)
+        => Fault.Unless(
                 double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d,
                 ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance))
             .Map(_ => range);
 
-    private static Fin<T> Number<T>(string text) where T : INumberBase<T> =>
-        T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T? number) ? number : Fault.Of(ImagingReason.Malformed, text);
+    private static Fin<T> Number<T>(string text) where T : INumberBase<T>
+        => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T? number) ? number : Fault.Of(ImagingReason.Malformed, text);
 
     // --- [CASES]
 
@@ -94,8 +94,8 @@ public abstract partial record Transfer : IConvertible<string> {
         internal Option<string> Key { get; }
         public override ColorTransform Encode => new ColorTransform.Exponent(Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(Exponent), new(Offset));
 
-        public static Fin<Gamma> Of(float exponent, float offset = 0f) =>
-            Fault.Unless(
+        public static Fin<Gamma> Of(float exponent, float offset = 0f)
+            => Fault.Unless(
                     float.IsFinite(exponent) && float.IsFinite(offset) && exponent > 0f && offset >= 0f
                     && (offset is 0f || (exponent > 1f && ExponentStyle.Joint(new(exponent), new(offset)) is var (knee, slope) && float.IsFinite(knee.X) && float.IsFinite(slope.X))),
                     ImagingReason.Range, (exponent, offset))
@@ -183,22 +183,22 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         (CicpTransferCharacteristics.AribStdB67, Transfer.Hlg.High),
     ];
 
-    internal Option<CicpProfile> Cicp =>
-        (Gamut.Cicp, s_characteristics.Find(row => (row.Function, Transfer) is (Transfer.Pq, Transfer.Pq) or (Transfer.Hlg, Transfer.Hlg) || row.Function == Transfer).Map(static row => row.Code))
+    internal Option<CicpProfile> Cicp
+        => (Gamut.Cicp, s_characteristics.Find(row => (row.Function, Transfer) is (Transfer.Pq, Transfer.Pq) or (Transfer.Hlg, Transfer.Hlg) || row.Function == Transfer).Map(static row => row.Code))
             .Apply(static (primaries, transfer) => new CicpProfile {
                 ColorPrimaries = primaries, TransferCharacteristics = transfer, MatrixCoefficients = CicpMatrixCoefficients.Identity, FullRange = true,
             }).As();
 
-    public static Fin<ColorEncoding> Of(CicpProfile cicp) =>
-        (Fault.Unless(cicp is { MatrixCoefficients: CicpMatrixCoefficients.Identity, FullRange: true }, ImagingReason.Unsupported, (cicp.MatrixCoefficients, cicp.FullRange)),
+    public static Fin<ColorEncoding> Of(CicpProfile cicp)
+        => (Fault.Unless(cicp is { MatrixCoefficients: CicpMatrixCoefficients.Identity, FullRange: true }, ImagingReason.Unsupported, (cicp.MatrixCoefficients, cicp.FullRange)),
          Gamut.Known.Find(gamut => gamut.Cicp == Some(cicp.ColorPrimaries)).ToFin(Fault.Of(ImagingReason.Missing, cicp.ColorPrimaries)),
          s_characteristics.Find(row => row.Code == cicp.TransferCharacteristics).ToFin(Fault.Of(ImagingReason.Missing, cicp.TransferCharacteristics)))
             .Apply(static (_, gamut, row) => new ColorEncoding(gamut, row.Function)).As();
 
     // --- [TRANSFORMS]
 
-    public ColorTransform To(ColorEncoding target) =>
-        (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance) switch {
+    public ColorTransform To(ColorEncoding target)
+        => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance) switch {
             _ when this == target => ColorTransform.Of([]),
             1f when Gamut == target.Gamut => ColorTransform.Of([Transfer.Decode, target.Transfer.Encode]),
             var scale => ColorTransform.Of([Transfer.Decode, new ColorTransform.Affine(Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale(scale)), target.Transfer.Encode]),
@@ -208,8 +208,8 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
 
     private static readonly Configuration s_pcs = new(xyzConfig: new XyzConfiguration(new WhitePoint(KnownIlluminants.D50Icc.X, KnownIlluminants.D50Icc.Y, KnownIlluminants.D50Icc.Z)));
 
-    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default) =>
-        Transfer.Switch(
+    public Option<IccProfile> Icc(Option<DateTimeOffset> created = default)
+        => Transfer.Switch(
             linear: static _ => Some((Function: 0u, Parameters: Seq(1f))),
             gamma: static gamma => gamma.Offset is 0f
                 ? Some((Function: 0u, Parameters: Seq(gamma.Exponent)))
@@ -223,13 +223,13 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
         .Bind(curve => Profile(curve.Function, curve.Parameters, created.Map(static at => at.UtcDateTime)));
 
     private Option<IccProfile> Profile(uint function, Seq<float> parameters, Option<DateTime> created) {
-        static Option<uint> S15Fixed16(float value) =>
-            double.IsFinite(value) && double.Round(value * 65536d, MidpointRounding.ToEven) is >= int.MinValue and <= int.MaxValue and var scaled
+        static Option<uint> S15Fixed16(float value)
+            => double.IsFinite(value) && double.Round(value * 65536d, MidpointRounding.ToEven) is >= int.MinValue and <= int.MaxValue and var scaled
                 ? Some(unchecked((uint)(int)scaled))
                 : None;
         static Option<Seq<uint>> XyzNumber(Vector3 xyz) => Seq(xyz.X, xyz.Y, xyz.Z).Traverse(static component => S15Fixed16(component)).As();
-        static byte[] BigEndian(Seq<uint> words) =>
-            MemoryMarshal.AsBytes(((uint[])[.. BitConverter.IsLittleEndian ? words.Map(static word => BinaryPrimitives.ReverseEndianness(word)) : words]).AsSpan()).ToArray();
+        static byte[] BigEndian(Seq<uint> words)
+            => MemoryMarshal.AsBytes(((uint[])[.. BitConverter.IsLittleEndian ? words.Map(static word => BinaryPrimitives.ReverseEndianness(word)) : words]).AsSpan()).ToArray();
         static byte[] Element(IccTypeSignature type, Seq<uint> words) => BigEndian([(uint)type, 0, .. words]);
         static byte[] MultiLocalizedUnicode(string text) => [
             .. Element(IccTypeSignature.MultiLocalizedUnicode, [1, 12, BinaryPrimitives.ReadUInt32BigEndian("enUS"u8), (uint)(sizeof(char) * text.Length), 28]), .. Encoding.BigEndianUnicode.GetBytes(text),

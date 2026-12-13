@@ -38,7 +38,7 @@ class ManualSpanProcessor(SpanProcessor):
     @override
     def on_end(self, span: ReadableSpan) -> None:
         """Holds an ended span its sampler recorded for export, dropping it after shutdown."""
-        if span.context.trace_flags.sampled:
+        if (context := span.get_span_context()) is not None and context.trace_flags.sampled:
             self._ended.append(span)
 
     @override

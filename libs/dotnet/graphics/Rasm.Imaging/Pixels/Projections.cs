@@ -19,8 +19,8 @@ public sealed partial class FrameQuad {
 
     internal bool Mirrored => Turn(BottomLeft, TopLeft, TopRight) < 0f;
 
-    public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft) =>
-        (topLeft, topRight, bottomRight, bottomLeft) switch {
+    public static Fin<FrameQuad> Validated(Vector2 topLeft, Vector2 topRight, Vector2 bottomRight, Vector2 bottomLeft)
+        => (topLeft, topRight, bottomRight, bottomLeft) switch {
             var corners =>
                 from _ in Fault.Unless(
                     Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static corner => Vector2.AllWhereAllBitsSet(Vector2.IsFinite(corner)))
@@ -75,8 +75,8 @@ public abstract partial record Projection {
 
         public Angle Sweep { get; }
 
-        public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep) =>
-            Fault.Unless(Opening(sweep, double.PositiveInfinity), ImagingReason.Range, sweep).Map(_ => new Equidistant(extent, sweep));
+        public static Fin<Equidistant> Validated(PixelExtent extent, Angle sweep)
+            => Fault.Unless(Opening(sweep, double.PositiveInfinity), ImagingReason.Range, sweep).Map(_ => new Equidistant(extent, sweep));
     }
 
     public sealed record Equisolid(PixelExtent Extent, Angle Sweep, double FocalRatio) : Projection(Extent) {
@@ -88,8 +88,8 @@ public abstract partial record Projection {
 
         public Angle Sweep { get; }
 
-        public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep) =>
-            Fault.Unless(Opening(sweep, double.Tau), ImagingReason.Range, sweep).Map(_ => new Stereographic(extent, sweep));
+        public static Fin<Stereographic> Validated(PixelExtent extent, Angle sweep)
+            => Fault.Unless(Opening(sweep, double.Tau), ImagingReason.Range, sweep).Map(_ => new Stereographic(extent, sweep));
     }
 
     public sealed record Panini : Projection {

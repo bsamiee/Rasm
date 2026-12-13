@@ -43,8 +43,8 @@ internal static partial class Layouts {
                 Sizes(lazy.Across, perLine), cells);
         }
 
-        private Seq<(int Index, int Span, LayoutNode Layout)> Spans(PhysicalAxis along) =>
-            Cells.Map(cell => along == Axis ? (Index: cell.Line, Span: cell.Down, cell.Layout) : (Index: cell.Track, Span: cell.Across, cell.Layout));
+        private Seq<(int Index, int Span, LayoutNode Layout)> Spans(PhysicalAxis along)
+            => Cells.Map(cell => along == Axis ? (Index: cell.Line, Span: cell.Down, cell.Layout) : (Index: cell.Track, Span: cell.Across, cell.Layout));
 
         private Seq<(float Start, float Extent)> Tracked(LayoutNode layout, PhysicalAxis along, float space) {
             Seq<(int Index, int Span, LayoutNode Layout)> spans = Spans(along).Strict();
@@ -76,26 +76,26 @@ internal static partial class Layouts {
                        span.Layout.View.Align.Of(available.Along));
         }
 
-        internal Seq<LayoutNode> Guttered(AvailableSpace available) =>
-            Gutter.Shared(available, Gutter.Shared(available, Arranged(available), PhysicalAxis.Vertical, index => Cells[index].Line), PhysicalAxis.Horizontal, index => Cells[index].Track);
+        internal Seq<LayoutNode> Guttered(AvailableSpace available)
+            => Gutter.Shared(available, Gutter.Shared(available, Arranged(available), PhysicalAxis.Vertical, index => Cells[index].Line), PhysicalAxis.Horizontal, index => Cells[index].Track);
 
         internal Option<Seq<(float Start, float Extent)>> Definite(LayoutNode layout) => Tracks.Traverse(static size => size.Definite).As().Map(extents => Started(layout, extents));
 
-        internal int LineAt(LayoutNode layout, float extent, float at) =>
-            (extent + Gap(layout)) switch {
+        internal int LineAt(LayoutNode layout, float extent, float at)
+            => (extent + Gap(layout)) switch {
                 var step when step > 0f && float.IsFinite(at) => (int)float.Clamp(MathF.Floor(at / step), 0f, float.Max(0f, Count - 1)),
                 _ => at > 0f ? int.Max(0, Count - 1) : 0,
             };
 
-        private static Seq<(int Line, int Track)> Covered(int line, int track, int down, int across) =>
-            toSeq(from row in Enumerable.Range(line, down) from column in Enumerable.Range(track, across) select (row, column));
+        private static Seq<(int Line, int Track)> Covered(int line, int track, int down, int across)
+            => toSeq(from row in Enumerable.Range(line, down) from column in Enumerable.Range(track, across) select (row, column));
     }
 
-    private static Seq<Sizing> Sizes(Tracks tracks, int count) =>
-        toSeq(Range(0, count)).Map(index => tracks.Sizes.At(tracks.AutoFill ? index % int.Max(1, tracks.Sizes.Count) : index).IfNone(Sizing.Fit.Content));
+    private static Seq<Sizing> Sizes(Tracks tracks, int count)
+        => toSeq(Range(0, count)).Map(index => tracks.Sizes.At(tracks.AutoFill ? index % int.Max(1, tracks.Sizes.Count) : index).IfNone(Sizing.Fit.Content));
 
-    private static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most, int least) =>
-        tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(least, tracks.Sizes.Count);
+    private static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most, int least)
+        => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(least, tracks.Sizes.Count);
 
     private static int Repeats(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most) {
         int period = int.Max(1, tracks.Sizes.Count);
@@ -111,8 +111,8 @@ internal static partial class Layouts {
 
     // --- [WINDOWS]
 
-    internal static Seq<Key> Visible(Scene scene, LayoutNode lazy, View.Lazy node) =>
-        (from frame in scene.Frame(lazy.Path)
+    internal static Seq<Key> Visible(Scene scene, LayoutNode lazy, View.Lazy node)
+        => (from frame in scene.Frame(lazy.Path)
          from shown in scene.Visible(lazy.Path)
          let lattice = Lattice.Of(lazy, node)
          from extent in lattice.Line
@@ -125,8 +125,8 @@ internal static partial class Layouts {
              .IfNone(() => toSeq(Range(0, perLine)))
          select toSeq(from line in toSeq(Range(first, lattice.LineAt(lazy, extent, lines.To) - first + 1)) from track in tracks select (line * perLine) + track).Choose(index => node.Items.At(index))).IfNone([]);
 
-    internal static Option<SKRect> Reserved(LayoutNode lazy, View.Lazy node, Key key) =>
-        from index in node.Items.Position(key)
+    internal static Option<SKRect> Reserved(LayoutNode lazy, View.Lazy node, Key key)
+        => from index in node.Items.Position(key)
         let lattice = Lattice.Of(lazy, node)
         from extent in lattice.Line
         let at = int.DivRem(index, lattice.Tracks.Count)

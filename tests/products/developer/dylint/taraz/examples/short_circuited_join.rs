@@ -52,6 +52,22 @@ async fn tried(ids: Vec<u32>) -> Result<Vec<u32>, io::Error> { future::join_all(
 
 async fn joined_kept(ids: Vec<u32>) -> Result<Vec<u32>, NEVec<io::Error>> { future::join_all(ids.into_iter().map(fetch)).await.into_iter().collect::<Validated<_, _>>().ok() }
 
+async fn staged(ids: Vec<u32>) -> Result<Vec<u32>, io::Error> {
+    let finished = future::join_all(ids.into_iter().map(fetch)).await;
+    let results = finished.into_iter();
+    Iterator::collect(results) //~ short_circuited_join
+}
+
+async fn joined_infallible() -> Result<Vec<u32>, core::convert::Infallible> { future::join_all([future::ready(Ok(2_u32)), future::ready(Ok(9_u32))]).await.into_iter().collect() }
+
+async fn one_outcome(id: u32) -> Result<Vec<u32>, io::Error> { future::join_all([fetch(id)]).await.into_iter().collect() }
+
+async fn fail_fast(ids: Vec<u32>) -> Result<Vec<u32>, io::Error> { future::try_join_all(ids.into_iter().map(fetch)).await }
+
+async fn processed(ids: Vec<u32>) -> Result<Vec<u32>, io::Error> {
+    itertools::process_results(future::join_all(ids.into_iter().map(fetch)).await, |values| values.collect()) //~ short_circuited_join
+}
+
 async fn kept(ids: Vec<u32>) -> Vec<Result<u32, io::Error>> { future::join_all(ids.into_iter().map(fetch)).await }
 
 async fn listed(ids: Vec<u32>) -> Vec<Result<u32, io::Error>> { future::join_all(ids.into_iter().map(fetch)).await.into_iter().collect() }
@@ -137,6 +153,11 @@ async fn main() {
         joined(vec![1]).await,
         tried(vec![1]).await,
         joined_kept(vec![1]).await,
+        staged(vec![1]).await,
+        joined_infallible().await,
+        one_outcome(1).await,
+        fail_fast(vec![1]).await,
+        processed(vec![1]).await,
         kept(vec![1]).await,
         listed(vec![1]).await,
         optional().await,

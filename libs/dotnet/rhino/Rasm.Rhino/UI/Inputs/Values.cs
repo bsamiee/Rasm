@@ -37,22 +37,22 @@ public sealed record ValueRow<TControl, T>(Func<TControl> Make, Func<TControl, R
 
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<ValueRow<TControl, T>> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<ValueRow<TControl, T>>.Realize(IO<ValueRow<TControl, T>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from control in use(first.Make)
-        from attached in first.Attached(control)
-        from current in first.Current
-        from shaped in first.Shaped(control, current, scope)
-        from binding in first.Binding(control, scope)
-        from show in Values.Bound(control, binding, first.Previewing, first.Committing.Map(committing => committing(control)), current, edit => latest.Bind(row => row.Edited(edit)))
-        let shown =
-            from row in latest
-            from value in row.Current
-            from reshaped in row.Shaped(control, value, scope)
-            from written in show(value)
-            select unit
-        from changes in Subscriptions.Merged(first.Changes).Attach(_ => shown.OnUiThread())
-        select new RowCells(control, shown) { Menu = first.Menu(latest) };
+           from control in use(first.Make)
+           from attached in first.Attached(control)
+           from current in first.Current
+           from shaped in first.Shaped(control, current, scope)
+           from binding in first.Binding(control, scope)
+           from show in Values.Bound(control, binding, first.Previewing, first.Committing.Map(committing => committing(control)), current, edit => latest.Bind(row => row.Edited(edit)))
+           let shown =
+               from row in latest
+               from value in row.Current
+               from reshaped in row.Shaped(control, value, scope)
+               from written in show(value)
+               select unit
+           from changes in Subscriptions.Merged(first.Changes).Attach(_ => shown.OnUiThread())
+           select new RowCells(control, shown) { Menu = first.Menu(latest) };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -66,23 +66,23 @@ public static class Values {
         where TControl : Eto.Forms.Control
         where T : notnull
         => from state in IO.lift(() => Ref((Shown: initial, Previewed: Option<T>.None)))
-        let entered = fun((T value) =>
-            from applies in IO.lift(() => !previewing(control))
-            from held in state.Exchange(held => applies ? (Shown: Some(value), Previewed: None) : held with { Previewed = Some(value) })
-            from sent in when(applies ? held.Previewed.IsSome || held.Shown != Some(value) : (held.Previewed | held.Shown) != Some(value), edited(new Edit<T>.Changed(applies, value))).As()
-            select unit)
-        from dual in use(() => binding.Bind(Eto.Forms.Binding.Delegate(() => state.Value.Shown, held => Session.Run(held.Traverse(entered).As()))), static dual => dual.Unbind())
-        from commits in committing.Traverse(signal => signal.Attach(_ =>
-            from value in IO.lift(() => dual.Destination.DataValue)
-            from before in state.Exchange(held => (Shown: held.Previewed.IsSome ? value : held.Shown, Previewed: None))
-            from sent in when(before.Previewed.IsSome, value == before.Shown
-                ? edited(new Edit<T>.Cancel())
-                : value.Traverse(held => edited(new Edit<T>.Changed(Applies: true, held))).As().Map(unit)).As()
-            select unit)).As()
-        select (Func<Option<T>, IO<Unit>>)(value =>
-            from before in state.Exchange(held => value.IsSome && held.Previewed == value ? held : (Shown: value, Previewed: None))
-            from updated in unless(value.IsSome && before.Previewed == value, IO.lift(() => dual.Update())).As()
-            select unit);
+           let entered = fun((T value) =>
+               from applies in IO.lift(() => !previewing(control))
+               from held in state.Exchange(held => applies ? (Shown: Some(value), Previewed: None) : held with { Previewed = Some(value) })
+               from sent in when(applies ? held.Previewed.IsSome || held.Shown != Some(value) : (held.Previewed | held.Shown) != Some(value), edited(new Edit<T>.Changed(applies, value))).As()
+               select unit)
+           from dual in use(() => binding.Bind(Eto.Forms.Binding.Delegate(() => state.Value.Shown, held => Session.Run(held.Traverse(entered).As()))), static dual => dual.Unbind())
+           from commits in committing.Traverse(signal => signal.Attach(_ =>
+               from value in IO.lift(() => dual.Destination.DataValue)
+               from before in state.Exchange(held => (Shown: held.Previewed.IsSome ? value : held.Shown, Previewed: None))
+               from sent in when(before.Previewed.IsSome, value == before.Shown
+                   ? edited(new Edit<T>.Cancel())
+                   : value.Traverse(held => edited(new Edit<T>.Changed(Applies: true, held))).As().Map(unit)).As()
+               select unit)).As()
+           select (Func<Option<T>, IO<Unit>>)(value =>
+               from before in state.Exchange(held => value.IsSome && held.Previewed == value ? held : (Shown: value, Previewed: None))
+               from updated in unless(value.IsSome && before.Previewed == value, IO.lift(() => dual.Update())).As()
+               select unit);
 
     internal static Eto.Forms.BindableBinding<NumericUpDownWithUnitParsing, Option<double>> Numeric(NumericUpDownWithUnitParsing field)
         => Atom(Option<(double Exact, double Shown)>.None) switch {

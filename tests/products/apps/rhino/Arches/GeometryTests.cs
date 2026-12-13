@@ -30,8 +30,8 @@ public sealed class GeometryTests {
 
     // --- [PROFILES]
 
-    public static IEnumerable<TheoryDataRow<string>> ProfileCases =>
-        Arch.Items.Select(static type => new TheoryDataRow<string>(type.Key));
+    public static IEnumerable<TheoryDataRow<string>> ProfileCases
+        => Arch.Items.Select(static type => new TheoryDataRow<string>(type.Key));
 
     [Theory]
     [MemberData(nameof(ProfileCases))]
@@ -112,13 +112,13 @@ public sealed class GeometryTests {
     [Fact]
     public async Task BodyWithConcaveRingAtItsRadiusFailsBeforeProducingStones() {
         ArchState state = Circular(ArchBody.Validated(5d, 2d, 5, None).ThrowIfFail()) with { Choice = ArchChoice.First(Arch.Tented) };
-        Assert.Equal(ArchReason.RingThick, ((await ArchGeometry.Body(s_tolerance, state).RequireFailureAsync()).Single<Fault<ArchReason>>()).Reason);
+        Assert.Equal(ArchReason.RingThick, (await ArchGeometry.Body(s_tolerance, state).RequireFailureAsync()).Single<Fault<ArchReason>>().Reason);
     }
 
     // --- [FIXTURES]
 
     private static readonly Tolerances s_tolerance = Tolerances.Validated(0.001, 0.01, Math.PI / 180d).ThrowIfFail();
 
-    private static ArchState Circular(ArchBody body) =>
-        new(ArchChoice.First(Arch.Semicircular), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, ArchForm.Body, body);
+    private static ArchState Circular(ArchBody body)
+        => new(ArchChoice.First(Arch.Semicircular), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail(), 5d, ArchForm.Body, body);
 }

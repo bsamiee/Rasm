@@ -231,8 +231,7 @@ Inference rules:
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports except `Directory.Packages.props`, its items, lock files, `dotnet --version`, `DOTNET_ROOT`
 - `build` batches tasks of one command into one `batch.proj` MSBuild run, reads each outcome from its binary log, and keeps failed logs
-- `bench` adds diagnostic profiles `proxy`, `analysis`, and `simd`, and a configuration per `Configurations` entry with `Optimize` true
-- Rhino benchmarks hold no `analysis` or `simd` configuration, as those profiles run on unhosted benchmarks alone
+- `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `nx clean rasm -c cache` runs `dotnet nuget locals all --clear` beside the workspace cache reset
 
@@ -275,7 +274,8 @@ Rhino host harness:
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
 - Installed Rhino matches the major and build of the `RhinoSdkLine` lower bound, and projects compile against SDK packages alone
-- Licensed suites need interactive Rhino closed, as `RhinoCore` takes the main thread
+- Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them.
+- License readiness times out after two minutes unless a debugger is attached. The runner's hang dump handles a native startup or shutdown call that stops responding.
 
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and builds a self-contained macOS app on `osx-arm64` SDK hosts, elsewhere a library with no lock file

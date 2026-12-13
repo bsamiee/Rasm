@@ -13,5 +13,5 @@ find_package(${package_dependencies} CONFIG REQUIRED GLOBAL)
 
 add_library(rasm-handles INTERFACE)
 target_compile_features(rasm-handles INTERFACE cxx_std_26)
-target_sources(rasm-handles INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES pool.hpp)
+target_sources(rasm-handles INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES errors.hpp pool.hpp)
 target_link_libraries(rasm-handles INTERFACE Boost::scope)

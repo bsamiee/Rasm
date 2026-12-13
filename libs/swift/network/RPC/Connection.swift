@@ -1,7 +1,8 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
-public import Darwin
+internal import Clocks
 internal import Concurrency
+public import Darwin
 public import Encoding
 public import Foundation
 public import Subprocess
@@ -59,14 +60,14 @@ public final class RPCConnection<Method: RawRepresentable<String> & Hashable & S
 
     private let outgoing = AsyncChannel<Outgoing>()
     private let timeout: Duration
-    private let clock: any Clock<Duration>
+    private let clock: AnyClock<Duration>
     private let failure: @Sendable (RPCError) -> Failure
     private let state: Mutex<State> = Mutex(State())
     private let closed = Deferred<RPCError>()
     private let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
     private let decoder = JSONDecoder()
 
-    private init(timeout: Duration, clock: any Clock<Duration>, failure: @escaping @Sendable (RPCError) -> Failure) { (self.timeout, self.clock, self.failure) = (timeout, clock, failure) }
+    private init(timeout: Duration, clock: some Clock<Duration>, failure: @escaping @Sendable (RPCError) -> Failure) { (self.timeout, self.clock, self.failure) = (timeout, AnyClock(clock), failure) }
 
     // --- [LIFECYCLE]
 
@@ -92,7 +93,7 @@ public final class RPCConnection<Method: RawRepresentable<String> & Hashable & S
         }, failure: @escaping @Sendable (RPCError) -> Failure, _ body: @escaping @Sendable (RPCConnection) async -> Value
     ) async throws(Failure) -> (status: TerminationStatus?, value: Value) {
         let opened = await Result { () async throws(RPCError) in
-            try await transport.withPeer(allowedUID: allowedUID, maxLineBytes: maxLineBytes) { peer async throws(RPCError) in
+            try await transport.withPeer(allowedUID: allowedUID, maxLineBytes: maxLineBytes) { peer in
                 await run(reading: peer.lines, writing: peer.write, timeout: timeout, clock: clock, handler: handler, failure: failure, body)
             }
         }
@@ -280,7 +281,9 @@ public final class RPCConnection<Method: RawRepresentable<String> & Hashable & S
         await outgoing.forEach { item in
             switch state.withLock({ held in held.closed == nil ? item.begin() : nil }) {
             case let data?:
-                switch await Result(catching: { () async throws(RPCError) in try await RPCError.catching(as: { (failure: WriteFailure) in RPCError.reason(classifying: failure) }) { () async throws(WriteFailure) in try await write(data) } }) {
+                switch await Result(catching: { () async throws(RPCError) in
+                    try await RPCError.catching(as: { (failure: WriteFailure) in RPCError.reason(classifying: failure) }) { () async throws(WriteFailure) in try await write(data) }
+                }) {
                 case .success:
                     item.finish()
                     item.receipt.resolve(.success(()))

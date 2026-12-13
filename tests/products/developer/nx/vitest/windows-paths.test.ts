@@ -21,11 +21,11 @@ describe('@rasm/nx-vitest under Windows path separators', () => {
     it('hands Nx posix roots, inputs, and outputs for listed, nested, and parent-relative paths', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'package.json': '{"name":"repo","workspaces":["packages/*","libs/*/*"]}',
+                'package.json': '{"name":"repo","type":"module","workspaces":["packages/*","libs/*/*"]}',
                 'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
-                'packages/a/package.json': '{"name":"a"}',
-                'packages/b/package.json': '{"name":"b"}',
-                'libs/deep/c/package.json': '{"name":"c"}',
+                'packages/a/package.json': '{"name":"a","type":"module"}',
+                'packages/b/package.json': '{"name":"b","type":"module"}',
+                'libs/deep/c/package.json': '{"name":"c","type":"module"}',
                 'libs/deep/c/vitest.config.ts': "export default { test: { setupFiles: ['../../../tools/vitest/setup.mts'] } };\n",
                 'tools/vitest/setup.mts': '',
                 'tools/vitest/tsconfig.json': '{"extends":"../../tsconfig.shared.json"}',

@@ -19,8 +19,8 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal float Held(float value) => KeepsEnd && value >= Overflow.Max ? float.PositiveInfinity : value;
 
-    internal Option<float> Navigated(Bearing toward) =>
-        toward.Along == Axis
+    internal Option<float> Navigated(Bearing toward)
+        => toward.Along == Axis
             ? Some(toward.Granularity.Distance(Step, Overflow.Viewport).Match(
                 Some: stride => (Value + (toward.Sign * stride), Stops.Filter(stop => toward.Sign * (stop - Value) > 0f)) switch {
                     (var target, { IsEmpty: true }) => target,
@@ -42,8 +42,8 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class Layouts {
-    internal static Option<Scroller> Scroller(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets) =>
-        from node in Optional(owner.View as View.Scroll)
+    internal static Option<Scroller> Scroller(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
+        => from node in Optional(owner.View as View.Scroll)
         from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
         select new Scroller(owner.Path, Stored(owner, node), node.Axis, Offset(offsets, owner, node, overflow), overflow,
             ThumbRatio: thumb.Map(held => Rescaled(1f, overflow.Viewport - node.Axis.Of(held.Frame.Size), overflow.Max)).IfNone(1f), Step: owner.Style.Metrics[Metric.Spacing]) {
@@ -59,8 +59,8 @@ internal static partial class Layouts {
 
     internal static Seq<Key> Stored(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
-    private static float Offset(HashMap<Seq<Key>, float> offsets, LayoutNode scroll, View.Scroll node, Overflow overflow) =>
-        overflow.Clamped(offsets.Find(Stored(scroll, node)).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f));
+    private static float Offset(HashMap<Seq<Key>, float> offsets, LayoutNode scroll, View.Scroll node, Overflow overflow)
+        => overflow.Clamped(offsets.Find(Stored(scroll, node)).IfNone(node.KeepsEnd ? float.PositiveInfinity : 0f));
 
     private static float Rescaled(float value, float span, float onto) => span > 0f ? value * onto / span : 0f;
 

@@ -88,8 +88,8 @@ public sealed record EventFamily<TEvent> : HostEvent<TEvent> {
             ? IO.pure(unit)
             : Subscriptions.Registered(rows.Keys.Aggregate(0UL, static (mask, kind) => mask | (1UL << (int)kind)), headless, subject, label, observeInline,
                 raw => Optional(rows.GetValueOrDefault(raw.kind)).Match(
-                    Some: row => row.Decode(raw).Iter(read),
-                    None: () => Session.Failed(Fault.Of(RhinoReason.Unsupported, raw.kind), label)));
+                    Some: row => { row.Decode(raw).Iter(read); },
+                    None: () => { Session.Failed(Fault.Of(RhinoReason.Unsupported, raw.kind), label); }));
 }
 
 public sealed record HostQuestion<TArgs, TAnswer>(string Label, Func<Func<TArgs, TAnswer>, IO<Unit>> Attach);

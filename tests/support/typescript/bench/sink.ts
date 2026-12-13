@@ -1,6 +1,3 @@
-import { AssertionError } from 'node:assert/strict';
-import { hash } from 'node:crypto';
-import { inspect } from 'node:util';
 import { Option } from 'effect';
 
 // --- [STATE] ---------------------------------------------------------------------------
@@ -18,10 +15,10 @@ const Sink = {
         state.value = Option.none();
     },
 
-    capture: (): string => {
-        const value = Option.getOrThrowWith(state.value, () => new AssertionError({ message: 'Benchmark work oracle failed for "output capture"' }));
+    capture: (format: (value: unknown) => string): string => {
+        const value = Option.getOrThrowWith(state.value, () => new Error('The benchmark oracle captured no output'));
         Sink.clear();
-        return hash('sha256', inspect(value, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity, customInspect: false }));
+        return format(value);
     },
 };
 

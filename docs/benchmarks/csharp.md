@@ -42,7 +42,7 @@ Benchmark projects mirror `tests/libs/dotnet/`, one project per library assembly
 tests/benchmarks/dotnet/
   Directory.Build.props                                  BenchmarkDotNet, Rasm.Benchmarking, generated-project settings
   <category>/<Assembly>/<Assembly>.Benchmarks.csproj     Exe; BenchHost on hosted projects
-  <category>/<Assembly>/Program.cs                       BenchmarkEntry.RunAsync with the host's default profile
+  <category>/<Assembly>/Program.cs                       BenchmarkEntry.RunAsync with the assembly's host
   <category>/<Assembly>/<Folder>/<Type>Benchmarks.cs     one class per library type, folder as in libs/dotnet
   <category>/<Assembly>/<Folder>/<Folder>Fixtures.cs     inputs the folder's classes share
   rhino/Directory.Build.props                            imports RhinoHost.props for every hosted Rhino project
@@ -51,7 +51,7 @@ tests/support/dotnet/RhinoHost/                          Rhino boot, display har
 ```
 
 Layout rules:
-- `BenchHost` decides toolchain, default profile, and runner label, so a host never shares a project with headless work
+- `BenchHost` decides toolchain, ecosystem, and runner label, so hosted projects stay separate from headless work
 - Folders and namespaces repeat the library's domain folders (`Files/`, `Color/`, `Intersections/`)
 - Classes cover one library type, and `And` in a class name marks a split
 - Benchmark assemblies receive the library's internals through the same friend grant as `$(AssemblyName).Tests`, for internal stages
@@ -63,7 +63,7 @@ Metal projects are macOS apps and declare their settings directly:
 - `MetricsSupport` is true for the library's meter
 
 Benchmark ids are BenchmarkDotNet full names, `<Namespace>.<Class>.<Method>(<Param>: <value>)`, and ledger rows and baselines key each series by one:
-- Ids stay fixed for a series, so a changed body or input takes a new id
+- Benchmark ids stay fixed across implementation changes. A different measured operation or input regime takes a new id
 - Renamed ids drop their baseline, and the gate refuses the run with `missing baseline coverage`
 - Parameter values print through `ToString()`: case records return a kebab id (`zip-f16-4aov-1920x1080`), enums their member
 
@@ -94,13 +94,13 @@ Benchmarks measure one public Rasm operation over inputs the product meets, at s
 - `[IterationSetup]` serves only operations past 100 ms, as it forces one invocation per iteration
 - Cheaper mutating work resets reused state inside the benchmark (`SetLength(0)` on a `RecyclableMemoryStream`)
 - In-process suites take `[Params]` and `[ParamsSource]`, as `InProcessValidator` refuses `[Arguments]`
-- Oracles digest the case's own output in `Prepare` and again in `Verify`
+- Validate the result against a known answer or a domain invariant before timing. Use a digest to check repeatability after timing
 - Ratios between cases are tests in `tests/libs/dotnet`, as setup runs once per case
 
 Jobs shape each round:
 - Measured jobs force tier 1 in the JIT stage, skip warmup, and run 15 to 20 iterations of 250 ms, as dotnet/performance `RecommendedConfig` does
-- Headless launches are fresh processes, each one round, and in-process launches rerun the engine in one process
-- `metal` and `rhino` keep `LaunchCount` 1 and a fixed case order, and each host session is one round
+- Each round starts a fresh benchmark process or hosted session. BenchmarkDotNet attaches the no-overhead diagnosers to the final launch within a run
+- Measured jobs keep `LaunchCount` 1 so diagnoser samples cover every actual iteration in the round
 - Heap, dynamic PGO profiles, pipeline caches, and native pools carry across in-process cases, so a case's result depends on the cases before it
 - Round values read every `Actual` `Workload` iteration as nanoseconds per operation, outliers included
 - `TooManyTestCasesValidator` caps one benchmark at 16 cases per job
@@ -118,21 +118,21 @@ Noise sources and their controls:
 
 Series the decoder writes for each benchmark, with their `docs/benchmarks/gate.md` class:
 
-| [INDEX] | [SERIES]                                 | [SOURCE]                                  | [UNIT]  | [CLASS]          |
-| :-----: | :--------------------------------------- | :---------------------------------------- | :------ | :--------------- |
-|  [01]   | `wall_ns`                                | `Actual` `Workload` measurements          | `ns`    | Timing           |
-|  [02]   | `alloc_bytes`                            | Full JSON `Memory`                        | `bytes` | Exact or sampled |
-|  [03]   | `gen0_collections` to `gen2_collections` | Full JSON `Memory`, per operation         | Count   | Sampled          |
-|  [04]   | `work_items`, `lock_contentions`         | `ThreadingDiagnoser`                      | Count   | Sampled          |
-|  [05]   | `exceptions`                             | `ExceptionDiagnoser`                      | Count   | Exact            |
-|  [06]   | `instructions`                           | `CpuCounterDiagnoser`, per iteration      | Count   | Sampled          |
-|  [07]   | `cycles`                                 | `CpuCounterDiagnoser`, per iteration      | Count   | Timing           |
-|  [08]   | `footprint_bytes`                        | `NativeMemoryDiagnoser`, per actual stage | `bytes` | Sampled          |
-|  [09]   | `footprint_growth_bytes`                 | `NativeMemoryDiagnoser`, per actual stage | `bytes` | Sampled          |
-|  [10]   | `gpu_ns`                                 | `MetalGpuDiagnoser`, per iteration        | `ns`    | Timing           |
+| [INDEX] | [SERIES]                                 | [SOURCE]                                  | [UNIT]  | [CLASS] |
+| :-----: | :--------------------------------------- | :---------------------------------------- | :------ | :------ |
+|  [01]   | `wall_ns`                                | `Actual` `Workload` measurements          | `ns`    | Timing  |
+|  [02]   | `alloc_bytes`                            | Full JSON `Memory`                        | `bytes` | Sampled |
+|  [03]   | `gen0_collections` to `gen2_collections` | Full JSON `Memory`, per operation         | Count   | Sampled |
+|  [04]   | `work_items`, `lock_contentions`         | `ThreadingDiagnoser`                      | Count   | Sampled |
+|  [05]   | `exceptions`                             | `ExceptionDiagnoser`                      | Count   | Exact   |
+|  [06]   | `instructions`                           | `CpuCounterDiagnoser`, per iteration      | Count   | Sampled |
+|  [07]   | `cycles`                                 | `CpuCounterDiagnoser`, per iteration      | Count   | Timing  |
+|  [08]   | `footprint_bytes`                        | `NativeMemoryDiagnoser`, per actual stage | `bytes` | Sampled |
+|  [09]   | `footprint_growth_bytes`                 | `NativeMemoryDiagnoser`, per actual stage | `bytes` | Sampled |
+|  [10]   | `gpu_ns`                                 | `MetalGpuDiagnoser`, per iteration        | `ns`    | Timing  |
 
 Class rules:
-- `alloc_bytes` of a single-threaded case is exact, and cases with work on other threads mark it sampled
+- BenchmarkDotNet reports rounded bytes per operation from process-wide managed allocations
 - `cycles` and every `_ns` series gate under `paired` alone, and stored baselines hold the count series
 
 CPU counters:
@@ -182,9 +182,9 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 
 | [INDEX] | [CONFIGURATION]         | [PROFILE]                                      | [HOSTS]           | [GATES] |
 | :-----: | :---------------------- | :--------------------------------------------- | :---------------- | :------ |
-|  [01]   | Default                 | Host default: `headless`, `metal`, or `rhino`  | All               | Counts  |
+|  [01]   | Default                 | `default` with the host's toolchain            | All               | Counts  |
 |  [02]   | `update`                | Default profile, writes the count baseline     | All               | Nothing |
-|  [03]   | `paired`                | Host default, base and head processes in turn  | All               | Timing  |
+|  [03]   | `paired`                | `default` in fresh base and head processes     | All               | Timing  |
 |  [04]   | `smoke`                 | `Job.Dry`, same-thread in-process              | All               | Nothing |
 |  [05]   | `proxy`                 | 1 warmup, 5 iterations, memory, host toolchain | All               | Nothing |
 |  [06]   | `analysis`              | Short run, memory, disassembly at depth 3      | Headless, `metal` | Nothing |
@@ -193,14 +193,14 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 |  [09]   | `headless`, `interface` | Rhino `Configurations` with `Optimize`         | `rhino`           | Counts  |
 
 Profile rules:
-- `proxy` and `analysis` on `metal` and `rhino` take the same-thread in-process toolchain, as a macOS app TFM builds no launchable `gen.csproj`
+- `proxy` and `trace` use the same-thread toolchain on both hosted runtimes, and `analysis` uses it on Metal
 - `simd` sets `DOTNET_Enable*` variables, which only a launched process reads, so hosted projects hold no `simd` configuration
 - Diagnostic profiles refuse `-c update`, and a partial run filters under one (`nx bench <project> -c proxy -- --filter <glob>`)
-- Ecosystem follows `BenchHost` (`dotnet`, `metal`, `rhino`), and host checks of each profile read it
+- Default and SIMD profiles request interactive QoS on macOS. Smoke and profiling omit the QoS diagnoser
 
 Run sequence:
 1. Executor builds the project in its optimized configuration
-2. Executor runs `caffeinate -dims dotnet run --no-build -- --artifacts <dir> --exporters fulljson` with `NxBenchArguments` and `BENCH_PROFILE`
+2. Executor runs `dotnet run --no-build` with `NxBenchArguments`, `BENCH_PROFILE`, and Full JSON export. macOS uses `caffeinate`
 3. Decoder refuses a report with an attached debugger or a configuration other than `RELEASE`
 4. Each benchmark becomes one suite entry named by its full name, holding every series of [04]-[MEASUREMENTS]
 5. Executor passes the suite to the gate, which compares count series with the stored baseline
@@ -208,36 +208,33 @@ Run sequence:
 Raw samples and their canonical names:
 - Full JSON `Measurements` rows with `IterationMode` `Workload` and `IterationStage` `Actual` -> `wall_ns`, grouped by `LaunchIndex` into rounds
 - Full JSON `Memory.BytesAllocatedPerOperation` -> `alloc_bytes`
-- Full JSON `Memory.Gen0Collections` to `Gen2Collections` ÷ `Memory.TotalOperations` -> `gen0_collections` to `gen2_collections`, as `Memory` holds raw `GcStats` counts
+- Full JSON `Memory.Gen0Collections` to `Gen2Collections` ÷ `Memory.TotalOperations` -> `gen0_collections` to `gen2_collections`
 - `ThreadingDiagnoser` `CompletedWorkItemCount`, `LockContentionCount` -> `work_items`, `lock_contentions`
 - `ExceptionDiagnoser` `ExceptionFrequency` -> `exceptions`
-- Rasm diagnosers give `IMetricDescriptor.Id` the canonical name and write per-iteration samples to `<artifacts>/results/<title>-samples-<diagnoser>.json`, keyed by full name with `series` and a `host` value of `p_core_ratio`
+- Decoder joins `<title>-samples-<diagnoser>.json` to Full JSON by case name and checks the actual iteration count
 - `Metrics` ids `Allocated Memory` and `Gen0Collects` to `Gen2Collects` (per 1,000 operations) repeat Full JSON `Memory`, so the decoder drops them
-- `HostEnvironmentInfo` supplies toolchain identity: `RuntimeVersion`, `BenchmarkDotNetVersion`, and SDK version
-- Metal runs record `MTLDevice.name` and `gpu-core-count` as GPU identity
+- `HostEnvironmentInfo` supplies runtime, BenchmarkDotNet, SDK, and CPU identity. Counter files supply the lowest observed `p_core_ratio`
 
 Rounds:
-- Default runs take the launch count of gate.md [03] for stored sampled counts, m counted from the case list and its sampled series
-- Hosted suites (`metal`, `rhino`) run one host session per round, as in-process launches share one process
+- First complete round supplies the observed metric family for sizing the remaining rounds through the shared gate
+- Hosted suites start one host session per round. Stored baselines contain count metrics and keep timing in run artifacts
 
 Configuration `paired` follows gate.md [02]:
-1. Executor writes `git archive <base>` into `.artifacts/bench/paired/<sha>/` and builds the base project there with the head's SDK
+1. Executor builds the merge-base archive through `BenchGate.base`. Native dependency builds run in the archived Nx workspace
 2. Base and head alternate `dotnet run` processes in ABBA order, each with `LaunchCount` 1 and each process one round
-3. First head round's `--invocationCount` and `--unrollFactor` pass to every later process, so both sides share one batch size
-4. Hosted suites alternate base and head host sessions in place of processes
-5. Executor runs `n ≥ max(6, ⌊log₂(2m / alpha)⌋ + 1)` pairs of gate.md [03] for m timed series, refusing a pair with a differing case list
+3. Gate derives the pair count from the observed timing metrics and compares per-operation round statistics
 
 Runners per configuration:
 
 | [INDEX] | [RUNNER]                      | [CONFIGURATIONS]                                                             |
 | :-----: | :---------------------------- | :--------------------------------------------------------------------------- |
-|  [01]   | Hosted `ubuntu-26.04`         | `smoke` of affected headless projects, default for exact `alloc_bytes`       |
+|  [01]   | Hosted `ubuntu-26.04`         | `smoke` of affected headless projects                                        |
 |  [02]   | Hosted `xcode-27`             | `smoke` of macOS-only headless projects                                      |
 |  [03]   | Owner's Mac (`macbook-hosts`) | `paired`, default for CPU counters and footprint, `metal` and `rhino` suites |
 
 ## [06]-[PATTERNS]
 
-Case records hold the id, setup builds the one case, and setup and cleanup both check its digest. `LutFixtures` stands for the folder's fixture class:
+Case records hold the id for each workload. In this pattern, `LutFixtures.DecodeInput` returns encoded data with a digest of its known lattice:
 
 ```csharp
 // --- [MODELS] --------------------------------------------------------------------------
@@ -260,8 +257,8 @@ public class LutFormatBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _source = LutFixtures.Bytes(Case.Format, Case.Edge);
-        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, LutFixtures.Digest(Decode()));
+        (_source, _expected) = LutFixtures.DecodeInput(Case.Format, Case.Edge);
+        DigestValidator.RequireEqual(Case.Name, _expected, LutFixtures.Digest(Decode()));
     }
 
     [Benchmark]
@@ -272,12 +269,12 @@ public class LutFormatBenchmarks {
 }
 ```
 
-Host toolchains compose into every profile, so a diagnostic profile runs where the host can run. `BenchHost` stands for the host `Program` passes to `BenchmarkEntry`, and `rounds` for the launch count the executor passes:
+Host toolchains compose into each profile. `Program` passes `BenchHost` to `BenchmarkEntry`:
 
 ```csharp
-private static Job Hosted(Job job, BenchHost host, int rounds) =>
+private static Job Hosted(Job job, BenchHost host) =>
     host switch {
-        BenchHost.Headless => job.WithLaunchCount(rounds),
+        BenchHost.Headless => job,
         BenchHost.Metal or BenchHost.Rhino => job.WithToolchain(SameThreadInProcess),
     };
 ```
@@ -310,4 +307,4 @@ Anti-patterns and their fixes:
 |  [11]   | Mean per case as a BenchmarkDotNet `Metric`                    | Per-iteration samples through the diagnoser's exporter  |
 |  [12]   | Out-of-process diagnostic profile on a macOS app               | Host toolchain composed into the profile                |
 |  [13]   | `[IterationSetup]` around an operation under 100 ms            | Reset reused state inside the benchmark                 |
-|  [14]   | Benchmark renamed or its body changed under one id             | New id, old series retired                              |
+|  [14]   | New workload or input regime under an existing id              | New id, old series retired                              |

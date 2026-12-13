@@ -35,6 +35,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
 use url::Url;
+use validated::Validated;
 
 use super::{answer, ask, client, converse, echoed, message, meta, post, runtime, spoken, text, tool_call};
 
@@ -186,12 +187,15 @@ async fn requests(request: Request, clients: usize) -> Result<Requests, Box<dyn 
     Ok(Requests { request, endpoint: Url::parse(&format!("http://{address}/mcp"))?, calls: calls.collect::<Result<_, _>>()?, _server: server })
 }
 
-async fn exchange(requests: &Requests) -> reqwest::Result<Vec<(StatusCode, Bytes)>> {
-    join_all(requests.calls.iter().map(|(http, body, _)| post(http, &requests.endpoint, body))).await.into_iter().process_results(|answers| answers.collect())
+async fn exchange(requests: &Requests) -> Validated<Vec<(StatusCode, Bytes)>, reqwest::Error> {
+    join_all(requests.calls.iter().map(|(http, body, _)| post(http, &requests.endpoint, body))).await.into_iter().collect()
 }
 
-fn served(requests: &Requests, exchanged: &reqwest::Result<Vec<(StatusCode, Bytes)>>) -> Result<u64, Refused> {
-    let answers = exchanged.as_ref().or_refuse("hub exchange")?;
+fn served(requests: &Requests, exchanged: &Validated<Vec<(StatusCode, Bytes)>, reqwest::Error>) -> Result<u64, Refused> {
+    let answers = match exchanged {
+        Validated::Good(answers) => Ok(answers),
+        Validated::Fail(errors) => Err(Refused::from(format!("hub exchange: {}", errors.iter().format("\n")))),
+    }?;
     Refused::equal(answers.len(), requests.calls.len(), "one answer per client")?;
     iter::zip(&requests.calls, answers).zip(0..).try_for_each(|(((_, _, expected), answered), id)| match requests.request {
         Request::ToolCall => echoed(answered, id, expected),

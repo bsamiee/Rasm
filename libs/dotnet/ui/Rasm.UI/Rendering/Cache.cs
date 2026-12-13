@@ -136,11 +136,11 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [LAYERS]
 
-    internal SKPaint Opacity(float alpha, Option<SKImageFilter> filter) =>
-        Opacities.GetOrAdd((alpha, filter), () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() });
+    internal SKPaint Opacity(float alpha, Option<SKImageFilter> filter)
+        => Opacities.GetOrAdd((alpha, filter), () => new SKPaint { ColorF = new SKColorF(0f, 0f, 0f, alpha), ImageFilter = filter.ValueUnsafe() });
 
-    internal SKPaint Cast(Seq<(Shadow Shadow, SKColorF Color)> stack) =>
-        Casts.GetOrAdd(stack, () => {
+    internal SKPaint Cast(Seq<(Shadow Shadow, SKColorF Color)> stack)
+        => Casts.GetOrAdd(stack, () => {
             Seq<SKImageFilter> graph = stack.Filter(static held => !held.Shadow.Inside).Map(held => held.Shadow.Filtered(held.Color, Space)).Strict().Add(s_source)
                 + stack.Filter(static held => held.Shadow.Inside).Map(held => held.Shadow.Filtered(held.Color, Space)).Strict();
             using SKImageFilter merged = SKImageFilter.CreateMerge([.. graph]);
@@ -148,8 +148,8 @@ internal sealed class PaintCache : IDisposable {
             return new SKPaint { ImageFilter = merged };
         });
 
-    internal SKPaint Shadowed((Shadow Shadow, SKColorF Color) held) =>
-        Shadows.GetOrAdd(held, () => {
+    internal SKPaint Shadowed((Shadow Shadow, SKColorF Color) held)
+        => Shadows.GetOrAdd(held, () => {
             using SKMaskFilter? blur = held.Shadow.Blur > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, held.Shadow.Blur) : null;
             return new SKPaint { IsAntialias = true, ColorF = held.Color, MaskFilter = blur };
         });
@@ -158,8 +158,8 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [PAINTS]
 
-    internal SKPaint Stroke(Stroke stroke, SKColorF color, float width, uint ordinal, float clock, Option<SKBlender> blend) =>
-        Strokes.GetOrAdd((stroke, color, width, ordinal, stroke.Timed ? clock : 0f, blend), () => {
+    internal SKPaint Stroke(Stroke stroke, SKColorF color, float width, uint ordinal, float clock, Option<SKBlender> blend)
+        => Strokes.GetOrAdd((stroke, color, width, ordinal, stroke.Timed ? clock : 0f, blend), () => {
             using SKPathEffect? effect = (stroke.Patterns.IsEmpty ? [] : stroke.Patterns[(int)(ordinal % (uint)stroke.Patterns.Count)])
                 .Fold(Option<SKPathEffect>.None, (inner, pattern) => Some(inner.Match(
                     Some: held => {
@@ -173,15 +173,15 @@ internal sealed class PaintCache : IDisposable {
             };
         });
 
-    internal SKPaint FadeMask((SKPoint From, SKPoint To, bool Before, bool After, float Edge) fade) =>
-        Fades.GetOrAdd(fade, () => {
+    internal SKPaint FadeMask((SKPoint From, SKPoint To, bool Before, bool After, float Edge) fade)
+        => Fades.GetOrAdd(fade, () => {
             using SKShader shader = SKShader.CreateLinearGradient(fade.From, fade.To, [fade.Before ? SKColors.Transparent : SKColors.Black, SKColors.Black, SKColors.Black, fade.After ? SKColors.Transparent : SKColors.Black],
                 [0f, fade.Edge, 1f - fade.Edge, 1f], SKShaderTileMode.Clamp);
             return new SKPaint { Shader = shader, BlendMode = SKBlendMode.DstIn };
         });
 
-    internal Option<SKPaint> Tint(LoadedMedia art, GlyphSource source, Func<Option<SKColorF>> color) =>
-        source.Tinted
+    internal Option<SKPaint> Tint(LoadedMedia art, GlyphSource source, Func<Option<SKColorF>> color)
+        => source.Tinted
             ? color().Map(tint => Tints.GetOrAdd((art.Still, tint), () => {
                 using SKColorFilter washed = Space.Tinted(tint, inverted: false);
                 using SKShader? shader = art.Still.Map(static picture => picture.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, SKFilterMode.Linear, SKMatrix.Identity, picture.CullRect)).ValueUnsafe();
@@ -262,8 +262,8 @@ internal sealed class PaintCache : IDisposable {
 
     internal Option<LoadedMedia> Art(LayoutNode layout, GlyphSource source) => _retained.Bind(held => held.Art.Find((layout, source)));
 
-    internal Option<SKImage> Frame(LayoutNode layout, View.Image image, Duration now) =>
-        image.Source.Switch(
+    internal Option<SKImage> Frame(LayoutNode layout, View.Image image, Duration now)
+        => image.Source.Switch(
             (Cache: this, Layout: layout, Image: image, Now: now),
             still: static (_, still) => Some(still.Image),
             encoded: static (held, encoded) =>

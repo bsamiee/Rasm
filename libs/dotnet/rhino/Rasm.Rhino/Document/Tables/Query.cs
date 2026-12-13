@@ -61,7 +61,10 @@ public abstract partial record ObjectTarget {
 
     // --- [RESOLUTION]
 
-    /// <summary>Every object of the given types, reading block definition objects from their own native iterator beside normal, locked, and hidden objects.</summary>
+    /// <summary>
+    /// Reads normal, locked, hidden, and block definition objects of the given types.
+    /// Rhino returns block definition objects from a separate native iterator.
+    /// </summary>
     /// <param name="table">Object table read.</param>
     /// <param name="types">Object types selected.</param>
     internal static Seq<RhinoObject> All(ObjectTable table, ObjectType types) {
@@ -81,11 +84,9 @@ public abstract partial record ObjectTarget {
             bounded: static (doc, bounded) => IO.lift(() =>
                 Conversions.Rows(doc.Objects.GetObjectList(bounded.Settings)).Filter(found => RhinoObject.GetTightBoundingBox([found], out BoundingBox box) && bounded.Predicate(box)).Strict()),
             window: static (doc, window) => Selection(doc).Bind(selected =>
-                (from cleared in IO.lift(() => selected.Iter(static held => held.Object.Select(@on: false)))
-                 from picked in IO.lift(() => Conversions.Rows(window.Crossing
+                IO.lift(() => selected.Iter(static held => held.Object.Select(@on: false))).Bind(_ => IO.lift(() => Conversions.Rows(window.Crossing
                      ? doc.Objects.FindByCrossingWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)
-                     : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)))
-                 select picked).Finally(Reselected(selected))),
+                     : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)))).Finally(Reselected(selected))),
             named: static (doc, named) =>
                 from members in IO.lift(() => named.Entry.Table.Supported(named.Entry.Table.Members))
                 from ids in members(doc, named.Entry)

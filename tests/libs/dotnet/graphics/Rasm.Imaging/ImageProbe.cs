@@ -1,145 +1,191 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ExrChannelReport(
-    [property: JsonPropertyName("dtype")] string Dtype,
-    [property: JsonPropertyName("height")] int Height,
-    [property: JsonPropertyName("width")] int Width,
-    [property: JsonPropertyName("values")] ImmutableArray<double> Values);
+internal sealed record ExrChannelReport(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
-public sealed record ExrPartReport(
-    [property: JsonPropertyName("name")] string? Name,
-    [property: JsonPropertyName("compression")] int Compression,
-    [property: JsonPropertyName("dataWindow")] ImmutableArray<ImmutableArray<int>> DataWindow,
-    [property: JsonPropertyName("displayWindow")] ImmutableArray<ImmutableArray<int>> DisplayWindow,
-    [property: JsonPropertyName("attributes")] ImmutableDictionary<string, JsonElement> Attributes,
-    [property: JsonPropertyName("channels")] ImmutableDictionary<string, ExrChannelReport> Channels);
+internal sealed record ExrPartReport(
+    string? Name,
+    int Compression,
+    ImmutableArray<ImmutableArray<int>> DataWindow,
+    ImmutableArray<ImmutableArray<int>> DisplayWindow,
+    ImmutableDictionary<string, JsonElement> Attributes,
+    ImmutableDictionary<string, ExrChannelReport> Channels);
 
-public sealed record ExrReadReport([property: JsonPropertyName("parts")] ImmutableArray<ExrPartReport> Parts);
+internal sealed record ExrReadReport(ImmutableArray<ExrPartReport> Parts);
 
-public sealed record ImageReport(
-    [property: JsonPropertyName("format")] string Format,
-    [property: JsonPropertyName("width")] int Width,
-    [property: JsonPropertyName("height")] int Height,
-    [property: JsonPropertyName("channelNames")] ImmutableArray<string> ChannelNames,
-    [property: JsonPropertyName("bitsPerSample")] int BitsPerSample,
-    [property: JsonPropertyName("unassociatedAlpha")] int UnassociatedAlpha,
-    [property: JsonPropertyName("dtype")] string Dtype,
-    [property: JsonPropertyName("pixels")] ImmutableArray<double> Pixels,
-    [property: JsonPropertyName("attributes")] ImmutableDictionary<string, JsonElement> Attributes);
+internal sealed record ImageReport(
+    string Format,
+    int Width,
+    int Height,
+    ImmutableArray<string> ChannelNames,
+    int BitsPerSample,
+    int UnassociatedAlpha,
+    string Dtype,
+    ImmutableArray<double> Pixels,
+    ImmutableDictionary<string, JsonElement> Attributes);
 
-public sealed record IccReport(
-    [property: JsonPropertyName("description")] string Description,
-    [property: JsonPropertyName("copyright")] string Copyright,
-    [property: JsonPropertyName("colorSpace")] string ColorSpace,
-    [property: JsonPropertyName("connectionSpace")] string ConnectionSpace,
-    [property: JsonPropertyName("convertedSamples")] ImmutableArray<ImmutableArray<int>> ConvertedSamples);
+internal sealed record IccReport(
+    string Description,
+    string Copyright,
+    string ColorSpace,
+    string ConnectionSpace,
+    ImmutableArray<ImmutableArray<int>> ConvertedSamples);
 
-public sealed record ExrWriteChannel(
-    [property: JsonPropertyName("dtype")] string Dtype,
-    [property: JsonPropertyName("height")] int Height,
-    [property: JsonPropertyName("width")] int Width,
-    [property: JsonPropertyName("values")] ImmutableArray<double> Values);
+internal sealed record ExrWriteChannel(string Dtype, int Height, int Width, ImmutableArray<double> Values);
 
-public sealed record ExrWritePart(
-    [property: JsonPropertyName("header")] ImmutableDictionary<string, object> Header,
-    [property: JsonPropertyName("channels")] ImmutableDictionary<string, ExrWriteChannel> Channels);
+internal sealed record ExrWritePart(ImmutableDictionary<string, object> Header, ImmutableDictionary<string, ExrWriteChannel> Channels);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-[CollectionDefinition(Name)]
-public sealed class ImageProbeGroup : ICollectionFixture<ImageProbeFixture> {
-    public const string Name = "ImageProbe";
-}
+[CollectionDefinition]
+public sealed class ImageProbeGroup : ICollectionFixture<ImageProbeFixture>;
 
 public sealed class ImageProbeFixture : IAsyncLifetime {
+    private const int DiagnosticCharacters = 4096;
+    private static readonly TimeSpan s_shutdown = TimeSpan.FromSeconds(5);
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) {
         RespectNullableAnnotations = true,
         RespectRequiredConstructorParameters = true,
     };
 
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private Process? _worker;
+    private readonly ProcessStartInfo _start;
+    private (Process Process, StringBuilder Errors)? _worker;
 
-    public ValueTask InitializeAsync() {
-        ProcessStartInfo start = new("uv") {
-            WorkingDirectory = Workspace(),
+    public ImageProbeFixture()
+        : this("uv", Workspace(), ["run", "--locked", "--only-group", "imaging", "python", "-I", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve"]) { }
+
+    internal ImageProbeFixture(string executable, string directory, string[] arguments) {
+        _start = new(executable) {
+            WorkingDirectory = directory,
             UseShellExecute = false,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            ArgumentList = { "run", "--locked", "--only-group", "imaging", "python", "-I", Path.Combine(AppContext.BaseDirectory, "image_probe.py"), "--serve" },
         };
-        _worker = Process.Start(start) ?? throw new InvalidOperationException("Could not start the image probe worker");
-        return ValueTask.CompletedTask;
+        toSeq(arguments).Iter(_start.ArgumentList.Add);
     }
 
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
     public async ValueTask DisposeAsync() {
-        if (_worker is { } worker) {
-            try {
-                worker.StandardInput.Close();
-                using CancellationTokenSource wait = new(TimeSpan.FromSeconds(5));
-                await worker.WaitForExitAsync(wait.Token).ConfigureAwait(false);
-            } catch (OperationCanceledException) {
-                if (!worker.HasExited)
-                    worker.Kill(entireProcessTree: true);
-            } finally {
-                worker.Dispose();
-                _worker = null;
-            }
+        await _gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        try
+        {
+            _ = _worker is { } worker ? await RetireAsync(worker, terminate: false).ConfigureAwait(false) : null;
+        } finally
+        {
+            _gate.Dispose();
         }
-        _gate.Dispose();
     }
 
     // --- [OPERATIONS]
 
-    public Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation) =>
-        CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
+    internal Task<ExrReadReport> ReadExrAsync(string path, CancellationToken cancellation)
+        => CallAsync<ExrReadReport>(new { op = "read-exr", path }, cancellation);
 
-    public Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation) =>
-        CallAsync<JsonElement>(new { op = "write-exr", path, header, channels }, cancellation);
+    internal Task WriteExrAsync(string path, ImmutableDictionary<string, object> header, ImmutableDictionary<string, ExrWriteChannel> channels, CancellationToken cancellation)
+        => CallAsync<JsonElement>(new { op = "write-exr", path, header, channels }, cancellation);
 
-    public Task WriteExrMultipartAsync(string path, ImmutableArray<ExrWritePart> parts, CancellationToken cancellation) =>
-        CallAsync<JsonElement>(new { op = "write-exr", path, parts }, cancellation);
+    internal Task WriteExrMultipartAsync(string path, ImmutableArray<ExrWritePart> parts, CancellationToken cancellation)
+        => CallAsync<JsonElement>(new { op = "write-exr", path, parts }, cancellation);
 
-    public Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation) =>
-        CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha }, cancellation);
+    internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation)
+        => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha }, cancellation);
 
-    public Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation) =>
-        CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);
+    internal Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation)
+        => CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);
 
     private async Task<TResult> CallAsync<TResult>(object request, CancellationToken cancellation) {
-        Process worker = _worker ?? throw new InvalidOperationException("Image probe worker is not running");
+        string line = JsonSerializer.Serialize(request, s_json);
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
-        try {
-            string line = JsonSerializer.Serialize(request, s_json);
-            await worker.StandardInput.WriteLineAsync(line.AsMemory(), cancellation).ConfigureAwait(false);
-            await worker.StandardInput.FlushAsync(cancellation).ConfigureAwait(false);
-            string? reply = await worker.StandardOutput.ReadLineAsync(cancellation).ConfigureAwait(false);
-            if (reply is null) {
-                string errors = await worker.StandardError.ReadToEndAsync(cancellation).ConfigureAwait(false);
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Image probe exited unexpectedly (code {worker.ExitCode}): {errors}"));
-            }
-            using JsonDocument document = JsonDocument.Parse(reply);
-            Assert.True(
-                document.RootElement.GetProperty("ok").GetBoolean(),
-                document.RootElement.TryGetProperty("error", out JsonElement error) ? error.GetString() : reply);
-            return document.RootElement.GetProperty("result").Deserialize<TResult>(s_json)
-                ?? throw new InvalidOperationException($"Image probe returned null result: {reply}");
-        } finally {
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return await ExchangeAsync<TResult>(_worker ??= Start(), line, cancellation).ConfigureAwait(false);
+        } finally
+        {
             _gate.Release();
         }
     }
 
-    private static string Workspace() =>
-        Seq(AppContext.BaseDirectory, Environment.GetEnvironmentVariable("ARTIFACTS_DIR") ?? AppContext.BaseDirectory)
+    private (Process Process, StringBuilder Errors) Start() {
+        StringBuilder errors = new(DiagnosticCharacters);
+        Process process = Process.Start(_start) ?? throw new InvalidOperationException("Could not start the image probe worker");
+        process.ErrorDataReceived += (_, line) => Optional(line.Data).Filter(static data => data.Length > 0)
+            .Iter(data => errors.Clear().Append(data.AsSpan(int.Max(data.Length - DiagnosticCharacters, 0))));
+        process.BeginErrorReadLine();
+        return (process, errors);
+    }
+
+    private async ValueTask<TResult> ExchangeAsync<TResult>((Process Process, StringBuilder Errors) worker, string line, CancellationToken cancellation) {
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromMinutes(1));
+        try
+        {
+            await worker.Process.StandardInput.WriteLineAsync(line.AsMemory(), deadline.Token).ConfigureAwait(false);
+            string reply = await worker.Process.StandardOutput.ReadLineAsync(deadline.Token).ConfigureAwait(false)
+                ?? throw new EndOfStreamException("Image probe closed stdout before replying");
+            using JsonDocument document = JsonDocument.Parse(reply);
+            Assert.True(document.RootElement.GetProperty("ok").GetBoolean(),
+                document.RootElement.TryGetProperty("error", out JsonElement refusal) ? refusal.GetString() : reply);
+            return document.RootElement.GetProperty("result").Deserialize<TResult>(s_json)
+                ?? throw new JsonException("Image probe returned a null result");
+        } catch (Exception error) when (error is IOException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            string exit = await RetireAsync(worker, terminate: error is not EndOfStreamException).ConfigureAwait(false);
+            cancellation.ThrowIfCancellationRequested();
+            throw error is OperationCanceledException ? new TimeoutException(exit, error) : new InvalidOperationException(exit, error);
+        }
+    }
+
+    private async ValueTask<string> RetireAsync((Process Process, StringBuilder Errors) worker, bool terminate) {
+        _worker = null;
+        using Process process = worker.Process;
+        using StreamReader output = process.StandardOutput;
+        try
+        {
+            if (terminate)
+                Kill(process);
+            try
+            {
+                await process.StandardInput.DisposeAsync().ConfigureAwait(false);
+            } catch (IOException)
+            {
+                Kill(process);
+            }
+
+            using CancellationTokenSource deadline = new(s_shutdown);
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException)
+        {
+            Kill(process);
+            using CancellationTokenSource deadline = new(s_shutdown);
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"Image probe exited with code {process.ExitCode}. {worker.Errors}");
+
+        static void Kill(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            } catch (InvalidOperationException) when (process.HasExited) { }
+        }
+    }
+
+    private static string Workspace()
+        => (Seq(AppContext.BaseDirectory) + Optional(Environment.GetEnvironmentVariable("ARTIFACTS_DIR")).ToSeq())
             .Bind(static start => toSeq(LanguageExt.List.unfold<DirectoryInfo?, DirectoryInfo>(
                 new DirectoryInfo(start),
                 static current => current is null ? None : Some((current, current.Parent)))))

@@ -55,8 +55,8 @@ public static class Measurements {
         Option<Func<T, Transform, Fin<T>>> Moved) where T : class, IDisposable {
         public IO<(Seq<Seq<T>> Parts, T Total)> Of(Seq<MassSubject> subjects)
             => from parts in Products.Each(subjects.Map(Placed))
-            from total in Products.Of(() => Weighted(parts.Bind(static placed => placed), from row in subjects.Zip(parts) from _ in row.Second select row.First.Density))
-            select (parts, total);
+               from total in Products.Of(() => Weighted(parts.Bind(static placed => placed), from row in subjects.Zip(parts) from _ in row.Second select row.First.Density))
+               select (parts, total);
 
         private IO<Seq<T>> Placed(MassSubject subject, int index)
             => from source in subject.Source.Switch(
@@ -67,16 +67,16 @@ public static class Measurements {
                     var geometry => IO.pure(geometry),
                 },
                 limit: static limit => Products.Of<GeometryBase>(() => limit.Subdivision.ToBrep(limit.Options)))
-            from parts in subject.Placements.IsEmpty
-                ? Compute(source, index).Map(static part => Seq(part))
-                : Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
-                    Some: move => Compute(source, index).Bind(IO<Seq<T>> (computed) => Products.Each(subject.Placements.Map(xform => Similar(xform)
-                        ? Products.Of(() => Weighted([computed], [1.0])).Bind(copy => IO.lift(move(copy, xform)))
-                        : Recomputed(source, xform, index)))),
-                    None: () => Products.Each(subject.Placements.Map(xform => Recomputed(source, xform, index))))
-            select parts;
+               from parts in subject.Placements.IsEmpty
+                   ? Compute(source, index).Map(static part => Seq(part))
+                   : Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
+                       Some: move => Compute(source, index).Bind(IO<Seq<T>> (computed) => Products.Each(subject.Placements.Map(xform => Similar(xform)
+                           ? Products.Of(() => Weighted([computed], [1.0])).Bind(copy => IO.lift(move(copy, xform)))
+                           : Recomputed(source, xform, index)))),
+                       None: () => Products.Each(subject.Placements.Map(xform => Recomputed(source, xform, index))))
+               select parts;
 
-        private IO<T> Recomputed(GeometryBase source, Transform xform, int index) => Transformations.Transformed(source, xform).Bind(placed => Compute(placed, index));
+        private IO<T> Recomputed(GeometryBase source, Transform xform, int index) => Edits.Transformed(source, xform).Bind(placed => Compute(placed, index));
 
         private static bool Similar(Transform xform) => xform.SimilarityType is not TransformSimilarityType.NotSimilarity;
     }

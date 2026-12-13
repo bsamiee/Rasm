@@ -209,15 +209,33 @@ impl Counter {
 }
 
 mod decimal {
+    pub(crate) const PREFIX: &str = "decimal:";
+
     pub(super) fn parse(text: &str) -> u32 { text.parse().unwrap_or_default() }
 
     pub(super) fn read(text: &str) -> u32 { parse(text) }
+
+    pub(super) fn marked(text: &str) -> Option<&str> {
+        match text {
+            PREFIX => Some(text),
+            _ => None,
+        }
+    }
 }
 
 mod hexadecimal {
+    pub(crate) const PREFIX: &str = "hexadecimal:";
+
     pub(super) fn parse(text: &str) -> u32 { u32::from_str_radix(text, 16).unwrap_or_default() }
 
     pub(super) fn read(text: &str) -> u32 { parse(text) }
+
+    pub(super) fn marked(text: &str) -> Option<&str> {
+        match text {
+            PREFIX => Some(text),
+            _ => None,
+        }
+    }
 }
 
 stepped!();
@@ -225,6 +243,10 @@ stepped!();
 fn total(values: &[u32]) -> u32 { values.iter().sum() }
 
 fn sum(numbers: &[u32]) -> u32 { numbers.iter().sum() } //~ duplicate_body
+
+fn pixel_area(width: f64, height: f64) -> f64 { width * height }
+
+fn area_of_pixels(width: f64, height: f64) -> f64 { width * height } //~ duplicate_body
 
 fn kept(log: &mut Vec<u32>, value: u32) {
     log.push(value);
@@ -292,6 +314,8 @@ async fn main() {
         ([user.name(), team.name(), &user.email].concat(), team.size, route.path(), route.url_path(), catalog.names(), catalog.labels()),
         [fixed.lower(), fixed.upper(), spread.lower(), spread.upper(), counter.current(), counter.latest()],
         [decimal::read("10"), hexadecimal::read("a"), decimal::parse("7"), hexadecimal::parse("b"), total(&[1, 2]), sum(&[3])],
+        [decimal::marked(decimal::PREFIX), hexadecimal::marked(hexadecimal::PREFIX)],
+        [pixel_area(2.5, 4.0), area_of_pixels(1.5, 8.0)],
         (shown(&1), rendered(&2), first(3).await, second(4).await, route.enter(), route.exit(), catalog.enter()),
         [fixed.weight(), spread.weight(), counter.weight(), shared(), support(), ready().await, settled().await],
         [shown_or_empty(None), shown_or_missing(None)],

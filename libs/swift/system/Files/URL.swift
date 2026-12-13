@@ -39,7 +39,7 @@ extension URL {
     public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: ReplacementDurability = .content) throws(FileError) {
         let path = FilePath(self)
         switch (path, path?.lastComponent) {
-        case let (target?, name?) where name.kind == .regular:
+        case (let target?, let name?) where name.kind == .regular:
             let parent = deletingLastPathComponent()
             let directory = try FileError.catching {
                 try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -83,27 +83,22 @@ extension URL {
         }
     }
 
-    public static func withTemporaryDirectory<Value>(prefix: String? = nil, _ body: (URL) async throws(FileError) -> Value) async throws(FileError) -> Value {
-        try await withTemporaryDirectory(prefix: prefix, failing: { error in error }, combine: FileError.combined, body)
-    }
-
-    public static func withTemporaryDirectory<Value, Failure: Error>(
+    public func withTemporaryDirectory<Value, Failure: Error>(
         prefix: String? = nil, failing mapFailure: (FileError) -> Failure, combine: (Failure, Failure) -> Failure, _ body: (URL) async throws(Failure) -> Value
     ) async throws(Failure) -> Value {
         let name = prefix.map { prefix in "\(prefix)-\(UUID().uuidString)" } ?? UUID().uuidString
-        let directory = Self.temporaryDirectory.appending(component: name, directoryHint: .isDirectory)
-        let mapped = { (operation: () throws(FileError) -> Void) throws(Failure) in
-            do throws(FileError) { try operation() } catch { throw mapFailure(error) }
-        }
-        try mapped {
+        let directory = appending(component: name, directoryHint: .isDirectory)
+        try Result { () throws(FileError) in
             try FileError.catching {
-                try FileManager.default.createDirectory(at: Self.temporaryDirectory, withIntermediateDirectories: true)
+                try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
             }
-        }
+        }.mapError(mapFailure).get()
         return try await AggregateError<Failure>.withCleanup(
             { () async throws(Failure) in try await body(directory) },
-            cleanup: { () async throws(Failure) in try mapped { _ = try FileError.ifPresent(directory) { try FileManager.default.removeItem(at: directory) } } }, combine: combine)
+            cleanup: { () async throws(Failure) in
+                try Result { () throws(FileError) in _ = try FileError.ifPresent(directory) { try FileManager.default.removeItem(at: directory) } }.mapError(mapFailure).get()
+            }, combine: combine)
     }
 
     @discardableResult public func trash() throws(FileError) -> URL? {

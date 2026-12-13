@@ -11,11 +11,11 @@
 |  [03]   | Severity | Error                            |
 |  [04]   | Analyzer | `ScriptRunnerAnalyzer`           |
 |  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per syntax, symbol, or operation |
+|  [06]   | Reported | Compilation end                 |
 
 ## [02]-[REFUSES]
 
-`Command` subclasses calling `RhinoApp.RunScript` outside an event handler they subscribe declare `Style.ScriptRunner` in `[CommandStyle]`, as Rhino runs a script from a running command only under that style.
+`Command.RunCommand` and the functions it calls need `Style.ScriptRunner` to run a script synchronously. A handler scheduled for `RhinoApp.Idle` runs after the command returns.
 
 ## [03]-[MESSAGE]
 

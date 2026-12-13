@@ -9,7 +9,7 @@ use std::process::Stdio;
 use bytes::Bytes;
 use futures::future::join_all;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
-use itertools::iproduct;
+use itertools::{Itertools as _, iproduct};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use reqwest::{Client, StatusCode};
 use rmcp::model::{CallToolRequestMethod, ConstString as _, object};
@@ -20,6 +20,7 @@ use tokio::process::{Child, Command};
 use tokio::runtime::Runtime;
 use tokio::time;
 use url::Url;
+use validated::Validated;
 
 use super::{client, echoed, post, runtime, text, tool_call};
 
@@ -107,7 +108,9 @@ async fn relay(routing: Routing, count: usize) -> Result<Relay, Box<dyn Error>> 
     }))
     .await
     .into_iter()
-    .try_for_each(core::convert::identity)?;
+    .collect::<Validated<(), _>>()
+    .ok()
+    .map_err(|errors| Refused::from(format!("warm relay calls: {}", errors.iter().format("\n"))))?;
     let calls = (0..count).zip(endpoints.iter().enumerate().cycle()).map(|(id, tagged)| call(id, tagged)).collect();
     Ok(Relay { http, calls, _daemon: daemon, _folder: folder })
 }

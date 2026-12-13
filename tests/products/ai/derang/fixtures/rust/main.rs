@@ -1,4 +1,5 @@
-use std::io::{self, Write as _};
+use core::iter;
+use std::io::{self, BufRead as _, Write as _};
 use std::process;
 
 use clap::Parser;
@@ -17,15 +18,11 @@ struct Arguments {
 fn main() -> io::Result<()> {
     let names = ["ada", "grace", "linus"];
     let Arguments { paced } = Arguments::parse();
-    if paced {
-        writeln!(io::stdout(), "{}", process::id())?;
-    }
-    for value in 0_usize.. {
-        if paced && io::stdin().read_line(&mut String::new())? == 0 {
-            break;
-        }
+    paced.then(|| writeln!(io::stdout(), "{}", process::id())).transpose()?;
+    let mut input = paced.then(|| io::stdin().lock().lines());
+    iter::from_fn(|| input.as_mut().map_or(Some(Ok(())), |lines| lines.next().map(|line| line.map(drop)))).enumerate().try_for_each(|(value, received)| {
+        received?;
         let following = value + names.len();
-        writeln!(io::stdout(), "{following}")?;
-    }
-    Ok(())
+        writeln!(io::stdout(), "{following}")
+    })
 }

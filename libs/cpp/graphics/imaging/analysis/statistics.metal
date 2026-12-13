@@ -185,18 +185,25 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
         threadgroup metal::atomic_uint local_bins[4U * 256U];
         const uint count = 4U * stride;
         const uint lanes = size.x * size.y;
-        for (uint bin = index; bin < count; bin += lanes) {
-            metal::atomic_store_explicit(&local_bins[bin], 0U, metal::memory_order_relaxed);
-        }
+        const auto sweep = [&](const auto& body) {
+            const auto run = [&](const auto& self, const uint bin) -> void {
+                if (bin < count) {
+                    body(bin);
+                    [[clang::musttail]] return self(self, bin + lanes);
+                }
+            };
+            run(run, index);
+        };
+        sweep([&](const uint bin) { metal::atomic_store_explicit(&local_bins[bin], 0U, metal::memory_order_relaxed); });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         accumulate(local_bins);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        for (uint bin = index; bin < count; bin += lanes) {
+        sweep([&](const uint bin) {
             const uint tally = metal::atomic_load_explicit(&local_bins[bin], metal::memory_order_relaxed);
             if (tally != 0U) {
                 metal::atomic_fetch_add_explicit(&bins[bin], tally, metal::memory_order_relaxed);
             }
-        }
+        });
     } else if (stride > 256U) {
         accumulate(bins);
     }

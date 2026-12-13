@@ -73,7 +73,7 @@ public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<V
         let listed = shelf.Listed
         let at = current.Map(held => listed.TakeWhile(preset => preset != held).Count).IfNone(steps > 0 ? -1 : 0)
         from diff in Some(listed).Filter(static rows => !rows.IsEmpty).Bind(rows => rows.At(Euclid.Modulus(at + steps, rows.Count)))
-            .Match(Some: Apply, None: static () => IO.pure(ValueDiff.Empty))
+            .Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
         select diff;
 
     public IO<Preset> Save(PresetName name) => Added(name, Shown);

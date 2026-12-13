@@ -268,7 +268,7 @@ Suites, support distributions, and Blender host runs:
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `rasm-blender-pytest` installs the packed archive once in an isolated offline Blender profile and runs pytest inside it with `-p rasm_blender_host`
 - `rasm-blender-pytest` passes `-c` the nearest `pyproject.toml` holding `[tool.pytest]` above the suite, the root manifest
-- `test-host` writes evidence under `BLENDER_TEST_ARTIFACTS`, else the system temporary folder
+- `test-host` writes evidence under `BLENDER_TEST_ARTIFACTS` or the system temporary folder, and direct runs without `--artifacts` retain evidence on failure
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
 

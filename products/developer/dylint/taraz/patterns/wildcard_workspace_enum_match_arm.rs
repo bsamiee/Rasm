@@ -1,7 +1,9 @@
+use core::cell::LazyCell;
 use core::convert::identity;
 use core::iter;
 use core::ops::ControlFlow;
 
+use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::macros::matching_root_macro_call;
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
@@ -9,16 +11,25 @@ use clippy_utils::visitors::{Descend, for_each_expr_without_closures};
 use clippy_utils::{expr_or_init, fn_def_id, is_refutable, is_wild, peel_blocks, peel_hir_expr_refs, peel_hir_pat_refs, sym};
 use itertools::{Either, Itertools as _};
 use rustc_ast::LitKind;
-use rustc_data_structures::fx::{FxHashSet, FxIndexMap};
+use rustc_attr_ir::LangItem;
+use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
-use rustc_hir::{Arm, BinOpKind, Expr, ExprKind, HirId, LetStmt, MatchSource, Pat, PatKind, UnOp};
+use rustc_hir::{Arm, BinOpKind, Expr, ExprKind, HirId, LetStmt, MatchSource, Pat, PatExpr, PatExprKind, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{AdtDef, Ty, TyCtxt, TypeckResults};
 use rustc_span::{Span, Spanned, Symbol};
 
 use crate::{constructed, emit, expanded_externally, is_error, paths, pattern_fields, result_parts, workspace_def};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+enum Pattern<'tcx> {
+    Variant { adt: AdtDef<'tcx>, required: Option<DefId> },
+    Scalar(Ty<'tcx>, Constant),
+    CatchAll(Span),
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -36,30 +47,45 @@ impl Pass {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn workspace_enum<'tcx>(cx: &LateContext<'tcx>, held: Ty<'tcx>) -> Option<AdtDef<'tcx>> {
-    held.peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && !matches!(adt.opt_diag_name(cx), Some(sym::Option | sym::Result)) && workspace_def(cx, adt.did()))
-}
+fn workspace_enum<'tcx>(cx: &LateContext<'tcx>, held: Ty<'tcx>) -> Option<AdtDef<'tcx>> { held.peel_refs().ty_adt_def().filter(|&adt| adt.is_enum() && owned_enum(cx, adt)) }
+
+fn owned_enum(cx: &LateContext<'_>, adt: AdtDef<'_>) -> bool { !matches!(adt.opt_diag_name(cx), Some(sym::Option | sym::Result)) && workspace_def(cx, adt.did()) }
 
 fn has_enum_constants(typeck: &TypeckResults<'_>, root: &Pat<'_>) -> bool {
     !root.walk_short(|pat| !(matches!(pat.res(typeck), Res::Def(DefKind::Const | DefKind::AssocConst, _)) && typeck.pat_ty(pat).peel_refs().is_enum()))
 }
 
-gen fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> Either<(Vec<Either<DefId, usize>>, AdtDef<'tcx>), (Vec<Either<DefId, usize>>, Span)> {
+gen fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> (Vec<Either<DefId, usize>>, Pattern<'tcx>) {
     let typeck = cx.typeck_results();
-    let mut pending = vec![(Vec::new(), root)];
-    while let Some((position, pat)) = pending.pop() {
+    let constants = LazyCell::new(|| ConstEvalCtxt::new(cx));
+    let mut pending = vec![(Vec::new(), root, true)];
+    while let Some((position, pat, required)) = pending.pop() {
         let held = pending.len();
         let stepped = |step: Either<DefId, usize>| iter::chain(position.iter().copied(), [step]).collect::<Vec<_>>();
         match pat.kind {
-            PatKind::Wild | PatKind::Binding(.., None) => yield Either::Right((position, pat.span)),
-            PatKind::Binding(.., Some(inner)) | PatKind::Ref(inner, ..) | PatKind::Deref(inner) => pending.push((position, inner)),
-            PatKind::Or(alternatives) => pending.extend(alternatives.iter().map(|alternative| (position.clone(), alternative))),
+            PatKind::Wild | PatKind::Binding(.., None) => yield (position, Pattern::CatchAll(pat.span)),
+            PatKind::Binding(.., Some(inner)) | PatKind::Ref(inner, ..) => pending.push((position, inner, required)),
+            PatKind::Deref(inner) => pending.push((position, inner, false)),
+            PatKind::Or(alternatives) => pending.extend(alternatives.iter().map(|alternative| (position.clone(), alternative, false))),
             PatKind::Tuple(fields, rest) =>
-                pending.extend(fields.iter().enumerate_and_adjust(typeck.pat_ty(pat).tuple_fields().len(), rest).map(|(index, field)| (stepped(Either::Right(index)), field))),
+                pending.extend(fields.iter().enumerate_and_adjust(typeck.pat_ty(pat).tuple_fields().len(), rest).map(|(index, field)| (stepped(Either::Right(index)), field, required))),
+            PatKind::Expr(expression @ PatExpr { kind: PatExprKind::Lit { .. }, .. })
+                if required && let Some(value @ (Constant::Bool(_) | Constant::Char(_) | Constant::Int(_))) = constants.eval_pat_expr(expression) =>
+                yield (position, Pattern::Scalar(typeck.pat_ty(pat), value)),
             PatKind::Expr(_) | PatKind::Struct(..) | PatKind::TupleStruct(..) => {
-                pending.extend(pattern_fields(typeck, pat).map(|(field, inner)| (stepped(Either::Left(field)), inner)));
-                if let Some(adt) = workspace_enum(cx, typeck.pat_ty(pat)) {
-                    yield Either::Left((position, adt));
+                pending.extend(pattern_fields(typeck, pat).map(|(field, inner)| (stepped(Either::Left(field)), inner, required)));
+                if let Some(adt) = typeck.pat_ty(pat).peel_refs().ty_adt_def().filter(|adt| adt.is_enum()) {
+                    let selected = match pat.kind {
+                        PatKind::Struct(path, ..) | PatKind::TupleStruct(path, ..) => typeck.qpath_res(&path, pat.hir_id),
+                        _ => pat.res(typeck),
+                    };
+                    let required = required
+                        .then(|| match selected {
+                            Res::Def(DefKind::Variant, variant) => Some(variant),
+                            _ => selected.ctor_parent(cx),
+                        })
+                        .flatten();
+                    yield (position, Pattern::Variant { adt, required });
                 }
             }
             PatKind::Missing | PatKind::Never | PatKind::Guard(..) | PatKind::Range(..) | PatKind::Slice(..) | PatKind::Err(_) => {}
@@ -69,7 +95,12 @@ gen fn shape<'tcx>(cx: &LateContext<'tcx>, root: &'tcx Pat<'tcx>) -> Either<(Vec
 }
 
 fn named<'tcx>(cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) -> Option<(Symbol, usize)> {
-    let subjects = (!has_enum_constants(cx.typeck_results(), pat)).then(|| shape(cx, pat).filter_map(Either::left))?;
+    let subjects = (!has_enum_constants(cx.typeck_results(), pat)).then(|| {
+        shape(cx, pat).filter_map(|(position, part)| match part {
+            Pattern::Variant { adt, .. } if owned_enum(cx, adt) => Some((position, adt)),
+            _ => None,
+        })
+    })?;
     let mut counts = FxIndexMap::<_, usize>::default();
     for subject in subjects {
         *counts.entry((!subject.1.variant_list_has_applicable_non_exhaustive()).then_some(subject)?).or_default() += 1;
@@ -112,15 +143,24 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
         let literal = |body: &Expr<'_>| if let ExprKind::Lit(Spanned { node: LitKind::Bool(value), .. }) = peel_blocks(body).kind { Some(value) } else { None };
-        let relaying = |arm: &Arm<'_>| {
-            let PatKind::Binding(_, binding, _, None) = arm.pat.kind else { return false };
+        let relaying = |arm: &'tcx Arm<'tcx>, error: Option<Ty<'tcx>>| {
             let body = peel_blocks(arm.body);
-            let relayed = match body.kind {
-                ExprKind::Match(Expr { kind: ExprKind::Call(_, [held]), .. }, _, MatchSource::TryDesugar(_)) => held,
-                ExprKind::Call(wrapper, [held]) if matches!(wrapper.res(typeck), Res::Def(DefKind::Ctor(..), _)) && is_error(cx, typeck.expr_ty(body)) => held,
-                _ => body,
-            };
-            relayed.res_local_id() == Some(binding)
+            match arm.pat.kind {
+                PatKind::Binding(_, binding, _, None) => {
+                    let relayed = match body.kind {
+                        ExprKind::Match(Expr { kind: ExprKind::Call(_, [held]), .. }, _, MatchSource::TryDesugar(_)) => held,
+                        ExprKind::Call(wrapper, [held]) if matches!(wrapper.res(typeck), Res::Def(DefKind::Ctor(..), _)) && is_error(cx, typeck.expr_ty(body)) => held,
+                        _ => body,
+                    };
+                    relayed.res_local_id() == Some(binding)
+                }
+                PatKind::TupleStruct(source, [Pat { kind: PatKind::Binding(_, binding, _, None), .. }], _)
+                    if typeck.qpath_res(&source, arm.pat.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
+                        && error.is_some_and(|expected| result_parts(cx, typeck.expr_ty(body)).is_some_and(|(_, produced)| expected == produced)) =>
+                    constructed(typeck, body)
+                        .is_some_and(|(variant, mut fields)| variant.def_id.is_lang_item(cx, LangItem::ResultErr) && fields.next().is_some_and(|(_, value)| value.res_local_id() == Some(*binding))),
+                _ => false,
+            }
         };
         match expr.kind {
             ExprKind::Match(_, [arm, ..], MatchSource::Normal)
@@ -135,24 +175,54 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && others.iter().all(|arm| literal(arm.body) == Some(!tail) && (others.len() == 1 || arm.guard.is_none())) => {}
             ExprKind::Match(scrutinee, arms, MatchSource::Normal) if !expanded_externally(cx, expr.span) && !arms.iter().any(|arm| has_enum_constants(typeck, arm.pat)) => {
                 let held = typeck.expr_ty(scrutinee);
-                let raised = is_error(cx, held) || result_parts(cx, held).is_some_and(|(_, error)| is_error(cx, error));
+                let error = result_parts(cx, held).map(|(_, error)| error);
+                let raised = is_error(cx, held) || error.is_some_and(|error| is_error(cx, error));
                 let catch_all = |arm: &Arm<'_>| matches!((peel_hir_pat_refs(arm.pat).0.kind, arm.guard), (PatKind::Binding(.., None), _) | (PatKind::Wild, None));
                 let single = workspace_enum(cx, held)
                     .filter(|&adt| !arms.iter().all(catch_all) && unnamed(cx, adt, arms.iter().filter(|arm| arm.guard.is_none()).map(|arm| arm.pat).collect()) == 1)
                     .and_then(|_| arms.iter().rfind(|arm| catch_all(arm)))
                     .map(|arm| arm.hir_id);
-                let (named, caught): (Vec<_>, Vec<_>) = arms
+                let shaped = arms
                     .iter()
-                    .filter(|arm| single != Some(arm.hir_id) && !(raised && relaying(arm)))
-                    .sorted_by_key(|arm| arm.guard.is_some())
-                    .flat_map(|arm| {
+                    .filter(|arm| single != Some(arm.hir_id) && !(raised && relaying(arm, error)))
+                    .map(|arm| (arm, shape(cx, arm.pat).collect_vec()))
+                    .collect_vec();
+                let (named, caught): (Vec<_>, Vec<_>) = shaped
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, (arm, parts))| {
                         let mixed = matches!(arm.pat.kind, PatKind::Or(alternatives @ [_, _, ..]) if alternatives.iter().any(is_wild));
-                        shape(cx, arm.pat).filter(move |found| found.as_ref().is_left_or(|(position, _)| arm.guard.is_none() && !(mixed && position.is_empty())))
+                        parts.iter().filter_map(move |(position, part)| match *part {
+                            Pattern::Variant { adt, .. } if owned_enum(cx, adt) => Some(Either::Left((index, position, adt))),
+                            Pattern::CatchAll(span) if arm.guard.is_none() && !(mixed && position.is_empty()) => Some(Either::Right((index, position, span))),
+                            _ => None,
+                        })
                     })
                     .partition_map(identity);
-                let covering = caught.into_iter().filter_map(|(position, span)| {
-                    let mut enums = named.iter().filter(|(covered, _)| covered.starts_with(&position));
-                    let adt = enums.try_fold(None, |first, &(_, adt)| (!adt.variant_list_has_applicable_non_exhaustive()).then_some(first.or(Some(adt))))??;
+                let required = LazyCell::new(|| {
+                    shaped
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(index, (_, parts))| {
+                            parts
+                                .iter()
+                                .filter(|(_, part)| matches!(part, Pattern::Variant { required: Some(_), .. } | Pattern::Scalar(..)))
+                                .map(move |(position, part)| ((index, position.as_slice()), part))
+                        })
+                        .collect::<FxHashMap<_, _>>()
+                });
+                let covering = caught.into_iter().filter_map(|(index, position, span)| {
+                    let mut enums = named.iter().filter(|&&(other, covered, _)| {
+                        covered.starts_with(position)
+                            && (index == other
+                                || !shaped[index].1.iter().any(|(scope, part)| match (part, required.get(&(other, scope.as_slice()))) {
+                                    (Pattern::Variant { adt, required: Some(variant) }, Some(Pattern::Variant { adt: owner, required: Some(selected) })) =>
+                                        owner == adt && selected != variant,
+                                    (Pattern::Scalar(ty, literal), Some(Pattern::Scalar(other_ty, other))) => ty == other_ty && literal != other,
+                                    _ => false,
+                                }))
+                    });
+                    let adt = enums.try_fold(None, |first, &(_, _, adt)| (!adt.variant_list_has_applicable_non_exhaustive()).then_some(first.or(Some(adt))))??;
                     Some((adt, span))
                 });
                 for (adt, span) in covering {

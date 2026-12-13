@@ -38,8 +38,8 @@ internal sealed record RuntimeEffect {
 
     // --- [STATE]
 
-    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) =>
-        (Program, Reads, Colors, Floats, Children) = (program, reads, colors, floats, children);
+    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children)
+        => (Program, Reads, Colors, Floats, Children) = (program, reads, colors, floats, children);
 
     private SKRuntimeEffect Program { get; }
     private Seq<Uniform> Reads { get; }
@@ -55,8 +55,8 @@ internal sealed record RuntimeEffect {
 
     // --- [VALIDATION]
 
-    internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) =>
-        compile(sksl, out string errors) switch {
+    internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children)
+        => compile(sksl, out string errors) switch {
             null => Fault.Of(UIReason.Refused, errors),
             var program => Declared(program, colors, floats, children).MapFail(refused => {
                 program.Dispose();
@@ -82,8 +82,8 @@ internal sealed record RuntimeEffect {
 
     // --- [BINDING]
 
-    internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) =>
-        Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (pair.Key, color))).As().Bind(colors => {
+    internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build)
+        => Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (pair.Key, color))).As().Bind(colors => {
             SKRuntimeEffectChildren bound = new(Program);
             try {
                 return Children.AsIterable().ToSeq().TraverseM(pair => pair.Value.Shader(target).Map(made => {
@@ -139,8 +139,8 @@ public sealed partial class FilterFunction {
 
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(full, Matrix4x4.Identity, 1f - float.Min(amount, 1f));
 
-    private static Func<float, SKImageFilter?, SKColorSpace, SKImageFilter> Matrixed(Func<float, Matrix4x4> affine) =>
-        (amount, input, target) => {
+    private static Func<float, SKImageFilter?, SKColorSpace, SKImageFilter> Matrixed(Func<float, Matrix4x4> affine)
+        => (amount, input, target) => {
             Matrix4x4 rows = affine(amount);
             using SKColorFilter color = target.ColorMatrix([
                 rows.M11, rows.M12, rows.M13, 0f, rows.M41,
@@ -169,8 +169,8 @@ public abstract partial record Filter {
 
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
-    internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target) =>
-        filters.Fold(Option<SKImageFilter>.None, (input, filter) =>
+    internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target)
+        => filters.Fold(Option<SKImageFilter>.None, (input, filter) =>
             filter.Built(target, input.ValueUnsafe()).Map(built => {
                 input.Filter(held => !ReferenceEquals(held, built)).Iter(static held => held.Dispose());
                 return built;
@@ -205,8 +205,8 @@ public abstract partial record Filter {
 
         internal override bool Pointing => Source.Pointing;
 
-        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
-            Source.Shader(target).Map(map => {
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
+            => Source.Shader(target).Map(map => {
                 using SKShader owned = map;
                 using SKImageFilter displacement = SKImageFilter.CreateShader(owned);
                 return SKImageFilter.CreateDisplacementMapEffect(SKColorChannel.R, SKColorChannel.G, Scale, displacement, input);
@@ -216,15 +216,15 @@ public abstract partial record Filter {
     public sealed record Lit(SKPoint3 Direction, ColorValue Light, float SurfaceScale, float Strength) : Filter {
         public Option<float> Shine { get; init; }
 
-        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
-            target.Resolve(Light).Map(light => Shine.Match(
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
+            => target.Resolve(Light).Map(light => Shine.Match(
                 Some: shine => SKImageFilter.CreateDistantLitSpecular(Direction, (SKColor)light, SurfaceScale, Strength, shine, input),
                 None: () => SKImageFilter.CreateDistantLitDiffuse(Direction, (SKColor)light, SurfaceScale, Strength, input)));
     }
 
     public sealed record Magnify(float Zoom, float Inset) : Filter {
-        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
-            SKImageFilter.CreateMagnifier(target.Frame, Zoom, Inset, new SKSamplingOptions(SKFilterMode.Linear), input);
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
+            => SKImageFilter.CreateMagnifier(target.Frame, Zoom, Inset, new SKSamplingOptions(SKFilterMode.Linear), input);
     }
 
     public sealed record Convolve : Filter {
@@ -235,11 +235,11 @@ public abstract partial record Filter {
         public float Gain { get; }
         public float Bias { get; }
 
-        public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias) =>
-            Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count)).Map(_ => new Convolve(size, kernel, gain, bias));
+        public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias)
+            => Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count)).Map(_ => new Convolve(size, kernel, gain, bias));
 
-        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
-            SKImageFilter.CreateMatrixConvolution(Size, [.. Kernel], Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2), SKShaderTileMode.Clamp, convolveAlpha: false, input);
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
+            => SKImageFilter.CreateMatrixConvolution(Size, [.. Kernel], Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2), SKShaderTileMode.Clamp, convolveAlpha: false, input);
     }
 
     public sealed record Effect : Filter {
@@ -253,11 +253,11 @@ public abstract partial record Filter {
 
         internal override bool Pointing => _effect.Pointing;
 
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default) =>
-            RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, floats, children).Map(static effect => new Effect(effect));
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default)
+            => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, floats, children).Map(static effect => new Effect(effect));
 
-        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) =>
-            _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))
+        private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
+            => _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))
                 .Map(filter => {
                     using SKColorFilter owned = filter;
                     return SKImageFilter.CreateColorFilter(owned, input);
@@ -273,8 +273,8 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     private static readonly SKColorF s_probe = new(0f, 0f, 0f, 1f);
     private static readonly ConcurrentDictionary<Seq<Shadow>, float> s_outsets = new();
 
-    internal static float Outset(Seq<Shadow> shadows) =>
-        s_outsets.GetOrAdd(shadows, static held => held.Filter(static shadow => !shadow.Inside).Map(static shadow => Filter.Reach(shadow.Filtered(s_probe, PaintTarget.s_probe.Space))).Max(0f));
+    internal static float Outset(Seq<Shadow> shadows)
+        => s_outsets.GetOrAdd(shadows, static held => held.Filter(static shadow => !shadow.Inside).Map(static shadow => Filter.Reach(shadow.Filtered(s_probe, PaintTarget.s_probe.Space))).Max(0f));
 
     public float X { get; init; }
     public float Y { get; init; }

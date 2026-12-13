@@ -73,7 +73,7 @@ public static class Linetypes {
         Seq<Point2d> points = [new Point2d(0d, startWidth), .. waist.ToSeq(), new Point2d(1d, endWidth)];
         return new(
             Step.Of<Linetype>(row => {
-                row.SetTaper(startWidth, waist.IfNone(Point2d.Unset), endWidth);
+                waist.Match(Some: point => row.SetTaper(startWidth, point, endWidth), None: () => row.SetTaper(startWidth, endWidth));
                 return Held(row);
             }),
             Some(Held));

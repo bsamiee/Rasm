@@ -37,12 +37,12 @@ public sealed partial class ColorChart {
 
     public int Rows => D50.Count / Columns;
 
-    public static Fin<ColorChart> Validated(int columns, int neutral, Seq<Vector3> d50) =>
-        (Fault.Unless(columns > 0 && d50.Count % columns is 0 && neutral >= 0 && neutral < d50.Count, ImagingReason.Degenerate, (columns, neutral, d50.Count)), Finite(d50))
+    public static Fin<ColorChart> Validated(int columns, int neutral, Seq<Vector3> d50)
+        => (Fault.Unless(columns > 0 && d50.Count % columns is 0 && neutral >= 0 && neutral < d50.Count, ImagingReason.Degenerate, (columns, neutral, d50.Count)), Finite(d50))
             .Apply((_, _) => new ColorChart(columns, neutral, d50)).As();
 
-    internal static Fin<Seq<Unit>> Finite(Seq<Vector3> patches) =>
-        patches.Map(static (patch, index) => (Patch: patch, Index: index))
+    internal static Fin<Seq<Unit>> Finite(Seq<Vector3> patches)
+        => patches.Map(static (patch, index) => (Patch: patch, Index: index))
             .Traverse(static entry => Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(entry.Patch)), ImagingReason.Range, entry.Patch, entry.Index)).As();
 }
 
@@ -52,13 +52,13 @@ public sealed partial class ChartSamples {
     public Gamut Gamut { get; }
     public Seq<Vector3> Patches { get; }
 
-    public static ChartSamples Reference(ColorChart chart, Gamut gamut) =>
-        Gamut.Columns(new(xyzConfig: XyzConfiguration.D50), ColourSpace.Xyz, gamut.Configuration, ColourSpace.RgbLinear) switch {
+    public static ChartSamples Reference(ColorChart chart, Gamut gamut)
+        => Gamut.Columns(new(xyzConfig: XyzConfiguration.D50), ColourSpace.Xyz, gamut.Configuration, ColourSpace.RgbLinear) switch {
             var matrix => new(chart, gamut, chart.D50.Map(xyz => Vector3.Transform(xyz, matrix))),
         };
 
-    public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches) =>
-        (Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count), ColorChart.Finite(patches))
+    public static Fin<ChartSamples> Validated(ColorChart chart, Gamut gamut, Seq<Vector3> patches)
+        => (Fault.Unless(patches.Count == chart.D50.Count, ImagingReason.Miscounted, patches.Count), ColorChart.Finite(patches))
             .Apply((_, _) => new ChartSamples(chart, gamut, patches)).As();
 }
 
@@ -70,8 +70,8 @@ public abstract partial record ChartPlacement {
     public FrameQuad Quad { get; }
     public float Footprint { get; }
 
-    public Seq<Seq<Vector2>> Footprints =>
-        toSeq(Range(0, Chart.D50.Count)).Map(patch => Seq(Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY)
+    public Seq<Seq<Vector2>> Footprints
+        => toSeq(Range(0, Chart.D50.Count)).Map(patch => Seq(Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY)
             .Map(corner => (Vector2.Lerp(new Vector2(0.5f), corner, Footprint) + new Vector2(patch % Chart.Columns, patch / Chart.Columns)) / new Vector2(Chart.Columns, Chart.Rows))
             .Map(point => Vector4.Transform(point, Quad.Homography))
             .Map(static at => at.AsVector2() / at.W));
@@ -99,8 +99,8 @@ public abstract partial record ChartPlacement {
     public sealed record Flat : ChartPlacement {
         private Flat(ColorChart chart, FrameQuad quad, float footprint) : base(chart, quad, footprint) { }
 
-        public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint) =>
-            Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
+        public static Fin<Flat> Validated(ColorChart chart, FrameQuad quad, float footprint)
+            => Fault.Unless(footprint is > 0f and <= 1f, ImagingReason.Range, footprint).Map(_ => new Flat(chart, quad, footprint));
 
         public static Fin<Flat> Centered(ColorChart chart, RectangleF bounds, float share, float footprint) {
             float aspect = (float)chart.Columns / chart.Rows;

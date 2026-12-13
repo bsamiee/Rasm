@@ -52,11 +52,11 @@ test('has zero axe violations on visible toast in both offered and plain states'
     await assertZeroAxe(page);
 });
 
-test('incurs zero cumulative layout shift when showing and hiding the toast', async ({ page, open, extension, toast, hold }) => {
+test('keeps the host page layout stable when showing and hiding the toast', async ({ page, open, extension, toast, hold }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open('/cls', '<main><h1>Layout stability</h1><p>Stable body</p></main>', REFUSED);
 
-    await Budgets.assertZeroCls(page, async () => {
+    await Budgets.assertStableLayout(page, async () => {
         await extension.act(page);
         await expect(toast).toBeVisible();
         await hold.seek(4000);

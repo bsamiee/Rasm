@@ -12,8 +12,8 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT = { 'package.json': '{"name":"repo","workspaces":["libs/*","packages/*"]}' };
-const LIB = { ...ROOT, 'libs/lib/package.json': '{"name":"lib"}' };
+const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*"]}' };
+const LIB = { ...ROOT, 'libs/lib/package.json': '{"name":"lib","type":"module"}' };
 const LOADS = 'tmp/loads';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,9 +46,9 @@ describe('test inference reused across graph runs', () => {
             before: {
                 'vitest.config.ts':
                     "import { globSync, readFileSync } from 'node:fs';\nimport { dirname } from 'node:path';\n\nexport default { test: { projects: globSync('packages/*/package.json', { cwd: import.meta.dirname }).map((file) => ({ test: { name: JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf-8')).name, root: dirname(file) } })) } };\n",
-                'packages/a/package.json': '{"name":"a"}',
+                'packages/a/package.json': '{"name":"a","type":"module"}',
             },
-            files: { 'packages/b/package.json': '{"name":"b"}' },
+            files: { 'packages/b/package.json': '{"name":"b","type":"module"}' },
         },
         { case: 'project.json joins folder of config that held no project', before: { 'tools/a/vitest.config.ts': 'export default {};\n' }, files: { 'tools/a/project.json': '{"name":"a"}' } },
     ])('infers from warm cache what cold read infers after $case', async ({ before, files }, { workspace }) => {
@@ -64,7 +64,7 @@ describe('test inference reused across graph runs', () => {
     });
 
     it('reuses the inferred targets of a root configuration while a file it never reads changes', async ({ workspace }) => {
-        await workspace.write({ ...ROOT, [LOADS]: '', 'vitest.config.ts': `${counted('.')}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{"name":"a"}' }).graph(plugin);
+        await workspace.write({ ...ROOT, [LOADS]: '', 'vitest.config.ts': `${counted('.')}export default { test: { projects: ['packages/*'] } };\n`, 'packages/a/package.json': '{"name":"a","type":"module"}' }).graph(plugin);
 
         expect(loads(workspace.root)).toBeGreaterThan(0);
 
@@ -162,7 +162,7 @@ describe('test hashes the files a run loads outside its project', () => {
         const graph = await workspace
             .write({
                 ...LIB,
-                'package.json': '{"name":"repo","workspaces":["libs/*"],"nx":{}}',
+                'package.json': '{"name":"repo","type":"module","workspaces":["libs/*"],"nx":{}}',
                 'libs/lib/unused.mts': '',
                 'libs/lib/settings.ts': "export const include = ['*.test.ts'];\n",
                 'vitest.config.ts': "import { include } from './libs/lib/settings.ts';\n\nexport default { test: { include } };\n",
@@ -249,8 +249,8 @@ describe('test hashes the files a run loads outside its project', () => {
             .write({
                 ...ROOT,
                 'vitest.config.ts': "export default { test: { projects: [{ test: { name: 'a', root: 'packages/a' } }, { test: { name: 'b', root: 'packages/b' }, plugins: [{ name: 'loads', config: async () => { await import('./packages/b/loaded.ts'); } }] }] } };\n",
-                'packages/a/package.json': '{"name":"a"}',
-                'packages/b/package.json': '{"name":"b"}',
+                'packages/a/package.json': '{"name":"a","type":"module"}',
+                'packages/b/package.json': '{"name":"b","type":"module"}',
                 'packages/b/loaded.ts': 'export {};\n',
             })
             .graph(plugin);
@@ -267,7 +267,7 @@ describe('test hashes the output files of the codegen tasks it depends on', () =
             .write({
                 ...ROOT,
                 '.gitignore': 'generated\n',
-                'libs/lib/package.json': '{"name":"lib","nx":{"targets":{"codegen":{"command":"echo","outputs":["{projectRoot}/generated"]}}}}',
+                'libs/lib/package.json': '{"name":"lib","type":"module","nx":{"targets":{"codegen":{"command":"echo","outputs":["{projectRoot}/generated"]}}}}',
                 'libs/lib/generated/data.json': '{"rows":1}\n',
                 'libs/lib/vitest.config.ts': 'export default {};\n',
             })

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
@@ -64,6 +65,9 @@ public class SheetBenchmarks {
         Seq<Option<string>> zones = toSeq(_probes).Map(probe => sheet.Locate(probe.X, probe.Y)).Strict();
         Seq<FrameMark> frame = Frame();
         DigestValidator.Require(Case.Name, zones.Exists(static zone => zone.IsSome) && zones.Exists(static zone => zone.IsNone) && frame.Exists(static mark => mark is FrameMark.Label));
-        return (DraftingFixtures.Digest(Case.Name, zones.Map(static zone => zone.IfNone("-"))), DraftingFixtures.Digest(Case.Name, frame.Map(static mark => mark.ToString())));
+        DigestValidator.RequireEqual(Case.Name, zones.Somes().Sum(static label => label.Length), Locate());
+        return (DraftingFixtures.Digest(Case.Name, zones.Map(static (zone, index) => zone.Map(label =>
+                string.Create(CultureInfo.InvariantCulture, $"{index}:{label}"))).Somes()),
+            DraftingFixtures.Digest(Case.Name, frame.Map(static mark => mark.ToString())));
     }
 }

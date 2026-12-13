@@ -62,17 +62,19 @@ public sealed partial class OutputDepth {
         });
     }
 
-    private static OutputDepth Floating<T>() where T : unmanaged, IFloatingPointIeee754<T> =>
-        new(string.Create(CultureInfo.InvariantCulture, $"float{8 * Unsafe.SizeOf<T>()}"), 8 * Unsafe.SizeOf<T>(), None,
+    private static OutputDepth Floating<T>() where T : unmanaged, IFloatingPointIeee754<T>
+        => new(string.Create(CultureInfo.InvariantCulture, $"float{8 * Unsafe.SizeOf<T>()}"), 8 * Unsafe.SizeOf<T>(), None,
             static (samples, destination) => TensorPrimitives.ConvertSaturating(samples, MemoryMarshal.Cast<byte, T>(destination)));
 
     private static void Packed(ReadOnlySpan<float> codes, Span<byte> destination, int bits) {
         (ulong held, int filled, int at) = (0UL, 0, 0);
-        foreach (float code in codes) {
+        foreach (float code in codes)
+        {
             (ulong word, int pending) = ((held << bits) | ulong.CreateSaturating(code), filled + bits);
             BinaryPrimitives.WriteUInt16BigEndian(destination[at..], (ushort)(((word << 16) >> pending) & ushort.MaxValue));
             (held, filled, at) = (word, pending & 7, at + (pending >> 3));
         }
+
         destination.Slice(at, (filled + 7) >> 3).Fill((byte)((held << (8 - filled)) & byte.MaxValue));
     }
 }

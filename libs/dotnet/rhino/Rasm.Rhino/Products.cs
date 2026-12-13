@@ -72,7 +72,7 @@ public static class Products {
 
     internal static IO<T> Scoped<T>(
         Func<T> call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)
-        => use(() => new RiskyAction(member, file, caller, line)).Bind(risky => IO.lift(call)).Bracket();
+        => use(() => new RiskyAction(member, file, caller, line)).Bind(_ => IO.lift(call)).Bracket();
 
     internal static IO<Unit> Scoped(
         Action call, [CallerArgumentExpression(nameof(call))] string member = "", [CallerFilePath] string file = "", [CallerMemberName] string caller = "", [CallerLineNumber] int line = 0)

@@ -1,15 +1,16 @@
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sugg::{Sugg, make_binop};
+use clippy_utils::ty::implements_trait;
 use clippy_utils::{fn_def_id, get_parent_expr, sym};
 use itertools::Itertools as _;
 use rustc_ast::BinOpKind;
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::adjustment::Adjust;
+use rustc_middle::ty::{self, adjustment::Adjust};
 use rustc_span::Symbol;
 
-use super::iterator_method;
 use crate::{associated_trait, emit, expanded_externally, impl_owner, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -26,10 +27,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let ExprKind::MethodCall(_, operation, [], _) | ExprKind::Call(_, [operation]) = cloned.kind
             && let ExprKind::MethodCall(_, set, [other], _) | ExprKind::Call(_, [set, other]) = operation.kind
             && let [Some(collect), Some(clone), Some(method)] = [expr, cloned, operation].map(|call| fn_def_id(cx, call))
-            && tcx.item_name(collect) == sym::collect
-            && matches!(tcx.item_name(clone), sym::copied | sym::cloned)
-            && iterator_method(cx, expr)
-            && iterator_method(cx, cloned)
+            && collect.is_diag_item(cx, sym::iterator_collect_fn)
             && associated_trait(tcx, method).is_none()
             && matches!(impl_owner(tcx, method).opt_diag_name(cx), Some(sym::BTreeSet | sym::HashSet))
             && let name = tcx.item_name(method)
@@ -37,6 +35,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .into_iter()
                 .find(|&(written, _)| name == Symbol::intern(written))
             && typeck.expr_ty(expr) == typeck.expr_ty_adjusted(set).peel_refs()
+            && let ty::Adt(_, arguments) = typeck.expr_ty(expr).kind()
+            && (clone.is_diag_item(cx, sym::iter_cloned)
+                || clone.is_diag_item(cx, sym::iter_copied)
+                    && tcx.lang_items().get(LangItem::TrivialClone).is_some_and(|trivial| implements_trait(cx, arguments.type_at(0), trivial, &[])))
             && !expanded_externally(cx, expr.span)
         {
             let ctxt = expr.span.ctxt();

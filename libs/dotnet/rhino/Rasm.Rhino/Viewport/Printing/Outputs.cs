@@ -135,7 +135,7 @@ public static class Outputs {
         => source.Switch(
             doc,
             printed: static (document, printed) => Pages(document, printed.Source).Map(static pages => pages.Map(static page =>
-                use(page.Settings).Bind(settings => Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), settings.Resolution)))),
+                use(page.Settings).Bind(static settings => Captured(Products.Of(() => ViewCapture.CaptureToBitmap(settings)), settings.Resolution)))),
             screen: static (document, screen) => Views(document, screen.Set, view => Products.Of(() => screen.Capture.CaptureToBitmap(view))),
             mode: static (document, mode) => Views(document, mode.Set, view => Displayed(view, mode)),
             posed: static (document, posed) => IO.pure(posed.Poses.Map(pose => Captured(Viewports.With(document, posed.Viewport, row => Cameras.Within(
@@ -147,7 +147,7 @@ public static class Outputs {
 
     private static IO<System.Drawing.Bitmap> Displayed(RhinoView view, RasterSource.Mode mode)
         => DisplayModes.With(mode.Id, description =>
-            IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes))).Bind(edited => Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))));
+            IO.lift(() => mode.Edits.Iter(edit => edit(description.DisplayAttributes))).Bind(_ => Products.Of(() => view.CaptureToBitmap(mode.Pixels.IfNone(() => view.ActiveViewport.Size), description.DisplayAttributes))));
 
     private static IO<Seq<IO<(System.Drawing.Bitmap Bitmap, Option<double> Density)>>> Views(RhinoDoc doc, ViewportSet set, Func<RhinoView, IO<System.Drawing.Bitmap>> capture)
         => Viewports.Resolve(doc, set).Map(rows => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Map(view => Captured(capture(view))).Strict());

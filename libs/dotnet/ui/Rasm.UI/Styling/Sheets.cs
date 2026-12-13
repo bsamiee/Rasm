@@ -33,8 +33,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public HashMap<StyleRole, ViewStyle> Within { get; init; }
     public HashMap<Metric, float> Metrics { get; init; }
 
-    public ViewStyle Combine(ViewStyle rhs) =>
-        new() {
+    public ViewStyle Combine(ViewStyle rhs)
+        => new() {
             Fills = rhs.Fills | Fills,
             Strokes = rhs.Strokes | Strokes,
             Text = rhs.Text | Text,
@@ -403,8 +403,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [ROWS]
 
-    private static ColorValue.Host Chrome(StyleRole role, Channel channel, float alpha = 1f, Option<StyleState> state = default, Option<Interaction> interaction = default) =>
-        new(new Token(role, channel) { State = state, Interaction = interaction }) { Alpha = new Fraction(alpha) };
+    private static ColorValue.Host Chrome(StyleRole role, Channel channel, float alpha = 1f, Option<StyleState> state = default, Option<Interaction> interaction = default)
+        => new(new Token(role, channel) { State = state, Interaction = interaction }) { Alpha = new Fraction(alpha) };
 
     private static ColorValue.Fixed Fixed(Unicolour color, float alpha) => new(color) { Alpha = new Fraction(alpha) };
 
@@ -418,18 +418,18 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     private static Seq<Shadow> Lifted(float weight) => [new Shadow(Fixed(Css.Black, 0.12f * weight), Blur: 1f), new Shadow(Fixed(Css.Black, 0.14f * weight), Blur: 4f) { Y = 4f }];
 
-    private static ViewStyle Glyph(string geometry, ColorValue color) =>
-        ViewStyle.Unpainted with { Shape = new Shape.Icon(IconSet.Lucide, Shape.Outlined.Validated(geometry).ThrowIfFail()), Fills = Solid(color) };
+    private static ViewStyle Glyph(string geometry, ColorValue color)
+        => ViewStyle.Unpainted with { Shape = new Shape.Icon(IconSet.Lucide, Shape.Outlined.Validated(geometry).ThrowIfFail()), Fills = Solid(color) };
 
-    private static ViewStyle Ruled(float resting, float enhanced) =>
-        new() {
+    private static ViewStyle Ruled(float resting, float enhanced)
+        => new() {
             Fills = Seq<Material>(),
             Strokes = Seq(new Stroke(Fixed(Css.White, resting)) { Cap = SKStrokeCap.Butt }),
             States = HashMap((StyleState.IncreaseContrast, new ViewStyle { Strokes = Seq(new Stroke(Fixed(Css.White, enhanced)) { Cap = SKStrokeCap.Butt }) })),
         };
 
-    private static HashMap<Interaction, ColorValue> StateLayers(ColorValue from, ColorValue to) =>
-        toHashMap(toSeq(Interaction.Items).Choose(interaction => interaction.Emphasis.Map(emphasis => (interaction, (ColorValue)new ColorValue.Mixed(from, to, emphasis) { Space = ColourSpace.Rgb }))));
+    private static HashMap<Interaction, ColorValue> StateLayers(ColorValue from, ColorValue to)
+        => toHashMap(toSeq(Interaction.Items).Choose(interaction => interaction.Emphasis.Map(emphasis => (interaction, (ColorValue)new ColorValue.Mixed(from, to, emphasis) { Space = ColourSpace.Rgb }))));
 
     private static HashMap<StyleState, ViewStyle> Emphasized(ViewStyle style) => HashMap((StyleState.Selected, style), (StyleState.Highlighted, style));
 

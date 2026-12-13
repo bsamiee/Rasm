@@ -78,7 +78,7 @@ internal sealed class HostedSection : IDisposable {
 
     // --- [RELEASE]
 
-    public void Dispose() => _hosted.Release();
+    public void Dispose() => _hosted.Dispose();
 }
 
 internal sealed class HeaderButtons(Control section, Seq<CommandAppearance> appearances, Func<int, IO<Unit>> click) : IHeaderButtonHandler {
@@ -167,15 +167,15 @@ internal sealed class SectionHolder : EtoCollapsibleSectionHolder2 {
 
     internal static IO<SectionHolder> Hold(HolderRow holder, RowScope scope)
         => from stack in use(() => new SectionHolder(holder.Fill.Map(_ => holder.Above.Count)), Detached)
-        from sections in holder.Sections.TraverseM(row => IO.lift(() => stack.Add(new DefinedSection(row, row.Identity.GUID, expanded: true, _ => ViewBody.Realize(row, row.Actions, scope))))).As()
-        from fitted in IO.lift(stack.Fit)
-        select stack;
+           from sections in holder.Sections.TraverseM(row => IO.lift(() => stack.Add(new DefinedSection(row, row.Identity.GUID, expanded: true, _ => ViewBody.Realize(row, row.Actions, scope))))).As()
+           from fitted in IO.lift(stack.Fit)
+           select stack;
 
     internal static IO<SectionHolder> Disclose(ContainerRow.Disclosure disclosure, RowScope scope)
         => from stack in use(static () => new SectionHolder(None), Detached)
-        let row = new View.Section { Identity = typeof(SectionHolder), Caption = disclosure.Caption, Children = toSeq(disclosure.Body) }
-        from added in IO.lift(() => stack.Add(new DefinedSection(row, UUIDNext.Uuid.NewNameBased(Session.PlugIn.Id, disclosure.Caption), disclosure.Expanded, _ => ViewBody.Disclosed(row, scope))))
-        select stack;
+           let row = new View.Section { Identity = typeof(SectionHolder), Caption = disclosure.Caption, Children = toSeq(disclosure.Body) }
+           from added in IO.lift(() => stack.Add(new DefinedSection(row, UUIDNext.Uuid.NewNameBased(Session.PlugIn.Id, disclosure.Caption), disclosure.Expanded, _ => ViewBody.Disclosed(row, scope))))
+           select stack;
 
     private static void Detached(SectionHolder stack) {
         toSeq(stack.Sections).Strict().Iter(stack.Remove);
@@ -230,29 +230,29 @@ public static class SectionCommands {
 
     private static IO<Seq<Seq<Command<Invoke>>>> Listing(HistoryBinding history, RowScope scope)
         => from held in history.History
-        let pastes = Clipboard.Instance.ContainsText
-        from zone in IO.lift(() => history.Clock.ToZonedClock().Zone)
-        let stamp = LocalDateTimePattern.Create("g", LocalText.Culture)
-        select Seq(
-            held.Done.Head.Map(entry => Ran("section-undo", LocalText.Of("Undo {0}", Described(entry)).Local, Heard(history.Undo, scope))).ToSeq()
-                + held.Undone.Head.Map(entry => Ran("section-redo", LocalText.Of("Redo {0}", Described(entry)).Local, Heard(history.Redo, scope))).ToSeq(),
-            Seq(Ran("section-copy", "Copy values", DataTransfer.Copy(history.Group, None, scope)))
-                + Seq(Ran("section-paste", "Paste values", DataTransfer.Paste(history.Group, None, scope))).Filter(_ => pastes),
-            Seq(Ran("section-clear", "Clear history", history.Clear)).Filter(_ => !(held.Done.IsEmpty && held.Undone.IsEmpty))
-                + Seq<Command<Invoke>>(new CommandAppearance("section-restore", "Restore") switch {
-                    var restore => new Command<Invoke>.Menu(restore, [held.Done.Map(entry => Ran(
+           let pastes = Clipboard.Instance.ContainsText
+           from zone in IO.lift(() => history.Clock.ToZonedClock().Zone)
+           let stamp = LocalDateTimePattern.Create("g", LocalText.Culture)
+           select Seq(
+               held.Done.Head.Map(entry => Ran("section-undo", LocalText.Of("Undo {0}", Described(entry)).Local, Heard(history.Undo, scope))).ToSeq()
+                   + held.Undone.Head.Map(entry => Ran("section-redo", LocalText.Of("Redo {0}", Described(entry)).Local, Heard(history.Redo, scope))).ToSeq(),
+               Seq(Ran("section-copy", "Copy values", DataTransfer.Copy(history.Group, None, scope)))
+                   + Seq(Ran("section-paste", "Paste values", DataTransfer.Paste(history.Group, None, scope))).Filter(_ => pastes),
+               Seq(Ran("section-clear", "Clear history", history.Clear)).Filter(_ => !(held.Done.IsEmpty && held.Undone.IsEmpty))
+                   + Seq<Command<Invoke>>(new CommandAppearance("section-restore", "Restore") switch {
+                       var restore => new Command<Invoke>.Menu(restore, [held.Done.Map(entry => Ran(
                         string.Create(CultureInfo.InvariantCulture, $"{restore.Name}-{entry.Serial}"),
                         LocalText.Of("{0} at {1}", Described(entry), stamp.Format(entry.At.InZone(zone).LocalDateTime)).Local,
                         Heard(history.Restore(entry.Serial), scope)))]),
-                }).Filter(_ => !held.Done.IsEmpty));
+                   }).Filter(_ => !held.Done.IsEmpty));
 
     private static Command<Invoke> Ran<T>(string name, string caption, IO<T> run)
         => new Command<Invoke>.Run(new CommandAppearance(name, caption), new Invoke.Effect(_ => run.Map(unit)));
 
     private static IO<ValueDiff> Heard(IO<ValueDiff> step, RowScope scope)
         => from diff in step
-        from changed in scope.Changed(toSeq(diff.Changes.Keys))
-        select diff;
+           from changed in scope.Changed(toSeq(diff.Changes.Keys))
+           select diff;
 
     private static string Described(HistoryEntry entry)
         => toSeq(entry.Diff.Changes.Keys) switch {

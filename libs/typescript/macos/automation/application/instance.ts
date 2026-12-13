@@ -1,4 +1,4 @@
-import { Array, Filter, Function, Option, Record, Schema, Struct } from 'effect';
+import { Array, Filter, Function, Record, Schema, Struct } from 'effect';
 import { AutomationError } from '#/errors';
 import { Element } from '#/interface/element';
 import { omitDefault } from '#/omit-default';
@@ -37,60 +37,54 @@ const spent = {
         Schema.Finite,
     ),
 };
-class Usage extends Schema.Opaque<Usage>()(
-    Schema.Struct({
-        ...spent,
-        ...Struct.Record(['footprint', 'peakFootprint', 'intervalPeakFootprint', 'resident', 'wired', 'virtual', 'neuralFootprint', 'peakNeuralFootprint', 'intervalPeakNeuralFootprint', 'conclaveFootprint'], Schema.ByteSizeFromNumber),
-        uptime: Schema.DurationFromMillis,
-        executableUUID: Schema.String.check(Schema.isGUID()),
-        runsReslide: Schema.Boolean,
-        ...Struct.Record(['threads', 'runningThreads', 'priority', 'descriptors'], Schema.Int),
-    }),
-) {}
-class UsageInterval extends Schema.Opaque<UsageInterval>()(Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...spent, end: Usage })) {}
-class Report extends Schema.Opaque<Report>()(
-    Schema.Struct({
-        url: Schema.URL,
-        kind: Schema.Literals(['crash', 'hang', 'diag', 'spin']),
-        date: Schema.DateTimeUtcFromString,
-        pid: Schema.Int,
-        launched: Schema.optionalKey(Schema.DateTimeUtcFromString),
-        name: Schema.optionalKey(Schema.String),
-        executable: Schema.optionalKey(Schema.String),
-        coalition: Schema.optionalKey(Schema.String),
-        bundleIdentifier: Schema.optionalKey(Schema.String),
-        event: Schema.optionalKey(Schema.String),
-        exception: Schema.optionalKey(Schema.Struct({ type: Schema.String, signal: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String), rawCodes: Schema.Finite.pipe(Schema.Array, Schema.optionalKey) })),
-        termination: Schema.optionalKey(
-            Schema.Struct({
-                namespace: Schema.String,
-                code: Schema.optionalKey(Schema.Finite),
-                indicator: Schema.optionalKey(Schema.String),
-                byProc: Schema.optionalKey(Schema.String),
-                reasons: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-                details: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-            }),
-        ),
-        applicationSpecificInformation: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
-        virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
-        faultingThread: Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey),
-    }),
-) {}
-class Window extends Schema.Opaque<Window>()(
-    Schema.Struct({
-        number: Element.WindowNumber,
-        title: Schema.optionalKey(Schema.String),
-        frame: Element.Frame,
-        onScreen: Schema.Boolean,
-        minimized: omitDefault(Schema.Boolean, false),
-        spaces: omitDefault.list(Schema.Struct({ id: Schema.Natural, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })),
-        container: Schema.optionalKey(Element.Ref),
-        kind: Schema.optionalKey(Element.cases.container.fields.kind),
-        document: Schema.optionalKey(Schema.String),
-        prompting: omitDefault(Schema.Boolean, false),
-        presented: Schema.Boolean,
-    }),
-) {}
+const Usage = Schema.Struct({
+    ...spent,
+    ...Struct.Record(['footprint', 'peakFootprint', 'intervalPeakFootprint', 'resident', 'wired', 'virtual', 'neuralFootprint', 'peakNeuralFootprint', 'intervalPeakNeuralFootprint', 'conclaveFootprint'], Schema.ByteSizeFromNumber),
+    uptime: Schema.DurationFromMillis,
+    executableUUID: Schema.String.check(Schema.isGUID()),
+    runsReslide: Schema.Boolean,
+    ...Struct.Record(['threads', 'runningThreads', 'priority', 'descriptors'], Schema.Int),
+});
+const UsageInterval = Schema.Struct({ cause: Schema.Literals(['running', 'runnable', 'paging', 'reading', 'writing', 'idle']), duration: Schema.DurationFromMillis, ...spent, end: Usage });
+const Report = Schema.Struct({
+    url: Schema.URL,
+    kind: Schema.Literals(['crash', 'hang', 'diag', 'spin']),
+    date: Schema.DateTimeUtcFromString,
+    pid: Schema.Int,
+    launched: Schema.optionalKey(Schema.DateTimeUtcFromString),
+    name: Schema.optionalKey(Schema.String),
+    executable: Schema.optionalKey(Schema.String),
+    coalition: Schema.optionalKey(Schema.String),
+    bundleIdentifier: Schema.optionalKey(Schema.String),
+    event: Schema.optionalKey(Schema.String),
+    exception: Schema.optionalKey(Schema.Struct({ type: Schema.String, signal: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String), message: Schema.optionalKey(Schema.String), rawCodes: Schema.Finite.pipe(Schema.Array, Schema.optionalKey) })),
+    termination: Schema.optionalKey(
+        Schema.Struct({
+            namespace: Schema.String,
+            code: Schema.optionalKey(Schema.Finite),
+            indicator: Schema.optionalKey(Schema.String),
+            byProc: Schema.optionalKey(Schema.String),
+            reasons: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+            details: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        }),
+    ),
+    applicationSpecificInformation: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+    virtualMemoryRegionInfo: Schema.optionalKey(Schema.String),
+    faultingThread: Schema.Struct({ image: Schema.optionalKey(Schema.String), imageOffset: Schema.Finite, symbol: Schema.optionalKey(Schema.String), symbolLocation: Schema.optionalKey(Schema.Finite) }).pipe(Schema.Array, Schema.optionalKey),
+});
+const Window = Schema.Struct({
+    number: Element.WindowNumber,
+    title: Schema.optionalKey(Schema.String),
+    frame: Element.Frame,
+    onScreen: Schema.Boolean,
+    minimized: omitDefault(Schema.Boolean, false),
+    spaces: omitDefault.list(Schema.Struct({ id: Schema.Natural, type: Schema.Natural, shown: Schema.Boolean, display: Schema.optionalKey(Schema.String.check(Schema.isGUID())) })),
+    container: Schema.optionalKey(Element.Ref),
+    kind: Schema.optionalKey(Element.cases.container.fields.kind),
+    document: Schema.optionalKey(Schema.String),
+    prompting: omitDefault(Schema.Boolean, false),
+    presented: Schema.Boolean,
+});
 const ended = {
     detail: Schema.Literals(['memory', 'codeSigning', 'decryption']).pipe(Schema.Array, Schema.optionalKey),
     reportPending: Schema.optionalKey(Schema.Boolean),
@@ -135,7 +129,7 @@ class Instance extends Schema.Opaque<Instance>()(
     static readonly ObservationMode = Schema.Literals(['passive', 'active']);
     static readonly Watched = Instance.pipe(Schema.refine((instance): instance is Instance & { readonly language: string } => instance.language !== undefined, { expected: 'instance with language' }));
     static readonly byInstance = Function.memoize((rows: readonly Instance[]) => Record.fromIterableBy(rows, Struct.get('instance')));
-    static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => !State.isAnyOf(['exited'])(state);
+    static readonly isAlive = ({ state }: Pick<Instance, 'state'>) => state._tag !== 'exited';
     static readonly running = Function.memoize((rows: readonly Instance[]) => Record.filter(Instance.byInstance(rows), Instance.isAlive));
     static readonly runs =
         ({ url }: Pick<Instance, 'url'>) =>
@@ -145,7 +139,7 @@ class Instance extends Schema.Opaque<Instance>()(
         (rows: readonly Instance[], isAttached: (instance: Instance) => boolean) =>
         ({ url, identifier }: Pick<Instance, 'url' | 'identifier'>) => {
             const [own, elsewhere] = Array.partition(
-                Option.getOrElse(Record.get(byIdentifier(rows), identifier), Array.empty),
+                byIdentifier(rows).get(identifier) ?? [],
                 Filter.fromPredicate((each: Instance) => each.url.href === url.href),
             );
             const [held, foreign] = Array.partition(elsewhere, Filter.fromPredicate(isAttached));
@@ -155,8 +149,8 @@ class Instance extends Schema.Opaque<Instance>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const byIdentifier = Function.memoize((rows: readonly Instance[]) => Array.groupBy(Record.values(Instance.running(rows)), Struct.get('identifier')));
+const byIdentifier = Function.memoize((rows: readonly Instance[]) => Map.groupBy(Record.values(Instance.running(rows)), Struct.get('identifier')));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Instance, Report, Usage, UsageInterval, Window };
+export { Instance };

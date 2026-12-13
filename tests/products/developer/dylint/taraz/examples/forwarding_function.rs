@@ -37,9 +37,17 @@ fn fixed(value: u32) -> u32 { scaled(value, 2) }
 
 fn squared(value: u32) -> u32 { scaled(value, value) }
 
-fn borrowed(text: String) -> usize { str::len(&text) } //~ forwarding_function
+fn borrowed(text: String) -> usize { str::len(&text) }
 
 fn trimmed(text: &str) -> &str { text.trim() } //~ forwarding_function
+
+fn parsed(text: &str) -> Result<u32, core::num::ParseIntError> { text.parse() }
+
+fn prefix<const N: usize>(bytes: &[u8]) -> &[u8] { bytes.get(..N).unwrap_or(bytes) }
+
+fn signature_bytes(bytes: &[u8]) -> &[u8] { prefix::<2>(bytes) }
+
+fn relayed_prefix<const N: usize>(bytes: &[u8]) -> &[u8] { prefix::<N>(bytes) } //~ forwarding_function
 
 fn discarded(value: u32) { scaled(value, value); }
 
@@ -72,4 +80,5 @@ async fn main() {
     discarded(5);
     relayed(6);
     black_box(awaited(7).await);
+    black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic")));
 }

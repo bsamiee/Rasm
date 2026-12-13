@@ -12,6 +12,16 @@ use tokio::time::timeout;
 
 use crate::{BOUND, BUFFER, Failure, GRACE, Missing, peer};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+enum StandardStream {
+    Socket,
+    Pipe,
+    File,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[rstest]
@@ -104,45 +114,41 @@ async fn stream_spawn_reports_missing_executable_and_io_cause() -> Result<(), Fa
 }
 
 #[cfg(unix)]
+#[rstest]
+#[case::socket(StandardStream::Socket)]
+#[case::pipe(StandardStream::Pipe)]
+#[case::file(StandardStream::File)]
 #[tokio::test]
-async fn standard_over_socket() -> Result<(), Failure> {
+async fn standard_streams_preserve_binary_bytes_until_eof(#[case] stream: StandardStream) -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (mut child, mut read, mut write) = spawn(peer(folder.path(), "standard"), BUFFER, GRACE)?;
-    let input = b"socket\0payload\xff\n";
-    write.write_all(input).await?;
-    write.shutdown().await?;
-    let mut got = Vec::new();
-    timeout(BOUND, read.read_to_end(&mut got)).await??;
-    assert_eq!(got, input);
-    assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn standard_over_pipes() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut child = peer(folder.path(), "standard").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
-    let input = b"pipe\0payload\xff\n";
-    let mut write = child.stdin.take().ok_or(Failure::Missing(Missing::Stdin))?;
-    write.write_all(input).await?;
-    drop(write);
-    let output = timeout(BOUND, child.wait_with_output()).await??;
-    assert_eq!((output.status.code(), output.stdout.as_slice()), (Some(0), input.as_slice()));
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn standard_over_regular_files() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (source, target) = (folder.path().join("source"), folder.path().join("target"));
-    let input = b"file\0payload\xff\n";
-    fs_err::tokio::write(&source, input).await?;
-    let stdin = fs_err::tokio::File::open(source).await?.into_std().await.into_file();
-    let stdout = fs_err::tokio::File::create(&target).await?.into_std().await.into_file();
-    let mut child = peer(folder.path(), "standard").stdin(stdin).stdout(stdout).spawn()?;
-    assert_eq!(timeout(BOUND, child.wait()).await??.code(), Some(0));
-    assert_eq!(fs_err::tokio::read(target).await?, input);
+    let mut command = peer(folder.path(), "standard");
+    let input = b"stdin\0binary\xff\n";
+    let (status, echoed) = timeout(BOUND, async {
+        match stream {
+            StandardStream::Socket => {
+                let (mut child, mut read, mut write) = spawn(command, BUFFER, GRACE)?;
+                write.write_all(input).await?;
+                write.shutdown().await?;
+                let mut echoed = Vec::new();
+                read.read_to_end(&mut echoed).await?;
+                Ok::<_, Failure>((child.wait().await?, echoed))
+            }
+            StandardStream::Pipe => {
+                let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+                child.stdin.take().ok_or(Failure::Missing(Missing::Stdin))?.write_all(input).await?;
+                child.wait_with_output().await.map(|output| (output.status, output.stdout)).map_err(Failure::from)
+            }
+            StandardStream::File => {
+                let (source, target) = (folder.path().join("source"), folder.path().join("target"));
+                fs_err::tokio::write(&source, input).await?;
+                let stdin = fs_err::tokio::File::open(source).await?.into_std().await.into_file();
+                let stdout = fs_err::tokio::File::create(&target).await?.into_std().await.into_file();
+                let mut child = command.stdin(stdin).stdout(stdout).spawn()?;
+                Ok((child.wait().await?, fs_err::tokio::read(target).await?))
+            }
+        }
+    })
+    .await??;
+    assert_eq!((status.code(), echoed.as_slice()), (Some(0), input.as_slice()), "{stream:?}");
     Ok(())
 }

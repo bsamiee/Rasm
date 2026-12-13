@@ -26,8 +26,8 @@ public abstract partial record Material {
 
     internal virtual Option<SKShader> Shader(PaintTarget target) => None;
 
-    private static SKMatrix Placed(SKRect frame, SKSize natural, Option<Matrix3x2> transform) =>
-        transform.Match(
+    private static SKMatrix Placed(SKRect frame, SKSize natural, Option<Matrix3x2> transform)
+        => transform.Match(
             Some: static held => ((SKMatrix44)new Matrix4x4(held)).Matrix,
             None: () => SKMatrix.CreateScale(frame.Width / natural.Width, frame.Height / natural.Height)).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top));
 
@@ -43,8 +43,8 @@ public abstract partial record Material {
     }
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
-        internal override Option<SKShader> Shader(PaintTarget target) =>
-            Ramp.Dense(target.Resolve, target.Space.GammaIsLinear ? ColourSpace.RgbLinear : ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => Ramp.Dense(target.Resolve, target.Space.GammaIsLinear ? ColourSpace.RgbLinear : ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
     }
 
     public sealed record Drawn : Material {
@@ -58,11 +58,11 @@ public abstract partial record Material {
 
         internal override Seq<GlyphSource> Arts => _effect.Arts;
 
-        public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default) =>
-            RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, floats, children).Map(static effect => new Drawn(effect));
+        public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, Metric> floats = default, HashMap<string, Material> children = default)
+            => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, floats, children).Map(static effect => new Drawn(effect));
 
-        internal override Option<SKShader> Shader(PaintTarget target) =>
-            _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
                 (program, uniforms, children) => program.ToShader(uniforms, children, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top)));
     }
 
@@ -111,8 +111,8 @@ public abstract partial record Material {
 
         internal override Seq<GlyphSource> Arts => [Glyph];
 
-        internal override Option<SKShader> Shader(PaintTarget target) =>
-            target.Art(Glyph).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect.Size, Transform), picture.CullRect));
+        internal override Option<SKShader> Shader(PaintTarget target)
+            => target.Art(Glyph).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect.Size, Transform), picture.CullRect));
     }
 }
 
@@ -125,8 +125,8 @@ public abstract partial record GradientShape {
 
     private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + (frame.Width * (float)at.X), frame.Top + (frame.Height * (float)at.Y));
 
-    private static float Reach(SKRect frame, SKPoint from) =>
-        Seq(new SKPoint(frame.Left, frame.Top), new SKPoint(frame.Right, frame.Top), new SKPoint(frame.Right, frame.Bottom), new SKPoint(frame.Left, frame.Bottom))
+    private static float Reach(SKRect frame, SKPoint from)
+        => Seq(new SKPoint(frame.Left, frame.Top), new SKPoint(frame.Right, frame.Top), new SKPoint(frame.Right, frame.Bottom), new SKPoint(frame.Left, frame.Bottom))
             .Fold(0f, (farthest, corner) => float.Max(farthest, SKPoint.Distance(from, corner)));
 
     // --- [CASES]
@@ -141,18 +141,18 @@ public abstract partial record GradientShape {
     }
 
     public sealed record Radial(UnitPoint Center) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) =>
-            Point(frame, Center) switch { var center => SKShader.CreateRadialGradient(center, Reach(frame, center), colors, colorspace: null, positions, SKShaderTileMode.Clamp) };
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
+            => Point(frame, Center) switch { var center => SKShader.CreateRadialGradient(center, Reach(frame, center), colors, colorspace: null, positions, SKShaderTileMode.Clamp) };
     }
 
     public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) =>
-            SKShader.CreateSweepGradient(Point(frame, Center), colors, colorspace: null, positions, SKShaderTileMode.Clamp, Start, Start + 360f);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
+            => SKShader.CreateSweepGradient(Point(frame, Center), colors, colorspace: null, positions, SKShaderTileMode.Clamp, Start, Start + 360f);
     }
 
     public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions) =>
-            (Point(frame, From), Point(frame, To)) switch {
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
+            => (Point(frame, From), Point(frame, To)) switch {
                 var (start, end) => SKShader.CreateTwoPointConicalGradient(start, (float)FromRadius * Reach(frame, start), end, (float)ToRadius * Reach(frame, end), colors, colorspace: null, positions, SKShaderTileMode.Clamp),
             };
     }

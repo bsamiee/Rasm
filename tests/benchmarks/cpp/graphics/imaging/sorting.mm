@@ -25,9 +25,11 @@ using test::metal::Step;
 
 auto network_of(std::uint32_t width) -> std::vector<std::array<std::uint32_t, 2>> {
     const auto levels = static_cast<std::uint32_t>(std::bit_width(width - 1U));
-    return std::views::iota(0U, levels) | std::views::transform([](std::uint32_t level) {
-        return std::views::iota(0U, level + 1U) | std::views::reverse | std::views::transform([level](std::uint32_t step) { return std::array{1U << (level + 1U), 1U << step}; });
-    }) | std::views::join
+    return std::views::iota(0U, levels)
+           | std::views::transform([](std::uint32_t level) {
+                 return std::views::iota(0U, level + 1U) | std::views::reverse | std::views::transform([level](std::uint32_t step) { return std::array{1U << (level + 1U), 1U << step}; });
+             })
+           | std::views::join
            | std::ranges::to<std::vector>();
 }
 
@@ -59,21 +61,16 @@ auto network_of(std::uint32_t width) -> std::vector<std::array<std::uint32_t, 2>
                 const auto& [settings, stages, keys, even, odd, first, second] = held;
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLTexture> input) {
-                    auto passes = std::vector<Step>{Dispatch{
-                        .entry = "spans",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = settings}},
-                        .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = input}},
-                    }};
-                    passes.append_range(std::views::indices(network.size()) | std::views::transform([&](std::size_t at) {
-                        return Step{Dispatch{
-                            .entry = "image_row_sort",
-                            .grid = padded.size(),
-                            .buffers = {{.index = 0, .buffer = stages, .offset = at * sizeof(network[at])}},
-                            .textures = {{.index = 0, .texture = pair[at % 2U]}, {.index = 1, .texture = at == 0U ? keys : pair[(at - 1U) % 2U]}},
-                        }};
-                    }));
-                    return passes;
+                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> Step {
+                        return pass == 0U ? Dispatch{.entry = "spans",
+                                                .grid = extent.size(),
+                                                .buffers = {{.index = 0, .buffer = settings}},
+                                                .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = input}}}
+                                          : Dispatch{.entry = "image_row_sort",
+                                                .grid = padded.size(),
+                                                .buffers = {{.index = 0, .buffer = stages, .offset = (pass - 1U) * sizeof(network[0])}},
+                                                .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}}};
+                    }) | std::ranges::to<std::vector>();
                 };
                 return Workload{
                     .frames = {frame(first), frame(second)},

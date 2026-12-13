@@ -16,8 +16,8 @@ internal sealed record FillContext(Painter.Pass Pass, LayoutNode Layout, Context
 
     internal FillKey Key(float scale, bool timed, bool pointing) => new(Layout, Index, Context.StateLayers, Frame, scale, timed ? Pass.Clock : 0f, pointing ? Pass.PointerAt(Layout) : None);
 
-    internal PaintTarget Target =>
-        new(Pass.Cache.Space, Frame, Color, metric => Layout.Style.Metrics[metric], glyph => Pass.Cache.Art(Layout, glyph).Bind(static media => media.Still)) {
+    internal PaintTarget Target
+        => new(Pass.Cache.Space, Frame, Color, metric => Layout.Style.Metrics[metric], glyph => Pass.Cache.Art(Layout, glyph).Bind(static media => media.Still)) {
             Corners = Layout.Corners, Clock = Pass.Clock, Pointer = Pass.PointerAt(Layout),
         };
 }
@@ -28,8 +28,8 @@ internal static class Fills {
 
     // --- [FILLS]
 
-    internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape) =>
-        material.SwitchPartially(
+    internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape)
+        => material.SwitchPartially(
             (Held: held, Shape: shape),
             @default: static (state, material) => state.Held.Pass.Cache.Brushes.GetOrAdd(
                     state.Held.Key(material is Material.Drawn { Timed: false, Pointing: false } ? state.Held.Context.Scale : 0f, material.Timed, material.Pointing),
@@ -41,8 +41,8 @@ internal static class Fills {
                     skin: static (draw, skin) => Clipped(draw.Shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, draw.Frame, SKFilterMode.Linear, draw.Paint)))),
             glass: static (state, glass) => Some<Action<SKCanvas>>(canvas => Glass(canvas, state.Held, glass, state.Shape)));
 
-    private static Option<SKPaint> Brush(FillContext held, Material material) =>
-        material.SwitchPartially(
+    private static Option<SKPaint> Brush(FillContext held, Material material)
+        => material.SwitchPartially(
             held,
             @default: static (state, material) => material.Shader(state.Target).Map(shader => Shaded(state, shader, dither: material is Material.Gradient)),
             drawn: static (state, drawn) => (drawn.Timed || drawn.Pointing
@@ -152,8 +152,8 @@ internal static class Fills {
         return new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() };
     }
 
-    private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw) =>
-        canvas => {
+    private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw)
+        => canvas => {
             using SKAutoCanvasRestore restore = new(canvas);
             shape.Clip(canvas, SKClipOperation.Intersect);
             draw(canvas);

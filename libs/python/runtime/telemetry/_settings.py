@@ -1,6 +1,6 @@
 """Settings of one program's log: the levels its loggers pass, and the rotation and retention of its file, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default."""
 
-__lazy_modules__ = ("concurrent_log_handler", "logging", "msgspec", "structlog.stdlib", "structlog.typing", f"{__package__}._entries")
+__lazy_modules__ = ("concurrent_log_handler", "logging", "msgspec", "opentelemetry.logs", "structlog.stdlib", "structlog.typing", f"{__package__}._entries")
 
 from collections.abc import Callable
 import copy
@@ -13,6 +13,7 @@ from typing import TextIO
 
 from concurrent_log_handler import ConcurrentTimedRotatingFileHandler
 import msgspec
+from opentelemetry.logs import Logger
 from structlog.stdlib import NAME_TO_LEVEL
 from structlog.typing import Processor
 
@@ -81,7 +82,7 @@ class LogSettings:
         named = (("level", self.level, self.level), *(("filter", f"{scope}={name}", name) for scope, name in self.filter.items()))
         return tuple((setting, value, " ".join(NAME_TO_LEVEL)) for setting, value, name in named if _named(name) not in NAME_TO_LEVEL)
 
-    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str) -> logging.Handler:
+    def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None = None) -> logging.Handler:
         """Returns the stdlib handler writing each record it receives as one JSON line, a structlog entry and a `logging` record alike, appended to a path it rotates under the settings or written to a stream.
 
         Lines hold what `formatter` renders, and every process appending to a path rotates it under the lock file `.__<name>.lock` beside it, `<name>` the path's name without a `.log` suffix, each rotated file named by its UTC time and the newest `files` kept.
@@ -92,6 +93,7 @@ class LogSettings:
             added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
             service: Service name of every line, the program or plug-in.
             version: Service version of every line.
+            export: Logger receiving the normalized entry when the record is exported.
 
         Raises:
             ValueError: A path sink under settings holding a field `refused` names.
@@ -106,7 +108,7 @@ class LogSettings:
                 )
             case _:
                 handler = logging.StreamHandler(sink)
-        handler.setFormatter(formatter(*added, service=service, version=version))
+        handler.setFormatter(formatter(*added, service=service, version=version, export=export))
         return handler
 
 

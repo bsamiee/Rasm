@@ -5,18 +5,14 @@ import { AutomationError } from '#/errors';
 
 const optional = <S extends Schema.Constraint>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
 const namedCode = { name: Schema.String, code: Schema.String };
-class Term extends Schema.Opaque<Term>()(Schema.Struct({ ...namedCode, respondsTo: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) {}
-class Command extends Schema.Opaque<Command>()(
-    Schema.Struct({
-        ...namedCode,
-        parameters: Schema.Array(Schema.Struct({ ...namedCode, types: Schema.Array(Schema.String), list: Schema.Boolean, enumerators: Schema.Array(Term) })),
-        result: Schema.optionalKey(Schema.Struct({ types: Schema.Array(Schema.String), list: Schema.Boolean })),
-    }),
-) {}
+const Term = Schema.Struct({ ...namedCode, respondsTo: Schema.String.pipe(Schema.Array, Schema.optionalKey) });
+const typedValue = { types: Schema.Array(Schema.String), list: Schema.Boolean };
+const Command = Schema.Struct({
+    ...namedCode,
+    parameters: Schema.Array(Schema.Struct({ ...namedCode, ...typedValue, enumerators: Schema.Array(Term) })),
+    result: Schema.optionalKey(Schema.Struct(typedValue)),
+});
 const Kind = Schema.Literals(['suite', 'command', 'class', 'record-type', 'value-type', 'enumeration']);
-class Dictionary extends Schema.Opaque<Dictionary>()(Schema.Struct({ ...Struct.Record(Kind.literals, Schema.Array(Term)), command: Schema.Array(Command), script: optional(Command), open: optional(Command) })) {
-    static readonly Kind = Kind;
-}
 class Installation extends Schema.Opaque<Installation>()(
     Schema.Struct({
         url: Schema.URL,
@@ -48,10 +44,10 @@ class Installation extends Schema.Opaque<Installation>()(
         unread: AutomationError.Stated.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
     }),
 ) {
-    static readonly Dictionary = Dictionary;
+    static readonly Dictionary = Object.assign(Schema.Struct({ ...Struct.Record(Kind.literals, Schema.Array(Term)), command: Schema.Array(Command), ...Struct.Record(['script', 'open'], optional(Command)) }), { Kind });
     static readonly Listing = Schema.Struct({ installations: Schema.Array(Installation), unreadable: Schema.Array(AutomationError.Stated) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Command, Dictionary, Installation, Term };
+export { Installation };

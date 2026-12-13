@@ -26,14 +26,16 @@ const Counters = {
                 const after = yield* read;
                 const pCoreRatio = Number(after.performance - before.performance) / Number(after.cycles - before.cycles);
                 yield* !subject.cold && pCoreRatio < P_CORE_FLOOR ? Effect.fail(new Cause.UnknownError(pCoreRatio, `Benchmark ${subject.name} spent ${(pCoreRatio * 100).toFixed(1)}% of its cycles on performance cores, below ${P_CORE_FLOOR * 100}%`)) : Effect.void;
-                const ops = subject.batch * SPAN;
+                const ops = subject.iteration === undefined ? subject.batch * SPAN : 1;
                 const retired = Effect.fnUntraced(function* (cycle: typeof subject.cycle) {
                     const start = yield* read;
                     yield* Effect.promise(() => Promise.resolve(Sampler.repeat(cycle, ops)));
                     const end = yield* read;
                     return Number(end.instructions - start.instructions);
                 });
-                const samples = yield* subject.phase(Effect.forEach(Array.range(1, SAMPLES), () => Effect.zipWith(retired(subject.cycle), retired(Sampler.empty(subject.cycle.mode)), (work, floor) => Math.max(work - floor, 0) / ops)));
+                const work = retired(subject.cycle);
+                const floor = retired(Sampler.empty(subject.cycle.mode));
+                const samples = yield* subject.phase(Effect.forEach(Array.range(1, SAMPLES), () => Effect.zipWith(subject.iteration?.(work) ?? work, floor, (measured, empty) => Math.max(measured - empty, 0) / ops)));
                 return [value, { host: { pCoreRatio }, metrics: { instructions: { samples, unit: 'count', polarity: 'lower' as const, budget: 'instructions' as const } } }] as const;
             }).pipe(Effect.provide(Layer.effect(Processes, Processes.make).pipe(Layer.provide(Layer.effect(CoreFoundation, CoreFoundation.make)), Layer.provide(Layer.effect(Ffi, Ffi.make))))),
 };

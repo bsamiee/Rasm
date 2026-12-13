@@ -147,7 +147,7 @@ public static class Cameras {
                 fixed (Point3d* points = world)
                 fixed (System.Drawing.Point* pixels = screen)
                     return NativeMethods.rasm_rhino_display_perspective_match(view.RuntimeSerialNumber, points, pixels, (nuint)world.Length, (void*)Interop.NativeNonConstPointer(matched));
-            }).Bind(written => IO.lift(Read(matched)))).Bracket();
+            }).Bind(_ => IO.lift(Read(matched)))).Bracket();
 
     // --- [MOVES]
 

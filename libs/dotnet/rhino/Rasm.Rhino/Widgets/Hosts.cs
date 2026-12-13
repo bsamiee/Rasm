@@ -152,10 +152,11 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
         using SpanOwner<double> scratch = SpanOwner<double>.Allocate(written.Length, AllocationMode.Clear);
         Span<double> other = scratch.Span;
         read(items[0], written);
-        foreach (TItem item in items.Tail) {
+        foreach (TItem item in items.Tail)
+        {
             read(item, other);
             for (int at = 0; at < written.Length; at++)
-                written[at] = written[at].Equals(other[at]) ? written[at] : RhinoMath.UnsetValue;
+                written[at] = Conversions.Unset(Conversions.Present(written[at].Equals(other[at]), written[at]));
         }
     }
 
@@ -205,7 +206,7 @@ internal abstract unsafe class WidgetPeer : IDisposable {
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class WidgetPeer<T>(
     WidgetBinding<T> binding,
-    Func<Declarations<T>, Widget> lower,
+    Func<Declarations<T>, Widget> declare,
     WidgetHost host,
     bool nativeHost,
     Option<Func<T, IO<RhinoObject>>> shell,
@@ -258,7 +259,8 @@ internal sealed unsafe class WidgetPeer<T>(
     public override void Dispose() {
         DisplayList? spare;
         Option<Accepted> shown;
-        lock (_buffers) {
+        lock (_buffers)
+        {
             _closed = true;
             spare = _spare;
             _spare = null;
@@ -275,7 +277,8 @@ internal sealed unsafe class WidgetPeer<T>(
 
     private rasm_rhino_status Registered(rasm_rhino_session* session, void* context, rasm_rhino_handle* list, Candidate pending, Accepted fresh) {
         rasm_rhino_status status = fresh.List.Add(session, new rasm_rhino_display_callbacks { on = &Raised, released = &Native.Released, context = context }, list);
-        if (status is rasm_rhino_status.done) {
+        if (status is rasm_rhino_status.done)
+        {
             _handle = *list;
             return Installed(at: null, pending, fresh) ? status : rasm_rhino_status.declined;
         }
@@ -308,49 +311,49 @@ internal sealed unsafe class WidgetPeer<T>(
 
     private IO<rasm_rhino_status> Moved(double[] values)
         => from marked in _peer.Exchange(static peer => peer with { Pressed = peer.Pressed | peer.Shown.Map(static shown => shown.State) })
-        from at in IO.lift(marked.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
-        from valid in IO.lift(Fault.Unless(values.Length == at.List.Values.Rows.Length, RhinoReason.Mismatched, typeof(T)))
-        let change = at.Declared.Stepped(values)
-        from answer in change(at.State).Match(
-            Succ: next =>
-                from installed in at.Declared.Reads || at.Refused.IsSome ? Lowered(at, next, held: true) : Updated(at, next, values)
-                from written in installed.Traverse(_ => Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: false, change))).As()
-                select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
-            Fail: error => Refusing(at, error, held: true))
-        select answer;
+           from at in IO.lift(marked.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
+           from valid in IO.lift(Fault.Unless(values.Length == at.List.Values.Rows.Length, RhinoReason.Mismatched, typeof(T)))
+           let change = at.Declared.Stepped(values)
+           from answer in change(at.State).Match(
+               Succ: next =>
+                   from installed in at.Declared.Reads || at.Refused.IsSome ? Lowered(at, next, held: true) : Updated(at, next, values)
+                   from written in installed.Traverse(_ => Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: false, change))).As()
+                   select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
+               Fail: error => Refusing(at, error, held: true))
+           select answer;
 
     private IO<rasm_rhino_status> Dropped(double[] values, void** replacement)
         => from finished in _peer.Exchange(static peer => peer with { Pressed = None })
-        from at in IO.lift(finished.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
-        let original = finished.Pressed.IfNone(at.State)
-        from outcome in OrRestored(at, original,
-            from valid in IO.lift(Fault.Unless(values.Length == at.List.Values.Rows.Length, RhinoReason.Mismatched, typeof(T)))
-            let change = at.Declared.Stepped(values, finished.Pressed)
-            from next in IO.lift(change(original))
-            from installed in Lowered(at, next, held: false)
-            from written in installed.Traverse(shown => OrRestored(shown, original, shell.Match(
-                Some: construct => Replaced(construct, next, replacement),
-                None: () => Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, change))))).As()
-            select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined)
-        select outcome;
+           from at in IO.lift(finished.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
+           let original = finished.Pressed.IfNone(at.State)
+           from outcome in OrRestored(at, original,
+               from valid in IO.lift(Fault.Unless(values.Length == at.List.Values.Rows.Length, RhinoReason.Mismatched, typeof(T)))
+               let change = at.Declared.Stepped(values, finished.Pressed)
+               from next in IO.lift(change(original))
+               from installed in Lowered(at, next, held: false)
+               from written in installed.Traverse(shown => OrRestored(shown, original, shell.Match(
+                   Some: construct => Replaced(construct, next, replacement),
+                   None: () => Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, change))))).As()
+               select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined)
+           select outcome;
 
     private IO<rasm_rhino_status> Canceled
         => from finished in _peer.Exchange(static peer => peer with { Pressed = None })
-        from restored in finished.Shown.Bind(shown => finished.Pressed.Map(state => Lowered(shown, state, held: false)))
-            .Traverse(static restore => restore).As().Finally(Edited(new Edit<Func<T, Fin<T>>>.Cancel()))
-        select rasm_rhino_status.done;
+           from restored in finished.Shown.Bind(shown => finished.Pressed.Map(state => Lowered(shown, state, held: false)))
+               .Traverse(static restore => restore).As().Finally(Edited(new Edit<Func<T, Fin<T>>>.Cancel()))
+           select rasm_rhino_status.done;
 
     private IO<rasm_rhino_status> Committed(Func<Accepted, IO<Func<T, Fin<T>>>> step)
         => from at in Current
-        from stepped in step(at).Map(change => change(at.State).Map(next => (Change: change, Next: next)))
-            | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<(Func<T, Fin<T>> Change, T Next)>(error)))
-        from answer in stepped.Match(
-            Succ: moved =>
-                from installed in Lowered(at, moved.Next, held: false)
-                from written in installed.Traverse(shown => OrRestored(shown, at.State, Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change)))).As()
-                select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
-            Fail: error => Refusing(at, error, held: false))
-        select answer;
+           from stepped in step(at).Map(change => change(at.State).Map(next => (Change: change, Next: next)))
+               | @catch(static error => error.IsExpected, static error => IO.pure(Fin.Fail<(Func<T, Fin<T>> Change, T Next)>(error)))
+           from answer in stepped.Match(
+               Succ: moved =>
+                   from installed in Lowered(at, moved.Next, held: false)
+                   from written in installed.Traverse(shown => OrRestored(shown, at.State, Edited(new Edit<Func<T, Fin<T>>>.Changed(Applies: true, moved.Change)))).As()
+                   select installed.IsSome ? rasm_rhino_status.done : rasm_rhino_status.declined,
+               Fail: error => Refusing(at, error, held: false))
+           select answer;
 
     private IO<Unit> Edited(Edit<Func<T, Fin<T>>> edit) => IO.pure(edit).Bind(binding.Edited);
 
@@ -366,11 +369,11 @@ internal sealed unsafe class WidgetPeer<T>(
 
     internal IO<Unit> Refreshed
         => (from next in binding.Read
-         let peer = _peer.Value
-         from at in IO.lift(peer.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
-         let held = peer.Pressed.IsSome
-         from installed in Lowered(at, next, held, held ? at.Refused : None, animate: !held)
-         select unit).OnUiThread();
+            let peer = _peer.Value
+            from at in IO.lift(peer.Shown.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
+            let held = peer.Pressed.IsSome
+            from installed in Lowered(at, next, held, held ? at.Refused : None, animate: !held)
+            select unit).OnUiThread();
 
     internal IO<Unit> Detached => Refreshed >> Attached;
 
@@ -393,7 +396,7 @@ internal sealed unsafe class WidgetPeer<T>(
                 from tolerances in Tolerances(host)
                 from presence in binding.Presence
                 from fresh in IO.lift(() => new Declarations<T>(next, tolerances, held, refusal, pending.List.Values, pending.List.Declared))
-                from widget in IO.lift(() => lower(fresh))
+                from widget in IO.lift(() => declare(fresh))
                 from lowered in pending.List.Lowered(widget, presence, host, Stated(fresh))
                 from crossed in cross(pending, new Accepted(next, fresh, refusal, pending.List))
                 select crossed,
@@ -402,38 +405,46 @@ internal sealed unsafe class WidgetPeer<T>(
     private rasm_rhino_presence_flags Stated(Declarations<T> fresh) => binding.Follows || fresh.Reads ? rasm_rhino_presence_flags.follows : default;
 
     private bool Installed(Accepted? at, Candidate pending, Accepted next) {
-        lock (_buffers) {
+        lock (_buffers)
+        {
             if (_closed || !Showing(at))
                 return false;
             _ = atomic(() => _peer.Value = _peer.Value with { Shown = Some(next) });
             pending.Transfer();
         }
 
-        if (at is not null)
-            Returned(at.List);
+        Returned(at?.List);
         return true;
     }
 
     private Candidate Rented() {
         Candidate pending;
-        lock (_buffers) {
+        lock (_buffers)
+        {
             ObjectDisposedException.ThrowIf(_closed, this);
             pending = new Candidate(this, _spare, images);
             _spare = null;
         }
 
-        try {
+        try
+        {
             pending.List.Clear();
             return pending;
-        } catch {
+        } catch
+        {
             pending.Dispose();
             throw;
         }
     }
 
-    private void Returned(DisplayList list) {
-        lock (_buffers) {
-            if (!_closed && _spare is null) {
+    private void Returned(DisplayList? list) {
+        if (list is null)
+            return;
+
+        lock (_buffers)
+        {
+            if (!_closed && _spare is null)
+            {
                 _spare = list;
                 return;
             }
@@ -453,7 +464,8 @@ internal sealed unsafe class WidgetPeer<T>(
             rasm_rhino_status status = DisplayList.SetValues(session, _handle, values.AsSpan(0, at.Declared.Width), default);
             if (status is not rasm_rhino_status.done)
                 return status;
-            lock (_buffers) {
+            lock (_buffers)
+            {
                 if (!Showing(at))
                     return rasm_rhino_status.declined;
                 at.List.Values.Clear();
@@ -478,23 +490,24 @@ internal sealed unsafe class WidgetPeer<T>(
             None: static () => IO.pure(rasm_rhino_status.declined));
 
     private IO<Unit> Replaced(Func<T, IO<RhinoObject>> construct, T state, void** replacement)
-        => (from slot in IO.lift(Fault.Unless(replacement is not null, RhinoReason.Invalid, host))
-         from transferred in IO.pure(state).Bind(construct).Bracket(
+        => IO.lift(Fault.Unless(replacement is not null, RhinoReason.Invalid, host)).Bind(_ => construct(state).Bracket(
              Use: made => IO.lift(() => host is WidgetHost.Grips grips && OwnedPointer(made) is var native && native != 0 && made.RuntimeSerialNumber is > 0u and var serial
                  ? Transfer(grips.Document.Objects, made, serial, native, replacement)
                  : Fault.Of(RhinoReason.Invalid, made.GetType())).OnUiThread(),
              Fin: static made => IO.lift(() => {
                  if (OwnedPointer(made) is not 0)
                      made.Dispose();
-             }).OnUiThread())
-         select transferred).Uninterruptible();
+             }).OnUiThread())).Uninterruptible();
 
     private static Fin<Unit> Transfer(ObjectTable objects, RhinoObject made, uint serial, nint native, void** replacement) {
-        try {
+        try
+        {
             Track(objects, serial, made, native);
-        } catch {
-            if (Tracked(objects) is { } tracked && tracked.TryGetValue(serial, out RhinoObject? found) && ReferenceEquals(found, made))
-                tracked.Remove(serial);
+        } catch
+        {
+            Optional(Tracked(objects))
+                .Filter(tracked => tracked.TryGetValue(serial, out RhinoObject? found) && ReferenceEquals(found, made))
+                .Iter(tracked => tracked.Remove(serial));
             throw;
         }
 
@@ -535,12 +548,12 @@ public static unsafe class Hosts {
     [SupportedOSPlatform("macos")]
     public static IO<T> Preview<T>(RhinoDoc doc, Point3d seed, Func<Point3d, Widget> preview, Func<Seq<PointHandler>, IO<T>> prompt)
         => (from cursor in atomIO(seed)
-         from shown in Hosted(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Signal) },
-             fresh => preview(fresh.State.Value), new WidgetHost.Overlay { Document = Some(doc) }, None, attach: false)
-         from step in prompt([
-             PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
+            from shown in Hosted(new WidgetBinding<Point3d>(cursor.ValueIO, static _ => IO.pure(unit)) { Changed = Some(Subscriptions.Changed(cursor).Signal) },
+                fresh => preview(fresh.State.Value), new WidgetHost.Overlay { Document = Some(doc) }, None, attach: false)
+            from step in prompt([
+                PointHandler.MouseMove(args => writeIO(cursor, args.Point).Map(static _ => unit)),
              PointHandler.DynamicDraw(args => shown.Widget.Draw(args.Display))])
-         select step).Bracket();
+            select step).Bracket();
 
     [SupportedOSPlatform("macos")]
     public static IO<Unit> Focus(RhinoDoc doc)
@@ -549,25 +562,25 @@ public static unsafe class Hosts {
     [SupportedOSPlatform("macos")]
     public static IO<T> Edit<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull
         => (from held in IO.lift(() => Ref(initial))
-         from shown in Show(
-             new WidgetBinding<T>(IO.lift(() => held.Value), edit => edit.Applied.Traverse(change => IO.lift(() => atomic(() => change(held.Value).Map(next => held.Value = next)))).As().Map(static _ => unit)),
-             definition,
-             new WidgetHost.Overlay { Document = Some(doc) })
-         from dragged in Native.Find<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_input_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
-         from value in dragged.Match(Some: _ => IO.lift(() => held.Value), None: static () => IO.fail<T>(Errors.Cancelled))
-         select value).Bracket();
+            from shown in Show(
+                new WidgetBinding<T>(IO.lift(() => held.Value), edit => edit.Applied.Traverse(change => IO.lift(() => atomic(() => change(held.Value).Map(next => held.Value = next)))).As().Map(static _ => unit)),
+                definition,
+                new WidgetHost.Overlay { Document = Some(doc) })
+            from dragged in Native.Find<Unit>(doc.RuntimeSerialNumber, (session, _) => NativeMethods.rasm_rhino_input_list_drag(session, shown.Handle, doc.RuntimeSerialNumber))
+            from value in dragged.Match(Some: _ => IO.lift(() => held.Value), None: static () => IO.fail<T>(Errors.Cancelled))
+            select value).Bracket();
 
     [SupportedOSPlatform("macos")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Hosted<T>(
         WidgetBinding<T> binding,
-        Func<Declarations<T>, Widget> lower,
+        Func<Declarations<T>, Widget> declare,
         WidgetHost host,
         Option<Func<T, IO<RhinoObject>>> shell,
         bool attach = true) where T : notnull
         => from owned in Products.Owned(
             from scope in IO.env
             from initial in binding.Read
-            from peer in IO.lift(() => new WidgetPeer<T>(binding, lower, host, attach, shell, scope, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle>()))
+            from peer in IO.lift(() => new WidgetPeer<T>(binding, declare, host, attach, shell, scope, AtomHashMap<DisplayImage.Pixels, rasm_rhino_handle>()))
             from widget in peer.Added(initial)
             from hosted in peer.Attached
             from changed in binding.Changed.Traverse(signal => signal.Attach(_ => peer.Refreshed)).As()
@@ -580,7 +593,7 @@ public static unsafe class Hosts {
                 phantom: static (held, phantom) => Subscriptions.Merged(Opened(phantom.Document), Scaled(phantom.Document)).Attach(_ => held.Detached),
                 grips: static (_, _) => IO.pure(unit))
             select (Peer: peer, Widget: widget))
-        select (owned.Value.Widget, owned.Value.Peer.Refreshed);
+           select (owned.Value.Widget, owned.Value.Peer.Refreshed);
 
     private static HostEvent<Unit> Opened(RhinoDoc doc)
         => Subscriptions.On<DocumentOpenEventArgs>(static h => RhinoDoc.EndOpenDocument += h, static h => RhinoDoc.EndOpenDocument -= h)
@@ -607,7 +620,8 @@ public static unsafe class Hosts {
                 },
             }, (rasm_rhino_handle*)state.Out),
             objectHost: static (state, held) => {
-                fixed (Guid* ids = held.Associated.AsSpan()) {
+                fixed (Guid* ids = held.Associated.AsSpan())
+                {
                     rasm_rhino_status status = Add((rasm_rhino_session*)state.Session, state.List, rasm_rhino_host_kind.widget, new() {
                         widget = new() {
                             associated = ids,
@@ -651,21 +665,21 @@ public static unsafe class Hosts {
         Ref<HashMap<Guid, Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>> handles,
         Ref<Option<Owned<(ShownWidget Widget, IO<Unit> Refreshed)>>> panel) where T : notnull
         => from selected in IO.lift(() => Selected(doc, objects))
-        let shown = handles.Value
-        from removed in Products.Each(toSeq(shown.Keys).Filter(id => !selected.Exists(held => held.Id == id)).Map(id => Products.Clear(handles, id)))
-        from added in Products.Each(selected.Filter(held => !shown.ContainsKey(held.Id)).Map(held => Products.Replace(handles, held.Id, Handled(doc, objects, definition, held.Id))))
-        from paneled in selected.IsEmpty
-            ? Products.Clear(panel)
-            : panel.Value.Match(Some: static held => held.Value.Refreshed, None: () => Products.Replace(panel, Paneled(doc, objects, definition)).Map(static _ => unit))
-        select unit;
+           let shown = handles.Value
+           from removed in Products.Each(toSeq(shown.Keys).Filter(id => !selected.Exists(held => held.Id == id)).Map(id => Products.Clear(handles, id)))
+           from added in Products.Each(selected.Filter(held => !shown.ContainsKey(held.Id)).Map(held => Products.Replace(handles, held.Id, Handled(doc, objects, definition, held.Id))))
+           from paneled in selected.IsEmpty
+               ? Products.Clear(panel)
+               : panel.Value.Match(Some: static held => held.Value.Refreshed, None: () => Products.Replace(panel, Paneled(doc, objects, definition)).Map(static _ => unit))
+           select unit;
 
     [SupportedOSPlatform("macos")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Handled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition, Guid owner)
         where T : notnull
         => Hosted(
-            WidgetBinding<T>.Of(
-                IO.lift(() => Conversions.Required(doc.Objects.FindId(owner)).Bind(objects.State)),
-                state => Written(doc, objects, Seq((owner, state)))) with {
+            new WidgetBinding<T>(
+                state => Written(doc, objects, Seq((owner, state))),
+                IO.lift(() => Conversions.Required(doc.Objects.FindId(owner)).Bind(objects.State))) {
                 Changed = Some(Replaced(doc).Choose(id => Conversions.Present(id == owner, unit))),
             },
             fresh => definition(fresh.State) with { Panels = [] },
@@ -674,7 +688,7 @@ public static unsafe class Hosts {
     [SupportedOSPlatform("macos")]
     private static IO<(ShownWidget Widget, IO<Unit> Refreshed)> Paneled<T>(RhinoDoc doc, ObjectDefinition<T> objects, Func<WidgetState<T>, Widget> definition) where T : notnull
         => Hosted(
-            WidgetBinding<Seq<(Guid Id, T State)>>.Of(IO.lift(() => Selected(doc, objects)), selection => Written(doc, objects, selection)),
+            new WidgetBinding<Seq<(Guid Id, T State)>>(selection => Written(doc, objects, selection), IO.lift(() => Selected(doc, objects))),
             fresh => fresh.Each(
                     static selection => selection.Map(static held => held.State),
                     static (selection, states) => selection.Zip(states).Map(static pair => (pair.First.Id, pair.Second)))
@@ -690,16 +704,16 @@ public static unsafe class Hosts {
              let next = morph.MorphPoint(previous)
              from valid in Fault.Unless(next.IsValid, RhinoReason.Invalid, (owner.Id, grip.Index))
              select (Owner: owner, Grip: grip, Previous: previous, Next: next)))
-         let owners = moves.Filter(static move => move.Previous != move.Next).ToLookup(static move => move.Owner.Id)
-         let update = toSeq(owners).TraverseM(members =>
-             IO.lift(() => {
-                 toSeq(members).Iter(static move => move.Grip.Move(move.Next));
-                 return Conversions.Required(doc.Objects.GripUpdate(members.First().Owner, deleteOriginal: true), subject: members.Key).Map(static updated => updated.Id);
-             }).Catch(error => IO.lift(() => toSeq(members).Iter(static move => move.Grip.Move(move.Previous))) >> IO.fail<Guid>(error)).As()).As()
-         from changed in owners.Count is 0
-             ? IO.pure(Seq<Guid>())
-             : Commits.Commit(doc, "Morph selected grips", new RedrawPolicy.AllViews(Deferred: true), update).Map(static committed => committed.Value)
-         select changed).OnUiThread();
+            let owners = moves.Filter(static move => move.Previous != move.Next).ToLookup(static move => move.Owner.Id)
+            let update = toSeq(owners).TraverseM(members =>
+                IO.lift(() => {
+                    toSeq(members).Iter(static move => move.Grip.Move(move.Next));
+                    return Conversions.Required(doc.Objects.GripUpdate(members.First().Owner, deleteOriginal: true), subject: members.Key).Map(static updated => updated.Id);
+                }).Catch(error => IO.lift(() => toSeq(members).Iter(static move => move.Grip.Move(move.Previous))) >> IO.fail<Guid>(error)).As()).As()
+            from changed in owners.Count is 0
+                ? IO.pure(Seq<Guid>())
+                : Commits.Commit(doc, "Morph selected grips", new RedrawPolicy.AllViews(Deferred: true), update).Map(static committed => committed.Value)
+            select changed).OnUiThread();
 
     private static Seq<(Guid Id, T State)> Selected<T>(RhinoDoc doc, ObjectDefinition<T> objects) where T : notnull
         => toSeq(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: true))
@@ -781,13 +795,11 @@ public static unsafe class Hosts {
 
     public static IO<T> Prompt<T>(RhinoDoc doc, T initial, Func<WidgetState<T>, Widget> definition) where T : notnull
         => Getters.Stages<T, T>(initial, (state, transitions) =>
-            from tolerances in IO.lift(() => Space.Model.Read(doc))
-            from step in Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
+            IO.lift(() => Space.Model.Read(doc)).Bind(tolerances => Getters.Choice(doc, new GetterRequest<GetOption, StageStep<T, T>>(Finished) {
                 Accept = transitions.Accept with { Nothing = Some(new NothingEntry<StageStep<T, T>>(None, transitions.Done(state))) },
                 Options = Declare(state, tolerances, definition).Bind(property => property.Measure.Components.Map((component, at) =>
                     OptionSpec.Of(property.Captioned(at), Typed(property.Measure, component), property.Values[at], value => property.With(at, value)(state).Match(Succ: transitions.Advance, Fail: transitions.Retry)))),
-            })
-            select step);
+            })));
 
     private static OptionType<double> Typed(Measure measure, MeasureComponent component)
         => component.Format.Switch(

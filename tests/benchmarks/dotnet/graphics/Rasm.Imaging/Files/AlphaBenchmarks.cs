@@ -35,5 +35,5 @@ public class AlphaBenchmarks {
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Unassociated), _expected, Digest());
 
-    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Unassociated), DigestValidator.HashSpan<Vector4>(Unassociated()));
+    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Unassociated), DigestValidator.HashSpan(Unassociated()));
 }

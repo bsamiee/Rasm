@@ -4,13 +4,13 @@ __lazy_modules__ = ("memray",)
 
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import ctypes
 from functools import cache
 import gc
 import hashlib
 import inspect
-from itertools import repeat
+from itertools import repeat, starmap
 import operator
 import os
 from pathlib import Path
@@ -75,7 +75,6 @@ _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
 _MEASURING: Final = ("benchmark_only", "benchmark_disable", "benchmark_json")
 _BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
 _PROFILER_FRAMES: Final = ("force_instrument_lock_held", "memray_7Tracker_5__exit__")
-_SILENT: Final = ((os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), (os.POSIX_SPAWN_DUP2, 1, 2)) if sys.platform != "win32" else ()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -165,7 +164,19 @@ class _ProcessMemoryCounters(ctypes.Structure):
     _fields_ = (
         ("cb", ctypes.c_uint32),
         ("PageFaultCount", ctypes.c_uint32),
-        *((name, ctypes.c_size_t) for name in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")),
+        *(
+            (name, ctypes.c_size_t)
+            for name in (
+                "PeakWorkingSetSize",
+                "WorkingSetSize",
+                "QuotaPeakPagedPoolUsage",
+                "QuotaPagedPoolUsage",
+                "QuotaPeakNonPagedPoolUsage",
+                "QuotaNonPagedPoolUsage",
+                "PagefileUsage",
+                "PeakPagefileUsage",
+            )
+        ),
     )
 
 
@@ -282,7 +293,7 @@ def _idle() -> None:
 
 
 def _drained(run: Callable[[], object], calls: int, /) -> None:
-    deque(map(operator.call, repeat(run, calls)), maxlen=0)
+    deque(starmap(run, repeat((), calls)), maxlen=0)
 
 
 @contextmanager
@@ -356,7 +367,7 @@ def _allocations(run: Callable[[], object], calls: int, /) -> int:
         capture = Path(folder, "capture.bin")
         with memray.Tracker(capture, trace_python_allocators=True):
             _drained(run, calls)
-        with memray.FileReader(capture) as reader:
+        with closing(memray.FileReader(capture)) as reader:
             return sum(record.allocator not in releases for record in reader.get_allocation_records())
 
 
@@ -370,13 +381,13 @@ def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
 
 
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
-    """Returns the peak resident bytes of one child process from start to exit, read through POSIX `os.wait4`, and no metric on Windows, failing a child that exits non-zero."""
-    match sys.platform:
-        case "win32":
-            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode, {}
-        case _:
-            _, status, usage = os.wait4(os.posix_spawnp(command[0], command, os.environ if env is None else env, file_actions=_SILENT), 0)
-            code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
+    """Returns a child's peak resident bytes from POSIX `os.wait4` where available, failing a child that exits non-zero."""
+    if hasattr(os, "wait4") and hasattr(os, "posix_spawnp") and hasattr(os, "POSIX_SPAWN_OPEN") and hasattr(os, "POSIX_SPAWN_DUP2"):
+        silent = ((os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), (os.POSIX_SPAWN_DUP2, 1, 2))
+        _, status, usage = os.wait4(os.posix_spawnp(command[0], tuple(command), os.environ if env is None else env, file_actions=silent), 0)
+        code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
+    else:
+        code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode, {}
     if code != 0:
         pytest.fail(f"{command[0]} exited {code}", pytrace=False)
     return metrics
@@ -391,8 +402,10 @@ def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], obj
     if max_delta_bytes < 0:
         raise ValueError("Memory footprint budget must be nonnegative")
     before = memory_footprint()
-    yield
-    settle()
+    try:
+        yield
+    finally:
+        settle()
     if (delta := memory_footprint() - before) > max_delta_bytes:
         pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
 
@@ -457,11 +470,7 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
 @pytest.hookimpl(optionalhook=True)
 def pytest_benchmark_update_machine_info(machine_info: dict[str, object]) -> None:
     """Adds the interpreter build facts a baseline key needs beside pytest-benchmark's own: free-threaded build, GIL state, and JIT state."""
-    machine_info |= {
-        "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
-        "gil_enabled": sys._is_gil_enabled(),
-        "jit_enabled": sys.version_info >= (3, 14) and sys._jit.is_enabled(),
-    }
+    machine_info |= {"free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")), "gil_enabled": sys._is_gil_enabled(), "jit_enabled": sys.version_info >= (3, 14) and sys._jit.is_enabled()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

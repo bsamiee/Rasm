@@ -1,4 +1,5 @@
-import { Struct } from 'effect';
+import syntaxPatches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
+import { Schema, Struct } from 'effect';
 import type { Config } from 'stylelint';
 import { blinkCompositorTraps } from '#/rules/blink-compositor-traps';
 import { gridMinmax } from '#/rules/grid-minmax';
@@ -21,13 +22,28 @@ const rules = [blinkCompositorTraps, gridMinmax, noLogicalPhysicalTranslate, noN
 
 const taraz = {
     plugins: [...rules],
-    rules: Struct.assign(Struct.Record(rules.map(({ ruleName }) => ruleName), true), {
-        'color-named': 'never',
-        'color-no-hex': true,
-        'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [String.raw`/--[a-z0-9_-]+\(/i`] } }],
-        'no-unknown-custom-media': null,
-        'no-unknown-custom-properties': null,
-    }),
+    languageOptions: {
+        syntax: {
+            atRules: {
+                function: {
+                    prelude: Schema.decodeUnknownSync(Schema.Struct({ prelude: Schema.String }))(syntaxPatches.next.atrules['function']).prelude.replace(/(?<parameter><function-parameter>)#\?/u, "[ $<parameter> [ ',' $<parameter> ]* ]?"),
+                },
+            },
+        },
+    },
+    rules: Struct.assign(
+        Struct.Record(
+            rules.map(({ ruleName }) => ruleName),
+            true,
+        ),
+        {
+            'color-named': 'never',
+            'color-no-hex': true,
+            'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [String.raw`/--[a-z0-9_-]+\(/i`] } }],
+            'no-unknown-custom-media': null,
+            'no-unknown-custom-properties': null,
+        },
+    ),
 } satisfies Config;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

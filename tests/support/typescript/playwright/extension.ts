@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { env } from 'node:process';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { type BrowserContext, type CDPSession, chromium, type ConsoleMessage, expect, type Frame, type Page, test, type WebError, type Worker } from '@playwright/test';
-import { Array, Cause, Chunk, Deferred, Duration, Effect, Exit, FiberSet, Formatter, Function, Match, MutableRef, Option, Predicate, Record, Result, Schedule, Schema, Scope, Semaphore, UndefinedOr } from 'effect';
+import { Array, Cause, Chunk, Deferred, Duration, Effect, Equal, Exit, FiberSet, Formatter, Function, Match, MutableRef, Option, Predicate, Record, Result, Schedule, Schema, Scope, ScopedCache, Semaphore, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -70,7 +70,7 @@ class Extension {
     readonly #browser: CDPSession;
     readonly #scope: Scope.Closeable;
     readonly #runFork: Effect.Success<ReturnType<typeof FiberSet.makeRuntime<never>>>;
-    readonly #sessions = new Map<Page | Frame, CDPSession>();
+    readonly #sessions: ScopedCache.ScopedCache<Page | Frame, CDPSession>;
     readonly #transparency = new Map<Page, boolean>();
     readonly #detachWorker = MutableRef.make<Effect.Effect<void>>(Effect.void);
     readonly #errors = MutableRef.make(Chunk.empty<string>());
@@ -117,7 +117,15 @@ class Extension {
             }).pipe(Effect.scoped, Effect.runPromise),
     };
 
-    private constructor(params: { readonly worker: Worker; readonly folder: string; readonly context: BrowserContext; readonly browser: CDPSession; readonly scope: Scope.Closeable; readonly runFork: Effect.Success<ReturnType<typeof FiberSet.makeRuntime<never>>> }) {
+    private constructor(params: {
+        readonly worker: Worker;
+        readonly folder: string;
+        readonly context: BrowserContext;
+        readonly browser: CDPSession;
+        readonly scope: Scope.Closeable;
+        readonly runFork: Effect.Success<ReturnType<typeof FiberSet.makeRuntime<never>>>;
+        readonly sessions: ScopedCache.ScopedCache<Page | Frame, CDPSession>;
+    }) {
         this.#worker = MutableRef.make(Option.some(params.worker));
         this.#id = new URL(params.worker.url()).host;
         this.#folder = params.folder;
@@ -125,6 +133,7 @@ class Extension {
         this.#browser = params.browser;
         this.#scope = params.scope;
         this.#runFork = params.runFork;
+        this.#sessions = params.sessions;
     }
 
     get worker(): Worker {
@@ -229,10 +238,9 @@ class Extension {
                     Effect.flatMap(Effect.fromNullishOr(context.browser()), (held) => Effect.promise(() => held.newBrowserCDPSession())),
                     (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
                 );
-                const scope = yield* Scope.make();
-                yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-                const runFork = yield* FiberSet.makeRuntime<never>().pipe(Scope.provide(scope));
-                const extension = new Extension({ worker, folder, context, browser, scope, runFork });
+                const scope = yield* Effect.flatMap(Effect.scope, Scope.fork);
+                const [sessions, runFork] = yield* Effect.all([ScopedCache.make({ lookup: (target: Page | Frame) => Extension.#cdp(context, target), capacity: Number.POSITIVE_INFINITY }), FiberSet.makeRuntime<never>()]).pipe(Scope.provide(scope));
+                const extension = new Extension({ worker, folder, context, browser, scope, runFork, sessions });
                 yield* extension.#observeWorkers();
                 yield* Effect.promise(() => use(extension));
             }).pipe(Effect.scoped, Effect.runPromise),
@@ -248,15 +256,18 @@ class Extension {
                             MutableRef.update(captured, Chunk.append(`console.error: ${message.text()}`));
                         }
                     };
-                    const off = () => {
-                        context.off('weberror', onWebError);
-                        context.off('console', onConsole);
-                    };
-                    context.on('weberror', onWebError);
-                    context.on('console', onConsole);
-                    yield* Effect.addFinalizer(() => Effect.sync(off));
-                    yield* Effect.promise(() => use());
-                    off();
+                    yield* Effect.acquireUseRelease(
+                        Effect.sync(() => {
+                            context.on('weberror', onWebError);
+                            context.on('console', onConsole);
+                        }),
+                        () => Effect.promise(() => use()),
+                        () =>
+                            Effect.sync(() => {
+                                context.off('weberror', onWebError);
+                                context.off('console', onConsole);
+                            }),
+                    );
                     expect([...captured.pipe(MutableRef.get, Chunk.toReadonlyArray), ...extension.#errors.pipe(MutableRef.get, Chunk.toReadonlyArray)], 'unexpected uncaught pageerror, console.error, or service worker runtime error').toEqual([]);
                 }).pipe(Effect.scoped, Effect.runPromise),
             { auto: true },
@@ -276,11 +287,10 @@ class Extension {
                     ['activated', resolve],
                     ['redundant', () => reject(new TypeError('The service worker is redundant and never activates'))],
                 ]);
-                held?.addEventListener('statechange', () => {
-                    outcomes.get(held.state)?.();
-                });
+                const listening = new AbortController();
+                held?.addEventListener('statechange', () => outcomes.get(held.state)?.(), { signal: listening.signal });
                 outcomes.get(held?.state)?.();
-                return promise;
+                return promise.finally(() => listening.abort());
             }),
         );
     }
@@ -458,7 +468,6 @@ class Extension {
                 this.#scope,
                 Effect.sync(() => this.#context.off('serviceworker', onServiceWorker)),
             );
-            yield* Scope.addFinalizer(this.#scope, Effect.forEach([...this.#sessions.values()], (session) => Effect.ignoreCause(Effect.promise(() => session.detach())), { discard: true }).pipe(Effect.andThen(Effect.sync(() => this.#sessions.clear()))));
         });
     }
 
@@ -480,9 +489,9 @@ class Extension {
         return Effect.promise(() => this.#browser.send('Target.getTargets', { filter: types.map((type) => ({ type })) })).pipe(Effect.map(({ targetInfos }) => targetInfos));
     }
 
-    #cdp(target: Page | Frame) {
+    static #cdp(context: BrowserContext, target: Page | Frame) {
         return Effect.acquireRelease(
-            Effect.promise(() => this.#context.newCDPSession(target)),
+            Effect.promise(() => context.newCDPSession(target)),
             (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
         );
     }
@@ -495,10 +504,7 @@ class Extension {
     }
 
     #applyReducedTransparency(target: Page | Frame, enabled: boolean) {
-        return UndefinedOr.match(this.#sessions.get(target), {
-            onDefined: Effect.succeed,
-            onUndefined: () => Effect.promise(() => this.#context.newCDPSession(target)).pipe(Effect.tap((session) => Effect.sync(() => this.#sessions.set(target, session)))),
-        }).pipe(
+        return ScopedCache.get(this.#sessions, Equal.byReferenceUnsafe(target)).pipe(
             Effect.flatMap((session) => Effect.promise(() => session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: enabled ? 'reduce' : '' }] }))),
             Effect.asVoid,
         );
@@ -514,7 +520,7 @@ class Extension {
                 }
             };
             const onDetach = (frame: Frame) => {
-                this.#sessions.delete(frame);
+                this.#runFork(ScopedCache.invalidate(this.#sessions, Equal.byReferenceUnsafe(frame)));
             };
             yield* Effect.acquireRelease(
                 Effect.sync(() => {
@@ -579,7 +585,7 @@ class Extension {
 
     #tabbed(page: Page) {
         return Effect.gen({ self: this }, function* () {
-            const { targetInfo } = yield* Effect.flatMap(this.#cdp(page), (session) => Effect.promise(() => session.send('Target.getTargetInfo')));
+            const { targetInfo } = yield* Effect.flatMap(Extension.#cdp(this.#context, page), (session) => Effect.promise(() => session.send('Target.getTargetInfo')));
             const allTabs = yield* this.#targets('tab');
             const sameContext = targetInfo.browserContextId === undefined ? allTabs : Array.filter(allTabs, ({ browserContextId }) => browserContextId === targetInfo.browserContextId);
             const byUrl = Array.filter(sameContext, ({ url }) => url === targetInfo.url);
@@ -686,7 +692,7 @@ class Extension {
             const popupTargets = new Set(targets.filter(({ targetId, url }) => !existingTargets.has(targetId) && url.startsWith(prefix)).map(({ targetId }) => targetId));
             const candidates = this.#context.pages().filter((candidate) => !existingPages.has(candidate) && candidate.url().startsWith(prefix));
             const matched = yield* Effect.forEach(candidates, (candidate) =>
-                this.#cdp(candidate).pipe(
+                Extension.#cdp(this.#context, candidate).pipe(
                     Effect.flatMap((session) => Effect.tryPromise({ try: () => session.send('Target.getTargetInfo'), catch: () => null })),
                     Effect.map(({ targetInfo }) => (popupTargets.has(targetInfo.targetId) ? Option.some(candidate) : Option.none<Page>())),
                     Effect.orElseSucceed(() => Option.none<Page>()),
@@ -763,7 +769,7 @@ class Extension {
                     (before) => !before.some(({ url }) => url.startsWith(prefix)),
                     () =>
                         Effect.gen({ self: this }, function* () {
-                            const session = yield* this.#cdp(page);
+                            const session = yield* Extension.#cdp(this.#context, page);
                             const versions = new Set<string>();
                             const firstRunning = yield* Deferred.make<void>();
                             const onUpdated = ({ versions: list }: { readonly versions: readonly { readonly versionId: string; readonly scriptURL: string; readonly runningStatus: string }[] }) => {
@@ -799,7 +805,7 @@ class Extension {
 
     evaluate(page: Page, expression: string) {
         return Effect.gen({ self: this }, function* () {
-            const session = yield* this.#cdp(page);
+            const session = yield* Extension.#cdp(this.#context, page);
             const worlds = new Set<{ readonly id: number; readonly origin: string }>();
             const onContext = ({ context }: { readonly context: { readonly id: number; readonly origin: string } }) => {
                 worlds.add(context);

@@ -1,5 +1,5 @@
 {
-  "originHash" : "9339f37169009391fbf8e51b73f961836e37fc16b33c86659bc820135c8fd743",
+  "originHash" : "731a0cacac4305c3477362aa5b96f3766996c9f49cee40805a604826e0a5aa3b",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ordo-one/benchmark",
       "state" : {
-        "revision" : "9c90d82101e327894e21fdad6e1911882edd3b93",
-        "version" : "1.43.2"
+        "revision" : "c49e4fc361e44bd55ff9817b5809bbb88c092fa1",
+        "version" : "1.43.4"
       }
     },
     {
@@ -107,6 +107,15 @@
       "state" : {
         "revision" : "64101f4859486cba9480e325a1faeac9343a1300",
         "version" : "1.22.0"
+      }
+    },
+    {
+      "identity" : "swift-clocks",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/pointfreeco/swift-clocks",
+      "state" : {
+        "revision" : "82440fa0a8b1c381a6d1e8e0fc7bbba53ec63204",
+        "version" : "1.1.1"
       }
     },
     {

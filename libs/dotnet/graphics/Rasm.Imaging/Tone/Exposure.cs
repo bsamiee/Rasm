@@ -16,15 +16,15 @@ public sealed partial class Metering {
     public Vector2 Start { get; }
     public Vector2 End { get; }
 
-    public static Fin<Metering> Validated(float low, float high, float center, Vector2 start, Vector2 end) =>
-        Fault.Unless(
+    public static Fin<Metering> Validated(float low, float high, float center, Vector2 start, Vector2 end)
+        => Fault.Unless(
                 low is >= 0f and <= 1f && high >= low && high <= 1f && center is >= 0f and <= 1f
                 && Vector2.AllWhereAllBitsSet(Vector2.GreaterThanOrEqual(start, Vector2.Zero) & Vector2.LessThanOrEqual(start, end) & Vector2.LessThanOrEqual(end, Vector2.One)),
                 ImagingReason.Range, (low, high, center, start, end))
             .Map(_ => new Metering(low, high, center, start, end));
 
-    public Rectangle Window(PixelExtent extent) =>
-        (Vector2.Round(extent.Point(Start)), Vector2.Round(extent.Point(End))) switch {
+    public Rectangle Window(PixelExtent extent)
+        => (Vector2.Round(extent.Point(Start)), Vector2.Round(extent.Point(End))) switch {
             var (start, end) => Rectangle.Intersect(Rectangle.FromLTRB((int)start.X, (int)start.Y, (int)end.X, (int)end.Y), new Rectangle(0, 0, extent.Width, extent.Height)),
         };
 }

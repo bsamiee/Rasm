@@ -287,7 +287,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - `rasm-test-metal` builds on arm64 macOS under Apple clang alone, and Metal suites run in the `xcode` family
 - `compiler-rt::fuzzer` adds the compiler's fuzzer headers through `-idirafter`, and clang-tidy keeps its own resource headers first
 - Fuzz harnesses link `compiler-rt::fuzzer`, and their fuzzer and its test exist where `RASM_SANITIZERS` holds `fuzzer-no-link` (preset `asan`)
-- Package suites install a member, move the prefix, and build a consumer through `ctest --build-and-test` with the tree's toolchain
+- Package suites use `rasm_test_package` to install, relocate, and build a consumer with the tree's toolchain, then remove the fixture
 - `rhino_sdk_cpp` component `Runtime` finds the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
 - `RASM_REQUIRE_RHINO_RUNTIME=ON` fails a configure finding no Rhino app
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`

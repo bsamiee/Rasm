@@ -4,11 +4,11 @@ from contextlib import nullcontext
 from typing import Annotated
 
 import bpy
-from expression import Some
+from expression import Ok, Some
 import numpy as np
 import pytest
 
-from rasm.blender.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Job, Keys, Modifier, Present, sampled, Setting
+from rasm.blender.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Handler, Job, Keys, Modifier, Present, sampled, Setting
 from rasm.blender.settings import Attachment
 from rasm.blender_host.plugin import Registered
 from rasm.records import Reason
@@ -80,11 +80,23 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
 
     keyed = Animation(path=(prop_name, "amount"), source=Keys(points=((1.0, 10.0), (5.0, 50.0))), modifiers=(Modifier(kind="LIMITS", values={("use_max_y",): True, ("max_y",): 35.0}),))
     assert settled(keyed.apply(scene)) is True
-    assert scene.animation_data is not None
-    action_before = scene.animation_data.action
-    assert action_before is not None
+
+    updated: set[int] = set()
+
+    def observed(_scene: bpy.types.Scene, depsgraph: bpy.types.Depsgraph, /) -> Ok[None]:
+        updated.update(item.id.original.session_uid for item in depsgraph.updates)
+        return Ok(None)
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    registered((Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=observed),))
+    scene.animation_data_create()
+    depsgraph.update()
+    assert scene.session_uid in updated
+    updated.clear()
+
     assert settled(keyed.apply(scene)) is False
-    assert scene.animation_data.action == action_before
+    depsgraph.update()
+    assert scene.session_uid not in updated
 
     samples = settled(sampled(scene, (prop_name, "amount"), (1.0, 3.0, 5.0)))
     assert samples[0] == pytest.approx(10.0, abs=1e-4)

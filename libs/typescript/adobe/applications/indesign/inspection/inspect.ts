@@ -2,9 +2,9 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import type { Application, CellStyle, CharacterStyle, Document, FindChangeTextOption, FindTextPreference, Font, InDesignDOMObject, MasterSpread, ObjectStyle, Page, PageItem, ParagraphStyle, Spread, TableStyle, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
+import type { Application, CellStyle, CharacterStyle, Document, FindChangeTextOption, FindTextPreference, Font, InDesignDOMObject, MasterSpread, ObjectStyle, Page, ParagraphStyle, Spread, TableStyle, Text, TextFrame, TextPath, TextStyleRange } from 'adobe:indesign';
 import { Array, Effect, Equal, Function, Match, Number, Option, Predicate, Record, Result, type Schema, Struct } from 'effect';
-import { Extent, Items, ObjectView } from '#/inspection/views';
+import { Inspection } from '#/inspection/views';
 import { preflight } from '#/preflight';
 import type { RequestPayloads } from '#/requests/payloads';
 import { InDesign } from '#/scripting/application';
@@ -14,16 +14,14 @@ import { TextSettings } from '#/text/settings';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const extent = Effect.fn('extent')(function* (...placed: readonly (Page | PageItem)[]) {
+const view = Inspection.cases.Object.fields.view.from.schema;
+const extremes = Struct.makeReducer({ top: Number.ReducerMin, left: Number.ReducerMin, bottom: Number.ReducerMax, right: Number.ReducerMax });
+const extent = Effect.fn('extent')(function* (page: Page) {
     const { AnchorPoint, BoundingBoxLimits, CoordinateSpaces } = yield* InDesign;
+    const space = CoordinateSpaces.SPREAD_COORDINATES;
     return yield* Effect.try({
-        try: () => {
-            const corners: readonly (readonly [number, number])[] = Array.flatMap(Array.cartesian(placed, [AnchorPoint.TOP_LEFT_ANCHOR, AnchorPoint.BOTTOM_RIGHT_ANCHOR]), ([each, anchor]: readonly [Page | PageItem, (typeof AnchorPoint)['TOP_LEFT_ANCHOR' | 'BOTTOM_RIGHT_ANCHOR']]) =>
-                each.resolve([anchor, BoundingBoxLimits.OUTER_STROKE_BOUNDS, CoordinateSpaces.SPREAD_COORDINATES], CoordinateSpaces.SPREAD_COORDINATES),
-            );
-            return Extent.make(Struct.makeReducer({ top: Number.ReducerMin, left: Number.ReducerMin, bottom: Number.ReducerMax, right: Number.ReducerMax }).combineAll(Array.map(corners, ([x, y]) => ({ top: y, left: x, bottom: y, right: x }))));
-        },
-        catch: ObjectModelError.refused(`extent of ${Array.map(placed, (each) => each.toSpecifier()).join(', ')}`),
+        try: () => view.cases.Page.fields.extent.make(extremes.combineAll(Array.flatMap([AnchorPoint.TOP_LEFT_ANCHOR, AnchorPoint.BOTTOM_RIGHT_ANCHOR], (anchor) => page.resolve([anchor, BoundingBoxLimits.OUTER_STROKE_BOUNDS, space], space).map(([x, y]) => ({ top: y, left: x, bottom: y, right: x }))))),
+        catch: ObjectModelError.refused(`extent of ${page.toSpecifier()}`),
     });
 });
 const readFullName = (document: Document) => Effect.flatMap(Effect.try({ try: () => document.saved, catch: ObjectModelError.refused(`saved of ${document.toSpecifier()}`) }), (saved) => (saved ? Properties.file(document, 'fullName') : Effect.succeedNone));
@@ -60,7 +58,7 @@ const readings = Effect.fn('readings')(function* (found: InDesignDOMObject<unkno
 });
 const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: RequestPayloads['Inspect']) {
     const [found, host] = yield* Effect.all([InDesign.resolve(target), InDesign]);
-    const { cases } = ObjectView.View;
+    const { cases } = view;
     return yield* InDesign.domObject(found)
         ? Effect.gen(function* () {
               const shown = yield* Match.value(found).pipe(
@@ -108,7 +106,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                       InDesign.masterSpread,
                       Effect.fnUntraced(function* (spread: Spread | MasterSpread) {
                           const pages = yield* Effect.forEach(spread.pages.everyItem().getElements(), (page) => extent(page).pipe(Effect.bindTo('extent'), Effect.map(Struct.assign({ page }))));
-                          return yield* Properties.pick(ObjectView.View, spread, () => ({ pages: Array.map(pages, ({ page, extent: bounds }) => ({ ...Properties.picked(cases.Spread.fields.pages.value, page, ['extent']), extent: bounds })) }));
+                          return yield* Properties.pick(view, spread, () => ({ pages: Array.map(pages, ({ page, extent: bounds }) => ({ ...Properties.picked(cases.Spread.fields.pages.value, page, ['extent']), extent: bounds })) }));
                       }),
                   ),
                   Match.when(
@@ -124,7 +122,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                               : basedOn;
                           const differing = yield* readDiffering(style, held, { base: InDesign.domObject(base) ? yield* Properties.all(base) : Record.empty<string, unknown>(), except: cases.ParagraphStyle.fields });
                           const settings = yield* Option.liftPredicate(style, InDesign.paragraphStyle).pipe(Option.map(TextSettings.read), Effect.transposeOption);
-                          return yield* Properties.pick(ObjectView.View, style, () => ({
+                          return yield* Properties.pick(view, style, () => ({
                               group: Array.filterMap(ancestors, (ancestor) => (InDesign.named(ancestor) && !InDesign.document(ancestor) ? Result.succeed(ancestor.name) : Result.failVoid)),
                               basedOn: InDesign.ancestors(basedOn, 'basedOn'),
                               differing,
@@ -195,7 +193,7 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                   Match.when(InDesign.preflightProcess, (process) => Properties.pick(preflight.PreflightProcess, process, () => ({ aggregatedResults: preflight.PreflightProcess.aggregated(process) }))),
                   Match.when(
                       (value: unknown): value is InDesignDOMObject<unknown> => InDesign.domObject(value) && Array.contains(Struct.keys(cases), value.constructorName),
-                      (object) => Properties.pick(ObjectView.View, object),
+                      (object) => Properties.pick(view, object),
                   ),
                   Match.option,
                   Effect.transposeOption,
@@ -211,10 +209,10 @@ const inspect = Effect.fn('inspect')(function* ({ target, fields, slice }: Reque
                       Match.result,
                   ),
               );
-              return ObjectView.make({ ...(yield* InDesign.reference(found)), view: shown, fields: yield* Properties.read(ObjectView.Readings, found.toSpecifier(), () => scalars), collections });
+              return Inspection.cases.Object.make({ ...(yield* InDesign.reference(found)), view: shown, fields: yield* Properties.read(Inspection.cases.Object.fields.fields, found.toSpecifier(), () => scalars), collections });
           })
         : Effect.forEach(slice.of(found), (item) => Effect.zipWith(InDesign.reference(item), readings(item, Option.orElseSome(fields, Array.empty)).pipe(Effect.bindTo('fields')), Struct.assign)).pipe(
-              Effect.flatMap((items) => Properties.read(Items, target.path, () => ({ _tag: 'Items', specifier: target.path, total: found.length, items }))),
+              Effect.flatMap((items) => Properties.read(Inspection.cases.Items, target.path, () => ({ _tag: 'Items', specifier: target.path, total: found.length, items }))),
           );
 });
 

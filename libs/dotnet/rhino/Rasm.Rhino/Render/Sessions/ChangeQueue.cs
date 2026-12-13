@@ -28,7 +28,7 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
 
     private readonly QueuePolicy _policy;
     private readonly Option<IO<Unit>> _wake;
-    private readonly Ref<Option<SceneFeed>> _feed = Ref(Some(new SceneFeed(SceneBatch.Empty, [], SceneBatch.Empty, [])));
+    private readonly Ref<Option<SceneFeed>> _feed = Ref(Some(new SceneFeed(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [])));
 
     private DefinedChangeFeed(RhinoDoc document, ViewInfo view, Option<DisplayPipelineAttributes> attributes, QueuePolicy policy, Option<IO<Unit>> wake)
         : base(Session.PlugIn.Id, document.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
@@ -48,16 +48,16 @@ public sealed class DefinedChangeFeed : ChangeQueue.ChangeQueue {
     public IO<Unit> World => IO.lift(() => CreateWorld(bFlushWhenReady: false)) >> Drain;
 
     public IO<SceneBatch> Take
-        => from prior in _feed.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Empty, Published = [] }))
-        from taken in IO.lift(prior.ToFin(Errors.Cancelled))
-        from owned in Products.Acquired(IO.pure(taken.Published))
-        select taken.Pending;
+        => from prior in _feed.Exchange(static held => held.Map(static current => current with { Pending = SceneBatch.Unchanged, Published = [] }))
+           from taken in IO.lift(prior.ToFin(Errors.Cancelled))
+           from owned in Products.Acquired(IO.pure(taken.Published))
+           select taken.Pending;
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-        from published in atomicIO(() => _feed.Swap(static held => held.Map(static current => new SceneFeed(SceneBatch.Empty, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
-        from woken in Signal
-        select unit;
+           from published in atomicIO(() => _feed.Swap(static held => held.Map(static current => new SceneFeed(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
+           from woken in Signal
+           select unit;
 
     private IO<Unit> Signal => _wake.TraverseM(static signal => signal).As().Map(static _ => unit);
 

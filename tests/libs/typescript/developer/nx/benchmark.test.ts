@@ -1,5 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { availableParallelism } from 'node:os';
+import { basename, join } from 'node:path';
+import { execPath } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { Policy } from '@rasm/nx/benchmark/policy';
 import { Ratchet } from '@rasm/nx/benchmark/ratchet';
@@ -8,7 +10,8 @@ import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Effect, Formatter, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Formatter, Number, Option, Order, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Csv } from 'effect/encoding';
 import { describe, expect } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,7 +24,6 @@ const { it } = Workspace;
 
 const MICRO_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1 });
 const HOST_POLICY = new Policy({ alpha: 0.05, minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
-const STRICT_POLICY = new Policy({ alpha: 0.05 });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,20 +37,33 @@ const compared = (baseline: readonly number[], candidate: readonly number[]) => 
 
 const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks']): Suite => Schema.decodeSync(Suite)({ ecosystem: 'cpp', suite: 'unit', benchmarks });
 
-const gated = (policy: Policy, baseline: Probe, candidate: Probe) => policy.evaluateSuite(suiteOf([{ name: 'hot', metrics: { probe: baseline } }]), suiteOf([{ name: 'hot', metrics: { probe: candidate } }]));
+const observed = (rounds: NonNullable<Probe['rounds']>, metadata: Omit<Probe, 'samples' | 'rounds'> = {}): Probe => ({
+    ...metadata,
+    samples: Array.flatten(rounds),
+    rounds,
+});
 
-const shifted = (probe: Probe, shift: number) => gated(MICRO_POLICY, probe, { ...probe, samples: Array.map(probe.samples, (sample) => sample + shift) });
+const timing = (rounds: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { wall_ns: observed(rounds, { unit }) } }]);
 
-const allocated = (bytes: number): Probe => ({ samples: Array.replicate(bytes, 4), unit: 'bytes', budget: 'ceiling' });
-
-const verdict = ({ passed, comparisons }: ReturnType<Policy['evaluateSuite']>) => ({ passed, verdicts: comparisons.map(({ status, reason }) => `${status}:${reason}`) });
-
-const hotSuite = (duration: number, allocations: number, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { cpu_time: { samples: Array.replicate(duration, 5), unit }, allocs_per_iter: { samples: [...Array.replicate(0, 19), allocations], budget: 'zero-tolerance' } } }]);
+const storedCounts = (instructions: number, bytes: number, live = 0) =>
+    suiteOf([
+        {
+            name: 'hot',
+            metrics: {
+                instructions: { samples: [instructions], budget: 'instructions', sampling: 'exact' },
+                alloc_bytes: observed(
+                    Array.makeBy(6, (index) => [bytes + index] as const),
+                    { unit: 'bytes' },
+                ),
+                live_bytes: { samples: [live], unit: 'bytes', budget: 'zero-tolerance' },
+            },
+        },
+    ]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Sample, () => {
-    it('computes exact Mann-Whitney p-values for small tie-free samples and a normal approximation for ties or large products', () => {
+    it('uses exact rank permutations for small independent samples and a normal approximation for large samples', () => {
         const ramp = Array.makeBy(25, (index) => 100 + index);
         const slower = Array.makeBy(25, (index) => 150 + index);
         const disjoint = compared([1, 2, 3, 4], [5, 6, 7, 8]);
@@ -69,7 +84,7 @@ describe(Sample, () => {
             disjoint: { exact: true, u: 0, shift: 1, pValue: rounded(2 / 70) },
             oneInversion: { exact: true, u: 1, pValue: rounded(4 / 20) },
             reversed: { exact: true, shift: -1, pValue: rounded(2 / 70) },
-            tied: { exact: false, significant: true },
+            tied: { exact: true, significant: true },
             large: { exact: false, shift: 1, significant: true },
             identical: { exact: false, pValue: 1 },
         });
@@ -119,106 +134,86 @@ describe(Sample, () => {
 });
 
 describe(Policy, () => {
-    it('holds shifts under caller noise floor or minimum ratio and rejects timing, throughput, and instruction regressions', () => {
-        const steady = { samples: [10_000, 10_010, 9990, 10_000, 10_020, 9980, 10_000, 10_010], unit: 'ns' } as const;
-        const instructionPolicy = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01 });
+    it('uses each paired process once, detecting a consistent ratio through widely different process medians', () => {
+        const old = [[100], [4000], [120], [4500], [140], [5000]] as const;
+        const next = [[110], [4400], [132], [4950], [154], [5500]] as const;
+        const comparison = MICRO_POLICY.evaluateSuite(timing(old), timing(next), 'paired');
+
+        expect(comparison.regressed.map(({ deltaRatio, lower, upper, pValue, qValue, n }) => ({ deltaRatio: rounded(deltaRatio), lower: rounded(lower ?? 0), upper: rounded(upper ?? 0), pValue, qValue, n }))).toStrictEqual([{ deltaRatio: 0.1, lower: 0.1, upper: 0.1, pValue: 2 / 64, qValue: 2 / 64, n: 6 }]);
+    });
+
+    it('refuses five paired rounds or three count rounds regardless of the number of samples within them', () => {
+        const base = Array.replicate(Array.replicate(1000, 100), 5);
+        const next = Array.replicate(Array.replicate(2000, 100), 5);
+        const stored = (sample: number) => suiteOf([{ name: 'hot', metrics: { instructions: observed(Array.replicate(Array.replicate(sample, 100), 3), { budget: 'instructions' }) } }]);
+        const paired = MICRO_POLICY.evaluateSuite(timing(base), timing(next), 'paired');
+        const counts = MICRO_POLICY.evaluateSuite(stored(100), stored(120));
 
         expect({
-            underNoiseFloor: verdict(shifted({ samples: [100, 101, 99, 100, 101, 99, 100, 101], unit: 'ns' }, 20)),
-            underMinimumRatio: verdict(shifted(steady, 200)),
-            slower: verdict(shifted(steady, 1000)),
-            throughputDrop: verdict(shifted({ samples: [1000, 1010, 990, 1005, 995, 1000, 1008, 992], unit: 'ops/s', polarity: 'higher' }, -200)),
-            instructionRegression: verdict(gated(instructionPolicy, { samples: [1000, 1001, 999, 1000, 1001, 999], budget: 'instructions' }, { samples: [1020, 1021, 1019, 1020, 1021, 1019], budget: 'instructions' })),
+            paired: paired.insufficient.map(({ statistic, pValue }) => [statistic, pValue]),
+            stored: counts.insufficient.map(({ metric, pValue }) => [metric, pValue]),
+            pairs: [1, 12, 25, 51].map((metrics) => Policy.pairsFor(metrics)),
+            rounds: [1, 6, 23, 85].map((metrics) => Policy.roundsFor(metrics)),
         }).toStrictEqual({
-            underNoiseFloor: { passed: true, verdicts: ['unchanged:none'] },
-            underMinimumRatio: { passed: true, verdicts: ['unchanged:none'] },
-            slower: { passed: false, verdicts: ['regressed:median-regression'] },
-            throughputDrop: { passed: false, verdicts: ['regressed:median-regression'] },
-            instructionRegression: { passed: false, verdicts: ['regressed:median-regression'] },
+            paired: [
+                ['median', 0.0625],
+                ['p90', 0.0625],
+            ],
+            stored: [['instructions', 0.1]],
+            pairs: [6, 9, 10, 11],
+            rounds: [4, 5, 6, 7],
         });
     });
 
-    it('rejects a tail or stochastic-dominance regression behind an unchanged median, under negative baselines too', () => {
-        const steady: Probe = { samples: Array.replicate(1000, 10), unit: 'ns' };
-        const bimodal: Probe = { samples: [1000, 1000, 1000, 1000, 1000, 1000, 2600, 2700, 2800, 2900], unit: 'ns' };
-        const negative: Probe = { samples: Array.replicate(-100, 10) };
-        const tailed = gated(MICRO_POLICY, steady, bimodal);
+    it('corrects median and P90 over one family and independently catches persistent upper-tail changes', () => {
+        const steady = Array.replicate(Array.replicate(1000, 10), 7);
+        const tails = Array.replicate([...Array.replicate(1000, 8), 2100, 2250] as const, 7);
+        const comparison = MICRO_POLICY.evaluateSuite(timing(steady), timing(tails), 'paired');
 
-        expect({
-            medians: tailed.comparisons.map(Struct.pick(['deltaRatio', 'shift'])),
-            tailed: verdict(tailed),
-            strict: verdict(gated(STRICT_POLICY, steady, bimodal)),
-            negativeTailed: verdict(gated(MICRO_POLICY, negative, { samples: [-100, -100, -100, -100, -100, -100, -80, -80, -80, -80] })),
-            negativeWithinTail: verdict(gated(MICRO_POLICY, negative, { samples: [-100, -100, -100, -100, -100, -100, -95, -95, -95, -95] })),
-        }).toStrictEqual({
-            medians: [{ deltaRatio: 0, shift: 1 }],
-            tailed: { passed: false, verdicts: ['regressed:tail-regression'] },
-            strict: { passed: false, verdicts: ['regressed:stochastic-dominance'] },
-            negativeTailed: { passed: false, verdicts: ['regressed:tail-regression'] },
-            negativeWithinTail: { passed: true, verdicts: ['unchanged:none'] },
-        });
-    });
-
-    it('detects an isolated p90 tail regression independent of mann-whitney bulk significance while rejecting single-outlier noise', () => {
-        const baseline: Probe = { samples: Array.makeBy(30, (index) => 990 + index), unit: 'ns' };
-        const tailOnly: Probe = { samples: [...Array.makeBy(24, (index) => 986 + index), 1450, 1500, 1550, 1600, 1650, 1700], unit: 'ns' };
-        const isolated = gated(MICRO_POLICY, baseline, tailOnly);
-        const singleGlitch = gated(MICRO_POLICY, { samples: Array.replicate(1000, 10), unit: 'ns' }, { samples: [...Array.replicate(1000, 9), 2500], unit: 'ns' });
-        const noisy = gated(MICRO_POLICY, { samples: [800, 850, 900, 950, 1000, 1000, 1050, 1100, 1150, 1200, 1300, 1400], unit: 'ns' }, { samples: [810, 840, 910, 940, 990, 1010, 1040, 1110, 1160, 1210, 1350, 1580], unit: 'ns' });
-
-        expect({
-            bulkInsignificant: isolated.comparisons.every(({ pValue }) => pValue > 0.05),
-            isolated: verdict(isolated),
-            singleGlitch: verdict(singleGlitch),
-            noisy: verdict(noisy),
-        }).toStrictEqual({
-            bulkInsignificant: true,
-            isolated: { passed: false, verdicts: ['regressed:tail-regression'] },
-            singleGlitch: { passed: true, verdicts: ['unchanged:none'] },
-            noisy: { passed: true, verdicts: ['unchanged:none'] },
-        });
-    });
-
-    it('rejects insignificant zero-tolerance breaches, allocation over the ceiling, and missing coverage', () => {
-        const zeroed = gated(MICRO_POLICY, { samples: Array.replicate(0, 6), budget: 'zero-tolerance' }, { samples: [0, 0, 0, 0, 0, 1], budget: 'zero-tolerance' });
-        const kept = { name: 'kept', metrics: { cpu_time: { samples: [100, 101, 99, 100], unit: 'ns' } } } as const;
-        const covered = suiteOf([
-            { name: 'kept', metrics: { ...kept.metrics, max_bytes_used: { samples: [64], unit: 'bytes' } } },
-            { ...kept, name: 'dropped' },
+        expect(comparison.comparisons.map(({ statistic, pValue, qValue, status, reason }) => [statistic, pValue, qValue, status, reason])).toStrictEqual([
+            ['median', 1, 1, 'unchanged', undefined],
+            ['p90', 2 / 128, 4 / 128, 'regressed', 'tail-regression'],
         ]);
+    });
 
-        expect({
-            zeroed: verdict(zeroed),
-            insignificant: zeroed.comparisons.every(({ pValue }) => pValue > 0.05),
-            formatted: zeroed.regressed.map(Policy.formatComparison),
-            overCeiling: verdict(gated(HOST_POLICY, allocated(1000), allocated(1200))),
-            overZeroCeiling: verdict(gated(HOST_POLICY, allocated(0), allocated(128))),
-            uncovered: Struct.pick(MICRO_POLICY.evaluateSuite(covered, suiteOf([kept])), ['passed', 'missing']),
-        }).toStrictEqual({
-            zeroed: { passed: false, verdicts: ['regressed:zero-tolerance'] },
-            insignificant: true,
-            formatted: [expect.stringContaining('[regressed:zero-tolerance]')],
-            overCeiling: { passed: false, verdicts: ['regressed:alloc-ceiling'] },
-            overZeroCeiling: { passed: false, verdicts: ['regressed:alloc-ceiling'] },
-            uncovered: { passed: false, missing: ['dropped', 'kept [max_bytes_used]'] },
+    it('refuses changed digest, units, and pair coverage while normalizing compatible time scales', () => {
+        const rounds = [[1], [1.05], [0.95], [1.1], [0.9], [1.03]] as const;
+        const baseline = timing(rounds, 'ms');
+        const converted = Array.map(rounds, ([value]) => [value * 1000] as const);
+        const changed = suiteOf(baseline.benchmarks.map((entry) => ({ ...entry, digest: 'second-workload' })));
+        const paired = (candidate: Suite) => MICRO_POLICY.evaluateSuite(baseline, candidate, 'paired');
+        const assertions = {
+            converted: paired(timing(converted, 'μs')).comparisons.map(({ unit, status }) => [unit, status]),
+            mismatched: paired(timing(rounds, 'ops/s')).incompatible,
+            changed: paired(changed).incompatible,
+            missingObservation: paired(timing([[1000]], 'ns')).insufficient.map(({ reason }) => reason),
+        };
+
+        expect(assertions).toStrictEqual({
+            converted: [['ns', 'unchanged']],
+            mismatched: ['hot [wall_ns]: unit, polarity, budget, or sampling differs'],
+            changed: ['hot [wall_ns]: workload digest differs'],
+            missingObservation: ['invalid-observations'],
         });
     });
 
-    it('compares series in different time units on one nanosecond scale without rescaling non-time units', () => {
-        const baseline = { samples: [1, 1.01, 0.99, 1, 1.01, 0.99], unit: 'ms' } as const;
-        const equal = gated(MICRO_POLICY, baseline, { samples: [1000, 1010, 990, 1000, 1010, 990], unit: 'μs' });
-        const mismatched = gated(MICRO_POLICY, baseline, { samples: [1, 1.01, 0.99, 1, 1.01, 0.99], unit: 'ops/s' });
+    it('evaluates sampled counts at their own tolerance and catches one retained allocation with unchanged medians', () => {
+        const first = storedCounts(1000, 1000);
+        const ceiling = HOST_POLICY.evaluateSuite(first, storedCounts(1000, 1200));
+        const exact = HOST_POLICY.evaluateSuite(first, storedCounts(1100, 1010, 1));
+        const uncovered = HOST_POLICY.evaluateSuite(first, suiteOf([{ name: 'cold', metrics: first.benchmarks[0]?.metrics ?? {} }]));
 
         expect({
-            equal: verdict(equal),
-            units: equal.comparisons.map(({ unit }) => unit),
-            slower: verdict(gated(MICRO_POLICY, baseline, { samples: [1200, 1210, 1190, 1200, 1210, 1190], unit: 'us' })),
-            mismatchedUnits: mismatched.comparisons.map(({ unit, baselineMedian, candidateMedian }) => ({ unit, baselineMedian, candidateMedian })),
+            ceiling: ceiling.regressed.map(Struct.get('metric')),
+            exact: exact.regressed.map(({ metric, pValue, reason }) => [metric, pValue, reason]),
+            missing: uncovered.missing,
         }).toStrictEqual({
-            equal: { passed: true, verdicts: ['unchanged:none'] },
-            units: ['ns'],
-            slower: { passed: false, verdicts: ['regressed:median-regression'] },
-            mismatchedUnits: [{ unit: 'ms', baselineMedian: 1, candidateMedian: 1 }],
+            ceiling: ['alloc_bytes'],
+            exact: [
+                ['instructions', undefined, 'median-regression'],
+                ['live_bytes', undefined, 'zero-tolerance'],
+            ],
+            missing: ['hot'],
         });
     });
 });
@@ -300,106 +295,77 @@ describe(Ratchet, () => {
         expect({ rolledBack, forced: held() }).toStrictEqual({ rolledBack: { [name]: tightened }, forced: { [name]: loosened } });
     });
 
-    it('records a tightened suite and refuses one loosened in another time unit or loosened from zero, leaving the file as it was', async ({ workspace }) => {
-        const folder = join(workspace.root, 'baselines/cpp/darwin-arm64');
-        const ratchet = new Ratchet({ root: workspace.root });
-        const tightened = hotSuite(90, 0);
-        workspace.write({ 'baselines/cpp/darwin-arm64/suite.json': hotSuite(100, 0).encode() }).committed();
-        await Runtime(ratchet.updateSuite(join(folder, 'suite.json'), tightened));
+    it('keeps prior count samples within tolerance and rejects a loosened baseline without replacing it', async ({ workspace }) => {
+        const baseline = 'baselines/cpp/mixed.json';
+        const path = join(workspace.root, baseline);
+        const ratchet = new Ratchet({ root: workspace.root, policy: HOST_POLICY });
+        workspace.write({ [baseline]: storedCounts(1000, 1000).encode() }).committed();
 
-        await expect(Runtime(ratchet.updateSuite(join(folder, 'suite.json'), hotSuite(0.12, 0, 'us')))).rejects.toThrow(/floor-guard rejected loosened/u);
-        await expect(Runtime(ratchet.updateSuite(join(folder, 'suite.json'), hotSuite(90, 1)))).rejects.toThrow(/floor-guard rejected loosened/u);
+        const updated = await Runtime(ratchet.updateSuite(path, storedCounts(800, 1010)));
 
-        await expect(Runtime(Suite.read(join(folder, 'suite.json')))).resolves.toStrictEqual(Option.some(tightened));
-    });
-
-    it('clamps unchanged jitter to prior metrics during policy updates while recording improvements and refusing regressions', async ({ workspace }) => {
-        const filePath = join(workspace.root, 'baselines/cpp/darwin-arm64/mixed.json');
-        const policy = new Policy({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 });
-        const ratchet = new Ratchet({ root: workspace.root, policy });
-        const steadyBase = {
-            cpu_time: { samples: Array.makeBy(30, (index) => 990 + index), unit: 'ns' },
-            heap_bytes: allocated(1000),
-            throughput: { samples: Array.makeBy(10, (index) => 996 + index), unit: 'ops/s', polarity: 'higher' as const },
-        };
-        const initial = suiteOf([
-            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(1000, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
-            { name: 'steady', metrics: steadyBase },
-        ]);
-        const jittered = suiteOf([
-            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
-            {
-                name: 'steady',
-                metrics: {
-                    cpu_time: { samples: Array.makeBy(30, (index) => 995 + index), unit: 'ns' },
-                    heap_bytes: allocated(1010),
-                    throughput: { samples: Array.makeBy(10, (index) => 991 + index), unit: 'ops/s', polarity: 'higher' },
-                },
-            },
-            { name: 'added', metrics: { cpu_time: { samples: Array.replicate(500, 10), unit: 'ns' } } },
-        ]);
-        const regressedMedian = suiteOf([
-            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
-            { name: 'steady', metrics: { ...steadyBase, cpu_time: { samples: Array.makeBy(30, (index) => 1240 + index), unit: 'ns' } } },
-        ]);
-        const regressedTail = suiteOf([
-            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: Array.replicate(0, 10), budget: 'zero-tolerance' } } },
-            { name: 'steady', metrics: { ...steadyBase, cpu_time: { samples: [...Array.makeBy(24, (index) => 986 + index), 1450, 1500, 1550, 1600, 1650, 1700], unit: 'ns' } } },
-        ]);
-        const regressedZero = suiteOf([
-            { name: 'fast', metrics: { cpu_time: { samples: Array.replicate(750, 10), unit: 'ns' }, allocs_per_iter: { samples: [...Array.replicate(0, 9), 1], budget: 'zero-tolerance' } } },
-            { name: 'steady', metrics: steadyBase },
-        ]);
-        workspace.write({ 'baselines/cpp/darwin-arm64/mixed.json': initial.encode() }).committed();
-
-        const updated = await Runtime(ratchet.updateSuite(filePath, jittered));
-
-        await expect(Runtime(ratchet.updateSuite(filePath, regressedMedian))).rejects.toThrow(/floor-guard rejected loosened/u);
-        await expect(Runtime(ratchet.updateSuite(filePath, regressedTail))).rejects.toThrow(/floor-guard rejected loosened/u);
-        await expect(Runtime(ratchet.updateSuite(filePath, regressedZero))).rejects.toThrow(/floor-guard rejected loosened/u);
-
-        const stored = await Runtime(Suite.read(filePath));
-
-        expect({
-            retained: updated.retained,
-            stored: Option.map(stored, ({ benchmarks }) => benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, ({ samples }) => Sample.of(samples).median)] as const)),
-        }).toStrictEqual({
-            retained: ['steady [cpu_time]', 'steady [heap_bytes]', 'steady [throughput]'],
-            stored: Option.some([
-                ['fast', { cpu_time: 750, allocs_per_iter: 0 }],
-                ['steady', { cpu_time: 1004.5, heap_bytes: 1000, throughput: 1000.5 }],
-                ['added', { cpu_time: 500 }],
-            ]),
-        });
+        await expect(Runtime(ratchet.updateSuite(path, storedCounts(1300, 1200)))).rejects.toThrow(/floor-guard rejected loosened/u);
+        await expect(Runtime(Suite.read(path))).resolves.toStrictEqual(Option.some(storedCounts(800, 1000)));
+        expect(updated.retained).toStrictEqual(['hot [alloc_bytes]', 'hot [live_bytes]']);
     });
 });
 
-describe('gate', () => {
-    it('records the first complete run as its baseline, then compares, logs each comparison, and refuses a regression', async ({ workspace }) => {
-        const checked = (candidate: Suite, updateBaseline = false) => Runtime(BenchGate.open({ root: workspace.root, ecosystem: 'cpp', suite: 'unit', baselinesDir: 'baselines', ledgerPath: 'ledger/decision.tsv', updateBaseline, alpha: 0.05, minDeltaRatio: 0.05 }).pipe(Effect.flatMap(({ check }) => check(candidate))));
-        const stored = () => Runtime(Suite.read(Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'cpp', suite: 'unit' }))).then(Option.map(Struct.get('benchmarks')));
-        await checked(hotSuite(1000, 0));
-        const first = await stored();
-        await checked(hotSuite(800, 0));
+describe('benchmark gate', () => {
+    it('requires an explicit update, stores only counts, and logs each comparison before refusing a regression', async ({ workspace }) => {
+        const measured = (instructions: number, duration: number) => suiteOf([...storedCounts(instructions, 1000).benchmarks, { name: 'timer', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }]);
+        const check = (candidate: Suite, updateBaseline = false) =>
+            Runtime(
+                BenchGate.open({
+                    root: workspace.root,
+                    ecosystem: 'cpp',
+                    suite: 'unit',
+                    baselinesDir: 'baselines',
+                    ledgerPath: 'ledger/decision.tsv',
+                    artifact: join(workspace.root, 'suite.json'),
+                    updateBaseline,
+                }).pipe(Effect.flatMap((gate) => gate.check(candidate))),
+            );
+        const path = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'cpp', suite: 'unit', cpuCores: availableParallelism() });
 
-        await expect(checked(hotSuite(1300, 0))).rejects.toThrow(/regressed:median-regression/u);
+        await expect(check(measured(1000, 750))).rejects.toThrow(/run -c update/u);
 
-        const held = await stored();
-        await checked(hotSuite(800, 0), true);
+        await check(measured(1000, 750), true);
+        await check(measured(800, 100_000));
 
-        expect({
-            first,
-            held,
-            updated: await stored(),
-            decisions: readFileSync(join(workspace.root, 'ledger/decision.tsv'), 'utf-8')
-                .split('\n')
-                .flatMap((line) => Array.fromNullishOr(line.split('\t')[9])),
-        }).toStrictEqual({
-            first: Option.some(hotSuite(1000, 0).benchmarks),
-            held: first,
-            decisions: ['decision', 'keep', 'unchanged', 'revert', 'unchanged'],
-            updated: Option.some(hotSuite(800, 0).benchmarks),
+        await expect(check(measured(1300, 100))).rejects.toThrow(/regressed:median-regression/u);
+
+        const ledger = readFileSync(join(workspace.root, 'ledger/decision.tsv'), 'utf-8');
+        const decisions = await Runtime(Stream.make(ledger).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect));
+        const artifact = await Runtime(Suite.read(join(workspace.root, 'suite.json')));
+
+        expect(decisions.map(({ mode, metric, decision }) => [mode, metric, decision])).toStrictEqual([
+            ['stored', 'instructions', 'keep'],
+            ['stored', 'alloc_bytes', 'unchanged'],
+            ['stored', 'live_bytes', 'unchanged'],
+            ['stored', 'instructions', 'revert'],
+            ['stored', 'alloc_bytes', 'unchanged'],
+            ['stored', 'live_bytes', 'unchanged'],
+        ]);
+        await expect(Runtime(Suite.read(path)).then(Option.map(Struct.get('benchmarks')))).resolves.toStrictEqual(Option.some(storedCounts(1000, 1000).benchmarks));
+        expect(Option.map(artifact, Struct.get('benchmarks'))).toStrictEqual(Option.some(measured(1300, 100).benchmarks));
+    });
+
+    it('separates prepared merge-base checkouts and leaves no partial checkout after a failed install', async ({ workspace }) => {
+        workspace.write({ 'package.txt': 'committed input' }).committed();
+        const options = { root: workspace.root, ref: 'HEAD' };
+        const plain = await Runtime(BenchGate.base(options));
+        const install = [execPath, '-e', 'require("node:fs").writeFileSync("prepared", "ready")'] as const;
+
+        await expect(Runtime(BenchGate.base({ ...options, install: [execPath, '-e', 'process.exit(1)'] }))).rejects.toThrow(/exited 1/u);
+
+        const prepared = await Runtime(BenchGate.base({ ...options, install }));
+
+        expect({ sha: prepared.sha, archive: readFileSync(join(prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(plain.tree, 'prepared')) }).toStrictEqual({
+            sha: plain.sha,
+            archive: 'committed input',
+            prepared: 'ready',
+            plain: false,
         });
+        expect(readdirSync(join(plain.tree, '..')).toSorted(Order.String)).toStrictEqual([plain.tree, prepared.tree].map((tree) => basename(tree)).toSorted(Order.String));
     });
 
     it.for([

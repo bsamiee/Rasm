@@ -27,9 +27,9 @@ public class DepthImageBenchmarks {
     [ParamsSource(nameof(Cases))]
     public DepthImageCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<DepthImageCase> Cases() =>
-        from extent in new[] { (Label: "hd", Size: new Size(1_920, 1_080)), (Label: "uhd", Size: new Size(3_840, 2_160)) }
-        from workers in new[] { (Label: "serial", Count: (int?)1), (Label: "parallel", Count: (int?)null) }
+    public static IEnumerable<DepthImageCase> Cases()
+        => from extent in new[] { (Label: "hd", Size: new Size(1_920, 1_080)), (Label: "uhd", Size: new Size(3_840, 2_160)) }
+        from workers in new[] { (Label: "serial", Count: 1), (Label: "parallel", Count: (int?)null) }
         from clipped in new[] { (Label: "open", On: false), (Label: "clipped", On: true) }
         select new DepthImageCase($"{extent.Label}-{workers.Label}-{clipped.Label}", extent.Size, workers.Count, clipped.On);
 
@@ -39,7 +39,7 @@ public class DepthImageBenchmarks {
         BoundingBox bounds = _meshes.Aggregate(BoundingBox.Empty, static (box, mesh) => BoundingBox.Union(box, mesh.GetBoundingBox(accurate: true)));
         ViewportInfo projection = new();
         DigestValidator.Require(Case.Name, projection.ChangeToPerspectiveProjection(bounds.Diagonal.Length, symmetricFrustum: true, lensLength: 50d));
-        DigestValidator.Require(Case.Name, projection.SetCameraLocation(bounds.Center + new Vector3d(-1d, -1.5d, 1d) * bounds.Diagonal.Length));
+        DigestValidator.Require(Case.Name, projection.SetCameraLocation(bounds.Center + (new Vector3d(-1d, -1.5d, 1d) * bounds.Diagonal.Length)));
         DigestValidator.Require(Case.Name, projection.SetCameraDirection(bounds.Center - projection.CameraLocation));
         DigestValidator.Require(Case.Name, projection.SetCameraUp(Vector3d.ZAxis));
         projection.ScreenPort = new Rectangle(System.Drawing.Point.Empty, Case.Extent);
@@ -63,8 +63,8 @@ public class DepthImageBenchmarks {
         }
     }
 
-    private static ulong Digest(DepthImage image) =>
-        image.Depth.TryGetMemory(out ReadOnlyMemory<double> depth) && image.Ids.TryGetMemory(out ReadOnlyMemory<uint> ids)
+    private static ulong Digest(DepthImage image)
+        => image.Depth.TryGetMemory(out ReadOnlyMemory<double> depth) && image.Ids.TryGetMemory(out ReadOnlyMemory<uint> ids)
             ? DigestValidator.HashSpan(depth.Span) ^ DigestValidator.HashSpan(ids.Span)
             : throw new InvalidDataException("Depth image planes are not contiguous.");
 }

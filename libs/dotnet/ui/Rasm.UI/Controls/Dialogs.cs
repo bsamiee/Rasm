@@ -13,13 +13,13 @@ namespace Rasm.UI.Controls;
 public sealed record DialogAction(CommandPresentation Presentation, IO<Unit> Run) {
     public HashSet<StyleState> States { get; init; }
 
-    internal static Seq<View> Footer(Seq<DialogAction> actions, Fin<Unit> valid) =>
-        actions.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Box { Width = Sizing.Grow.Unit }) + actions.Map(action => action.Drawn(valid.IsFail))) {
+    internal static Seq<View> Footer(Seq<DialogAction> actions, Fin<Unit> valid)
+        => actions.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Box { Width = Sizing.Grow.Unit }) + actions.Map(action => action.Drawn(valid.IsFail))) {
             Width = Sizing.Grow.Unit,
         });
 
-    private View Drawn(bool gated) =>
-        (gated && States.Contains(StyleState.Default) ? States.TryAdd(StyleState.Disabled) : States) switch {
+    private View Drawn(bool gated)
+        => (gated && States.Contains(StyleState.Default) ? States.TryAdd(StyleState.Disabled) : States) switch {
             var state => Presentation.Button(state, AccessRole.Button, StyleRole.Button, Some(new Part.Press(_ => Run)), CommandPresentation.IconAndLabel(Presentation, state)),
         };
 }

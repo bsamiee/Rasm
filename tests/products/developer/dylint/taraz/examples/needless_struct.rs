@@ -1,3 +1,4 @@
+use core::fmt;
 use core::hint::black_box;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -10,6 +11,10 @@ struct Interval {
 
 //~v needless_struct
 struct Label {
+    text: String,
+}
+
+struct Secret {
     text: String,
 }
 
@@ -70,6 +75,10 @@ impl Measured {
     const fn area(&self) -> u32 { self.width * self.height }
 }
 
+impl fmt::Debug for Secret {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result { out.write_str("[redacted]") }
+}
+
 fn interval(start: u32, end: u32) -> u32 {
     let Interval { start, end } = black_box(Interval { start, end });
     end - start
@@ -78,6 +87,13 @@ fn interval(start: u32, end: u32) -> u32 {
 fn label(text: &str) -> usize {
     let Label { text } = Label { text: text.to_owned() };
     text.len()
+}
+
+fn secret(text: &str) {
+    let hidden = Secret { text: text.to_owned() };
+    black_box(format!("{hidden:?}"));
+    let Secret { text } = hidden;
+    black_box(text);
 }
 
 fn point(x: i32, y: i32) -> i32 {
@@ -127,4 +143,5 @@ fn main() {
     black_box(&(interval(1, 2), label("a"), point(3, 4), Measured { width: 5, height: 6 }.area(), copied(7, 8), settings(11), header(12, 13), pair(14, 15), flagged(true, 18)));
     black_box(format!("{:?}", Interval { start: 16, end: 17 }));
     black_box(&(span("a", 2), bounds(3, 4)));
+    secret("private");
 }

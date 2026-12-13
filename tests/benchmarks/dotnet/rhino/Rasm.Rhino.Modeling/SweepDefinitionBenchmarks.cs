@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
@@ -30,10 +32,10 @@ public class SweepDefinitionBenchmarks {
     [ParamsSource(nameof(Cases))]
     public SweepDefinitionCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<SweepDefinitionCase> Cases() =>
-        from sections in new[] { 4, 32 }
-        from regime in new[] { SweepDefinitionRegime.Pipe, SweepDefinitionRegime.Rails }
-        select new SweepDefinitionCase($"{regime.ToString().ToLowerInvariant()}-{sections}", sections, regime);
+    public static IEnumerable<SweepDefinitionCase> Cases()
+        => from sections in Seq(4, 32)
+           from regime in toSeq(Enum.GetValues<SweepDefinitionRegime>())
+           select new SweepDefinitionCase(string.Create(CultureInfo.InvariantCulture, $"{JsonNamingPolicy.KebabCaseLower.ConvertName(regime.ToString())}-{sections}"), sections, regime);
 
     [GlobalSetup]
     public void Prepare() {
@@ -57,8 +59,10 @@ public class SweepDefinitionBenchmarks {
     }
 
     private static (Seq<Curve> Owned, SweepDefinition Sweep) Handrail(int stations) {
-        Curve rail = ProceduralFixtures.Required(Curve.CreateInterpolatedCurve(
-            toSeq(Range(0, 25)).Map(static step => (Turn: step * double.Tau * 1.5d / 24d, Rise: step * 4.2d / 24d)).Map(static at => new Point3d(3d * double.Cos(at.Turn), 3d * double.Sin(at.Turn), at.Rise + 0.9d)), 3));
+        Curve rail = Curve.CreateInterpolatedCurve(
+            from step in Enumerable.Range(0, 25)
+            let spin = double.SinCos(step * double.Tau * 1.5d / 24d)
+            select new Point3d(3d * spin.Cos, 3d * spin.Sin, (step * 4.2d / 24d) + 0.9d), degree: 3);
         return (Seq(rail), new SweepDefinition.Pipe(rail, new Law.Function(static t => 0.025d + (0.005d * double.Sin(t * double.Tau * 4d))), new Spacing.Count(stations)));
     }
 
@@ -74,7 +78,7 @@ public class SweepDefinitionBenchmarks {
 
     private static ulong Digest(Seq<Brep> swept) {
         DigestValidator.Require("sweep-valid", !swept.IsEmpty && swept.ForAll(static brep => brep.IsValid));
-        double area = swept.Fold(0d, static (sum, brep) => sum + brep.GetArea());
-        return DigestValidator.HashSpan<double>([swept.Count, ModelingFixtures.Faces(swept), area]);
+        double area = swept.Sum(static brep => brep.GetArea());
+        return DigestValidator.HashSpan([swept.Count, ModelingFixtures.Faces(swept), area]);
     }
 }

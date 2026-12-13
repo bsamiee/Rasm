@@ -69,7 +69,7 @@ internal sealed record ChainState(Seq<ChainEntry> Entries, ValueSet Values) {
 
     private static readonly Lazy<(HashMap<Guid, EffectKind> Kinds, ChainState Default)> s_declared = new(static () => (
         toHashMap(EffectKinds.Ordered.Map(static kind => (kind.Id, kind))),
-        new ChainState([.. EffectKinds.Ordered.Filter(static kind => kind.Listed).Map(static kind => new ChainEntry(kind.Id, On: true, kind.Mix.IfNone(1f)))], ValueSet.Empty)));
+        new ChainState([.. EffectKinds.Ordered.Filter(static kind => kind.Listed).Map(static kind => new ChainEntry(kind.Id, On: true, kind.Mix.IfNone(1f)))], ValueSet.Of([]))));
 
     internal static ChainState Default => s_declared.Value.Default;
 

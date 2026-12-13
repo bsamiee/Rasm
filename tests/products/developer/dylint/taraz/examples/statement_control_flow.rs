@@ -32,7 +32,7 @@ fn main() {
     });
     let mut total = steps;
     sender.send_modify(|held| {
-        total = total.wrapping_add(*held); //~ statement_control_flow `total` is reassigned
+        total = total.saturating_add(*held); //~ statement_control_flow `total` is reassigned
         *held = total;
     });
     let mut projected = steps;

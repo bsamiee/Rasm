@@ -1,14 +1,13 @@
 #include "metal/gpu_case.hpp"
 
-#include <benchmark/benchmark_api.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <benchmark/benchmark_api.h>
 
 #include <array>
 #include <bit>
 #include <format>
 #include <memory>
-#include <string_view>
 #include <utility>
 
 #include "bench/oracle.hpp"
@@ -19,22 +18,42 @@ namespace {
 
 using test::metal::Command;
 using test::metal::Compute_harness;
+using test::metal::Copy;
 using test::metal::Gpu_interval;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto digest_of(const Compute_harness& harness, const Gpu_case::Output& output) -> std::expected<std::uint64_t, std::string> {
-    const test::metal::Overloaded read{
-        [&harness](id<MTLBuffer> buffer) { return harness.read<std::byte>(buffer); },
-        [&harness](id<MTLTexture> texture) { return harness.read_texture<std::byte>(texture, texture.pixelFormat); },
-    };
-    return std::visit(read, output).transform_error(described).transform([](const std::vector<std::byte>& bytes) {
-        return std::ranges::fold_left(std::views::indices(bytes.size() / sizeof(std::uint64_t)), digest_seed, [&bytes](std::uint64_t held, std::size_t at) {
-            std::array<std::byte, sizeof(std::uint64_t)> word{};
-            std::ranges::copy(std::span{bytes}.subspan(at * word.size(), word.size()), word.begin());
-            return mix_u64(held, std::bit_cast<std::uint64_t>(word));
-        });
+constexpr auto digest_bytes(std::span<const std::byte> bytes) noexcept -> std::uint64_t {
+    constexpr auto width = sizeof(std::uint64_t);
+    const auto words = (bytes.size() / width) + (bytes.size() % width != 0 ? 1U : 0U);
+    return std::ranges::fold_left(std::views::indices(words), mix_u64(digest_seed, bytes.size()), [bytes, width](std::uint64_t held, std::size_t index) {
+        const auto offset = index * width;
+        std::array<std::byte, width> word{};
+        std::ranges::copy(bytes.subspan(offset, std::min(width, bytes.size() - offset)), word.begin());
+        return mix_u64(held, std::bit_cast<std::uint64_t>(word));
     });
+}
+
+static_assert([] {
+    std::array<std::byte, sizeof(std::uint64_t) + 1U> bytes{};
+    const auto original = digest_bytes(bytes);
+    const auto prefix = digest_bytes(std::span{bytes}.first<sizeof(std::uint64_t)>());
+    bytes.back() = std::byte{1};
+    return original != prefix && original != digest_bytes(bytes);
+}());
+
+auto digest_of(const Compute_harness& harness, const Gpu_case::Output& output) -> std::expected<std::uint64_t, std::string> {
+    const test::metal::Overloaded digest{
+        [&harness](id<MTLBuffer> buffer) -> std::expected<std::uint64_t, std::string> {
+            return buffer != nil && buffer.device == harness.device() && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0
+                       ? std::expected<std::uint64_t, std::string>{digest_bytes(test::metal::buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)))}
+                       : std::expected<std::uint64_t, std::string>{std::unexpect, "Expected a shared GPU output buffer on the dispatch device"};
+        },
+        [&harness](id<MTLTexture> texture) {
+            return harness.read_texture<std::byte>(texture, texture.pixelFormat).transform_error(described).transform([](const std::vector<std::byte>& bytes) { return digest_bytes(bytes); });
+        },
+    };
+    return std::visit(digest, output);
 }
 
 auto registry_number(io_registry_entry_t entry, CFStringRef key) -> std::optional<long long> {
@@ -52,9 +71,13 @@ auto Gpu_case::open(const Compute_harness& harness, std::span<const std::vector<
         .transform_error(described)
         .and_then([&](std::vector<std::vector<Command>> compiled) {
             return test::metal::collected(compiled | std::views::transform([&](const std::vector<Command>& frame) {
-                return harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
-                    return digest_of(harness, output);
-                });
+                const Copy* copy = frame.size() == 1U ? std::get_if<Copy>(&frame.front()) : nullptr;
+                const auto* buffer = std::get_if<id<MTLBuffer>>(&output);
+                return copy != nullptr && buffer != nullptr && *buffer == copy->destination && copy->source.length == copy->destination.length
+                           ? digest_of(harness, Output{copy->source})
+                           : harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
+                                 return digest_of(harness, output);
+                             });
             })).and_then([&](std::vector<std::uint64_t> expected) -> std::expected<Gpu_case, std::string> {
                 auto ordered = expected;
                 std::ranges::sort(ordered);
@@ -68,8 +91,10 @@ auto Gpu_case::open(const Compute_harness& harness, std::span<const std::vector<
 auto Gpu_case::schedule(std::size_t repeats) -> void {
     repeats_ = repeats;
     batches_ = std::views::indices(frames_.size()) | std::views::transform([this](std::size_t start) {
-        return std::views::iota(start, start + repeats_) | std::views::transform([this](std::size_t at) -> const std::vector<Command>& { return frames_[at % frames_.size()]; })
-               | std::views::join | std::ranges::to<std::vector>();
+        return std::views::iota(start, start + repeats_)
+               | std::views::transform([this](std::size_t at) -> const std::vector<Command>& { return frames_[at % frames_.size()]; })
+               | std::views::join
+               | std::ranges::to<std::vector>();
     }) | std::ranges::to<std::vector>();
 }
 
@@ -103,12 +128,20 @@ auto Gpu_case::drain() -> std::expected<std::size_t, std::string> {
 
 auto Gpu_case::measure(benchmark::State& state) -> void {
     auto submit = [this] { return step(); };
-    const double shortest = timed_ticks / static_cast<double>([harness_.device() queryTimestampFrequency]);
+    const double frequency = static_cast<double>([harness_.device() queryTimestampFrequency]);
     schedule(1U);
-    const auto warmed = settle(submit).and_then([&](double seconds) {
-        schedule(std::max(1UZ, static_cast<std::size_t>(std::ceil(shortest / seconds))));
-        return repeats_ == 1U ? std::expected<double, std::string>{seconds} : settle(submit);
-    });
+    const auto warmed = frequency == 0.0 ? std::expected<double, std::string>{std::unexpect, "Metal did not report a GPU timestamp frequency"}
+                                         : settle(submit).and_then([&](double seconds) -> std::expected<double, std::string> {
+                                               const auto ticks = frequency * seconds;
+                                               return ticks >= 0.5 && std::isfinite(ticks) ? [&] {
+                                                   const auto minimum = static_cast<std::size_t>(std::ceil(timed_ticks / ticks));
+                                                   const auto stride = frames_.size();
+                                                   const auto repeats = 1U + ((minimum + stride - 2U) / stride) * stride;
+                                                   schedule(repeats);
+                                                   return repeats == 1U ? std::expected<double, std::string>{seconds} : settle(submit);
+                                               }()
+                                                                                           : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
+                                           });
     if (!warmed) {
         state.SkipWithError(warmed.error());
         static_cast<void>(drain());
@@ -124,19 +157,10 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
 auto record_gpu_context(id<MTLDevice> _Nonnull device) -> void {
     const io_service_t accelerator = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"));
     const auto cores = accelerator == IO_OBJECT_NULL ? std::nullopt : registry_number(accelerator, CFSTR("gpu-core-count"));
-    static_cast<void>(IOObjectRelease(accelerator));
-    benchmark::AddCustomContext("gpu", cores.transform([device](long long count) { return std::format("{} {}-core", device.name.UTF8String, count); }).value_or(std::string{device.name.UTF8String}));
-}
-
-auto record_pipeline_context(const Compute_harness& harness, std::span<const std::string_view> entries) -> void {
-    std::ranges::for_each(entries, [&harness](std::string_view entry) {
-        const std::array<test::metal::Step, 1> probe{test::metal::Dispatch{.entry = std::string{entry}, .grid = MTLSizeMake(1, 1, 1)}};
-        static_cast<void>(harness.compile(probe).transform([entry](const std::vector<Command>& commands) {
-            const id<MTLComputePipelineState> pipeline = std::get<test::metal::Kernel>(commands.front()).pipeline;
-            benchmark::AddCustomContext(
-                std::format("pipeline/{}", entry), std::format("{} threads, {} threadgroup bytes", pipeline.maxTotalThreadsPerThreadgroup, pipeline.staticThreadgroupMemoryLength));
-        }));
-    });
+    accelerator == IO_OBJECT_NULL ? void() : static_cast<void>(IOObjectRelease(accelerator));
+    const char* const name = device.name.UTF8String;
+    const auto label = name == nullptr ? std::string_view{"Metal"} : std::string_view{name};
+    benchmark::AddCustomContext("gpu", cores.transform([label](long long count) { return std::format("{} {}-core", label, count); }).value_or(std::string{label}));
 }
 
 }

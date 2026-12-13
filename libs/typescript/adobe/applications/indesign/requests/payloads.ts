@@ -1,7 +1,7 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaAST, Struct, UndefinedOr } from 'effect';
-import { Items, ObjectView, Slice } from '#/inspection/views';
+import { Array, type Brand, Effect, Match, Option, Predicate, Record, Schema, SchemaAST, Struct, UndefinedOr } from 'effect';
+import { Inspection } from '#/inspection/views';
 import { preflight } from '#/preflight';
 import { FindChangeMode } from '#/search/mode';
 
@@ -206,15 +206,24 @@ const Value = Object.assign(Codec, { Fields: Schema.Record(Schema.String, Codec)
 
 // --- [OBJECTS]
 
+class Slice extends Schema.Class<Slice, Brand.Brand<'Slice'>>('Slice')({
+    offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    limit: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
+}) {
+    of<A>(items: readonly A[]): readonly A[] {
+        return items.slice(this.offset, Option.match(this.limit, { onNone: () => undefined, onSome: (limit) => this.offset + limit }));
+    }
+}
+const slice = Slice.pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Written = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
 class Inspect extends Schema.Opaque<Inspect>()(
     Schema.Struct({
         target: Specifier.FromString,
         fields: Schema.String.pipe(Schema.NonEmptyArray, Schema.OptionFromOptionalKey),
-        slice: Slice.Every,
+        slice,
     }),
 ) {
-    static readonly Result = Schema.Union([Schema.make<typeof ObjectView>(describeObjects(ObjectView.ast)), Items]);
+    static readonly Result = Inspection.mapMembers(([object, items]) => [Schema.make<typeof object>(describeObjects(object.ast)), items] as const);
 }
 class Change extends Schema.Opaque<Change>()(Schema.Struct({ target: Specifier.FromString, values: Value.Fields })) {
     static readonly Result = Written;
@@ -242,7 +251,7 @@ class FindChange extends Schema.Opaque<FindChange>()(
         change: Schema.OptionFromOptionalKey(Value.Fields.annotate({ description: 'Change preference fields of mode' })),
         options: Schema.OptionFromOptionalKey(Value.Fields.annotate({ description: 'Find/change option fields of mode' })),
         scope: Schema.OptionFromOptionalKey(Specifier.FromString),
-        slice: Slice.Every,
+        slice,
     }),
 ) {
     static readonly Result = Schema.Struct({

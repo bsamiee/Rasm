@@ -15,7 +15,7 @@ const ReleaseBody = Schema.Struct({ inside: Schema.Int });
 const setup = async (project: TestProject) => {
     const scope = Scope.makeUnsafe();
     const provided = await Effect.gen(function* () {
-        const { container, files, trusted, signer, spare, mappedPort } = yield* Sshd.boot;
+        const { container, files, trusted, signer, spare, mappedPort, served } = yield* Sshd.boot;
         const freePorts = yield* Queue.bounded<number>(spare.length);
         yield* Queue.offerAll(freePorts, spare);
         const routes = Layer.mergeAll(
@@ -53,7 +53,7 @@ const setup = async (project: TestProject) => {
             trusted,
             signer,
             name: container.getHostname(),
-            served: mappedPort(22),
+            served,
         };
     }).pipe(
         Scope.provide(scope),

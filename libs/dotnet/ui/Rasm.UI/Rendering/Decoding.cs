@@ -35,8 +35,8 @@ internal abstract partial record LoadedMedia : IDisposable {
 
     internal SKRect Fitted(SKRect box) => ImageFit.Contain.Fitted(box, Bounds.Size);
 
-    internal void Seek(Duration now) =>
-        Switch(now,
+    internal void Seek(Duration now)
+        => Switch(now,
             picture: static (_, _) => { },
             smil: static (now, smil) => smil.Document.SetAnimationTime(now.ToTimeSpan()),
             lottie: static (now, lottie) => lottie.Motion.Seek(lottie.Motion.Duration switch { { Ticks: > 0L } length => now / Duration.FromTimeSpan(length) % 1d, _ => 0d }));
@@ -87,8 +87,8 @@ internal sealed class Decoded(Seq<(SKImage Image, Duration Shown)> frames) : IDi
 
     internal bool Animated => _timeline.Count > 1;
 
-    internal Option<SKImage> At(Duration now) =>
-        from last in _timeline.Last
+    internal Option<SKImage> At(Duration now)
+        => from last in _timeline.Last
         let phase = last.End switch { { TotalNanoseconds: > 0d } period => period * (now / period % 1d), _ => Duration.Zero }
         from shown in _timeline.Find(frame => frame.End > phase) | Some(last)
         select shown.Image;
@@ -113,8 +113,8 @@ internal sealed class Decoding {
 
     // --- [KEYS]
 
-    internal static (ImageSource.Encoded Source, SKSizeI Pixels) Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale) =>
-        (encoded, Capture.Pixels(image.Fit.Fitted(layout.ContentBox, encoded.Info.Size).Size, scale));
+    internal static (ImageSource.Encoded Source, SKSizeI Pixels) Requested(LayoutNode layout, View.Image image, ImageSource.Encoded encoded, float scale)
+        => (encoded, Capture.Pixels(image.Fit.Fitted(layout.ContentBox, encoded.Info.Size).Size, scale));
 
     // --- [LOADS]
 
@@ -204,7 +204,7 @@ internal sealed class Decoding {
     private static Color Drawn(SKColor color) => Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);
 
     private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
-        public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle) =>
-            toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
+        public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
+            => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)).Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
     }
 }

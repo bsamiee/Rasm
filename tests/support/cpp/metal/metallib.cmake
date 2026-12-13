@@ -68,55 +68,24 @@ function(rasm_test_metallib target output)
     cmake_path(GET output PARENT_PATH output_dir)
     set(units "")
     set(air_files "")
-    set(depfiles "")
-    set(scan_commands "")
     foreach(source IN LISTS library_SOURCES)
         cmake_path(ABSOLUTE_PATH source NORMALIZE OUTPUT_VARIABLE unit)
         cmake_path(RELATIVE_PATH unit BASE_DIRECTORY "${repository}" OUTPUT_VARIABLE relative)
         set(air "${CMAKE_CURRENT_BINARY_DIR}/${target}.air/${relative}.air")
         cmake_path(GET air PARENT_PATH air_dir)
         set(depfile "${air}.d")
-        list(
-            APPEND scan_commands
-            COMMAND
-            "${CMAKE_COMMAND}"
-            -E
-            make_directory
-            "${air_dir}"
-            COMMAND
-            ${metal_compile}
-            "${include_flags}"
-            -M
-            -MQ
-            "${air}"
-            -MF
-            "${depfile}.tmp"
-            "${unit}"
-            COMMAND
-            "${CMAKE_COMMAND}"
-            -E
-            copy_if_different
-            "${depfile}.tmp"
-            "${depfile}"
-            COMMAND
-            "${CMAKE_COMMAND}"
-            -E
-            rm
-            "${depfile}.tmp"
-        )
         add_custom_command(
             OUTPUT "${air}"
-            COMMAND ${metal_compile} "${include_flags}" -c "${unit}" -o "${air}"
-            DEPENDS "${unit}" "${metal_config}" "${compile_inputs}" "${metal_compiler}" "${depfile}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${air_dir}"
+            COMMAND ${metal_compile} "${include_flags}" -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
+            DEPENDS "${unit}" "${metal_config}" "${compile_inputs}" "${metal_compiler}"
             DEPFILE "${depfile}"
             COMMAND_EXPAND_LISTS
             VERBATIM
         )
         list(APPEND units "${unit}")
         list(APPEND air_files "${air}")
-        list(APPEND depfiles "${depfile}")
     endforeach()
-    add_custom_target(${target}-includes ${scan_commands} BYPRODUCTS ${depfiles} COMMAND_EXPAND_LISTS VERBATIM)
 
     set(link_inputs "${CMAKE_CURRENT_BINARY_DIR}/${target}.link")
     file(CONFIGURE OUTPUT "${link_inputs}" CONTENT "@air_files@\n" @ONLY)
@@ -128,5 +97,4 @@ function(rasm_test_metallib target output)
         VERBATIM
     )
     add_custom_target(${target} DEPENDS "${output}" SOURCES ${units} "${metal_config}")
-    add_dependencies(${target} ${target}-includes)
 endfunction()

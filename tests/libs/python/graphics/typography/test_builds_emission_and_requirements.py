@@ -4,6 +4,7 @@ import functools
 from io import BytesIO
 
 from expression import NOTHING, Some
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 import msgspec
 import pytest
@@ -113,7 +114,14 @@ def test_constructed_ornament_and_text_faces_compile_deterministically_emit_stat
     assert woff2.startswith(b"wOF2")
     decoded = TTFont(BytesIO(woff2))
     assert decoded.getGlyphOrder() == ornament_built.font.getGlyphOrder()
-    assert decoded.getBestCmap() == ornament_built.font.getBestCmap()
+    cmap = decoded.getBestCmap()
+    assert cmap is not None
+    assert set(cmap) == {0x0020, 0x00A0, 0xE000}
+    assert cmap[0x0020] == cmap[0x00A0]
+    glyphs = decoded.getGlyphSet()
+    bounds = BoundsPen(glyphs)
+    glyphs[cmap[0xE000]].draw(bounds)
+    assert bounds.bounds == (40, 0, 360, 400)
 
     updated = VerticalMetrics(ascender=920, descender=-280, win_ascent=950, win_descent=310)
     metered(ornament_built.font, ornament_built.ufo.info, updated)
@@ -123,8 +131,9 @@ def test_constructed_ornament_and_text_faces_compile_deterministically_emit_stat
     assert (ornament_built.ufo.info.ascender, ornament_built.ufo.info.descender) == (920, -280)
 
     text_data, _, _ = probe_font(2, with_features=True, required=(0x0627, 0x0628))
-    text_built = settled(constructed(Binary(data=text_data), NASKH, msgspec.structs.replace(corpus, prose=frozendict({"fa": ("ببا",)})), joinings=joinings))
-    assert settled(text_built.compiled()) == settled(text_built.compiled())
+    text_corpus = msgspec.structs.replace(corpus, prose=frozendict({"fa": ("ببا",)}))
+    text_built, repeated = (settled(constructed(Binary(data=text_data), NASKH, text_corpus, joinings=joinings)) for _ in range(2))
+    assert settled(text_built.compiled()) == settled(repeated.compiled())
     assert "GDEF" in text_built.font
     assert "GPOS" in text_built.font
     assert "feature mark" in text_built.ufo.features.text

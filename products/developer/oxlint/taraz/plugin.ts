@@ -21,17 +21,17 @@ import { noEagerAcquire } from '#/rules/effects/no-eager-acquire';
 import { noFieldInLogMessage } from '#/rules/effects/no-field-in-log-message';
 import { noFoldOverRunCollect } from '#/rules/effects/no-fold-over-run-collect';
 import { noIgnoredExitCode } from '#/rules/effects/no-ignored-exit-code';
+import { noImmediatelyClosedFork } from '#/rules/effects/no-immediately-closed-fork';
 import { noIneffectiveRetryLimit } from '#/rules/effects/no-ineffective-retry-limit';
 import { noJoinedPath } from '#/rules/effects/no-joined-path';
 import { noNestedRun } from '#/rules/effects/no-nested-run';
 import { noPipedUninterruptibleFork } from '#/rules/effects/no-piped-uninterruptible-fork';
 import { noPromiseInCallback } from '#/rules/effects/no-promise-in-callback';
+import { noProjectionGenerator } from '#/rules/effects/no-projection-generator';
 import { noRunOutsideProgram } from '#/rules/effects/no-run-outside-program';
 import { noSingleReadCache } from '#/rules/effects/no-single-read-cache';
 import { noUntracedTrailingStep } from '#/rules/effects/no-untraced-trailing-step';
 import { requireAbortSignal } from '#/rules/effects/require-abort-signal';
-import { maxNestedCallbacks } from '#/rules/functions/max-nested-callbacks';
-import { maxParams } from '#/rules/functions/max-params';
 import { noForwardedMember } from '#/rules/modules/no-forwarded-member';
 import { noReexport } from '#/rules/modules/no-reexport';
 import { singleExport } from '#/rules/modules/single-export';
@@ -72,17 +72,17 @@ const plugin = {
         ...noFieldInLogMessage,
         ...noFoldOverRunCollect,
         ...noIgnoredExitCode,
+        ...noImmediatelyClosedFork,
         ...noIneffectiveRetryLimit,
         ...noJoinedPath,
         ...noNestedRun,
         ...noPipedUninterruptibleFork,
         ...noPromiseInCallback,
+        ...noProjectionGenerator,
         ...noRunOutsideProgram,
         ...noSingleReadCache,
         ...noUntracedTrailingStep,
         ...requireAbortSignal,
-        ...maxNestedCallbacks,
-        ...maxParams,
         ...noForwardedMember,
         ...noReexport,
         ...singleExport,

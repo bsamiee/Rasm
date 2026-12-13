@@ -16,8 +16,8 @@ public static class Capture {
 
     internal static SKSizeI Pixels(SKSize size, float scale) => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
 
-    internal static SKImageInfo Info(SKSize size, float scale, bool extended, SKImageInfo format) =>
-        (Pixels(size, scale), format.ColorSpace ?? s_document.ColorSpace) switch {
+    internal static SKImageInfo Info(SKSize size, float scale, bool extended, SKImageInfo format)
+        => (Pixels(size, scale), format.ColorSpace ?? s_document.ColorSpace) switch {
             var (pixels, space) => extended
                 ? new SKImageInfo(pixels.Width, pixels.Height, SKColorType.RgbaF16, SKAlphaType.Premul, space.ToLinearGamma())
                 : format.WithSize(pixels.Width, pixels.Height),
@@ -25,8 +25,8 @@ public static class Capture {
 
     // --- [RASTER]
 
-    public static Fin<SKImage> Image(Host host, StyleSheet sheet, View node, float scale, Shaping shaping, SKImageInfo format) =>
-        Mount.Create(host, sheet, node, shaping).Bind(mount => {
+    public static Fin<SKImage> Image(Host host, StyleSheet sheet, View node, float scale, Shaping shaping, SKImageInfo format)
+        => Mount.Create(host, sheet, node, shaping).Bind(mount => {
             SKImageInfo info = Info(mount.Scene.Layout.Frame.Size, scale, mount.Scene.Extended, format);
             Fin<SKImage> image = Optional(SKSurface.Create(info, s_scaled)).ToFin(Fault.Of(UIReason.Refused, info)).Bind(surface => {
                 using SKSurface owned = surface;
@@ -39,8 +39,8 @@ public static class Capture {
 
     // --- [DOCUMENTS]
 
-    public static IO<Unit> Pdf(Mount mount, Stream stream, SKDocumentPdfMetadata metadata, float scale) =>
-        IO.lift(() => {
+    public static IO<Unit> Pdf(Mount mount, Stream stream, SKDocumentPdfMetadata metadata, float scale)
+        => IO.lift(() => {
             SKSize page = mount.Scene.Layout.Frame.Size;
             using SKDocument document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = SKDocument.DefaultRasterDpi * scale });
             Fin<Unit> painted = Painted(document.BeginPage(page.Width, page.Height), mount, scale, s_document);
@@ -49,8 +49,8 @@ public static class Capture {
             return painted;
         });
 
-    public static IO<Unit> Svg(Mount mount, Stream stream) =>
-        IO.lift(() => {
+    public static IO<Unit> Svg(Mount mount, Stream stream)
+        => IO.lift(() => {
             using SKCanvas canvas = SKSvgCanvas.Create(SKRect.Create(mount.Scene.Layout.Frame.Size), stream);
             return Painted(canvas, mount, 1f, s_document);
         });
@@ -66,6 +66,6 @@ public static class Capture {
         SKImageInfo info = Info(mount.Scene.Layout.Frame.Size, scale, mount.Scene.Extended, format);
         using PaintCache cache = new(info, s_scaled, mount.Scene.Shaping, None);
         using SKRegion whole = new(info.Rect);
-        return Painter.Paint(canvas, cache, mount, whole, mount.LastTick, None);
+        return Painter.Paint(canvas, canvas.TotalMatrix, cache, mount, whole, mount.LastTick, None);
     }
 }

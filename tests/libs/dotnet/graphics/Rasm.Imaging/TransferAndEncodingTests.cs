@@ -4,7 +4,6 @@ using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Testing;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
-using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -12,7 +11,7 @@ namespace Rasm.Imaging.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Collection(ImageProbeGroup.Name)]
+[Collection<ImageProbeGroup>]
 public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     private static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) {
         RespectNullableAnnotations = true,
@@ -69,10 +68,8 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
             new(Gamut.StandardRgb, Transfer.Log.Log100Sqrt),
         ];
 
-        Assert.All(roundTrip, static encoding => {
-            CicpProfile cicp = encoding.Cicp.Match(Some: identity, None: static () => throw new InvalidOperationException("Expected CICP profile"));
-            Assert.Equal(encoding, ColorEncoding.Of(cicp).ThrowIfFail());
-        });
+        Assert.All(roundTrip, static encoding =>
+            Assert.Equal(encoding, ColorEncoding.Of(encoding.Cicp.IfNone(static () => throw new InvalidOperationException("Expected CICP profile"))).ThrowIfFail()));
 
         Assert.True(new ColorEncoding(Gamut.Acescg, Transfer.Gamma.Srgb).Cicp.IsNone);
         Assert.True(new ColorEncoding(Gamut.StandardRgb, new Transfer.AcesCc()).Cicp.IsNone);
@@ -104,8 +101,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         ];
 
         await Assert.AllAsync(supported, async row => {
-            IccProfile profile = row.Encoding.Icc(stamp).Match(Some: identity, None: static () => throw new InvalidOperationException("Expected ICC profile"));
-            byte[] bytes = profile.ToByteArray();
+            byte[] bytes = row.Encoding.Icc(stamp).IfNone(static () => throw new InvalidOperationException("Expected ICC profile")).ToByteArray();
             Assert.Equal(0x04400000u, BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(8, 4)));
             Assert.Equal("acsp"u8.ToArray(), bytes[36..40]);
 

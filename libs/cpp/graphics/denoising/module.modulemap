@@ -1,0 +1,4 @@
+module Denoising {
+    header "denoiser.h"
+    export *
+}

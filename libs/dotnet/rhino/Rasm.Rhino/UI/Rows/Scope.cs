@@ -81,8 +81,8 @@ internal sealed class Listeners<T> {
 
     public IO<Unit> Listen(Func<T, IO<Unit>> heard)
         => from added in _registered.SwapIO(held => held.TryAdd(heard))
-        from removal in Products.Released(() => _registered.Swap(held => held.Remove(heard)))
-        select unit;
+           from removal in Products.Released(() => _registered.Swap(held => held.Remove(heard)))
+           select unit;
 
     public IO<Unit> Raise(T value)
         => _registered.ValueIO.Bind(held => Products.Each(toSeq(held).Map(heard => heard(value)))).Map(unit);
@@ -146,8 +146,8 @@ public sealed record RowScope {
         => from ports in Selected(
             static targets => IO.lift(() => Optional(new ObjectPropertiesPageEventArgs(targets.Page).Viewport).ToSeq()),
             static contents => Unselected<RhinoViewport>(contents))
-        from document in DocumentIO
-        select ports.Map(port => store(document, new ViewportTarget.Id(port.Id))).Strict();
+           from document in DocumentIO
+           select ports.Map(port => store(document, new ViewportTarget.Id(port.Id))).Strict();
 
     public IO<Seq<Preference<T>>> Contents<T>(Func<RenderContent, Preference<T>> store) where T : notnull
         => Selected(
@@ -182,42 +182,42 @@ public sealed record RowScope {
 
     public IO<ValueDiff> Commit(BindingGroup bound, ValueSet incoming)
         => from locks in Locked
-        from mode in Mode
-        from diff in mode.SwitchPartially(
-            (Scope: this, Group: bound, Incoming: incoming, Locks: locks, Written: Written(bound, incoming, locks)),
-            @default: static (state, _) => state.Written,
-            deferred: static (state, deferred) => state.Scope.Drafted(state.Group, state.Incoming, state.Locks, deferred.Edits),
-            targets: static (state, targets) => Products.Captured<ObjectPropertiesPageEventArgs, ValueDiff>(targets.Page.ModifyPage, _ =>
-                from document in state.Scope.DocumentIO
-                from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Written)
-                select committed.Value),
-            contents: static (state, contents) =>
-                from recorded in SectionModels.UndoRecord(contents.Section, contents.Section.Caption.Local, state.Written)
-                from selected in Products.Accepted(() => contents.Section.SetSelection(contents.Section.GetSelection()))
-                select recorded)
-        from changed in Changed(toSeq(diff.Changes.Keys))
-        select diff;
+           from mode in Mode
+           from diff in mode.SwitchPartially(
+               (Scope: this, Group: bound, Incoming: incoming, Locks: locks, Written: Written(bound, incoming, locks)),
+               @default: static (state, _) => state.Written,
+               deferred: static (state, deferred) => state.Scope.Drafted(state.Group, state.Incoming, state.Locks, deferred.Edits),
+               targets: static (state, targets) => Products.Captured<ObjectPropertiesPageEventArgs, ValueDiff>(targets.Page.ModifyPage, _ =>
+                   from document in state.Scope.DocumentIO
+                   from committed in Commits.Commit(document, targets.Page.EnglishPageTitle, new RedrawPolicy.AllViews(Deferred: true), state.Written)
+                   select committed.Value),
+               contents: static (state, contents) =>
+                   from recorded in SectionModels.UndoRecord(contents.Section, contents.Section.Caption.Local, state.Written)
+                   from selected in Products.Accepted(() => contents.Section.SetSelection(contents.Section.GetSelection()))
+                   select recorded)
+           from changed in Changed(toSeq(diff.Changes.Keys))
+           select diff;
 
     public IO<ValueSet> Shown(BindingGroup bound)
         => from captured in bound.Capture
-        from edits in Edits
-        select Owned(bound, edits).Over(captured, []);
+           from edits in Edits
+           select Owned(bound, edits).Over(captured, []);
 
     private IO<ValueDiff> Written(BindingGroup bound, ValueSet incoming, HashSet<EntryKey> locks)
         => History.Match(Some: history => (history with { Group = bound }).Commit(incoming, locks), None: () => bound.Apply(incoming, locks));
 
     private IO<ValueDiff> Drafted(BindingGroup bound, ValueSet incoming, HashSet<EntryKey> locks, ValueSet edits)
         => from before in bound.Capture
-        from recalled in bound.Prepared(incoming, locks)
-        let held = Owned(bound, edits)
-        let shown = held.Over(before, [])
-        let target = Owned(bound, incoming).Over(shown, locks)
-        from drafted in writeIO(Moded, new CommitMode.Deferred(new ValueSet(
-            edits.Entries.Except(held.Entries.Keys).Union(target.Entries.Filter((key, text) => before.Entries.Find(key) != Some(text))))))
-        select shown.Diff(target);
+           from recalled in bound.Prepared(incoming, locks)
+           let held = Owned(bound, edits)
+           let shown = held.Over(before, [])
+           let target = Owned(bound, incoming).Over(shown, locks)
+           from drafted in writeIO(Moded, new CommitMode.Deferred(new ValueSet(
+               edits.Entries.Except(held.Entries.Keys).Union(target.Entries.Filter((key, text) => before.Entries.Find(key) != Some(text))))))
+           select shown.Diff(target);
 
     private IO<ValueSet> Edits
-        => Mode.Map(static mode => mode.SwitchPartially(@default: static _ => ValueSet.Empty, deferred: static deferred => deferred.Edits));
+        => Mode.Map(static mode => mode.SwitchPartially(@default: static _ => ValueSet.Of([]), deferred: static deferred => deferred.Edits));
 
     private static ValueSet Owned(BindingGroup bound, ValueSet values)
         => toHashSet(bound.Keys().Map(static key => key.Owner)) switch {
@@ -230,32 +230,32 @@ public sealed record RowScope {
 
     internal IO<Unit> Opened(BindingGroup bound)
         => from mode in Mode
-        from opening in mode.SwitchPartially(
-            bound,
-            @default: static (_, held) => IO.pure(held),
-            revertible: static (values, _) => values.Capture.Map<CommitMode>(static captured => new CommitMode.Revertible(captured)),
-            deferred: static (_, _) => IO.pure<CommitMode>(new CommitMode.Deferred(ValueSet.Empty)))
-        from opened in writeIO(Moded, opening)
-        select unit;
+           from opening in mode.SwitchPartially(
+               bound,
+               @default: static (_, held) => IO.pure(held),
+               revertible: static (values, _) => values.Capture.Map<CommitMode>(static captured => new CommitMode.Revertible(captured)),
+               deferred: static (_, _) => IO.pure<CommitMode>(new CommitMode.Deferred(ValueSet.Of([]))))
+           from opened in writeIO(Moded, opening)
+           select unit;
 
     internal IO<Unit> Apply(BindingGroup bound)
         => from mode in Mode
-        from applied in mode.SwitchPartially(
-            (Scope: this, Group: bound),
-            @default: static (_, _) => IO.pure(Seq<EntryKey>()),
-            deferred: static (state, deferred) => state.Scope.Written(state.Group, deferred.Edits, []).Map(_ => toSeq(deferred.Edits.Entries.Keys)))
-        from settled in Settled(bound, applied)
-        select unit;
+           from applied in mode.SwitchPartially(
+               (Scope: this, Group: bound),
+               @default: static (_, _) => IO.pure(Seq<EntryKey>()),
+               deferred: static (state, deferred) => state.Scope.Written(state.Group, deferred.Edits, []).Map(_ => toSeq(deferred.Edits.Entries.Keys)))
+           from settled in Settled(bound, applied)
+           select unit;
 
     internal IO<Unit> Revert(BindingGroup bound)
         => from mode in Mode
-        from reverted in mode.SwitchPartially(
-            (Scope: this, Group: bound),
-            @default: static (_, _) => IO.pure(Seq<EntryKey>()),
-            revertible: static (state, revertible) => state.Scope.Written(state.Group, revertible.Opening, []).Map(static diff => toSeq(diff.Changes.Keys)),
-            deferred: static (_, deferred) => IO.pure(toSeq(deferred.Edits.Entries.Keys)))
-        from settled in Settled(bound, reverted)
-        select unit;
+           from reverted in mode.SwitchPartially(
+               (Scope: this, Group: bound),
+               @default: static (_, _) => IO.pure(Seq<EntryKey>()),
+               revertible: static (state, revertible) => state.Scope.Written(state.Group, revertible.Opening, []).Map(static diff => toSeq(diff.Changes.Keys)),
+               deferred: static (_, deferred) => IO.pure(toSeq(deferred.Edits.Entries.Keys)))
+           from settled in Settled(bound, reverted)
+           select unit;
 
     private IO<Unit> Settled(BindingGroup bound, Seq<EntryKey> keys) => Opened(bound) >> unless(keys.IsEmpty, Changed(keys)).As();
 }

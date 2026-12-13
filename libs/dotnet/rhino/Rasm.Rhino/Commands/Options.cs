@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Drawing;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
@@ -6,6 +5,7 @@ using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.UI;
+using SuperLinq;
 
 namespace Rasm.Rhino.Commands;
 
@@ -44,18 +44,23 @@ public static class OptionType {
                 value => new OptionToggle(value, offName, onName), static (host, option, holder) => host.AddOptionToggle(option, ref holder), static holder => holder.CurrentValue).Add(getter, name, initial)
             select added);
 
-    public static OptionType<double> Number(Option<double> lower, Option<double> upper)
+    public static OptionType<double> Number(Option<double> minimum, Option<double> maximum)
         => Held<double, OptionDouble>(
-            initial => new OptionDouble(initial, Conversions.Unset(lower), Conversions.Unset(upper)),
+            initial => (minimum.Case, maximum.Case) switch {
+                (double low, double high) => new OptionDouble(initial, low, high),
+                (double low, _) => new OptionDouble(initial, setLowerLimit: true, low),
+                (_, double high) => new OptionDouble(initial, setLowerLimit: false, high),
+                _ => new OptionDouble(initial),
+            },
             static (getter, name, holder) => getter.AddOptionDouble(name, ref holder),
             static holder => holder.CurrentValue);
 
-    public static OptionType<int> Integer(Option<int> lower, Option<int> upper)
+    public static OptionType<int> Integer(Option<int> minimum, Option<int> maximum)
         => Held<int, OptionInteger>(
-            initial => (lower.Case, upper.Case) switch {
-                (int minimum, int maximum) => new OptionInteger(initial, minimum, maximum),
-                (int minimum, _) => new OptionInteger(initial, setLowerLimit: true, minimum),
-                (_, int maximum) => new OptionInteger(initial, setLowerLimit: false, maximum),
+            initial => (minimum.Case, maximum.Case) switch {
+                (int low, int high) => new OptionInteger(initial, low, high),
+                (int low, _) => new OptionInteger(initial, setLowerLimit: true, low),
+                (_, int high) => new OptionInteger(initial, setLowerLimit: false, high),
                 _ => new OptionInteger(initial),
             },
             static (getter, name, holder) => getter.AddOptionInteger(name, ref holder),
@@ -69,8 +74,9 @@ public static class OptionType {
 
     public static OptionType<TItem> List<TItem>(Seq<TItem> items, Func<TItem, string> caption) where TItem : notnull
         => new((getter, name, initial) =>
+            from current in IO.lift(() => Conversions.Required(Conversions.Present(items.IndexOf(initial)), subject: initial))
             from values in items.TraverseM(item => Named(caption(item))).As()
-            from index in IO.lift(Indexed(getter.AddOptionList(name, values, items.TakeWhile(item => !EqualityComparer<TItem>.Default.Equals(item, initial)).Count)))
+            from index in IO.lift(Indexed(getter.AddOptionList(name, values, current)))
             select new AddedOption<TItem>(index, option => IO.lift(() => Conversions.Required(items.At(option.CurrentListOptionIndex)))));
 
     private static OptionType<T> Held<T, THolder>(Func<T, THolder> create, Func<GetBaseClass, LocalizeStringPair, THolder, int> add, Func<THolder, T> current) where THolder : class, IDisposable
@@ -102,19 +108,17 @@ public static class OptionSpec {
 
 public static class CommandOptions {
     public static IO<TResult> Using<T, TResult>(GetBaseClass getter, Seq<OptionSpec<T>> options, Func<IO<T>, IO<TResult>> body)
-        => (from added in options.TraverseM(option => Register(getter, option)).As()
-         from answer in body(Chosen(getter, toHashMap(added.Map(static row => (row.Index, row)))))
-         select answer).Bracket();
+        => options.TraverseM(option => Register(getter, option)).As().Bind(added => body(Chosen(getter, toHashMap(added.Map(static row => (row.Index, row)))))).Bracket();
 
     private static IO<AddedOption<T>> Register<T>(GetBaseClass getter, OptionSpec<T> option)
         => from name in OptionType.Named(option.Caption)
-        from added in option.Add(getter, name)
-        from varied in IO.lift(() => getter.SetOptionVaries(added.Index, option.Varies))
-        select added;
+           from added in option.Add(getter, name)
+           from varied in IO.lift(() => getter.SetOptionVaries(added.Index, option.Varies))
+           select added;
 
     private static IO<T> Chosen<T>(GetBaseClass getter, HashMap<int, AddedOption<T>> added)
         => from option in IO.lift(() => Conversions.Required(getter.Option()))
-        from row in IO.lift(Conversions.Required(added.Find(option.Index)))
-        from value in row.Read(option)
-        select value;
+           from row in IO.lift(Conversions.Required(added.Find(option.Index)))
+           from value in row.Read(option)
+           select value;
 }

@@ -46,7 +46,7 @@ const bench = executor(
             smoke: { gated: false, files: 'python_files=bench_*.py', args: ['--benchmark-disable', '--benchmark-storage', outFolder] },
             memory: { gated: false, files: 'python_files=bench_*.py test_mem_*.py', args: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] },
         }[mode];
-        const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: !gated, words, ...gating });
+        const gate = yield* BenchGate.open({ root, ecosystem: 'python', suite: suiteName, diagnostic: !gated, words, artifact: join(outFolder, `${suiteName}.suite.json`), ...gating });
         const pytest = executor.Command.run(
             {
                 command: [
@@ -57,7 +57,7 @@ const bench = executor(
                     ...(timeoutPlugin ? ['-p', 'timeout', '--timeout=0'] : ['-p', 'no:timeout']),
                     '-p',
                     'benchmark',
-                    ...(platform === 'win32' ? [] : ['-p', 'memray']),
+                    ...(platform === 'win32' ? [] : ['-p', 'no:memray', '-p', 'pytest_memray.plugin']),
                     '-o',
                     files,
                     ...args,
@@ -70,12 +70,11 @@ const bench = executor(
         );
         yield* dryRun || !gated
             ? pytest
-            : fs.remove(outFile, { force: true }).pipe(
+            : gate.measure(() => fs.remove(outFile, { force: true }).pipe(
                   Effect.andThen(pytest),
                   Effect.andThen(fs.readFileString(outFile).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))))),
                   Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
-                  Effect.flatMap(gate.check),
-              );
+              ));
     },
 );
 

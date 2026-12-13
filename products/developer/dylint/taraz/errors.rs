@@ -11,7 +11,7 @@ use rustc_lint::LateContext;
 use rustc_middle::ty::fast_reject::DeepRejectCtxt;
 use rustc_middle::ty::layout::LayoutOf as _;
 use rustc_middle::ty::{self, GenericArg, Ty, TypeVisitableExt as _, TypeckResults};
-use rustc_span::Symbol;
+use rustc_span::{Span, Symbol};
 
 use crate::{associated_trait, bounds_of, derived_impl, impl_owner, is_error, is_text, pointee, result_parts, workspace_def};
 
@@ -49,6 +49,14 @@ enum UntypedKind<'tcx> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fn receiver_and_arguments<'hir>(call: &'hir Expr<'hir>) -> Option<(Span, &'hir Expr<'hir>, &'hir [Expr<'hir>])> {
+    match call.kind {
+        ExprKind::MethodCall(segment, receiver, arguments, _) => Some((segment.ident.span, receiver, arguments)),
+        ExprKind::Call(callee, [receiver, arguments @ ..]) => Some((callee.span, receiver, arguments)),
+        _ => None,
+    }
+}
 
 fn derives<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>, derived: Symbol) -> bool {
     cx.tcx.get_diagnostic_item(derived).is_some_and(|implemented| cx.tcx.non_blanket_impls_for_ty(implemented, ty).any(|implementation| derived_impl(cx.tcx, implementation)))

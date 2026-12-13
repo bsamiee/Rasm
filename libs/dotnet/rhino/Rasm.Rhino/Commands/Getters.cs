@@ -244,7 +244,7 @@ public static partial class Getters {
             from configured in request.Configure.TraverseM(configure => configure(getter)).As()
             from result in CommandOptions.Using(getter, request.Options, chosen =>
                 Routed(own(getter) + accepted + Seq(new Route<T>(GetResult.Option, chosen)),
-                    request.Accept.Changed.Traverse(change => change.Signal.Attach(_ => wake.Changed)).As().Bind(listener => get(getter, wake)).Bracket(),
+                    request.Accept.Changed.Traverse(change => change.Signal.Attach(_ => wake.Changed)).As().Bind(_ => get(getter, wake)).Bracket(),
                     request.Prompt, request.Accept.Refused, wake))
             select result).Bracket();
 

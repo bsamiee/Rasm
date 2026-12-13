@@ -65,10 +65,13 @@ const noRedundantSchemaType = Rule.make(import.meta.url, {
                 const isStruct = subject?.type === 'CallExpression' && Members.is(sourceCode, subject.callee, STRUCTS) && !recursive.some((inner) => Nodes.contains(subject, inner));
                 const local = model?.type === 'ClassDeclaration' && model.superClass === schema && model.parent.type === 'Program' && model.body.body.length === 0 && model.decorators.length === 0 && (model.implements?.length ?? 0) === 0;
                 const binding = isStruct && local && factory?.typeArguments?.params.length === 1 ? sourceCode.getDeclaredVariables(model).find(Scopes.isModuleLevel) : undefined;
-                const [value, other] = Scopes.reads(binding).filter(({ parent }) => parent?.type !== 'TSTypeReference');
+                const reads = Scopes.reads(binding);
+                const [value, other] = reads.filter(({ parent }) => parent?.type !== 'TSTypeReference');
                 const field = value?.parent;
                 const owner = field?.type === 'PropertyDefinition' && field.static && field.readonly === true && field.value === value ? field.parent.parent : undefined;
-                return value !== undefined && other === undefined && owner?.type === 'ClassDeclaration' && owner.id !== null && binding !== undefined && Nodes.key(field) === binding.name
+                const base = owner?.type === 'ClassDeclaration' ? owner.superClass : undefined;
+                const circular = base !== undefined && base !== null && reads.some((read) => Nodes.contains(base, read));
+                return !circular && value !== undefined && other === undefined && owner?.type === 'ClassDeclaration' && owner.id !== null && binding !== undefined && Nodes.key(field) === binding.name
                     ? [{ node: value, messageId: 'forwarded' as const, data: { name: binding.name, owner: owner.id.name } }]
                     : [];
             });

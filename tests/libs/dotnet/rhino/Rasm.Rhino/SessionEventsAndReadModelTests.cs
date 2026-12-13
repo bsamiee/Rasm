@@ -39,11 +39,13 @@ public sealed class SessionEventsAndReadModelTests {
             }));
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
             Task<Unit> closing = RhinoHost.RunAsync(Session.Close);
-            try {
+            try
+            {
                 await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
                 Assert.False(closing.IsCompleted);
                 Assert.False(running.IsCompleted);
-            } finally {
+            } finally
+            {
                 released.TrySetResult();
                 await closing.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
             }
@@ -75,10 +77,8 @@ public sealed class SessionEventsAndReadModelTests {
         Seq<(string Key, int Mark)> events = [
             ("a", 1), ("b", 1), ("a", 1), ("a", 2), ("b", 1), ("a", 1), ("b", 2),
         ];
-        await RhinoHost.RunAsync(RhinoHost.Bound((
-            from attached in source.Attach(row => atomicIO(() => delivered.Swap(held => held.Add(row.Value))).Map(unit))
-            from sent in events.TraverseM(input.Emit).As()
-            select sent).Bracket()));
+        await RhinoHost.RunAsync(RhinoHost.Bound(source.Attach(row => atomicIO(() => delivered.Swap(held => held.Add(row.Value))).Map(unit))
+            .Bind(_ => events.TraverseM(input.Emit).As()).Bracket()));
         Assert.Equal([("a", 1), ("b", 1), ("a", 2), ("a", 1), ("b", 2)], delivered.Value);
         await RhinoHost.RunAsync(input.Emit(("a", 77)));
         Assert.Equal(5, delivered.Value.Count);
@@ -105,11 +105,12 @@ public sealed class SessionEventsAndReadModelTests {
                 let shared = reads.Value
                 from dropped in first.Release
                 from changed in IO.lift(() => value.Swap(static _ => 17))
-                from coalesced in Marked(emit.Value.IfNone(static () => throw new InvalidOperationException("mark source not attached")), doc.RuntimeSerialNumber, 3)
+                from post in IO.lift(emit.Value.ToFin(Error.New("The marks source has no subscriber.")))
+                from coalesced in Marked(post, doc.RuntimeSerialNumber, 3)
                 let refreshed = second.Value.Value
                 from hidden in second.Release
                 from newer in IO.lift(() => value.Swap(static _ => 29))
-                from deferred in Marked(emit.Value.IfNone(static () => throw new InvalidOperationException("mark source not attached")), doc.RuntimeSerialNumber, 2)
+                from deferred in Marked(post, doc.RuntimeSerialNumber, 2)
                 let hiddenRead = second.Value.Value
                 from reopened in model.Watch(doc)
                 select (initial, shared, refreshed, hiddenRead, reopened.Value, reads.Value, ReferenceEquals(second.Value, reopened)))));
@@ -118,20 +119,18 @@ public sealed class SessionEventsAndReadModelTests {
     }
 
     private static IO<Unit> Marked(Func<Option<uint>, IO<Unit>> post, uint serial, int count)
-        => (from sent in Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post))
-         from passed in IdleTurn()
-         select passed).OnUiThread();
+        => Products.Each(toSeq(Enumerable.Repeat(Some(serial), count)).Map(post)).Bind(static _ => IdleTurn()).OnUiThread();
 
     private static IO<Unit> IdleTurn()
         => (from idle in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
-         from owned in use(() => {
-             EventHandler handler = (_, _) => idle.TrySetResult();
-             RhinoApp.Idle += handler;
-             return handler;
-         }, static handler => RhinoApp.Idle -= handler)
-         from passed in IO.liftVAsync(async env => {
-             await idle.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, env.Token).ConfigureAwait(false);
-             return unit;
-         })
-         select passed).Bracket();
+            from owned in use(() => {
+                EventHandler handler = (_, _) => idle.TrySetResult();
+                RhinoApp.Idle += handler;
+                return handler;
+            }, static handler => RhinoApp.Idle -= handler)
+            from passed in IO.liftVAsync(async env => {
+                await idle.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, env.Token).ConfigureAwait(false);
+                return unit;
+            })
+            select passed).Bracket();
 }

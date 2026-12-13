@@ -12,16 +12,13 @@ import { ChildProcess, CommandLine } from 'effect/process';
 const decodeMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 const classifyEvent = Match.type<unknown>().pipe(
-    Match.when(
-        Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, rendered: Schema.NullOr(Schema.String) }) })),
-        ({ manifest_path, message: { level, rendered } }) => ({
-            owner: dirname(manifest_path),
-            failed: level.startsWith('error'),
-            compileFailed: level.startsWith('error'),
-            linted: level === 'warning',
-            said: Array.fromNullishOr(rendered),
-        }),
-    ),
+    Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, rendered: Schema.NullOr(Schema.String) }) })), ({ manifest_path, message: { level, rendered } }) => ({
+        owner: dirname(manifest_path),
+        failed: level.startsWith('error'),
+        compileFailed: level.startsWith('error'),
+        linted: level === 'warning',
+        said: Array.fromNullishOr(rendered),
+    })),
     Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), manifest_path: Schema.String, target: Schema.Struct({ kind: Schema.Array(Schema.String) }) })), ({ manifest_path, target: { kind } }) => ({
         owner: dirname(manifest_path),
         built: !kind.includes('custom-build'),
@@ -89,7 +86,7 @@ const runCargo = executor.batch(
                         const startTime = clock.currentTimeMillisUnsafe();
                         const handle = yield* ChildProcess.make(
                             'cargo',
-                            [...command.args, ...Record.collect(folders, (name, folder) => `--package=${pathToFileURL(folder).href}#${name}`), ...Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') }), ...__unparsed__],
+                            [...command.args, ...Record.collect(folders, (name, folder) => `--package=${command.args[0] === 'insta' ? name : `${pathToFileURL(folder).href}#${name}`}`), ...Array.match(command.passthroughArgs ?? [], { onEmpty: Array.empty<string>, onNonEmpty: Array.prepend('--') }), ...__unparsed__],
                             {
                                 cwd: resolve(root, cwd),
                                 env: { ...(moduleFilesEnvPrefixes === undefined ? {} : Record.fromEntries(Array.cartesianWith(moduleFilesEnvPrefixes, Record.toEntries(yield* rustFiles), (prefix, [project, files]) => [`${prefix}${project}`, hash('sha256', files.join('\n'))] as const))), ...command.env },

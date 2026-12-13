@@ -1,4 +1,5 @@
 internal import Benchmark
+internal import BenchmarkSupport
 internal import Color
 internal import Encoding
 
@@ -12,9 +13,7 @@ private let brandSeeds = SchemeSeeds(
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage private struct AppearanceBenchmarkError: DomainError {
-    @ErrorReason enum Reason { case color(ColorError) }
-}
+@ErrorStorage private struct AppearanceBenchmarkError: DomainError { @ErrorReason enum Reason { case color(ColorError) } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,33 +43,38 @@ private func solved(variant: SchemeVariant, contrast: SchemeContrast, gamut: Col
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
+    Benchmark.defaultConfiguration = Measurement.current.configuration()
     let colors = 1_024
     let tags = ["colors": "\(colors)"]
     ColorGamut.allCases.forEach { gamut in
         let tagged = tags.merging(["gamut": gamut.rawValue]) { _, stated in stated }
-        Benchmark("PerceptualColor.gamutMapped", configuration: .init(tags: tagged)) { benchmark, input in blackHole(input.map { color in color.gamutMapped(to: gamut) }) } setup: {
+        Benchmark("PerceptualColor.gamutMapped", configuration: .init(tags: tagged)) { _, input in
+            blackHole(input.map { color in color.gamutMapped(to: gamut) })
+        } setup: {
             palette(colors, lightness: 0.12...0.92, chroma: 0.02...0.32, phase: 0)
         }
-        Benchmark("PerceptualColor.encoded", configuration: .init(tags: tagged)) { benchmark, input in blackHole(input.map { color in color.encoded(gamut) }) } setup: {
+        Benchmark("PerceptualColor.encoded", configuration: .init(tags: tagged)) { _, input in
+            blackHole(input.map { color in color.encoded(gamut) })
+        } setup: {
             palette(colors, lightness: 0.12...0.92, chroma: 0.02...0.26, phase: 0).map { color in color.gamutMapped(to: gamut) }
         }
     }
     MixColorSpace.allCases.forEach { space in
-        Benchmark("PerceptualColor.mixed", configuration: .init(tags: tags.merging(["space": space.rawValue]) { _, stated in stated })) { benchmark, input in
+        Benchmark("PerceptualColor.mixed", configuration: .init(tags: tags.merging(["space": space.rawValue]) { _, stated in stated })) { _, input in
             blackHole(input.map { color, partner in color.mixed(with: partner, ratio: 0.42, in: space) })
         } setup: {
             pairs(colors)
         }
     }
     ColorDifferenceMethod.allCases.forEach { method in
-        Benchmark("PerceptualColor.deltaE", configuration: .init(tags: tags.merging(["method": method.rawValue]) { _, stated in stated })) { benchmark, input in
+        Benchmark("PerceptualColor.deltaE", configuration: .init(tags: tags.merging(["method": method.rawValue]) { _, stated in stated })) { _, input in
             blackHole(input.map { color, partner in color.deltaE(to: partner, method: method) })
         } setup: {
             pairs(colors)
         }
     }
     ContrastAlgorithm.allCases.forEach { algorithm in
-        Benchmark("PerceptualColor.contrast", configuration: .init(tags: tags.merging(["algorithm": algorithm.rawValue]) { _, stated in stated })) { benchmark, input in
+        Benchmark("PerceptualColor.contrast", configuration: .init(tags: tags.merging(["algorithm": algorithm.rawValue]) { _, stated in stated })) { _, input in
             blackHole(input.map { color, partner in color.contrast(against: partner, algorithm: algorithm) })
         } setup: {
             pairs(colors)
@@ -78,43 +82,57 @@ let benchmarks: @Sendable () -> Void = {
     }
     CAMModel.allCases.forEach { model in
         let tagged = tags.merging(["model": model.rawValue]) { _, stated in stated }
-        Benchmark("ViewingConditions.correlates", configuration: .init(tags: tagged)) { benchmark, input in blackHole(input.map { color in ViewingConditions.srgb.correlates(of: color, model: model) }) } setup: {
+        Benchmark("ViewingConditions.correlates", configuration: .init(tags: tagged)) { _, input in
+            blackHole(input.map { color in ViewingConditions.srgb.correlates(of: color, model: model) })
+        } setup: {
             palette(colors, lightness: 0.12...0.92, chroma: 0.02...0.26, phase: 0)
         }
-        Benchmark("ViewingConditions.color", configuration: .init(tags: tagged)) { benchmark, input in blackHole(input.map { appearance in ViewingConditions.srgb.color(from: appearance, model: model) }) } setup: {
+        Benchmark("ViewingConditions.color", configuration: .init(tags: tagged)) { _, input in
+            blackHole(input.map { appearance in ViewingConditions.srgb.color(from: appearance, model: model) })
+        } setup: {
             palette(colors, lightness: 0.12...0.92, chroma: 0.02...0.26, phase: 0).map { color in
                 let correlates = ViewingConditions.srgb.correlates(of: color, model: model)
                 return CAMInput(j: correlates.j, m: correlates.m, h: correlates.h)
             }
         }
     }
-    Benchmark("ViewingConditions.difference", configuration: .init(tags: tags)) { benchmark, input in blackHole(input.map { color, partner in ViewingConditions.srgb.difference(color, partner) }) } setup: {
+    Benchmark("ViewingConditions.difference", configuration: .init(tags: tags)) { _, input in
+        blackHole(input.map { color, partner in ViewingConditions.srgb.difference(color, partner) })
+    } setup: {
         pairs(colors)
     }
     let deficiencies: [(label: String, deficiency: ColorDeficiency)] =
-        ConeType.allCases.flatMap { cone in [("dichromacy-\(cone.rawValue)", .dichromacy(cone: cone)), ("anomaly-\(cone.rawValue)", .anomaly(cone: cone, severity: 0.65))] } + [("monochromacy", .monochromacy)]
+        ConeType.allCases.flatMap { cone in [("dichromacy-\(cone.rawValue)", .dichromacy(cone: cone)), ("anomaly-\(cone.rawValue)", .anomaly(cone: cone, severity: 0.65))] } + [
+            ("monochromacy", .monochromacy)
+        ]
     deficiencies.forEach { label, deficiency in
         let tagged = tags.merging(["deficiency": label]) { _, stated in stated }
-        Benchmark("ColorDeficiency.simulate", configuration: .init(tags: tagged)) { benchmark, input in blackHole(input.map(deficiency.simulate)) } setup: {
+        Benchmark("ColorDeficiency.simulate", configuration: .init(tags: tagged)) { _, input in
+            blackHole(input.map(deficiency.simulate))
+        } setup: {
             palette(colors, lightness: 0.12...0.92, chroma: 0.02...0.26, phase: 0)
         }
-        Benchmark("ColorDeficiency.daltonize", configuration: .init(tags: tagged)) { benchmark, input in blackHole(input.map { color in deficiency.daltonize(color) }) } setup: {
+        Benchmark("ColorDeficiency.daltonize", configuration: .init(tags: tagged)) { _, input in
+            blackHole(input.map { color in deficiency.daltonize(color) })
+        } setup: {
             palette(colors, lightness: 0.12...0.92, chroma: 0.02...0.26, phase: 0)
         }
     }
-    Benchmark("ColorDeficiency.isConfusable", configuration: .init(tags: tags)) { benchmark, input in blackHole(input.map { color, partner in ColorDeficiency.isConfusable(color, partner) }) } setup: {
+    Benchmark("ColorDeficiency.isConfusable", configuration: .init(tags: tags)) { _, input in
+        blackHole(input.map { color, partner in ColorDeficiency.isConfusable(color, partner) })
+    } setup: {
         pairs(colors)
     }
     SchemeVariant.allCases.forEach { variant in
         SchemeContrast.allCases.forEach { contrast in
             [ColorGamut.sRGB, .displayP3].forEach { gamut in
-                Benchmark("SolvedColorScheme.solve", configuration: .init(tags: ["variant": variant.rawValue, "contrast": contrast.rawValue, "gamut": gamut.rawValue])) { benchmark in
+                Benchmark("SolvedColorScheme.solve", configuration: .init(tags: ["variant": variant.rawValue, "contrast": contrast.rawValue, "gamut": gamut.rawValue])) { _ in
                     blackHole(try solved(variant: variant, contrast: contrast, gamut: gamut))
                 }
             }
         }
     }
-    Benchmark("ColorScale.solve") { benchmark, backdrops in
+    Benchmark("ColorScale.solve") { _, backdrops in
         blackHole(ColorScale.solve(seed: brandSeeds.accent, backdrops: backdrops, targets: [.ui, .large, .text, .body], gamut: .displayP3))
     } setup: {
         let scheme = try solved(variant: .fidelity, contrast: .standard, gamut: .displayP3)

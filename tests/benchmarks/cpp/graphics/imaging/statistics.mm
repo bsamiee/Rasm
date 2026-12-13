@@ -30,15 +30,14 @@ constexpr std::size_t histogram_planes = 4U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Content Shape>
-[[gnu::noinline, gnu::aligned(128)]] auto histogram(benchmark::State& state) -> void {
+[[gnu::noinline, gnu::aligned(128)]] auto histogram(benchmark::State& state, Content content) -> void {
     const Extent extent = extent_of(state);
     run_case(state, [&](const Compute_harness& harness) {
         return joined(uploaded(harness, std::array{Histogram_parameters{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins}}),
             uploaded(harness, std::array{rasm_metal_grid_origin{}}),
             harness.buffer(NSUInteger{histogram_planes * histogram_bins * sizeof(std::uint32_t)}),
-            image_of(harness, extent, 0U, Shape),
-            image_of(harness, extent, 1U, Shape))
+            image_of(harness, extent, 0U, content),
+            image_of(harness, extent, 1U, content))
             .transform([&](const auto& held) {
                 const auto& [parameters, origin, bins, first, second] = held;
                 const auto frame = [&](id<MTLTexture> input) {
@@ -69,10 +68,7 @@ template <Content Shape>
             .logarithmic = 1U,
             .stored = 0U,
         };
-        return joined(uploaded(harness, std::array{parameters}),
-            plane_of(harness, extent, MTLPixelFormatR32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U))
+        return joined(uploaded(harness, std::array{parameters}), plane_of(harness, extent, MTLPixelFormatR32Float), image_of(harness, extent, 0U), image_of(harness, extent, 1U))
             .transform([&](const auto& held) {
                 const auto& [settings, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> input) {
@@ -87,8 +83,5 @@ template <Content Shape>
             });
     });
 }
-
-template auto histogram<Content::natural>(benchmark::State& state) -> void;
-template auto histogram<Content::flat>(benchmark::State& state) -> void;
 
 }

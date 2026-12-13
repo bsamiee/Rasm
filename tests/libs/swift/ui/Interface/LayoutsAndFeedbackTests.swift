@@ -1,12 +1,12 @@
 internal import AppKit
-@testable internal import Interface
 internal import CoreText
 internal import CustomDump
 internal import Foundation
-internal import SnapshotTesting
 internal import SwiftUI
 internal import Testing
 internal import TestingSupport
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,56 +17,48 @@ internal import TestingSupport
             Color.clear.frame(width: 120, height: 24)
         }
 
-        let environment = ViewSnapshotEnvironment.deterministic
-        let wideHost = environment.hostingView(for: adaptive.frame(width: 300), layout: .sizeThatFits)
-        let narrowHost = environment.hostingView(for: adaptive.frame(width: 150), layout: .sizeThatFits)
+        let renderer = ViewRendering()
+        let wideHost = renderer.host(adaptive.frame(width: 300))
+        let narrowHost = renderer.host(adaptive.frame(width: 150))
 
-        let wideFits = wideHost.fittingSize.height <= 30
-        let narrowStacked = narrowHost.fittingSize.height >= 48
-        #expect(wideFits)
-        #expect(narrowStacked)
+        #expect(wideHost.fittingSize.height == 24)
+        #expect(narrowHost.fittingSize.height == 52)
     }
 
-    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {
+    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() throws {
+        var starts: [CGFloat: CGFloat] = [:]
         let grid = VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                Text(verbatim: "Short").alignedColumn(0, alignment: .leading, sizing: .fit)
-                Text(verbatim: "Value A").alignedColumn(1, alignment: .trailing, sizing: .flexible)
+            ForEach([CGFloat(32), 80], id: \.self) { width in
+                HStack(spacing: 12) {
+                    Color.clear.frame(width: width, height: 16).alignedColumn(0)
+                    Color.clear.frame(width: 20, height: 16).onGeometryChange(for: CGFloat.self) { geometry in
+                        geometry.frame(in: .named("grid")).minX
+                    } action: { position in
+                        starts[width] = position
+                    }.alignedColumn(1, sizing: .flexible)
+                }
             }
-            HStack(spacing: 12) {
-                Text(verbatim: "Much Longer Label").alignedColumn(0, alignment: .leading, sizing: .fit)
-                Text(verbatim: "B").alignedColumn(1, alignment: .trailing, sizing: .flexible)
-            }
-        }.alignedColumnGroup()
+        }.alignedColumnGroup().coordinateSpace(.named("grid"))
 
-        let environment = ViewSnapshotEnvironment.deterministic
-        let host = environment.hostingView(for: grid, layout: .fixed(width: 320, height: 80))
-        let image = environment.renderImage(of: grid, layout: .fixed(width: 320, height: 80))
-
-        expectNoDifference(host.bounds.size, CGSize(width: 320, height: 80))
-        expectNoDifference(image.size, CGSize(width: 320, height: 80))
+        let host = ViewRendering().host(grid, size: CGSize(width: 320, height: 80))
+        try withExtendedLifetime(host) {
+            #expect(try #require(starts[32]) == 92)
+            #expect(try #require(starts[80]) == 92)
+        }
     }
 
-    @MainActor @Test func alignmentGuidesResolveLiveCapHeightAndPixelSnapping() {
+    @Test func verticalTextMetricsUseTheFontCapHeightAndSnapToDisplayPixels() {
         let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
         let capHeight = VerticalTextMetrics.capHeight(of: font)
-        let capHeightValid = capHeight > 5 && capHeight < 14
-        #expect(capHeightValid)
+        #expect(capHeight == CTFontGetCapHeight(font))
 
         expectNoDifference(VerticalTextMetrics.snappedToPixel(10.3, pixelLength: 0.5), 10.5)
         expectNoDifference(VerticalTextMetrics.snappedToPixel(10.2, pixelLength: 0.5), 10.0)
         expectNoDifference(VerticalTextMetrics.snappedToPixel(10.6, pixelLength: 1.0), 11.0)
         expectNoDifference(VerticalTextMetrics.snappedToPixel(7.25, pixelLength: 0), 7.25)
-
-        let row = HStack(alignment: .firstTextMidline, spacing: 8) {
-            Circle().frame(width: 14, height: 14)
-            Text(verbatim: "Aligned Headline").firstTextMidlineGuide(capHeight: capHeight).alignmentGuideOffset(.leading, offset: 2).alignmentGuideOffset(.top, offset: 1)
-        }
-        let image = ViewSnapshotEnvironment.deterministic.renderImage(of: row, layout: .fixed(width: 220, height: 36))
-        expectNoDifference(image.size, CGSize(width: 220, height: 36))
     }
 
-    @MainActor @Test func meterReadingAndProgressStylesComputeExactBoundariesAndRenderHeadlessly() {
+    @Test func meterReadingKeepsSegmentBoundariesAndClampsToCapacity() {
         let under = MeterReading(values: [25, 50], capacity: 100)
         expectNoDifference(under.total, 75)
         #expect(!under.isOverCapacity)
@@ -81,28 +73,9 @@ internal import TestingSupport
         expectNoDifference(sanitized.values, [0, 0, 0, 10])
         expectNoDifference(sanitized.fill, 0)
         expectNoDifference(sanitized.pixelBoundaries(totalPixels: 100), [0, 0, 0, 0])
-
-        let palette = Palette.default
-        let segments = [MeterSegment(id: "a", title: "Code", value: 40, tint: palette.accent), MeterSegment(id: "b", title: "Assets", value: 35, tint: palette.success)]
-        let stack = VStack(spacing: 12) {
-            ProgressView(value: 0.65) {
-                Text(verbatim: "Weekly")
-            } currentValueLabel: {
-                Text(verbatim: "65%")
-            }.progressViewStyle(.meter(thresholds: [.warning: 0.8]))
-
-            ProgressView(value: 0.75) { Text(verbatim: "Storage") }.progressViewStyle(.segmented(segments, capacity: 100))
-
-            ProgressView(value: 0.4) { Text(verbatim: "Sync") }.progressViewStyle(.ring())
-
-            ProgressView(value: 0.5) { Text(verbatim: "Indexing") }.progressViewStyle(.inlineTask(onCancel: { @MainActor in }))
-        }.padding(12)
-
-        let image = ViewSnapshotEnvironment.deterministic.renderImage(of: stack, layout: .fixed(width: 300, height: 220))
-        expectNoDifference(image.size, CGSize(width: 300, height: 220))
     }
 
-    @MainActor @Test func asyncActionBadgeAndNoticeRenderAndEnforceContractsHeadlessly() {
+    @MainActor @Test func actionProgressAndTriggersReflectChangesAndRegistrationLifetime() {
         let progress = ActionProgress(fractionCompleted: 1.5, statusMessage: "Uploading")
         expectNoDifference(progress.fractionCompleted, 1.0)
         progress.update(fraction: .nan, message: nil)
@@ -126,26 +99,5 @@ internal import TestingSupport
         expectNoDifference(triggerCount, 1)
         center.unregister(key)
         #expect(!center.trigger(key))
-
-        let notice = Notice(
-            "Sync paused", message: "Reconnect to resume updates.", severity: .warning, details: "Background token expired.", progress: .fraction(0.4), action: (title: "Retry", perform: {}))
-        expectNoDifference(notice.progress, .fraction(0.4))
-
-        let stack = VStack(alignment: .leading, spacing: 8) {
-            AsyncActionButton("Refresh") {}.buttonStyle(.surface).actionTriggerCenter(center)
-
-            HStack(spacing: 6) {
-                Badge("Active", tone: .success, appearance: .subtle, showsStatusDot: true)
-                Badge("Warning", tone: .warning, appearance: .filled)
-                Badge("Tag", tone: .accent, appearance: .outline, isSelected: true, onRemove: {})
-                Badge("Glass", tone: .info, appearance: .glass)
-                Badge(count: 142, maximum: 99)
-            }
-
-            NoticeBanner(notice, onDismiss: {})
-        }.padding(12)
-
-        let image = ViewSnapshotEnvironment.deterministic.renderImage(of: stack, layout: .fixed(width: 380, height: 260))
-        expectNoDifference(image.size, CGSize(width: 380, height: 260))
     }
 }

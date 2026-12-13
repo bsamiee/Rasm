@@ -2,12 +2,12 @@ internal import AppKit
 internal import CustomDump
 internal import Foundation
 internal import IdentifiedCollections
-@testable internal import Interface
 internal import Search
-internal import SnapshotTesting
 internal import SwiftUI
 internal import Testing
 internal import TestingSupport
+
+@testable internal import Interface
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,30 +103,23 @@ private struct ListItem: Identifiable, Equatable, Sendable {
         expectNoDifference(window.itemIndices, sample.expectedRange)
     }
 
-    @MainActor @Test func selectableListRendersFilteredAndEmptyStatesHeadlessly() {
+    @MainActor @Test(arguments: [("bet", "beta"), ("no match", "empty")]) func selectableListShowsOnlyTheMatchedRowOrItsEmptyContent(query: String, expected: String) {
         let items = [
             ListItem(id: "alpha", title: "Alpha", subtitle: "First item", keywords: ["primary"]), ListItem(id: "beta", title: "Beta", subtitle: "Second item", keywords: ["secondary"]),
             ListItem(id: "gamma", title: "Gamma", subtitle: nil, keywords: ["tertiary"])
         ]
         let model = SelectionModel<String>(selectedIDs: ["alpha"], allowsMultipleSelection: false, allowsEmptySelection: false)
 
-        let populatedView = SelectableList(
-            items, selection: .managed(model), selectionKey: \.id, query: "bet", candidate: { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }, maxFittedHeight: 200
-        ) { item, isSelected, isHighlighted in
-            CollectionRow(Text(verbatim: item.title), subtitle: item.subtitle.map { text in Text(verbatim: text) }, isSelected: isSelected, isHighlighted: isHighlighted)
-        }
-
-        let emptyView = SelectableList(
-            items, selection: .managed(SelectionModel<String>()), selectionKey: \.id, query: "zzzz-no-match",
-            candidate: { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
-        ) { item, isSelected, isHighlighted in CollectionRow(Text(verbatim: item.title), isSelected: isSelected, isHighlighted: isHighlighted) }
-
-        let environment = ViewSnapshotEnvironment.deterministic
-        let populatedImage = environment.renderImage(of: populatedView, layout: .fixed(width: 280, height: 180))
-        let emptyDescription = environment.subtreeDescription(of: emptyView, layout: .fixed(width: 280, height: 180))
-
-        expectNoDifference(populatedImage.size, CGSize(width: 280, height: 180))
-        #expect(!emptyDescription.isEmpty)
+        var visible: Set<String> = []
+        let list = SelectableList(
+            items, selection: .managed(model), selectionKey: \.id, query: query, candidate: { .init(title: $0.title, keywords: $0.keywords, subtitle: $0.subtitle) },
+            row: { item, isSelected, isHighlighted in
+                CollectionRow(Text(verbatim: item.title), subtitle: item.subtitle.map { Text(verbatim: $0) }, isSelected: isSelected, isHighlighted: isHighlighted).onAppear {
+                    _ = visible.insert(item.id)
+                }
+            }, empty: { Text(verbatim: "No matching items").onAppear { _ = visible.insert("empty") } })
+        let host = ViewRendering().host(list, size: CGSize(width: 280, height: 180))
+        withExtendedLifetime(host) { #expect(visible == [expected]) }
         #expect(model.isSelected("alpha"))
     }
 }

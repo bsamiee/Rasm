@@ -1,10 +1,10 @@
 # [SINGLE_READER]
 
-Reports crate-private free items and inherent methods with one reader outside macro output, reading no item hidden from it, with no signature type of their module, read in no other module's enum branch.
+Reports crate-private free items and inherent methods with one reference site when their declarations can move to the reader.
 
 ## [01]-[REASON]
 
-Crate-private items with one reader split one step across two places, where the reader's own chain holds it whole.
+One reference can use the item where it is read. Distinct references can share one definition, including references within the same function.
 
 ## [02]-[REWRITE]
 

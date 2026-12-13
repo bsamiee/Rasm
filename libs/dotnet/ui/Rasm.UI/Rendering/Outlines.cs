@@ -91,8 +91,8 @@ internal abstract class Outline : IDisposable {
 
     // --- [LOWERING]
 
-    private static Fin<SKPath> Lowered(OutlineKey key) =>
-        key.Shape.Switch(
+    private static Fin<SKPath> Lowered(OutlineKey key)
+        => key.Shape.Switch(
             key,
             rounded: static (held, _) => {
                 using SKRoundRect radii = Radii(held.Corners, held.Frame, held.Offset);
@@ -141,8 +141,8 @@ internal abstract class Outline : IDisposable {
         };
     }
 
-    private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op) =>
-        Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));
+    private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
+        => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));
 
     private static SKPath Built(Action<SKPathBuilder> trace) {
         using SKPathBuilder builder = new();

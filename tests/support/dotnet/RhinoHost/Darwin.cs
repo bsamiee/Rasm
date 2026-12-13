@@ -27,37 +27,45 @@ internal sealed partial class ScratchProfile : IDisposable {
 
     internal ScratchProfile(int major, string scratchPrefix, string hostKind) {
         _home = Directory.CreateTempSubdirectory(scratchPrefix);
-        try {
+        try
+        {
             string owner = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             DirectoryInfo data = _home.CreateSubdirectory(Path.Combine("Library", "Application Support"));
             string release = string.Create(CultureInfo.InvariantCulture, $"{major}.0");
             string mcNeel = Path.Combine("McNeel", "Rhinoceros", release);
             string[] seeds = [Path.Combine("McNeel", "RegInfo.json"), Path.Combine(mcNeel, "License Manager"), Path.Combine(mcNeel, "keypairs")];
-            foreach (string file in seeds
-                         .Select(seed => Path.Combine(owner, seed))
-                         .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])) {
-                FileInfo target = new(Path.Combine(data.FullName, Path.GetRelativePath(owner, file)));
-                target.Directory?.Create();
-                File.Copy(file, target.FullName);
-            }
+            toSeq(seeds.Select(seed => Path.Combine(owner, seed))
+                .SelectMany(static source => File.Exists(source) ? [source] : Directory.Exists(source) ? Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories) : [])).Iter(file => {
+                    FileInfo target = new(Path.Combine(data.FullName, Path.GetRelativePath(owner, file)));
+                    target.Directory?.Create();
+                    File.Copy(file, target.FullName);
+                });
 
             string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")], hostKind);
-        } catch {
+        } catch
+        {
             Dispose();
             throw;
         }
     }
 
-    public void Dispose() => _home.Delete(recursive: true);
-
-    private static void SetVariables(string[] values, string hostKind) {
-        foreach ((string key, string value) in s_variables.Zip(values)) {
-            if (Set(key, value, overwrite: 1) < 0)
-                throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {key} for the Rhino {hostKind} profile.");
-            Environment.SetEnvironmentVariable(key, value);
+    public void Dispose() {
+        try
+        {
+            _home.Delete(recursive: true);
+        } catch (DirectoryNotFoundException)
+        {
         }
     }
+
+    private static void SetVariables(string[] values, string hostKind)
+        => toSeq(s_variables.Zip(values)).Iter(variable => {
+            _ = Set(variable.First, variable.Second, overwrite: 1) < 0
+                ? throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {variable.First} for the Rhino {hostKind} profile.")
+                : unit;
+            Environment.SetEnvironmentVariable(variable.First, variable.Second);
+        });
 
     // --- [INTEROP]
 
@@ -71,17 +79,21 @@ internal static partial class RhinoPlatform {
 
     // --- [LIFETIME]
 
+    internal static partial string? AlertLog => Environment.GetEnvironmentVariable(ScratchProfile.Alerts);
+
     internal static partial IDisposable? Prepare(string application, string scratchPrefix, string hostKind) {
         if (!Directory.Exists(application))
             throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
 
         ScratchProfile? profile = Environment.GetEnvironmentVariable(ScratchProfile.Root) is null ? new(SdkBuild.Major, scratchPrefix, hostKind) : null;
-        try {
+        try
+        {
             Environment.CurrentDirectory = Required(ScratchProfile.Root);
             InstallBackground();
             Resolver.Initialize(application);
             return profile;
-        } catch {
+        } catch
+        {
             profile?.Dispose();
             throw;
         }
@@ -108,10 +120,12 @@ internal static partial class RhinoPlatform {
 
     internal static partial void RequestWindowedLicense() {
         SetLicenseProgress(1);
-        try {
+        try
+        {
             if (!RhinoApp.RefreshRhinoLicense())
                 throw new InvalidOperationException($"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
-        } finally {
+        } finally
+        {
             SetLicenseProgress(0);
         }
     }
@@ -123,11 +137,13 @@ internal static partial class RhinoPlatform {
 
         CFRunLoop loop = CFRunLoop.Main;
         work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
-        while (!work.IsCompleted) {
-            CFRunLoopExitReason reason = loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false);
-            if (reason is CFRunLoopExitReason.Finished && !work.IsCompleted)
-                throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed.");
-        }
+        _ = Monad.recur(unit, _ => work.IsCompleted
+            ? IO.pure(Next.Done<Unit, Unit>(unit))
+            : IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
+                CFRunLoopExitReason.Finished when !work.IsCompleted =>
+                    throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed."),
+                _ => Next.Loop<Unit, Unit>(unit),
+            })).As().Run();
     }
 
     internal static partial void EndHostedProcess(int status) => Exit(status);
@@ -149,7 +165,8 @@ internal static partial class RhinoPlatform {
     }
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
-        if (doc.IsHeadless) {
+        if (doc.IsHeadless)
+        {
             doc.Dispose();
             return;
         }

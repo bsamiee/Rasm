@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { platform } from 'node:process';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
 import { Suite } from '@rasm/nx/benchmark/suite';
@@ -29,7 +31,7 @@ const sources = {
     'benches/alloc.rs': [
         'fn main() {',
         '    let leaked = std::env::var("FIXTURE_LEAK").unwrap_or("0".to_string());',
-        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","alloc_count":[3],"alloc_bytes":[32],"peak_bytes":[32],"curr_bytes":[{}]}}]"#, leaked);',
+        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","alloc_count":[3],"alloc_bytes":[32],"peak_bytes":[32],"curr_bytes":[{}]}}]"#, leaked);',
         '    std::fs::write(std::env::var("RASM_BENCH_OUTPUT").unwrap(), output).unwrap();',
         '}',
     ].join('\n'),
@@ -37,7 +39,7 @@ const sources = {
         'fn main() {',
         '    let count = std::env::var("FIXTURE_INSTRUCTIONS").unwrap_or("100".to_string());',
         '    let samples = vec![count; 10].join(",");',
-        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","instructions":[{}],"cycles":[50],"phys_footprint":[1000]}}]"#, samples);',
+        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","instructions":[{}],"cycles":[50],"phys_footprint":[1000]}}]"#, samples);',
         '    std::fs::write(std::env::var("RASM_BENCH_OUTPUT").unwrap(), output).unwrap();',
         '}',
     ].join('\n'),
@@ -59,14 +61,18 @@ const sources = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('benchmark inference and execution', () => {
-    test.beforeEach(({ workspace }) => vi.stubEnv('CARGO_HOME', join(workspace.root, '.cargo-home')));
+    test.beforeEach(({ workspace }) => {
+        const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'])).toString().trim();
+        vi.stubEnv('RUSTC', join(sysroot, 'bin', platform === 'win32' ? 'rustc.exe' : 'rustc'));
+        vi.stubEnv('CARGO_HOME', join(workspace.root, '.cargo-home'));
+    });
 
     test.afterEach(() => vi.unstubAllEnvs());
 
-    test('isolates instrumented profiles, decodes Criterion per-operation timings, records the first gated run as baseline, gates zero retained bytes, and refuses a loosened git ratchet', { timeout: 120_000 }, async ({ workspace }) => {
+    test('isolates timing artifacts, explicitly records exact and sampled counts, and rejects retained bytes and instruction regressions', { timeout: 120_000 }, async ({ workspace }) => {
         const graph = await workspace.write(sources).graph(rust, { baselinesPath: 'baselines', ledgerPath: 'ledger/decision.tsv' });
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        workspace.committed();
+        const git = workspace.committed();
 
         expect(graph.nodes['bench_fixture']?.data).toMatchObject({
             tags: ['bench:host'],
@@ -79,7 +85,6 @@ describe('benchmark inference and execution', () => {
                     options: { baselinesDir: 'baselines', ledgerPath: 'ledger/decision.tsv', profile: 'timing' },
                     configurations: {
                         smoke: { profile: 'smoke' },
-                        update: { updateBaseline: true },
                         alloc: { profile: 'alloc' },
                         'update-alloc': { profile: 'alloc', updateBaseline: true },
                         counters: { profile: 'counters' },
@@ -90,18 +95,19 @@ describe('benchmark inference and execution', () => {
         });
 
         const task = { graph, project: 'bench_fixture', target: 'bench' };
-        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}` });
-        const timing = baseline('timing');
+        const toolchain = execFileSync(...workspace.spawned('rustc', ['--version'])).toString().trim();
+        const output = Schema.decodeUnknownSync(Schema.Struct({ outputDir: Schema.String }))(graph.nodes['bench_fixture']?.data.targets?.['bench']?.options).outputDir;
+        const timing = join(workspace.root, output, 'timing/timing/suite.json');
+        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}`, cpuCores: availableParallelism(), toolchain });
         const alloc = baseline('alloc');
         const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
         const smokeUpdated = existsSync(timing);
-        const created = await workspace.execute(bench, task);
-        const createdFile = existsSync(timing);
-        const updated = await workspace.execute(bench, { ...task, configuration: 'update' });
-        const decoded = Schema.decodeSync(Schema.fromJsonString(Suite))(readFileSync(timing, 'utf-8'));
+        const measured = await workspace.execute(bench, task);
+        const decoded = Schema.decodeSync(Suite.Json)(readFileSync(timing, 'utf-8'));
         const updatedAlloc = await workspace.execute(bench, { ...task, configuration: 'update-alloc' });
         const updatedCounters = await workspace.execute(bench, { ...task, configuration: 'update-counters' });
-        workspace.committed();
+        git('add', '.');
+        git('commit', '--quiet', '--message', 'record count baselines');
         const prior = readFileSync(alloc, 'utf-8');
         const steady = await workspace.execute(bench, { ...task, configuration: 'alloc' });
         vi.stubEnv('FIXTURE_LEAK', '1');
@@ -114,9 +120,8 @@ describe('benchmark inference and execution', () => {
         expect({
             smoke: smoke.success,
             smokeUpdated,
-            created: created.success,
-            createdFile,
-            updated: updated.success,
+            measured: measured.success,
+            timingStored: existsSync(baseline('timing')),
             updatedAlloc: updatedAlloc.success,
             updatedCounters: updatedCounters.success,
             steady: steady.success,
@@ -129,13 +134,12 @@ describe('benchmark inference and execution', () => {
         }).toStrictEqual({
             smoke: true,
             smokeUpdated: false,
-            created: true,
-            createdFile: true,
-            updated: true,
+            measured: true,
+            timingStored: false,
             updatedAlloc: true,
             updatedCounters: true,
             steady: true,
-            decoded: [{ name: 'kernel / easy', metrics: { time: { samples: [10, 10, 10, 10, 10, 10], unit: 'ns', polarity: 'lower', budget: 'latency' } } }],
+            decoded: [{ name: 'kernel / easy', metrics: { wall_ns: { samples: [10, 10, 10, 10, 10, 10], unit: 'ns', polarity: 'lower', budget: 'latency' } } }],
             leaked: true,
             loosened: true,
             counterRegression: true,

@@ -126,28 +126,30 @@ public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.TrailingC
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.QueryBind) {
-    private static readonly ImmutableArray<string> s_continuations = ["Bind", nameof(Enumerable.SelectMany)];
-
-    private protected override IEnumerable<Rule> Rules(Compilation compilation) =>
-        [new Rule.Nodes([SyntaxKind.QueryExpression], static (node, analysis) =>
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        IAssemblySymbol? effects = LanguageExtTypes.For(compilation).Prelude?.ContainingAssembly;
+        INamedTypeSymbol? sequence = compilation.GetTypeByMetadataName(typeof(Enumerable).FullName!);
+        return [new Rule.Nodes([SyntaxKind.QueryExpression], (node, analysis) =>
             node is QueryExpressionSyntax {
+                ContainsDirectives: false,
                 FromClause: { Type: null } first,
                 Body: { Clauses: [FromClauseSyntax { Type: null } second], Continuation: null, SelectOrGroup: SelectClauseSyntax { Expression: IdentifierNameSyntax selected } },
             }
-            && analysis.SemanticModel.GetSymbolInfo(selected, analysis.CancellationToken).Symbol is IRangeVariableSymbol returned
-            && SymbolEqualityComparer.Default.Equals(returned, analysis.SemanticModel.GetDeclaredSymbol(second, analysis.CancellationToken))
-            && analysis.SemanticModel.GetTypeInfo(node, analysis.CancellationToken).Type is { } result
-                ? s_continuations.Where(name =>
-                        SyntaxFactory.InvocationExpression(
-                            SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParenthesizedExpression(first.Expression.WithoutTrivia()), SyntaxFactory.IdentifierName(name)),
-                            SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
-                                SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), second.Expression.WithoutTrivia()))))) is var bound
-                        && analysis.SemanticModel.GetSpeculativeSymbolInfo(node.SpanStart, bound, SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol
-                        && SymbolEqualityComparer.Default.Equals(analysis.SemanticModel.GetSpeculativeTypeInfo(node.SpanStart, bound, SpeculativeBindingOption.BindAsExpression).Type, result))
-                    .Take(1)
-                    .Select(name => Diagnostic.Create(Descriptors.QueryBind, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(nameof(Descriptors.QueryBind), name),
-                        second, selected, first.Expression, name, first.Identifier.ValueText, second.Expression))
+            && analysis.SemanticModel is var model
+            && model.GetSymbolInfo(selected, analysis.CancellationToken).Symbol is IRangeVariableSymbol returned
+            && Same(returned, model.GetDeclaredSymbol(second, analysis.CancellationToken))
+            && model.GetOperation(node, analysis.CancellationToken) is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } }
+            && (Same(query.ContainingAssembly, effects) ? "Bind" : Same(query.ContainingType, sequence) ? nameof(Enumerable.SelectMany) : null) is { } name
+            && SyntaxFactory.InvocationExpression(
+                SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParenthesizedExpression(first.Expression.WithoutTrivia()), SyntaxFactory.IdentifierName(name)),
+                SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
+                    SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), second.Expression.WithoutTrivia()))))) is var bound
+            && model.GetSpeculativeSymbolInfo(node.SpanStart, bound, SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol target
+            && Same(query.ContainingAssembly, target.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(target.ReturnType, result)
+                ? [Diagnostic.Create(Descriptors.QueryBind, node.GetLocation(), ImmutableDictionary<string, string?>.Empty.Add(nameof(Descriptors.QueryBind), name),
+                    second, selected, first.Expression, name, first.Identifier.ValueText, second.Expression)]
                 : [])];
+    }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

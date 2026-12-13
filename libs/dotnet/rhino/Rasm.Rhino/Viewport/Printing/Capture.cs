@@ -23,14 +23,14 @@ public static class ViewCaptures {
         => from settings in Products.Of(() => row.View is RhinoPageView page && row.Viewport.ViewportType is ViewportType.PageViewMainViewport
             ? new ViewCaptureSettings(page, request.Density)
             : new ViewCaptureSettings(row.View, request.Media.IfNone(() => row.Viewport.Size), request.Density))
-        from bound in IO.lift(() => {
-            if (row.Viewport.ViewportType is ViewportType.DetailViewport || row.Viewport.ParentView is null)
-                settings.SetViewport(row.Viewport);
-            if (row.Viewport.ParentView is null)
-                settings.Document = row.View.Document;
-        })
-        from applied in Edits.Apply(Stage.InPlace<ViewCaptureSettings>(), settings, request.Steps)
-        select applied;
+           from bound in IO.lift(() => {
+               if (row.Viewport.ViewportType is ViewportType.DetailViewport || row.Viewport.ParentView is null)
+                   settings.SetViewport(row.Viewport);
+               if (row.Viewport.ParentView is null)
+                   settings.Document = row.View.Document;
+           })
+           from applied in Edits.Apply(Stage.InPlace<ViewCaptureSettings>(), settings, request.Steps)
+           select applied;
 
     // --- [STEPS]
 
@@ -65,18 +65,18 @@ public static class ViewCaptures {
 
     public static IO<T> Clean<T>(RhinoDoc doc, ViewportSet views, IO<T> body)
         => (from selected in ObjectTarget.Selection(doc)
-         from rows in Viewports.Resolve(doc, views)
-         from scopes in IO.lift(() =>
-             (rows.Bind(static row => Seq(
-                     Scope(row.Viewport.ConstructionGridVisible, value => IO.lift(() => { row.Viewport.ConstructionGridVisible = value; })),
-                     Scope(row.Viewport.ConstructionAxesVisible, value => IO.lift(() => { row.Viewport.ConstructionAxesVisible = value; })),
-                     Scope(row.Viewport.WorldAxesVisible, value => IO.lift(() => { row.Viewport.WorldAxesVisible = value; }))))
-                 + toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber))
-                     .Map(static page => Scope(Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail)))
-                 + Seq((Clear: IO.lift(() => ignore(doc.Objects.UnselectAll())), Restore: ObjectTarget.Reselected(selected)))).Strict())
-         from value in Products.Each(scopes.Map(static scope => scope.Clear)).Bind(_ => body)
-             .Finally(Products.Each(scopes.Map(static scope => scope.Restore)).Map(unit))
-         select value).Bracket();
+            from rows in Viewports.Resolve(doc, views)
+            from scopes in IO.lift(() =>
+                (rows.Bind(static row => Seq(
+                        Scope(row.Viewport.ConstructionGridVisible, value => IO.lift(() => { row.Viewport.ConstructionGridVisible = value; })),
+                        Scope(row.Viewport.ConstructionAxesVisible, value => IO.lift(() => { row.Viewport.ConstructionAxesVisible = value; })),
+                        Scope(row.Viewport.WorldAxesVisible, value => IO.lift(() => { row.Viewport.WorldAxesVisible = value; }))))
+                    + toSeq(rows.Choose(static row => Optional(row.View as RhinoPageView)).DistinctBy(static page => page.RuntimeSerialNumber))
+                        .Map(static page => Scope(Conversions.Present(page.ActiveDetailId), detail => Viewports.Activate(page, detail)))
+                    + Seq((Clear: IO.lift(() => ignore(doc.Objects.UnselectAll())), Restore: ObjectTarget.Reselected(selected)))).Strict())
+            from value in Products.Each(scopes.Map(static scope => scope.Clear)).Bind(_ => body)
+                .Finally(Products.Each(scopes.Map(static scope => scope.Restore)).Map(unit))
+            select value).Bracket();
 
     private static (IO<Unit> Clear, IO<Unit> Restore) Scope<T>(T held, Func<T, IO<Unit>> write) where T : struct => (write(default), write(held));
 }

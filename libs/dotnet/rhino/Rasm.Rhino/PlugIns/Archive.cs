@@ -18,7 +18,7 @@ public abstract record DocumentFrame {
 public record ArchiveFrame<T>(
     uint TypeCode,
     DictionaryCodec<T> Codec,
-    T Empty,
+    T Default,
     Func<RhinoDoc, FileWriteOptions, IO<T>> Held,
     Func<RhinoDoc, T, IO<Unit>> Restore) : DocumentFrame where T : IEquatable<T> {
     public IO<Unit> Writable(RhinoDoc doc)
@@ -27,7 +27,7 @@ public record ArchiveFrame<T>(
     internal override IO<bool> Filled(RhinoDoc doc, FileWriteOptions options)
         => from newer in Newer(doc)
         from held in Held(doc, options)
-        select newer.IsSome || !held.Equals(Empty);
+        select newer.IsSome || !held.Equals(Default);
 
     internal override IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options)
         => Newer(doc).Bind(newer => newer.Match(

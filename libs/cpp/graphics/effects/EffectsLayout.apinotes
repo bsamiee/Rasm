@@ -1,0 +1,241 @@
+---
+Name: EffectsLayout
+Tags:
+- {Name: shader_clear_glass_flags, SwiftName: ClearGlassFlags}
+- {Name: shader_blur_flags, SwiftName: BlurFlags}
+- {Name: shader_layer_effect_flags, SwiftName: LayerEffectFlags}
+- Name: shader_stroke_position
+  SwiftName: StrokePosition
+  EnumKind: CFClosedEnum
+- Name: shader_effect_uniforms
+  SwiftName: EffectUniforms
+- Name: shader_clear_glass_uniforms
+  SwiftName: ClearGlassUniforms
+  Fields:
+  - Name: corner_radii
+    SwiftName: cornerRadii
+  - Name: tint_color
+    SwiftName: tintColor
+  - Name: rim_color
+    SwiftName: rimColor
+  - Name: rim_width
+    SwiftName: rimWidth
+  - Name: refractive_index
+    SwiftName: refractiveIndex
+  - Name: specular_strength
+    SwiftName: specularStrength
+- Name: shader_liquid_lens_uniforms
+  SwiftName: LiquidLensUniforms
+  Fields:
+  - Name: tint_color
+    SwiftName: tintColor
+  - Name: rim_color
+    SwiftName: rimColor
+  - Name: corner_radius
+    SwiftName: cornerRadius
+  - Name: refractive_index
+    SwiftName: refractiveIndex
+  - Name: fresnel_strength
+    SwiftName: fresnelStrength
+  - Name: band_angle
+    SwiftName: bandAngle
+  - Name: band_width
+    SwiftName: bandWidth
+- Name: shader_blur_uniforms
+  SwiftName: BlurUniforms
+  Fields:
+  - Name: tap_count
+    SwiftName: tapCount
+- Name: shader_blur_image_field
+  SwiftName: BlurImageField
+- Name: shader_surface_blur_uniforms
+  SwiftName: SurfaceBlurUniforms
+  Fields:
+  - Name: radius_field
+    SwiftName: radiusField
+  - Name: application_mask
+    SwiftName: applicationMask
+  - Name: pixel_length
+    SwiftName: pixelLength
+  - Name: source_encoding
+    SwiftName: sourceEncoding
+  - Name: destination_encoding
+    SwiftName: destinationEncoding
+  - Name: max_lod
+    SwiftName: maxLOD
+- Name: shader_particle_uniforms
+  SwiftName: ParticleUniforms
+  Fields:
+  - Name: delta_time
+    SwiftName: deltaTime
+  - Name: particle_count
+    SwiftName: particleCount
+- Name: shader_particle_state
+  SwiftName: ParticleState
+  Fields:
+  - Name: position_velocity
+    SwiftName: positionVelocity
+- Name: shader_reaction_diffusion_uniforms
+  SwiftName: ReactionDiffusionUniforms
+  Fields:
+  - Name: feed_rate
+    SwiftName: feedRate
+  - Name: kill_rate
+    SwiftName: killRate
+  - Name: diffusion_a
+    SwiftName: diffusionA
+  - Name: diffusion_b
+    SwiftName: diffusionB
+  - Name: delta_time
+    SwiftName: deltaTime
+  - Name: tint_shift
+    SwiftName: tintShift
+- Name: shader_plasma_uniforms
+  SwiftName: PlasmaUniforms
+- Name: shader_layer_effect_uniforms
+  SwiftName: LayerEffectUniforms
+  Fields:
+  - Name: drop_shadow_color
+    SwiftName: dropShadowColor
+  - Name: inner_shadow_color
+    SwiftName: innerShadowColor
+  - Name: outer_glow_color
+    SwiftName: outerGlowColor
+  - Name: inner_glow_color
+    SwiftName: innerGlowColor
+  - Name: stroke_color
+    SwiftName: strokeColor
+  - Name: bevel_highlight_color
+    SwiftName: bevelHighlightColor
+  - Name: bevel_shadow_color
+    SwiftName: bevelShadowColor
+  - Name: drop_shadow_offset
+    SwiftName: dropShadowOffset
+  - Name: inner_shadow_offset
+    SwiftName: innerShadowOffset
+  - Name: drop_shadow_radius
+    SwiftName: dropShadowRadius
+  - Name: inner_shadow_radius
+    SwiftName: innerShadowRadius
+  - Name: outer_glow_radius
+    SwiftName: outerGlowRadius
+  - Name: inner_glow_radius
+    SwiftName: innerGlowRadius
+  - Name: stroke_width
+    SwiftName: strokeWidth
+  - Name: bevel_depth
+    SwiftName: bevelDepth
+  - Name: stroke_position
+    SwiftName: strokePosition
+- Name: shader_edt_uniforms
+  SwiftName: EdtUniforms
+  Fields:
+  - Name: alpha_threshold
+    SwiftName: alphaThreshold
+  - Name: invert_mask
+    SwiftName: invertMask
+- Name: shader_luma_reduce_result
+  SwiftName: LumaReduceResult
+  Fields:
+  - Name: sum_luma
+    SwiftName: sumLuma
+  - Name: sum_weight
+    SwiftName: sumWeight
+- Name: shader_ripple_wave
+  SwiftName: RippleWave
+  Fields:
+  - Name: origin_time_crest
+    SwiftName: originTimeCrest
+  - Name: amp_freq_speed_decay
+    SwiftName: ampFreqSpeedDecay
+- Name: shader_ripple_uniforms
+  SwiftName: RippleUniforms
+  Fields:
+  - Name: peak_offset
+    SwiftName: peakOffset
+- Name: shader_theme_uniforms
+  SwiftName: ShaderThemeUniforms
+  Fields:
+  - Name: primary_ink
+    SwiftName: primaryInk
+  - Name: secondary_ink
+    SwiftName: secondaryInk
+  - Name: muted_ink
+    SwiftName: mutedInk
+  - Name: border_subtle
+    SwiftName: borderSubtle
+  - Name: corner_radius
+    SwiftName: cornerRadius
+  - Name: hairline_width
+    SwiftName: hairlineWidth
+  - Name: contrast_scale
+    SwiftName: contrastScale
+  - Name: pixel_scale
+    SwiftName: pixelScale
+- Name: shader_transition_uniforms
+  SwiftName: TransitionUniforms
+- {Name: shader_interface_effect_uniforms, SwiftName: InterfaceEffectUniforms}
+- {Name: shader_transition_shard, SwiftName: TransitionShard}
+- Name: shader_paired_transition_uniforms
+  SwiftName: PairedTransitionUniforms
+  Fields:
+  - {Name: from_rect, SwiftName: fromRect}
+  - {Name: to_rect, SwiftName: toRect}
+  - {Name: field_size, SwiftName: fieldSize}
+  - {Name: pixel_formats, SwiftName: pixelFormats}
+- {Name: shader_paired_transition_field, SwiftName: PairedTransitionField, EnumKind: CFClosedEnum}
+- {Name: shader_paired_transition_alpha, SwiftName: PairedTransitionAlpha, EnumKind: CFClosedEnum}
+Enumerators:
+- {Name: shader_paired_transition_alpha_premultiplied, SwiftName: premultiplied}
+- {Name: shader_paired_transition_alpha_straight, SwiftName: straight}
+- {Name: shader_paired_transition_alpha_opaque, SwiftName: opaque}
+- Name: shader_clear_glass_flags_none
+  SwiftName: none
+- Name: shader_clear_glass_flags_continuous
+  SwiftName: continuous
+- Name: shader_blur_flags_none
+  SwiftName: none
+- Name: shader_blur_flags_no_karis
+  SwiftName: noKaris
+- Name: shader_layer_effect_flags_none
+  SwiftName: none
+- Name: shader_layer_effect_flags_drop_shadow
+  SwiftName: dropShadow
+- Name: shader_layer_effect_flags_inner_shadow
+  SwiftName: innerShadow
+- Name: shader_layer_effect_flags_outer_glow
+  SwiftName: outerGlow
+- Name: shader_layer_effect_flags_inner_glow
+  SwiftName: innerGlow
+- Name: shader_layer_effect_flags_stroke
+  SwiftName: stroke
+- Name: shader_layer_effect_flags_bevel
+  SwiftName: bevel
+- Name: shader_layer_effect_flags_satin
+  SwiftName: satin
+- Name: shader_stroke_position_inside
+  SwiftName: inside
+- Name: shader_stroke_position_center
+  SwiftName: center
+- Name: shader_stroke_position_outside
+  SwiftName: outside
+- Name: shader_paired_transition_field_direction
+  SwiftName: direction
+- Name: shader_paired_transition_field_radial
+  SwiftName: radial
+- Name: shader_paired_transition_field_clock
+  SwiftName: clock
+- Name: shader_paired_transition_field_blinds
+  SwiftName: blinds
+- Name: shader_paired_transition_field_grid
+  SwiftName: grid
+- Name: shader_paired_transition_field_noise
+  SwiftName: noise
+- Name: shader_paired_transition_field_samples
+  SwiftName: samples
+- Name: shader_paired_transition_field_texture
+  SwiftName: texture
+- Name: shader_paired_transition_field_luminance
+  SwiftName: luminance
+- Name: shader_paired_transition_field_vector_noise
+  SwiftName: vectorNoise

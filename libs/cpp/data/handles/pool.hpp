@@ -14,7 +14,9 @@
 #include <utility>
 #include <vector>
 
-namespace rasm::data {
+#include "data/handles/errors.hpp"
+
+namespace data::handles {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,17 +45,9 @@ struct Handle {
     constexpr auto operator==(const Handle&) const noexcept -> bool = default;
 };
 
-// --- [ERRORS] --------------------------------------------------------------------------
-
-enum class Lookup_error : std::uint8_t {
-    mismatched,
-    missing,
-    out_of_range,
-};
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-template <typename Value, Generational_handle HandleType = Handle, Pool_error Error = Lookup_error>
+template <typename Value, Generational_handle HandleType = Handle, Pool_error Error = Handles_error>
     requires std::is_nothrow_move_constructible_v<Value>
 class Pool {
 public:
@@ -102,7 +96,7 @@ public:
     }
 
     auto remove(HandleType handle) noexcept -> std::expected<void, Error> {
-        return take(handle).transform([](const Value&) noexcept {});
+        return take(handle).transform([](const Value&) static noexcept {});
     }
 
     auto entries(this const Pool& self [[clang::lifetimebound]]) noexcept {

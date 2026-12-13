@@ -397,21 +397,21 @@ internal static class Styles {
 
     internal static IO<(StyleEnvironment First, StyleEnvironment Alternate)> Environments(Seq<WidgetStyle> styles)
         => from palette in RhinoTheme.HostPalette
-        from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
-        from panel in IO.lift(palette.Find(WidgetStyleSheet.PanelBackground).ToFin(Fault.Of(RhinoReason.Missing, WidgetStyleSheet.PanelBackground)))
-        from other in IO.lift(() => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(darkMode: !ColorModifier.IsDark(view)).ViewportBackgroundColor))
-        from accessibility in IHostPlatform.Current.Accessibility
-        from host in IO.lift(static () => (ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased(), Scale: NSScreen.Screens.Max(static screen => screen.BackingScaleFactor)))
-        from shadows in accessibility.ReduceTransparency
-            ? IO.pure(HashMap<(double, double, double), rasm_rhino_handle>())
-            : styles.Choose(static style => style.Shadow.Map(shadow => (shadow.Blur, shadow.Alpha, Corner: CornerOf(style))))
-                .Distinct()
-                .Traverse(key => Shadowed(key, host.Scale))
-                .As()
-                .Map(static held => toHashMap(held))
-        select new StyleEnvironment(palette, view, panel, accessibility, shadows, host.MousePickboxRadius, host.Face, host.Ease) switch {
-            var first => (first, first with { View = other }),
-        };
+           from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
+           from panel in IO.lift(palette.Find(WidgetStyleSheet.PanelBackground).ToFin(Fault.Of(RhinoReason.Missing, WidgetStyleSheet.PanelBackground)))
+           from other in IO.lift(() => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(darkMode: !ColorModifier.IsDark(view)).ViewportBackgroundColor))
+           from accessibility in IHostPlatform.Current.Accessibility
+           from host in IO.lift(static () => (ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased(), Scale: NSScreen.Screens.Max(static screen => screen.BackingScaleFactor)))
+           from shadows in accessibility.ReduceTransparency
+               ? IO.pure(HashMap<(double, double, double), rasm_rhino_handle>())
+               : styles.Choose(static style => style.Shadow.Map(shadow => (shadow.Blur, shadow.Alpha, Corner: CornerOf(style))))
+                   .Distinct()
+                   .Traverse(key => Shadowed(key, host.Scale))
+                   .As()
+                   .Map(static held => toHashMap(held))
+           select new StyleEnvironment(palette, view, panel, accessibility, shadows, host.MousePickboxRadius, host.Face, host.Ease) switch {
+               var first => (first, first with { View = other }),
+           };
 
     private static IO<((double Blur, double Alpha, double Corner) Key, rasm_rhino_handle Image)> Shadowed((double Blur, double Alpha, double Corner) key, double scale)
         => s_shadows.Value.Find((key, scale)).Match(
@@ -434,7 +434,8 @@ internal static class Styles {
             using CGColorSpace? space = CGColorSpace.CreateSrgb();
             using CGBitmapContext context = new(pixels, side, side, 8, side * 4, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little);
             using NSColor shadow = NSColor.Shadow.ColorWithAlphaComponent((NFloat)alpha);
-            foreach ((bool right, bool far) in Seq((false, false), (true, false), (false, true), (true, true))) {
+            Seq((false, false), (true, false), (false, true), (true, true)).Iter(quadrant => {
+                (bool right, bool far) = quadrant;
                 using CGPath shape = new();
                 shape.AddRoundedRect(new CGRect((right ? side - edge - reach : edge) + away, far ? side - edge - reach : edge, reach, reach), round, round);
                 context.SaveState();
@@ -443,7 +444,7 @@ internal static class Styles {
                 context.AddPath(shape);
                 context.FillPath();
                 context.RestoreState();
-            }
+            });
 
             return (DisplayImage)new DisplayImage.Pixels(pixels, new(side, side));
         });
@@ -495,8 +496,9 @@ internal static class Styles {
                             point_style = style.Point.IfNone(PointStyle.Simple),
                             flags = style.Uppercase.Exists(static uppercase => uppercase) ? rasm_rhino_style_flags.uppercase : default,
                         };
-                        foreach ((rasm_rhino_style_state state, rasm_rhino_state_style surface) in surfaces)
-                            lowered.states[(int)state] = surface;
+                        Span<rasm_rhino_state_style> states = lowered.states;
+                        foreach ((rasm_rhino_style_state state, rasm_rhino_state_style surface) in surfaces.AsSpan())
+                            states[(int)state] = surface;
                         return lowered;
                     })
                     .As(),

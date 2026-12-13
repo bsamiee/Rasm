@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import python from '@rasm/nx-python';
@@ -14,14 +15,14 @@ import { uv } from '#/uv';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const pytestBenchmarkJson = ({ seconds = 0.001, extraLeaks = 0 }: { readonly seconds?: number; readonly extraLeaks?: number } = {}) =>
+const pytestBenchmarkJson = ({ seconds = 0.001, peakBytes = 4096, extraLeaks = 0 }: { readonly seconds?: number; readonly peakBytes?: number; readonly extraLeaks?: number } = {}) =>
     Formatter.formatJson({
         benchmarks: [
             {
                 name: 'test_kernel',
                 fullname: 'suites/bench_core.py::test_kernel',
                 stats: { data: Array.makeBy(12, (index) => seconds + (index % 3) * 1e-6) },
-                extra_info: { digest: 'sha256:abc', leaked_objects: extraLeaks },
+                extra_info: { digest: 'sha256:abc', peak_bytes: peakBytes, leaked_objects: extraLeaks },
             },
         ],
     });
@@ -51,14 +52,13 @@ describe('pytest-benchmark decoder', () => {
 });
 
 describe('@rasm/nx-python:bench executor', () => {
-    test('passes -p no:randomly and -p no:timeout without a configured deadline, pins threads, records the first gated run as baseline, gates with git ratchet, supports memory and smoke modes, and refuses partial runs', { timeout: 120_000 }, async ({ workspace }) => {
+    test('runs smoke and memory checks, requires a committed count baseline for gated runs, and refuses regressions and partial updates', { timeout: 120_000 }, async ({ workspace }) => {
         const files = uv.workspace([], [], ['pytest>=9']);
         uv.lock(workspace, {
             ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
             'pyproject.toml': files['pyproject.toml'].replace('proj/*', 'tests/benchmarks/python/*').replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]'),
             'tests/benchmarks/python/library/bench_core.py': 'def test_kernel(benchmark) -> None:\n    assert benchmark(lambda: 1 + 1) == 2\n',
             'tests/benchmarks/python/library/bench_memory.py': 'import pytest\n\n@pytest.mark.limit_memory("10 MB")\ndef test_mem() -> None:\n    assert True\n',
-            'tests/benchmarks/ledger/decision.tsv': 'timestamp\tcommit\tsuite\tbenchmark\tmetric\tbaseline\tcandidate\tdelta_pct\tp_value\tdecision\tvariable\tnotes\n',
         });
         const graph = await workspace.graph(python, { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' });
         const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
@@ -70,7 +70,7 @@ describe('@rasm/nx-python:bench executor', () => {
             `printf '%s|%s|%s|%s|%s\\n' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$OIIO_THREADS" "$PYTHONHASHSEED" > "${envLog}"`,
             'out=""',
             'while [ $# -gt 0 ]; do case "$1" in --benchmark-json) out="$2"; shift 2 ;; *) shift ;; esac; done',
-            'if [ -n "$out" ]; then cp "$FIXTURE_PYTEST_JSON" "$out"; fi',
+            'if [ -n "$out" ]; then mkdir -p "$(dirname "$out")" && cp "$FIXTURE_PYTEST_JSON" "$out"; fi',
         ].join('\n');
         Workspace.prependPath(join(workspace.root, '.bin'), { uv: stubUv });
 
@@ -79,19 +79,18 @@ describe('@rasm/nx-python:bench executor', () => {
         const leakFile = join(workspace.root, 'leak.json');
         workspace.write({
             'base.json': pytestBenchmarkJson({ seconds: 0.001, extraLeaks: 0 }),
-            'slow.json': pytestBenchmarkJson({ seconds: 0.0015, extraLeaks: 0 }),
+            'slow.json': pytestBenchmarkJson({ peakBytes: 8192 }),
             'leak.json': pytestBenchmarkJson({ seconds: 0.001, extraLeaks: 1 }),
         });
 
-        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'python', suite: 'library', platform, arch });
+        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'python', suite: 'library', platform, arch, cpuCores: availableParallelism() });
 
         vi.stubEnv('FIXTURE_PYTEST_JSON', baseFile);
         const smoke = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
         const memory = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'memory' });
 
         const ungated = existsSync(baselinePath);
-        const created = await workspace.execute(bench, { graph, project: 'library', target: 'bench' });
-        const baselineExists = existsSync(baselinePath);
+        const missing = await workspace.execute(bench, { graph, project: 'library', target: 'bench' }).catch((error: unknown) => error);
         const updated = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
         workspace.committed();
         const recorded = readFileSync(baselinePath, 'utf-8');
@@ -112,22 +111,21 @@ describe('@rasm/nx-python:bench executor', () => {
         expect({
             baselinesDir: benchOptions.baselinesDir,
             ledgerPath: benchOptions.ledgerPath,
-            ledgerRecordedRejection: ledger.includes('revert\tpython\tzero-tolerance') && ledger.includes('revert\tpython\tmedian-regression'),
+            ledgerRecordedRejection: ledger.includes('revert\tzero-tolerance') && ledger.includes('revert\tmedian-regression'),
             smoke: smoke.success,
             memory: memory.success,
             ungated,
-            created: created.success,
-            baselineExists,
+            refusesMissing: refused(/committed count baseline/u)(missing),
             updated: updated.success,
             steady: steady.success,
-            slowCheck: refused(/floor-guard rejected benchmark run/u)(slowCheck),
+            slowCheck: refused(/peak_bytes.*median-regression/u)(slowCheck),
             slowUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(slowUpdate),
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
             filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
             disabledRandomly: loggedArgs.includes('-p no:randomly -p no:timeout'),
             savedData: loggedArgs.includes('--benchmark-save-data'),
-            memrayFlag: loggedArgs.includes('-p memray'),
+            memrayFlag: loggedArgs.includes('-p no:memray -p pytest_memray.plugin'),
             memorySelection: loggedArgs.includes('python_files=bench_*.py test_mem_*.py') && loggedArgs.includes('-m limit_memory or limit_leaks'),
             pinnedEnv: readFileSync(envLog, 'utf-8').trim(),
         }).toStrictEqual({
@@ -137,8 +135,7 @@ describe('@rasm/nx-python:bench executor', () => {
             smoke: true,
             memory: true,
             ungated: false,
-            created: true,
-            baselineExists: true,
+            refusesMissing: true,
             updated: true,
             steady: true,
             slowCheck: true,

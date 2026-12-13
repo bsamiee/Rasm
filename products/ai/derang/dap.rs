@@ -89,12 +89,6 @@ impl Link {
         outgoing.send(message(self.sent)).map_err(|mpsc::error::SendError(_)| DerangError::Died { suspension: None, source: None })?;
         Ok(self.sent)
     }
-
-    fn ask<R>(&mut self, arguments: R::Arguments) -> Result<u64, DerangError>
-    where R: Request {
-        let encoded = serde_json::to_value(arguments).map_err(io::Error::from)?;
-        self.send(|seq| Message::Request(Asked { seq, command: R::COMMAND.to_owned(), arguments: Some(encoded) }))
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -138,10 +132,17 @@ impl Connection {
 
     pub(crate) async fn request<R>(&self, arguments: R::Arguments) -> Result<R::Response, DerangError>
     where R: Request {
+        fn encode<R>(arguments: R::Arguments) -> Result<impl FnOnce(u64) -> Message, io::Error>
+        where R: Request {
+            let arguments = Some(serde_json::to_value(arguments)?);
+            Ok(move |seq| Message::Request(Asked { seq, command: R::COMMAND.to_owned(), arguments }))
+        }
+        let request = encode::<R>(arguments)?;
         let (waiter, answered) = oneshot::channel();
-        let sent = self.link.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
+        let sent = self.link.with_mut(|link| link.send(request).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
         let _abandoned = DropGuard::new(sent, |seq| {
-            let cancelled = self.link.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.ask::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None })));
+            let cancellation = CancelArguments { request_id: Some(seq), progress_id: None };
+            let cancelled = self.link.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.send(encode::<Cancel>(cancellation)?)));
             cancelled.transpose().map_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent"), drop);
         });
         let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };

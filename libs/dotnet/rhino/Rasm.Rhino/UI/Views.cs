@@ -194,7 +194,7 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<View> Rows) {
                when(catalog.Rows.Exists(static view => view is View.Panel),
                    Subscriptions.On<NotificationEventArgs>(static h => Application.Instance.NotificationActivated += h, static h => Application.Instance.NotificationActivated -= h)
                        .Attach(static args => IO.lift(() =>
-                               parseGuid(args.UserData).Bind(id => Current.Listed<View.Panel>().Find(held => held.Identity.GUID == id)))
+                               parseGuid(args.UserData).Bind(static id => Current.Listed<View.Panel>().Find(held => held.Identity.GUID == id)))
                            .Bind(static found => found.Traverse(static panel => HostPanels.Show(panel, Panels.FloatPanelMode.Show)).As()).Map(unit))).As(),
                Toolbars.Registered(catalog.Definition.Toolbars))).Map(unit)).As()
            select unit;

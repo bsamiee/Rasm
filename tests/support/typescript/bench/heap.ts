@@ -42,14 +42,21 @@ const HeapProfiler = {
             Effect.gen(function* () {
                 const empty = Sampler.empty(subject.cycle.mode);
                 const ops = subject.batch;
-                yield* profiled(subject.cycle, ops);
-                const [work, floor, doubled, doubledFloor] = yield* Effect.all([profiled(subject.cycle, ops), profiled(empty, ops), profiled(subject.cycle, 2 * ops), profiled(empty, 2 * ops)]);
-                const perOp = (key: 'bytes' | 'count') => Array.map(Array.make((work[key] - floor[key]) / ops, (doubled[key] - doubledFloor[key]) / (2 * ops)), Number.max(0));
+                const next = subject.iteration === undefined ? 2 * ops : ops;
+                const samples = (count: number) => {
+                    const work = profiled(subject.cycle, count);
+                    return subject.iteration?.(work) ?? work;
+                };
+                const first = samples(ops);
+                yield* first;
+                const [work, floor, second, secondFloor] = yield* Effect.all([first, profiled(empty, ops), samples(next), profiled(empty, next)]);
+                const perOp = (key: keyof typeof work) => Array.map(Array.make((work[key] - floor[key]) / ops, (second[key] - secondFloor[key]) / next), Number.max(0));
+                const retained = (key: 'live' | 'external') => (next === ops ? Number.ReducerMax.combineAll(perOp(key)) : Number.max((second[key] - secondFloor[key] - (work[key] - floor[key])) / (next - ops), 0));
                 return {
                     alloc_bytes: { samples: perOp('bytes'), unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
                     alloc_count: { samples: perOp('count'), unit: 'count', polarity: 'lower', budget: 'ceiling' },
-                    live_bytes: { samples: [Number.max((doubled.live - doubledFloor.live - (work.live - floor.live)) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'zero-tolerance' },
-                    external_live_bytes: { samples: [Number.max((doubled.external - work.external) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
+                    live_bytes: { samples: [retained('live')], unit: 'bytes', polarity: 'lower', budget: 'zero-tolerance' },
+                    external_live_bytes: { samples: [retained('external')], unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
                 } as const;
             }),
         ),

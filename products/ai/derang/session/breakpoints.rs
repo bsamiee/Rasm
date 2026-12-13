@@ -333,10 +333,12 @@ pub(super) async fn apply(session: &Core, index: usize, changed: Option<&Registr
         });
         let owned = |own: &&Breakpoint| own.data.as_ref().is_none_or(|(program, _)| *program == index);
         let groups = changed.map_or(every, |update| update.requested.iter().collect()).into_iter().filter(owned).unique_by(|own| own.group());
+        let sending = sending.into_iter().filter(owned).into_group_map_by(|own| own.group());
         stream::iter(groups)
             .map(Ok)
             .try_for_each(async |group| {
-                let sent = sending.iter().copied().filter(owned).filter(|own| own.group() == group.group()).collect_vec();
+                let key = group.group();
+                let sent = sending.get(&key).map_or_default(Vec::as_slice);
                 let placed = match &group.spec {
                     BreakpointSpec::Number { source: BreakpointSource { file, .. }, .. } | BreakpointSpec::Statement { source: BreakpointSource { file, .. }, .. } => {
                         let breakpoints = sent.iter().filter_map(|own| {
@@ -377,8 +379,8 @@ pub(super) async fn apply(session: &Core, index: usize, changed: Option<&Registr
                     session.state.send_modify(|held| {
                         let Registry { requested, until, .. } = &mut held.registry;
                         let temporary = until.get_mut(&index).into_iter().flatten().map(|(point, _)| point);
-                        iter::chain(requested, temporary).filter(|own| own.group() == group.group() && own.data.as_ref().is_none_or(|(program, _)| *program == index)).for_each(|own| {
-                            let answer = iter::zip(&sent, &placed).find(|(request, _)| request.at == own.at && request.spec == own.spec && request.data == own.data);
+                        iter::chain(requested, temporary).filter(|own| own.group() == key && own.data.as_ref().is_none_or(|(program, _)| *program == index)).for_each(|own| {
+                            let answer = iter::zip(sent, &placed).find(|(request, _)| request.at == own.at && request.spec == own.spec && request.data == own.data);
                             own.bindings.remove(&index);
                             own.bindings.extend(answer.map(|(_, binding)| (index, binding.clone())));
                         });

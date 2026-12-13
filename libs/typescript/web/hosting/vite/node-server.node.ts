@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Array, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, Record, Struct } from 'effect';
 import { defaultClientConditions, defaultServerConditions, type EnvironmentOptions, type Plugin, type Rolldown, type UserConfig } from 'vite';
@@ -118,7 +118,13 @@ const nodeServer = (input: string | { readonly entry: string; readonly external?
                 },
                 client: { name: '@rasm/web-hosting/vite/node-server.node:client-stage', sharedDuringBuild: true, closeBundle: watchStageCloseBundle },
             };
-            return plugins[environment.name] ?? false;
+            return (
+                plugins[environment.name] ??
+                (environment.config.consumer === 'server' && {
+                    name: '@rasm/web-hosting/vite/node-server.node:worker',
+                    outputOptions: (outputOptions) => ({ ...outputOptions, chunkFileNames: posix.join(environment.config.build.assetsDir, '[name].js') }),
+                })
+            );
         },
         buildApp: {
             order: 'post',

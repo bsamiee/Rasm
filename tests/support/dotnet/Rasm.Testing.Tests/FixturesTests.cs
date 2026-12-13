@@ -34,13 +34,57 @@ public sealed class FixturesTests {
     }
 
     [Fact]
+    public async Task OpeningThatFinishesAfterTheTestReleasesItsDirectory() {
+        IXunitTest test = Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
+        Fixtures own = new();
+        TaskCompletionSource<Fixture<DirectoryInfo>> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await own.OnTestStartingAsync(test);
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Task<DirectoryInfo> taking = own.TakeAsync(IO.liftAsync(() => opened.Task.WaitAsync(cancellation))).AsTask();
+        await own.OnTestFinishedAsync(test);
+
+        Fixture<DirectoryInfo> folder = await Fixtures.Folder.RunAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            opened.SetResult(folder);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => taking.WaitAsync(cancellation));
+            Assert.False(Directory.Exists(folder.Value.FullName));
+        } finally
+        {
+            await when(Directory.Exists(folder.Value.FullName), folder.Settle(TestResult.Failed)).As().RunAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task ThrowingSettlementStillReleasesTheOlderFixture() {
+        IXunitTest test = Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
+        Fixtures own = new();
+        await own.OnTestStartingAsync(test);
+        Fixture<DirectoryInfo> folder = await Fixtures.Folder.RunAsync(TestContext.Current.CancellationToken);
+        try
+        {
+            await own.TakeAsync(IO.pure(folder));
+            await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, static _ => throw new FormatException("invalid cleanup input"))));
+            FormatException refused = await Assert.ThrowsAsync<FormatException>(() => own.OnTestFinishedAsync(test).AsTask());
+            Assert.Equal("invalid cleanup input", refused.Message);
+            Assert.False(Directory.Exists(folder.Value.FullName));
+        } finally
+        {
+            await when(Directory.Exists(folder.Value.FullName), folder.Settle(TestResult.Failed)).As().RunAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
     public async Task FolderSettlementDeletesPopulatedDirectory() {
         Fixture<DirectoryInfo> opened = await Fixtures.Folder.RunAsync(TestContext.Current.CancellationToken);
-        try {
+        try
+        {
             await File.WriteAllTextAsync(Path.Combine(opened.Value.FullName, "held.txt"), nameof(FolderSettlementDeletesPopulatedDirectory), TestContext.Current.CancellationToken);
-        } finally {
+        } finally
+        {
             await opened.Settle(TestResult.Failed).RunAsync(TestContext.Current.CancellationToken);
         }
+
         Assert.False(Directory.Exists(opened.Value.FullName));
     }
 }

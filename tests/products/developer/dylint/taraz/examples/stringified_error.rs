@@ -144,6 +144,10 @@ fn guarded(error: &ParseIntError) {
 
 fn contained(error: &io::Error) -> bool { ToString::to_string(error).contains("denied") } //~ stringified_error
 
+fn normalized(error: &io::Error) -> bool { error.to_string().trim_ascii().to_ascii_lowercase().ends_with("denied") } //~ stringified_error
+
+fn normalized_label(text: &str) -> bool { text.trim_ascii().to_ascii_lowercase().ends_with("denied") }
+
 fn matched(error: &ParseIntError) -> u16 {
     //~v stringified_error
     match format!("{error}") {
@@ -327,7 +331,7 @@ fn main() {
     black_box(&(lengths, failures, collected(&errors), joined(&errors)));
     black_box(observed(&errors));
     black_box(error.as_ref().map(|error| (unrelated(error), observed_once(error, &mut Observer))));
-    let checks = error.as_ref().is_some_and(|error| equal(error) || prefixed(error) || seen(error, &BTreeSet::new())) || contained(&denied);
+    let checks = error.as_ref().is_some_and(|error| equal(error) || prefixed(error) || seen(error, &BTreeSet::new())) || contained(&denied) || normalized(&denied) || normalized_label(text);
     let texts = [closure(text).unwrap_or_default(), kind(&denied), attempt.label, messages.concat()];
     let boundaries = error.as_ref().map(rejected).is_some_and(|refused| refused.attempts > 0) && error.as_ref().map(handed).is_some();
     black_box(&(ports, checks, boundaries, texts, refused(String::new()).attempts, fast(Mode::Fast), shouted("key", "k"), labeled(Mode::Fast, true), Failure::new(" ").message));

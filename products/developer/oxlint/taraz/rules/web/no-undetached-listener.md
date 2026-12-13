@@ -1,28 +1,32 @@
 # [NO_UNDETACHED_LISTENER]
 
-`taraz/no-undetached-listener` reports a listener on a global host that outlives its owner.
+`taraz/no-undetached-listener` reports listeners on global hosts with no matching cleanup.
 
 ## [01]-[REASON]
 
-A listener added to `process`, `window`, or `document` inside a function stays registered after the function's owner is gone, and removing a new function never matches the registered one. Registration passes `{ signal }`, or removal passes the same function.
+DOM removal matches the target, event type, listener identity, and capture flag. Pass an abort signal tied to the registration's lifetime or remove the matching listener on cleanup. A one-shot listener removes itself after its event fires. [DOM EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget)
+
+Node's `process.on` and `process.addListener` take an event and listener. Use `process.once` for a one-shot listener or pass both values to `process.off` on cleanup. [Node EventEmitter](https://nodejs.org/api/events.html#class-eventemitter)
 
 ## [02]-[REFUSED]
 
 ```ts
 const start = () => {
-    process.on('exit', stop);
+    window.addEventListener('focus', refresh, true);
+    return () => window.removeEventListener('focus', refresh);
 };
-emitter.off('x', () => stop());
 ```
 
 ## [03]-[ACCEPTED]
 
 ```ts
 const start = () => {
+    window.addEventListener('focus', refresh, true);
+    return () => window.removeEventListener('focus', refresh, true);
+};
+const watch = (signal: AbortSignal) => window.addEventListener('resize', layout, { signal });
+const wait = () => {
     process.on('exit', stop);
     return () => process.off('exit', stop);
-};
-const watch = (signal: AbortSignal) => {
-    window.addEventListener('resize', layout, { signal });
 };
 ```

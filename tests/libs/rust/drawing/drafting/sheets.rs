@@ -311,8 +311,6 @@ fn wipeout_is_rebased_to_model_space_and_does_not_leak_between_viewports() -> Re
     let outlined = typesetter.shape(page_elements, rasm_drafting::Output::Outlines(accuracy))?;
     let paper_paths = outlined.iter().filter_map(fill_region).map(|region| format!("ink: {}", region.to_path(accuracy.get()).to_svg()));
     let svg_paths = model_paths.chain(paper_paths).collect::<Vec<_>>().join("\n");
-    insta::with_settings!({ prepend_module_to_snapshot => false }, {
-        insta::assert_snapshot!("composed-sheet-wipeouts", svg_paths);
-    });
+    insta::assert_snapshot!("composed-sheet-wipeouts", svg_paths);
     Ok(())
 }

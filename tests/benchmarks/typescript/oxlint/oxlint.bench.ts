@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { layer } from '@effect/platform-node/NodeServices';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Array, Effect, FileSystem, Formatter, Option, PathFilter, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Option, PathFilter, Record, Schema } from 'effect';
 import plugin from 'oxlint-plugin-taraz';
 import manifest from 'oxlint/package.json' with { type: 'json' };
 import { assert, describe, it } from 'vitest';
@@ -28,14 +27,10 @@ const decodeReport = Schema.decodeUnknownSync(
     ),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const run = promisify<typeof execFile.__promisify__>(execFile);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('oxlint-plugin-taraz', () => {
-    it('oxlint --threads=1 process run per call with each JS plugin rule alone against no plugin', ({ bench }) =>
+    it('oxlint --threads=1 process run per call with each JS plugin rule alone against no plugin', ({ bench, signal }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const sources = yield* fs.glob(PathFilter.select('**/*.ts'), { root: FIXTURES });
@@ -46,8 +41,14 @@ describe('oxlint-plugin-taraz', () => {
                     Effect.gen(function* () {
                         const path = join(folder, `${index}.json`);
                         yield* fs.writeFileString(path, Formatter.formatJson(config));
+                        const args = [OXLINT, '--threads=1', `--config=${path}`, '--disable-nested-config', '--format=json', FIXTURES];
+                        const options = { cwd: FIXTURES, signal };
                         return BenchmarkCase.async(bench, `${label} over pinned sources`, {
-                            work: () => run(process.execPath, [OXLINT, '--threads=1', `--config=${path}`, '--disable-nested-config', '--format=json', FIXTURES], { cwd: FIXTURES, encoding: 'utf-8' }).then(Struct.get('stdout')),
+                            work: () => {
+                                const { promise, resolve, reject } = Promise.withResolvers<string>();
+                                execFile(process.execPath, args, options, (error, stdout, stderr) => (error === null ? resolve(stdout) : reject(new Error(error.message, { cause: Object.assign(error, { stdout, stderr }) }))));
+                                return promise;
+                            },
                             validate: (stdout) => {
                                 const report = decodeReport(stdout);
                                 assert.strictEqual(report.number_of_files, sources.length);

@@ -1,0 +1,16 @@
+{
+    "server": [
+        "input-required-result-basic-elicitation:sep-2322-elicitation-incomplete",
+        "input-required-result-basic-sampling:sep-2322-sampling-incomplete",
+        "input-required-result-basic-list-roots:sep-2322-list-roots-incomplete",
+        "input-required-result-multiple-input-requests:sep-2322-multiple-inputs-incomplete",
+        "input-required-result-multi-round:sep-2322-multi-round-r2",
+        "input-required-result-missing-input-response:sep-2322-missing-response-rerequests",
+        "input-required-result-non-tool-request:sep-2322-non-tool-incomplete",
+        "input-required-result-result-type:sep-2322-result-type-included",
+        "input-required-result-capability-check:sep-2322-respect-client-capabilities",
+        "input-required-result-ignore-extra-params:sep-2322-ignore-unexpected-params",
+        "logging-set-level:logging-set-level",
+        "tools-call-with-logging:tools-call-with-logging"
+    ]
+}

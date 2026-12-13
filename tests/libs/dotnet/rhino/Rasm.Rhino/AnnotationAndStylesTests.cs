@@ -67,16 +67,26 @@ public sealed class AnnotationAndStylesTests {
     }
 
     [Fact]
-    public async Task LinetypePatternPreservesStrokeGapOrderAndSigns() {
+    public async Task LinetypeRetainsStrokeGapOrderWhenRemovingItsTaperWaist() {
         double[] pattern = [5d, -2d, 1d, -4d];
-        (double[] stored, Seq<double> decoded) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from row in Rows.Add(doc, Linetypes.Kind, Some("Asymmetric dash"), [Linetypes.SetPattern(toSeq(pattern).Map(static value => Length.FromMillimeters(Quantities.Exact(value))))])
-            select (Enumerable.Range(0, row.SegmentCount).Select(index => {
-                row.GetSegment(index, out double length, out bool solid);
+        Point2d start = new(0d, 1d);
+        Point2d waist = new(0.5d, 0.75d);
+        Point2d end = new(1d, 0.25d);
+        (double[] stored, Seq<double> decoded, Point2d[] tapered, Point2d[] simplified) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from row in Rows.Add(doc, Linetypes.Kind, Some("Asymmetric dash"), [
+                Linetypes.SetPattern(toSeq(pattern).Map(static value => Length.FromMillimeters(Quantities.Exact(value)))),
+                Linetypes.SetTaper(start.Y, waist, end.Y),
+            ])
+            let before = row.GetTaperPoints()
+            from edited in Rows.Edit(doc, Linetypes.Kind, new ComponentRef<Linetype>.ById(row.Id), [Linetypes.SetTaper(start.Y, None, end.Y)])
+            select (Enumerable.Range(0, edited.SegmentCount).Select(index => {
+                edited.GetSegment(index, out double length, out bool solid);
                 return solid ? length : -length;
-            }).ToArray(), Linetypes.Pattern(row).Map(static value => value.Millimeters.ToDouble()).Strict())));
+            }).ToArray(), Linetypes.Pattern(edited).Map(static value => value.Millimeters.ToDouble()).Strict(), before, edited.GetTaperPoints())));
 
         Assert.Equal(pattern, stored);
         Assert.Equal(pattern, decoded.ToArray());
+        Assert.Equal([start, waist, end], tapered);
+        Assert.Equal([start, end], simplified);
     }
 }

@@ -43,6 +43,8 @@ const Diagnostics = Rpc.make('diagnostics', {
     success: DiagnosticsOutcome,
     error: AutomationError.Thrown,
 });
+const ActionRequest = Schema.Struct({ instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording), ...Action.Policy.fields });
+const Act: Rpc.Rpc<'act', typeof ActionRequest, typeof Action.Outcome, typeof AutomationError.Thrown> = Rpc.make('act', { payload: ActionRequest, success: Action.Outcome, error: AutomationError.Thrown });
 const Pushed = Schema.toCodecJson(Event);
 const decodePushed = Schema.decodeEffect(Pushed);
 const ApplicationRpcs = RpcGroup.make(
@@ -74,7 +76,6 @@ const ApplicationRpcs = RpcGroup.make(
     }),
 );
 const InteractionRpcs = RpcGroup.make(
-    Rpc.make('act', { payload: { instance, steps: Schema.NonEmptyArray(Action.Step), record: Schema.optionalKey(Action.Recording), ...Action.Policy.fields }, success: Action.Outcome, error: AutomationError.Thrown }),
     Rpc.make('activate', { payload: { instance }, success: Instance.ActivationState, error: AutomationError.Thrown }),
     Rpc.make('quit', {
         payload: { instance, mode: Instance.QuitMode.pipe(Schema.withConstructorDefault(Effect.succeed('asking'))) },
@@ -88,16 +89,15 @@ const InteractionRpcs = RpcGroup.make(
         error: AutomationError.Thrown,
     }),
 );
-const CaptureRpcs = RpcGroup.make(
-    Rpc.make('capture', { payload: { instance, ...Capture.fields }, success: Capture.Outcome, error: AutomationError.Thrown }),
-    Rpc.make('screen', { payload: Struct.pick(Capture.fields, ['longestSide']), success: Capture.Outcome, error: AutomationError.Thrown }),
-    Rpc.make('scale', {
-        payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide },
-        success: Scaled,
-        error: AutomationError.Thrown,
-    }),
+const CaptureRequest = Schema.Struct({ instance, ...Capture.fields });
+const ScreenRequest = Schema.Struct(Struct.pick(Capture.fields, ['longestSide']));
+const Scale = Rpc.make('scale', { payload: { image: Schema.Uint8Array, longestSide: Capture.LongestSide }, success: Scaled, error: AutomationError.Thrown });
+const CaptureRpcs: RpcGroup.RpcGroup<Rpc.Rpc<'capture', typeof CaptureRequest, typeof Capture.Outcome, typeof AutomationError.Thrown> | Rpc.Rpc<'screen', typeof ScreenRequest, typeof Capture.Outcome, typeof AutomationError.Thrown> | typeof Scale> = RpcGroup.make(
+    Rpc.make('capture', { payload: CaptureRequest, success: Capture.Outcome, error: AutomationError.Thrown }),
+    Rpc.make('screen', { payload: ScreenRequest, success: Capture.Outcome, error: AutomationError.Thrown }),
+    Scale,
 );
-const Rpcs: RpcGroup.RpcGroup<RpcGroup.Rpcs<typeof ApplicationRpcs | typeof InteractionRpcs | typeof CaptureRpcs> | typeof Diagnostics> = ApplicationRpcs.merge(InteractionRpcs, CaptureRpcs).add(Diagnostics);
+const Rpcs: RpcGroup.RpcGroup<RpcGroup.Rpcs<typeof ApplicationRpcs | typeof InteractionRpcs | typeof CaptureRpcs> | typeof Act | typeof Diagnostics> = ApplicationRpcs.add(Act).merge(InteractionRpcs, CaptureRpcs).add(Diagnostics);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

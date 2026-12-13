@@ -32,8 +32,8 @@ public class HostsBenchmarks {
     }
 
     [Benchmark]
-    public BoundingBox Show() =>
-        RhinoBenchHost.Run(Hosts.Show(WidgetFixtures.Static, _ => ProceduralFixtures.Required(_grid), ProceduralFixtures.Required(_host))
+    public BoundingBox Show()
+        => RhinoBenchHost.Run(Hosts.Show(WidgetFixtures.Static, _ => ProceduralFixtures.Required(_grid), ProceduralFixtures.Required(_host))
             .Bind(static shown => shown.Bounds)
             .Bracket());
 
@@ -50,6 +50,6 @@ public class HostsBenchmarks {
 
     private ulong Digest(BoundingBox bounds) {
         DigestValidator.Require($"show-{Primitives}-extent", bounds.IsValid && bounds.Max.X >= Primitives - 1);
-        return DigestValidator.HashSpan<Point3d>([bounds.Min, bounds.Max]);
+        return DigestValidator.HashSpan([bounds.Min, bounds.Max]);
     }
 }

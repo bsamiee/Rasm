@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 
@@ -38,10 +40,10 @@ public class ProximityBenchmarks {
     [ParamsSource(nameof(Cases))]
     public ProximityCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<ProximityCase> Cases() =>
-        from divisions in new[] { 40, 100 }
-        from regime in new[] { ProximityRegime.Open, ProximityRegime.Bounded }
-        select new ProximityCase($"grid{divisions}-{regime.ToString().ToLowerInvariant()}", divisions, regime);
+    public static IEnumerable<ProximityCase> Cases()
+        => from divisions in ModelingFixtures.GridDivisions
+           from regime in toSeq(Enum.GetValues<ProximityRegime>())
+           select new ProximityCase(string.Create(CultureInfo.InvariantCulture, $"grid{divisions}-{JsonNamingPolicy.KebabCaseLower.ConvertName(regime.ToString())}"), divisions, regime);
 
     [GlobalSetup(Target = nameof(Nearest))]
     public void PrepareNearest() {
@@ -57,15 +59,15 @@ public class ProximityBenchmarks {
     }
 
     [Benchmark(OperationsPerInvoke = Queries)]
-    public double Nearest() =>
-        _queries.Sum(query => Proximity.Nearest(ProceduralFixtures.Required(_lower), query, Case.Limit).ThrowIfFail()
+    public double Nearest()
+        => _queries.Sum(query => Proximity.Nearest(ProceduralFixtures.Required(_lower), query, Case.Limit).ThrowIfFail()
             .Match(Some: found => query.DistanceTo(found.Point), None: static () => 0d));
 
     [Benchmark]
     [BenchmarkCategory("macOS", CpuCounterDiagnoser.ProcessCounters)]
     [SupportedOSPlatform("macos")]
-    public Option<(Closest A, Closest B)> Between() =>
-        RhinoBenchHost.Run(Proximity.Between(ProceduralFixtures.Required(_lower), ProceduralFixtures.Required(_upper), Case.Limit));
+    public Option<(Closest A, Closest B)> Between()
+        => RhinoBenchHost.Run(Proximity.Between(ProceduralFixtures.Required(_lower), ProceduralFixtures.Required(_upper), Case.Limit));
 
     [GlobalCleanup(Target = nameof(Nearest))]
     public void VerifyNearest() {
@@ -100,8 +102,8 @@ public class ProximityBenchmarks {
         _upper?.Dispose();
     }
 
-    private static ulong Digest(Option<(Closest A, Closest B)> found) =>
-        found.Filter(static pair => pair.A.Point.DistanceTo(pair.B.Point) is > 0d and < ProximityCase.Gap)
-            .Map(static pair => DigestValidator.HashSpan<Point3d>([pair.A.Point, pair.B.Point]))
+    private static ulong Digest(Option<(Closest A, Closest B)> found)
+        => found.Filter(static pair => pair.A.Point.DistanceTo(pair.B.Point) is > 0d and < ProximityCase.Gap)
+            .Map(static pair => DigestValidator.HashSpan([pair.A.Point, pair.B.Point]))
             .IfNone(static () => throw new InvalidDataException("Panels a gap apart found no closest pair inside it."));
 }

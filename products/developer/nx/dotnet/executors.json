@@ -25,7 +25,7 @@
         "bench": {
             "implementation": "./dist/executors/bench/executor#bench",
             "schema": "./executors/bench/schema.json",
-            "description": "Builds and runs BenchmarkDotNet assemblies in an optimized configuration, decodes Full JSON reports, and gates regressions via @rasm/nx/benchmark"
+            "description": "Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons"
         }
     }
 }

@@ -36,8 +36,8 @@ public sealed partial class ImageRegion {
             .Bind(static held => Validated(held.Standardized).ToOption());
     }
 
-    public static Fin<ImageRegion> Validated(SKRect edges) =>
-        Fault.Unless(edges is { Left: >= 0f, Top: >= 0f, Right: <= 1f, Bottom: <= 1f } && edges.Left < edges.Right && edges.Top < edges.Bottom, UIReason.Range, edges).Map(_ => new ImageRegion(edges));
+    public static Fin<ImageRegion> Validated(SKRect edges)
+        => Fault.Unless(edges is { Left: >= 0f, Top: >= 0f, Right: <= 1f, Bottom: <= 1f } && edges.Left < edges.Right && edges.Top < edges.Bottom, UIReason.Range, edges).Map(_ => new ImageRegion(edges));
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -50,8 +50,8 @@ public abstract partial record ImageTool {
     public sealed record Region(ImageRegion Value, Func<Edit<ImageRegion>, IO<Unit>> Edited) : ImageTool {
         public Option<float> Aspect { get; init; }
 
-        internal override View Drawn(PlotPlane view, Vector2 extent) =>
-            new Handles<ImageRegion>(Value, Points.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
+        internal override View Drawn(PlotPlane view, Vector2 extent)
+            => new Handles<ImageRegion>(Value, Points.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
                     held => Vector2.Lerp(new Vector2(held.Bounds.Left, held.Bounds.Top), new Vector2(held.Bounds.Right, held.Bounds.Bottom), anchor) * extent,
                     to => held => held.Moved(anchor, to / extent, Aspect.Map(wide => wide * extent.Y / extent.X)).IfNone(held)))) with { Placed = static (_, _, _) => None },
                 Edited).Drawn(view, Figure.Region.Spanning(Value.Bounds.Left * extent.X, Value.Bounds.Right * extent.X, Value.Bounds.Top * extent.Y, Value.Bounds.Bottom * extent.Y)
@@ -59,8 +59,8 @@ public abstract partial record ImageTool {
     }
 
     public sealed record Pick(Option<Vector2> At, Func<Edit<Option<Vector2>>, IO<Unit>> Edited) : ImageTool {
-        internal override View Drawn(PlotPlane view, Vector2 extent) =>
-            new Handles<Option<Vector2>>(At, new Points<Option<Vector2>>(
+        internal override View Drawn(PlotPlane view, Vector2 extent)
+            => new Handles<Option<Vector2>>(At, new Points<Option<Vector2>>(
                     static at => at.ToSeq().Map(static held => new HandlePoint(s_picked, held)),
                     static (at, targets, _) => (targets.Last.Map(static target => target.At) | at, [])) {
                 Placed = static (_, at, _) => Some((Some(at), s_picked)),
@@ -69,8 +69,8 @@ public abstract partial record ImageTool {
     }
 
     public sealed record Compare(Content<ImageSource> Before, Fraction At, Func<Edit<Fraction>, IO<Unit>> Edited) : ImageTool {
-        internal override View Drawn(PlotPlane view, Vector2 extent) =>
-            ((float)At * extent.X) switch {
+        internal override View Drawn(PlotPlane view, Vector2 extent)
+            => ((float)At * extent.X) switch {
                 var split => new Handles<Fraction>(At, Points.Fixed([Lens<Fraction, Vector2>.New(
                         at => new Vector2((float)at * extent.X, extent.Y / 2f),
                         to => held => Fraction.Validated(to.X / extent.X).ToOption().IfNone(held))]), Edited)
@@ -91,8 +91,8 @@ public sealed record ImagePlot(Content<ImageSource> Image, Func<Edit<PlotPlane>,
     public Option<ColorRamp> Scale { get; init; }
     public Option<Func<Option<Vector2>, IO<Unit>>> Hovered { get; init; }
 
-    public View Drawn =>
-        Shown.Match(
+    public View Drawn
+        => Shown.Match(
             Some: view => (View)new View.Overlay(
                 new View.Plot(view, Image.Current.ToSeq().Bind(source => Imaged(source, view))) {
                     Part = Fit.Map(rest => (Part)new Part.Viewport(rest, Navigated) { Natural = Some(Vector2.One) }),
@@ -113,11 +113,11 @@ public sealed record ImagePlot(Content<ImageSource> Image, Func<Edit<PlotPlane>,
 
     private Accessible Described => new() { Role = AccessRole.Image, Label = Caption, Help = Image.Message };
 
-    internal static Option<View> Clipped(SKRect pixels, Vector2 extent, View image) =>
-        Framed(pixels).Map(plane => (View)new View.Pin(new Vector2(pixels.Left, pixels.Top), new View.Plot(plane, [new View.Pin(Vector2.Zero, image) { Span = extent }]).Grown) { Span = new Vector2(pixels.Width, pixels.Height) });
+    internal static Option<View> Clipped(SKRect pixels, Vector2 extent, View image)
+        => Framed(pixels).Map(plane => (View)new View.Pin(new Vector2(pixels.Left, pixels.Top), new View.Plot(plane, [new View.Pin(Vector2.Zero, image) { Span = extent }]).Grown) { Span = new Vector2(pixels.Width, pixels.Height) });
 
-    private static Option<PlotPlane> Framed(SKRect pixels) =>
-        (AxisRange.Validated(pixels.Left, pixels.Right), AxisRange.Validated(pixels.Bottom, pixels.Top))
+    private static Option<PlotPlane> Framed(SKRect pixels)
+        => (AxisRange.Validated(pixels.Left, pixels.Right), AxisRange.Validated(pixels.Bottom, pixels.Top))
             .Apply(static (across, down) => (PlotPlane)new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down))).As().ToOption();
 
     private Seq<View> Imaged(ImageSource source, PlotPlane view) {
@@ -136,8 +136,8 @@ public sealed record ImageTile(Content<SKImage> Image) {
     public Option<IO<Seq<string>>> Files { get; init; }
     public Option<Func<Seq<string>, IO<Unit>>> Dropped { get; init; }
 
-    public View Drawn =>
-        Image.Current.Map(static image => (View)new View.Image(new ImageSource.Still(image)) { Fit = ImageFit.Contain }).IfNone(static () => new View.Box()).Grown with {
+    public View Drawn
+        => Image.Current.Map(static image => (View)new View.Image(new ImageSource.Still(image)) { Fit = ImageFit.Contain }).IfNone(static () => new View.Box()).Grown with {
             States = Image.States,
             Lift = Files.Map(static files => new Lift(_ => files.Map(static paths => (Transfer)new Transfer.Files(paths)))),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Files>((files, _, _) => dropped(files.Paths))),
@@ -166,8 +166,8 @@ public sealed record TileCache<TItem> where TItem : notnull {
         return (next, wanted, Released(next));
     }
 
-    public (TileCache<TItem> Cache, Seq<SKImage> Released) Arrived(Tile<TItem> asked, Fin<SKImage> arrival) =>
-        Tiles.Find(asked.Key) == Some(asked)
+    public (TileCache<TItem> Cache, Seq<SKImage> Released) Arrived(Tile<TItem> asked, Fin<SKImage> arrival)
+        => Tiles.Find(asked.Key) == Some(asked)
             ? (this with { Tiles = Tiles.AddOrUpdate(asked.Key, asked with { Content = Content<SKImage>.Arrived(arrival) }) }) switch { var next => (next, Released(next)) }
             : (this, arrival.ToOption().ToSeq());
 
@@ -208,8 +208,8 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
         };
     }
 
-    public (TileCache<TItem> Cache, Seq<Tile<TItem>> Wanted, Seq<SKImage> Released) Requested(float scale) =>
-        Tiles.Requested(
+    public (TileCache<TItem> Cache, Seq<Tile<TItem>> Wanted, Seq<SKImage> Released) Requested(float scale)
+        => Tiles.Requested(
             Items.Map(item => (Key: Keyed(item), Item: item)).Filter(entry => Realized.Contains(entry.Key)),
             SKRectI.Ceiling(SKRect.Create(TileSide * scale, TileSide / (float)Aspect * scale)).Size);
 }

@@ -42,11 +42,22 @@ public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerAnaly
                 return Result.Success;
             }
         }
+
+        [CommandStyle(Style.ScriptRunner)]
+        internal abstract class ScriptedImplementation : Command {
+            protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => {|#4:RhinoApp.RunScript("_Line", true)|} ? Result.Success : Result.Failure;
+        }
+
+        [CommandStyle(Style.Hidden)]
+        internal sealed class HiddenDerivedCommand : ScriptedImplementation {
+            public override string EnglishName => "HiddenDerived";
+        }
         """,
-        Diagnostic().WithLocation(0).WithArguments("PlainCommand"),
-        Diagnostic().WithLocation(1).WithArguments("HiddenOnlyCommand"),
-        Diagnostic().WithLocation(2).WithArguments("StrippedBaseCommand"),
-        Diagnostic().WithLocation(3).WithArguments("UnsubscribedDelegateCommand"));
+        Diagnostic("TRZ2005").WithLocation(0).WithArguments("PlainCommand"),
+        Diagnostic("TRZ2005").WithLocation(1).WithArguments("HiddenOnlyCommand"),
+        Diagnostic("TRZ2005").WithLocation(2).WithArguments("StrippedBaseCommand"),
+        Diagnostic("TRZ2005").WithLocation(3).WithArguments("UnsubscribedDelegateCommand"),
+        Diagnostic("TRZ2005").WithLocation(4).WithArguments("HiddenDerivedCommand"));
 
     [Fact]
     public Task IgnoresScriptRunnerStyleDirectBitwiseOrInheritedDeferredEventHandlersAndNonCommands() => VerifyAnalyzerAsync(
@@ -87,4 +98,39 @@ public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerAnaly
             internal static bool Run() => RhinoApp.RunScript("_Line", true);
         }
         """);
+
+    [Fact]
+    public Task RejectsDeleteWatchersAndFollowsNamedHandlersAcrossSourceFiles()
+        => VerifyAsync(new() {
+            TestState = {
+                Sources = {
+                    ("Subscriptions.cs", """
+                    using System;
+                    using Rhino;
+                    using Rhino.DocObjects;
+
+                    internal static partial class Automation {
+                        internal static void Subscribe() {
+                            EventHandler<RhinoObjectEventArgs> handler = Deleted;
+                            RhinoDoc.DeleteRhinoObject += handler;
+                            RhinoDoc.DeleteRhinoObject += (_, _) => RhinoApp.Idle += (_, _) => RhinoApp.RunScript("_Box", false);
+                            RhinoDoc.DeleteRhinoObject += (_, _) => {|#0:RhinoApp.RunScript("_Line", false)|};
+                        }
+                    }
+                    """),
+                    ("Handlers.cs", """
+                    using Rhino;
+                    using Rhino.DocObjects;
+
+                    internal static partial class Automation {
+                        private static void Deleted(object? sender, RhinoObjectEventArgs deleted) => Execute();
+
+                        private static void Execute() => {|#1:RhinoApp.RunScript("_Circle", "Circle", false)|};
+                    }
+                    """),
+                },
+            },
+        },
+        Diagnostic("TRZ2022").WithLocation(0).WithArguments("RhinoDoc.DeleteRhinoObject"),
+        Diagnostic("TRZ2022").WithLocation(1).WithArguments("RhinoDoc.DeleteRhinoObject"));
 }

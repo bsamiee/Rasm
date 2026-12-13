@@ -87,8 +87,7 @@ def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, w
     """Fields naming a password, secret, credential, authorization, cookie, API or private key, or ending in a token word hold `[redacted]`, other fields their value."""
     handler.handle(logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", field: "s3cr3t"}))
     (line,) = map(_JSON.decode, written.getvalue().splitlines())
-    attributes = line["attributes"]
-    assert isinstance(attributes, dict)
+    attributes = msgspec.convert(line["attributes"], dict[str, object])
     assert attributes[field] == ("[redacted]" if redacted else "s3cr3t")
 
 
@@ -108,8 +107,7 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     rasm.telemetry.LogSettings().handler(stream, service="suite", version="1.2.3").handle(
         logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", **nested({field: secret, "frames": 48})})
     )
-    attributes = msgspec.json.decode(stream.getvalue(), type=dict[str, object])["attributes"]
-    assert isinstance(attributes, dict)
+    attributes = msgspec.convert(_JSON.decode(stream.getvalue())["attributes"], dict[str, object])
     assert secret not in stream.getvalue()
     assert msgspec.json.decode(msgspec.json.encode(nested({field: "[redacted]", "frames": 48}))).items() <= attributes.items()
 
@@ -127,8 +125,7 @@ def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: loggin
         counted(b"frames")
     handler.handle(logging.LogRecord("suite", logging.ERROR, __file__, 1, "failed", None, (LookupError, raised.value, raised.value.__traceback__)))
     (line,) = map(_JSON.decode, written.getvalue().splitlines())
-    attributes = line["attributes"]
-    assert isinstance(attributes, dict)
+    attributes = msgspec.convert(line["attributes"], dict[str, object])
     assert (attributes["exception.type"], attributes["exception.message"]) == ("LookupError", "no frame count")
     stack = attributes["exception.stacktrace"]
     assert isinstance(stack, str)
@@ -146,8 +143,7 @@ def test_added_processors_read_redacted_fields_and_write_attributes() -> None:
     rasm.telemetry.LogSettings().handler(stream, copied, service="suite", version="1.2.3").handle(
         logging.makeLogRecord({"msg": "sent", "levelno": logging.INFO, "name": "suite", "password": "hunter2"})
     )
-    attributes = msgspec.json.decode(stream.getvalue(), type=dict[str, object])["attributes"]
-    assert isinstance(attributes, dict)
+    attributes = msgspec.convert(_JSON.decode(stream.getvalue())["attributes"], dict[str, object])
     assert (attributes["password"], attributes["copied"]) == ("[redacted]", "[redacted]")
 
 
@@ -174,8 +170,8 @@ def test_an_entry_merges_context_local_fields(log: BoundLogger, written: io.Stri
     with bound_contextvars(job="Scene 1-24"):
         log.info("started", frames=48)
     log.info("idle")
-    attributes = [line["attributes"] for line in map(_JSON.decode, written.getvalue().splitlines())]
-    assert [{key: value for key, value in held.items() if not key.startswith("code.")} for held in attributes if isinstance(held, dict)] == [{"job": "Scene 1-24", "frames": 48}, {}]
+    attributes = (msgspec.convert(line["attributes"], dict[str, object]) for line in map(_JSON.decode, written.getvalue().splitlines()))
+    assert [{key: value for key, value in held.items() if not key.startswith("code.")} for held in attributes] == [{"job": "Scene 1-24", "frames": 48}, {}]
 
 
 def test_the_logger_ignores_structlog_process_configuration(handler: logging.Handler, written: io.StringIO) -> None:

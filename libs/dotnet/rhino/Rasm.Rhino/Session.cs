@@ -25,15 +25,19 @@ public static class Session {
 
     private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, Lazy<Fin<ILogger>> Logger, EnvIO Scope, EnvIO Logging, JoinableTaskCollection Pending, Fin<NativeSession> Native);
 
-    private static readonly Atom<Option<JoinableTaskContext>> s_uiThread = Atom(Option<JoinableTaskContext>.None);
+    private static readonly Atom<Option<Task<JoinableTaskContext>>> s_uiThread = Atom(Option<Task<JoinableTaskContext>>.None);
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftAsync(static environment => s_uiThread.Value.IsSome || RhinoApp.IsOnMainThread
-                ? Task.FromResult(Joined())
-                : Eto.Forms.Application.Instance.InvokeAsync(Joined).WaitAsync(environment.Token))
-            .Bind(static joined => IO.lift(joined.ToFin()));
+        => IO.liftAsync(static environment => s_uiThread.Value.IfNone(() => RhinoApp.IsOnMainThread
+            ? ThreadingOnMain()
+            : Eto.Forms.Application.Instance.InvokeAsync(ThreadingOnMain).Unwrap().WaitAsync(environment.Token)));
 
-    private static Option<JoinableTaskContext> Joined() => s_uiThread.Swap(static held => held.IsSome ? held : new JoinableTaskContext());
+    private static Task<JoinableTaskContext> ThreadingOnMain()
+        => s_uiThread.Value.IfNone(static () => {
+            Task<JoinableTaskContext> created = Task.FromResult(new JoinableTaskContext());
+            s_uiThread.Swap(_ => Some(created));
+            return created;
+        });
 
     private static readonly Ref<Option<Bound>> s_state = Ref(Option<Bound>.None);
 
@@ -63,22 +67,22 @@ public static class Session {
 
     public static IO<Unit> Close
         => (from taken in s_state.Exchange(static _ => None)
-         from closed in taken.Traverse(Release).As()
-         select unit).Uninterruptible();
+            from closed in taken.Traverse(Release).As()
+            select unit).Uninterruptible();
 
     private static IO<Unit> Open(Either<Skin, PlugIn> host, Type category)
         => from threading in Threading
-        from name in IO.lift(Conversions.Required(category.Assembly.GetName().Name))
-        from native in IO.lift<Fin<NativeSession>>(() => NativeSession.Open(host)).OnUiThread()
-        from fresh in IO.lift(() => (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None), Logging: EnvIO.New(token: CancellationToken.None)) switch {
-            var held => new Bound(
-                host, category.Assembly, held.Activities,
-                new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
-                held.Scope, held.Logging, threading.CreateCollection(), native),
-        })
-        from bound in atomicIO(() => s_state.Swap(prior => prior | Some(fresh)))
-        from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
-        select unit;
+           from name in IO.lift(Conversions.Required(category.Assembly.GetName().Name))
+           from native in IO.lift<Fin<NativeSession>>(() => NativeSession.Open(host)).OnUiThread()
+           from fresh in IO.lift(() => (Activities: new ActivitySource(name, category.Assembly.GetName().Version?.ToString()), Scope: EnvIO.New(token: CancellationToken.None), Logging: EnvIO.New(token: CancellationToken.None)) switch {
+               var held => new Bound(
+                   host, category.Assembly, held.Activities,
+                   new(() => RunSafe(Composed(threading, host, category, held.Activities).Scoped(held.Logging), CancellationToken.None)),
+                   held.Scope, held.Logging, threading.CreateCollection(), native),
+           })
+           from bound in atomicIO(() => s_state.Swap(prior => prior | Some(fresh)))
+           from taken in unless(bound.Exists(held => ReferenceEquals(held, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, category))).As()
+           select unit;
 
     private static IO<Unit> Release(Bound bound)
         => (Products.Each(Seq(
@@ -96,22 +100,22 @@ public static class Session {
             new PersistentSettingsConfigurationProvider(() => host.Match(Left: static skin => skin.Settings, Right: static plugIn => plugIn.Settings)),
             new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(activities.Name), "")),
         ]))
-        from configuration in use(() => new ConfigurationRoot([
-            new EnvironmentVariablesConfigurationProvider(),
+           from configuration in use(() => new ConfigurationRoot([
+               new EnvironmentVariablesConfigurationProvider(),
             new ChainedConfigurationProvider(new ChainedConfigurationSource { Configuration = settings }),
         ]))
-        from reloaded in host.Match(Left: static _ => SettingsNode.Application, Right: static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id))).Saved
-            .Attach(_ => IO.lift(settings.Reload).OnUiThread())
-        from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
-            .WithTracing(tracing => tracing.AddSource(activities.Name, ConfiguredExporterExtensions.LibraryScope))
-            .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? SignalExporter.Known : [], resource => resource
-                .AddService(activities.Name, serviceVersion: activities.Version)
-                .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
-            .Services
-            .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(activities.Name, ConfiguredExporterExtensions.LibraryScope))
-            .AddSingleton<IConfiguration>(configuration)
-            .AddLogging(builder => builder.AddProvider(new CommandWindowLoggerProvider(threading)).AddJsonLines(settings, activities.Name, Optional(activities.Version), [activities.Name]))))
-        select sdk.GetLoggerFactory().CreateLogger(category);
+           from reloaded in host.Match(Left: static _ => SettingsNode.Application, Right: static plugIn => new SettingsNode(new SettingsRoot.PlugInNode(plugIn.Id))).Saved
+               .Attach(_ => IO.lift(settings.Reload).OnUiThread())
+           from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
+               .WithTracing(tracing => tracing.AddSource(activities.Name, ConfiguredExporterExtensions.LibraryScope))
+               .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? SignalExporter.Known : [], resource => resource
+                   .AddService(activities.Name, serviceVersion: activities.Version)
+                   .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
+               .Services
+               .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(activities.Name, ConfiguredExporterExtensions.LibraryScope))
+               .AddSingleton<IConfiguration>(configuration)
+               .AddLogging(builder => builder.AddProvider(new CommandWindowLoggerProvider(threading)).AddJsonLines(settings, activities.Name, Optional(activities.Version), [activities.Name]))))
+           select sdk.GetLoggerFactory().CreateLogger(category);
 
     // --- [EXECUTION]
 

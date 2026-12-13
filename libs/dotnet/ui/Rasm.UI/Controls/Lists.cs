@@ -35,11 +35,12 @@ public static class Row {
         View Face(Row<TItem> row) => drawn(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) };
         return wraps
             ? chosen.Items.Choose(keyed.Find).Strict() switch {
-                var shown => (chosen with { Items = shown.Map(static row => row.Key) }).Drawn(shown.Map(Face),
+                var shown => (shown.Count == chosen.Items.Count ? chosen : chosen with { Items = shown.Map(static row => row.Key) }).Drawn(shown.Map(Face),
                     static members => new View.Flex(PhysicalAxis.Vertical, members) { Width = Sizing.Grow.Unit }),
             }
             : chosen.Drawn(keyed, Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), realized) switch {
-                var lazy => rows.Head.Bind(row => Face(row).Role).Match(Some: role => lazy with { Rows = role }, None: () => lazy),
+                var lazy => lazy.Items.Head.Bind(key => lazy.Realized.Find(key) || keyed.Find(key).Map(Face)).Bind(static first => first.Role)
+                    .Fold(lazy, static (view, role) => view with { Rows = role }),
             };
     }
 }
@@ -55,14 +56,14 @@ public sealed record Search(Seq<string> Terms) {
 
     public bool Matches(string text, CultureInfo culture) => Hits(text, culture).IsSome;
 
-    public Seq<Span> Marked(string text, CultureInfo culture) =>
-        Hits(text, culture).Match(
+    public Seq<Span> Marked(string text, CultureInfo culture)
+        => Hits(text, culture).Match(
             Some: hits => hits.Fold((At: 0, Spans: Seq<Span>()), (held, hit) => (hit.End.Value, held.Spans + Plain(text[held.At..hit.Start.Value]).Add(new Span(text[hit]) { Role = StyleRole.Mark })))
                 switch { var held => held.Spans + Plain(text[held.At..]) },
             None: () => [text]);
 
-    internal Option<Seq<System.Range>> Hits(string text, CultureInfo culture) =>
-        Terms.FoldM(Seq<System.Range>(), (hits, segment) => {
+    internal Option<Seq<System.Range>> Hits(string text, CultureInfo culture)
+        => Terms.FoldM(Seq<System.Range>(), (hits, segment) => {
             int at = hits.Last.Map(static hit => hit.End.Value).IfNone(0);
             int index = culture.CompareInfo.IndexOf(text.AsSpan(at), segment.AsSpan(), Folded, out int length);
             return index < 0 ? Option<Seq<System.Range>>.None : Some(hits.Add(new System.Range(at + index, at + index + length)));
@@ -81,8 +82,8 @@ public sealed record TextField(Option<string> Text, Func<Edit<string>, IO<Unit>>
 
     public Search Search => Text.Map(static text => new Search(text)).IfNone(Search.Everything);
 
-    public View Drawn =>
-        new View.Flex(PhysicalAxis.Horizontal,
+    public View Drawn
+        => new View.Flex(PhysicalAxis.Horizontal,
             Glyph.Map(static role => (View)new View.Box { Role = role, Align = UnitPoint.Center }).ToSeq()
             + Seq<View>(new View.Text(Text.ToSeq().Map(static text => (Span)text)) {
                 Key = s_entry,
@@ -107,8 +108,8 @@ public sealed record ValueTree<TItem>(Seq<TItem> Roots, Func<TItem, Key> Keyed, 
     public Option<Func<Seq<TItem>, string>> Path { get; init; }
     public HashSet<Key> Realized { get; init; }
 
-    public HashSet<Key> Opened(int depth) =>
-        toHashSet(Row.Flatten(Roots, Children, Keyed, static _ => true, static _ => true).Filter(row => row.Depth < depth && row.Open.IsSome).Map(static row => row.Key));
+    public HashSet<Key> Opened(int depth)
+        => toHashSet(Row.Flatten(Roots, Children, Keyed, static _ => true, static _ => true).Filter(row => row.Depth < depth && row.Open.IsSome).Map(static row => row.Key));
 
     public View Drawn(CultureInfo culture) {
         Seq<Row<TItem>> rows = Row.Flatten(Roots, Children, Keyed, item => !Find.Terms.IsEmpty || Open.Contains(Keyed(item)), item => Find.Terms.IsEmpty || Find.Matches(Name(item), culture) || Find.Matches(Value(item), culture));
@@ -192,8 +193,8 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
 
     private string Stamped(LocalTimePattern pattern, TEntry entry, CultureInfo culture) => pattern.WithCulture(culture).Format(Time(entry).InZone(Zone).TimeOfDay);
 
-    private static HashSet<StyleState> Signal(EventLevel level) =>
-        level switch {
+    private static HashSet<StyleState> Signal(EventLevel level)
+        => level switch {
             EventLevel.Critical or EventLevel.Error => [StyleState.Faulted],
             EventLevel.Warning => [StyleState.Warning],
             _ => [],

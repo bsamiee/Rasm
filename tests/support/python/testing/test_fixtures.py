@@ -389,9 +389,11 @@ def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pyt
             pytest.skip("not a benchmark")
     """,
     )
-    outcome = pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable", "-o", "python_files=bench_*.py")
+    outcome = pytester.runpytest_subprocess(
+        "--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable", "--continue-on-collection-errors", "-o", "python_files=bench_*.py"
+    )
     outcome.assert_outcomes(failed=1, skipped=1, errors=1)
-    outcome.stdout.fnmatch_lines(["*Measured case skipped: Skipped: absent input*", "*Measured module skipped: Skipped: could not import 'rasm_absent_module'*"])
+    outcome.stdout.fnmatch_lines_random(["*Measured case skipped: Skipped: absent input*", "*Measured module skipped: Skipped: could not import 'rasm_absent_module'*"])
 
 
 def test_footprint_budget_uses_native_byte_delta(monkeypatch: pytest.MonkeyPatch) -> None:

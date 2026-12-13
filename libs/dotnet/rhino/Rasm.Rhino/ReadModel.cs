@@ -28,9 +28,9 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     internal IO<Unit> Show(IO<TState> read)
         => from shown in atomicIO(() => _state.Swap(static held => held with { Shown = held.Shown + 1 }))
-        from hidden in Products.Released(() => atomic(() => _state.Swap(static held => held with { Shown = held.Shown - 1 })))
-        from fresh in when(shown.Stale, read.Bind(Publish)).As()
-        select unit;
+           from hidden in Products.Released(() => atomic(() => _state.Swap(static held => held with { Shown = held.Shown - 1 })))
+           from fresh in when(shown.Stale, read.Bind(Publish)).As()
+           select unit;
 
     internal IO<Unit> Refresh(IO<TState> read)
         => _state.Exchange(static held => held with { Stale = true }).Bind(held => when(held is { Stale: false, Shown: > 0 }, read.Bind(Publish)).As());
@@ -47,10 +47,10 @@ public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<R
 
     public IO<LiveModel<TState>> Watch(RhinoDoc doc)
         => from attached in _attached.Exchange(static _ => true).Bind(prior => unless(prior, _marked.Coalesced(static serial => serial, static _ => unit).Attach(Refresh).Scoped()).As())
-        from found in Held(doc)
-        from live in found.Match(Some: IO.pure, None: () => Registered(doc))
-        from shown in live.Show(read(doc))
-        select live;
+           from found in Held(doc)
+           from live in found.Match(Some: IO.pure, None: () => Registered(doc))
+           from shown in live.Show(read(doc))
+           select live;
 
     public HostEvent<Transition<TState>> Changed(RhinoDoc doc)
         => new(_marked.Label, deliver => Watch(doc).Bind(live => live.Changed.Attach(deliver)));
@@ -64,8 +64,8 @@ public sealed class ReadModel<TState>(Seq<HostEvent<Option<uint>>> marks, Func<R
         => from docs in IO.lift(() => toSeq(marked.Keys).Exists(static serial => serial.IsNone)
             ? Conversions.Rows(RhinoDoc.OpenDocuments())
             : toSeq(marked.Keys).Somes().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Strict())
-        from refreshed in Products.Each(docs.Map(doc => Held(doc).Bind(found => found.Match(Some: live => live.Refresh(read(doc)), None: static () => IO.pure(unit)))))
-        select unit;
+           from refreshed in Products.Each(docs.Map(doc => Held(doc).Bind(found => found.Match(Some: live => live.Refresh(read(doc)), None: static () => IO.pure(unit)))))
+           select unit;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

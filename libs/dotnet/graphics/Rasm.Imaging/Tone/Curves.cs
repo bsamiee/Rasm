@@ -57,8 +57,8 @@ public static class ToneCurve {
             new Vector2((float)toeX, (float)toeY), (float)shoulderX, (float)(white * (1d + (2d * overshoot))), (float)(1d + (0.5d * overshoot)), gamma, (float)white);
     }
 
-    public static Fin<ToneCurveShape> Drago(float bias, WhiteLevel white, Luminance peak) =>
-        Fault.Unless(bias is > 0f and <= float.MaxValue, ImagingReason.Range, bias).Map(ToneCurveShape (_) => new ToneCurveShape.Drago(bias, white, (float)WhiteTarget(peak)));
+    public static Fin<ToneCurveShape> Drago(float bias, WhiteLevel white, Luminance peak)
+        => Fault.Unless(bias is > 0f and <= float.MaxValue, ImagingReason.Range, bias).Map(ToneCurveShape (_) => new ToneCurveShape.Drago(bias, white, (float)WhiteTarget(peak)));
 
     private static double WhiteTarget(Luminance peak) => peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance;
 }

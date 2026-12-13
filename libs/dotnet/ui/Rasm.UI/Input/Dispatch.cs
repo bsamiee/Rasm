@@ -16,8 +16,8 @@ internal static class Dispatch {
 
         // --- [DISPATCH]
 
-        internal Mount Dispatched(InputEvent input) =>
-            input.Switch(
+        internal Mount Dispatched(InputEvent input)
+            => input.Switch(
                 mount,
                 pointer: static (held, pointer) => pointer.Stroke.Value.Match(
                     Some: sample => held.Pointed(Some(sample.At), pointer.Modifiers).Then(pointed => pointer.Stroke.Phase.Switch(
@@ -48,8 +48,8 @@ internal static class Dispatch {
 
         internal Mount Cancel() => mount.Uncaptured().Then(static next => next.Unlatched());
 
-        private Mount Pointed(Option<SKPoint> at, KeyModifiers modifiers) =>
-            mount.Unhandled with {
+        private Mount Pointed(Option<SKPoint> at, KeyModifiers modifiers)
+            => mount.Unhandled with {
                 Routing = mount.Routing with {
                     Pointer = at,
                     Modifiers = modifiers,
@@ -57,15 +57,15 @@ internal static class Dispatch {
                 },
             };
 
-        private Mount Changed(SceneChange next) =>
-            ReferenceEquals(next.Scene, mount.Scene) ? mount.Unhandled : mount.Applied(next).Handled;
+        private Mount Changed(SceneChange next)
+            => ReferenceEquals(next.Scene, mount.Scene) ? mount.Unhandled : mount.Applied(next).Handled;
 
         private Mount Replied(Reply reply, Func<Option<Track>, Routing> routed) => (mount with { Routing = routed(reply.Track) }).WithEffects(reply.Effects).Handled;
 
         // --- [POINTER]
 
-        private Mount Pressed(PointerSample sample, InputEvent.Pointer pointer) =>
-            mount.Dismissible.Rev().TakeWhile(held => !(mount.Scene.Frame(held.Layout.Path).Exists(frame => frame.Contains(sample.At))
+        private Mount Pressed(PointerSample sample, InputEvent.Pointer pointer)
+            => mount.Dismissible.Rev().TakeWhile(held => !(mount.Scene.Frame(held.Layout.Path).Exists(frame => frame.Contains(sample.At))
                 || ((held.Acts.IsEmpty || held.Acts.Exists(static act => act == Act.Press)) && held.Anchor.Bind(mount.Scene.Frame).Exists(frame => frame.Contains(sample.At))))) switch {
                     var outside when outside.IsEmpty => mount.Engaged(sample, pointer),
                     var outside => mount.Closed(outside).Handled.Then(next => outside.Exists(static held => held.Layer.Modal) ? next.Unhandled : next.Engaged(sample, pointer)),
@@ -79,12 +79,12 @@ internal static class Dispatch {
                 None: () => mount.Chained(mount.Scene.Chain(hits), hits.Head, Act.Press, Some(sample.At), (next, owner, over) => next.PressBegan(owner, over, press)));
         }
 
-        private Mount PressBegan(PartOwner owner, Seq<Key> over, Gesture.Press press) =>
-            owner.Part.Began(press, new HitTarget(mount.Scene, owner, over)).Map(reply => mount.Refocused(mount.Focusing(mount.Element(owner.Path, over), traversed: false))
+        private Mount PressBegan(PartOwner owner, Seq<Key> over, Gesture.Press press)
+            => owner.Part.Began(press, new HitTarget(mount.Scene, owner, over)).Map(reply => mount.Refocused(mount.Focusing(mount.Element(owner.Path, over), traversed: false))
                 .Then(next => next.Replied(reply, track => next.Routing with { Capture = track.Map(held => (PointerCapture)new PointerCapture.Part(owner.Path, over, press, held)) }))).IfNone(mount.Unhandled);
 
-        private Mount Moved(PointerSample sample, KeyModifiers modifiers, bool ended) =>
-            mount.Routing.Capture.Match(
+        private Mount Moved(PointerSample sample, KeyModifiers modifiers, bool ended)
+            => mount.Routing.Capture.Match(
                 Some: capture => capture.Switch(
                     (Mount: ended ? mount with { Routing = mount.Routing with { Capture = None } } : mount, Sample: sample, Modifiers: modifiers, Ended: ended),
                     part: static (held, part) => held.Mount.Dragged(part, held.Sample, held.Modifiers, held.Ended),
@@ -99,28 +99,28 @@ internal static class Dispatch {
                 : press == part.Press ? mount.Unhandled.Handled : mount.Tracked(part with { Press = press }, part.Track.Moved(press)).Then(next => next.Exited(press));
         }
 
-        private Mount Exited(Gesture.Press press) =>
-            (from part in mount.Routing.Part
+        private Mount Exited(Gesture.Press press)
+            => (from part in mount.Routing.Part
              from lifting in part.Track.Lifted
              where !mount.Scene.Covers(press.At)
              select mount with { Routing = mount.Routing with { Capture = None }, Output = new Output([], [], Some(part.Track.Released(press))) { Lifted = Some(new Lifted(lifting.Payload, press.At)) } })
             .IfNone(mount.Unhandled);
 
-        private Mount Tracked(PointerCapture.Part part, Reply reply) =>
-            mount.Replied(reply, track => mount.Routing with { Capture = track.Map(held => (PointerCapture)(part with { Track = held })) });
+        private Mount Tracked(PointerCapture.Part part, Reply reply)
+            => mount.Replied(reply, track => mount.Routing with { Capture = track.Map(held => (PointerCapture)(part with { Track = held })) });
 
-        private Mount ThumbDragged(PointerCapture.Handle handle, SKPoint at) =>
-            mount.Scene.Scroller(handle.Owner).Map(scroller => mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => handle.Start + (scroller.ThumbRatio * scroller.Axis.Of(at - handle.From))))).IfNone(mount.Unhandled).Handled;
+        private Mount ThumbDragged(PointerCapture.Handle handle, SKPoint at)
+            => mount.Scene.Scroller(handle.Owner).Map(scroller => mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => handle.Start + (scroller.ThumbRatio * scroller.Axis.Of(at - handle.From))))).IfNone(mount.Unhandled).Handled;
 
-        private Mount Uncaptured() =>
-            mount.Routing.Capture.Match(
+        private Mount Uncaptured()
+            => mount.Routing.Capture.Match(
                 Some: capture => mount with { Routing = mount.Routing with { Capture = None }, Output = new Output([], [], Some(capture.Cancelled)) },
                 None: () => mount.Unhandled);
 
         // --- [DROPS]
 
-        private Mount Dropped(InputEvent.Drop drop) =>
-            (from transfer in drop.Transfer.Value
+        private Mount Dropped(InputEvent.Drop drop)
+            => (from transfer in drop.Transfer.Value
              where drop.Transfer.Phase != EditPhase.Cancel
              from effect in mount.Received(drop.At, transfer, None)
              select mount.WithEffects(drop.Transfer.Phase == EditPhase.Commit ? [effect] : []).Handled).IfNone(mount.Unhandled);
@@ -149,11 +149,11 @@ internal static class Dispatch {
 
         // --- [STREAM]
 
-        private Mount Streamed(InputEvent input, SKPoint at, Edit<Gesture> edit) =>
-            mount.Pointed(Some(at), input.Modifiers).Then(next => next.Streamed(at, edit.Map(gesture => gesture with { Modifiers = input.Modifiers }).As()));
+        private Mount Streamed(InputEvent input, SKPoint at, Edit<Gesture> edit)
+            => mount.Pointed(Some(at), input.Modifiers).Then(next => next.Streamed(at, edit.Map(gesture => gesture with { Modifiers = input.Modifiers }).As()));
 
-        private Mount Streamed(SKPoint at, Edit<Gesture> edit) =>
-            edit.Value.Filter(_ => edit.Phase != EditPhase.Cancel).Match(
+        private Mount Streamed(SKPoint at, Edit<Gesture> edit)
+            => edit.Value.Filter(_ => edit.Phase != EditPhase.Cancel).Match(
                 Some: value => mount.Sampled(value, increment =>
                     edit.Phase == EditPhase.Step ? mount.Prioritized(mount.Scene.Hit(at), increment, (next, owner, over) => next.Performed(owner, over, increment), static (next, scroll, scrollers) => next.Slid(scrollers, scroll, latches: false))
                     : edit.Phase == EditPhase.Begin ? mount.Unlatched().Then(next => next.Latching(next.Scene.Hit(at), increment))
@@ -161,15 +161,15 @@ internal static class Dispatch {
                     : mount.Continued(increment, static (live, next) => live.Track.Moved(next), static scroll => Some(scroll))),
                 None: () => mount.Routing.Capture.IsSome ? mount.Unhandled : mount.Unlatched());
 
-        private Mount Sampled(Gesture increment, Func<Gesture, Mount> streamed) =>
-            mount.Routing.Capture.IsSome
+        private Mount Sampled(Gesture increment, Func<Gesture, Mount> streamed)
+            => mount.Routing.Capture.IsSome
                 ? mount.Routing.Part.Map(part => Optional(increment as Gesture.Scroll).Map(scroll => part.Press with { Scrolled = part.Press.Scrolled + scroll.Delta })
                     .Map(press => mount.Tracked(part with { Press = press }, part.Track.Moved(press)))
                     .IfNone(() => mount.Unhandled.Handled)).IfNone(mount.Unhandled)
                 : streamed(increment);
 
-        private Mount Latching(Seq<Seq<Key>> hits, Gesture increment) =>
-            mount.Routing.Latch.Match(
+        private Mount Latching(Seq<Seq<Key>> hits, Gesture increment)
+            => mount.Routing.Latch.Match(
                     Some: latch => latch.Switch(
                         (Mount: mount, Hits: hits, Increment: increment),
                         part: static (held, part) => held.Mount.Scene.EnabledPartAt(part.Owner).Match(
@@ -186,32 +186,32 @@ internal static class Dispatch {
                     var routed => routed,
                 };
 
-        private Mount Prioritized(Seq<Seq<Key>> hits, Gesture gesture, Func<Mount, PartOwner, Seq<Key>, Mount> part, Func<Mount, Gesture.Scroll, Seq<Scroller>, Mount> core) =>
-            (Chain: mount.Scene.Chain(hits), Holding: mount.Focused.Bind(mount.Scene.Owner).Map(static owner => owner.Path)) switch {
+        private Mount Prioritized(Seq<Seq<Key>> hits, Gesture gesture, Func<Mount, PartOwner, Seq<Key>, Mount> part, Func<Mount, Gesture.Scroll, Seq<Scroller>, Mount> core)
+            => (Chain: mount.Scene.Chain(hits), Holding: mount.Focused.Bind(mount.Scene.Owner).Map(static owner => owner.Path)) switch {
                 var held when gesture.Modifiers.Primary || held.Chain.Head.Exists(owner => held.Holding == Some(owner.Owner.Path)) =>
                     mount.FirstHandled(held.Chain, part).Otherwise(next => next.Scrolling(hits, gesture, core)),
                 var held => mount.Scrolling(hits, gesture, core).Otherwise(next => next.FirstHandled(held.Chain, part)),
             };
 
-        private Mount Scrolling(Seq<Seq<Key>> hits, Gesture gesture, Func<Mount, Gesture.Scroll, Seq<Scroller>, Mount> core) =>
-            Optional(gesture as Gesture.Scroll).Map(scroll => (Scroll: scroll, Scrollers: mount.Scene.Scrollers(hits, scroll.Delta))).Filter(static held => !held.Scrollers.IsEmpty)
+        private Mount Scrolling(Seq<Seq<Key>> hits, Gesture gesture, Func<Mount, Gesture.Scroll, Seq<Scroller>, Mount> core)
+            => Optional(gesture as Gesture.Scroll).Map(scroll => (Scroll: scroll, Scrollers: mount.Scene.Scrollers(hits, scroll.Delta))).Filter(static held => !held.Scrollers.IsEmpty)
                 .Match(Some: held => core(mount, held.Scroll, held.Scrollers), None: () => mount.Unhandled);
 
-        private Mount FirstHandled(Seq<(PartOwner Owner, Seq<Key> Hit)> chain, Func<Mount, PartOwner, Seq<Key>, Mount> ask) =>
-            chain.FoldWhile(mount.Unhandled, (routed, held) => routed.Otherwise(next => ask(next, held.Owner, held.Hit)), static held => held.State.Output.Effects.IsNone);
+        private Mount FirstHandled(Seq<(PartOwner Owner, Seq<Key> Hit)> chain, Func<Mount, PartOwner, Seq<Key>, Mount> ask)
+            => chain.FoldWhile(mount.Unhandled, (routed, held) => routed.Otherwise(next => ask(next, held.Owner, held.Hit)), static held => held.State.Output.Effects.IsNone);
 
-        private Mount Opened(PartOwner owner, Seq<Key> over, Gesture increment) =>
-            owner.Part.Began(increment, new HitTarget(mount.Scene, owner, over)).Map(reply => mount.Replied(reply, track => mount.Routing with { Latch = new Latch.Part(owner.Path, track.Map(held => (increment, held))) })).IfNone(mount.Unhandled);
+        private Mount Opened(PartOwner owner, Seq<Key> over, Gesture increment)
+            => owner.Part.Began(increment, new HitTarget(mount.Scene, owner, over)).Map(reply => mount.Replied(reply, track => mount.Routing with { Latch = new Latch.Part(owner.Path, track.Map(held => (increment, held))) })).IfNone(mount.Unhandled);
 
         private Mount Slid(Scroller scroller, Vector2 delta) => mount.Changed(mount.Scene.Adjust(scroller.Owner, value => value - scroller.Axis.Of(delta)));
 
-        private Mount Slid(Seq<Scroller> scrollers, Gesture.Scroll scroll, bool latches) =>
-            scrollers.Map(scroller => (scroller.Owner, Moved: mount.Slid(scroller, scroll.Delta))).Find(static held => held.Moved.Output.Effects.IsSome).Match(
+        private Mount Slid(Seq<Scroller> scrollers, Gesture.Scroll scroll, bool latches)
+            => scrollers.Map(scroller => (scroller.Owner, Moved: mount.Slid(scroller, scroll.Delta))).Find(static held => held.Moved.Output.Effects.IsSome).Match(
                 Some: held => latches ? held.Moved with { Routing = held.Moved.Routing with { Latch = new Latch.Scroll(held.Owner, Some(scroll)) } } : held.Moved,
                 None: () => latches ? mount.Unhandled : mount.Unhandled.Handled);
 
-        private Mount Continued(Gesture increment, Func<(Gesture Gesture, Track Track), Gesture, Reply> step, Func<Gesture.Scroll, Option<Gesture.Scroll>> kept) =>
-            mount.Routing.Latch.Match(
+        private Mount Continued(Gesture increment, Func<(Gesture Gesture, Track Track), Gesture, Reply> step, Func<Gesture.Scroll, Option<Gesture.Scroll>> kept)
+            => mount.Routing.Latch.Match(
                 Some: latch => latch.Switch(
                     (Mount: mount, Increment: increment, Step: step, Kept: kept),
                     part: static (held, part) => (from live in part.Active
@@ -225,8 +225,8 @@ internal static class Dispatch {
                         .IfNone(held.Mount.Unhandled)),
                 None: () => mount.Unhandled);
 
-        private Mount Unlatched() =>
-            mount.Routing.Latch.Match(
+        private Mount Unlatched()
+            => mount.Routing.Latch.Match(
                 Some: latch => (mount with {
                     Routing = mount.Routing with { Latch = latch.Switch(part: static part => (Latch)(part with { Active = None }), scroll: static scroll => scroll with { Active = None }) },
                 }).WithEffects(latch.Cancelled),
@@ -234,8 +234,8 @@ internal static class Dispatch {
 
         // --- [ACTIONS]
 
-        private Mount Addressed(Gesture.Perform gesture, Seq<Key> target) =>
-            gesture.Act.SwitchPartially(
+        private Mount Addressed(Gesture.Perform gesture, Seq<Key> target)
+            => gesture.Act.SwitchPartially(
                     (Mount: mount, Target: target),
                     @default: static (held, act) => act.Toward.Bind(toward => held.Mount.Offset(held.Target, scroller => scroller.Navigated(toward))),
                     scrollToVisible: static held => Some(held.Mount.Changed(held.Mount.Scene.Reveal(held.Target))),
@@ -243,19 +243,19 @@ internal static class Dispatch {
                     decrement: static held => held.Mount.Offset(held.Target, static scroller => Some(scroller.Value - scroller.Step)))
                 .IfNone(() => mount.Chained(mount.Scene.Owners(target).Take(1).Map(owner => (Owner: owner, Hit: target)), Some(target), gesture.Act, None, (next, owner, over) => next.Performed(owner, over, gesture)));
 
-        private Option<Mount> Offset(Seq<Key> target, Func<Scroller, Option<float>> moved) =>
-            from scroller in mount.Scene.Scroller(target)
+        private Option<Mount> Offset(Seq<Key> target, Func<Scroller, Option<float>> moved)
+            => from scroller in mount.Scene.Scroller(target)
             from value in moved(scroller)
             select mount.Changed(mount.Scene.Adjust(scroller.Owner, _ => value));
 
-        private Mount Bubbled(Gesture.Perform gesture) =>
-            mount.Walked(gesture.Act).IfNone(() => mount.Routing.Focus.Match(
+        private Mount Bubbled(Gesture.Perform gesture)
+            => mount.Walked(gesture.Act).IfNone(() => mount.Routing.Focus.Match(
                     Some: focus => mount.Chained(mount.Scene.Owners(focus.Element).Map(owner => (Owner: owner, Hit: focus.Element)), Some(focus.Element), gesture.Act, None, (next, owner, over) => next.Performed(owner, over, gesture)),
                     None: () => mount.Unhandled)
                 .Otherwise(next => next.Defaulted(gesture.Act)));
 
-        private Mount Defaulted(Act act) =>
-            act.SwitchPartially(
+        private Mount Defaulted(Act act)
+            => act.SwitchPartially(
                 mount,
                 @default: static (held, act) => act.Toward.Map(toward => held.Focused.Bind(focus => held.Offset(focus, scroller => scroller.Navigated(toward))).IfNone(() => held.NavigatedSpatially(toward))).IfNone(held.Unhandled),
                 confirm: static held => (held.Layers.Rev().Find(layer => held.Focused.Exists(layer.Holds)) | held.Layers.Last).Map(static layer => layer.Layout).IfNone(held.Scene.Layout).Preorder
@@ -265,8 +265,8 @@ internal static class Dispatch {
                 next: static held => held.Traversing(held.Focused, 1, held.Host.Cycles),
                 previous: static held => held.Traversing(held.Focused, -1, held.Host.Cycles));
 
-        private Mount NavigatedSpatially(Bearing toward) =>
-            mount.Traversed(
+        private Mount NavigatedSpatially(Bearing toward)
+            => mount.Traversed(
                 from focus in mount.Focused
                 from origin in mount.Elements.Find(focus)
                 from stop in mount.Stops.Find(stop => stop.Exists(element => element.Id == focus))
@@ -277,15 +277,15 @@ internal static class Dispatch {
 
         private Mount Traversed(Option<Seq<Key>> stop) => stop.Match(Some: element => mount.Refocused(mount.Focusing(Some(element), traversed: true)).Handled, None: () => mount.Unhandled);
 
-        private Mount Performed(PartOwner owner, Seq<Key> over, Gesture gesture) =>
-            owner.Part.Performed(gesture, new HitTarget(mount.Scene, owner, over))
+        private Mount Performed(PartOwner owner, Seq<Key> over, Gesture gesture)
+            => owner.Part.Performed(gesture, new HitTarget(mount.Scene, owner, over))
                 .Map(reply => mount.WithEffects(reply.Effects).Handled.Then(next => gesture is Gesture.Perform { Act.Activates: true } ? next.Picked(owner.Path) : next.Unhandled))
                 .IfNone(mount.Unhandled);
 
         // --- [LAYERS]
 
-        private Mount Chained(Seq<(PartOwner Owner, Seq<Key> Hit)> chain, Option<Seq<Key>> over, Act act, Option<SKPoint> at, Func<Mount, PartOwner, Seq<Key>, Mount> ask) =>
-            over.Bind(target => (from prefix in target.Inits.Rev()
+        private Mount Chained(Seq<(PartOwner Owner, Seq<Key> Hit)> chain, Option<Seq<Key>> over, Act act, Option<SKPoint> at, Func<Mount, PartOwner, Seq<Key>, Mount> ask)
+            => over.Bind(target => (from prefix in target.Inits.Rev()
                                  where mount.Scene.Index.Find(prefix).Exists(static layout => !layout.Style.States.Contains(StyleState.Disabled))
                                  from held in mount.Scene.Anchoring(prefix)
                                  where held.Acts.Exists(opens => opens == act)
@@ -295,8 +295,8 @@ internal static class Dispatch {
 
         // --- [DATUM]
 
-        private Option<Mount> Walked(Act act) =>
-            from toward in act.Toward
+        private Option<Mount> Walked(Act act)
+            => from toward in act.Toward
             where toward.Along == PhysicalAxis.Horizontal
             from focus in mount.Focused
             from layout in mount.Scene.Index.Find(focus)

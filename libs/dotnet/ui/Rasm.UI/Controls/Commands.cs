@@ -23,15 +23,15 @@ public sealed record CommandPresentation(Key Key, string Caption) {
 
     // --- [CONTENT]
 
-    public static Seq<View> IconOnly(CommandPresentation presentation, HashSet<StyleState> state) =>
-        presentation.Glyph.Match(Some: art => Seq(Icon(art, state)), None: () => LabelOnly(presentation, state));
+    public static Seq<View> IconOnly(CommandPresentation presentation, HashSet<StyleState> state)
+        => presentation.Glyph.Match(Some: art => Seq(Icon(art, state)), None: () => LabelOnly(presentation, state));
 
     public static Seq<View> LabelOnly(CommandPresentation presentation, HashSet<StyleState> _) => Seq<View>(new View.Text([presentation.Caption]) { Align = UnitPoint.Center });
 
     public static Seq<View> IconAndLabel(CommandPresentation presentation, HashSet<StyleState> state) => presentation.Labeled(state, [presentation.Caption]);
 
-    public static Func<CommandPresentation, HashSet<StyleState>, Seq<View>> Fitting(params Seq<Func<CommandPresentation, HashSet<StyleState>, Seq<View>>> preferred) =>
-        (presentation, state) => Seq<View>(new View.Choice(PhysicalAxis.Horizontal, preferred.Map(faced => (View)new View.Flex(PhysicalAxis.Horizontal, faced(presentation, state)))));
+    public static Func<CommandPresentation, HashSet<StyleState>, Seq<View>> Fitting(params Seq<Func<CommandPresentation, HashSet<StyleState>, Seq<View>>> preferred)
+        => (presentation, state) => Seq<View>(new View.Choice(PhysicalAxis.Horizontal, preferred.Map(faced => (View)new View.Flex(PhysicalAxis.Horizontal, faced(presentation, state)))));
 
     // --- [FACES]
 
@@ -51,8 +51,8 @@ public sealed record CommandPresentation(Key Key, string Caption) {
         return press.Match(Some: part => part.Drawn(framed), None: () => framed);
     }
 
-    internal View Item(HashSet<StyleState> state, Option<Part.Press> press, Seq<Span> caption, Seq<View> above = default) =>
-        Button(state, AccessRole.MenuItem, StyleRole.ListRow, press,
+    internal View Item(HashSet<StyleState> state, Option<Part.Press> press, Seq<Span> caption, Seq<View> above = default)
+        => Button(state, AccessRole.MenuItem, StyleRole.ListRow, press,
             Labeled(state, caption) + Shortcut.ToSeq().Bind(static shortcut => Seq<View>(new View.Box { Width = Sizing.Grow.Unit }, new View.Text([shortcut.Spelled]) { Role = StyleRole.Keycap, Align = UnitPoint.Center })),
             above) with {
             Width = Sizing.Grow.Unit,
@@ -60,8 +60,8 @@ public sealed record CommandPresentation(Key Key, string Caption) {
 
     private Seq<View> Labeled(HashSet<StyleState> state, Seq<Span> caption) => Glyph.Map(art => Icon(art, state)).ToSeq().Add(new View.Text(caption) { Align = UnitPoint.Center });
 
-    private static View Icon(GlyphSource art, HashSet<StyleState> state) =>
-        state.Contains(StyleState.Busy) ? new View.Box { Role = StyleRole.Spinner, Align = UnitPoint.Center } : new View.Glyph(art) { Align = UnitPoint.Center };
+    private static View Icon(GlyphSource art, HashSet<StyleState> state)
+        => state.Contains(StyleState.Busy) ? new View.Box { Role = StyleRole.Spinner, Align = UnitPoint.Center } : new View.Glyph(art) { Align = UnitPoint.Center };
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -76,8 +76,8 @@ public abstract partial record Command<TGate, TInvoke> where TGate : notnull whe
 
     // --- [PRESENTATION]
 
-    public Command<TGate, TInvoke> Presented(Func<CommandPresentation, Option<TInvoke>, CommandPresentation> into) =>
-        Switch(
+    public Command<TGate, TInvoke> Presented(Func<CommandPresentation, Option<TInvoke>, CommandPresentation> into)
+        => Switch(
             into,
             run: static (into, run) => (Command<TGate, TInvoke>)(run with { Presentation = into(run.Presentation, Some(run.Invoke)) }),
             choice: static (into, choice) => choice with { Presentation = into(choice.Presentation, None), Members = choice.Members.Map(member => member with { Presentation = into(member.Presentation, Some(member.Invoke)) }) },
@@ -113,8 +113,8 @@ public sealed record CommandHost<TGate, TInvoke>(
 
     // --- [BAR]
 
-    internal IO<View> Drawn(Command<TGate, TInvoke> command, Func<CommandPresentation, HashSet<StyleState>, Seq<View>> content, PhysicalAxis axis, Option<AccessRole> within) =>
-        command.Switch(
+    internal IO<View> Drawn(Command<TGate, TInvoke> command, Func<CommandPresentation, HashSet<StyleState>, Seq<View>> content, PhysicalAxis axis, Option<AccessRole> within)
+        => command.Switch(
             (Host: this, Content: content, Axis: axis, Within: within),
             run: static (held, run) => held.Host.State(run.Enabled, run.Busy, run.Checked)
                 .Map(state => run.Presentation.Button(state, held.Within.IfNone(run.Access), StyleRole.Button, Some(held.Host.Pressing(run)), held.Content(run.Presentation, state))),
@@ -136,23 +136,23 @@ public sealed record CommandHost<TGate, TInvoke>(
                             held.Content(menu.Presentation, shown)))
                     .IfNone(() => held.Host.MenuButton(menu.Presentation, state, menu.Groups, held.Content)));
 
-    internal View.Flex Row(Seq<Seq<View>> shown, Seq<Seq<Command<TGate, TInvoke>>> rest, Toolbar<TGate, TInvoke> toolbar) =>
-        new(toolbar.Axis, (rest.IsEmpty ? shown : shown.Add(Seq(MenuButton(toolbar.Overflow, [], rest, toolbar.Content)))).Intersperse(Seq(View.Divider(toolbar.Axis))).Flatten()) {
+    internal View.Flex Row(Seq<Seq<View>> shown, Seq<Seq<Command<TGate, TInvoke>>> rest, Toolbar<TGate, TInvoke> toolbar)
+        => new(toolbar.Axis, (rest.IsEmpty ? shown : shown.Add(Seq(MenuButton(toolbar.Overflow, [], rest, toolbar.Content)))).Intersperse(Seq(View.Divider(toolbar.Axis))).Flatten()) {
             Role = StyleRole.Toolbar,
             Accessible = new Accessible { Role = AccessRole.Toolbar },
         };
 
     // --- [MENUS]
 
-    public IO<View.Layer> Popup(Seq<Seq<Command<TGate, TInvoke>>> groups, Trigger trigger) =>
-        Listed(groups).Map(listed => new View.Layer(listed) { Trigger = trigger, Accessible = new Accessible { Role = AccessRole.Menu } });
+    public IO<View.Layer> Popup(Seq<Seq<Command<TGate, TInvoke>>> groups, Trigger trigger)
+        => Listed(groups).Map(listed => new View.Layer(listed) { Trigger = trigger, Accessible = new Accessible { Role = AccessRole.Menu } });
 
-    private IO<View.Flex> Listed(Seq<Seq<Command<TGate, TInvoke>>> groups) =>
-        groups.TraverseM(group => group.TraverseM(command => Rows(command)).As().Map(static rows => rows.Flatten())).As()
+    private IO<View.Flex> Listed(Seq<Seq<Command<TGate, TInvoke>>> groups)
+        => groups.TraverseM(group => group.TraverseM(command => Rows(command)).As().Map(static rows => rows.Flatten())).As()
             .Map(static rows => new View.Flex(PhysicalAxis.Vertical, rows.Intersperse(Seq(View.Divider(PhysicalAxis.Vertical))).Flatten()) { Role = StyleRole.Menu });
 
-    private IO<Seq<View>> Rows(Command<TGate, TInvoke> command) =>
-        command.Switch(
+    private IO<Seq<View>> Rows(Command<TGate, TInvoke> command)
+        => command.Switch(
             this,
             run: static (held, run) => held.State(run.Enabled, run.Busy, run.Checked).Map(state => Seq(run.Presentation.Item(state, Some(held.Pressing(run)), [run.Presentation.Caption]))),
             choice: static (held, choice) =>
@@ -173,18 +173,18 @@ public sealed record CommandHost<TGate, TInvoke>(
 
     // --- [STATE]
 
-    private IO<HashSet<StyleState>> State(Option<TGate> enabled, Option<TGate> busy, Option<TGate> check) =>
-        from open in enabled.Traverse(Holds).As()
+    private IO<HashSet<StyleState>> State(Option<TGate> enabled, Option<TGate> busy, Option<TGate> check)
+        => from open in enabled.Traverse(Holds).As()
         from working in busy.Traverse(Holds).As()
         from mark in check.Traverse(Checked).As()
         select toHashSet(Seq(open.Filter(static holds => !holds).Map(static _ => StyleState.Disabled), working.Filter(static holds => holds).Map(static _ => StyleState.Busy), mark.Bind(static held => held.State)).Somes());
 
-    private IO<Option<HashSet<StyleState>>> Split(Command<TGate, TInvoke>.Menu menu, HashSet<StyleState> state) =>
-        menu.Primary.Traverse(primary => State(primary.Enabled, primary.Busy, primary.Checked)).As()
+    private IO<Option<HashSet<StyleState>>> Split(Command<TGate, TInvoke>.Menu menu, HashSet<StyleState> state)
+        => menu.Primary.Traverse(primary => State(primary.Enabled, primary.Busy, primary.Checked)).As()
             .Map(primary => primary.Filter(static shown => !shown.Contains(StyleState.Disabled)).Map(shown => state + shown));
 
-    private View MenuButton(CommandPresentation shown, HashSet<StyleState> state, Seq<Seq<Command<TGate, TInvoke>>> groups, Func<CommandPresentation, HashSet<StyleState>, Seq<View>> content) =>
-        shown.Button(state, AccessRole.MenuButton, StyleRole.Button, Some(new Part.Press(bounds => Menu(groups, bounds))), content(shown, state));
+    private View MenuButton(CommandPresentation shown, HashSet<StyleState> state, Seq<Seq<Command<TGate, TInvoke>>> groups, Func<CommandPresentation, HashSet<StyleState>, Seq<View>> content)
+        => shown.Button(state, AccessRole.MenuButton, StyleRole.Button, Some(new Part.Press(bounds => Menu(groups, bounds))), content(shown, state));
 
     private Part.Press Pressing(Command<TGate, TInvoke>.Run run) => new(bounds => Run(run.Invoke, bounds)) { Secondary = bounds => run.Alternate.Map(alternate => Run(alternate, bounds)) };
 }
@@ -198,7 +198,7 @@ public sealed record Toolbar<TGate, TInvoke>(Seq<Seq<Command<TGate, TInvoke>>> G
 
     // --- [DRAWING]
 
-    public IO<View> Drawn(CommandHost<TGate, TInvoke> host) =>
-        Groups.TraverseM(group => group.TraverseM(command => host.Drawn(command, Content, Axis, None)).As()).As().Map(drawn =>
+    public IO<View> Drawn(CommandHost<TGate, TInvoke> host)
+        => Groups.TraverseM(group => group.TraverseM(command => host.Drawn(command, Content, Axis, None)).As()).As().Map(drawn =>
             (View)new View.Choice(Axis, toSeq(Range(0, drawn.Count + 1)).Map(dropped => (View)host.Row(drawn.Take(drawn.Count - dropped), Groups.Skip(drawn.Count - dropped), this))));
 }

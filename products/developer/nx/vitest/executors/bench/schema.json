@@ -114,10 +114,9 @@
         },
         "pairs": {
             "type": "integer",
-            "minimum": 5,
+            "minimum": 6,
             "maximum": 9007199254740991,
-            "description": "Round pairs of a paired run",
-            "default": 5
+            "description": "Round pairs, at least the statistical minimum computed from measured metric coverage"
         },
         "baseRef": {
             "type": "string",

@@ -15,9 +15,9 @@ Sentinel stands for absence, state absence in the type.
 
 ## [02]-[REFUSES]
 
-An optional parameter encodes absence when a conditional compares its value with the declared default, returns `null` or `None` for that match, and preserves the parameter on the other arm. Declare a nullable or `Option` parameter to carry that distinction directly. A seed, enum member, or empty prefix can be an ordinary default.
+Optional parameters encode absence when a conditional returns `null` or `None` for the declared default and preserves the argument otherwise. Declare a nullable or `Option` parameter to carry that distinction directly. Seeds, enum members, and empty prefixes can be ordinary defaults.
 
-A coalesce, `IfNone`, or `None` arm yielding empty text encodes absence. Text interpolation and a method dedicated to converting an optional value for a host can render the empty string at that boundary.
+Coalesces and `IfNone` or `None` arms yielding empty text encode absence when the result reaches a consumer as a standalone value. Interpolation and concatenation can consume empty fragments directly or through a local used only to build text. Methods that convert an optional value for a host can render empty text at that boundary.
 
 ## [03]-[MESSAGE]
 

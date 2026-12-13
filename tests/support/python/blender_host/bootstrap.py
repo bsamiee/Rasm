@@ -245,7 +245,11 @@ def main() -> None:
     full_args = [
         "-p",
         "rasm_blender_host",
-        *(("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "memray") if sys.platform != "win32" else ())) if measured else ()),
+        *(
+            ("-p", "benchmark", "-p", "rasm_bench", "-p", "no:randomly", "-p", "no:timeout", *(("-p", "no:memray", "-p", "pytest_memray.plugin") if sys.platform != "win32" else ()))
+            if measured
+            else ()
+        ),
         *((f"--blender-archive={archive}",) if archive is not None else ()),
         *((f"--blender-extension={package}",) if package is not None else ()),
         f"--blender-artifacts={artifacts}",

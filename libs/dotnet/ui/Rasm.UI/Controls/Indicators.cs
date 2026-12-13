@@ -25,8 +25,8 @@ public sealed record Gauge(float Value, Axis Axis) {
         float start = Top + ((float)Sweep / 2f);
         View.Mark swept = s_band with { Role = StyleRole.Series, Series = new DataSeries(0) { Color = Color || Thresholds.Bind(axis => axis.Threshold(Value)) } };
         string spoken = Axis.Spoken(Value, culture);
-        Seq<View> Marked(Func<float, float, View.Mark, Option<View>> placed) =>
-            Thresholds.Map(thresholds => thresholds.Ramp.Stops.Zip(thresholds.Ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue)).Choose(band =>
+        Seq<View> Marked(Func<float, float, View.Mark, Option<View>> placed)
+            => Thresholds.Map(thresholds => thresholds.Ramp.Stops.Zip(thresholds.Ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue)).Choose(band =>
                 placed(Placed(thresholds.Axis.Value((float)band.First.At)), Placed(thresholds.Axis.Value((float)band.Second)), s_band with {
                     Role = StyleRole.Series,
                     Series = new DataSeries(0) { Color = band.First.Color },
@@ -45,14 +45,14 @@ public sealed record Gauge(float Value, Axis Axis) {
         };
     }
 
-    internal static View Bar(PhysicalAxis along, Seq<View> marks) =>
-        new View.Plot(PlotPlane.Track.Unit(along), marks) { Role = StyleRole.Track, Align = UnitPoint.Center }.Stretched(along);
+    internal static View Bar(PhysicalAxis along, Seq<View> marks)
+        => new View.Plot(PlotPlane.Track.Unit(along), marks) { Role = StyleRole.Track, Align = UnitPoint.Center }.Stretched(along);
 
-    internal static Option<View> Span(PhysicalAxis along, float from, float to, View.Mark mark) =>
-        AxisRange.Validated(from, to).ToOption().Map(span => (View)(mark with { Figure = along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span }) }));
+    internal static Option<View> Span(PhysicalAxis along, float from, float to, View.Mark mark)
+        => AxisRange.Validated(from, to).ToOption().Map(span => (View)(mark with { Figure = along.Map(horizontal: new Figure.Region { First = span }, vertical: new Figure.Region { Second = span }) }));
 
-    internal static Option<View> Arc(float start, Fraction sweep, float from, float to, View.Mark mark) =>
-        AxisRange.Validated(start - ((float)sweep * to), start - ((float)sweep * from)).ToOption().Map(span => (View)(mark with { Figure = new Figure.Region { First = span, Second = s_annulus } }));
+    internal static Option<View> Arc(float start, Fraction sweep, float from, float to, View.Mark mark)
+        => AxisRange.Validated(start - ((float)sweep * to), start - ((float)sweep * from)).ToOption().Map(span => (View)(mark with { Figure = new Figure.Region { First = span, Second = s_annulus } }));
 
     private float Placed(float value) => float.Clamp(Axis.Fraction(value), 0f, 1f);
 }
@@ -66,14 +66,14 @@ public sealed partial class Progress {
 
     public static Fin<Progress> Validated(long done, long total) => Fault.Unless(total > 0L && done >= 0L && done <= total, UIReason.Range, (done, total)).Map(_ => new Progress(done, total));
 
-    public static View Meter(Option<Progress> work) =>
-        Gauge.Bar(PhysicalAxis.Horizontal, work.Bind(static progress => Gauge.Span(PhysicalAxis.Horizontal, 0f, (float)progress.Fraction, Gauge.s_band with { Role = StyleRole.Span })).ToSeq()) with {
+    public static View Meter(Option<Progress> work)
+        => Gauge.Bar(PhysicalAxis.Horizontal, work.Bind(static progress => Gauge.Span(PhysicalAxis.Horizontal, 0f, (float)progress.Fraction, Gauge.s_band with { Role = StyleRole.Span })).ToSeq()) with {
             States = [StyleState.Busy],
             Accessible = Announced(work),
         };
 
-    public static View Ring(Option<Progress> work) =>
-        work.Match(
+    public static View Ring(Option<Progress> work)
+        => work.Match(
             Some: static progress => (View)new View.Plot(Gauge.s_turn, Seq(
                 Gauge.Arc(Gauge.Top, Fraction.MaxValue, 0f, 1f, Gauge.s_band with { Role = StyleRole.Track }),
                 Gauge.Arc(Gauge.Top, Fraction.MaxValue, 0f, (float)progress.Fraction, Gauge.s_band with { Role = StyleRole.Span })).Somes()) {
@@ -82,8 +82,8 @@ public sealed partial class Progress {
             },
             None: static () => new View.Box { Role = StyleRole.Spinner, States = [StyleState.Busy], Accessible = Announced(None) });
 
-    private static Accessible Announced(Option<Progress> work) =>
-        new() { Role = AccessRole.ProgressBar, Value = work.Map(static progress => (AccessValue)new AccessValue.Ranged(progress.Done, 0d, progress.Total)) };
+    private static Accessible Announced(Option<Progress> work)
+        => new() { Role = AccessRole.ProgressBar, Value = work.Map(static progress => (AccessValue)new AccessValue.Ranged(progress.Done, 0d, progress.Total)) };
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -92,8 +92,8 @@ public abstract partial record Content<T> where T : notnull {
 
     public HashSet<StyleState> States => Map<HashSet<StyleState>>(pending: [StyleState.Busy], ready: [], empty: [], failed: [StyleState.Faulted]);
 
-    public Option<string> Message =>
-        Switch(
+    public Option<string> Message
+        => Switch(
             pending: static _ => Option<string>.None,
             ready: static _ => Option<string>.None,
             empty: static empty => Some(empty.Reason),
@@ -103,8 +103,8 @@ public abstract partial record Content<T> where T : notnull {
 
     public static Content<T> Arrived(Fin<T> arrival) => arrival.Match<Content<T>>(Succ: static value => new Ready(value), Fail: static error => new Failed(error));
 
-    public View Drawn(Func<T, View> ready) =>
-        Switch(
+    public View Drawn(Func<T, View> ready)
+        => Switch(
             ready,
             pending: static (held, pending) => pending.Prior.Map(value => held(value).WithState(StyleState.Busy)).IfNone(() => Progress.Meter(pending.Work)),
             ready: static (held, ready) => held(ready.Value),
@@ -160,8 +160,8 @@ public sealed record Stat(string Label, float Value, Axis Axis) {
                 Baseline = Baseline.First,
             },
         ];
-        View Card(Seq<View> content) =>
-            new View.Flex(PhysicalAxis.Vertical, content) {
+        View Card(Seq<View> content)
+            => new View.Flex(PhysicalAxis.Vertical, content) {
                 Role = StyleRole.Card,
                 Sheet = (from mode in Coloring from held in color select mode.Sheet(held)).IfNone(StyleSheet.Empty),
                 Accessible = new Accessible { Role = AccessRole.Group, Label = Label, Value = new AccessValue.Ranged(Axis, Value) },

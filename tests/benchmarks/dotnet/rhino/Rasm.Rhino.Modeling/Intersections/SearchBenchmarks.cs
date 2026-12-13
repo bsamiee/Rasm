@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Rhino.Modeling.Intersections;
@@ -23,6 +25,8 @@ public sealed record SearchCase(string Name, int Elements, SearchRegime Regime) 
 [BenchmarkCategory("Intersections")]
 public class SearchBenchmarks {
     private const int Queries = 5_000;
+    private const int SampleQueries = 32;
+    private static readonly ImmutableArray<int> s_sizes = [1_000, 100_000];
     private Seq<BoundingBox> _elements = [];
     private Seq<SearchRegion> _regions = [];
     private ulong _expected;
@@ -30,10 +34,10 @@ public class SearchBenchmarks {
     [ParamsSource(nameof(Cases))]
     public SearchCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<SearchCase> Cases() =>
-        from elements in new[] { 1_000, 100_000 }
-        from regime in new[] { SearchRegime.Box, SearchRegime.Sphere }
-        select new SearchCase($"{elements}-{regime.ToString().ToLowerInvariant()}", elements, regime);
+    public static IEnumerable<SearchCase> Cases()
+        => from elements in s_sizes
+           from regime in Enum.GetValues<SearchRegime>()
+           select new SearchCase(string.Create(CultureInfo.InvariantCulture, $"{elements}-{JsonNamingPolicy.KebabCaseLower.ConvertName(regime.ToString())}"), elements, regime);
 
     [GlobalSetup]
     public void Prepare() {
@@ -46,7 +50,20 @@ public class SearchBenchmarks {
                 SearchRegime.Sphere => (SearchRegion)new Sphere(center, reach),
             }, s2);
         }).Items);
-        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(Within()));
+        Seq<Seq<int>> found = Within();
+        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(found));
+        Seq<(int Index, Seq<int> Hits)> samples = toSeq(
+            from sample in Enumerable.Range(0, SampleQueries)
+            let index = sample * Queries / SampleQueries
+            let region = _regions[index]
+            select (index, toSeq(from item in _elements.Index()
+                                 where region.Switch(item.Item,
+                                     boundingBox: static (box, query) => BoundingBox.Intersection(box, query).IsValid,
+                                     sphere: static (box, query) => box.MinimumDistanceTo(query.Center) <= query.Radius)
+                                 select item.Index).Strict())).Strict();
+        DigestValidator.Require(Case.Name, samples.Exists(static sample => !sample.Hits.IsEmpty));
+        samples.Iter(sample => DigestValidator.RequireEqual(
+            string.Create(CultureInfo.InvariantCulture, $"{Case.Name} query {sample.Index}"), sample.Hits, toSeq(found[sample.Index].Order())));
     }
 
     [Benchmark]
@@ -57,6 +74,6 @@ public class SearchBenchmarks {
 
     private ulong Digest(Seq<Seq<int>> found) {
         DigestValidator.Require(Case.Name, found.Count == Queries && found.ForAll(hits => hits.ForAll(index => index >= 0 && index < Case.Elements)));
-        return DigestValidator.HashSpan<int>([.. found.Map(static hits => hits.Count), .. found.Bind(static hits => toSeq(hits.Order()))]);
+        return DigestValidator.HashSpan([.. found.Map(static hits => hits.Count), .. found.Bind(static hits => toSeq(hits.Order()))]);
     }
 }

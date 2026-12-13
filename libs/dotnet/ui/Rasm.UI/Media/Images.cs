@@ -16,8 +16,8 @@ public sealed partial class ImageFit {
     [UseDelegateFromConstructor]
     public partial SKRect Fitted(SKRect content, SKSize natural);
 
-    internal static SKMatrix Mapping(SKRect from, SKRect to) =>
-        (from.Width > 0f ? to.Width / from.Width : 0f, from.Height > 0f ? to.Height / from.Height : 0f) switch {
+    internal static SKMatrix Mapping(SKRect from, SKRect to)
+        => (from.Width > 0f ? to.Width / from.Width : 0f, from.Height > 0f ? to.Height / from.Height : 0f) switch {
             var (x, y) => SKMatrix.CreateScaleTranslation(x, y, to.Left - (from.Left * x), to.Top - (from.Top * y)),
         };
 }
@@ -50,8 +50,8 @@ public abstract partial record ImageSource {
     }
 
     public sealed record Encoded : ImageSource {
-        private Encoded(SKData data, SKCodec codec) =>
-            (Data, FrameCount, Info) = (data, codec.FrameCount, codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown));
+        private Encoded(SKData data, SKCodec codec)
+            => (Data, FrameCount, Info) = (data, codec.FrameCount, codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown));
 
         public override SKImageInfo Info { get; }
         public SKData Data { get; }
@@ -64,8 +64,8 @@ public abstract partial record ImageSource {
                 : Fault.Of(UIReason.Unreadable, data.Size);
         }
 
-        internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored) =>
-            (new SKSizeI(stored.Height, stored.Width), (float)stored.Width, (float)stored.Height) switch {
+        internal static (SKSizeI Shown, SKMatrix Matrix) Oriented(SKEncodedOrigin origin, SKSizeI stored)
+            => (new SKSizeI(stored.Height, stored.Width), (float)stored.Width, (float)stored.Height) switch {
                 var (transposed, width, height) => origin switch {
                     SKEncodedOrigin.TopRight => (stored, new(-1f, 0f, width, 0f, 1f, 0f, 0f, 0f, 1f)),
                     SKEncodedOrigin.BottomRight => (stored, new(-1f, 0f, width, 0f, -1f, height, 0f, 0f, 1f)),
@@ -95,8 +95,8 @@ public sealed record GlyphSource {
 
     public override int GetHashCode() => HashCode.Combine(StringComparer.Ordinal.GetHashCode(Key), Tinted, Classes);
 
-    public static Fin<GlyphSource> Embedded(Assembly assembly, string resource, Option<string> dark = default) =>
-        (Read(assembly, resource), dark.Traverse(name => Read(assembly, name)).As())
+    public static Fin<GlyphSource> Embedded(Assembly assembly, string resource, Option<string> dark = default)
+        => (Read(assembly, resource), dark.Traverse(name => Read(assembly, name)).As())
             .Apply((light, shade) => new GlyphSource($"{assembly.GetName().Name}/{resource}", light) { Dark = shade })
             .As();
 

@@ -1,14 +1,8 @@
-if(NOT TARGET rasm-handles OR NOT catch2 IN_LIST VCPKG_MANIFEST_FEATURES OR NOT magic-enum IN_LIST VCPKG_MANIFEST_FEATURES)
+if(NOT TARGET rasm-handles OR NOT TARGET rasm-test-catch2-main)
     return()
 endif()
 
 project(rasm-handles-tests LANGUAGES CXX)
-
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-find_package(Catch2 3 CONFIG REQUIRED)
-find_package(magic_enum CONFIG REQUIRED)
-include(Catch)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -19,7 +13,7 @@ target_link_libraries(rasm-handles-model PRIVATE rasm-handles magic_enum::magic_
 add_executable(rasm-handles-tests handles_test.cpp)
 target_compile_definitions(rasm-handles-tests PRIVATE RASM_HANDLES_SEED_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/handles_fuzzer_seed_corpus")
 target_link_libraries(rasm-handles-tests PRIVATE rasm-handles rasm-handles-model rasm-test-catch2-main magic_enum::magic_enum)
-catch_discover_tests(rasm-handles-tests DISCOVERY_MODE PRE_TEST TEST_PREFIX "rasm-handles-tests::" ADD_TAGS_AS_LABELS SKIP_IS_FAILURE)
+rasm_test(rasm-handles-tests)
 
 if("fuzzer-no-link" IN_LIST RASM_SANITIZERS)
     add_executable(rasm-handles-fuzzer)

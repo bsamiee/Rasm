@@ -26,28 +26,24 @@ private struct ChunkValues: Encodable, Sendable {
 public struct RPCServer: Service {
     public struct Response: Sendable {
         fileprivate enum Body: Sendable {
-            case value((any Encodable & Sendable)?)
+            case value(any Encodable & Sendable)
             case chunks(any AsyncSequence<ChunkValues, any Error> & Sendable)
         }
 
         fileprivate let body: Body
 
-        public static func value(_ value: (any Encodable & Sendable)?) -> Self { Self(body: .value(value)) }
+        public static func value(_ value: (any Encodable & Sendable)?) -> Self { Self(body: .value(value ?? JSONValue.null)) }
 
-        public static func stream<Item: Encodable & Sendable>(_ values: some AsyncSequence<Item, some Error> & Sendable) -> Self {
-            Self(body: .chunks(values.map { value throws -> ChunkValues in ChunkValues(values: [value]) }))
-        }
+        public static func stream<Item: Encodable & Sendable>(_ values: some AsyncSequence<Item, some Error> & Sendable) -> Self { chunks(values.map { [$0] }) }
 
-        public static func stream(_ values: some AsyncSequence<any Encodable & Sendable, some Error> & Sendable) -> Self {
-            Self(body: .chunks(values.map { value throws -> ChunkValues in ChunkValues(values: [value]) }))
-        }
+        public static func stream(_ values: some AsyncSequence<any Encodable & Sendable, some Error> & Sendable) -> Self { chunks(values.map { [$0] }) }
 
         public static func chunks<Item: Encodable & Sendable>(_ chunks: some AsyncSequence<[Item], some Error> & Sendable) -> Self {
-            Self(body: .chunks(chunks.map { values throws -> ChunkValues in ChunkValues(values: values) }))
+            Self(body: .chunks(chunks.map { ChunkValues(values: $0) }.mapError { $0 as any Error }))
         }
 
         public static func chunks(_ chunks: some AsyncSequence<[any Encodable & Sendable], some Error> & Sendable) -> Self {
-            Self(body: .chunks(chunks.map { values throws -> ChunkValues in ChunkValues(values: values) }))
+            Self(body: .chunks(chunks.map(ChunkValues.init).mapError { $0 as any Error }))
         }
     }
 
@@ -58,7 +54,7 @@ public struct RPCServer: Service {
         onDrop: @escaping @Sendable (RPCError) -> Void = { _ in }, _ perform: @escaping @Sendable (Request) async throws(Failure) -> Response
     ) {
         serve = { () async throws(RPCError) in
-            let respond: @Sendable (RPCPeer) async throws(RPCError) -> Void = { peer async throws(RPCError) in
+            let respond = { @Sendable (peer: RPCPeer) async throws(RPCError) in
                 try await Self.serve(reading: peer.lines, writing: peer.write, maxConcurrentCalls: maxConcurrentCalls, onDrop: onDrop, perform)
             }
             switch transport {
@@ -84,9 +80,7 @@ public struct RPCServer: Service {
         let runner = Runner(maxConcurrentCalls: maxConcurrentCalls, perform: perform, onDrop: onDrop)
         let failure: RPCError? = await withTaskGroup(of: RPCError?.self) { group in
             group.addTask {
-                let written = await Result { () async throws(RPCError) in
-                    try await RPCError.catching { try await runner.output.compactMap(runner.prepare).forEach { line in try await write(line) } }
-                }
+                let written = await Result { () async throws(RPCError) in try await RPCError.catching { try await runner.output.compactMap(runner.prepare).forEach { line in try await write(line) } } }
                 return switch written {
                 case .success: nil
                 case .failure(let failure): failure
@@ -95,9 +89,7 @@ public struct RPCServer: Service {
             group.addTask {
                 defer { runner.output.finish() }
                 return await withDiscardingTaskGroup { calls in
-                    let read = await Result { () async throws(RPCError) in
-                        try await RPCError.catching { try await lines.forEach { line in await runner.receive(line, addingTo: &calls) } }
-                    }
+                    let read = await Result { () async throws(RPCError) in try await RPCError.catching { try await lines.forEach { line in await runner.receive(line, addingTo: &calls) } } }
                     switch read {
                     case .success:
                         runner.finishInput()
@@ -221,7 +213,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
 
     private func respond(_ id: JSONValue, _ method: String, _ trace: Incoming<Request>.Trace, _ request: Result<Request, AggregateError<Reason>>, ownedBy stop: Deferred<Void>) async {
         let context = traceContext(for: trace)
-        let outcome = await Result { () async throws -> RPCServer.Response in
+        let outcome = await Result { () async throws(any Error) -> RPCServer.Response in
             try await withSpan(method, context: context, ofKind: .server) { span in
                 span.attributes.rpc.system.name = .init(rawValue: "jsonrpc")
                 span.attributes.rpc.method = method
@@ -241,7 +233,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         switch (outcome, Task.isCancelled) {
         case (.success(let response), false):
             switch response.body {
-            case .value(let value): await complete(id) { () throws(RPCError) in try value.map { value throws(RPCError) in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
+            case .value(let value): await complete(id) { () throws(RPCError) in try encodeResult(id, value) }
             case .chunks(let chunks): await stream(id, chunks: chunks, ownedBy: stop)
             }
         case (.failure(let error), false): await complete(id) { () throws(RPCError) in try encodeExit(id, error) }
@@ -284,7 +276,7 @@ private final class Runner<Request: Decodable & Sendable, Failure: Error>: Senda
         }
         switch phase {
         case .streaming:
-            let streamed = await Result { () async throws in
+            let streamed = await Result { () async throws(any Error) in
                 try await chunks.filter { chunk in !chunk.values.isEmpty }.forEach { chunk in
                     try Task.checkCancellation()
                     let data = try Result { () throws(RPCError) in try self.encodeResult(id, chunk, chunk: true) }.mapError(self.encodingDefect).get()

@@ -28,38 +28,38 @@ public abstract partial record ReadoutSource<TValue> where TValue : notnull {
 
     internal IO<TControl> Live<TControl>(Func<TValue, IO<TControl>> build, Func<TControl, TValue, IO<Unit>> show, RowScope scope) where TControl : Control
         => from first in Watched(scope).Map(static watched => watched.Value).Bracket()
-        from control in build(first)
-        from shown in show(control, first)
-        from followed in ViewOps.Loaded(control,
-            from watched in Watched(scope)
-            from post in Mailboxes.Idle<Unit, TValue>(changed => changed.Find(unit).Traverse(state => show(control, state)).As().Map(static _ => unit))
-            from current in post(unit, watched.Value)
-            from attached in watched.Changes.Attach(state => post(unit, state))
-            select unit)
-        select control;
+           from control in build(first)
+           from shown in show(control, first)
+           from followed in ViewOps.Loaded(control,
+               from watched in Watched(scope)
+               from post in Mailboxes.Idle<Unit, TValue>(changed => changed.Find(unit).Traverse(state => show(control, state)).As().Map(static _ => unit))
+               from current in post(unit, watched.Value)
+               from attached in watched.Changes.Attach(state => post(unit, state))
+               select unit)
+           select control;
 }
 
 public sealed record ReadoutRow<TValue>(ReadoutSource<TValue> Source, Func<TValue, string> Format) : IRow<ReadoutRow<TValue>> where TValue : notnull {
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<ReadoutRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<ReadoutRow<TValue>>.Realize(IO<ReadoutRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from live in first.Source.Live(
-            state =>
-                from made in use(() => new Label { Text = first.Format(state), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Wrap = WrapMode.None })
-                from digits in HostTheme.Applied(made, IHostPlatform.Current.Digits(made))
-                select made,
-            (made, state) => latest.Bind(current => IO.lift(() => { made.Text = current.Format(state); })), scope)
-        select new RowCells(live, IO.pure(unit));
+           from live in first.Source.Live(
+               state =>
+                   from made in use(() => new Label { Text = first.Format(state), TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Wrap = WrapMode.None })
+                   from digits in HostTheme.Applied(made, IHostPlatform.Current.Digits(made))
+                   select made,
+               (made, state) => latest.Bind(current => IO.lift(() => { made.Text = current.Format(state); })), scope)
+           select new RowCells(live, IO.pure(unit));
 }
 
 public sealed record ProgressRow<TValue>(ReadoutSource<Loading<TValue>> Source) : IRow<ProgressRow<TValue>> where TValue : notnull {
     public RowShape Shape { get; init; } = RowShape.Inline;
 
-    public static IO<RowCells> Realize(IO<ProgressRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<ProgressRow<TValue>>.Realize(IO<ProgressRow<TValue>> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from live in first.Source.Live(static _ => use(static () => new ProgressBar { MinValue = 0 }), Indicated, scope)
-        select new RowCells(live, IO.pure(unit));
+           from live in first.Source.Live(static _ => use(static () => new ProgressBar { MinValue = 0 }), Indicated, scope)
+           select new RowCells(live, IO.pure(unit));
 
     internal static IO<Unit> Indicated(ProgressBar bar, Loading<TValue> work)
         => IO.lift(() => {
@@ -78,7 +78,7 @@ public sealed record ComputedRow<TRequest, TValue>(TRequest Request, Func<TReque
     where TValue : notnull {
     public RowShape Shape { get; init; } = RowShape.Block;
 
-    public static IO<RowCells> Realize(IO<ComputedRow<TRequest, TValue>> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<ComputedRow<TRequest, TValue>>.Realize(IO<ComputedRow<TRequest, TValue>> latest, LocalizeStringPair label, RowScope scope)
         => Products.Serialized(run =>
         from owned in IO.env
         from held in IO.lift(static () => Ref(Option<(TRequest Request, Guid Run, Loading<TValue> Content)>.None))

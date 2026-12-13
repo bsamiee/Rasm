@@ -80,8 +80,8 @@ public abstract partial record AccessValue {
 
         public Option<Axis> Axis { get; private init; }
 
-        public override string Spoken(CultureInfo culture) =>
-            Axis.Match(
+        public override string Spoken(CultureInfo culture)
+            => Axis.Match(
                 Some: axis => axis.Spoken((float)Value, culture),
                 None: () => string.Create(culture, $"{(Max > Min && double.IsFinite(Value) ? (Value - Min) / (Max - Min) : 0d):P0}"));
     }
@@ -114,8 +114,8 @@ public sealed record Accessible : Monoid<Accessible> {
     public Option<bool> Interrupts { get; init; }
     public Option<ChartDescription> Chart { get; init; }
 
-    public Accessible Combine(Accessible rhs) =>
-        new() {
+    public Accessible Combine(Accessible rhs)
+        => new() {
             Role = Role | rhs.Role,
             Label = Label | rhs.Label,
             Help = Help | rhs.Help,

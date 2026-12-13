@@ -89,8 +89,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         Seq<Either<IGrouping<Key, TRow>, TRow>> roots = Group.Match(
             Some: of => toSeq(Sorted(current).GroupBy(of)).Map(static group => Either.Left<IGrouping<Key, TRow>, TRow>(group)),
             None: () => Sorted(current).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row)));
-        Seq<Either<IGrouping<Key, TRow>, TRow>> Below(Either<IGrouping<Key, TRow>, TRow> item) =>
-            item.Match(Left: static group => toSeq(group), Right: row => Children.Map(children => Sorted(children(row))).IfNone([])).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row));
+        Seq<Either<IGrouping<Key, TRow>, TRow>> Below(Either<IGrouping<Key, TRow>, TRow> item)
+            => item.Match(Left: static group => toSeq(group), Right: row => Children.Map(children => Sorted(children(row))).IfNone([])).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row));
         return Row.Flatten(roots, Below, Itemized, item => !Filter.Terms.IsEmpty || Open.Contains(Itemized(item)), item => item.ToOption().Exists(kept));
     }
 
@@ -131,8 +131,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         }.Grown;
     }
 
-    private Seq<View> Gutter(Option<int> number, int count, CultureInfo culture) =>
-        Numbered ? [CodeView.Number(number, count, culture) with { Role = StyleRole.Gutter, Height = Sizing.Grow.Unit, Sticks = PhysicalAxis.Horizontal }] : [];
+    private Seq<View> Gutter(Option<int> number, int count, CultureInfo culture)
+        => Numbered ? [CodeView.Number(number, count, culture) with { Role = StyleRole.Gutter, Height = Sizing.Grow.Unit, Sticks = PhysicalAxis.Horizontal }] : [];
 
     // --- [CELLS]
 
@@ -161,8 +161,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
     private View Header(Seq<Column<TRow>> shown, int count, CultureInfo culture) {
         Seq<Key> keys = shown.Map(static column => column.Key);
         Seq<View> heads = shown.Map<View>(column => Head(column, culture));
-        View Lined(Seq<View> cells) =>
-            new View.Flex(PhysicalAxis.Horizontal, Gutter(None, count, culture) + cells) { Role = StyleRole.ListRow, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Row } };
+        View Lined(Seq<View> cells)
+            => new View.Flex(PhysicalAxis.Horizontal, Gutter(None, count, culture) + cells) { Role = StyleRole.ListRow, Width = Sizing.Grow.Unit, Accessible = new Accessible { Role = AccessRole.Row } };
         Option<Key> lead = Sort.Head.Map(static entry => entry.Column);
         return Sorted.IsSome || Arranged.IsSome
             ? new View.Overlay(new Part.Choice(keys, new Selection.Many(toHashSet(Sort.Map(static entry => entry.Column))) { Anchor = lead }, edit => Sorted.Filter(_ => edit.Phase == EditPhase.Commit).Match(
@@ -193,8 +193,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         };
     }
 
-    private Option<View> Grip(Column<TRow> column, Func<Edit<Seq<Column<TRow>>>, IO<Unit>> arranged) =>
-        from width in Optional(column.Width as Sizing.Fixed)
+    private Option<View> Grip(Column<TRow> column, Func<Edit<Seq<Column<TRow>>>, IO<Unit>> arranged)
+        => from width in Optional(column.Width as Sizing.Fixed)
         from domain in AxisRange.Validated(width.Limits.Min, float.Min(width.Limits.Max, float.MaxValue)).ToOption()
         let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(domain))
         select new Handles<float>(width.Extent, Points.Scalar(plane, Lens.identity<float>()), Arranging<float>(arranged, extent => Changed(column.Key, held => held with { Width = new Sizing.Fixed(extent) { Limits = width.Limits } }))) {
@@ -206,8 +206,8 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             Align = new UnitPoint(Fraction.MaxValue, Fraction.Half),
         };
 
-    private View.Flex Menu =>
-        new(PhysicalAxis.Vertical, Columns.Map(column => (View)new View.Flex(PhysicalAxis.Horizontal,
+    private View.Flex Menu
+        => new(PhysicalAxis.Vertical, Columns.Map(column => (View)new View.Flex(PhysicalAxis.Horizontal,
             Seq(Arranged.Match(
                 Some: arranged => new Toggle(!column.Hidden, Arranging<bool>(arranged, shown => Changed(column.Key, held => held with { Hidden = !shown }))) { Content = [column.Header] }.Drawn,
                 None: () => column.Header) with {
@@ -230,13 +230,13 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
 
     private HashSet<StyleState> Direction(Key key) => toHashSet(Sort.Find(entry => entry.Column == key).Map(static entry => entry.Descending ? StyleState.Descending : StyleState.Selected).ToSeq());
 
-    private Seq<ColumnSort> Cycled(Key key) =>
-        Sort.Find(entry => entry.Column == key).Match(
+    private Seq<ColumnSort> Cycled(Key key)
+        => Sort.Find(entry => entry.Column == key).Match(
             Some: entry => entry.Descending ? Sort.Filter(held => held.Column != key) : Sort.Map(held => held with { Descending = held.Descending || held.Column == key }),
             None: () => Sort.Add(new ColumnSort(key, Descending: false)));
 
     private Seq<Column<TRow>> Changed(Key key, Func<Column<TRow>, Column<TRow>> change) => Columns.Map(column => column.Key == key ? change(column) : column);
 
-    private static Func<Edit<T>, IO<Unit>> Arranging<T>(Func<Edit<Seq<Column<TRow>>>, IO<Unit>> arranged, Func<T, Seq<Column<TRow>>> columns) =>
-        edit => arranged(edit.Map(columns).As());
+    private static Func<Edit<T>, IO<Unit>> Arranging<T>(Func<Edit<Seq<Column<TRow>>>, IO<Unit>> arranged, Func<T, Seq<Column<TRow>>> columns)
+        => edit => arranged(edit.Map(columns).As());
 }

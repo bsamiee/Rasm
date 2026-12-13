@@ -18,8 +18,8 @@ namespace Rasm.UI;
 public abstract partial record Key {
     private const char Prefix = '#';
 
-    public string Identifier =>
-        Switch(
+    public string Identifier
+        => Switch(
             named: static named => named.Name.StartsWith(Prefix) ? $"{Prefix}{named.Name}" : named.Name,
             ordinal: static ordinal => $"{Prefix}{ordinal.Index}",
             handle: static _ => $"{Prefix}handle");
@@ -57,8 +57,8 @@ public abstract partial record View {
 
     public View Grown => this with { Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit };
 
-    public View Stretched(PhysicalAxis along) =>
-        along.Switch(this, horizontal: static view => view with { Width = Sizing.Grow.Unit, Height = Sizing.Fit.Content }, vertical: static view => view with { Width = Sizing.Fit.Content, Height = Sizing.Grow.Unit });
+    public View Stretched(PhysicalAxis along)
+        => along.Switch(this, horizontal: static view => view with { Width = Sizing.Grow.Unit, Height = Sizing.Fit.Content }, vertical: static view => view with { Width = Sizing.Fit.Content, Height = Sizing.Grow.Unit });
 
     internal static View Divider(PhysicalAxis container) => new Box { Role = StyleRole.Divider, Accessible = new Accessible { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
@@ -68,11 +68,17 @@ public abstract partial record View {
 
     internal bool Inherits => this is Text or Glyph;
 
-    internal Option<View> Inner =>
-        SwitchPartially(@default: static _ => None, overlay: static overlay => Some(overlay.Base), layer: static layer => Some(layer.Content), pin: static pin => Some(pin.Content));
+    internal Option<Option<Text>> NativeSlot
+        => SwitchPartially<Option<Option<Text>>>(
+            @default: static _ => None,
+            text: static text => text.Edited.IsSome ? Some(Some(text)) : None,
+            slot: static _ => Some(Option<Text>.None));
 
-    internal Option<PhysicalAxis> MainAxis =>
-        SwitchPartially(
+    internal Option<View> Inner
+        => SwitchPartially(@default: static _ => None, overlay: static overlay => Some(overlay.Base), layer: static layer => Some(layer.Content), pin: static pin => Some(pin.Content));
+
+    internal Option<PhysicalAxis> MainAxis
+        => SwitchPartially(
             @default: static _ => None,
             flex: static flex => Some(flex.Axis),
             lazy: static lazy => Some(lazy.Axis),

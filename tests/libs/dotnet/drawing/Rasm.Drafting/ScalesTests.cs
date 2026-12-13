@@ -81,8 +81,8 @@ public sealed class ScalesTests {
         Expect.FailedReason(ScaleSeries.Validated([], static s => Some(s.ToString())), DraftingReason.Repeated);
         DrawingScale oneToTen = DrawingScale.Parse("1:10").ThrowIfFail();
         DrawingScale oneToTwenty = DrawingScale.Parse("1:20").ThrowIfFail();
-        ScaleSeries series = ScaleSeries.Validated([oneToTen, oneToTen, oneToTwenty], static s => Some(s.ToString())).ThrowIfFail();
-        Assert.Equal(2, series.Members.Count);
+        ScaleSeries series = ScaleSeries.Validated([oneToTwenty, oneToTen, oneToTwenty], static s => Some(s.ToString())).ThrowIfFail();
+        Assert.Equal([oneToTwenty, oneToTen], series.Members);
     }
 
     // --- [NEAREST]

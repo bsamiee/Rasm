@@ -229,7 +229,12 @@ extension SystemSleep {
         do throws(HostError) {
             let text = try Sysctl.string("kern.wakereason")
             return text.isEmpty ? nil : text
-        } catch where error.reason[case: \.system]?.1 == .noSuchFileOrDirectory { return nil }
+        } catch {
+            return switch error.reason {
+            case .system(_, .noSuchFileOrDirectory): nil
+            default: throw error
+            }
+        }
     }
 
     public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, Never> & Sendable {

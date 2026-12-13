@@ -3,7 +3,7 @@ import { isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms'
 import { isTokenString, tokenize } from '@csstools/css-tokenizer';
 import { type CustomFunction, parseFromTokens } from '@csstools/custom-function-parser';
 import { type MediaFeature, parseCustomMedia } from '@csstools/media-query-list-parser';
-import { Array, Data, Filter, Option } from 'effect';
+import { Array, Data, Filter, HashSet, Option } from 'effect';
 import { AtRule, type ChildNode, Container, Declaration, type Node, type Root, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Value } from '#/ast/value';
@@ -22,7 +22,7 @@ class Registry extends Data.Class<{
     readonly registered: ReadonlyMap<string, { readonly name: string; readonly syntax: Option.Option<string>; readonly initialValue: Option.Option<Declaration>; readonly typed: boolean }>;
     readonly customMedia: ReadonlySet<string>;
     readonly functions: ReadonlyMap<string, readonly CustomFunction[]>;
-    readonly layers: { readonly declared: ReadonlySet<string>; readonly scopes: ReadonlySet<string> };
+    readonly layers: { readonly declared: HashSet.HashSet<readonly string[]>; readonly scopes: HashSet.HashSet<readonly string[]> };
     readonly scrollStateContainer: boolean;
     readonly directionProperties: ReadonlySet<string>;
 }> {
@@ -38,7 +38,9 @@ class Registry extends Data.Class<{
                 return Sheet.propertyNames(property).map((name) => [name, { name, syntax, initialValue, typed }] as const);
             }),
         );
-        const order = atRules.filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined).flatMap((atRule) => Sheet.layerNames(atRule).map((name) => Sheet.layerSteps(atRule, name)));
+        const order = atRules
+            .filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined && Sheet.ancestors(atRule).every((ancestor) => ancestor.type === 'root' || (Sheet.at('layer')(ancestor) && ancestor.params.length > 0)))
+            .flatMap((atRule) => Sheet.layerNames(atRule).map((name) => Sheet.layerSteps(atRule, name)));
         return new Registry({
             customProperties: new Set([
                 ...declarations.values().flatMap((decl) =>
@@ -68,7 +70,7 @@ class Registry extends Data.Class<{
                     .flatMap((atRule) => Option.toArray(Sheet.signature(atRule))),
                 (definition) => definition.getName(),
             ),
-            layers: { declared: new Set(order.flatMap((steps) => steps.slice(1))), scopes: new Set(order.flatMap((steps) => steps.slice(0, -1))) },
+            layers: { declared: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(1).map(({ segments }) => segments))), scopes: HashSet.fromIterable(order.values().flatMap((steps) => steps.slice(0, -1).map(({ segments }) => segments))) },
             scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.idents(decl).has('scroll-state')),
             directionProperties: new Set(declarations.filter((decl) => decl.prop.startsWith('--') && decl.parent instanceof Rule && Option.isSome(Selector.direction(decl.parent))).map((decl) => decl.prop)),
         });
@@ -84,7 +86,7 @@ class Registry extends Data.Class<{
                 each((entry) => entry.functions.values()).flatMap((definitions) => definitions.values()),
                 (definition) => definition.getName(),
             ),
-            layers: { declared: new Set(each((entry) => entry.layers.declared)), scopes: new Set(each((entry) => entry.layers.scopes)) },
+            layers: { declared: HashSet.fromIterable(each((entry) => entry.layers.declared)), scopes: HashSet.fromIterable(each((entry) => entry.layers.scopes)) },
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
             directionProperties: new Set(each((entry) => entry.directionProperties)),
         });
@@ -108,8 +110,8 @@ class Registry extends Data.Class<{
         return Option.fromUndefinedOr(this.registered.get(name));
     }
 
-    unorderedLayer(steps: Array.NonEmptyReadonlyArray<string>): Option.Option<string> {
-        return Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => this.layers.scopes.has(scope) && !this.layers.declared.has(layer)).pipe(Option.map(([, layer]) => layer));
+    unorderedLayer(steps: ReturnType<typeof Sheet.layerSteps>): Option.Option<string> {
+        return Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => HashSet.has(this.layers.scopes, scope.segments) && !HashSet.has(this.layers.declared, layer.segments)).pipe(Option.map(([, layer]) => layer.label));
     }
 }
 
@@ -221,8 +223,18 @@ class Sheet extends Data.Class<{
         );
     }
 
-    static layerSteps(atRule: AtRule, name: LayerName): Array.NonEmptyReadonlyArray<string> {
-        return Array.scan(name.segments(), Option.match(Sheet.layerOf(atRule), { onNone: () => '', onSome: (parent) => parent.name() }), (path, segment) => (path.length === 0 ? segment : `${path}.${segment}`));
+    static layerSteps(atRule: AtRule, name: LayerName) {
+        const parent = Option.getOrUndefined(Sheet.layerOf(atRule));
+        return Array.map(
+            Array.prepend(
+                name.segments().map((_, index) => {
+                    const tail = name.slice(0, index + 1);
+                    return parent?.concat(tail) ?? tail;
+                }),
+                parent,
+            ),
+            (layer) => ({ segments: layer?.segments() ?? [], label: layer?.name() ?? '' }),
+        );
     }
 
     static isWithinLayer(node: Node, layers: ReadonlySet<string>): boolean {

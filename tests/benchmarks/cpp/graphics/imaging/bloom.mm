@@ -28,9 +28,9 @@ constexpr std::array downsamples{Bloom_downsample{.weighted = 1U}, Bloom_downsam
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto extents_of(Extent extent, std::size_t levels) -> std::vector<Extent> {
-    return std::views::iota(0UZ, levels) | std::views::transform([extent](std::size_t level) {
-        return std::ranges::fold_left(std::views::iota(0UZ, level + 1U), extent, [](Extent held, std::size_t) { return held.halved(); });
-    }) | std::ranges::to<std::vector>();
+    return std::views::iota(0UZ, levels)
+           | std::views::transform([extent](std::size_t level) { return std::ranges::fold_left(std::views::iota(0UZ, level + 1U), extent, [](Extent held, std::size_t) { return held.halved(); }); })
+           | std::ranges::to<std::vector>();
 }
 
 auto planes_of(const Compute_harness& harness, std::span<const Extent> extents) {
@@ -63,31 +63,24 @@ auto planes_of(const Compute_harness& harness, std::span<const Extent> extents) 
                 const auto frame = [&](id<MTLTexture> source) {
                     const auto finer = [&](std::size_t at) { return at == 0U ? source : pyramid[at - 1U]; };
                     const auto blended = [&](std::size_t at) { return at == 0U ? target : at == levels ? pyramid[levels - 1U] : blends[at - 1U]; };
-                    auto steps = std::views::indices(levels) | std::views::transform([&](std::size_t at) {
-                        return Step{Dispatch{
-                            .entry = "bloom_downsample",
-                            .grid = extents[at].size(),
-                            .buffers = {{.index = 0, .buffer = downsampled, .offset = (at == 0U ? 0U : 1U) * sizeof(Bloom_downsample)}},
-                            .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = finer(at)}},
-                        }};
+                    return std::views::indices(2U * levels) | std::views::transform([&](std::size_t pass) -> Step {
+                        const auto at = pass < levels ? pass : 2U * levels - 1U - pass;
+                        return pass < levels ? Dispatch{.entry = "bloom_downsample",
+                                                   .grid = extents[at].size(),
+                                                   .buffers = {{.index = 0, .buffer = downsampled, .offset = (at == 0U ? 0U : 1U) * sizeof(Bloom_downsample)}},
+                                                   .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = finer(at)}}}
+                                             : Dispatch{.entry = "bloom_merge",
+                                                   .grid = size(at).size(),
+                                                   .buffers = {{.index = 0, .buffer = merged, .offset = at * sizeof(Bloom_merge)}},
+                                                   .textures = {{.index = 0, .texture = blended(at)}, {.index = 1, .texture = finer(at)}, {.index = 2, .texture = blended(at + 1U)}}};
                     }) | std::ranges::to<std::vector>();
-                    steps.append_range(std::views::indices(levels) | std::views::reverse | std::views::transform([&](std::size_t at) {
-                        return Step{Dispatch{
-                            .entry = "bloom_merge",
-                            .grid = size(at).size(),
-                            .buffers = {{.index = 0, .buffer = merged, .offset = at * sizeof(Bloom_merge)}},
-                            .textures = {{.index = 0, .texture = blended(at)}, {.index = 1, .texture = finer(at)}, {.index = 2, .texture = blended(at + 1U)}},
-                        }};
-                    }));
-                    return steps;
                 };
                 const auto texel = [](std::size_t at) { return at == 0U ? texel_bytes : half_texel_bytes; };
                 return Workload{
                     .frames = {frame(first), frame(second)},
                     .output = target,
-                    .bytes = std::ranges::fold_left(std::views::indices(levels), 0UZ, [&](std::size_t sum, std::size_t at) {
-                        return sum + (size(at).pixels() * texel(at) * 3U) + (extents[at].pixels() * half_texel_bytes * 2U);
-                    }),
+                    .bytes = std::ranges::fold_left(
+                        std::views::indices(levels), 0UZ, [&](std::size_t sum, std::size_t at) { return sum + (size(at).pixels() * texel(at) * 3U) + (extents[at].pixels() * half_texel_bytes * 2U); }),
                     .complexity = extent.pixels(),
                 };
             });

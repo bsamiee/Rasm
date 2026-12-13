@@ -287,7 +287,7 @@ disallowed-methods          = [
 
     # --- [ASYNC_TASKS]
 
-    { path = "tokio::task::block_in_place", replacement = "tokio::task::spawn_blocking", reason = "Stalls futures joined in the calling task and panics on a current-thread runtime" },
+    { path = "tokio::task::block_in_place", replacement = "tokio::task::spawn_blocking", reason = "Stalls futures joined in the calling task and panics on a current-thread runtime", allow-invalid = true },
     { path = "futures::future::try_join", replacement = "futures::future::join", reason = "Drops other results on first error" },
     { path = "futures::future::try_join3", replacement = "futures::future::join3", reason = "Drops other results on first error" },
     { path = "futures::future::try_join4", replacement = "futures::future::join4", reason = "Drops other results on first error" },

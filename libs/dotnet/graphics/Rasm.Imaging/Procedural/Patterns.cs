@@ -25,8 +25,8 @@ public sealed partial class GridPattern {
 }
 
 public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band) {
-    public Fin<BrickPattern> Fitted(Matrix3x2 frame, PixelExtent extent) =>
-        new Vector2(extent.Width - 1, extent.Height - 1) switch {
+    public Fin<BrickPattern> Fitted(Matrix3x2 frame, PixelExtent extent)
+        => new Vector2(extent.Width - 1, extent.Height - 1) switch {
             var last => Fault.Unless(
                     Fits(new Vector3(frame.M12, frame.M22, frame.M32), last, RowHeight, 0f)
                         && Fits(new Vector3(frame.M11, frame.M21, frame.M31), last, BrickWidth, Offset)

@@ -1,5 +1,5 @@
 import { type CDPSession, expect, type Frame, type Page, type Worker } from '@playwright/test';
-import { Array, Cause, Effect, Number, Option, Schedule, UndefinedOr } from 'effect';
+import { Array, Cause, Effect, Number, Option, Record, Schedule, UndefinedOr } from 'effect';
 import type { Extension } from '#/playwright/extension';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -44,11 +44,10 @@ const measurePage = Effect.fnUntraced(function* (page: Page, session: CDPSession
     yield* Effect.promise(() => session.send('HeapProfiler.collectGarbage'));
     yield* Effect.promise(() => session.send('HeapProfiler.collectGarbage'));
     const [{ usedSize }, { metrics }, nodes] = yield* Effect.all([Effect.promise(() => session.send('Runtime.getHeapUsage')), Effect.promise(() => session.send('Performance.getMetrics')), piercedDom(session)]);
-    const metric = (name: string) => metrics.find((entry) => entry.name === name)?.value ?? 0;
+    const counters = yield* Effect.all(Record.map({ nodes: 'Nodes', listeners: 'JSEventListeners' }, (name) => Option.fromUndefinedOr(metrics.find((entry) => entry.name === name)?.value).pipe(Effect.fromOption(() => new Cause.NoSuchElementError(`Chromium reported no ${name} performance metric`)))));
     return {
         usedSize,
-        nodes: metric('Nodes'),
-        listeners: metric('JSEventListeners'),
+        ...counters,
         popovers: nodes.filter((node) => hasAttr(node, 'popover')).length,
         iframes: nodes.filter(({ nodeName }) => nodeName === 'IFRAME').length,
         shadowHosts: nodes.filter(({ shadowRoots }) => (shadowRoots?.length ?? 0) > 0).length,
@@ -93,36 +92,31 @@ const waitFrames = (page: Page) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Budgets = {
-    assertZeroCls: (page: Page, action: () => Promise<unknown> = () => Promise.resolve()) =>
+    assertStableLayout: (page: Page, action: () => Promise<unknown>) =>
         Effect.gen(function* () {
-            yield* Effect.promise(() =>
-                page.evaluate(() => {
-                    const entries = new Set<PerformanceEntry>();
-                    const observer = new PerformanceObserver((list) => {
-                        list.getEntries().forEach((entry) => {
-                            entries.add(entry);
+            const monitor = yield* Effect.acquireDisposable(
+                Effect.promise(() =>
+                    page.evaluateHandle(() => {
+                        const entries = new Set<PerformanceEntry>();
+                        const observer = new PerformanceObserver((list) => {
+                            list.getEntries().forEach((entry) => {
+                                entries.add(entry);
+                            });
                         });
-                    });
-                    observer.observe({ type: 'layout-shift', buffered: true });
-                    Reflect.set(globalThis, Symbol.for('@rasm/testing/cls'), () => {
-                        const recorded = [...entries, ...observer.takeRecords()];
-                        observer.disconnect();
-                        return recorded.reduce<number>((sum, entry) => sum + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0);
-                    });
-                }),
+                        observer.observe({ type: 'layout-shift' });
+                        return {
+                            supported: PerformanceObserver.supportedEntryTypes.includes('layout-shift'),
+                            total: () => [...entries, ...observer.takeRecords()].reduce((sum, entry) => sum + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0),
+                            disconnect: () => observer.disconnect(),
+                        };
+                    }),
+                ),
             );
+            yield* Effect.addFinalizer(() => Effect.ignoreCause(Effect.promise(() => monitor.evaluate(({ disconnect }) => disconnect()))));
             yield* Effect.promise(action);
             yield* waitFrames(page);
-            const total = yield* Effect.promise(() =>
-                page.evaluate(() => {
-                    const key = Symbol.for('@rasm/testing/cls');
-                    const settle: unknown = Reflect.get(globalThis, key);
-                    Reflect.deleteProperty(globalThis, key);
-                    return typeof settle === 'function' ? globalThis.Number(Reflect.apply(settle, undefined, [])) : 0;
-                }),
-            );
-            expect(total, 'cumulative layout shift').toBe(0);
-        }).pipe(Effect.runPromise),
+            expect(yield* Effect.promise(() => monitor.evaluate(({ supported, total }) => ({ supported, score: total() }))), 'host page layout shift during the action').toEqual({ supported: true, score: 0 });
+        }).pipe(Effect.scoped, Effect.runPromise),
 
     assertCompositorOnly: (target: Page | Frame) =>
         Effect.gen(function* () {

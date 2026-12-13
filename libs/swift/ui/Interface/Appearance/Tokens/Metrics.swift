@@ -143,6 +143,107 @@ public struct CornerRadii: Codable, Hashable, Sendable {
     }
 }
 
+public struct ControlMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var focusRingWidth: CGFloat
+    public var increasedContrastFocusRingWidth: CGFloat
+    public var validationBorderMultiplier: CGFloat
+    public var disabledOpacity: Double
+    public var inactiveOpacity: Double
+    public var subtleOpacity: Double
+    public var dimmedOpacity: Double
+    public var pressScaleFactor: CGFloat
+    public var dirtyIndicatorSize: CGFloat
+    public var fieldVerticalInset: CGFloat
+    public var pageIndicatorActiveDiameter: CGFloat
+    public var pageIndicatorInactiveDiameter: CGFloat
+    public var pageIndicatorClippedDiameter: CGFloat
+    public var pageIndicatorHitTarget: CGFloat
+    public var togglePillFontScale: CGFloat
+
+    public init(
+        focusRingWidth: CGFloat = 2, increasedContrastFocusRingWidth: CGFloat = 3, validationBorderMultiplier: CGFloat = 1.5, disabledOpacity: Double = 0.45, inactiveOpacity: Double = 0.65,
+        subtleOpacity: Double = 0.15, dimmedOpacity: Double = 0.35, pressScaleFactor: CGFloat = 0.98, dirtyIndicatorSize: CGFloat = 6, fieldVerticalInset: CGFloat = 6,
+        pageIndicatorActiveDiameter: CGFloat = 9, pageIndicatorInactiveDiameter: CGFloat = 7, pageIndicatorClippedDiameter: CGFloat = 4, pageIndicatorHitTarget: CGFloat = 22,
+        togglePillFontScale: CGFloat = 1
+    ) {
+        self.focusRingWidth = sanitizedMetric(focusRingWidth, fallback: 2)
+        self.increasedContrastFocusRingWidth = sanitizedMetric(increasedContrastFocusRingWidth, fallback: 3)
+        self.validationBorderMultiplier = sanitizedMetric(validationBorderMultiplier, fallback: 1.5)
+        self.disabledOpacity = sanitizedUnit(disabledOpacity, fallback: 0.45)
+        self.inactiveOpacity = sanitizedUnit(inactiveOpacity, fallback: 0.65)
+        self.subtleOpacity = sanitizedUnit(subtleOpacity, fallback: 0.15)
+        self.dimmedOpacity = sanitizedUnit(dimmedOpacity, fallback: 0.35)
+        self.pressScaleFactor = pressScaleFactor.isFinite && pressScaleFactor > 0 ? pressScaleFactor : 0.98
+        self.dirtyIndicatorSize = sanitizedMetric(dirtyIndicatorSize, fallback: 6)
+        self.fieldVerticalInset = sanitizedMetric(fieldVerticalInset, fallback: 6)
+        self.pageIndicatorActiveDiameter = sanitizedMetric(pageIndicatorActiveDiameter, fallback: 9)
+        self.pageIndicatorInactiveDiameter = sanitizedMetric(pageIndicatorInactiveDiameter, fallback: 7)
+        self.pageIndicatorClippedDiameter = sanitizedMetric(pageIndicatorClippedDiameter, fallback: 4)
+        self.pageIndicatorHitTarget = sanitizedMetric(pageIndicatorHitTarget, fallback: 22)
+        self.togglePillFontScale = togglePillFontScale.isFinite && togglePillFontScale > 0 ? togglePillFontScale : 1
+    }
+
+    public func focusRingWidth(for contrast: ColorSchemeContrast) -> CGFloat { contrast == .increased ? increasedContrastFocusRingWidth : focusRingWidth }
+}
+
+public struct PanelMetrics: Codable, Hashable, Sendable {
+    public static let standard = Self()
+
+    public var fallbackWidth: CGFloat
+    public var fallbackHeight: CGFloat
+    public var popoverMinWidth: CGFloat
+    public var popoverDefaultWidth: CGFloat
+    public var contextMenuVerticalOffset: CGFloat
+    public var dialogMinWidth: CGFloat
+    public var dialogMaxWidth: CGFloat
+    public var promptMinWidth: CGFloat
+    public var promptMaxWidth: CGFloat
+    public var choiceMinWidth: CGFloat
+    public var choiceMaxWidth: CGFloat
+    public var choiceMaxHeight: CGFloat
+    public var drawerGripLength: CGFloat
+    public var drawerGripThickness: CGFloat
+    public var drawerGripDepth: CGFloat
+    public var drawerDismissVelocity: CGFloat
+    public var sidebarDefaultWidth: CGFloat
+    public var commandPaletteMaxWidth: CGFloat
+    public var commandPaletteMaxHeight: CGFloat
+
+    public var fallbackSize: CGSize { CGSize(width: fallbackWidth, height: fallbackHeight) }
+    public var dialogWidthRange: ClosedRange<CGFloat> { dialogMinWidth...max(dialogMinWidth, dialogMaxWidth) }
+    public var promptWidthRange: ClosedRange<CGFloat> { promptMinWidth...max(promptMinWidth, promptMaxWidth) }
+    public var choiceWidthRange: ClosedRange<CGFloat> { choiceMinWidth...max(choiceMinWidth, choiceMaxWidth) }
+
+    public init(
+        fallbackWidth: CGFloat = 320, fallbackHeight: CGFloat = 240, popoverMinWidth: CGFloat = 220, popoverDefaultWidth: CGFloat = 320, contextMenuVerticalOffset: CGFloat = 4,
+        dialogMinWidth: CGFloat = 280, dialogMaxWidth: CGFloat = 420, promptMinWidth: CGFloat = 300, promptMaxWidth: CGFloat = 440, choiceMinWidth: CGFloat = 280, choiceMaxWidth: CGFloat = 460,
+        choiceMaxHeight: CGFloat = 320, drawerGripLength: CGFloat = 28, drawerGripThickness: CGFloat = 4, drawerGripDepth: CGFloat = 24, drawerDismissVelocity: CGFloat = 320,
+        sidebarDefaultWidth: CGFloat = 220, commandPaletteMaxWidth: CGFloat = 560, commandPaletteMaxHeight: CGFloat = 360
+    ) {
+        self.fallbackWidth = sanitizedMetric(fallbackWidth, fallback: 320)
+        self.fallbackHeight = sanitizedMetric(fallbackHeight, fallback: 240)
+        self.popoverMinWidth = sanitizedMetric(popoverMinWidth, fallback: 220)
+        self.popoverDefaultWidth = sanitizedMetric(popoverDefaultWidth, fallback: 320)
+        self.contextMenuVerticalOffset = sanitizedMetric(contextMenuVerticalOffset, fallback: 4)
+        self.dialogMinWidth = sanitizedMetric(dialogMinWidth, fallback: 280)
+        self.dialogMaxWidth = sanitizedMetric(dialogMaxWidth, fallback: 420)
+        self.promptMinWidth = sanitizedMetric(promptMinWidth, fallback: 300)
+        self.promptMaxWidth = sanitizedMetric(promptMaxWidth, fallback: 440)
+        self.choiceMinWidth = sanitizedMetric(choiceMinWidth, fallback: 280)
+        self.choiceMaxWidth = sanitizedMetric(choiceMaxWidth, fallback: 460)
+        self.choiceMaxHeight = sanitizedMetric(choiceMaxHeight, fallback: 320)
+        self.drawerGripLength = sanitizedMetric(drawerGripLength, fallback: 28)
+        self.drawerGripThickness = sanitizedMetric(drawerGripThickness, fallback: 4)
+        self.drawerGripDepth = sanitizedMetric(drawerGripDepth, fallback: 24)
+        self.drawerDismissVelocity = sanitizedMetric(drawerDismissVelocity, fallback: 320)
+        self.sidebarDefaultWidth = sanitizedMetric(sidebarDefaultWidth, fallback: 220)
+        self.commandPaletteMaxWidth = sanitizedMetric(commandPaletteMaxWidth, fallback: 560)
+        self.commandPaletteMaxHeight = sanitizedMetric(commandPaletteMaxHeight, fallback: 360)
+    }
+}
+
 public struct Elevation: Codable, Hashable, Sendable {
     public enum Level: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case flat
@@ -235,7 +336,28 @@ private func isValidMetric(_ value: CGFloat) -> Bool { value.isFinite && value >
 
 private func sanitizedMetric(_ value: CGFloat, fallback: CGFloat) -> CGFloat { isValidMetric(value) ? value : fallback }
 
+private func sanitizedUnit(_ value: Double, fallback: Double) -> Double { value.isFinite ? min(max(value, 0), 1) : fallback }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry public var containerCornerRadii: RectangleCornerRadii = RectangleCornerRadii()
+}
+
+private struct ConcentricScrollIndicatorsModifier: ViewModifier {
+    @Environment(\.containerCornerRadii) private var radii
+
+    let edges: Edge.Set
+
+    func body(content: Content) -> some View {
+        let top = edges.contains(.top) ? max(0, radii.topTrailing) : 0
+        let bottom = edges.contains(.bottom) ? max(0, radii.bottomTrailing) : 0
+        let leading = edges.contains(.leading) ? max(0, radii.bottomLeading) : 0
+        let trailing = edges.contains(.trailing) ? max(0, radii.bottomTrailing) : 0
+        return content.contentMargins(.top, top, for: .scrollIndicators).contentMargins(.bottom, bottom, for: .scrollIndicators).contentMargins(.leading, leading, for: .scrollIndicators)
+            .contentMargins(.trailing, trailing, for: .scrollIndicators)
+    }
+}
 
 private struct HairlineBorderModifier<Border: View>: ViewModifier {
     @Environment(\.pixelLength) private var pixelLength
@@ -253,6 +375,10 @@ private struct HairlineBorderModifier<Border: View>: ViewModifier {
 }
 
 extension View {
+    public func containerCornerRadii(_ radii: RectangleCornerRadii) -> some View { environment(\.containerCornerRadii, radii) }
+
+    public func concentricScrollIndicators(edges: Edge.Set = .vertical) -> some View { modifier(ConcentricScrollIndicatorsModifier(edges: edges)) }
+
     public func hairlineBorder(_ style: some ShapeStyle, in shape: some InsettableShape, widthMultiplier: CGFloat = 1.0) -> some View {
         modifier(HairlineBorderModifier(widthMultiplier: widthMultiplier) { shape.strokeBorder(style, lineWidth: $0) })
     }

@@ -47,18 +47,18 @@ public class PassGraphBenchmarks : FramePassBenchmarks {
     [GlobalSetup(Target = nameof(EncodeCached))]
     public void PrepareCached() {
         Start(Chained(MetalFixtures.Data(Size.Extent, MetalFixtures.Plate(Size.Extent, 203u))), [MetalFixtures.Frame(MetalFixtures.Texel, [], Size.Extent)]);
-        _allocated = (ulong)MetalFixtures.Device.CurrentAllocatedSize;
+        _allocated = MetalFixtures.Device.CurrentAllocatedSize;
     }
 
     [Benchmark]
     [BenchmarkCategory(NativeMemoryDiagnoser.StableFootprint)]
     public MTLCommandBufferStatus EncodeCached() => Ring.Submit();
 
-    private protected override Unit Verified() =>
-        _allocated.Iter(static before => DigestValidator.Require("Metal.TexturePool.NoGrowth", (ulong)MetalFixtures.Device.CurrentAllocatedSize <= before));
+    private protected override Unit Verified()
+        => _allocated.Iter(static before => DigestValidator.Require("Metal.TexturePool.NoGrowth", MetalFixtures.Device.CurrentAllocatedSize <= before));
 
-    private PixelPass Chained(PixelPass input) =>
-        toSeq(Enumerable.Range(0, Stages)).Fold(input, (pass, stage) => (Regime, stage % 3) switch {
+    private PixelPass Chained(PixelPass input)
+        => toSeq(Enumerable.Range(0, Stages)).Fold(input, (pass, stage) => (Regime, stage % 3) switch {
             (PassGraphRegime.Filtered, 2) => new PixelPass.Filtered(pass, new ImageFilter.Gaussian(1.25d, WrapMode.Clamp)),
             _ => new PixelPass.Point(pass, s_steps[stage % s_steps.Count]),
         });

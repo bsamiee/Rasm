@@ -1,4 +1,5 @@
 import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import stylelint from 'stylelint';
@@ -52,21 +53,16 @@ describe('stylelint-taraz/theme-loader', () => {
         expect(invalidResult.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['taraz/no-unknown-references', 'taraz/no-unknown-references', 'taraz/no-unknown-references']);
     });
 
-    it('merges symbols across multiple referenceFiles without dropping definitions', async () => {
+    it('renders each resolved theme file and merges its symbols', async () => {
         using scratch = mkdtempDisposableSync(join(tmpdir(), 'stylelint-taraz-multi-'));
-        const themeA = join(scratch.path, 'tokens.ts');
-        const themeB = join(scratch.path, 'media.ts');
-        writeFileSync(themeA, 'export default {};\n', 'utf-8');
-        writeFileSync(themeB, 'export default {};\n', 'utf-8');
-
-        const refA = themeReference(themeA, () => Promise.resolve('@layer tokens { :root { --brand: oklch(50% 0.15 260deg); } }'));
-        const refB = themeReference(themeB, () => Promise.resolve('@custom-media --wide (width >= 60rem); @function --double(--n <number>) { result: calc(var(--n) * 2); }'));
+        writeFileSync(join(scratch.path, 'tokens.theme'), '@layer tokens { :root { --brand: oklch(50% 0.15 260deg); } }', 'utf-8');
+        writeFileSync(join(scratch.path, 'media.theme'), '@custom-media --wide (width >= 60rem); @function --double(--n <number>) { result: calc(var(--n) * 2); }', 'utf-8');
 
         const result = await stylelint.lint({
             code: '@layer components { @media (--wide) { .card { color: var(--brand); z-index: --double(2); } } }',
             config: {
                 plugins: [...taraz.plugins],
-                referenceFiles: [refA, refB],
+                referenceFiles: [themeReference(join(scratch.path, '*.theme'), (file) => readFile(file, 'utf-8'))],
                 rules: { 'taraz/no-unknown-references': true },
             },
         });

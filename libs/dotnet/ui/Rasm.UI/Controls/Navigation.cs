@@ -34,8 +34,8 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
         }
     }
 
-    internal static View Overflow(Seq<Key> hidden, Part.Choice choice, Func<Key, View> face) =>
-        Picker.Dropdown(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Overflow, Align = UnitPoint.Center }]) { Role = StyleRole.Button },
+    internal static View Overflow(Seq<Key> hidden, Part.Choice choice, Func<Key, View> face)
+        => Picker.Dropdown(new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Overflow, Align = UnitPoint.Center }]) { Role = StyleRole.Button },
             choice.Drawn(hidden,
                 key => face(key) switch { var row => row with { Width = Sizing.Grow.Unit, Accessible = row.Accessible.Combine(new Accessible { Role = AccessRole.MenuItem }) } },
                 static rows => new View.Flex(PhysicalAxis.Vertical, rows) { Role = StyleRole.Menu, Accessible = new Accessible { Role = AccessRole.Menu } })) with {
@@ -47,8 +47,8 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
         return Items.Filter(kept.Contains);
     }
 
-    private View Strip(Seq<Key> shown, bool iconic, Seq<Key> hidden) =>
-        new Part.Choice(shown.Filter(Enabled), Value, Selected) {
+    private View Strip(Seq<Key> shown, bool iconic, Seq<Key> hidden)
+        => new Part.Choice(shown.Filter(Enabled), Value, Selected) {
             Reorder = hidden.IsEmpty && shown.ForAll(Enabled) ? Edited : None,
             Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)),
         } switch {
@@ -65,8 +65,8 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
                 }),
         };
 
-    private Seq<View> Faced(Key key, bool iconic) =>
-        Face.Match(
+    private Seq<View> Faced(Key key, bool iconic)
+        => Face.Match(
             Some: face => Seq(face(key)),
             None: () => Panel.Icon(Glyph.Map(glyph => glyph(key))) + (iconic ? [] : Seq<View>(new View.Text([Label(key)]) { MaxLines = 1, Align = UnitPoint.Center })));
 }
@@ -74,8 +74,8 @@ public sealed record Tabs(Seq<Key> Items, Option<Key> Value, Func<Key, string> L
 public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, IO<Unit>> Pressed) {
     private static readonly View s_separator = new View.Box { Role = StyleRole.Chevron, Align = UnitPoint.Center };
 
-    public View Drawn =>
-        new View.Choice(PhysicalAxis.Horizontal, toSeq(Range(0, int.Max(1, Path.Count - 1))).Map(hidden => (View)new View.Flex(PhysicalAxis.Horizontal,
+    public View Drawn
+        => new View.Choice(PhysicalAxis.Horizontal, toSeq(Range(0, int.Max(1, Path.Count - 1))).Map(hidden => (View)new View.Flex(PhysicalAxis.Horizontal,
             hidden is 0
                 ? Path.Map(Segment)
                 : toSeq(Enumerable.Take(Path.Skip(1), hidden)) switch {
@@ -84,8 +84,8 @@ public sealed record Breadcrumb(Seq<Key> Path, Func<Key, View> Face, Func<Key, I
             States = [StyleState.Borderless],
         };
 
-    private View Segment(Key key) =>
-        Face(key) switch {
+    private View Segment(Key key)
+        => Face(key) switch {
             var face => new View.Flex(PhysicalAxis.Horizontal,
                 Seq(new Part.Press(_ => Pressed(key)).Drawn(face with { Role = face.Role | Some(StyleRole.Button), States = Path.Last == Some(key) ? face.States.TryAdd(StyleState.Selected) : face.States }))
                 + (Path.Last == Some(key) ? [] : Seq(s_separator))) {
@@ -125,8 +125,8 @@ public sealed record Steps(Seq<Step> Pages, Key Current, Func<Edit<Key>, IO<Unit
             };
     }
 
-    private static View.Flex Marker(Step page, int index, bool done, CultureInfo culture) =>
-        new(PhysicalAxis.Horizontal, [
+    private static View.Flex Marker(Step page, int index, bool done, CultureInfo culture)
+        => new(PhysicalAxis.Horizontal, [
             Panel.StatusGlyph(done ? [StyleState.Success] : []).IfNone(() => new View.Text([(index + 1).ToString(culture)]) { Role = StyleRole.Caption, Align = UnitPoint.Center }),
             new View.Flex(PhysicalAxis.Vertical,
                 Seq<View>(new View.Text([page.Title]) { MaxLines = 1 })

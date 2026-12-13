@@ -2,12 +2,12 @@ internal import AppKit
 internal import Color
 internal import CustomDump
 internal import Foundation
-@testable internal import Interface
-internal import SnapshotTesting
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
 internal import TestingSupport
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,31 +32,17 @@ internal import TestingSupport
             Text(verbatim: "Status Footer")
         }
 
-        let environment = ViewSnapshotEnvironment.deterministic
-        let shortHost = environment.hostingView(for: shortPanel, layout: .sizeThatFits)
-        let cappedHost = environment.hostingView(for: cappedPanel, layout: .sizeThatFits)
-        let relayHost = environment.hostingView(for: contentAndFooterPanel, layout: .sizeThatFits)
+        let renderer = ViewRendering()
+        let shortHost = renderer.host(shortPanel)
+        let cappedHost = renderer.host(cappedPanel)
+        let relayHost = renderer.host(contentAndFooterPanel)
 
         let shortHeight = shortHost.fittingSize.height
         let cappedHeight = cappedHost.fittingSize.height
         let relayHeight = relayHost.fittingSize.height
-        let shortInRange = shortHeight > 0 && shortHeight < 300
-        let cappedInRange = cappedHeight <= 121
-        let relayInRange = relayHeight > 0 && relayHeight < 200
-        #expect(shortInRange)
-        #expect(cappedInRange)
-        #expect(relayInRange)
-    }
-
-    @MainActor @Test func cardGroupBoxStyleRendersHeadlessly() {
-        let card = GroupBox {
-            Text(verbatim: "Card body")
-        } label: {
-            Text(verbatim: "Card title")
-        }.groupBoxStyle(.card())
-
-        let image = ViewSnapshotEnvironment.deterministic.renderImage(of: card, layout: .fixed(width: 240, height: 100))
-        expectNoDifference(image.size, CGSize(width: 240, height: 100))
+        #expect((1..<300).contains(shortHeight))
+        #expect((119...121).contains(cappedHeight))
+        #expect((1..<200).contains(relayHeight))
     }
 
     @MainActor @Test func dateControlCalendarMathAndRangeSelectionAreDeterministic() throws {
@@ -93,12 +79,6 @@ internal import TestingSupport
         expectNoDifference(DateSelectionMath.dayPosition(of: tenthDay, in: secondTap.range, calendar: calendar), .rangeMiddle)
         expectNoDifference(DateSelectionMath.dayPosition(of: fifteenthDay, in: secondTap.range, calendar: calendar), .rangeEnd)
         expectNoDifference(DateSelectionMath.dayPosition(of: dec2024.firstDate(in: calendar), in: secondTap.range, calendar: calendar), .unselected)
-
-        var selectedRange = secondTap.range
-        let binding = Binding(get: { selectedRange }, set: { updated in selectedRange = updated })
-        let control = DateControl("Dates", selection: .range(binding), in: firstDay...fifteenthDay, referenceToday: firstDay).environment(\.calendar, calendar)
-        let image = ViewSnapshotEnvironment.deterministic.renderImage(of: control, layout: .fixed(width: 280, height: 280))
-        expectNoDifference(image.size, CGSize(width: 280, height: 280))
     }
 
     @MainActor @Test func optionSelectionEnforcesSingleOptionalAndLimitedMultipleInvariants() {
@@ -131,11 +111,6 @@ internal import TestingSupport
         expectNoDifference(multiValue, ["b"])
         multi.clear()
         #expect(multiValue.isEmpty)
-
-        let items = [OptionItem(id: "a", title: "Alpha", subtitle: "First"), OptionItem(id: "b", title: "Beta", subtitle: "Second")]
-        let control = OptionControl("Options", items: items, selection: multi, presentation: .inlineList(searchable: true, maxHeight: 160))
-        let image = ViewSnapshotEnvironment.deterministic.renderImage(of: control, layout: .fixed(width: 260, height: 200))
-        expectNoDifference(image.size, CGSize(width: 260, height: 200))
     }
 
     @MainActor @Test func navigationCheckpointIsolatesTypesStacksHandlersAndRespectsLocks() throws {
@@ -222,24 +197,19 @@ internal import TestingSupport
         expectNoDifference(root.returnTo(intCheckpoint, value: 6), .checkpointNotFound)
     }
 
-    @MainActor @Test func guidedFlowRendersSingleAndMultiStepConfigurationsHeadlessly() {
+    @MainActor @Test(arguments: [1, 3]) func guidedFlowShowsTheSelectedStep(stepCount: Int) {
         let steps = [
             GuidedStep(id: "welcome", title: "Welcome", subtitle: "Get started", systemImage: "sparkles"),
             GuidedStep(id: "configure", title: "Configure", subtitle: "Optional setup", isOptional: true), GuidedStep(id: "finish", title: "Finish", canAdvance: true)
         ]
-        var current = "welcome"
-        let binding = Binding(get: { current }, set: { updated in current = updated })
-        let flow = GuidedFlow(steps: steps, currentStepID: binding, onFinish: { _ in }) { step in Text(step.title) }
-        let singleFlow = GuidedFlow(steps: [steps[0]], currentStepID: .constant("welcome"), onFinish: { _ in }) { step in Text(step.title) }
-
-        let environment = ViewSnapshotEnvironment.deterministic
-        let multiImage = environment.renderImage(of: flow, layout: .fixed(width: 420, height: 300))
-        let singleImage = environment.renderImage(of: singleFlow, layout: .fixed(width: 420, height: 220))
-
-        expectNoDifference(multiImage.size, CGSize(width: 420, height: 300))
-        expectNoDifference(singleImage.size, CGSize(width: 420, height: 220))
-        let outcomesDistinct = GuidedFlowOutcome.completed != GuidedFlowOutcome.dismissed
-        #expect(outcomesDistinct)
+        let selected = steps[stepCount - 1]
+        var seen: Set<String> = []
+        let flow = GuidedFlow(steps: Array(steps.prefix(stepCount)), currentStepID: .constant(selected.id)) { _ in
+        } content: { step in
+            Text(step.title).onAppear { _ = seen.insert(step.id) }
+        }
+        let host = ViewRendering().host(flow, size: CGSize(width: 420, height: 300))
+        withExtendedLifetime(host) { #expect(seen == [selected.id]) }
     }
 
     @Test("ColorSwatch encodes linear RGB through ColorGamut.sRGB transfer curve") func colorSwatchSRGBEncoding() {

@@ -23,36 +23,41 @@ const RHINO = {
     ],
 };
 
+const KERNEL = 'Rasm.Core.Benchmarks.KernelBench.Run';
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bdnReport = ({
-    name = 'Rasm.Core.Benchmarks.KernelBench.Run',
+    name = KERNEL,
     ns = 1000,
     alloc = 0,
-    gpuMs = 0.5,
     exceptions = 0,
     configuration = 'RELEASE',
     debuggerAttached = false,
+    launchCount = 1,
 }: {
     readonly name?: string;
     readonly ns?: number;
     readonly alloc?: number;
-    readonly gpuMs?: number;
     readonly exceptions?: number;
     readonly configuration?: string;
     readonly debuggerAttached?: boolean;
+    readonly launchCount?: number;
 } = {}) =>
     Formatter.formatJson({
-        HostEnvironmentInfo: { HasAttachedDebugger: debuggerAttached, Configuration: configuration },
+        HostEnvironmentInfo: { HasAttachedDebugger: debuggerAttached, Configuration: configuration, PhysicalCoreCount: 16 },
         Benchmarks: [
             {
                 FullName: name,
                 DisplayInfo: `${name}: Job-random`,
                 Statistics: { Mean: ns },
-                Measurements: [{ IterationMode: 'Overhead', IterationStage: 'Actual', Operations: 100, Nanoseconds: 5 }, ...Array.makeBy(10, (index) => ({ IterationMode: 'Workload', IterationStage: 'Actual', Operations: 10, Nanoseconds: (ns + (index % 3)) * 10 }))],
+                Measurements: [
+                    { IterationMode: 'Overhead', IterationStage: 'Actual', LaunchIndex: 1, IterationIndex: 1, Operations: 100, Nanoseconds: 5 },
+                    ...Array.makeBy(10, (index) => ({ IterationMode: 'Workload', IterationStage: 'Actual', LaunchIndex: (index % launchCount) + 1, IterationIndex: Math.floor(index / launchCount) + 1, Operations: 10, Nanoseconds: (ns + (index % 3)) * 10 })),
+                ],
                 Memory: { BytesAllocatedPerOperation: alloc, Gen0Collections: 0, Gen1Collections: 0, Gen2Collections: 0, TotalOperations: 100 },
                 Metrics: [
-                    { Value: gpuMs, Descriptor: { Id: 'MetalGpuMs', Unit: 'ms', TheGreaterTheBetter: false } },
+                    { Value: alloc, Descriptor: { Id: 'Allocated Memory', Unit: 'B', TheGreaterTheBetter: false } },
                     { Value: exceptions, Descriptor: { Id: 'ExceptionFrequency', Unit: 'Count', TheGreaterTheBetter: false } },
                 ],
             },
@@ -95,6 +100,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                 tags: graph.nodes['Metal']?.data.tags,
                 host: hostOf('Metal'),
                 options: metalOptions,
+                configs: Record.keys(graph.nodes['Metal']?.data.targets?.['bench']?.configurations ?? {}).toSorted(),
             },
             rhino: {
                 tags: graph.nodes['Rhino']?.data.tags,
@@ -115,7 +121,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     baselinesDir: 'benchmarks/baselines',
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                 },
-                configs: ['analysis', 'proxy', 'release', 'simd', 'smoke', 'update'],
+                configs: ['analysis', 'paired', 'proxy', 'release', 'simd', 'smoke', 'trace', 'update'],
             },
             metal: {
                 tags: ['bench:host'],
@@ -128,6 +134,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                     benchHost: 'metal',
                 },
+                configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update'],
             },
             rhino: {
                 tags: ['bench:host'],
@@ -142,7 +149,7 @@ describe('@rasm/nx-dotnet bench inference', () => {
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                     benchHost: 'rhino',
                 },
-                configs: ['headless', 'interface', 'proxy', 'smoke', 'update'],
+                configs: ['headless', 'interface', 'paired', 'proxy', 'smoke', 'trace', 'update'],
             },
         });
     });
@@ -158,21 +165,71 @@ describe('BDN full JSON decoder', () => {
             identity: suite.benchmarks[0]?.name,
             wallCount: suite.benchmarks[0]?.metrics['wall_ns']?.samples.length,
             wallFirst: suite.benchmarks[0]?.metrics['wall_ns']?.samples[0],
-            allocBudget: suite.benchmarks[0]?.metrics['allocated_bytes']?.budget,
-            gpuUnit: suite.benchmarks[0]?.metrics['MetalGpuMs']?.unit,
-            excBudget: suite.benchmarks[0]?.metrics['ExceptionFrequency']?.budget,
+            alloc: suite.benchmarks[0]?.metrics['alloc_bytes'],
+            duplicateAllocation: suite.benchmarks[0]?.metrics['Allocated Memory'],
+            excBudget: suite.benchmarks[0]?.metrics['exceptions']?.budget,
             debugTag: debugErr.reason._tag,
             debuggerTag: debuggerErr.reason._tag,
         }).toStrictEqual({
-            identity: 'Rasm.Core.Benchmarks.KernelBench.Run',
+            identity: KERNEL,
             wallCount: 10,
             wallFirst: 1000,
-            allocBudget: 'zero-tolerance',
-            gpuUnit: 'ms',
+            alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
+            duplicateAllocation: undefined,
             excBudget: 'zero-tolerance',
             debugTag: 'Refused',
             debuggerTag: 'Refused',
         });
+    });
+
+    test('joins iteration files and keeps companions aligned across interleaved launches', async () => {
+        const series = { instructions: Array.makeBy(10, (index) => 100 + index), cycles: Array.makeBy(10, (index) => 260 + index) };
+        const samples = { file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series, host: { p_core_ratio: 0.975 } } }) };
+        const decoded = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2 }), companions: [samples] }], { ecosystem: 'rhino', suiteName: 'Rhino' }));
+
+        expect(decoded).toMatchObject({
+            host: { pCoreRatio: 0.975 },
+            benchmarks: [
+                {
+                    name: KERNEL,
+                    metrics: {
+                        wall_ns: {
+                            rounds: [
+                                [1000, 1002, 1001, 1000, 1002],
+                                [1001, 1000, 1002, 1001, 1000],
+                            ],
+                        },
+                        instructions: {
+                            samples: [100, 102, 104, 106, 108, 101, 103, 105, 107, 109],
+                            rounds: [
+                                [100, 102, 104, 106, 108],
+                                [101, 103, 105, 107, 109],
+                            ],
+                            budget: 'instructions',
+                        },
+                        cycles: {
+                            rounds: [
+                                [260, 262, 264, 266, 268],
+                                [261, 263, 265, 267, 269],
+                            ],
+                            unit: 'cycles',
+                        },
+                    },
+                },
+            ],
+        });
+    });
+
+    test.each([
+        ['unknown case', { moved: { series: { cycles: [1] }, host: {} } }, /no corresponding benchmark/u],
+        ['incomplete series', { [KERNEL]: { series: { cycles: [1] }, host: {} } }, /expected 10 actual workload samples/u],
+        ['exporter error', { [KERNEL]: { series: {}, host: {}, error: 'counter samples did not align' } }, /counter samples did not align/u],
+        ['colliding metric', { [KERNEL]: { series: { wall_ns: Array.replicate(42, 10) }, host: {} } }, /metric ids repeat: wall_ns/u],
+    ] as const)('refuses a companion with %s', async (_, raw, detail) => {
+        const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson(raw) }];
+        const decoded = decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }], { ecosystem: 'rhino', suiteName: 'Rhino' });
+
+        await expect(Effect.runPromise(decoded)).rejects.toSatisfy(refused(detail));
     });
 
     test.each(['Headless', 'Interface'])('accepts the RELEASE report BenchmarkDotNet writes for an optimized %s assembly and refuses one labeled by the MSBuild configuration', async (configuration) => {
@@ -182,93 +239,83 @@ describe('BDN full JSON decoder', () => {
 });
 
 describe('@rasm/nx-dotnet:bench executor', () => {
-    test('records the first gated run as baseline under ecosystem/platform-arch, updates it, enforces latency, zero-alloc, exception, and git ratchet gates, and skips baseline gating in smoke and proxy profiles', async ({ workspace, report }) => {
+    const it = test.extend('benchmarks', async ({ workspace, report }) => {
+        const folder = 'benchmarks/Rhino';
+        const runReport = `${folder}/report.json`;
+        const processOrder = join(workspace.root, 'order.txt');
         const graph = await workspace
             .write({
-                'benchmarks/Rhino/Rhino.csproj': '<Project />',
-                'benchmarks/Rhino/bin/Release/Rhino.dll': '',
-                ...report({
-                    'benchmarks/Rhino/Rhino.csproj': RHINO,
-                }),
+                [`${folder}/Rhino.csproj`]: '<Project />',
+                [runReport]: bdnReport({ alloc: 128 }),
+                ...report({ [`${folder}/Rhino.csproj`]: RHINO }),
             })
-            .graph(plugin, { benchOutputPath: '.artifacts/dotnet/bench/{projectName}', baselinesPath: 'baselines' });
-
-        const stubDotnet = [
-            'if [ "$1" = "build" ]; then exit 0; fi',
-            '[ "$1" = "run" ] || exit 18',
-            'case " $* " in *" --project "*" --framework net10.0 -- --artifacts "*) ;; *) exit 19 ;; esac',
-            'case "$BENCH_PROFILE" in smoke) case " $* " in *" --job dry "*) ;; *) exit 20 ;; esac ;; proxy) case " $* " in *" --job short "*) ;; *) exit 21 ;; esac ;; esac',
-            'artifacts=""',
-            'while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done',
-            'mkdir -p "$artifacts/results"',
-            'cp "$FIXTURE_BDN_REPORT" "$artifacts/results/Rhino-report-full.json"',
-        ].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { dotnet: stubDotnet });
-
-        const baselineReport = join(workspace.root, 'report-base.json');
-        const slowReport = join(workspace.root, 'report-slow.json');
-        const excReport = join(workspace.root, 'report-exc.json');
-        const allocReport = join(workspace.root, 'report-alloc.json');
-        workspace.write({
-            'report-base.json': bdnReport({ ns: 1000, alloc: 0, exceptions: 0 }),
-            'report-slow.json': bdnReport({ ns: 1400, alloc: 0, exceptions: 0 }),
-            'report-exc.json': bdnReport({ ns: 1000, alloc: 0, exceptions: 1 }),
-            'report-alloc.json': bdnReport({ ns: 1000, alloc: 1, exceptions: 0 }),
+            .graph(plugin, { baselinesPath: 'baselines', ledgerPath: 'benchmarks/ledger/decision.tsv' });
+        Workspace.prependPath(join(workspace.root, '.bin'), {
+            dotnet: [
+                'if [ "$1" = "build" ]; then exit 0; fi',
+                '[ "$1" = "run" ] || exit 18',
+                'case " $* " in *" --project "*" --framework net10.0 -- --artifacts "*) ;; *) exit 19 ;; esac',
+                'case "$BENCH_PROFILE" in default|smoke|proxy) ;; *) exit 20 ;; esac',
+                'case " $* " in *" --job "*) exit 21 ;; esac',
+                'while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done',
+                'mkdir -p "$artifacts/results"',
+                'cp report.json "$artifacts/results/Rhino-report-full.json"',
+                'case "$PWD" in "$FIXTURE_HEAD") echo head ;; *) echo base ;; esac >> "$FIXTURE_ORDER"',
+            ].join('\n'),
         });
+        vi.stubEnv('FIXTURE_HEAD', join(workspace.root, folder));
+        vi.stubEnv('FIXTURE_ORDER', processOrder);
+        const baseline = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rhino', suite: 'Rhino', cpuCores: 16, platform, arch });
+        return { runReport, processOrder, task: { graph, project: 'Rhino', target: 'bench' }, baseline, ledger: join(workspace.root, 'benchmarks/ledger/decision.tsv') };
+    });
 
-        const ledgerPath = join(workspace.root, 'benchmarks/ledger/decision.tsv');
-        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rhino', suite: 'Rhino', platform, arch });
+    it('stores counts through update, rejects regressions and ignores timing changes in stored mode', async ({ workspace, benchmarks: { task, baseline, ledger, runReport } }) => {
+        const repository = workspace.committed();
+        const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
+        const proxy = await workspace.execute(bench, { ...task, configuration: 'proxy' });
+        const writtenByDiagnostics = existsSync(baseline);
+        const missing = await workspace.execute(bench, task).catch((error: unknown) => error);
+        const updated = await workspace.execute(bench, { ...task, configuration: 'update' });
+        repository('add', '--', baseline);
+        repository('commit', '--quiet', '--message', 'count baseline');
+        const saved = readFileSync(baseline, 'utf-8');
 
-        vi.stubEnv('FIXTURE_BDN_REPORT', baselineReport);
-        const smoke = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'smoke' });
-        const proxy = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'proxy' });
+        workspace.write({ [runReport]: bdnReport({ ns: 1400, alloc: 128 }) });
+        const timingChange = await workspace.execute(bench, task);
 
-        const ungated = existsSync(baselinePath);
-        const created = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' });
-        const baselineExists = existsSync(baselinePath);
-        const updated = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'update' });
-        workspace.committed();
-        const recorded = readFileSync(baselinePath, 'utf-8');
-        const steady = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' });
+        workspace.write({ [runReport]: bdnReport({ alloc: 256 }) });
+        const allocation = await workspace.execute(bench, task).catch((error: unknown) => error);
+        const loosened = await workspace.execute(bench, { ...task, configuration: 'update' }).catch((error: unknown) => error);
 
-        vi.stubEnv('FIXTURE_BDN_REPORT', slowReport);
-        const slowCheck = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' }).catch((error: unknown) => error);
-        const slowUpdate = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench', configuration: 'update' }).catch((error: unknown) => error);
-
-        vi.stubEnv('FIXTURE_BDN_REPORT', excReport);
-        const excCheck = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' }).catch((error: unknown) => error);
-        vi.stubEnv('FIXTURE_BDN_REPORT', allocReport);
-        const allocCheck = await workspace.execute(bench, { graph, project: 'Rhino', target: 'bench' }).catch((error: unknown) => error);
-        vi.unstubAllEnvs();
+        workspace.write({ [runReport]: bdnReport({ alloc: 128, exceptions: 1 }) });
+        const exception = await workspace.execute(bench, task).catch((error: unknown) => error);
 
         expect({
             smoke: smoke.success,
             proxy: proxy.success,
-            ungated,
-            created: created.success,
-            baselineExists,
+            writtenByDiagnostics,
+            missing: refused(/committed count baseline/u)(missing),
             updated: updated.success,
-            steady: steady.success,
-            slowCheck: refused(/floor-guard rejected benchmark run/u)(slowCheck),
-            slowUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(slowUpdate),
-            excCheck: refused(/zero-tolerance/u)(excCheck),
-            allocCheck: refused(/zero-tolerance/u)(allocCheck),
-            baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
-            ledgerRecorded: readFileSync(ledgerPath, 'utf-8').includes('median-regression'),
-        }).toStrictEqual({
-            smoke: true,
-            proxy: true,
-            ungated: false,
-            created: true,
-            baselineExists: true,
-            updated: true,
-            steady: true,
-            slowCheck: true,
-            slowUpdate: true,
-            excCheck: true,
-            allocCheck: true,
-            baselineUntouched: true,
-            ledgerRecorded: true,
-        });
+            timingChange: timingChange.success,
+            allocation: refused(/alloc_bytes/u)(allocation),
+            loosened: refused(/floor-guard rejected loosened benchmark baseline/u)(loosened),
+            exception: refused(/zero-tolerance/u)(exception),
+        }).toStrictEqual({ smoke: true, proxy: true, writtenByDiagnostics: false, missing: true, updated: true, timingChange: true, allocation: true, loosened: true, exception: true });
+        expect(readFileSync(baseline, 'utf-8')).toBe(saved);
+        expect(readFileSync(ledger, 'utf-8')).toContain('median-regression');
+    });
+
+    it('collects paired times in alternating base and head processes and leaves count baselines alone', async ({ workspace, benchmarks: { task, baseline, processOrder, ledger, runReport } }) => {
+        workspace.committed();
+        workspace.write({ [runReport]: bdnReport({ ns: 1400, alloc: 128 }) });
+        const rejected = await workspace.execute(bench, { ...task, configuration: 'paired' }, { baseRef: 'main' }).catch((error: unknown) => error);
+        const order = readFileSync(processOrder, 'utf-8').trim().split('\n');
+
+        expect({
+            regression: refused(/wall_ns/u)(rejected),
+            order,
+            wroteBaseline: existsSync(baseline),
+            recorded: readFileSync(ledger, 'utf-8').includes('paired'),
+        }).toStrictEqual({ regression: true, order: Array.makeBy(7, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(), wroteBaseline: false, recorded: true });
     });
 });

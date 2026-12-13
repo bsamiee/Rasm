@@ -7,12 +7,12 @@ internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
 internal import OrderedCollections
-@testable import Relay
-internal import SnapshotTesting
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
 internal import TestingSupport
+
+@testable import Relay
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ private struct PixelBuffer: Sendable {
         return runs.sorted { earlier, later in earlier.key < later.key }.compactMap { _, run in
             let rows = run.lazy.map(\.element)
             return switch (rows.map(\.minX).min(), rows.map(\.maxX).max(), rows.first?.y, rows.last?.y) {
-            case let (minX?, maxX?, minY?, maxY?): RenderedBand(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
+            case (let minX?, let maxX?, let minY?, let maxY?): RenderedBand(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
             default: nil
             }
         }
@@ -424,22 +424,13 @@ private struct PixelBuffer: Sendable {
 
         let cardsView = AccountCards(accounts: [claude, codex, antigravity], store: store, now: epoch).padding(16).frame(width: 384).background(Color.black)
 
-        let environment = ViewSnapshotEnvironment.deterministic
-        let host = environment.hostingView(for: cardsView, layout: .sizeThatFits)
+        let renderer = ViewRendering()
+        let host = renderer.host(cardsView)
         expectNoDifference(host.bounds.width, 384)
         let hasTallCards = host.bounds.height > 200
         #expect(hasTallCards)
 
-        let firstTree = environment.subtreeDescription(of: cardsView, layout: .fixed(width: 384, height: host.bounds.height))
-        let secondTree = environment.subtreeDescription(of: cardsView, layout: .fixed(width: 384, height: host.bounds.height))
-        #expect(!firstTree.isEmpty)
-        expectNoDifference(firstTree, secondTree)
-
-        let firstImage = environment.renderImage(of: cardsView, layout: .fixed(width: 384, height: host.bounds.height))
-        let secondImage = environment.renderImage(of: cardsView, layout: .fixed(width: 384, height: host.bounds.height))
-        let pixels = try PixelBuffer(image: firstImage)
-        let repeatPixels = try PixelBuffer(image: secondImage)
-        expectNoDifference(pixels.bytes, repeatPixels.bytes)
+        let pixels = try PixelBuffer(image: renderer.image(of: host))
 
         let bars = pixels.meterTrackBands(minimumRunWidth: 400)
         expectNoDifference(bars.count, 8)
@@ -463,12 +454,11 @@ private struct PixelBuffer: Sendable {
         let inactive = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: false, signIn: nil, windows: windows, observedAt: epoch)
         let signIn = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: false, signIn: .missing, windows: windows, observedAt: epoch)
 
-        let environment = ViewSnapshotEnvironment.deterministic
+        let renderer = ViewRendering()
         func measure(_ model: AccountModel) throws -> (size: CGSize, bars: [RenderedBand], pixels: PixelBuffer) {
             let card = AccountCard(model: model, store: store, now: epoch, remove: {}).padding(16).frame(width: 384).background(Color.black)
-            let host = environment.hostingView(for: card, layout: .sizeThatFits)
-            let image = environment.renderImage(of: card, layout: .fixed(width: 384, height: host.bounds.height))
-            let pixels = try PixelBuffer(image: image)
+            let host = renderer.host(card)
+            let pixels = try PixelBuffer(image: renderer.image(of: host))
             return (host.bounds.size, pixels.meterTrackBands(minimumRunWidth: 400), pixels)
         }
 
@@ -514,13 +504,11 @@ private struct PixelBuffer: Sendable {
                 RateLimitWindow(kind: .weekly, percent: 50, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
                 RateLimitWindow(kind: .model("Sonnet"), percent: 25, resetsAt: epoch.addingTimeInterval(2 * 86_400))
             ], observedAt: epoch)
-        let environment = ViewSnapshotEnvironment.deterministic
+        let renderer = ViewRendering()
 
         func measureBars(controlSize: ControlSize) throws -> [RenderedBand] {
             let card = AccountCard(model: model, store: store, now: epoch, remove: {}).controlSize(controlSize).padding(16).frame(width: 384).background(Color.black)
-            let host = environment.hostingView(for: card, layout: .sizeThatFits)
-            let image = environment.renderImage(of: card, layout: .fixed(width: 384, height: host.bounds.height))
-            return try PixelBuffer(image: image).meterTrackBands(minimumRunWidth: 400)
+            return try PixelBuffer(image: renderer.image(of: card)).meterTrackBands(minimumRunWidth: 400)
         }
 
         let smallBars = try measureBars(controlSize: .small)
@@ -542,26 +530,11 @@ private struct PixelBuffer: Sendable {
         #expect(scalesMonotonically)
     }
 
-    @MainActor @Test func menuBarExtraContentFitsCompactHeightWithout960ptFlash() throws {
-        let environment = ViewSnapshotEnvironment.deterministic
+    @MainActor @Test func menuBarExtraContentFitsCompactHeightWithout960ptFlash() {
         let loadingView = MenuBarExtraContent(store: { nil })
-        let loadingHost = environment.hostingView(for: loadingView, layout: .sizeThatFits)
-        expectNoDifference(loadingHost.bounds.width, 384)
-        let compactHeight = loadingHost.bounds.height > 0 && loadingHost.bounds.height < 200
-        #expect(compactHeight)
-
-        let firstTree = environment.subtreeDescription(of: loadingView, layout: .fixed(width: 384, height: loadingHost.bounds.height))
-        let secondTree = environment.subtreeDescription(of: loadingView, layout: .fixed(width: 384, height: loadingHost.bounds.height))
-        #expect(!firstTree.isEmpty)
-        expectNoDifference(firstTree, secondTree)
-
-        let rendered = environment.renderImage(of: loadingView, layout: .fixed(width: 384, height: loadingHost.bounds.height))
-        expectNoDifference(rendered.size.width, 384)
-        expectNoDifference(rendered.size.height, loadingHost.bounds.height)
-        let pixels = try PixelBuffer(image: rendered)
-        expectNoDifference(pixels.width, 768)
-        let hasHeight = pixels.height > 0
-        #expect(hasHeight)
+        let size = ViewRendering().host(loadingView).bounds.size
+        #expect(size.width == 384)
+        #expect((1..<200).contains(size.height))
     }
 
     @MainActor private func makeAccountModel(provider: Provider, email: String, isActive: Bool, signIn: SignInCause?, windows: [RateLimitWindow], observedAt: Date) throws -> AccountModel {

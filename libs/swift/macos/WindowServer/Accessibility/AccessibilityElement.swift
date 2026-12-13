@@ -5,7 +5,7 @@ internal import CasePathsCore
 package import CoreGraphics
 internal import Encoding
 internal import Foundation
-internal import PrivateSPI
+internal import MacOSSPI
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------

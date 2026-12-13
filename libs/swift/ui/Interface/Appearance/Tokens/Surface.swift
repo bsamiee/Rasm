@@ -113,11 +113,26 @@ public struct SurfaceConfiguration: Equatable, Sendable {
         public var compactFill: SwiftUI.Color
         public var expandedGlass: Glass
         public var expandedFill: Gradient
+        public var concaveTopCornerRadius: CGFloat
+        public var convexTopCornerRadius: CGFloat
+        public var bottomCornerRadius: CGFloat
+        public var exteriorShadowRadius: CGFloat
+        public var exteriorShadowOpacity: Double
+        public var exteriorShadowYOffset: CGFloat
 
-        public init(compactFill: SwiftUI.Color, expandedGlass: Glass, expandedFill: Gradient) {
+        public init(
+            compactFill: SwiftUI.Color, expandedGlass: Glass, expandedFill: Gradient, concaveTopCornerRadius: CGFloat = -12, convexTopCornerRadius: CGFloat = 8, bottomCornerRadius: CGFloat = 18,
+            exteriorShadowRadius: CGFloat = 14, exteriorShadowOpacity: Double = 0.45, exteriorShadowYOffset: CGFloat = 4
+        ) {
             self.compactFill = compactFill
             self.expandedGlass = expandedGlass
             self.expandedFill = expandedFill
+            self.concaveTopCornerRadius = concaveTopCornerRadius.isFinite ? concaveTopCornerRadius : -12
+            self.convexTopCornerRadius = convexTopCornerRadius.isFinite ? max(0, convexTopCornerRadius) : 8
+            self.bottomCornerRadius = bottomCornerRadius.isFinite ? max(0, bottomCornerRadius) : 18
+            self.exteriorShadowRadius = exteriorShadowRadius.isFinite ? max(0, exteriorShadowRadius) : 14
+            self.exteriorShadowOpacity = exteriorShadowOpacity.isFinite ? min(max(exteriorShadowOpacity, 0), 1) : 0.45
+            self.exteriorShadowYOffset = exteriorShadowYOffset.isFinite ? exteriorShadowYOffset : 4
         }
     }
 
@@ -215,7 +230,8 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
         return content.background { backing.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.overlay {
             border.map { treatment in outline.stroke(treatment.color, lineWidth: treatment.width).allowsHitTesting(false).accessibilityHidden(true) }
         }.glassEffect(glass, in: outline).background {
-            if shadow.radius.isFinite, shadow.radius > 0, shadow.opacity > 0 {
+            let shadowSpec = shadow.radius.isFinite && shadow.radius > 0 && shadow.opacity > 0 ? shadow : nil
+            shadowSpec.map { shadow in
                 outline.fill(.black).shadow(color: colors.shadow.swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, y: shadow.yOffset).overlay {
                     outline.fill(.white).blendMode(.destinationOut)
                 }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)

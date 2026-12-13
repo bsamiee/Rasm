@@ -1,0 +1,10 @@
+module EffectsLayout {
+    header "theme.h"
+    header "effects.h"
+    header "blur_surface.h"
+    header "transitions.h"
+    header "ripple.h"
+    header "luma.h"
+    header "interface_effects.h"
+    export *
+}

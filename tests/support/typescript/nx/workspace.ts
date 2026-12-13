@@ -18,6 +18,7 @@ import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
 import { getFilesForOutputsBatch, ReadinessProbe } from 'nx/src/native';
 import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
+import { formatProjectGraphError, isProjectConfigurationsError } from 'nx/src/project-graph/error-types';
 import type { FileMapCache } from 'nx/src/project-graph/nx-deps-cache';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
@@ -288,7 +289,17 @@ class Workspace {
                     'plugin-under-test',
                 ),
             ];
-            const read = yield* Effect.promise(() => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJson(this.root)));
+            const read = yield* Effect.tryPromise({
+                try: () => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJson(this.root)),
+                catch: (cause) =>
+                    Match.value(cause).pipe(
+                        Match.when(isProjectConfigurationsError, (error) => {
+                            const { title, bodyLines } = formatProjectGraphError(error, env['NX_VERBOSE_LOGGING'] === 'true');
+                            return new Error([title, ...bodyLines].join('\n'), { cause });
+                        }),
+                        Match.orElse((error) => (Error.isError(error) ? error : new Cause.UnknownError(error, 'Nx could not read project configurations'))),
+                    ),
+            });
             const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(this.root, read.projectRootMap));
             const built = yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, specifiedPlugins, read.sourceMaps));
             return built;

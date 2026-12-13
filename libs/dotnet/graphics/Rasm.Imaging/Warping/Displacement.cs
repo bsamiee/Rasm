@@ -19,8 +19,8 @@ public sealed partial class MapReading {
 
     public PixelPass Pass(
         PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Gamut working, float exposure,
-        Sampling sampling, WrapMode wrap) =>
-        new PixelPass.Warped(input, [new WarpSample(
+        Sampling sampling, WrapMode wrap)
+        => new PixelPass.Warped(input, [new WarpSample(
             Switch(
                 (Source: map.Match(Some: image => Fit(image, tile, extent), None: () => input).Straight, Sigma: softness.Pixels(extent),
                     Gain: Matrix3x2.CreateScale(-amount * extent.ShortSide) * Matrix3x2.CreateRotation(-rotation), Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
@@ -30,8 +30,8 @@ public sealed partial class MapReading {
                 offsets: static state => new CoordinateMap.Offsets(state.Source, Offset(state.Gain, -1f), state.Sampling, state.Wrap)),
             Vector4.One)]);
 
-    private static PixelPass.Filtered Relief(PixelPass source, double sigma, Gamut working, float exposure) =>
-        (working.Luminance / (Metering.MiddleGray * float.Exp2(-exposure))) switch {
+    private static PixelPass.Filtered Relief(PixelPass source, double sigma, Gamut working, float exposure)
+        => (working.Luminance / (Metering.MiddleGray * float.Exp2(-exposure))) switch {
             var weights => new PixelPass.Filtered(
                 new PixelPass.Point(source, ColorTransform.Of([
                     new ColorTransform.Affine(new Matrix4x4(weights.X, weights.X, weights.X, 0f, weights.Y, weights.Y, weights.Y, 0f, weights.Z, weights.Z, weights.Z, 0f, 0f, 0f, 0f, 1f)),
@@ -43,8 +43,8 @@ public sealed partial class MapReading {
 
     private static Matrix4x4 Offset(Matrix3x2 gain, float down) => Matrix4x4.CreateScale(2f, 2f * down, 0f) * Matrix4x4.CreateTranslation(-1f, -down, 0f) * new Matrix4x4(gain);
 
-    private static PixelPass Fit(PixelFrame image, Option<ShortSideLength> tile, PixelExtent extent) =>
-        new PixelPass.Image(new ImageSource.Frame(image)) switch {
+    private static PixelPass Fit(PixelFrame image, Option<ShortSideLength> tile, PixelExtent extent)
+        => new PixelPass.Image(new ImageSource.Frame(image)) switch {
             var source => tile.Match(
                 Some: length => (PixelPass)new PixelPass.Generated(extent, new ProceduralField.Tiled(source, Matrix3x2.CreateScale((float)(image.Extent.Height / length.Pixels(extent))), None)),
                 None: () => new PixelPass.Filtered(source, new ImageFilter.Scale(extent, Sampling.Linear))),
@@ -62,8 +62,8 @@ public abstract partial record GlassSurface {
     // --- [REFRACTION]
 
     public PixelPass Pass(
-        PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float time, HashSeed seed, Sampling sampling, WrapMode wrap) =>
-        new PixelPass.Generated(extent, new ProceduralField.Surface(this, scale, this is Raindrops { Fall: not 0f } ? time : 0f, seed)) switch {
+        PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float time, HashSeed seed, Sampling sampling, WrapMode wrap)
+        => new PixelPass.Generated(extent, new ProceduralField.Surface(this, scale, this is Raindrops { Fall: not 0f } ? time : 0f, seed)) switch {
             var surface => BlendingMode.Normal.Composite(
                 input,
                 new PixelPass.Warped(

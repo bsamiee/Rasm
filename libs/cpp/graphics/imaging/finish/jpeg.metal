@@ -164,9 +164,13 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
     const auto component_at = [&](const uint item) { return metal::max(item / jpeg_block_samples + 1U, luma_blocks) - luma_blocks; };
     const auto pixel_at = [&](const uint at) { return uint2(metal::extract_bits(at, 0U, order.x), at >> order.x); };
     const auto pass = [&](const uint count, const auto& effect) {
-        for (uint item = lane; item < count; item += lanes) {
-            effect(item);
-        }
+        const auto run = [&](const auto& self, const uint item) -> void {
+            if (item < count) {
+                effect(item);
+                [[clang::musttail]] return self(self, item + lanes);
+            }
+        };
+        run(run, lane);
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     };
     const auto generation = [&](const uint2 inside, const uint index) {
@@ -214,9 +218,13 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             pixels[at] = float4(first.xyz, texel.a);
             spectra[at] = first.w;
         });
-        for (uint index = 0; index < generations; ++index) {
-            generation(inside, index);
-        }
+        const auto iterate = [&](const auto& self, const uint index) -> void {
+            if (index < generations) {
+                generation(inside, index);
+                [[clang::musttail]] return self(self, index + 1U);
+            }
+        };
+        iterate(iterate, 0U);
         const int2 first_tap = metal::select(metal::max(taps.xy, int2(corner)), taps.xy, corner == 0U);
         const int2 last_tap = metal::select(metal::min(taps.zw, int2(end) - 1), taps.zw, end == coded);
         const float4 next = window_fold(gathered, int4(first_tap, last_tap), [&](const float4 total, const int2 tap) {

@@ -1,14 +1,14 @@
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::MaybeDef as _;
-use clippy_utils::{desugar_await, fn_def_id, sym};
+use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
+use clippy_utils::{desugar_await, expr_or_init, fn_def_id, peel_blocks, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::{self, TyCtxt};
 
-use crate::{emit, expanded_externally, path, paths, result_parts};
+use crate::{emit, expanded_externally, paths, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -16,7 +16,8 @@ pub(crate) struct Pass {
     buffers: FxHashSet<DefId>,
     collects: FxHashSet<DefId>,
     join_all: FxHashSet<DefId>,
-    try_collect: Option<DefId>,
+    try_collects: FxHashSet<DefId>,
+    process_results: FxHashSet<DefId>,
 }
 
 lint!(Pass; SHORT_CIRCUITED_JOIN: "completed native future batches collected into a `Result` that keeps only the first error");
@@ -27,7 +28,8 @@ impl Pass {
             buffers: paths(tcx, PathNS::Value, &["futures::stream::StreamExt::buffered", "futures::stream::StreamExt::buffer_unordered"]),
             collects: paths(tcx, PathNS::Value, &["futures::stream::StreamExt::collect", "tokio_stream::StreamExt::collect"]),
             join_all: paths(tcx, PathNS::Value, &["futures::future::join_all", "tokio::task::JoinSet::join_all"]),
-            try_collect: path(tcx, PathNS::Value, "core::iter::Iterator::try_collect"),
+            try_collects: paths(tcx, PathNS::Value, &["core::iter::Iterator::try_collect", "itertools::Itertools::try_collect"]),
+            process_results: paths(tcx, PathNS::Value, &["itertools::process_results", "itertools::Itertools::process_results"]),
         }
     }
 }
@@ -36,24 +38,44 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let ExprKind::MethodCall(_, iterated, [], _) = expr.kind
-            && !expanded_externally(cx, expr.span)
-            && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some()
-            && let Some(stop) = fn_def_id(cx, expr)
-            && (cx.tcx.is_diagnostic_item(sym::iterator_collect_fn, stop) || self.try_collect == Some(stop))
-            && fn_def_id(cx, iterated).and_then(|called| cx.tcx.opt_associated_item(called)?.trait_item_or_self().ok()).is_lang_item(cx, LangItem::IntoIterIntoIter)
-            && let ExprKind::MethodCall(_, vector, [], _) | ExprKind::Call(_, [vector]) = iterated.kind
+        let collect = |method| cx.tcx.is_diagnostic_item(sym::iterator_collect_fn, method);
+        let input = |call: &'tcx Expr<'tcx>| match call.kind {
+            ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver]) => Some(expr_or_init(cx, receiver)),
+            _ => None,
+        };
+        let batch = fn_def_id(cx, expr).and_then(|stop| {
+            let iterated = match expr.kind {
+                ExprKind::MethodCall(_, iterated, [handler], _) | ExprKind::Call(_, [iterated, handler])
+                    if self.process_results.contains(&stop)
+                        && let ExprKind::Closure(handler) = handler.kind
+                        && let body = cx.tcx.hir_body(handler.body)
+                        && let [parameter] = body.params
+                        && let consumed = peel_blocks(body.value)
+                        && fn_def_id(cx, consumed).is_some_and(collect)
+                        && input(consumed).is_some_and(|received| received.res_local_id() == Some(parameter.pat.hir_id)) =>
+                    expr_or_init(cx, iterated),
+                _ if collect(stop) || self.try_collects.contains(&stop) => input(expr)?,
+                _ => return None,
+            };
+            let vector = if fn_def_id(cx, iterated).and_then(|called| cx.tcx.opt_associated_item(called)?.trait_item_or_self().ok()).is_lang_item(cx, LangItem::IntoIterIntoIter) {
+                input(iterated)?
+            } else {
+                iterated
+            };
+            Some((stop, vector))
+        });
+        if !expanded_externally(cx, expr.span)
+            && result_parts(cx, cx.typeck_results().expr_ty(expr)).is_some_and(|(_, error)| !error.is_privately_uninhabited(cx.tcx, cx.typing_env()))
+            && let Some((stop, vector)) = batch
             && cx.typeck_results().expr_ty(vector).is_diag_item(cx, sym::Vec)
             && let Some(completed) = desugar_await(vector)
             && let Some(producer) = fn_def_id(cx, completed)
-            && let Some(joined) = if self.join_all.contains(&producer) {
-                Some(producer)
-            } else if self.collects.contains(&producer)
-                && let ExprKind::MethodCall(_, buffered, [], _) = completed.kind
-            {
-                fn_def_id(cx, buffered).filter(|buffered| self.buffers.contains(buffered))
-            } else {
-                None
+            && !matches!(completed.kind, ExprKind::Call(_, [inputs])
+                if matches!(cx.typeck_results().expr_ty(inputs).peel_refs().kind(), ty::Array(_, count) if count.try_to_target_usize(cx.tcx).is_some_and(|size| size <= 1)))
+            && let Some(joined) = match (self.join_all.contains(&producer), self.collects.contains(&producer)) {
+                (true, _) => Some(producer),
+                (_, true) => input(completed).and_then(|buffered| fn_def_id(cx, buffered)).filter(|buffered| self.buffers.contains(buffered)),
+                (false, false) => None,
             }
         {
             emit(

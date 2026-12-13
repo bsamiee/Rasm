@@ -1,3 +1,4 @@
+internal import Files
 package import Foundation
 internal import Metal
 package import TestSupport
@@ -15,10 +16,12 @@ package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
     fileprivate init(root: URL) { self.root = root }
 
     package func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
-        let folder = root.appending(component: UUID().uuidString, directoryHint: .isDirectory).resolvingSymlinksInPath()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { do { try FileManager.default.removeItem(at: folder) } catch { Issue.record(error) } }
-        try await Self.$current.withValue(folder) { try await body() }
+        try await root.withTemporaryDirectory(
+            failing: { (error: FileError) -> any Error in error },
+            combine: { primary, cleanup in
+                Issue.record(cleanup)
+                return primary
+            }, { folder in try await Self.$current.withValue(folder) { try await body() } })
     }
 }
 

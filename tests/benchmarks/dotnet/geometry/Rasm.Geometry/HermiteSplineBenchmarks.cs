@@ -46,6 +46,6 @@ public class HermiteSplineBenchmarks {
 
     private ulong Digest(HermiteSpline spline) {
         DigestValidator.Require(Label, spline.Spans.Count == (Regime is HermiteSplineRegime.Closed ? Stations : Stations - 1));
-        return DigestValidator.RequireNonZeroDigest(Label, DigestValidator.HashSpan<Vector3D<double>>([.. spline.Spans.Bind(static span => Seq(span.Start, span.StartControl, span.EndControl, span.End))]));
+        return DigestValidator.RequireNonZeroDigest(Label, DigestValidator.HashSpan([.. spline.Spans.Bind(static span => Seq(span.Start, span.StartControl, span.EndControl, span.End))]));
     }
 }

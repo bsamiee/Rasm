@@ -15,8 +15,8 @@ public sealed record CellGrid(long Columns, long Rows) {
         static long Count(int pixels, double size) => (long)double.Clamp(double.Round(pixels / size, MidpointRounding.ToEven), 1d, pixels);
     }
 
-    public Fin<PixelPass> Means(PixelPass input) =>
-        PixelExtent.Validated((int)Columns, (int)Rows).Map(PixelPass (cells) => new PixelPass.Generated(cells, new ProceduralField.CellMeans(input)));
+    public Fin<PixelPass> Means(PixelPass input)
+        => PixelExtent.Validated((int)Columns, (int)Rows).Map(PixelPass (cells) => new PixelPass.Generated(cells, new ProceduralField.CellMeans(input)));
 }
 
 [SmartEnum<string>]
@@ -52,8 +52,8 @@ public sealed record HalftoneScreen(Angle Angle, float U, float V) {
     public static HalftoneScreen Yellow { get; } = Default with { U = 0f, V = 0.2f * ChannelScale };
     public static HalftoneScreen Key { get; } = Default with { U = 0.1414f * ChannelScale, V = 0.1414f * ChannelScale };
 
-    public Matrix3x2 Frame(double pitch) =>
-        Matrix3x2.CreateScale((float)(1d / pitch)) * Matrix3x2.CreateRotation((float)Angle.Radians.ToDouble()) * Matrix3x2.CreateTranslation(U, V);
+    public Matrix3x2 Frame(double pitch)
+        => Matrix3x2.CreateScale((float)(1d / pitch)) * Matrix3x2.CreateRotation((float)Angle.Radians.ToDouble()) * Matrix3x2.CreateTranslation(U, V);
 }
 
 public abstract partial record ProceduralField {

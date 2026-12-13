@@ -149,6 +149,10 @@ fn first(text: &str) -> usize { trimmed(text).len() }
 
 fn second(text: &str) -> usize { trimmed(text).len().strict_add(SHARED) }
 
+fn words(text: &str) -> usize { text.split_ascii_whitespace().filter(|word| word.len() > 1).count() }
+
+fn difference(before: &str, after: &str) -> usize { words(before).abs_diff(words(after)) }
+
 fn titled() -> String { format!("{BANNER}:") }
 
 fn direct(text: &str) -> usize { text.len() }
@@ -279,7 +283,7 @@ fn listed<T>(item: T) -> Vec<T> { vec![item] } //~ single_reader
 
 fn optional<T>(item: T) -> Option<T> { Some(item) } //~ single_reader
 
-fn doubled<T: Copy>(item: T) -> [Option<T>; 2] { [optional(item), optional(item)] }
+fn doubled<T: Copy>(item: T) -> [Option<T>; 2] { [optional(item); 2] }
 
 fn paired<T>(item: T) -> (Vec<T>, T)
 where T: Copy {
@@ -317,6 +321,6 @@ async fn main() {
     black_box(&(built(5).width, relayed("e"), visible("v"), outer("o"), sided(4), Report { ports: 6 }, widened(2), narrowed(8), compared(5)));
     black_box(&(padded(), gridded(&grid), SEED, STEPS, window.tripled(), window.scale(), grid.scale()));
     black_box(&(Buffer { items: vec![1_u16] }.bytes(), sized(), port(1), kept(), counted("a"), grade(6), wrapped(3), layered(5), paired(4_u8), doubled(5_u8), tripled(7_u8)));
-    black_box((raw_visible("12"), escaped_visible("AB"), outlined(3)));
+    black_box((raw_visible("12"), escaped_visible("AB"), outlined(3), difference("hi a", "hi bye")));
     black_box((listing(Supervisor::Launchd, 2), listing(Supervisor::Systemd, 2), halting(Supervisor::Systemd, 40), halting(Supervisor::Launchd, 40), summing(1), engined()));
 }

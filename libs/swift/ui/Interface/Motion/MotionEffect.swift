@@ -1,3 +1,4 @@
+internal import Concurrency
 public import CoreGraphics
 public import QuartzCore
 public import SwiftUI
@@ -168,8 +169,8 @@ public struct ScaleFadeTransition: Transition, Sendable {
     public let anchor: UnitPoint
     public let blur: CGFloat
 
-    public init(scale: CGFloat = 0.92, anchor: UnitPoint = .center, blur: CGFloat = 0) {
-        self.scale = scale.isFinite && scale > 0 ? scale : 0.92
+    public init(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) {
+        self.scale = scale.isFinite && scale > 0 ? scale : MotionScale.defaultScaleFadeFactor
         self.anchor = anchor
         self.blur = blur.isFinite && blur >= 0 ? blur : 0
     }
@@ -185,9 +186,9 @@ public struct SlideFadeTransition: Transition, Sendable {
     public let edge: Edge
     public let offset: CGFloat
 
-    public init(edge: Edge, offset: CGFloat = 16) {
+    public init(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) {
         self.edge = edge
-        self.offset = offset.isFinite && offset >= 0 ? offset : 16
+        self.offset = offset.isFinite && offset >= 0 ? offset : MotionScale.defaultSlideFadeOffset
     }
 
     public func body(content: Content, phase: TransitionPhase) -> some View {
@@ -220,10 +221,14 @@ extension MotionEffect where Self == ShakeMotionEffect {
 }
 
 extension Transition where Self == ScaleFadeTransition {
-    public static func scaleFade(scale: CGFloat = 0.92, anchor: UnitPoint = .center, blur: CGFloat = 0) -> ScaleFadeTransition { ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur) }
+    public static func scaleFade(scale: CGFloat = MotionScale.defaultScaleFadeFactor, anchor: UnitPoint = .center, blur: CGFloat = 0) -> ScaleFadeTransition {
+        ScaleFadeTransition(scale: scale, anchor: anchor, blur: blur)
+    }
 }
 
-extension Transition where Self == SlideFadeTransition { public static func slideFade(edge: Edge, offset: CGFloat = 16) -> SlideFadeTransition { SlideFadeTransition(edge: edge, offset: offset) } }
+extension Transition where Self == SlideFadeTransition {
+    public static func slideFade(edge: Edge, offset: CGFloat = MotionScale.defaultSlideFadeOffset) -> SlideFadeTransition { SlideFadeTransition(edge: edge, offset: offset) }
+}
 
 extension Transition { public func respectingPolicy(_ policy: MotionPolicy, fallback: MotionFallback = .fade) -> PolicyTransition<Self> { PolicyTransition(self, policy: policy, fallback: fallback) } }
 
@@ -320,13 +325,10 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
         }.task(id: current) {
             switch boundary {
             case let boundary?:
-                do {
-                    try await ContinuousClock.continuous.sleep(until: boundary)
-                    switch (Task.isCancelled, playback == current) {
-                    case (false, true): playback?.cursor = .now
-                    case (true, _), (_, false): break
-                    }
-                } catch {}
+                switch await Result({ () async throws(CancellationError) in try await ContinuousClock.continuous.sleep(until: boundary) }) {
+                case .success where !Task.isCancelled && playback == current: playback?.cursor = .now
+                case .success, .failure: break
+                }
             case nil: break
             }
         }

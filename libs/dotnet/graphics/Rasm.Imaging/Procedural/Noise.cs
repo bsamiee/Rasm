@@ -21,8 +21,8 @@ public sealed partial class Octaves {
     public float Roughness { get; }
     public float Lacunarity { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity) =>
-        validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f && float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail)))
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity)
+        => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f && float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail)))
             ? null
             : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
 }
@@ -77,8 +77,8 @@ public sealed partial class MagicNoise {
     public int Depth { get; }
     public float Distortion { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int depth, ref float distortion) =>
-        validationError = depth is >= 0 and <= 10 && float.IsFinite(distortion) ? null : Fault.Of(ImagingReason.Range, (depth, distortion));
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int depth, ref float distortion)
+        => validationError = depth is >= 0 and <= 10 && float.IsFinite(distortion) ? null : Fault.Of(ImagingReason.Range, (depth, distortion));
 }
 
 [ComplexValueObject]
@@ -132,8 +132,8 @@ public sealed partial class GaborNoise {
     public float Anisotropy { get; }
     public Angle Orientation { get; }
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref float frequency, ref float anisotropy, ref Angle orientation) =>
-        validationError = frequency is >= 0f and <= float.MaxValue && anisotropy is >= 0f and <= 1f && double.IsFinite(orientation.Radians)
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref float frequency, ref float anisotropy, ref Angle orientation)
+        => validationError = frequency is >= 0f and <= float.MaxValue && anisotropy is >= 0f and <= 1f && double.IsFinite(orientation.Radians)
             ? null
             : Fault.Of(ImagingReason.Range, (dimensions, frequency, anisotropy, orientation));
 }
@@ -150,8 +150,8 @@ public sealed partial class WaveNoise {
     public float DetailScale { get; }
 
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveType waveType, ref WaveProfile profile, ref Angle phase, ref float detailScale) =>
-        validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians.ToDouble() is >= -1000d and <= 1000d
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveType waveType, ref WaveProfile profile, ref Angle phase, ref float detailScale)
+        => validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians.ToDouble() is >= -1000d and <= 1000d
             ? null
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
 }
@@ -191,8 +191,8 @@ public abstract partial record NoiseBasis {
 public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
     public static VortexField Default { get; } = new(1, Angle.FromRadians(2.8d), ShortSideLength.Create(0.5f), 0.6f, 1f / float.Tau);
 
-    public float Turns(double time) =>
-        double.FusedMultiplyAdd(Spin, time, -double.Truncate(Spin * time)) switch { var phase => (float)(phase - double.Floor(phase)) };
+    public float Turns(double time)
+        => double.FusedMultiplyAdd(Spin, time, -double.Truncate(Spin * time)) switch { var phase => (float)(phase - double.Floor(phase)) };
 }
 
 public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height) {

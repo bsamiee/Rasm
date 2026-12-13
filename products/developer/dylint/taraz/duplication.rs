@@ -3,8 +3,7 @@ use core::iter;
 use core::ops::ControlFlow;
 use std::rc::Rc;
 
-use clippy_utils::source::SpanExt as _;
-use clippy_utils::{SpanlessEq, over, tokenize_with_text};
+use clippy_utils::{SpanlessEq, over};
 use itertools::Itertools as _;
 use rustc_data_structures::fingerprint::Fingerprint;
 use rustc_data_structures::fx::{FxBuildHasher, FxHashMap};
@@ -12,9 +11,8 @@ use rustc_data_structures::stable_hash::{StableHash as _, StableHasher};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor as _};
-use rustc_hir::{AnonConst, Expr, ExprKind, HirId, ItemId};
+use rustc_hir::{AnonConst, Block, Expr, ExprKind, HirId, ItemId, StmtKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
-use rustc_lexer::TokenKind::{BlockComment, LineComment, Whitespace};
 use rustc_lint::LateContext;
 use rustc_middle::ty::{
     self, Binder, BottomUpFolder, Clauses, FnSig, GenericArgKind, GenericArgs, PolyFnSig, Ty, TyCtxt, TypeFoldable, TypeFolder, TypeSuperFoldable as _, TypeVisitableExt as _, TypeckResults,
@@ -103,8 +101,11 @@ impl<'tcx> Bodies<'tcx> {
 
             fn visit_expr(&mut self, ex: &'tcx Expr<'tcx>) -> Self::Result {
                 let Self { tcx, typeck, .. } = *self;
+                let atomic = |operand: &Expr<'_>| matches!(operand.kind, ExprKind::Path(_) | ExprKind::Lit(_)) && typeck.expr_ty_adjusted(operand).is_primitive();
                 let called = match ex.kind {
-                    ExprKind::Binary(..) => return ControlFlow::Break(()),
+                    ExprKind::Binary(_, left, right) if !(atomic(left) && atomic(right)) => {
+                        return ControlFlow::Break(());
+                    }
                     ExprKind::Path(qpath) if let Res::Def(DefKind::Fn | DefKind::AssocFn | DefKind::AssocConst, called) = typeck.qpath_res(&qpath, ex.hir_id) => Some(called),
                     _ => typeck.type_dependent_def_id(ex.hir_id),
                 };
@@ -187,22 +188,19 @@ impl<'tcx> Bodies<'tcx> {
             _ => false,
         });
         let mut inter = spanless.inter_expr(SyntaxContext::root());
-        let matched = iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| parameters_match(cx.tcx, &mut inter.locals, left, right) && inter.eq_body(left, right));
-        matched.then(|| differences.take()).or_else(|| {
-            let [left_pieces, right_pieces] = [left_body, right_body].map(|body| {
-                body.params
-                    .iter()
-                    .map(|param| param.pat.span)
-                    .chain([body.value.span])
-                    .map(|span| Some(span).filter(|span| !span.from_expansion()).and_then(|span| span.get_text(cx)))
-                    .collect::<Option<Vec<_>>>()
-            });
-            over(&left_pieces?, &right_pieces?, |left_piece, right_piece| {
-                let code = |piece| tokenize_with_text(piece).filter(|(kind, ..)| !matches!(kind, Whitespace | LineComment { .. } | BlockComment { .. })).map(|(_, token, _)| token);
-                code(left_piece).eq(code(right_piece))
+        let call_statements = |block: &Block<'_>| {
+            block.expr.is_none() && block.stmts.iter().all(|statement| matches!(statement.kind, StmtKind::Semi(Expr { kind: ExprKind::Call(..) | ExprKind::MethodCall(..), .. })))
+        };
+        iter::from_fn(|| bodies.borrow_mut().pop())
+            .all(|(left, right)| {
+                parameters_match(cx.tcx, &mut inter.locals, left, right)
+                    && match (cx.tcx.hir_body(left).value.kind, cx.tcx.hir_body(right).value.kind) {
+                        (ExprKind::Block(left, None), ExprKind::Block(right, None)) if left.rules == right.rules && call_statements(left) && call_statements(right) =>
+                            over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
+                        _ => inter.eq_body(left, right),
+                    }
             })
-            .then(Vec::new)
-        })
+            .then(|| differences.take())
     }
 }
 

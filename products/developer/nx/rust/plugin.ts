@@ -121,10 +121,7 @@ const plugin = Plugin({
                             ),
                         }).pipe(Schema.encodeKeys({ cwd: 'workspace_root' }), Schema.fromJsonString),
                     );
-                    const { packages, metadata, target_directory, cwd } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(first)) }).pipe(
-                        Effect.map(Struct.get('stdout')),
-                        Effect.flatMap(decodeMetadata),
-                    );
+                    const { packages, metadata, target_directory, cwd } = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: join(workspaceRoot, posix.dirname(first)) }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(decodeMetadata));
                     const directory = join(workspaceRoot, cwd);
                     const manifest = posix.join(cwd, MANIFEST);
                     const environment = Record.map(ENVIRONMENT_VARS, context.env);
@@ -339,9 +336,9 @@ const plugin = Plugin({
                                                               inputs: SOURCES,
                                                               configurations: {
                                                                   ...Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]),
-                                                                  ...(preferred !== 'paired' && { update: { updateBaseline: true } }),
+                                                                  ...((preferred === 'alloc' || preferred === 'counters' || preferred === 'instructions') && { update: { updateBaseline: true } }),
                                                                   ...Record.fromIterableWith(
-                                                                      benchProfiles.filter((mode) => mode !== 'paired'),
+                                                                      benchProfiles.filter((mode) => mode === 'alloc' || mode === 'counters' || mode === 'instructions'),
                                                                       (mode) => [`update-${mode}`, { profile: mode, updateBaseline: true }],
                                                                   ),
                                                                   ...(benchProfiles.includes('timing') && { smoke: { profile: 'smoke' } }),
@@ -391,10 +388,16 @@ const plugin = Plugin({
                                                           {
                                                               cache: true,
                                                               inputs: [...SOURCES, ...snapshots, ...mutation.pipe(Option.map(Struct.get('input')), Option.toArray), ...(nextested ? [...nextest.map((at) => NxWorkspace.fileset(at)), { env: 'NEXTEST_PROFILE' }, { runtime: 'cargo nextest --version' }] : [])],
-                                                              ...Option.match(mutation, {
-                                                                  onNone: () => ({}),
-                                                                  onSome: ({ folder }) => ({
-                                                                      configurations: {
+                                                              configurations: {
+                                                                  ...(nextested &&
+                                                                      snapshots.length > 0 && {
+                                                                          snapshots: {
+                                                                              commands: [{ args: Array.make('tree', '--locked', '--depth', '0') }, { args: Array.make('insta', 'test', '--test-runner', 'nextest', '--disable-nextest-doctest', '--check', '--unreferenced', 'reject') }],
+                                                                          },
+                                                                      }),
+                                                                  ...Option.match(mutation, {
+                                                                      onNone: () => ({}),
+                                                                      onSome: ({ folder }) => ({
                                                                           mutants: {
                                                                               packages: {},
                                                                               commands: [{ args: Array.make('mutants', ...mutated.flatMap((held) => ['--package', held]), '--test-package', name, ...Option.match(folder, { onNone: Array.empty<string>, onSome: (at) => ['--output', at] })) }],
@@ -410,9 +413,9 @@ const plugin = Plugin({
                                                                                   .filter(NxWorkspace.isContained)
                                                                                   .map((at) => NxWorkspace.fileset(at)),
                                                                           },
-                                                                      },
+                                                                      }),
                                                                   }),
-                                                              }),
+                                                              },
                                                           },
                                                       ),
                                                   },

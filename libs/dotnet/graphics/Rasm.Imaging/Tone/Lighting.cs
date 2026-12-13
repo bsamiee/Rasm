@@ -34,8 +34,8 @@ public sealed record ReferenceLighting {
 }
 
 public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) {
-    public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working) =>
-        toSeq(toSeq(clusters.OrderByDescending(static cluster => cluster.Share))
+    public static Seq<PaletteEntry> Merge(Seq<PaletteEntry> clusters, Gamut working)
+        => toSeq(toSeq(clusters.OrderByDescending(static cluster => cluster.Share))
             .Map(cluster => (cluster.Color / float.Max(Vector3.Dot(working.Luminance, cluster.Color), FrameStatistic.Floor)) switch {
                 var level => (Entry: cluster, Perceived: new Unicolour(working.Configuration, ColourSpace.RgbLinear, level.X, level.Y, level.Z).ConvertToConfiguration(Configuration.Default)),
             })
@@ -52,8 +52,8 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
 }
 
 public sealed record LightingReading {
-    public LightingReading(MeasuredValue.Lighting measured) =>
-        (Key, Gels) = (
+    public LightingReading(MeasuredValue.Lighting measured)
+        => (Key, Gels) = (
             LightingKey.Items.First(key => key.Holds(measured)),
             toSeq(measured.Clusters.Take(2)
                 .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)

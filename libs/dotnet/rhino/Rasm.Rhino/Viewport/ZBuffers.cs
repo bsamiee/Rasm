@@ -26,8 +26,8 @@ public sealed class ZBuffer {
 
     public static IO<TValue> Capture<TValue>(RhinoViewport viewport, Action<ZBufferCapture> setup, Func<ZBuffer, IO<TValue>> body)
         => (from risky in use(static () => new RiskyAction(nameof(ZBufferCapture)))
-         from capture in use(() => new ZBufferCapture(viewport))
-         from staged in IO.lift(() => setup(capture))
-         from value in body(new ZBuffer(capture, new Rectangle(System.Drawing.Point.Empty, viewport.Size)))
-         select value).Bracket();
+            from capture in use(() => new ZBufferCapture(viewport))
+            from staged in IO.lift(() => setup(capture))
+            from value in body(new ZBuffer(capture, new Rectangle(System.Drawing.Point.Empty, viewport.Size)))
+            select value).Bracket();
 }

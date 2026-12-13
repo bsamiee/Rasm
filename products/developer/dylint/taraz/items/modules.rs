@@ -22,27 +22,28 @@ use rustc_hir::{Body, BodyId, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, Item,
 use rustc_lexer::TokenKind;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::hir::nested_filter;
-use rustc_middle::ty::{GenericArg, Ty, TyCtxt, TypeckResults, TypingEnv, Unnormalized};
+use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TyCtxt, TypeckResults, TypingEnv, Unnormalized};
 use rustc_parse::lexer::StripTokens;
 use rustc_parse::{new_parser_from_source_str, unwrap_or_emit_fatal};
 use rustc_session::parse::ParseSess;
 use rustc_span::{BytePos, FileName, Ident, Pos as _, RelativeBytePos, SourceFile, Span, Symbol, kw, sym};
 
-use crate::{accessed_field, awaited_output, constructed, emit, entry, expanded_externally, exported, fn_item_value, generated, in_test, item_path, parameter, pattern_fields, signature, workspace_def};
+use crate::{
+    accessed_field, awaited_output, constructed, emit, entry, expanded_externally, exported, fn_item_value, generated, in_test, item_path, parameter, pattern_fields, signature, workspace_def,
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Default)]
 pub(crate) struct Pass {
-    sites: FxIndexMap<LocalDefId, Vec<(LocalDefId, Span)>>,
-    pinned: FxHashSet<LocalDefId>,
+    sites: FxIndexMap<LocalDefId, Option<(LocalDefId, Span)>>,
     forwards: FxHashSet<HirId>,
 }
 
 lint!(default Pass;
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
-    SINGLE_READER: "crate-private free items and inherent methods with one reader outside macro output, reading no item hidden from it, with no signature type of their module, read in no other module's enum branch",
-    FORWARDING_FUNCTION: "functions and inherent methods whose body calls another function with each parameter once, in any order, and returns its result unchanged"
+    SINGLE_READER: "crate-private free items and inherent methods with one reference site and no declaration or dispatch that ties them to their module",
+    FORWARDING_FUNCTION: "functions and inherent methods that forward their inputs and output without adapting them or fixing a generic choice"
 );
 
 impl Pass {
@@ -78,7 +79,7 @@ impl Pass {
                 DefKind::AssocFn => tcx.inherent_impl_of_assoc(target.to_def_id()).is_some(),
                 _ => false,
             })
-            .filter(|target| !self.pinned.contains(target))
+            .filter(|target| self.sites.get(target).is_none_or(Option::is_some))
         {
             let owner = tcx.hir_enclosing_body_owner(node);
             let reader = match tcx.def_kind(owner) {
@@ -110,12 +111,13 @@ impl Pass {
                     _ => false,
                 })
             };
-            match reader {
+            match reader.map(|reader| tcx.typeck_root_def_id_local(reader)) {
                 Some(reader) if !expanded_externally(cx, span) && !generated(cx, node) && !listed && !dispatched && !self.forwards.contains(&node) =>
-                    self.sites.entry(target).or_default().push((tcx.typeck_root_def_id_local(reader), span)),
-                _ => {
-                    self.pinned.insert(target);
-                }
+                    _ = (reader != target).then(|| {
+                        let site = (reader, span);
+                        _ = self.sites.entry(target).and_modify(|prior| *prior = prior.filter(|&held| held == site)).or_insert(Some(site));
+                    }),
+                _ => _ = self.sites.insert(target, None),
             }
         }
     }
@@ -201,26 +203,48 @@ fn forwarded_call<'tcx>(cx: &LateContext<'tcx>, owner: LocalDefId, body: &'tcx B
         ExprKind::Closure(closure) if asynchronous && let ExprKind::Block(block, _) = tcx.hir_body(closure.body).value.kind => block.stmts,
         _ => &[],
     };
+    let unchanged = |held| tcx.normalize_erasing_regions(TypingEnv::post_analysis(tcx, owner), Unnormalized::new(tcx.erase_and_anonymize_regions(held)));
+    let contract = signature(tcx, owner.to_def_id());
     let position = |argument: &Expr<'_>| {
-        let argument = peel_hir_expr_refs(argument).0;
-        parameter(body, argument).or_else(|| {
-            let local = argument.res_local_id()?;
+        let forwarded = peel_hir_expr_refs(argument).0;
+        let position = parameter(body, forwarded).or_else(|| {
+            let local = forwarded.res_local_id()?;
             moved.iter().find_map(|stmt| match stmt.kind {
                 StmtKind::Let(binding) if matches!(binding.source, LocalSource::AsyncFn) && binding.pat.hir_id == local => parameter(body, binding.init?),
                 _ => None,
             })
-        })
+        })?;
+        (unchanged(typeck.expr_ty_adjusted(argument)) == unchanged(*contract.inputs().get(position)?)).then_some(position)
     };
-    let (callee, arguments) = match call.kind {
+    let (callee, generics, arguments) = match call.kind {
         _ if call.span.from_expansion() => None,
         ExprKind::Call(&Expr { kind: ExprKind::Path(qpath), hir_id, .. }, arguments) if let Res::Def(DefKind::Fn | DefKind::AssocFn, callee) = typeck.qpath_res(&qpath, hir_id) =>
-            Some((callee, Either::Left(arguments.iter()))),
-        ExprKind::MethodCall(_, receiver, arguments, _) => Some((typeck.type_dependent_def_id(call.hir_id)?, Either::Right(iter::once(receiver).chain(arguments)))),
+            Some((callee, typeck.node_args(hir_id), Either::Left(arguments.iter()))),
+        ExprKind::MethodCall(_, receiver, arguments, _) => Some((typeck.type_dependent_def_id(call.hir_id)?, typeck.node_args(call.hir_id), Either::Right(iter::once(receiver).chain(arguments)))),
         _ => None,
     }?;
-    let unchanged = |held| tcx.normalize_erasing_regions(TypingEnv::post_analysis(tcx, owner), Unnormalized::new(tcx.erase_and_anonymize_regions(held)));
-    (callee != owner.to_def_id() && arguments.map(position).sorted().eq((0..body.params.len()).map(Some)) && unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, owner.to_def_id())))
-        .then_some((call, callee))
+    let target = signature(tcx, callee);
+    let selected = |argument: GenericArg<'_>| match argument.kind() {
+        GenericArgKind::Type(held) => !matches!(held.kind(), ty::Param(_)),
+        GenericArgKind::Const(held) => !matches!(held.kind(), ty::ConstKind::Param(_)),
+        GenericArgKind::Lifetime(_) => false,
+    };
+    (callee != owner.to_def_id()
+        && arguments.map(position).sorted().eq((0..body.params.len()).map(Some))
+        && unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, owner.to_def_id()))
+        && (!target.safety().is_unsafe() || contract.safety().is_unsafe())
+        && (!exported(cx, owner) || callee.as_local().is_none_or(|callee| exported(cx, callee)))
+        && generics.iter().enumerate().all(|(index, argument)| {
+            !selected(argument)
+                || u32::try_from(index).is_ok_and(|index| {
+                    target.inputs().iter().flat_map(|input| input.walk()).any(|part| match part.kind() {
+                        GenericArgKind::Type(held) => matches!(held.kind(), ty::Param(parameter) if parameter.index == index),
+                        GenericArgKind::Const(held) => matches!(held.kind(), ty::ConstKind::Param(parameter) if parameter.index == index),
+                        GenericArgKind::Lifetime(_) => false,
+                    })
+                })
+        }))
+    .then_some((call, callee))
 }
 
 fn module_paths(psess: &ParseSess, name: FileName, file: &Path, relative: Option<Ident>, source: &str) -> Option<Vec<(PathBuf, bool)>> {
@@ -241,7 +265,9 @@ fn module_paths(psess: &ParseSess, name: FileName, file: &Path, relative: Option
 
     impl<'ast> visit::Visitor<'ast> for Modules<'_> {
         fn visit_item(&mut self, item: &'ast rustc_ast::Item) {
-            let rustc_ast::ItemKind::Mod(_, name, module) = &item.kind else { return visit::walk_item(self, item) };
+            let rustc_ast::ItemKind::Mod(_, name, module) = &item.kind else {
+                return visit::walk_item(self, item);
+            };
             let direct = item.attrs.iter().any(|attribute| attribute.has_name(sym::path));
             let mut explicit = Vec::new();
             item.attrs
@@ -288,7 +314,9 @@ fn module_paths(psess: &ParseSess, name: FileName, file: &Path, relative: Option
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_fn(&mut self, cx: &LateContext<'tcx>, kind: FnKind<'tcx>, _: &'tcx FnDecl<'tcx>, body: &'tcx Body<'tcx>, span: Span, function: LocalDefId) {
-        let Some((call, callee)) = (!matches!(kind, FnKind::Closure)).then(|| forwarded_call(cx, function, body)).flatten() else { return };
+        let Some((call, callee)) = (!matches!(kind, FnKind::Closure)).then(|| forwarded_call(cx, function, body)).flatten() else {
+            return;
+        };
         self.forwards.insert(if let ExprKind::Call(path, _) = call.kind { path.hir_id } else { call.hir_id });
         let tcx = cx.tcx;
         let node = tcx.local_def_id_to_hir_id(function);
@@ -357,7 +385,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let map = tcx.sess.source_map();
         let root = map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo());
         walk.modules.insert(root.start_pos, true);
-        let local = |name: &FileName| if let FileName::Real(real) = name { real.local_path().map(Path::to_path_buf) } else { None };
+        let local = |name: &FileName| {
+            if let FileName::Real(real) = name { real.local_path().map(Path::to_path_buf) } else { None }
+        };
         let identity = |file: &Path, siblings: bool| {
             let absolute = path::absolute(file)?;
             let resolved = fs_err::canonicalize(&absolute)?;
@@ -416,7 +446,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         known.extend(targets);
         let (mut unseen, mut foreign, mut shared) = (FxHashSet::default(), FxHashSet::default(), FxHashSet::default());
         while let Some((source_file, source_path, sibling_modules, walked)) = pending.pop() {
-            let Some(source) = &source_file.src else { continue };
+            let Some(source) = &source_file.src else {
+                continue;
+            };
             let names =
                 tokenize_with_text(source).filter(|(kind, ..)| matches!(kind, TokenKind::Ident | TokenKind::RawIdent)).map(|(_, text, span)| (text.trim_prefix(RAW_IDENTIFIER_PREFIX), span.end));
             if walked {
@@ -424,9 +456,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             } else {
                 foreign.extend(names.map(|(name, _)| Symbol::intern(name)));
             }
-            let Some(sibling_modules) = sibling_modules else { continue };
+            let Some(sibling_modules) = sibling_modules else {
+                continue;
+            };
             let relative = source_path.file_stem().filter(|_| !sibling_modules).and_then(OsStr::to_str).map(Ident::from_str);
-            let Some(declared) = module_paths(&parser, source_file.name.clone(), &source_path, relative, source) else { return };
+            let Some(declared) = module_paths(&parser, source_file.name.clone(), &source_path, relative, source) else {
+                return;
+            };
             for (candidate, siblings) in declared {
                 let id = match identity(&candidate, siblings) {
                     Ok(id) => id,
@@ -445,12 +481,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         Self::orphans(cx, folders, known.into_iter().map(|(path, _, _)| path));
         self.sites
             .iter()
-            .filter_map(|(&target, sites)| {
-                let outside = || sites.iter().filter(move |&&(caller, _)| caller != target);
-                let caller = outside().map(|&(caller, _)| caller).all_equal_value().ok()?;
+            .filter_map(|(&target, &site)| {
+                let (caller, read) = site?;
                 let (name, module) = (tcx.item_name(target), tcx.parent_module_from_def_id(caller));
                 (!entry(cx, caller)
-                    && !self.pinned.contains(&target)
                     && !tcx.def_span(target).from_expansion()
                     && !exported(cx, target)
                     && !entry(cx, target)
@@ -458,7 +492,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && !unseen.contains(&name)
                     && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos))
                     && (module == tcx.parent_module_from_def_id(target) || movable(cx, target, module)))
-                .then(|| (target, caller, name, outside().map(|&(_, site)| site).collect::<Vec<_>>()))
+                .then_some((target, caller, name, read))
             })
             .for_each(|(target, caller, name, read)| {
                 let caller_name = tcx.item_name(caller);

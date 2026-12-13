@@ -23,11 +23,7 @@ internal sealed class PaintTarget(Mount mount, SKSurface surface, PaintCache cac
         return new(mount, surface, new PaintCache(info, surface.SurfaceProperties, MountFixtures.Shaping, None), new SKRegion(damaged(info)), scale);
     }
 
-    internal Fin<Unit> Paint() {
-        surface.Canvas.ResetMatrix();
-        surface.Canvas.Scale(scale);
-        return Painter.Paint(surface.Canvas, cache, mount, damage, Duration.Zero, None);
-    }
+    internal Fin<Unit> Paint() => Painter.Paint(surface.Canvas, SKMatrix.CreateScale(scale, scale), cache, mount, damage, Duration.Zero, None);
 
     public void Dispose() => Seq<IDisposable>(damage, cache, surface).Iter(static held => held.Dispose());
 }

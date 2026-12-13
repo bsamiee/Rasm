@@ -23,17 +23,17 @@ internal abstract partial record Gesture {
         internal bool Ended { get; init; }
         internal bool Clicked => Ended && Dragged.IsNone;
 
-        internal Press Updated(PointerSample sample, float slop) =>
-            Dragged.IsSome || SKPoint.Distance(sample.At, From) >= slop ? this with { Dragged = Some(sample.At), Trail = Trail.Add(sample) } : this;
+        internal Press Updated(PointerSample sample, float slop)
+            => Dragged.IsSome || SKPoint.Distance(sample.At, From) >= slop ? this with { Dragged = Some(sample.At), Trail = Trail.Add(sample) } : this;
 
-        internal Option<Figure.Region> Enclosed(PlotFrame frame) =>
-            from start in frame.At(From)
+        internal Option<Figure.Region> Enclosed(PlotFrame frame)
+            => from start in frame.At(From)
             from end in frame.At(At)
             where Dragged.IsSome
             select new Figure.Region { First = Spanned(frame.Plane, PhysicalAxis.Horizontal, start, end), Second = Spanned(frame.Plane, PhysicalAxis.Vertical, start, end) };
 
-        private static Option<AxisRange> Spanned(PlotPlane plane, PhysicalAxis along, Vector2 start, Vector2 end) =>
-            plane.Dimension(along).Bind(_ => AxisRange.Validated(along.Of(start), along.Of(end)).ToOption());
+        private static Option<AxisRange> Spanned(PlotPlane plane, PhysicalAxis along, Vector2 start, Vector2 end)
+            => plane.Dimension(along).Bind(_ => AxisRange.Validated(along.Of(start), along.Of(end)).ToOption());
     }
 
     internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
@@ -61,8 +61,8 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
 }
 
 internal sealed record Receiver<TState>(Func<TState, TState, bool> Same, Func<Edit<TState>, Option<IO<Unit>>> Emit) where TState : notnull {
-    internal static Receiver<TState> Of<TOut>(Func<TState, TOut> project, Func<Edit<TOut>, Option<IO<Unit>>> edited) where TOut : notnull =>
-        new((before, after) => EqDefault<TOut>.Equals(project(before), project(after)), edit => edited(edit.Map(project).As()));
+    internal static Receiver<TState> Of<TOut>(Func<TState, TOut> project, Func<Edit<TOut>, Option<IO<Unit>>> edited) where TOut : notnull
+        => new((before, after) => EqDefault<TOut>.Equals(project(before), project(after)), edit => edited(edit.Map(project).As()));
 }
 
 internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Receivers, CursorShape Cursor) where TState : notnull {
@@ -85,8 +85,8 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
 
     internal Option<Reply> Stepped(Gesture gesture) => Stepped(start => Step(start, gesture));
 
-    internal Option<Reply> Stepped(Func<TState, Option<TState>> next) =>
-        next(Start).Map(state => new Reply(Receivers.Filter(receiver => !receiver.Same(Start, state)).Choose(receiver => receiver.Emit(Edit.Of(EditPhase.Step, state))), None));
+    internal Option<Reply> Stepped(Func<TState, Option<TState>> next)
+        => next(Start).Map(state => new Reply(Receivers.Filter(receiver => !receiver.Same(Start, state)).Choose(receiver => receiver.Emit(Edit.Of(EditPhase.Step, state))), None));
 
     private Seq<(Receiver<TState> Receiver, int Index)> Indexed => Receivers.Map(static (receiver, index) => (Receiver: receiver, Index: index));
 
@@ -96,8 +96,8 @@ internal sealed record Session<TState>(TState Start, Seq<Receiver<TState>> Recei
         return new(moved.Map(static held => held.Effect), Some((this with { Last = state, Dragging = dragging, Opened = Opened.Union(moved.Map(static held => held.Index)) }).Track));
     }
 
-    private Track Track =>
-        new(gesture => Step(Start, gesture).Match(Some: state => Continued(state, Drags(gesture)), None: () => Continued(Last, Dragging)),
+    private Track Track
+        => new(gesture => Step(Start, gesture).Match(Some: state => Continued(state, Drags(gesture)), None: () => Continued(Last, Dragging)),
             gesture => Released(Step(Start, gesture).IfNone(Last)) switch {
                 var state => Indexed.Choose(held => !held.Receiver.Same(Start, state) ? held.Receiver.Emit(Edit.Of(EditPhase.Commit, state))
                     : Opened.Contains(held.Index) ? held.Receiver.Emit(Edit.Cancel<TState>())
@@ -120,8 +120,8 @@ internal sealed record HitTarget(Scene Scene, PartOwner Owner, Seq<Key> Hit) {
 internal sealed record HoverState(Scene Scene, LayoutNode Layout, Seq<Seq<Key>> Hover, Option<SKPoint> Pointer, Option<Nearest> Nearest) {
     internal Option<Nearest> Near => Nearest.Filter(held => held.Plot == Layout.Path);
 
-    internal Option<Vector2> Plotted =>
-        from pointer in Pointer
+    internal Option<Vector2> Plotted
+        => from pointer in Pointer
         where Hover.Exists(path => path.StartsWith(Layout.Path))
         from bounds in Scene.Frame(Layout.Path)
         from frame in Layout.Plotted(bounds.Location)

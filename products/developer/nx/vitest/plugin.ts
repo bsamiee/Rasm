@@ -170,7 +170,7 @@ const plugin = Plugin({
                                   const tags = Option.match(stated, { onNone: Array.empty<string>, onSome: Struct.get('tags') });
                                   const benchExecutor = decodeTarget(declared[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
                                   const benchmarking = benched.length > 0 || Option.isSome(benchExecutor) || tags.some((tag) => tag === 'bench:host' || tag === 'bench:headless');
-                                  const testProjects = Array.dedupe((benchmarking ? tested : tests).map(Struct.get('project')));
+                                  const testProjects = Array.dedupe((benchmarking ? tested : tests).flatMap(({ project, rawPatterns }) => (rawPatterns.length > 0 ? [project] : [])));
                                   const step = (selected: readonly string[]) => ({ config: file, projects: selected, ...(attachmentsDir !== undefined && { attachmentsDir }) });
                                   const testStep = { executor: executor(providers.length > 0 ? 'browser' : 'test'), options: step(testProjects) };
                                   const rows = [

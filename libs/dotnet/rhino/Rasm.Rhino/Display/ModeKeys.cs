@@ -186,7 +186,7 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     // --- [MERGES]
 
-    internal static ModeTable Empty { get; } = new(HashMap<ModeKey, string>());
+    internal static ModeTable Unconfigured { get; } = new(HashMap<ModeKey, string>());
 
     internal static Fin<ModeTable> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package)
         => toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()

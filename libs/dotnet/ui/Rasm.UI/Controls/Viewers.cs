@@ -99,8 +99,8 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
         ]).Grown;
     }
 
-    private static View Entities(PlotPlane plane, Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers, Func<View, Key, View> drawn) =>
-        new View.Plot(plane, layers.Map(layer => new View.Plot(plane, layer.Members.Map(member => drawn(member.View, member.Key))) {
+    private static View Entities(PlotPlane plane, Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers, Func<View, Key, View> drawn)
+        => new View.Plot(plane, layers.Map(layer => new View.Plot(plane, layer.Members.Map(member => drawn(member.View, member.Key))) {
             Opacity = layer.Series.Opacity,
             States = layer.Series.Entities.States,
             Accessible = new Accessible { Role = AccessRole.Group, Label = layer.Series.Label },
@@ -126,8 +126,8 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
 
     // --- [HUD]
 
-    private Option<View> Views(CultureInfo culture) =>
-        Saved.IsEmpty
+    private Option<View> Views(CultureInfo culture)
+        => Saved.IsEmpty
             ? None
             : Some(new Picker(
                 Saved.Map(static preset => preset.Key),
@@ -145,8 +145,8 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
         }
     }
 
-    private Option<View> Overview(Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers, Func<View, Key, View> drawn, CultureInfo culture) =>
-        Minimap
+    private Option<View> Overview(Seq<(Series<TEntity> Series, Seq<(Key Key, View View)> Members)> layers, Func<View, Key, View> drawn, CultureInfo culture)
+        => Minimap
             ? Some<View>(Navigation.Overview(View, [Entities(Navigation.Rest, layers, drawn)]) with {
                 Sheet = ColorAxis.Sheet(Color),
                 Accessible = new Accessible {
@@ -157,13 +157,13 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             })
             : None;
 
-    private static View Scale(Axis axis) =>
-        new View.Plot(new PlotPlane.Track(PhysicalAxis.Horizontal, axis), [new View.Mark(new Figure.Region()) { Role = StyleRole.Track }]) { Role = StyleRole.Hud, Guides = [new Guide(PhysicalAxis.Horizontal)] }.Stretched(PhysicalAxis.Horizontal);
+    private static View Scale(Axis axis)
+        => new View.Plot(new PlotPlane.Track(PhysicalAxis.Horizontal, axis), [new View.Mark(new Figure.Region()) { Role = StyleRole.Track }]) { Role = StyleRole.Hud, Guides = [new Guide(PhysicalAxis.Horizontal)] }.Stretched(PhysicalAxis.Horizontal);
 
     private static Option<View> Cluster(PhysicalAxis axis, Seq<View> members) => members.IsEmpty ? None : Some<View>(new View.Flex(axis, members) { Role = StyleRole.Hud });
 
-    private static View.Flex Corners(Option<View> start, Option<View> end) =>
-        new(PhysicalAxis.Horizontal, start.ToSeq() + Seq<View>(new View.Box { Width = Sizing.Grow.Unit }) + end.ToSeq()) { Width = Sizing.Grow.Unit };
+    private static View.Flex Corners(Option<View> start, Option<View> end)
+        => new(PhysicalAxis.Horizontal, start.ToSeq() + Seq<View>(new View.Box { Width = Sizing.Grow.Unit }) + end.ToSeq()) { Width = Sizing.Grow.Unit };
 
     // --- [READS]
 

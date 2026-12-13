@@ -28,34 +28,27 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
     // --- [IMAGES]
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) {
-        return from handle in image.Acquire()
-               from failures in IO.lift(static () => Ref(HashMap<Guid, Rectangle>()))
-               select new Overlay(BoundingBox.Empty, pipeline => Session.Run(() => Render(pipeline, handle, failures), unit));
-
-        Fin<Unit> Render(DisplayPipeline pipeline, rasm_rhino_handle handle, LanguageExt.Ref<HashMap<Guid, Rectangle>> failures) {
-            Guid viewport = pipeline.Viewport.Id;
-            Rectangle area = destination(pipeline);
-            Option<Rectangle> current = Some(area);
-            Option<Rectangle> previous = failures.Value.Find(viewport);
-            Fin<Unit>? drawn = previous == current && image is DisplayImage.Svg
-                ? null
-                : Native.Invoke<Unit>((viewport, area), (session, _) =>
-                    NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, area));
-            HashMap<Guid, Rectangle> Commit(HashMap<Guid, Rectangle> rows) => drawn switch {
-                Fin<Unit>.Fail => rows.AddOrUpdate(viewport, area),
-                _ when rows.Find(viewport) == previous => rows.Remove(viewport),
-                _ => rows,
-            };
-            Fin<Unit> Report(HashMap<Guid, Rectangle> prior) => prior.Find(viewport) == current ? unit : drawn ?? unit;
-            return drawn switch {
-                null => unit,
-                Fin<Unit>.Fail when previous == current => unit,
-                Fin<Unit>.Succ when previous.IsNone => drawn,
-                _ => failures.Exchange(Commit).RunSafe().Bind(Report),
-            };
-        }
-    }
+    public static unsafe IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination)
+        => from handle in image.Acquire()
+           from failures in IO.lift(static () => Ref(HashMap<Guid, Rectangle>()))
+           select new Overlay(BoundingBox.Empty, pipeline => Session.Run(Fin<Unit> () => {
+               Guid viewport = pipeline.Viewport.Id;
+               Rectangle area = destination(pipeline);
+               Option<Rectangle> current = Some(area);
+               Option<Rectangle> previous = failures.Value.Find(viewport);
+               return previous == current && image is DisplayImage.Svg
+                   ? unit
+                   : Native.Invoke<Unit>((viewport, area), (session, _) =>
+                       NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, area)) switch {
+                           Fin<Unit>.Fail when previous == current => unit,
+                           Fin<Unit>.Succ drawn when previous.IsNone => drawn,
+                           var drawn => failures.Exchange(rows => drawn switch {
+                               Fin<Unit>.Fail => rows.AddOrUpdate(viewport, area),
+                               _ when rows.Find(viewport) == previous => rows.Remove(viewport),
+                               _ => rows,
+                           }).RunSafe().Bind(prior => prior.Find(viewport) == current ? unit : drawn),
+                       };
+           }, unit));
 
     // --- [OVERLAYS]
 
@@ -65,9 +58,9 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
                 ConduitChannel.BoundingBox(_ => Conversions.Present(overlays.Value.Fold(BoundingBox.Empty, static (box, overlay) => BoundingBox.Union(box, overlay.Bounds)))),
                 stage(args => overlays.Value.Iter(overlay => overlay.Draw(args.Display))))) { Binding = binding },
             redraw)
-        from redrawn in Subscriptions.Changed(overlays).Attach(_ =>
-            binding.Documents.Bind(docs => Products.Each(docs.Map(doc => Commits.WithinRedraw(doc, redraw, IO.pure(unit))))).Map(unit))
-        select unit;
+           from redrawn in Subscriptions.Changed(overlays).Attach(_ =>
+               binding.Documents.Bind(docs => Products.Each(docs.Map(doc => Commits.WithinRedraw(doc, redraw, IO.pure(unit))))).Map(unit))
+           select unit;
 
 }
 
@@ -94,7 +87,8 @@ public abstract partial record DisplayImage {
                 return NativeMethods.rasm_rhino_display_image_define(session, &definition, image);
             },
             pixels: static pixels => (session, image) => {
-                fixed (byte* bytes = pixels.Data.Span) {
+                fixed (byte* bytes = pixels.Data.Span)
+                {
                     rasm_rhino_image_definition definition = new() {
                         kind = rasm_rhino_image_kind.bitmap,
                         content = new() {
@@ -140,23 +134,23 @@ public sealed record Frame {
             GC.KeepAlive(pipeline);
             return status;
         }))
-        from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
-        select new Frame { Facts = facts, Print = print };
+           from print in Products.Acquired(IO.lift(() => Optional(Interop.ViewCaptureFromPointer((nint)facts.print_info))))
+           select new Frame { Facts = facts, Print = print };
 
     public static IO<T> CaptureDepth<T>(RhinoView view, Size size, Func<(Bitmap Color, Memory2D<float> Depth, float Min, float Max), IO<T>> body, Option<Rectangle> region = default)
         => (from valid in IO.lift(Fault.Unless(size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, size))
-         from color in Products.Acquired(Products.Of(() => view.CaptureToBitmap(size, grid: false, worldAxes: false, cplaneAxes: false)))
-         let extent = color.Size
-         let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, extent))
-         from fits in IO.lift(Fault.Unless(area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
-             && area.Width <= extent.Width - area.X && area.Height <= extent.Height - area.Y
-             && (long)area.Width * area.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (extent, area)))
-         from pipeline in IO.lift(Conversions.Required(view.DisplayPipeline, subject: view.ActiveViewportID))
-         from address in IO.lift(() => Interop.NativeNonConstPointer(pipeline))
-         from available in IO.lift(Fault.Unless(address != IntPtr.Zero, RhinoReason.Missing, view.ActiveViewportID))
-         from samples in IO.lift(ReadDepth(view.ActiveViewportID, address, extent, area))
-         from result in body((color, samples.Depth, samples.Min, samples.Max))
-         select result).Bracket().OnUiThread();
+            from color in Products.Acquired(Products.Of(() => view.CaptureToBitmap(size, grid: false, worldAxes: false, cplaneAxes: false)))
+            let extent = color.Size
+            let area = region.IfNone(new Rectangle(System.Drawing.Point.Empty, extent))
+            from fits in IO.lift(Fault.Unless(area is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 }
+                && area.Width <= extent.Width - area.X && area.Height <= extent.Height - area.Y
+                && (long)area.Width * area.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (extent, area)))
+            from pipeline in IO.lift(Conversions.Required(view.DisplayPipeline, subject: view.ActiveViewportID))
+            from address in IO.lift(() => Interop.NativeNonConstPointer(pipeline))
+            from available in IO.lift(Fault.Unless(address != IntPtr.Zero, RhinoReason.Missing, view.ActiveViewportID))
+            from samples in IO.lift(ReadDepth(view.ActiveViewportID, address, extent, area))
+            from result in body((color, samples.Depth, samples.Min, samples.Max))
+            select result).Bracket().OnUiThread();
 
     private static unsafe Fin<(Memory2D<float> Depth, float Min, float Max)> ReadDepth(Guid viewport, nint address, Size extent, Rectangle area) {
         float[] buffer = GC.AllocateUninitializedArray<float>(area.Width * area.Height);
@@ -185,7 +179,7 @@ public abstract class RenderState {
 
     private RenderState() { }
 
-    public sealed class Managed(Action<DisplayPipeline, Action<DisplayPipeline>> draw) : RenderState {
+    private sealed class Managed(Action<DisplayPipeline, Action<DisplayPipeline>> draw) : RenderState {
         public Action<DisplayPipeline, Action<DisplayPipeline>> Draw { get; } = draw;
     }
 
@@ -227,13 +221,17 @@ public abstract class RenderState {
                 GC.KeepAlive(Projected);
                 return status;
             }).ThrowIfFail();
-            try {
+            try
+            {
                 Edits.Iter(edit => edit(pipeline.DisplayPipelineAttributes));
                 draw(pipeline);
-            } finally {
-                try {
+            } finally
+            {
+                try
+                {
                     pipeline.Flush();
-                } finally {
+                } finally
+                {
                     Session.Run(() => Native.Invoke<Unit>(viewport, (_, _) =>
                         NativeMethods.rasm_rhino_display_frame_pop((void*)address, (rasm_rhino_prior_frame*)saved)), unit, nameof(AroundFrame));
                 }
@@ -242,6 +240,8 @@ public abstract class RenderState {
     }
 
     // --- [STATES]
+
+    public static RenderState Scoped(Action<DisplayPipeline, Action<DisplayPipeline>> draw) => new Managed(draw);
 
     public static RenderState DepthTest(bool enabled) => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting());
 
@@ -317,9 +317,11 @@ public abstract class RenderState {
     private static Managed Pushed<T>(Func<DisplayPipeline, T> push, Action<DisplayPipeline, T> pop)
         => new((pipeline, draw) => {
             T held = push(pipeline);
-            try {
+            try
+            {
                 draw(pipeline);
-            } finally {
+            } finally
+            {
                 pop(pipeline, held);
             }
         });

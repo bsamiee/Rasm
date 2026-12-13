@@ -44,10 +44,10 @@ auto main(int argc, char** const argv) -> int {
         static_cast<void>(rasm::test::metal::select_device().transform(rasm::bench::record_gpu_context));
         const std::array frames{pipelined_frames};
         return std::array{
-            sized(benchmark::RegisterBenchmark("denoising/execute/fast", execute<rasm_metal_denoise_quality_fast>), resolutions)->ArgNames({"width", "height"})->UseManualTime(),
-            sized(benchmark::RegisterBenchmark("denoising/execute/balanced", execute<rasm_metal_denoise_quality_balanced>), resolutions)->ArgNames({"width", "height"})->UseManualTime(),
-            sized(benchmark::RegisterBenchmark("denoising/commit/fast", commit<rasm_metal_denoise_quality_fast>), resolutions)->ArgNames({"width", "height"})->UseRealTime(),
-            sized(benchmark::RegisterBenchmark("denoising/commit/balanced", commit<rasm_metal_denoise_quality_balanced>), resolutions)->ArgNames({"width", "height"})->UseRealTime(),
+            sized(benchmark::RegisterBenchmark("denoising/execute/fast", execute, rasm_metal_denoise_quality_fast), resolutions)->ArgNames({"width", "height"})->UseManualTime(),
+            sized(benchmark::RegisterBenchmark("denoising/execute/balanced", execute, rasm_metal_denoise_quality_balanced), resolutions)->ArgNames({"width", "height"})->UseManualTime(),
+            sized(benchmark::RegisterBenchmark("denoising/commit/fast", commit, rasm_metal_denoise_quality_fast), resolutions)->ArgNames({"width", "height"})->UseRealTime(),
+            sized(benchmark::RegisterBenchmark("denoising/commit/balanced", commit, rasm_metal_denoise_quality_balanced), resolutions)->ArgNames({"width", "height"})->UseRealTime(),
             sized(benchmark::RegisterBenchmark("denoising/pipelined", pipelined), std::span{resolutions}.subspan(1U), frames)->ArgNames({"width", "height", "frames"})->UseRealTime(),
         };
     });

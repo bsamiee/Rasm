@@ -40,8 +40,8 @@ public abstract partial record PointSpread {
 
     // --- [CONVOLUTION]
 
-    public Fin<PixelPass> Convolved(PixelPass light, PixelExtent frame, WrapMode border) =>
-        Switch(frame,
+    public Fin<PixelPass> Convolved(PixelPass light, PixelExtent frame, WrapMode border)
+        => Switch(frame,
                 veiling: static (extent, _) => Support(extent),
                 diffraction: static (extent, _) => Support(extent),
                 bokeh: static (_, bokeh) => Gaussian.Taps(float.Max(float.Max(bokeh.Radii.X, bokeh.Radii.Y), float.Max(bokeh.Radii.Z, bokeh.Radii.W)) * bokeh.Iris.Reach)
@@ -60,20 +60,20 @@ public abstract partial record PointSpread {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Gaussian {
-    public static Fin<int> Taps(double radius) =>
-        Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => (2 * (int)double.Ceiling(radius)) + 1);
+    public static Fin<int> Taps(double radius)
+        => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => (2 * (int)double.Ceiling(radius)) + 1);
 
-    public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d) =>
-        Taps(4d * sigma).Map(taps => sigma > 0d
+    public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d)
+        => Taps(4d * sigma).Map(taps => sigma > 0d
             ? ImmutableCollectionsMarshal.AsImmutableArray(MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(Window.Gauss(taps, 2d * sigma / (taps - 1))).Normalize(norm).AsArray())
             : [1d]);
 }
 
 public static class Glare {
-    public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks) =>
-        spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
+    public static Fin<Option<PixelPass>> Spread(PixelPass input, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> spread, BlendingMode mode, float weight, Seq<Mask> masks)
+        => spread(new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee)))
             .Map(light => mode.Mixed(input, BlendingMode.Normal.Composite(input, light.WithAlpha(input).Straight, 1f, [], AlphaComposition.SrcAtop), weight, masks));
 
-    public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain) =>
-        BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
+    public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain)
+        => BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }

@@ -3,16 +3,16 @@
     "version": "0.1.0",
     "description": "Stylelint rules, config, and theme reference loader for modern CSS: design tokens, cascade layers, typed custom properties, light-dark(), Shadow DOM units, and Blink compositor traps",
     "keywords": [
-        "stylelint",
-        "stylelint-plugin",
-        "stylelint-config",
-        "css",
-        "design-tokens",
         "cascade-layers",
+        "container-queries",
+        "css",
         "custom-properties",
+        "design-tokens",
         "light-dark",
         "shadow-dom",
-        "container-queries"
+        "stylelint",
+        "stylelint-config",
+        "stylelint-plugin"
     ],
     "homepage": "https://github.com/bsamiee/Rasm/tree/main/products/developer/stylelint/taraz",
     "license": "MIT",
@@ -29,7 +29,8 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
     },
     "exports": {
         ".": "./plugin.ts",
@@ -38,7 +39,8 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js"
+            "#/*": "./dist/*.js",
+            "#/*.json": "./*.json"
         },
         "exports": {
             ".": "./dist/plugin.js",
@@ -52,6 +54,7 @@
         "@csstools/css-calc": "catalog:",
         "@csstools/css-color-parser": "catalog:",
         "@csstools/css-parser-algorithms": "catalog:",
+        "@csstools/css-syntax-patches-for-csstree": "catalog:",
         "@csstools/css-tokenizer": "catalog:",
         "@csstools/custom-function-parser": "catalog:",
         "@csstools/media-query-list-parser": "catalog:",

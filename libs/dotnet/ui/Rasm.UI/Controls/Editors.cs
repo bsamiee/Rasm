@@ -21,8 +21,8 @@ public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Un
     public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
-    public View Drawn =>
-        new Handles<ColorRamp>(Value, Stops, Edited) {
+    public View Drawn
+        => new Handles<ColorRamp>(Value, Stops, Edited) {
             Selection = Selection,
             Selected = Selected,
             Handle = (key, at) => new View.Pin(at, new View.Box { Role = StyleRole.Stop, States = Selection.Holds(key) ? [StyleState.Selected] : [] }) { Align = UnitPoint.Center },
@@ -51,8 +51,8 @@ public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Knots, 
     public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
-    public View Drawn =>
-        new Handles<Seq<Vector2>>(Knots, Points.Listed(
+    public View Drawn
+        => new Handles<Seq<Vector2>>(Knots, Points.Listed(
             static (Seq<Vector2> knots) => knots,
             static knot => knot,
             static (_, to) => Some(to),
@@ -79,8 +79,8 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
     public Seq<View> Background { get; init; }
     public StyleRole Role { get; init; } = StyleRole.Track;
 
-    public View Drawn(CultureInfo culture) =>
-        Placed.Match(
+    public View Drawn(CultureInfo culture)
+        => Placed.Match(
             Succ: axis => Shown(axis, culture),
             Fail: error => Shown(Laid(SoftRange.IfNone(Domain)), culture).WithState(StyleState.Faulted) switch {
                 var faulted => faulted with { Accessible = faulted.Accessible.Combine(new Accessible { Help = error.Message }) },
@@ -123,8 +123,8 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
         }).IfNone(() => new View.Box { Role = StyleRole.Checkmark, States = marks.TryAdd(StyleState.Mixed), Align = UnitPoint.Center })) + entry) { Role = Role, States = marks } : slid).Stretched(Along);
     }
 
-    private Points<Seq<float>> Thumbs(PlotPlane.Track plane) =>
-        new(values => values.Map((value, index) => new HandlePoint(new Key.Ordinal((uint)index), plane.Along.With(new Vector2(0.5f), value))),
+    private Points<Seq<float>> Thumbs(PlotPlane.Track plane)
+        => new(values => values.Map((value, index) => new HandlePoint(new Key.Ordinal((uint)index), plane.Along.With(new Vector2(0.5f), value))),
             (values, targets, _) => (targets.Fold(values, (held, target) => Moved(held, target.Key, Along.Of(target.At))), [])) {
             Placed = (values, at, nearest) => values.IsEmpty
                 ? Some<(Seq<float> Value, Key Key)>((Seq(Quantized(Along.Of(at))), new Key.Ordinal(0u)))
@@ -135,8 +135,8 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
                 select Moved(values, key, value + (sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals)))),
         };
 
-    private Seq<float> Moved(Seq<float> values, Key key, float to) =>
-        key is Key.Ordinal { Index: var index } && index < (uint)values.Count
+    private Seq<float> Moved(Seq<float> values, Key key, float to)
+        => key is Key.Ordinal { Index: var index } && index < (uint)values.Count
             ? values.Map((value, at) => at == (int)index
                 ? float.Max(Neighbor(values, at - 1, Domain.Low), float.Min(Neighbor(values, at + 1, Domain.High), Quantized(to)))
                 : value)
@@ -150,16 +150,16 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
 public sealed record Swatch(Unicolour Color, Func<SKRect, IO<Unit>> Pressed) {
     public Option<Func<Unicolour, IO<Unit>>> Dropped { get; init; }
 
-    public View Drawn =>
-        new Part.Press(Pressed).Drawn(Patch(Color)) with {
+    public View Drawn
+        => new Part.Press(Pressed).Drawn(Patch(Color)) with {
             Lift = Lift.Of(_ => new Transfer.Color(Color.ToSKColorF())),
             Drop = Dropped.Map(static dropped => Drop.Of<Transfer.Color>((color, _, _) => dropped(color.Value.ToUnicolour()))),
         };
 
     public static View.Box Patch(Unicolour colour) => Patch([new Material.Solid(new ColorValue.Fixed(colour))]) with { Accessible = new Accessible { Value = new AccessValue.Text(Hex(colour)) } };
 
-    internal static View.Box Patch(Seq<Material> fills) =>
-        new() { Role = StyleRole.Field, Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit, Sheet = new StyleSheet(HashMap((StyleRole.Field, new ViewStyle { Fills = fills }))) };
+    internal static View.Box Patch(Seq<Material> fills)
+        => new() { Role = StyleRole.Field, Width = Sizing.Grow.Unit, Height = Sizing.Grow.Unit, Sheet = new StyleSheet(HashMap((StyleRole.Field, new ViewStyle { Fills = fills }))) };
 
     internal static string Hex(Unicolour colour) => colour.MapToRgbGamut(GamutMap.OklchChromaReduction) switch { var shown => shown.Alpha.A < 1d ? shown.Hex + shown.Alpha.Hex : shown.Hex };
 }
@@ -215,8 +215,8 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         };
     }
 
-    private View Tracked(AxisRange domain, double value, Func<float, Unicolour> color, Material fill, CultureInfo culture) =>
-        new Slider(PhysicalAxis.Horizontal, domain, Seq((float)value), edit => Edited(edit.Choose(held => held.Head.Map(color)))) {
+    private View Tracked(AxisRange domain, double value, Func<float, Unicolour> color, Material fill, CultureInfo culture)
+        => new Slider(PhysicalAxis.Horizontal, domain, Seq((float)value), edit => Edited(edit.Choose(held => held.Head.Map(color)))) {
             Background = [Swatch.Patch([fill])],
         }.Drawn(culture) with {
             Sheet = s_unspanned,
@@ -224,8 +224,8 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
 
     private static Unicolour Colored(double hue, double saturation, double brightness, double alpha) => new(ColourSpace.Hsb, hue, saturation, brightness, alpha);
 
-    private static Material.Gradient Spread(ColorValue from, ColorValue to, PhysicalAxis along) =>
-        new(new ColorRamp.Smooth([new Stop(from, Fraction.MinValue), new Stop(to, Fraction.MaxValue)]) { Space = ColourSpace.Rgb }, new GradientShape.Linear(along.Map(horizontal: 0f, vertical: 90f)));
+    private static Material.Gradient Spread(ColorValue from, ColorValue to, PhysicalAxis along)
+        => new(new ColorRamp.Smooth([new Stop(from, Fraction.MinValue), new Stop(to, Fraction.MaxValue)]) { Space = ColourSpace.Rgb }, new GradientShape.Linear(along.Map(horizontal: 0f, vertical: 90f)));
 }
 
 public sealed record Dial(Axis.Periodic Axis, float Value, Func<Edit<float>, IO<Unit>> Edited) {
@@ -233,8 +233,8 @@ public sealed record Dial(Axis.Periodic Axis, float Value, Func<Edit<float>, IO<
 
     private PlotPlane.Polar Plane => new(Axis, None);
 
-    public View Drawn =>
-        new Handles<float>(Value, Points.Fixed([Lens<float, Vector2>.New(static held => new Vector2(held, 1f), at => _ => Axis.Constrained(at.X))]), Edited) { Rest = Rest }
+    public View Drawn
+        => new Handles<float>(Value, Points.Fixed([Lens<float, Vector2>.New(static held => new Vector2(held, 1f), at => _ => Axis.Constrained(at.X))]), Edited) { Rest = Rest }
             .Drawn(Plane, [
                 new View.Mark(new Figure.Region()) { Role = StyleRole.Track },
                 new View.Mark(new Figure.Path([new Vector2(Value, 0f), new Vector2(Value, 1f)])) { Role = StyleRole.Needle },
@@ -248,8 +248,8 @@ public sealed record Scrub(string Label, AxisRange Domain, float Value, Func<Edi
     public Option<float> Gearing { get; init; }
     public Option<float> Rest { get; init; }
 
-    public View Handle =>
-        new PlotPlane.Track(PhysicalAxis.Horizontal, Track(Domain)) switch {
+    public View Handle
+        => new PlotPlane.Track(PhysicalAxis.Horizontal, Track(Domain)) switch {
             var plane => new Handles<float>(Value, Points.Scalar(plane, Lens.identity<float>()), Edited) {
                 Gearing = Gearing,
                 Rest = Rest,
@@ -263,8 +263,8 @@ public sealed record Scrub(string Label, AxisRange Domain, float Value, Func<Edi
             },
         };
 
-    public View Entry(CultureInfo culture) =>
-        Track(Domain) switch {
+    public View Entry(CultureInfo culture)
+        => Track(Domain) switch {
             var axis => new View.Text([axis.Formatted(Value, culture)]) {
                 MaxLines = 1,
                 Width = Sizing.Grow.Unit,

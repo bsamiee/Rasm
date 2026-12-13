@@ -56,7 +56,6 @@ const testHost = executor(
         const gpu = resolvedGpu ?? 'cpu';
         const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
         const floors = resolvedGpu !== undefined || mode === 'viewport' ? { minDeltaRatio: 0.1, noiseFloorNs: 50_000, tailRatio: 0.2 } : { minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15 };
-        const gate = yield* BenchGate.open({ root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, ...floors, ...gating });
         const suiteDir = path.resolve(root, project.data.root);
         const declared = yield* NxWorkspace.decodeFile(Manifest, manifest, { root, ...Manifest.decoding });
         const [archive] = yield* declared.archives(root, yield* files, subject).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (archives) => NxError.of({ _tag: 'Ambiguous', candidates: Array.isReadonlyArrayNonEmpty(archives) ? archives : [subject] }, subject)));
@@ -69,84 +68,89 @@ const testHost = executor(
         );
         const directory = path.resolve(root, artifactsPath ?? Option.getOrElse(environment, () => (benchmark ? '.artifacts/bench/blender' : path.join(tmpdir(), 'blender-tests'))), project.name, mode);
         yield* fs.makeDirectory(directory, { recursive: true });
-        const artifacts = yield* fs.makeTempDirectory({ directory });
-        yield* Console.log(`Blender test artifacts: ${artifacts}`);
-        const report = path.join(artifacts, 'pytest.xml');
-        const verdict = path.join(artifacts, 'session-exit.json');
-        const benchmarkJson = path.join(artifacts, 'benchmark.json');
-        const benchmarkArgs = benchmark ? ['-o', `python_files=${glob}`, '--benchmark-json', benchmarkJson, ...(timed ? TIMED : ['--benchmark-disable'])] : [];
-        yield* run(
-            [
-                'uv',
-                'run',
-                '--locked',
-                '--no-active',
-                '--isolated',
-                '--project',
-                path.resolve(root, workspace),
-                '--package',
-                suitePackage ?? runner.name,
-                '--no-default-groups',
-                '--group',
-                group,
-                script,
-                '--archive',
-                archive,
-                ...(testDependencies === true ? ['--test-dependencies'] : []),
-                '--artifacts',
-                artifacts,
-                '--mode',
-                mode,
-                ...flagged('--gpu-backend', resolvedGpu),
-                ...flagged('--blender-bin', blenderBin),
-                ...flagged('--timeout', timeout),
-                ...(debugCycles === true ? ['--debug-cycles'] : []),
-                '--',
-                suiteDir,
-                '--junitxml',
-                report,
-                ...benchmarkArgs,
-                ...words,
-            ],
-            {
-                cwd: root,
-                stdout: 'inherit',
-                env: {
-                    PYTEST_ADDOPTS: '',
-                    PYTEST_PLUGINS: '',
+        const gate = yield* BenchGate.open({ root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, artifact: path.join(directory, "suite.json"), ...floors, ...gating });
+        const session = Effect.fnUntraced(function* () {
+            const artifacts = yield* timed ? fs.makeTempDirectoryScoped({ directory }) : fs.makeTempDirectory({ directory });
+            yield* Console.log(`Blender test artifacts: ${artifacts}`);
+            const report = path.join(artifacts, 'pytest.xml');
+            const verdict = path.join(artifacts, 'session-exit.json');
+            const benchmarkJson = path.join(artifacts, 'benchmark.json');
+            const benchmarkArgs = benchmark ? ['-o', `python_files=${glob}`, '--benchmark-json', benchmarkJson, ...(timed ? TIMED : ['--benchmark-disable'])] : [];
+            yield* run(
+                [
+                    'uv',
+                    'run',
+                    '--locked',
+                    '--no-active',
+                    '--isolated',
+                    '--project',
+                    path.resolve(root, workspace),
+                    '--package',
+                    suitePackage ?? runner.name,
+                    '--no-default-groups',
+                    '--group',
+                    group,
+                    script,
+                    '--archive',
+                    archive,
+                    ...(testDependencies === true ? ['--test-dependencies'] : []),
+                    '--artifacts',
+                    artifacts,
+                    '--mode',
+                    mode,
+                    ...flagged('--gpu-backend', resolvedGpu),
+                    ...flagged('--blender-bin', blenderBin),
+                    ...flagged('--timeout', timeout),
+                    ...(debugCycles === true ? ['--debug-cycles'] : []),
+                    '--',
+                    suiteDir,
+                    '--junitxml',
+                    report,
+                    ...benchmarkArgs,
+                    ...words,
+                ],
+                {
+                    cwd: root,
+                    stdout: 'inherit',
+                    env: {
+                        PYTEST_ADDOPTS: '',
+                        PYTEST_PLUGINS: '',
+                    },
                 },
-            },
-        );
-        yield* fs.access(verdict).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: verdict }, subject, cause))));
-        const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
-        const [suite] = yield* fs.readFileString(report).pipe(
-            Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: report }, subject, cause))),
-            Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),
-            Effect.map(Array.flatMap((top) => (top.name === 'testsuites' ? top.children : [top]).filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === 'testsuite'))),
-            Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
-        );
-        yield* decodeTotals(suite.attributes).pipe(
-            Effect.mapError(undecodable),
-            Effect.filterOrFail(
-                ({ tests, skipped, failures, errors }) => tests > 0 && [skipped, failures, errors].every((count) => count === 0),
-                ({ tests, skipped, failures, errors }) => NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report),
-            ),
-        );
+            );
+            yield* fs.access(verdict).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: verdict }, subject, cause))));
+            const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
+            const [suite] = yield* fs.readFileString(report).pipe(
+                Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: report }, subject, cause))),
+                Effect.flatMap((text) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['*'])), Stream.runCollect, Effect.mapError(undecodable))),
+                Effect.map(Array.flatMap((top) => (top.name === 'testsuites' ? top.children : [top]).filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === 'testsuite'))),
+                Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
+            );
+            yield* decodeTotals(suite.attributes).pipe(
+                Effect.mapError(undecodable),
+                Effect.filterOrFail(
+                    ({ tests, skipped, failures, errors }) => tests > 0 && [skipped, failures, errors].every((count) => count === 0),
+                    ({ tests, skipped, failures, errors }) => NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report),
+                ),
+            );
+            return { artifacts, benchmarkJson, verdict };
+        });
         yield* timed
-            ? Effect.all({
-                  benchmarkText: fs.readFileString(benchmarkJson),
-                  verdictText: fs.readFileString(verdict),
-                  metrics: NxWorkspace.read(path.join(artifacts, 'metrics.json')),
-              }).pipe(
-                  Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))),
-                  Effect.flatMap(({ metrics, ...texts }) => decodeBlenderBenchmark({ ...texts, ...Option.match(metrics, { onNone: () => ({}), onSome: (metricsText) => ({ metricsText }) }), suiteName, subject: benchmarkJson, gpu })),
-                  Effect.filterOrFail(
-                      ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
-                      ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${host?.pCoreRatio})` }, subject),
-                  ),
-                  Effect.flatMap(gate.check),
-              )
-            : Effect.void;
+            ? gate.measure(() => Effect.gen(function* () {
+                const { artifacts, benchmarkJson, verdict } = yield* session();
+                const { metrics, ...texts } = yield* Effect.all({
+                    benchmarkText: fs.readFileString(benchmarkJson),
+                    verdictText: fs.readFileString(verdict),
+                    metrics: NxWorkspace.read(path.join(artifacts, 'metrics.json')),
+                }).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))));
+                return yield* decodeBlenderBenchmark({ ...texts, ...Option.match(metrics, { onNone: () => ({}), onSome: (metricsText) => ({ metricsText }) }), suiteName, subject: benchmarkJson, gpu }).pipe(
+                    Effect.filterOrFail(
+                        ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
+                        ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
+                    ),
+                );
+            }).pipe(Effect.scoped))
+            : session().pipe(Effect.scoped, Effect.asVoid);
     },
 );
 

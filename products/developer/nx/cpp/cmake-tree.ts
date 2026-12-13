@@ -142,12 +142,6 @@ const decodeTrace = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ fi
 const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
 const Registries = Schema.fromJsonString(Schema.Struct({ ...Overlays.fields, ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)) }));
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
-class PresetStep extends Schema.Opaque<PresetStep>()(
-    Schema.Struct({
-        configure: Schema.String.annotate({ description: 'Configure preset run first' }),
-        build: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
-    }),
-) {}
 
 const InstalledPorts = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ package_name: Schema.String, triplet: Schema.String })));
 const PortFiles = Schema.fromJsonString(Schema.Struct({ results: Schema.Record(Schema.String, Schema.Struct({ owns: Schema.Array(Schema.String) })) }));
@@ -217,7 +211,10 @@ const locate = Effect.fnUntraced(
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string }> {
-    static readonly PresetStep = PresetStep;
+    static readonly PresetStep = Schema.Struct({
+        configure: Schema.String.annotate({ description: 'Configure preset run first' }),
+        build: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }),
+    });
 
     // --- [RECORDS]
 

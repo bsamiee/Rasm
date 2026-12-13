@@ -49,6 +49,7 @@ public static class BenchmarkConfigs {
     private static Job Tiered { get; } = Job.Default.WithJitTieringMode(JitTieringMode.Force);
 
     private static Job Measured { get; } = Tiered
+        .WithLaunchCount(1)
         .WithIterationTime(TimeInterval.FromMilliseconds(250))
         .WithMinIterationCount(15)
         .WithMaxIterationCount(20);
@@ -100,12 +101,12 @@ public static class BenchmarkConfigs {
             .AddJob(Measured.WithWarmupCount(0).WithId("BaselineSimd").AsBaseline())
             .AddJob(Measured.WithWarmupCount(0).WithId(id).WithEnvironmentVariable(new EnvironmentVariable(variable, "0")))
             .AddJob(Measured.WithWarmupCount(0).WithId("Scalar").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableHWIntrinsic", "0")))
-            .AddDiagnoser(MemoryDiagnoser.Default);
+            .AddDiagnoser(QosDiagnoser.Default, MemoryDiagnoser.Default);
 
     private static ManualConfig Diagnosed(BenchHost host, string artifactsPath) =>
         Base(host is not BenchHost.Headless, artifactsPath)
             .AddDiagnoser(
-                MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default, NativeMemoryDiagnoser.Default,
+                QosDiagnoser.Default, MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default, NativeMemoryDiagnoser.Default,
                 host is BenchHost.Rhino ? CpuCounterDiagnoser.Dispatched : CpuCounterDiagnoser.Default)
             .AddDiagnoser(host is BenchHost.Metal ? [MetalGpuDiagnoser.Active] : []);
 
@@ -115,7 +116,6 @@ public static class BenchmarkConfigs {
             .WithOptions(ConfigOptions.DontOverwriteResults)
             .AddColumn(StatisticColumn.Median, StatisticColumn.P90, StatisticColumn.P95, StatisticColumn.StdDev)
             .AddExporter(JsonExporter.Full)
-            .AddDiagnoser(QosDiagnoser.Default)
             .AddValidator(JitOptimizationsValidator.FailOnError, DeferredExecutionValidator.FailOnError, MandatoryCategoryValidator.FailOnError, TooManyTestCasesValidator.FailOnError, UniqueArgumentsValidator.FailOnError)
             .AddValidator(inProcess ? [InProcessValidator.FailOnError] : []);
 }

@@ -43,7 +43,8 @@ const READERS: Partial<Record<ESTree.Node['type'], (sourceCode: SourceCode, node
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Scopes = {
-    binds: (scope: Scope | null, name: string): boolean => scope !== null && ((scope.set.get(name)?.defs.length ?? 0) > 0 || Scopes.binds(scope.upper, name)),
+    lookup: (scope: Scope | null, name: string): Variable | undefined => (scope === null ? undefined : (scope.set.get(name) ?? Scopes.lookup(scope.upper, name))),
+    binds: (scope: Scope | null, name: string): boolean => (Scopes.lookup(scope, name)?.defs.length ?? 0) > 0,
     resolve: (sourceCode: SourceCode, node: ESTree.Node): Variable | undefined => index(sourceCode).get(node)?.resolved ?? undefined,
     declared: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Variable | undefined => (node?.type === 'Identifier' ? sourceCode.getScope(node).set.get(node.name) : undefined),
     reads: (variable: Variable | undefined): readonly ESTree.Node[] => (variable?.references ?? []).filter(({ init }) => !init).map(({ identifier }) => identifier),
@@ -51,6 +52,33 @@ const Scopes = {
     initializer: (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node | undefined => {
         const held = Scopes.definition(Scopes.resolve(sourceCode, node))?.node;
         return held?.type === 'VariableDeclarator' && held.id.type === 'Identifier' && held.parent.type === 'VariableDeclaration' && held.parent.kind === 'const' ? (held.init ?? undefined) : undefined;
+    },
+    origin: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, mode: 'value' | 'unescaped' = 'value'): ESTree.Node | undefined => {
+        const read = (value: ESTree.Node, seen: ReadonlySet<ESTree.Node>): ESTree.Node | undefined => {
+            const held = Nodes.unwrap(value);
+            const shared = mode === 'unescaped' && Scopes.resolve(sourceCode, held)?.references.some(({ identifier, init }) => !init && identifier !== held) === true;
+            const initializer = shared ? undefined : Scopes.initializer(sourceCode, held);
+            return seen.has(held) ? undefined : initializer === undefined ? held : read(initializer, new Set([...seen, held]));
+        };
+        return node == null ? undefined : read(node, new Set());
+    },
+    property: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, name: string): ESTree.Node | null | undefined => {
+        const read = (value: ESTree.Node | null | undefined, seen: ReadonlySet<ESTree.Node>): ESTree.Node | null | undefined => {
+            const object = Scopes.origin(sourceCode, value, 'unescaped');
+            return object?.type !== 'ObjectExpression' || seen.has(object)
+                ? undefined
+                : object.properties.reduceRight<ESTree.Node | null | undefined>((later, field) => {
+                      const key = Nodes.key(field);
+                      return later !== null
+                          ? later
+                          : field.type === 'SpreadElement'
+                            ? read(field.argument, new Set([...seen, object]))
+                            : key === name
+                              ? field.kind === 'init' ? field.value : undefined
+                              : key === undefined || (key === '__proto__' && !field.computed && !field.shorthand && !field.method) ? undefined : null;
+                  }, null);
+        };
+        return read(node, new Set());
     },
     imported: (sourceCode: SourceCode, node: ESTree.Node): { readonly source: string; readonly name: string } | undefined => {
         const definition = Scopes.definition(Scopes.resolve(sourceCode, node.type === 'MemberExpression' ? node.object : node));
@@ -61,7 +89,10 @@ const Scopes = {
         const name = (isModule && node.type === 'MemberExpression' ? Nodes.key(node) : undefined) ?? (direct?.type === 'Identifier' ? direct.name : direct?.value);
         return declaration?.type === 'ImportDeclaration' && declaration.importKind !== 'type' && name !== undefined ? { source: declaration.source.value, name } : undefined;
     },
-    isGlobal: (sourceCode: SourceCode, node: ESTree.Node, name: string): boolean => node.type === 'Identifier' && node.name === name && (Scopes.resolve(sourceCode, node)?.defs.length ?? 0) === 0,
+    isGlobal: (sourceCode: SourceCode, node: ESTree.Node, name: string): boolean => {
+        const global = (identifier: ESTree.Node, named: string): boolean => identifier.type === 'Identifier' && identifier.name === named && (Scopes.resolve(sourceCode, identifier)?.defs.length ?? 0) === 0;
+        return global(node, name) || (node.type === 'MemberExpression' && Nodes.key(node) === name && (global(node.object, 'globalThis') || global(node.object, 'window')));
+    },
     value: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Static | undefined => (node === null || node === undefined ? undefined : evaluate(sourceCode, node, new Set())),
     isModuleLevel: ({ scope }: Variable): boolean => scope.type === 'module' || scope.type === 'global',
     isClosed: (sourceCode: SourceCode, node: ESTree.Node): boolean => !Nodes.isSuspended(sourceCode, node) && Scopes.references(sourceCode, node).every(({ resolved }) => resolved === null || Scopes.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(node, identifier))),

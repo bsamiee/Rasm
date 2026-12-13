@@ -34,12 +34,7 @@ def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, darkroom: SimpleNa
     def stacked(trimmed: int, /) -> LayerStack:
         return render.LayerStack(
             layers=tuple(
-                render.StackLayer(
-                    key=f"layer_{index:02d}",
-                    name=f"Grade Layer {index:02d}",
-                    source=render.Adjustment(),
-                    effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects,
-                )
+                render.StackLayer(key=f"layer_{index:02d}", name=f"Grade Layer {index:02d}", source=render.Adjustment(), effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects)
                 for index in range(layers)
             )
         )

@@ -42,13 +42,13 @@ public sealed record ClockRow(ClockZone Zone, ReadoutSource<OffsetDateTime> Mome
 
     public static IO<RowCells> Realize(IO<ClockRow> latest, LocalizeStringPair label, RowScope scope)
         => from first in latest
-        from live in first.Moment.Live(static _ => use(static () => new Button()), (button, at) => Shown(button, first.Zone, at), scope)
-        from clicked in Subscriptions.On<EventArgs>(h => live.Click += h, h => live.Click -= h).Attach(_ => first.Zone.Format.Read.Bind(format => first.Zone.Format.Write(format.Next())))
-        select new RowCells(live, IO.pure(unit));
+           from live in first.Moment.Live(static _ => use(static () => new Button()), (button, at) => Shown(button, first.Zone, at), scope)
+           from clicked in Subscriptions.On<EventArgs>(h => live.Click += h, h => live.Click -= h).Attach(_ => first.Zone.Format.Read.Bind(format => first.Zone.Format.Write(format.Next())))
+           select new RowCells(live, IO.pure(unit));
 
     private static IO<Unit> Shown(Button button, ClockZone zone, OffsetDateTime at)
         => from format in zone.Format.Read
-        let text = LocalText.Of(zone.Template, LocalTimePattern.Create(format.Pattern, LocalText.Culture).Format(zone.TimeOf(at))).Local
-        from written in when(!string.Equals(button.Text, text, StringComparison.Ordinal), IO.lift(() => { button.Text = text; })).As()
-        select written;
+           let text = LocalText.Of(zone.Template, LocalTimePattern.Create(format.Pattern, LocalText.Culture).Format(zone.TimeOf(at))).Local
+           from written in when(!string.Equals(button.Text, text, StringComparison.Ordinal), IO.lift(() => { button.Text = text; })).As()
+           select written;
 }

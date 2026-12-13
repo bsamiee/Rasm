@@ -359,12 +359,19 @@ package struct FramePacerState: Equatable, Sendable {
 
     // --- [CADENCE]
 
-    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { _ = state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map(onTick) }
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) {
+        switch state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp) {
+        case let tick?: onTick(tick)
+        case nil: break
+        }
+    }
 
     private func applyActivity() {
-        _ = displayLink.map { link in
+        switch displayLink {
+        case let link?:
             link.isPaused = state.isEffectivelyPaused
             link.preferredFrameRateRange = state.frameRateRange ?? .default
+        case nil: break
         }
     }
 }

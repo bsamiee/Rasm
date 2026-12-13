@@ -12,6 +12,7 @@ public sealed class PlugInShellsTests {
     private const string SharedContracts = """
         #nullable enable
         using System;
+        using System.Collections.Generic;
 
         namespace PlugInHost {
             public interface IDefined<T> {
@@ -31,21 +32,24 @@ public sealed class PlugInShellsTests {
                     return true;
                 }
                 public virtual string Transform(int input) => input.ToString();
+                public virtual void Capture(List<string> values) => values.Clear();
             }
 
             public abstract class ExposedHost {
                 public string HostName => "Exposed";
             }
 
+            public sealed class PlugInCallbacks(Func<string> name, Func<int, bool> register) {
+                public string? Label(string key) => key;
+                public (bool Ok, string Text, int Count) Compute(int input) => (register(input), name(), input);
+                public void Capture(ICollection<string> values) => values.Add(name());
+            }
+
             public static class PlugInShell {
-                public static (
-                    (Func<string, string?> Label, Func<int, (bool Ok, string Text, int Count)> Compute) Inner,
-                    Func<int?> OptionalNumber,
-                    Func<string, string> Transform,
-                    bool Flag)
+                public static (PlugInCallbacks Inner, Func<int?> OptionalNumber, Func<string, string> Transform, bool Flag)
                 Bind<TDefinition>(PlugInBase host, Func<string> name, Func<int, bool> register)
                     where TDefinition : IDefined<Spec> =>
-                    ((key => key, input => (register(input), name(), input)), () => 42, inherited => inherited, true);
+                    (new PlugInCallbacks(name, register), () => 42, inherited => inherited, true);
             }
 
             public static class ExposedShell {
@@ -125,7 +129,9 @@ public sealed class PlugInShellsTests {
         Assert.Equal(["AlphaPlugIn.g.cs"], [.. body.Sources.Select(static source => source.HintName)]);
 
         string entrySource = body.SourceText("AlphaPlugIn.g.cs").IfNone(static () => throw new InvalidOperationException("Missing AlphaPlugIn.g.cs"));
-        Assert.Contains("=> PlugInShell.Bind<AlphaPlugIn>(host, name, register);", entrySource, StringComparison.Ordinal);
+        Assert.Contains("var members = PlugInShell.Bind<AlphaPlugIn>(host, name, register);", entrySource, StringComparison.Ordinal);
+        Assert.Contains("return ((members.Inner.Label, members.Inner.Compute, members.Inner.Capture), members.OptionalNumber, members.Transform, members.Flag);", entrySource, StringComparison.Ordinal);
+        Assert.DoesNotContain("PlugInCallbacks", entrySource, StringComparison.Ordinal);
         Assert.Contains("=> ExposedShell.Bind<AlphaPlugIn>(host);", entrySource, StringComparison.Ordinal);
 
         INamedTypeSymbol? generatedEntry = body.Output.GetTypeByMetadataName("PlugInEntry");
@@ -148,6 +154,7 @@ public sealed class PlugInShellsTests {
         Assert.Contains("public override string? Label(string key) => members.Inner.Label(key) ?? base.Label(key);", shellSource, StringComparison.Ordinal);
         Assert.Contains("protected override int? OptionalNumber() => members.OptionalNumber() ?? base.OptionalNumber();", shellSource, StringComparison.Ordinal);
         Assert.Contains("public override bool Compute(int input, ref string text, out int count) { (var returned, text, count) = members.Inner.Compute(input); return returned; }", shellSource, StringComparison.Ordinal);
+        Assert.Contains("public override void Capture(List<string> values) => members.Inner.Capture(values);", shellSource, StringComparison.Ordinal);
         Assert.Contains("public override string Transform(int input) => members.Transform(base.Transform(input));", shellSource, StringComparison.Ordinal);
         Assert.Contains("public override bool Flag => members.Flag;", shellSource, StringComparison.Ordinal);
         Assert.Contains("\"lib/Sample.dll\"", shellSource, StringComparison.Ordinal);
@@ -158,7 +165,7 @@ public sealed class PlugInShellsTests {
         Assert.NotNull(generatedExposed);
         Assert.True(generatedPlugIn.IsSealed);
         Assert.Equal("PlugInBase", generatedPlugIn.BaseType?.Name);
-        Assert.Equal(["Compute", "Flag", "Label", "OptionalNumber", "Transform"], [.. generatedPlugIn.GetMembers()
+        Assert.Equal(["Capture", "Compute", "Flag", "Label", "OptionalNumber", "Transform"], [.. generatedPlugIn.GetMembers()
             .Where(static member => member.IsOverride && member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol)
             .Select(static member => member.Name).Order(StringComparer.Ordinal)]);
         Assert.Contains(generatedExposed.GetMembers().OfType<IPropertySymbol>(), static property => property.Name is "Attach" && property.IsStatic);

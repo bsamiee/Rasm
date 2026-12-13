@@ -64,7 +64,7 @@ public static class AttachedData {
         => IO.lift(() => codec.ToDictionary(value)).Bind(dictionary => Write(writer, typeCode, dictionary));
 
     public static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
-        => use(Products.Accepted(() => writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0)), _ => Products.Accepted(writer.EndWrite3dmChunk)).Bind(begun => IO.lift(() => writer.WriteDictionary(dictionary))).Bracket();
+        => use(Products.Accepted(() => writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0)), _ => Products.Accepted(writer.EndWrite3dmChunk)).Bind(_ => IO.lift(() => writer.WriteDictionary(dictionary))).Bracket();
 
     public static IO<StoredRecord<T>> Read<T>(BinaryArchiveReader reader, uint typeCode, DictionaryCodec<T> codec)
         => from begun in Products.Accepted(() => reader.BeginRead3dmChunk(typeCode, out _, out _))

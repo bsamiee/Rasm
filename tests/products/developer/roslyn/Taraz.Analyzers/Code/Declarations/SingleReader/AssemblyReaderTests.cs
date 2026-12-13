@@ -49,6 +49,29 @@ public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderAna
         Diagnostic("TRZ3015").WithLocation(1).WithLocation(3).WithArguments("Graph.Second", "Graph.First"));
 
     [Fact]
+    public Task CountsReadersOnlyWhereTheAssemblyOwnsTheDeclaration() => VerifyAsync(
+        new() {
+            GlobalConfig = """
+                is_global = true
+
+                [/Shared.cs]
+                build_metadata.Compile.Link = Sources/Shared.cs
+                """,
+            TestState = {
+                Sources = {
+                    ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
+                    ("/Local.cs", """
+                    internal static class Local {
+                        internal static int {|#0:Value|} => 3;
+                        internal static int Sum() => Shared.Value + {|#1:Value|};
+                    }
+                    """),
+                },
+            },
+        },
+        Diagnostic("TRZ3015").WithLocation(0).WithLocation(1).WithArguments("Local.Value", "Local.Sum"));
+
+    [Fact]
     public Task KeepsMemberAlsoReadByGeneratedCodeOrImplementingAnInterface() => VerifyAsync(
         new() {
             TestState = {
@@ -140,7 +163,7 @@ public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderAna
         Diagnostic("TRZ3015").WithLocation(0).WithLocation(1).WithArguments("Steps.Increased", "Steps.Run"));
 
     [Fact]
-    public Task KeepsCallerArgumentExpressionWhenArgumentTextDiffersAndKeepsBodyExceedingNestingDepthThree() => VerifyAnalyzerAsync(
+    public Task PreservesCapturedArgumentTextAndFoldsPureBranchesAtAnyDepth() => VerifyAnalyzerAsync(
         """
         using System.Runtime.CompilerServices;
 
@@ -155,17 +178,15 @@ public sealed class AssemblyReaderTests : CSharpAnalyzerVerifier<SingleReaderAna
         }
 
         internal static class Nesting {
-            internal static int Deep(bool a, bool b, bool c, bool d) =>
+            internal static int {|#2:Deep|}(bool a, bool b, bool c, bool d) =>
                 a ? (b ? (c ? (d ? 1 : 2) : 3) : 4) : 5;
 
-            internal static int {|#2:Shallow|}(bool a, bool b) => a ? (b ? 1 : 2) : 3;
-
             internal static int Run(bool a, bool b, bool c, bool d) =>
-                a ? Deep(a, b, c, d) + {|#3:Shallow(a, b)|} : 0;
+                a ? {|#3:Deep(a, b, c, d)|} : 0;
         }
         """,
         Diagnostic("TRZ3015").WithLocation(0).WithLocation(1).WithArguments("Captures.SameName", "Captures.Read"),
-        Diagnostic("TRZ3015").WithLocation(2).WithLocation(3).WithArguments("Nesting.Shallow", "Nesting.Run"));
+        Diagnostic("TRZ3015").WithLocation(2).WithLocation(3).WithArguments("Nesting.Deep", "Nesting.Run"));
 
     [Fact]
     public Task KeepsEntryPointMainEvenWhenReadOnceInCompilation() => VerifyAsync(

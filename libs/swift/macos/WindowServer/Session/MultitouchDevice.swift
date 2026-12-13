@@ -2,7 +2,7 @@ internal import Concurrency
 internal import Foundation
 internal import IOKit
 internal import IOKit.hidsystem
-internal import PrivateSPI
+internal import MacOSSPI
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------

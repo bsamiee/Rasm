@@ -10,7 +10,7 @@ namespace Rasm.Rhino.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderSettingsScope(RenderSettings Settings, LengthUnit Units);
+public sealed record RenderSettingsScope(RenderSettings Settings, LengthUnit ModelUnits);
 
 [RegularUnion]
 public abstract partial record RenderSettingsSource {
@@ -62,9 +62,9 @@ public abstract partial record RenderSettingsSource {
         => (from prior in use(
              Snapshot(doc),
              snapshot => Replace(doc, snapshot).Finally(IO.lift(snapshot.Dispose)))
-         from replaced in Replace(doc, replacement)
-         from value in body
-         select value).Bracket();
+            from replaced in Replace(doc, replacement)
+            from value in body
+            select value).Bracket();
 
     private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettingsScope, IO<T>> body)
         => use(() => doc.RenderSettings).Bind(settings => body(new RenderSettingsScope(settings, doc.ModelUnits))).Bracket();

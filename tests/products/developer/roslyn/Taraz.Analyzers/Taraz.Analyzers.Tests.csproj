@@ -31,6 +31,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Compiler Fixtures">
+        <PackageReference Include="Grasshopper2" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />

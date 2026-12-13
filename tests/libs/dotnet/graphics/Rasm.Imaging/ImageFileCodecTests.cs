@@ -12,7 +12,7 @@ namespace Rasm.Imaging.Tests;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Collection(ImageProbeGroup.Name)]
+[Collection<ImageProbeGroup>]
 public sealed class ImageFileCodecTests(ImageProbeFixture probe) : IDisposable {
     private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero), 300d, Map(("Author", "Rasm"), ("Note", "Codec")));
 

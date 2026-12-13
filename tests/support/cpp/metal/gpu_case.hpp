@@ -12,7 +12,6 @@
 #include <ranges>
 #include <span>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -85,7 +84,5 @@ private:
 };
 
 auto record_gpu_context(id<MTLDevice> _Nonnull device) -> void;
-
-auto record_pipeline_context(const test::metal::Compute_harness& harness, std::span<const std::string_view> entries) -> void;
 
 }

@@ -15,27 +15,47 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
 
     // --- [SCOPES]
 
-    private readonly ConditionalWeakTable<ITest, Atom<Seq<Func<TestResult, IO<Unit>>>>> _scopes = [];
+    private readonly ConditionalWeakTable<ITest, Scope> _scopes = [];
 
     public ValueTask OnTestStartingAsync(IXunitTest test) {
-        _scopes.Add(test, Atom(Seq<Func<TestResult, IO<Unit>>>()));
+        _scopes.Add(test, new Scope());
         return ValueTask.CompletedTask;
     }
 
     public async ValueTask<T> TakeAsync<T>(IO<Fixture<T>> open) {
-        Atom<Seq<Func<TestResult, IO<Unit>>>> scope = TestContext.Current.Test is { } test && _scopes.TryGetValue(test, out Atom<Seq<Func<TestResult, IO<Unit>>>>? held)
+        ITestContext context = TestContext.Current;
+        Scope scope = context.Test is { } test && _scopes.TryGetValue(test, out Scope? held)
             ? held
             : throw new InvalidOperationException($"{typeof(T).Name} fixture taken outside a running test: register [assembly: AssemblyFixture(typeof(Fixtures))] and take it inside the test body");
-        Fixture<T> opened = await open.RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
-        scope.Swap(settles => opened.Settle.Cons(settles));
-        return opened.Value;
+        Fixture<T> opened = await open.RunAsync(context.CancellationToken).ConfigureAwait(false);
+        return await scope.Register(opened.Settle).Match(
+            Some: async ValueTask<T> (result) => {
+                await opened.Settle(result).RunAsync(CancellationToken.None).ConfigureAwait(false);
+                throw new InvalidOperationException($"{typeof(T).Name} fixture opened after its test finished");
+            },
+            None: () => ValueTask.FromResult(opened.Value)).ConfigureAwait(false);
     }
 
-    public async ValueTask OnTestFinishedAsync(IXunitTest test) =>
-        await (from settles in IO.lift(() => _scopes.Remove(test, out Atom<Seq<Func<TestResult, IO<Unit>>>>? scope) ? scope.Value : [])
-               from parts in settles.Map<K<IO, Unit>>(static settle => settle(TestContext.Current.TestState?.Result ?? TestResult.NotRun)).PartitionFallible<Error, IO, Unit>().As()
-               from settled in unless(parts.Fails.IsEmpty, IO.fail<Unit>(Error.Many(parts.Fails)))
-               select settled).RunAsync(CancellationToken.None).ConfigureAwait(false);
+    public async ValueTask OnTestFinishedAsync(IXunitTest test) {
+        TestResult result = TestContext.Current.TestState?.Result ?? TestResult.NotRun;
+        Seq<Func<TestResult, IO<Unit>>> settles = _scopes.Remove(test, out Scope? scope) ? scope.Close(result) : [];
+        await settles.Map<K<IO, Unit>>(settle => IO.lift(() => settle(result)).Flatten())
+            .PartitionFallible<Error, IO, Unit>().As()
+            .Bind(static parts => unless(parts.Fails.IsEmpty, IO.fail<Unit>(Error.Many(parts.Fails))))
+            .RunAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private sealed class Scope {
+        private Either<TestResult, Seq<Func<TestResult, IO<Unit>>>> _state = Seq<Func<TestResult, IO<Unit>>>();
+
+        public Option<TestResult> Register(Func<TestResult, IO<Unit>> settle)
+            => ImmutableInterlocked.Update(ref _state, static (state, release) => state.IsLeft ? state : state.Map(release.Cons), settle)
+                ? None
+                : Volatile.Read(ref _state).Swap().ToOption();
+
+        public Seq<Func<TestResult, IO<Unit>>> Close(TestResult result)
+            => Interlocked.Exchange(ref _state, result).IfLeft([]);
+    }
 
     // --- [LOCAL]
 

@@ -73,6 +73,7 @@ tango-bench         = { workspace = true }
 tempfile            = { workspace = true }
 tokio-util          = { workspace = true, features = ["codec"] }
 url                 = { workspace = true }
+validated           = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

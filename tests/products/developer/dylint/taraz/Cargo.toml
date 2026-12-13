@@ -103,6 +103,7 @@ uuid                               = { workspace = true }
 fs-err                             = { workspace = true, features = ["tokio"] }
 walkdir                            = { workspace = true }
 rmcp                               = { workspace = true }
+opentelemetry                      = { workspace = true }
 opentelemetry-otlp                 = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }

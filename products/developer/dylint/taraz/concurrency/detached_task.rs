@@ -2,7 +2,7 @@ use core::{iter, mem};
 
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
-use clippy_utils::{expr_or_init, fn_def_id, is_expr_temporary_value};
+use clippy_utils::{expr_or_init, fn_def_id, get_parent_expr, is_expr_temporary_value};
 use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, LetStmt, PatKind, Stmt, StmtKind};
@@ -11,17 +11,20 @@ use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::adjustment::{Adjust, Adjustment};
 use rustc_span::{Span, sym};
 
-use crate::{emit, expanded_externally, impl_owner, paths, resolve, signature};
+use crate::{emit, expanded_externally, impl_owner, path, paths, resolve, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
     handles: FxHashMap<DefId, &'static str>,
     trackers: FxHashSet<DefId>,
+    fresh_tracker: Option<DefId>,
     tracked: FxHashSet<DefId>,
+    tracking: FxHashSet<DefId>,
     spawns: FxHashSet<DefId>,
     detach_all: FxHashSet<DefId>,
-    unread: FxIndexMap<HirId, Option<(Span, DefId)>>,
+    observations: FxHashSet<DefId>,
+    unowned: FxIndexMap<HirId, (Span, (DefId, &'static str))>,
 }
 
 lint!(Pass; DETACHED_TASK: "task and thread handle drops that detach work, and `JoinSet::detach_all` calls");
@@ -32,14 +35,17 @@ impl Pass {
         Self {
             handles: resolve(tcx, PathNS::Type, &[("tokio::task::JoinHandle", "task"), ("std::thread::JoinHandle", "thread")]),
             trackers: tracking.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
+            fresh_tracker: path(tcx, PathNS::Value, "tokio_util::task::TaskTracker::new"),
             tracked: tracking.iter().filter_map(|&method| signature(tcx, method).output().opt_def_id()).collect(),
+            tracking,
             spawns: paths(
                 tcx,
                 PathNS::Value,
                 &["tokio::task::spawn", "tokio::task::spawn_local", "tokio::runtime::Runtime::spawn", "tokio::runtime::Handle::spawn", "tokio::task::LocalSet::spawn_local"],
             ),
             detach_all: paths(tcx, PathNS::Value, &["tokio::task::JoinSet::detach_all"]),
-            unread: FxIndexMap::default(),
+            observations: paths(tcx, PathNS::Value, &["tokio::task::JoinHandle::id", "tokio::task::JoinHandle::is_finished", "std::thread::JoinHandle::is_finished"]),
+            unowned: FxIndexMap::default(),
         }
     }
 
@@ -49,15 +55,25 @@ impl Pass {
         let &work = self.handles.get(&dropped)?;
         let origin = expr_or_init(cx, handle);
         let producer = fn_def_id(cx, origin);
-        let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner))
+        let lacks_owner = |call: &Expr<'_>| {
+            matches!(call.kind, ExprKind::MethodCall(_, tracker, ..) | ExprKind::Call(_, [tracker, ..])
+                if fn_def_id(cx, tracker.peel_borrows()).is_some_and(|method| self.fresh_tracker == Some(method)))
+        };
+        let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
             || producer.is_some_and(|producer| self.spawns.contains(&producer))
                 && matches!(origin.kind, ExprKind::MethodCall(_, receiver, arguments, _) | ExprKind::Call(receiver, arguments)
-                    if iter::chain([receiver], arguments).any(|operand| typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))));
+                if iter::chain([receiver], arguments).any(|operand| {
+                    let body = expr_or_init(cx, operand);
+                    typeck.expr_ty_adjusted(operand).opt_def_id().is_some_and(|adt| self.tracked.contains(&adt))
+                        && !(fn_def_id(cx, body).is_some_and(|method| self.tracking.contains(&method)) && lacks_owner(body))
+                }));
         (!owned).then_some((dropped, work))
     }
 
     fn report(cx: &LateContext<'_>, (dropped, work): (DefId, &'static str), node: HirId, span: Span) {
-        emit(cx, DETACHED_TASK, node, span, format!("dropping `{}` detaches its {work}", cx.tcx.def_path_str(dropped)), |_| ());
+        emit(cx, DETACHED_TASK, node, span, format!("dropping `{}` detaches its {work}", cx.tcx.def_path_str(dropped)), |diag| {
+            diag.help(format!("transfer the {work} to a scope that joins it, or join it through this handle"));
+        });
     }
 }
 
@@ -75,19 +91,23 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
         if let Some(init) = local.init
-            && !expanded_externally(cx, local.span)
+            && !expanded_externally(cx, local.span.source_callsite())
             && let PatKind::Binding(_, binding, _, None) = local.pat.kind
-            && let Some((handle, _)) = self.detached(cx, init)
+            && let Some(handle) = self.detached(cx, init)
         {
-            self.unread.insert(binding, Some((local.span, handle)));
+            _ = self.unowned.insert(binding, (local.span, handle));
         }
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         if let Some(binding) = expr.res_local_id()
-            && let Some(unread) = self.unread.get_mut(&binding)
+            && self.unowned.contains_key(&binding)
+            && !get_parent_expr(cx, expr)
+                .and_then(|parent| if matches!(parent.kind, ExprKind::AddrOf(..)) { get_parent_expr(cx, parent) } else { Some(parent) })
+                .and_then(|parent| fn_def_id(cx, parent))
+                .is_some_and(|method| self.observations.contains(&method))
         {
-            *unread = None;
+            _ = self.unowned.swap_remove(&binding);
         }
         if expanded_externally(cx, expr.span) {
             return;
@@ -105,17 +125,19 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         {
             Self::report(cx, handle, receiver.hir_id, receiver.span.source_callsite());
         }
-        if let ExprKind::MethodCall(segment, ..) = expr.kind
-            && let Some(called) = fn_def_id(cx, expr).filter(|called| self.detach_all.contains(called))
-            && let Some(set) = impl_owner(cx.tcx, called).opt_def_id()
-        {
-            emit(cx, DETACHED_TASK, expr.hir_id, segment.ident.span.to(expr.span.shrink_to_hi()), format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |_| ());
+        if let Some(set) = fn_def_id(cx, expr).filter(|called| self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()) {
+            let span = match expr.kind {
+                ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
+                _ => expr.span,
+            };
+            emit(cx, DETACHED_TASK, expr.hir_id, span, format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |diag| {
+                diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
+            });
         }
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        let unread = mem::take(&mut self.unread).into_iter().filter_map(|(binding, unread)| unread.and_then(|(span, dropped)| Some((binding, span, (dropped, *self.handles.get(&dropped)?)))));
-        for (binding, span, handle) in unread {
+        for (binding, (span, handle)) in mem::take(&mut self.unowned) {
             Self::report(cx, handle, binding, span);
         }
     }

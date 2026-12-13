@@ -44,5 +44,5 @@ public class AxisBenchmarks {
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Ticks), _expected, Digest());
 
-    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Ticks), DigestValidator.HashSpan<float>([.. Ticks().Map(static tick => tick.Major ? tick.Value : -tick.Value - 1f)]));
+    private ulong Digest() => DigestValidator.RequireNonZeroDigest(nameof(Ticks), DigestValidator.HashSpan([.. Ticks().Map(static tick => tick.Major ? tick.Value : -tick.Value - 1f)]));
 }

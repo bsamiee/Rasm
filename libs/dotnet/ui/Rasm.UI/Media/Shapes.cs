@@ -56,8 +56,8 @@ public sealed partial class IconSet {
 
     internal SKRect Box => SKRect.Create(Grid, Grid);
 
-    public static Fin<IconSet> Validated(float grid, float stem) =>
-        Fault.Unless(float.IsFinite(grid) && grid > 0f && float.IsFinite(stem) && stem >= 0f, UIReason.Range, (grid, stem)).Map(_ => new IconSet(grid, stem));
+    public static Fin<IconSet> Validated(float grid, float stem)
+        => Fault.Unless(float.IsFinite(grid) && grid > 0f && float.IsFinite(stem) && stem >= 0f, UIReason.Range, (grid, stem)).Map(_ => new IconSet(grid, stem));
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -73,8 +73,8 @@ public sealed partial class Corners {
 
     internal Seq<float> Clockwise => [TopLeft, TopRight, BottomRight, BottomLeft];
 
-    public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft) =>
-        Fault.Unless(Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static radius => float.IsFinite(radius) && radius >= 0f), UIReason.Range, (topLeft, topRight, bottomRight, bottomLeft)).Map(_ => new Corners(topLeft, topRight, bottomRight, bottomLeft));
+    public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft)
+        => Fault.Unless(Seq(topLeft, topRight, bottomRight, bottomLeft).ForAll(static radius => float.IsFinite(radius) && radius >= 0f), UIReason.Range, (topLeft, topRight, bottomRight, bottomLeft)).Map(_ => new Corners(topLeft, topRight, bottomRight, bottomLeft));
 
     internal static Corners Round(float radius) => new(radius, radius, radius, radius);
 

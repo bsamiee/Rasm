@@ -276,7 +276,7 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
-    ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'], // The benchmark runs its own rules over a pinned corpus
+    ignorePatterns: ['tests/benchmarks/typescript/oxlint/fixtures/**'],
 
     // --- [OVERRIDES]
 
@@ -344,6 +344,7 @@ export default defineConfig({
             plugins: ['vitest'],
             rules: {
                 'vitest/consistent-test-it': ['error', { fn: 'it' }],
+                'vitest/max-expects': 'off',
                 'vitest/no-importing-vitest-globals': 'off',
                 'vitest/no-standalone-expect': ['error', { additionalTestBlockFunctions: ['it', 'it.each', 'it.for', 'it.effect', 'it.effect.each', 'it.live', 'it.live.each', 'it.scoped', 'it.scopedLive', 'it.prop', 'test', 'test.each', 'test.for'] }],
                 'vitest/prefer-called-times': 'off',

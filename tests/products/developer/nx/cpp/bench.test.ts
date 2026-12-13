@@ -1,11 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { arch, platform } from 'node:process';
 import { decodeGoogleBenchmark } from '@rasm/nx-cpp/executors/bench/decode';
 import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
+import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Record, Schema } from 'effect';
+import { Effect, Formatter, Order, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
@@ -31,13 +33,11 @@ const BENCH_MAIN = [
     '    const char* raw = std::getenv("FIXTURE_BENCH_TIME_NS");',
     '    const char* allocs = std::getenv("FIXTURE_BENCH_ALLOCS");',
     '    const char* instr = std::getenv("FIXTURE_BENCH_INSTRUCTIONS");',
-    '    const char* tail = std::getenv("FIXTURE_BENCH_TAIL_NS");',
     '    const char* fail = std::getenv("FIXTURE_BENCH_ERROR");',
     '    const char* empty = std::getenv("FIXTURE_BENCH_EMPTY");',
     '    const double base = raw != nullptr ? std::atof(raw) : 1000.0;',
     '    const double alloc_val = allocs != nullptr ? std::atof(allocs) : 0.0;',
     '    const double instr_val = instr != nullptr ? std::atof(instr) : 10000.0;',
-    '    const double tail_val = tail != nullptr ? std::atof(tail) : 0.0;',
     '    const int reps = dry_run ? 1 : repetitions;',
     '    std::FILE* file = std::fopen(out, "wb");',
     '    if (file == nullptr) { return 3; }',
@@ -46,7 +46,7 @@ const BENCH_MAIN = [
     String.raw`        std::fprintf(file, "{\"name\":\"BM_Kernel\",\"run_name\":\"BM_Kernel\",\"run_type\":\"iteration\",\"error_occurred\":true,\"error_message\":\"%s\",\"real_time\":0,\"cpu_time\":0,\"time_unit\":\"ns\"}", fail);`,
     '    } else if (empty == nullptr || empty[0] == 0) {',
     '        for (int rep = 0; rep < reps; ++rep) {',
-    '            const double sample = (tail_val > 0.0 && rep >= reps * 3 / 4) ? tail_val : (base + static_cast<double>(rep % 3) * 0.5);',
+    '            const double sample = base + static_cast<double>(rep % 3) * 0.5;',
     String.raw`            std::fprintf(file, "%s{\"name\":\"BM_Kernel/repeats:%d\",\"run_name\":\"BM_Kernel\",\"run_type\":\"iteration\",\"real_time\":%.3f,\"cpu_time\":%.3f,\"time_unit\":\"ns\",\"items_per_second\":%.3f,\"allocs_per_iter\":%.3f,\"instructions_per_iter\":%.3f,\"ipc\":3.5}", rep == 0 ? "" : ",", reps, sample, sample, 1e9 / sample, alloc_val, instr_val);`,
     '        }',
     '    }',
@@ -191,21 +191,39 @@ describe('google benchmark decoder', () => {
             ecosystem: 'cpp',
             host: { platform, arch, capturedAt: '2026-12-10T00:00:00Z', cpuCores: 16 },
             opMetrics: {
-                cpu_time: { samples: [1500, 1600], unit: 'ns', polarity: 'lower', budget: 'latency' },
-                real_time: { samples: [2000, 2100], unit: 'ns', polarity: 'lower', budget: 'latency' },
-                gpu_execute_ms: { samples: [0.4, 0.42], unit: 'ms', polarity: 'lower', budget: 'latency' },
-                kernel_submit_ms: { samples: [0.1, 0.12], unit: 'ms', polarity: 'lower', budget: 'latency' },
-                mpix_per_sec: { samples: [20, 22], unit: 'MPix/s', polarity: 'higher', budget: 'latency' },
-                instructions_per_iter: { samples: [4200, 4210], polarity: 'lower', budget: 'instructions' },
-                allocs_per_iter: { samples: [0, 0], polarity: 'lower', budget: 'zero-tolerance' },
-                pcore_ratio: { samples: [0.99, 1], polarity: 'higher', budget: 'latency' },
+                cpu_ns: { samples: [1500, 1600], unit: 'ns', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
+                wall_ns: { samples: [2000, 2100], unit: 'ns', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
+                gpu_execute_ms: { samples: [0.4, 0.42], unit: 'ms', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
+                kernel_submit_ms: { samples: [0.1, 0.12], unit: 'ms', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
+                mpix_per_sec: { samples: [20, 22], unit: 'MPix/s', polarity: 'higher', budget: 'latency', sampling: 'sampled' },
+                instructions: { samples: [4200, 4210], polarity: 'lower', budget: 'instructions', sampling: 'sampled' },
+                alloc_count: { samples: [0, 0], polarity: 'lower', budget: 'zero-tolerance', sampling: 'sampled' },
+                pcore_ratio: { samples: [0.99, 1], polarity: 'higher', budget: 'latency', sampling: 'context' },
             },
             errored: [
                 { benchmark: 'BM_Err', message: 'OOM' },
                 { benchmark: 'BM_Skip', message: 'unsupported' },
-                { benchmark: 'BM_Incomplete', message: 'incomplete repetitions for allocs_per_iter' },
+                { benchmark: 'BM_Incomplete', message: 'incomplete repetitions for alloc_count' },
             ],
         });
+    });
+
+
+    it('uses the allocator denominator from the report and keeps undivided totals out of count comparisons', async () => {
+        const suite = await Effect.runPromise(decodeGoogleBenchmark(Formatter.formatJson({
+            benchmarks: [
+                { name: 'native/manual_time', real_time: 0.5, time_unit: 'ms', allocs_per_iter: 2, total_allocated_bytes: 256, net_heap_growth: -64, memory_iterations: 4 },
+                { name: 'unscaled', total_allocated_bytes: 500, net_heap_growth: 80 },
+            ],
+        }), 'memory', 'out.json'));
+
+        const [native, aggregate] = suite.benchmarks.map(({ metrics }) => metrics);
+
+        expect(native?.['gpu_ns']?.samples).toStrictEqual([500_000]);
+        expect(native?.['alloc_bytes']?.samples).toStrictEqual([64]);
+        expect(native?.['live_bytes']?.samples).toStrictEqual([-16]);
+        expect(aggregate?.['total_allocated_bytes']?.sampling).toBe('context');
+        expect(suite.forGate('stored').benchmarks.map(({ name }) => name)).toStrictEqual(['native/manual_time']);
     });
 
     it('reports iteration rows without measured samples as errored', async () => {
@@ -217,85 +235,44 @@ describe('google benchmark decoder', () => {
 });
 
 describe('bench executor', () => {
-    it('records the platform-arch baseline on the first gated run, updates it, gates latency, instruction, zero-alloc, tail, and git ratchet regressions, and appends ledger rows', { timeout: 120_000 }, async ({ workspace }) => {
+    it('stores independent count rounds, ignores stored timing, and refuses memory and instruction regressions', { timeout: 120_000 }, async ({ workspace }) => {
         const graph = await configuredGraph(
-            workspace.write({
-                ...benchTree,
-                'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }),
-            }),
+            workspace.write({ ...benchTree, 'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }) }),
             { baselinesPath: 'baselines' },
         );
-        const baselineRelative = join('baselines/cpp', `${platform}-${arch}`, 'kernel_bench.json');
-        const baselinePath = join(workspace.root, baselineRelative);
-        const ledgerFile = join(workspace.root, 'ledger/decision.tsv');
-        const outputPath = join(workspace.root, 'build/release/benches/kernel/bench/kernel_bench.json');
+        const baselinePath = join(workspace.root, 'baselines/cpp', `${platform}-${arch}-${availableParallelism()}`, 'kernel_bench.json');
+        const ledger = join(workspace.root, 'ledger/decision.tsv');
+        const task = { graph, project: 'kernel_bench', target: 'bench' };
+        const check = (configuration?: string) => workspace.execute(runBench, { ...task, configuration }, { ledgerPath: 'ledger/decision.tsv' });
 
-        const created = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' });
-        const baselineExists = existsSync(baselinePath);
-        const updated = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench', configuration: 'update' });
+        await expect(check()).rejects.toSatisfy(refused(/run -c update/u));
+
+        await check('update');
         workspace.committed();
-        const recorded = readFileSync(baselinePath, 'utf-8');
+        const stored = readFileSync(baselinePath, 'utf-8');
+        const recorded = Schema.decodeSync(Suite.Json)(stored);
+        vi.stubEnv('FIXTURE_BENCH_TIME_NS', '3000');
 
-        const unchanged = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }, { ledgerPath: 'ledger/decision.tsv' });
-
-        vi.stubEnv('FIXTURE_BENCH_TIME_NS', '1400');
-        const regressedCheck = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }, { ledgerPath: 'ledger/decision.tsv' }).catch((error: unknown) => error);
-        const loosenedSuite = await Effect.runPromise(decodeGoogleBenchmark(readFileSync(outputPath, 'utf-8'), 'kernel_bench', outputPath));
-        const loosened = loosenedSuite.encode();
-        workspace.write({ [baselineRelative]: loosened });
-        const regressedUpdate = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench', configuration: 'update' }).catch((error: unknown) => error);
-        const gitRatchetPreservedDisk = readFileSync(baselinePath, 'utf-8') === loosened;
-        workspace.write({ [baselineRelative]: recorded });
-        vi.unstubAllEnvs();
-
-        vi.stubEnv('FIXTURE_BENCH_ALLOCS', '1');
-        const allocViolation = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }).catch((error: unknown) => error);
-        vi.unstubAllEnvs();
+        await expect(check()).resolves.toStrictEqual({ success: true });
 
         vi.stubEnv('FIXTURE_BENCH_INSTRUCTIONS', '10300');
-        const instructionViolation = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }).catch((error: unknown) => error);
-        vi.unstubAllEnvs();
 
-        vi.stubEnv('FIXTURE_BENCH_TAIL_NS', '1800');
-        const tailViolation = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }, { repetitions: 100 }).catch((error: unknown) => error);
-        vi.unstubAllEnvs();
+        await expect(check()).rejects.toSatisfy(refused(/instructions.*median-regression/u));
+        await expect(check('update')).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
 
-        const filteredUpdate = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench', configuration: 'update' }, { __unparsed__: ['--benchmark_filter=BM_Kernel'] }).catch((error: unknown) => error);
-        const smoke = await workspace.execute(runBench, { graph, project: 'kernel_bench', target: 'bench' }, { smoke: true });
+        vi.stubEnv('FIXTURE_BENCH_INSTRUCTIONS', '10000');
+        vi.stubEnv('FIXTURE_BENCH_ALLOCS', '1');
+
+        await expect(check()).rejects.toSatisfy(refused(/zero-tolerance/u));
+
+        const columns = recorded.benchmarks[0]?.metrics ?? {};
 
         expect({
-            created: created.success,
-            baselineExists,
-            updated: updated.success,
-            unchanged: unchanged.success,
-            ledgerHasHeaderAndRows: existsSync(ledgerFile) && readFileSync(ledgerFile, 'utf-8').trim().split('\n').length > 1,
-            ledgerRecordsRejectedRun: readFileSync(ledgerFile, 'utf-8').includes('\trevert\t'),
-            regressedCheck: refused(/floor-guard rejected benchmark run/u)(regressedCheck),
-            regressedUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(regressedUpdate),
-            gitRatchetPreservedDisk,
-            allocViolation: refused(/zero-tolerance/u)(allocViolation),
-            instructionViolation: refused(/median-regression/u)(instructionViolation),
-            tailViolation: refused(/tail-regression/u)(tailViolation),
-            filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
-            smoke: smoke.success,
-            baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
-        }).toStrictEqual({
-            created: true,
-            baselineExists: true,
-            updated: true,
-            unchanged: true,
-            ledgerHasHeaderAndRows: true,
-            ledgerRecordsRejectedRun: true,
-            regressedCheck: true,
-            regressedUpdate: true,
-            gitRatchetPreservedDisk: true,
-            allocViolation: true,
-            instructionViolation: true,
-            tailViolation: true,
-            filteredUpdate: true,
-            smoke: true,
-            baselineUntouched: true,
-        });
+            series: Record.keys(columns).toSorted(Order.String),
+            rounds: columns['instructions']?.rounds?.map(({ length }) => length),
+            held: readFileSync(baselinePath, 'utf-8'),
+            reversions: readFileSync(ledger, 'utf-8').match(/\trevert\t/gu)?.length,
+        }).toStrictEqual({ series: ['alloc_count', 'instructions'], rounds: [10, 10, 10, 10], held: stored, reversions: 2 });
     });
 
     it('skips baseline comparison when baselinesDir is unset and rejects errored or empty benchmark suites', async ({ workspace }) => {

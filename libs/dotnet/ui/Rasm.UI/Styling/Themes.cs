@@ -34,8 +34,8 @@ public sealed record Token(StyleRole Role, Channel Channel) {
 internal sealed record StatePalette(SKColorF Source, Seq<SKColorF> Targets, Configuration Gamut) {
     internal const int Divisions = 16;
 
-    internal Func<Seq<int>, SKColorF> Samples =>
-        Targets.Fold(fun((Seq<int> _) => Source), (prior, target) => {
+    internal Func<Seq<int>, SKColorF> Samples
+        => Targets.Fold(fun((Seq<int> _) => Source), (prior, target) => {
             Func<Seq<int>, Seq<SKColorF>> ramped = memoUnsafe<Seq<int>, Seq<SKColorF>>(prefix => prior(prefix) switch {
                 var start => start.Cons(toSeq(start.ToUnicolour().Palette(target.ToUnicolour(), ColourSpace.Oklab, Divisions + 1)).Skip(1).Map(color => color.Mapped(Gamut))).Strict(),
             });
@@ -88,8 +88,8 @@ internal sealed partial class Tone {
     [UseDelegateFromConstructor]
     internal partial Unicolour Derived(Seeds seeds, Func<Tone, Unicolour> tone);
 
-    private static Tone Toned(double light, double dark, double standard, double increased) =>
-        new(standard, increased, (seeds, _) => seeds.Background.Mix(seeds.Foreground, ColourSpace.Oklab, seeds.Dark ? dark : light, premultiplyAlpha: false));
+    private static Tone Toned(double light, double dark, double standard, double increased)
+        => new(standard, increased, (seeds, _) => seeds.Background.Mix(seeds.Foreground, ColourSpace.Oklab, seeds.Dark ? dark : light, premultiplyAlpha: false));
 
     private static Tone Signal(Unicolour hue) => new(TextFloor, EnhancedFloor, (_, _) => hue);
 
@@ -149,8 +149,8 @@ public sealed partial class Theme {
 
     private float Typed => float.Max(1f, FontSize / 13f);
 
-    public static Fin<Theme> Validated(Seeds seeds, TextFace face, float fontSize, HashMap<Token, SKColorF> stated = default, HashSet<StyleState> states = default, Option<Configuration> configuration = default) =>
-        (Fault.Unless(face.Family.IsSome, UIReason.Missing, face.Family),
+    public static Fin<Theme> Validated(Seeds seeds, TextFace face, float fontSize, HashMap<Token, SKColorF> stated = default, HashSet<StyleState> states = default, Option<Configuration> configuration = default)
+        => (Fault.Unless(face.Family.IsSome, UIReason.Missing, face.Family),
          Fault.Unless(float.IsFinite(fontSize) && fontSize > 0f && float.IsFinite(seeds.Control) && seeds.Control > 0f && seeds.Corner.ForAll(static corner => float.IsFinite(corner) && corner >= 0f),
              UIReason.Range, (fontSize, seeds.Control, seeds.Corner)))
             .Apply((_, _) => (seeds with {
@@ -171,8 +171,8 @@ public sealed partial class Theme {
         return s_painted.Map(tone => ramp[tone]);
     }
 
-    private static Seq<Token> Rows(Channel channel, Seq<StyleRole> roles, Seq<Option<StyleState>> states = default, Seq<Option<Interaction>> interactions = default) =>
-        toSeq(from role in roles
+    private static Seq<Token> Rows(Channel channel, Seq<StyleRole> roles, Seq<Option<StyleState>> states = default, Seq<Option<Interaction>> interactions = default)
+        => toSeq(from role in roles
               from state in states.DefaultIfEmpty()
               from interaction in interactions.DefaultIfEmpty()
               select new Token(role, channel) { State = state, Interaction = interaction });
@@ -187,8 +187,8 @@ public sealed partial class Theme {
 
     private static Vector3 Offset(SKColorF color, SKColorF background, SKColorSpace target) => (Channels(color, target) - Channels(background, target)) * color.Alpha;
 
-    private static Vector3 Channels(SKColorF color, SKColorSpace target) =>
-        (target.GammaIsLinear ? color.ToUnicolour().RgbLinear.Triplet : color.ToUnicolour().Rgb.Triplet) switch {
+    private static Vector3 Channels(SKColorF color, SKColorSpace target)
+        => (target.GammaIsLinear ? color.ToUnicolour().RgbLinear.Triplet : color.ToUnicolour().Rgb.Triplet) switch {
             var channels => new((float)channels.First, (float)channels.Second, (float)channels.Third),
         };
 
@@ -198,8 +198,8 @@ public sealed partial class Theme {
 
     private static SKColorF Gamuted(Unicolour color, Configuration gamut) => s_gamuted.GetOrAdd((color, gamut), static held => held.Color.Mapped(held.Gamut));
 
-    internal Option<SKColorF> Color(ColorValue value, RoleStyle style, Option<DataSeries> series = default) =>
-        (value.Switch(
+    internal Option<SKColorF> Color(ColorValue value, RoleStyle style, Option<DataSeries> series = default)
+        => (value.Switch(
                 (Theme: this, Style: style, Series: series),
                 @fixed: static (held, @fixed) => Some(Gamuted(@fixed.Color, held.Theme.Configuration)),
                 host: static (held, host) => held.Theme.Chrome.Find(host.Token),
@@ -218,8 +218,8 @@ public sealed partial class Theme {
             || value.Fallback.Bind(fallback => Color(fallback, style, series)))
         .Map(color => Faded(color, value.Alpha));
 
-    private Option<SKColorF> RoleColor(ColorValue.Current current, RoleStyle style, Option<Interaction> interaction) =>
-        current.State.Match(
+    private Option<SKColorF> RoleColor(ColorValue.Current current, RoleStyle style, Option<Interaction> interaction)
+        => current.State.Match(
                 Some: static state => Seq(Some(state)),
                 None: () => toSeq(StyleState.Items).Rev().Filter(style.Shown.Contains).Map(static state => Some(state)) + Seq(Option<StyleState>.None))
             .Choose(state => Chrome.Find(new Token(style.Role, current.Channel) { State = state, Interaction = interaction })).Head;
@@ -229,8 +229,8 @@ public sealed partial class Theme {
     // --- [STATE_LAYERS]
 
     internal Option<SKColorF> WithStateLayers(ColorValue value, RoleStyle style, HashMap<Interaction, float> layers,
-        Func<StatePalette, Func<Seq<int>, SKColorF>> palettes, HashMap<Interaction, ColorValue> targets = default, Option<DataSeries> series = default) =>
-        Color(value, style, series).Map(source => toSeq(Interaction.Items).Choose(interaction =>
+        Func<StatePalette, Func<Seq<int>, SKColorF>> palettes, HashMap<Interaction, ColorValue> targets = default, Option<DataSeries> series = default)
+        => Color(value, style, series).Map(source => toSeq(Interaction.Items).Choose(interaction =>
             from weight in layers.Find(interaction)
             from color in (value is ColorValue.Current { Interaction.IsNone: true } current ? RoleColor(current, style, interaction).Map(color => Faded(color, current.Alpha)) : None) || targets.Find(interaction).Bind(target => Color(target, style, series))
             select (Color: color, Position: (int)MathF.Round(float.Clamp(float.IsFinite(weight) ? weight : 0f, 0f, 1f) * StatePalette.Divisions, MidpointRounding.ToEven))).Strict() switch {
@@ -242,8 +242,8 @@ public sealed partial class Theme {
 
     private static readonly Seq<Unicolour> s_categorical = Seq("#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#999999").Map(static hex => new Unicolour(hex)).Strict();
 
-    private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style) =>
-        style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
+    private Option<SKColorF> Ordinal(DataSeries series, RoleStyle style)
+        => style.Cascaded.Palette.Filter(static palette => !palette.IsEmpty).Bind(palette => Color(palette[(int)(series.Ordinal % (uint)palette.Count)], style))
         || Some(Gamuted(s_categorical[(int)(series.Ordinal % (uint)s_categorical.Count)], Configuration));
 
     // --- [LEGIBILITY]
@@ -254,11 +254,11 @@ public sealed partial class Theme {
 
     internal double Floor(Tone tone) => tone.Floor(States.Contains(StyleState.IncreaseContrast));
 
-    internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone) =>
-        style.States.Contains(StyleState.Disabled) ? color : s_lifted.GetOrAdd((color, under, Floor(tone), Configuration), Lift);
+    internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone)
+        => style.States.Contains(StyleState.Disabled) ? color : s_lifted.GetOrAdd((color, under, Floor(tone), Configuration), Lift);
 
-    private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) =>
-        Some(held.Color).Filter(color => color.Contrast(held.Ground) >= held.Ratio).IfNone(() => {
+    private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held)
+        => Some(held.Color).Filter(color => color.Contrast(held.Ground) >= held.Ratio).IfNone(() => {
             (double lightness, double chroma, double hue) = held.Color.ToUnicolour().Oklch.Tuple;
             double floor = held.Ground.WithAlpha(1f).ToUnicolour().Oklch.L;
             Seq<(double From, double To)> spans = lightness >= floor ? [(lightness, 1d), (floor, 0d)] : [(lightness, 0d), (floor, 1d)];
@@ -288,8 +288,8 @@ public sealed record Scheme {
     public TextFace Face { get; init; } = TextFace.Empty;
     public HashSet<StyleState> States { get; init; }
 
-    public Fin<Theme> Over(Theme host) =>
-        (host.States.Contains(StyleState.Dark) ? Dark : Light).Match(Some: static seeds => (seeds, HashMap<Token, SKColorF>()), None: () => (host.Seeds, host.Chrome)) switch {
+    public Fin<Theme> Over(Theme host)
+        => (host.States.Contains(StyleState.Dark) ? Dark : Light).Match(Some: static seeds => (seeds, HashMap<Token, SKColorF>()), None: () => (host.Seeds, host.Chrome)) switch {
             var (seeds, stated) => Theme.Validated(seeds, host.Face.Combine(Face), host.FontSize, stated, host.States.Union(States), host.Configuration),
         };
 }

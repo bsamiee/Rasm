@@ -30,29 +30,29 @@ public static class SolidAssembly {
 
     public static IO<Brep> Build(BrepTopology topology)
         => (from brep in use(static () => new Brep())
-         from trims in IO.lift(Declared(brep, topology))
-         from computed in IO.lift(brep.SetTrimIsoFlags)
-         from assigned in IO.lift(() => trims.Iter(static held => held.Iso.Iter(iso => held.Trim.IsoStatus = iso)))
-         from flagged in IO.lift(() => brep.SetTolerancesBoxesAndFlags(
-             bLazy: true, bSetVertexTolerances: true, bSetEdgeTolerances: true, bSetTrimTolerances: true,
-             bSetTrimIsoFlags: false, bSetTrimTypeFlags: true, bSetLoopTypeFlags: true, bSetTrimBoxes: true))
-         from valid in IO.lift(Fault.Unless(brep.IsValidTopology(out string log), RhinoReason.Invalid, log))
-         select brep).BracketFail();
+            from trims in IO.lift(Declared(brep, topology))
+            from computed in IO.lift(brep.SetTrimIsoFlags)
+            from assigned in IO.lift(() => trims.Iter(static held => held.Iso.Iter(iso => held.Trim.IsoStatus = iso)))
+            from flagged in IO.lift(() => brep.SetTolerancesBoxesAndFlags(
+                bLazy: true, bSetVertexTolerances: true, bSetEdgeTolerances: true, bSetTrimTolerances: true,
+                bSetTrimIsoFlags: false, bSetTrimTypeFlags: true, bSetLoopTypeFlags: true, bSetTrimBoxes: true))
+            from valid in IO.lift(Fault.Unless(brep.IsValidTopology(out string log), RhinoReason.Invalid, log))
+            select brep).BracketFail();
 
     private static Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> Declared(Brep brep, BrepTopology topology)
         => from surfaces in Products.Each(topology.Surfaces, (surface, at) => Conversions.Required(Conversions.Present(brep.AddSurface(surface)), at))
-        from curves in Products.Each(topology.Curves, (curve, at) => Conversions.Required(Conversions.Present(brep.AddEdgeCurve(curve)), at))
-        from vertices in Products.Each(topology.Vertices, (vertex, at) => Conversions.Required(brep.Vertices.Add(vertex.Point, Conversions.Unset(vertex.Tolerance)), at))
-        from edges in Products.Each(topology.Edges, (edge, at) =>
-            (Picked(vertices, edge.Start, at), Picked(vertices, edge.End, at), Picked(curves, edge.Curve, at))
-                .Apply((start, end, curve) => Conversions.Required(brep.Edges.Add(start, end, curve, edge.Domain.IfNone(Interval.Unset), Conversions.Unset(edge.Tolerance)), at))
-                .As().Flatten())
-        from trims in Products.Each(topology.Faces, (face, at) =>
-            from surface in Picked(surfaces, face.Surface, at)
-            from added in Conversions.Required(brep.Faces.Add(surface), at)
-            from declared in Faced((added, vertices, edges, at), face)
-            select declared)
-        select trims.Flatten();
+           from curves in Products.Each(topology.Curves, (curve, at) => Conversions.Required(Conversions.Present(brep.AddEdgeCurve(curve)), at))
+           from vertices in Products.Each(topology.Vertices, (vertex, at) => Conversions.Required(brep.Vertices.Add(vertex.Point, Conversions.Unset(vertex.Tolerance)), at))
+           from edges in Products.Each(topology.Edges, (edge, at) =>
+               (Picked(vertices, edge.Start, at), Picked(vertices, edge.End, at), Picked(curves, edge.Curve, at))
+                   .Apply((start, end, curve) => Conversions.Required(brep.Edges.Add(start, end, curve, edge.Domain.IfNone(Interval.Unset), Conversions.Unset(edge.Tolerance)), at))
+                   .As().Flatten())
+           from trims in Products.Each(topology.Faces, (face, at) =>
+               from surface in Picked(surfaces, face.Surface, at)
+               from added in Conversions.Required(brep.Faces.Add(surface), at)
+               from declared in Faced((added, vertices, edges, at), face)
+               select declared)
+           select trims.Flatten();
 
     private static Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> Faced((BrepFace Face, Seq<BrepVertex> Vertices, Seq<BrepEdge> Edges, int At) of, TopologyFace face)
         => face.Switch(
@@ -89,7 +89,7 @@ public static class SolidAssembly {
     // --- [EXTRUSIONS]
 
     public static IO<Extrusion> ProfiledExtrusion(Plane plane, double height, Curve outerProfile, Seq<Curve> innerProfiles, bool cap)
-        => Products.Each(outerProfile.Cons(innerProfiles).Map(profile => Transformations.Transformed(profile, Transform.PlaneToPlane(plane, Plane.WorldXY)))).Bind(profiles =>
+        => Products.Each(outerProfile.Cons(innerProfiles).Map(profile => Edits.Transformed(profile, Transform.PlaneToPlane(plane, Plane.WorldXY)))).Bind(profiles =>
             (from made in use(static () => new Extrusion())
              from pathed in Products.Accepted(() => made.SetPathAndUp(plane.PointAt(0d, 0d, Math.Min(height, 0d)), plane.PointAt(0d, 0d, Math.Max(height, 0d)), plane.YAxis))
              from bounded in Products.Accepted(() => made.SetOuterProfile(profiles[0], cap))

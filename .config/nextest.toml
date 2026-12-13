@@ -3,7 +3,7 @@ experimental = ["setup-scripts"]
 # --- [SCRIPTS] --------------------------------------------------------------------------
 
 [scripts.setup.derang-dotnet]
-command        = "dotnet build tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj"
+command        = ["dotnet", "build", "tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj"]
 capture-stdout = true                                                                          # MSBuild output stays off the libtest JSON stream on stdout, and nextest prints it when the build fails
 capture-stderr = true
 
@@ -18,7 +18,7 @@ leak-timeout   = { period = "200ms", result = "fail" }
 slow-timeout   = { period = "60s", terminate-after = 3 }
 
 [[profile.default.scripts]]
-filter = "package(derang-tests) and test(/dotnet/)"
+filter = "binary_id(derang-tests::derang) and test(/_dotnet$/)"
 setup  = "derang-dotnet"                            # One build before both .NET cases, which then read its `TargetPath` and run in parallel
 
 [[profile.default.overrides]]

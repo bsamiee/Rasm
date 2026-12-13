@@ -86,6 +86,7 @@ public abstract partial record ScriptStep {
 public sealed record Macro(string Command, Seq<ScriptStep> Steps) {
     public Macro(PlugInCommand command, Seq<ScriptStep> steps) : this(command.EnglishName, steps) => Registered = command;
 
+    public string Command { get; } = Command;
     public MacroEntry Entry { get; init; } = MacroEntry.Cancelling;
     public bool Scripted { get; init; }
     public Option<PlugInCommand> Registered { get; private init; }
@@ -203,23 +204,45 @@ public static class Toolbars {
     internal static IO<Unit> Registered(Option<RuiFile> toolbars)
         => toolbars.Traverse(static declared =>
             from file in IO.lift(static () => PlugInRegistry.Identity(Session.Assembly))
-            let entries = declared.Extensions.Bind(extension => Entries(file, extension)) + declared.Menus.Bind(menu => Entries(file, menu))
-            from live in use(() => toAtomHashMap(entries.Bind(static entry => entry.Items).Map(static item => (item.Id, item))), static items => items.Clear())
+            let updates = (declared.Extensions.Bind(extension => Entries(file, extension)) + declared.Menus.Bind(menu => Entries(file, menu)))
+                .Bind(static entry => entry.Items).Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
+            from live in use(() => toAtomHashMap(updates.Map(static item => (item.Id, item))), static items => items.Clear())
             let handler = Updated(live)
             from registered in IO.lift(Products.Each(live.Values.ToSeq(), (item, index) => Fault.Unless(RuiUpdateUi.RegisterMenuItem(file, item.Menu, item.Id, handler), RhinoReason.Declined, item.Id, index)))
-            from post in Mailboxes.Idle<Unit, Unit>(_ => Placed(file, declared.Groups))
-            from queued in post(unit, unit)
+            let rows = declared.Groups
+                .Filter(static row => OnHost(row.Appearance.Platforms) && toSeq(row.Tabs).Exists(static tab => OnHost(tab.Toolbar.Appearance.Platforms)))
+                .Map(row => (Id: GroupId(file, row), row.Visible))
+            from queued in when(!rows.IsEmpty,
+                from post in Mailboxes.Idle<Unit, Unit>(_ => Placed(file, rows))
+                let update = post(unit, unit)
+                from attached in OperatingSystem.IsMacOS()
+                    ? Subscriptions.RuiFiles.Of<RuiFileEvent.Opened>()
+                        .Choose(raised => Conversions.Present(raised.File == file, unit))
+                        .Attach(_ => update)
+                    : IO.pure(unit)
+                from requested in update
+                select unit).As()
             select unit).As().Map(unit);
 
-    private static IO<Unit> Placed(Guid file, Seq<ToolbarGroupRow> rows)
-        => from placed in IO.lift(static () => Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false))
-        from held in placed.Read
-        from restored in unless(held,
-            from groups in Groups(file)
-            from applied in IO.lift(() => toSeq(rows.Join(groups, row => GroupId(file, row), static shown => shown.Id, static (row, shown) => (Row: row, Shown: shown))).Iter(static pair => pair.Shown.Visible = pair.Row.Visible))
-            from recorded in placed.Write(value: true)
-            select recorded).As()
-        select restored;
+    private static bool OnHost(RuiPlatforms platform)
+        => platform == RuiPlatforms.Both || (platform == RuiPlatforms.Mac ? OperatingSystem.IsMacOS() : OperatingSystem.IsWindows());
+
+    private static IO<Unit> Placed(Guid file, Seq<(Guid Id, bool Visible)> rows) {
+        IO<bool> layout = IO.lift<bool>(() =>
+            (from groups in OpenGroups(file)
+             let byId = toHashMap(groups.Map(static bar => (bar.Id, bar)))
+             from matched in rows.Traverse(row => byId.Find(row.Id).Map(bar => (Group: bar, row.Visible))).As()
+             select matched).Exists(Confirmed));
+        return from placed in IO.lift(static () => Preference.Setting(SettingsNode.Current.Child(nameof(Toolbars)), nameof(Placed), fallback: false))
+               from held in placed.Read
+               from recorded in unless(held, layout.Bind(applied => when(applied, placed.Write(value: true)).As())).As()
+               select unit;
+
+        static bool Confirmed(Seq<(ToolbarGroup Group, bool Visible)> matched) {
+            matched.Filter(static row => row.Group.Visible != row.Visible).Iter(static row => { row.Group.Visible = row.Visible; });
+            return matched.ForAll(static row => row.Group.Visible == row.Visible);
+        }
+    }
 
     private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry.Item> live)
         => (_, ui) => Session.Run(live.Find(ui.MenuItemId).Traverse(item =>
@@ -235,8 +258,11 @@ public static class Toolbars {
     // --- [HOST_FILES]
 
     public static IO<Seq<ToolbarGroup>> Groups(Guid file)
-        => IO.lift(() => Conversions.Required(Conversions.Rows(RhinoApp.ToolbarFiles).Find(open => open.Id == file), subject: file)
-            .Map(static open => Conversions.Rows(toSeq(Range(0, open.GroupCount)).Map(open.GetGroup))));
+        => IO.lift(() => OpenGroups(file).ToFin(Fault.Of(RhinoReason.Missing, file)));
+
+    private static Option<Seq<ToolbarGroup>> OpenGroups(Guid file)
+        => Conversions.Rows(RhinoApp.ToolbarFiles).Find(open => open.Id == file)
+            .Map(static open => Conversions.Rows(toSeq(Range(0, open.GroupCount)).Map(open.GetGroup)));
 
     public static Preference<bool> Sidebar { get; } =
         Preference.Property(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);

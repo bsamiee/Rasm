@@ -155,33 +155,32 @@ public sealed class BezierTests {
         HomogeneousGrid net = patch.Net;
 
         Assert.All(from iu in Enumerable.Range(0, 5)
-            from iv in Enumerable.Range(0, 5)
-            select (Su: iu / 4d, Sv: iv / 4d), sample => {
-                double u = uSpan.Start + (sample.Su * uSpan.Length);
-                double v = vSpan.Start + (sample.Sv * vSpan.Length);
-                Assert.Equal(EvalPower(px, u, v), EvalBernstein(net.X, sample.Su, sample.Sv), 1e-11);
-                Assert.Equal(EvalPower(py, u, v), EvalBernstein(net.Y, sample.Su, sample.Sv), 1e-11);
-                Assert.Equal(EvalPower(pz, u, v), EvalBernstein(net.Z, sample.Su, sample.Sv), 1e-11);
-                Assert.Equal(EvalPower(pw, u, v), EvalBernstein(net.W, sample.Su, sample.Sv), 1e-11);
-            });
+                   from iv in Enumerable.Range(0, 5)
+                   select (Su: iu / 4d, Sv: iv / 4d), sample => {
+                       double u = uSpan.Start + (sample.Su * uSpan.Length);
+                       double v = vSpan.Start + (sample.Sv * vSpan.Length);
+                       Assert.Equal(EvalPower(px, u, v), EvalBernstein(net.X, sample.Su, sample.Sv), 1e-11);
+                       Assert.Equal(EvalPower(py, u, v), EvalBernstein(net.Y, sample.Su, sample.Sv), 1e-11);
+                       Assert.Equal(EvalPower(pz, u, v), EvalBernstein(net.Z, sample.Su, sample.Sv), 1e-11);
+                       Assert.Equal(EvalPower(pw, u, v), EvalBernstein(net.W, sample.Su, sample.Sv), 1e-11);
+                   });
     }
 
     [Fact]
-    public void BezierVolumeValidatesDegreesCountOverflowAndInterpolatesCorners() {
-        Seq<Vector3D<double>> cube = [
-            new(0d, 0d, 0d), new(2d, 0d, 0d),
-            new(0d, 3d, 0d), new(2d, 3d, 0d),
-            new(0d, 0d, 5d), new(2d, 0d, 5d),
-            new(0d, 3d, 5d), new(2d, 3d, 5d),
-        ];
-        Expect.FailedReason(BezierVolume.Validated(0, 1, 1, cube), GeometryRule.Range);
-        Expect.FailedReason(BezierVolume.Validated(1, 1, 1, cube.Take(7)), GeometryRule.Count);
-        Expect.FailedReason(BezierVolume.Validated(int.MaxValue, int.MaxValue, int.MaxValue, cube), GeometryRule.Count);
+    public void BezierVolumeValidatesControlCountAndEvaluatesMixedDegrees() {
+        Seq<double> alongU = [0d, 2d];
+        Seq<double> alongV = [0d, -2d, 3d];
+        Seq<double> alongW = [0d, 1d, 0d, 5d];
+        Seq<Vector3D<double>> controls = from z in alongW from y in alongV from x in alongU select new Vector3D<double>(x, y, z);
+        (int u, int v, int w) = (alongU.Count - 1, alongV.Count - 1, alongW.Count - 1);
+        Expect.FailedReason(BezierVolume.Validated(0, v, w, controls), GeometryRule.Range);
+        Expect.FailedReason(BezierVolume.Validated(u, v, w, controls.Init), GeometryRule.Count);
+        Expect.FailedReason(BezierVolume.Validated(int.MaxValue, int.MaxValue, int.MaxValue, controls), GeometryRule.Count);
 
-        BezierVolume volume = BezierVolume.Validated(1, 1, 1, cube).ThrowIfFail();
+        BezierVolume volume = BezierVolume.Validated(u, v, w, controls).ThrowIfFail();
         TransformsTests.Close(new(0d, 0d, 0d), volume.At(new(0d, 0d, 0d)), 1e-12, "origin corner");
         TransformsTests.Close(new(2d, 3d, 5d), volume.At(new(1d, 1d, 1d)), 1e-12, "far corner");
-        TransformsTests.Close(new(0.5d, 1.5d, 3.75d), volume.At(new(0.25d, 0.5d, 0.75d)), 1e-12, "trilinear interior");
+        TransformsTests.Close(new(0.5d, -0.25d, 2.25d), volume.At(new(0.25d, 0.5d, 0.75d)), 1e-12, "mixed-degree interior");
     }
 
     // --- [ORACLES]
@@ -196,8 +195,8 @@ public sealed class BezierTests {
 
     internal static double EvalPower(Matrix<double> coefficients, double u, double v)
         => (from i in Enumerable.Range(0, coefficients.RowCount)
-         from j in Enumerable.Range(0, coefficients.ColumnCount)
-         select coefficients[i, j] * double.Pow(u, i) * double.Pow(v, j)).Sum();
+            from j in Enumerable.Range(0, coefficients.ColumnCount)
+            select coefficients[i, j] * double.Pow(u, i) * double.Pow(v, j)).Sum();
 
     internal static double EvalBernstein(Matrix<double> control, double u, double v) {
         int m = control.RowCount - 1;

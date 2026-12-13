@@ -1,5 +1,6 @@
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -13,8 +14,13 @@ const noGuardedUnwrap = Rule.make(import.meta.url, {
             Members.guards(sourceCode).flatMap(({ node, member, subject, field }) => {
                 const test = node.parent.type === 'UnaryExpression' && node.parent.operator === '!' ? node.parent : node;
                 const ternary = test.parent;
-                const isUnwrapped =
-                    ternary.type === 'ConditionalExpression' && ternary.test === test && [ternary.consequent, ternary.alternate].some((arm) => Nodes.has(sourceCode, arm, { matches: (held) => held.type === 'MemberExpression' && Nodes.key(held) === field && Nodes.equal(sourceCode, held.object, subject) }));
+                const positive = (member.name !== 'isNone') === (test === node);
+                const branch = positive ? 'consequent' : 'alternate';
+                const arm = ternary.type === 'ConditionalExpression' && ternary.test === test ? ternary[branch] : undefined;
+                const isUnwrapped = arm !== undefined && Scopes.resolve(sourceCode, subject)?.references.some(({ identifier }) => {
+                    const read = identifier.parent;
+                    return read.type === 'MemberExpression' && read.object === identifier && Nodes.key(read) === field && Nodes.contains(arm, read);
+                }) === true;
                 return isUnwrapped ? [{ node: ternary, messageId: 'unwrapped', data: { guard: sourceCode.getText(node.callee), subject: sourceCode.getText(subject), field, module: member.module } }] : [];
             }),
     },

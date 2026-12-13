@@ -167,7 +167,7 @@ describe(bundleScript, () => {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = yield* fs.makeTempDirectoryScoped();
             const entry = path.join(folder, 'effect.ts');
-            yield* fs.writeFileString(entry, 'const label = "ready";\n(globalThis as Record<string, unknown>)["seen"] = label;\n');
+            yield* Effect.all([fs.writeFileString(path.join(folder, 'package.json'), Formatter.formatJson({ name: 'extendscript-fixture' })), fs.writeFileString(entry, 'const label = "ready";\n(globalThis as Record<string, unknown>)["seen"] = label;\n')], { discard: true });
             const script = yield* Effect.tryPromise({ try: () => bundleScript.call({ id: path.join(folder, 'caller.ts') }, './effect.ts'), catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)) });
             yield* Effect.try({ try: () => parse(script, ES3), catch: (cause) => new Cause.UnknownError(cause, script) });
             const sandbox: { seen?: string; globalThis?: unknown } = {};

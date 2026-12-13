@@ -35,7 +35,6 @@ use serde_json::Value;
 use stops::PreviousStop;
 use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, BufReader};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{Mutex, OnceCell, watch};
 use tokio::time;
 use tokio_stream::wrappers::LinesStream;
@@ -43,7 +42,7 @@ use tokio_util::codec::FramedRead;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::TaskTracker;
 
-use crate::adapter::{Adapter, Invocation, Language, Liveness, ProcessObservation, TargetProcess, Transport};
+use crate::adapter::{Adapter, Language, Liveness, ProcessObservation, TargetProcess, Transport};
 use crate::dap::{Connection, Framing};
 use crate::tools::{AttachTarget, Ending, ExceptionFilter, SessionId, Start, Target};
 use crate::uxp::DeveloperTools;
@@ -64,12 +63,6 @@ enum Stage {
     Connected,
     Initialized,
     Configured,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Observation {
-    Held,
-    Refreshed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, derive_more::Display)]
@@ -256,29 +249,6 @@ impl Phase {
     }
 }
 
-impl Released {
-    async fn outcome(&self, observation: Observation) -> DetachOutcome {
-        match self {
-            Self::Ended => DetachOutcome::Ended,
-            Self::Unwatched => DetachOutcome::Unwatched,
-            Self::Unread(error) => DetachOutcome::Unread(Arc::clone(error)),
-            Self::Process { observed, suspension, resume_fault } => {
-                let current = match observation {
-                    Observation::Held => Ok(Some(*observed)),
-                    Observation::Refreshed => observed.refresh().await,
-                };
-                match (current, resume_fault, suspension) {
-                    (Ok(None), _, _) => DetachOutcome::Ended,
-                    (Err(error), _, _) => DetachOutcome::Unread(Arc::new(error)),
-                    (Ok(Some(_)), Some(error), _) => DetachOutcome::Unread(Arc::clone(error)),
-                    (Ok(Some(_)), None, Some(suspension)) => DetachOutcome::Suspension(*suspension),
-                    (Ok(Some(ProcessObservation { liveness, .. })), None, None) => DetachOutcome::Live(liveness),
-                }
-            }
-        }
-    }
-}
-
 impl Stop {
     fn originating_thread_stopped(&self) -> bool { self.event.thread_id.is_none_or(|thread| self.holds(thread)) }
 
@@ -386,7 +356,7 @@ impl Core {
     pub(crate) fn listener(&self) -> Option<Row> {
         match &self.adapter.transport {
             Transport::Tcp(address) => matches!(self.start.target, Target::Attach(AttachTarget::Pid(_))).then(|| Row::new(["listener"]).value(address)),
-            Transport::Stdio(_) | Transport::Server { .. } => None,
+            Transport::Process { .. } => None,
         }
     }
 
@@ -517,9 +487,21 @@ impl Core {
     // --- [LIFECYCLE]
 
     pub(crate) async fn release(&self, ending: Ending) -> DetachOutcome {
-        match self.released.get() {
-            Some(released) => released.outcome(Observation::Refreshed).await,
-            None => self.released.get_or_init(|| self.end(ending)).await.outcome(Observation::Held).await,
+        let cached = self.released.get();
+        match self.released.get_or_init(|| self.end(ending)).await {
+            Released::Ended => DetachOutcome::Ended,
+            Released::Unwatched => DetachOutcome::Unwatched,
+            Released::Unread(error) => DetachOutcome::Unread(Arc::clone(error)),
+            Released::Process { observed, suspension, resume_fault } => {
+                let current = OptionFuture::from(cached.map(|_| observed.refresh())).await.unwrap_or(Ok(Some(*observed)));
+                match (current, resume_fault, suspension) {
+                    (Ok(None), _, _) => DetachOutcome::Ended,
+                    (Err(error), _, _) => DetachOutcome::Unread(Arc::new(error)),
+                    (Ok(Some(_)), Some(error), _) => DetachOutcome::Unread(Arc::clone(error)),
+                    (Ok(Some(_)), None, Some(suspension)) => DetachOutcome::Suspension(*suspension),
+                    (Ok(Some(ProcessObservation { liveness, .. })), None, None) => DetachOutcome::Live(liveness),
+                }
+            }
         }
     }
 
@@ -605,37 +587,36 @@ impl Core {
         let name = self.adapter.transport.to_string();
         match &self.adapter.transport {
             Transport::Tcp(address) => self.dial(*address, name).await,
-            Transport::Stdio(invocation) => {
-                let (stdin, stdout) = self.spawn(invocation, GRACE)?;
-                Ok(self.listen(stdout, stdin, name))
-            }
-            Transport::Server { invocation, announcement, .. } => {
-                let (_, stdout) = self.spawn(invocation, Duration::ZERO)?;
-                let mut printed = LinesStream::new(BufReader::new(stdout).lines());
-                let parsed = |line: String| future::ready(line.strip_prefix(announcement).map(str::parse::<SocketAddr>).transpose().map_err(io::Error::other));
-                let found = time::timeout(HANDSHAKE, printed.by_ref().try_filter_map(parsed).try_next()).await.map_err(io::Error::from).flatten();
-                let announced = found.and_then(|address| address.ok_or_else(|| io::ErrorKind::UnexpectedEof.into()));
-                let address = announced.map_err(|source| Fault::Tool { invocation: Box::new(invocation.clone()), folder: self.adapter.environment.folder.clone(), source })?;
-                self.tracker.spawn(printed.try_for_each(|_| future::ready(Ok(()))).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter output unread")));
-                self.state.send_modify(|held| held.announced = Some(address));
-                self.dial(address, name).await
+            Transport::Process { invocation, server } => {
+                let environment = &self.adapter.environment;
+                let mut command = invocation.command(environment);
+                command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+                let refused = |source: io::Error| Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source };
+                let mut child = rasm_process::grouped(command, GRACE).map_err(refused)?;
+                let (pipes, stderr) = (child.stdin().take().zip(child.stdout().take()), child.stderr().take());
+                let (owner, adapter) = (Arc::clone(self), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
+                let record_stderr = move |line: &str| owner.state.send_modify(|held| held.output.record(&adapter, &format!("{line}\n")));
+                let printing = OptionFuture::from(stderr.map(|stderr| rasm_process::lines(stderr, 65_536, record_stderr)));
+                let limit = server.as_ref().map_or(GRACE, |_| Duration::ZERO);
+                let reaped = rasm_process::reap(child, GRACE, self.quit.clone().cancelled_owned().map(move |()| limit), printing).map_ok(drop);
+                self.tracker.spawn(self.spawned.track_future(reaped.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter unreaped"))));
+                match (server, pipes) {
+                    (None, Some((stdin, stdout))) => Ok(self.listen(stdout, stdin, name)),
+                    (Some((announcement, _)), Some((stdin, stdout))) => {
+                        drop(stdin);
+                        let mut stdout_lines = LinesStream::new(BufReader::new(stdout).lines());
+                        let parsed = |line: String| future::ready(line.strip_prefix(announcement).map(str::parse::<SocketAddr>).transpose().map_err(io::Error::other));
+                        let found = time::timeout(HANDSHAKE, stdout_lines.by_ref().try_filter_map(parsed).try_next()).await.map_err(io::Error::from).flatten();
+                        let address = found.and_then(|address| address.ok_or_else(|| io::ErrorKind::UnexpectedEof.into())).map_err(refused)?;
+                        self.tracker
+                            .spawn(stdout_lines.try_for_each(|_| future::ready(Ok(()))).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter output unread")));
+                        self.state.send_modify(|held| held.announced = Some(address));
+                        self.dial(address, name).await
+                    }
+                    (_, None) => Err(refused(io::ErrorKind::BrokenPipe.into()).into()),
+                }
             }
         }
-    }
-
-    fn spawn(self: &Arc<Self>, invocation: &Invocation, limit: Duration) -> Result<(ChildStdin, ChildStdout), DerangError> {
-        let environment = &self.adapter.environment;
-        let mut command = invocation.command(environment);
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let refused = |source: io::Error| DerangError::from(Fault::Tool { invocation: Box::new(invocation.clone()), folder: environment.folder.clone(), source });
-        let mut child = rasm_process::grouped(command, GRACE).map_err(refused)?;
-        let (stdin, stdout, stderr) = (child.stdin().take(), child.stdout().take(), child.stderr().take());
-        let (owner, adapter) = (Arc::clone(self), Origin { label: Some("adapter".to_owned()), quiet: true, .. });
-        let printed = move |line: &str| owner.state.send_modify(|held| held.output.record(&adapter, &format!("{line}\n")));
-        let printing = OptionFuture::from(stderr.map(|stderr| rasm_process::lines(stderr, 65_536, printed)));
-        let reaped = rasm_process::reap(child, GRACE, self.quit.clone().cancelled_owned().map(move |()| limit), printing).map_ok(drop);
-        self.tracker.spawn(self.spawned.track_future(reaped.unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "adapter unreaped"))));
-        stdin.zip(stdout).ok_or_else(|| refused(io::ErrorKind::BrokenPipe.into()))
     }
 
     async fn handshake(&self, index: usize, request: StartDebuggingRequestArgumentsRequest, configuration: Value) -> Result<(), DerangError> {

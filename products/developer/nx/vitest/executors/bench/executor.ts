@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { arch, platform } from 'node:process';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
@@ -20,20 +21,21 @@ const bench = executor(
         ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 500, tailRatio: 0.1, allocTolerance: 0.05 }),
         smoke: executor.defaulted(Schema.Boolean, false, 'Runs a single smoke round with BENCH_SMOKE=1 without baseline gating or updates'),
         paired: executor.defaulted(Schema.Boolean, false, 'Alternates merge-base and head rounds in ABBA order and compares the two sides, recording ledger rows and no baseline'),
-        pairs: executor.defaulted(Schema.Int.check(Schema.isGreaterThanOrEqualTo(5)), 5, 'Round pairs of a paired run'),
+        pairs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(6))).annotate({ description: 'Round pairs, at least the statistical minimum computed from measured metric coverage' }),
         baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run measures as its base'),
     }).annotate({
         description: 'Runs Vitest 5 benchmarks with raw sample retention, fresh-process round isolation, paired merge-base comparison, and @rasm/nx/benchmark statistical gating',
     }),
     function* ({ config, projects, attachmentsDir, outputDir, suiteArtifactsDir, ecosystem, rounds, smoke, paired, pairs, baseRef, __unparsed__: words, ...gating }, { root, project, targetName = 'bench' }) {
         const suiteName = NxWorkspace.slug(project.name);
-        const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic: smoke, words, ...(outputDir !== undefined && { artifact: join(root, outputDir, `${suiteName}.json`) }), ...gating });
+        const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic: smoke || paired, words, ...(outputDir !== undefined && { artifact: join(root, outputDir, `${suiteName}.json`) }), ...gating });
+        yield* paired && (smoke || Array.isReadonlyArrayNonEmpty(words)) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'paired benchmarking requires the full measured suite' }, suiteName)) : Effect.void;
         const artifactDirectory = Option.fromUndefinedOr(suiteArtifactsDir).pipe(Option.map((dir) => join(root, dir)));
         yield* Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const batches = join(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-batches-' }), 'batches.json');
             const id = `${project.name}:${targetName}`;
-            const round = Effect.fnUntraced(function* (at: string) {
+            const round = Effect.fnUntraced(function* (at: string, commit?: string) {
                 yield* artifactDirectory.pipe(Option.map(Artifacts.clear), Effect.transposeOption);
                 const outcome = yield* Request.fork(Request.make({ root: at, words, maxWorkers: 1, benchmarkArtifacts: Option.isSome(artifactDirectory), group: [{ id, options: { config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) } }] }), {
                     BENCH_SMOKE: smoke ? '1' : '0',
@@ -51,16 +53,21 @@ const bench = executor(
                     onNone: () => Effect.succeed({ benchmarks, ...(host !== undefined && { host }) }),
                     onSome: (dir) => Artifacts.capture(dir, { ecosystem, suite: suiteName, measured: benchmarks }),
                 });
-                return yield* NxWorkspace.decode(Suite, config)({ ecosystem, suite: suiteName, ...captured });
+                return yield* NxWorkspace.decode(Suite, config)({ ecosystem, suite: suiteName, benchmarks: captured.benchmarks, host: { platform, arch, ...host, ...captured.host, ...(commit !== undefined && { commit }) } });
             });
             return yield* paired
                 ? Effect.gen(function* () {
-                      const { tree } = yield* BenchGate.base({ root, ref: baseRef, install: ['pnpm', 'install', '--frozen-lockfile', '--offline'] });
-                      const measured = yield* Effect.all(Array.makeBy(pairs, (pair) => (pair % 2 === 0 ? Effect.all([round(tree), round(root)]) : Effect.map(Effect.all([round(root), round(tree)]), ([head, base]) => [base, head] as const))));
+                      const { tree, sha } = yield* BenchGate.base({ root, ref: baseRef, install: ['pnpm', 'install', '--frozen-lockfile', '--offline'] });
+                      const pair = (index: number) => (index % 2 === 0 ? Effect.all([round(tree, sha), round(root)]) : Effect.map(Effect.all([round(root), round(tree, sha)]), ([head, base]) => [base, head] as const));
+                      const first = yield* pair(0);
+                      const required = gate.required(first[1], 'paired');
+                      const count = pairs ?? required;
+                      yield* count >= required && required > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `paired suite requires ${required || 'at least one timed case'} pairs for its measured metrics` }, suiteName));
+                      const measured = Array.make(first, ...(yield* Effect.forEach(Array.makeBy(count, (index) => index).slice(1), pair)));
                       const [baseline, candidate] = yield* Effect.all([Suite.merge(Array.map(measured, ([base]) => base)), Suite.merge(Array.map(measured, ([, head]) => head))]);
                       yield* gate.compare(baseline, candidate);
                   })
-                : Effect.all(Array.makeBy(smoke ? 1 : rounds, () => round(root))).pipe(Effect.flatMap(Suite.merge), Effect.flatMap(gate.check));
+                : gate.measure(() => round(root), smoke ? 1 : rounds);
         }).pipe(Effect.scoped);
     },
 );

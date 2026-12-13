@@ -63,8 +63,8 @@ public abstract partial record ProceduralField {
                 new Vector4((float)across.Shift, (float)down.Shift, (float)across.Offset, (float)down.Offset),
                 new Vector4((float)(support + down.Offset + down.High), (float)low, (float)span, 0f));
 
-            (double Shift, double Offset, double Low, double High) Travel(double rate) =>
-                (rate * nearest * Time, rate * nearest * Shutter) switch {
+            (double Shift, double Offset, double Low, double High) Travel(double rate)
+                => (rate * nearest * Time, rate * nearest * Shutter) switch {
                     var (travel, swept) => double.Floor(travel / cell) switch {
                         var shift => (double.Ieee754Remainder(shift, Period), travel - (shift * cell), double.Min(0d, -swept), double.Max(0d, -swept)),
                     },

@@ -117,7 +117,7 @@ public static class Selections {
 
     private static IO<Seq<PickCapture>> Capture(Seq<ObjRef> references, Option<Func<ObjRef, int>> selection)
         => selection.TraverseM(call => IO.lift(() => Products.Each(references, (reference, index) =>
-            Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As().Bind(selected => references.TraverseM(PickCapture.Of).As());
+            Fault.Unless(call(reference) is not 0, RhinoReason.Declined, reference.ObjectId, index)))).As().Bind(_ => references.TraverseM(PickCapture.Of).As());
 
     // --- [FILTERS]
 

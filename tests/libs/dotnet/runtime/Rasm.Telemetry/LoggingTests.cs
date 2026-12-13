@@ -17,28 +17,28 @@ namespace Rasm.Telemetry.Tests;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed class ReloadableSettings(LogSettings initial) : IOptionsMonitor<LogSettings> {
-    private readonly List<Action<LogSettings, string?>> _listeners = [];
+    private readonly Atom<ImmutableList<Subscription>> _listeners = Atom(ImmutableList<Subscription>.Empty);
 
     public LogSettings CurrentValue { get; private set; } = initial;
 
     public LogSettings Get(string? name) => CurrentValue;
 
     public IDisposable OnChange(Action<LogSettings, string?> listener) {
-        lock (_listeners) _listeners.Add(listener);
-        return new Subscription(_listeners, listener);
+        Subscription subscription = new(_listeners, listener);
+        _listeners.Swap(listeners => listeners.Add(subscription));
+        return subscription;
     }
 
     public Action PendingUpdate(LogSettings next) {
         CurrentValue = next;
-        Action<LogSettings, string?>[] snapshot;
-        lock (_listeners) snapshot = [.. _listeners];
-        return () => toSeq(snapshot).Iter(listener => listener(next, Options.DefaultName));
+        ImmutableList<Subscription> snapshot = _listeners.Value;
+        return () => snapshot.ForEach(subscription => subscription.Listener(next, Options.DefaultName));
     }
 
-    private sealed class Subscription(List<Action<LogSettings, string?>> listeners, Action<LogSettings, string?> listener) : IDisposable {
-        public void Dispose() {
-            lock (listeners) _ = listeners.Remove(listener);
-        }
+    private sealed class Subscription(Atom<ImmutableList<Subscription>> listeners, Action<LogSettings, string?> listener) : IDisposable {
+        public Action<LogSettings, string?> Listener { get; } = listener;
+
+        public void Dispose() => listeners.Swap(active => active.Remove(this));
     }
 }
 
@@ -131,7 +131,7 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     // --- [JSON_LINES_OUTPUT]
 
     [Fact]
-    public async Task JsonLinesLoggerWritesOtelSchemaSeveritiesTraceContextStackTraceAndDeduplicatesRejections() {
+    public async Task JsonLinesLoggerRecordsOtelFieldsAndAppliesReloadedFiltering() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         IConfigurationRoot config = new ConfigurationBuilder()
             .Add(new MemoryConfigurationSource {
@@ -148,16 +148,13 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         services.AddSingleton(new SettingRejection("STARTUP_VAR", "bad", "good"));
         services.AddLogging(logging => logging.ClearProviders().AddJsonLines(config, "probe", Some("1.2.3"), ["Probe"]));
 
-        string traceHex;
-        string spanHex;
-        await using (ServiceProvider built = services.BuildServiceProvider()) {
+        using Activity activity = new("work");
+        _ = activity.SetIdFormat(ActivityIdFormat.W3C);
+        activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+        await using (ServiceProvider built = services.BuildServiceProvider())
+        {
             ILogger logger = built.GetRequiredService<ILoggerFactory>().CreateLogger("Probe.Work");
-            using Activity activity = new("work");
-            _ = activity.SetIdFormat(ActivityIdFormat.W3C);
-            activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
             _ = activity.Start();
-            traceHex = activity.TraceId.ToHexString();
-            spanHex = activity.SpanId.ToHexString();
 
             TraceMessage(logger);
             DebugMessage(logger);
@@ -166,8 +163,10 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
             ErrorMessage(logger, new InvalidOperationException("err-ex"));
             CriticalMessage(logger);
 
-            provider.Set("LOG_FILES", "5");
+            provider.Set("LOG_FILTER", "Probe.Work=error");
             config.Reload();
+            InfoMessage(logger, 97);
+            ErrorMessage(logger, new InvalidOperationException("after-reload"));
             activity.Stop();
         }
 
@@ -177,17 +176,20 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
             .Where(static line => !string.IsNullOrWhiteSpace(line))
             .Select(static line => JsonElement.Parse(line))).Strict();
 
-        Seq<JsonElement> rejectionRows = rows.Filter(static row => row.GetProperty("body").GetString() is { } body && body.Contains("Setting refused", StringComparison.Ordinal)).Strict();
-        Assert.Equal(2, rejectionRows.Count);
+        Assert.Equal<(string? Setting, string? Value)>(
+            [("PROBE_LOG_SIZE", "not-a-size"), ("STARTUP_VAR", "bad")],
+            rows.Choose(static row => row.TryGetProperty("attributes", out JsonElement attributes) && attributes.TryGetProperty("variable", out JsonElement setting)
+                ? Some((Setting: setting.GetString(), Value: attributes.GetProperty("value").GetString()))
+                : None).OrderBy(static rejection => rejection.Setting, StringComparer.Ordinal));
 
         Seq<JsonElement> probeRows = rows.Filter(static row => row.GetProperty("scope").GetString() is "Probe.Work").Strict();
         Assert.Equal<(int, string?)>(
-            [(1, "TRACE"), (5, "DEBUG"), (9, "INFO"), (13, "WARN"), (17, "ERROR"), (21, "FATAL")],
+            [(1, "TRACE"), (5, "DEBUG"), (9, "INFO"), (13, "WARN"), (17, "ERROR"), (21, "FATAL"), (17, "ERROR")],
             probeRows.Map(static row => (row.GetProperty("severity_number").GetInt32(), row.GetProperty("severity_text").GetString())));
 
         JsonElement info = probeRows[2];
-        Assert.Equal(traceHex, info.GetProperty("trace_id").GetString());
-        Assert.Equal(spanHex, info.GetProperty("span_id").GetString());
+        Assert.Equal(activity.TraceId.ToHexString(), info.GetProperty("trace_id").GetString());
+        Assert.Equal(activity.SpanId.ToHexString(), info.GetProperty("span_id").GetString());
         Assert.Equal("01", info.GetProperty("trace_flags").GetString());
         Assert.Equal(7, info.GetProperty("attributes").GetProperty("Extra").GetInt32());
         Assert.Equal("probe", info.GetProperty("resource").GetProperty("service.name").GetString());
@@ -201,6 +203,27 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         string? stacktrace = error.GetProperty("attributes").GetProperty("exception.stacktrace").GetString();
         Assert.NotNull(stacktrace);
         Assert.Contains("err-ex", stacktrace, StringComparison.Ordinal);
+        Assert.Equal("after-reload", probeRows[^1].GetProperty("attributes").GetProperty("exception.message").GetString());
+    }
+
+    [Fact]
+    public async Task IndependentFileWritersAppendWithoutOverwritingEachOther() {
+        const string Service = "append-probe";
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        IConfiguration config = FoldersTests.Configuration([("OUTPUT_DIR", folder.FullName)]);
+        Action<ILoggingBuilder> configure = builder => builder.AddJsonLines(config, Service, None, [Service]);
+        using (ILoggerFactory first = LoggerFactory.Create(configure))
+        using (ILoggerFactory second = LoggerFactory.Create(configure))
+        {
+            ILogger left = first.CreateLogger(Service);
+            ILogger right = second.CreateLogger(Service);
+            InfoMessage(left, 12);
+            InfoMessage(right, 23);
+            InfoMessage(left, 47);
+        }
+
+        string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{Service}.log"), TestContext.Current.CancellationToken);
+        Assert.Equal([12, 23, 47], lines.Select(static line => JsonElement.Parse(line).GetProperty("attributes").GetProperty("Extra").GetInt32()));
     }
 
     // --- [RELOADER]

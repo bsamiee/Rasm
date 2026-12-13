@@ -28,7 +28,7 @@ Files of the Swift workspace and the change each owns:
 |  [18]   | `libs/swift/developer/MetalShaderPlugin/`                 | Build tool plugin planning each target's `default.metallib`                 |
 |  [19]   | `libs/swift/developer/MetalCompiler/`                     | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [20]   | `tests/support/swift/TestSupport/`                        | Framework-free fixtures a benchmark can link                                |
-|  [21]   | `tests/support/swift/TestingSupport/`                     | Swift Testing traits and view snapshots                                     |
+|  [21]   | `tests/support/swift/TestingSupport/`                     | Swift Testing traits and offscreen view rendering                           |
 |  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
 |  [24]   | `products/developer/nx/swift/analyzer/Package.swift`      | Package `NxSwift` building `nx-swift-analyzer`, with its own lock           |
@@ -158,7 +158,7 @@ Package, build, and test settings in force:
 |  [08]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements` | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions   |
 |  [09]   | `ENABLE_POINTER_AUTHENTICATION = NO`           | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps  |
 |  [10]   | `project.xcproj` in place of `project.pbxproj` | App projects              | Project files `xcprojformatter` formats and Nx reads   |
-|  [11]   | `testInteropMode`, `parallelizationMode`       | `Rasm-Package.xctestplan` | Swift Testing alone, run in parallel                   |
+|  [11]   | `testInteropMode`                             | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
 |  [12]   | `testTimeoutsEnabled`                          | `Rasm-Package.xctestplan` | Time limits on every test                              |
 |  [13]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`   | `Rasm-Package.xctestplan` | Metal API and shader validation aborting on a fault    |
 |  [14]   | Alpha analyzer checkers, `-analyzer-werror`    | `.config/metal.cfg`       | Every MSL analyzer finding fails the check             |
@@ -227,7 +227,7 @@ Commands:
 Suites, fixtures, and runs:
 - Suites use Swift Testing alone, as the plan's strict interop mode refuses XCTest
 - `TestSupport` imports no test framework, so a release benchmark can link its fixtures
-- `TestingSupport` holds traits (`.temporaryDirectory`, `.socketDirectory`, `.metal(_:)`) and view snapshots
+- `TestingSupport` holds traits (`.temporaryDirectory`, `.socketDirectory`, `.metal(_:)`) and offscreen view rendering
 - Suites needing a Metal 4 GPU take trait `.metal4`
 - Suites depending directly on a shader target run in `Rasm-Package` `test` and as their own `test-host` project through `-only-testing`
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test

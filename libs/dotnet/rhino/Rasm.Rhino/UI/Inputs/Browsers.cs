@@ -20,7 +20,7 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
 
     public RowShape Shape { get; init; } = RowShape.Filled;
 
-    public static IO<RowCells> Realize(IO<BrowserRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope)
+    static IO<RowCells> IRow<BrowserRow<TItem, TKey>>.Realize(IO<BrowserRow<TItem, TKey>> latest, LocalizeStringPair label, RowScope scope)
         => Products.Serialized(run =>
         from owned in IO.env
         from first in latest
@@ -54,37 +54,37 @@ public sealed record BrowserRow<TItem, TKey>(Func<TItem, TKey> Key, Func<TItem, 
         ControlGridLayout grid, BrowserRow<TItem, TKey> current, IO<BrowserRow<TItem, TKey>> latest, Ref<HashMap<TKey, Owned<ImageButton>>> buttons, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles,
         Seq<TItem> listed, Seq<Seq<Command<Invoke>>> menu, RowScope scope, EnvIO owned)
         => from wanted in IO.pure(listed.Map(current.Key))
-        let chosen = toHashSet(wanted)
-        let requests = toHashSet(listed.Map(item => (Key: current.Key(item), Item: item, Size: current.TileSize)))
-        from prior in atomicIO(() => buttons.Value)
-        from made in wanted.Filter(key => !prior.ContainsKey(key)).TraverseM(key => Products.Replace(buttons, key, Tiled(latest, key, menu, scope)).Scoped(owned)).As()
-        from held in atomicIO(() => buttons.Value)
-        from images in atomicIO(() => tiles.Value)
-        from faced in listed.TraverseM(item => held.Find(current.Key(item)).Traverse(button => IO.lift(() => {
-            (button.Value.Size, button.Value.ToolTip, button.Value.Image) = (current.TileSize, current.Label(item), images.Find((current.Key(item), item, current.TileSize)).Map(static tile => tile.Value).ValueUnsafe());
-            button.Value.BackgroundColor = current.Current == Some(current.Key(item)) ? SystemColors.Highlight : Colors.Transparent;
-        })).As()).As()
-        let controls = wanted.Choose(key => held.Find(key).Map(static button => (Control)button.Value))
-        from ordered in unless(toSeq(grid.Items) == controls, IO.lift(() => {
-            grid.Items.Clear();
-            controls.Iter(control => grid.Items.Add(control));
-        })).As()
-        from dropped in toSeq(held.Keys).Filter(key => !chosen.Contains(key)).TraverseM(key => Products.Clear(buttons, key).Scoped(owned)).As()
-        from pruned in toSeq(images.Keys).Filter(request => !requests.Contains(request)).TraverseM(request => Products.Clear(tiles, request).Scoped(owned)).As()
-        select unit;
+           let chosen = toHashSet(wanted)
+           let requests = toHashSet(listed.Map(item => (Key: current.Key(item), Item: item, Size: current.TileSize)))
+           from prior in atomicIO(() => buttons.Value)
+           from made in wanted.Filter(key => !prior.ContainsKey(key)).TraverseM(key => Products.Replace(buttons, key, Tiled(latest, key, menu, scope)).Scoped(owned)).As()
+           from held in atomicIO(() => buttons.Value)
+           from images in atomicIO(() => tiles.Value)
+           from faced in listed.TraverseM(item => held.Find(current.Key(item)).Traverse(button => IO.lift(() => {
+               (button.Value.Size, button.Value.ToolTip, button.Value.Image) = (current.TileSize, current.Label(item), images.Find((current.Key(item), item, current.TileSize)).Map(static tile => tile.Value).ValueUnsafe());
+               button.Value.BackgroundColor = current.Current == Some(current.Key(item)) ? SystemColors.Highlight : Colors.Transparent;
+           })).As()).As()
+           let controls = wanted.Choose(key => held.Find(key).Map(static button => (Control)button.Value))
+           from ordered in unless(toSeq(grid.Items) == controls, IO.lift(() => {
+               grid.Items.Clear();
+               controls.Iter(control => grid.Items.Add(control));
+           })).As()
+           from dropped in toSeq(held.Keys).Filter(key => !chosen.Contains(key)).TraverseM(key => Products.Clear(buttons, key).Scoped(owned)).As()
+           from pruned in toSeq(images.Keys).Filter(request => !requests.Contains(request)).TraverseM(request => Products.Clear(tiles, request).Scoped(owned)).As()
+           select unit;
 
     private static IO<ImageButton> Tiled(IO<BrowserRow<TItem, TKey>> latest, TKey key, Seq<Seq<Command<Invoke>>> menu, RowScope scope)
         => from made in use(static () => new ImageButton())
-        from pressed in Subscriptions.On<EventArgs>(h => made.Click += h, h => made.Click -= h).Attach(_ => latest.Bind(last => last.Chosen(new Edit<TKey>.Changed(Applies: true, key))))
-        from popup in unless(menu.IsEmpty, CommandRows.Menu(menu, scope).Bind(held => IO.lift(() => { made.ContextMenu = held; }))).As()
-        select made;
+           from pressed in Subscriptions.On<EventArgs>(h => made.Click += h, h => made.Click -= h).Attach(_ => latest.Bind(last => last.Chosen(new Edit<TKey>.Changed(Applies: true, key))))
+           from popup in unless(menu.IsEmpty, CommandRows.Menu(menu, scope).Bind(held => IO.lift(() => { made.ContextMenu = held; }))).As()
+           select made;
 
     private static IO<Unit> Loaded(BrowserRow<TItem, TKey> current, Ref<HashMap<(TKey Key, TItem Item, Size Size), Owned<Image>>> tiles, Seq<TItem> listed, RowScope scope, EnvIO owned, IO<Unit> refreshed)
         => from prior in atomicIO(() => tiles.Value)
-        from forked in listed.Filter(item => !prior.ContainsKey((current.Key(item), item, current.TileSize))).TraverseM(item =>
-            Products.Forked((from cached in Products.Replace(tiles, (current.Key(item), item, current.TileSize), Products.Acquired(current.Tile(scope, item, current.TileSize))).Scoped(owned.Resources)
-                             from posted in refreshed
-                             select unit)
-                    | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(BrowserRow<,>)))))).As()
-        select unit;
+           from forked in listed.Filter(item => !prior.ContainsKey((current.Key(item), item, current.TileSize))).TraverseM(item =>
+               Products.Forked((from cached in Products.Replace(tiles, (current.Key(item), item, current.TileSize), Products.Acquired(current.Tile(scope, item, current.TileSize))).Scoped(owned.Resources)
+                                from posted in refreshed
+                                select unit)
+                       | @catch(static error => !error.IsCancellation, static error => IO.lift(() => Session.Failed(error, nameof(BrowserRow<,>)))))).As()
+           select unit;
 }

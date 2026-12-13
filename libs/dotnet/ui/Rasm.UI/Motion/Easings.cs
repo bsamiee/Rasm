@@ -19,11 +19,11 @@ public sealed partial class Easing {
     public double X2 { get; }
     public double Y2 { get; }
 
-    public static Fin<Easing> Validated(double x1, double y1, double x2, double y2) =>
-        Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
+    public static Fin<Easing> Validated(double x1, double y1, double x2, double y2)
+        => Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
 
-    public Option<(double Progress, double Slope)> At(Fraction time) =>
-        Brent.TryFindRoot(at => Bezier(at, X1, X2) - (float)time, 0d, 1d, s_accuracy, maxIterations: 64, out double s)
+    public Option<(double Progress, double Slope)> At(Fraction time)
+        => Brent.TryFindRoot(at => Bezier(at, X1, X2) - (float)time, 0d, 1d, s_accuracy, maxIterations: 64, out double s)
             ? Some((Bezier(s, Y1, Y2), (Tangent(s, X1, X2), Tangent(s, Y1, Y2)) switch {
                 (0d, 0d) => (Acceleration(s, X1, X2), Acceleration(s, Y1, Y2)) switch {
                     (0d, 0d) => (1d - (3d * Y2) + (3d * Y1)) / (1d - (3d * X2) + (3d * X1)),
@@ -73,8 +73,8 @@ public abstract partial record TimingCurve {
     }
 
     public sealed record Eased(Duration Length, Easing Easing) : TimingCurve {
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
-            Length > Duration.Zero && elapsed >= Duration.Zero && elapsed < Length
+        internal override Option<(double Progress, double Rate)> At(Duration elapsed)
+            => Length > Duration.Zero && elapsed >= Duration.Zero && elapsed < Length
                 ? Fraction.Validated((float)(elapsed / Length)).ToOption().Bind(Easing.At).Map(sampled => (sampled.Progress, sampled.Slope / Length.TotalSeconds))
                 : None;
     }
@@ -84,8 +84,8 @@ public abstract partial record TimingCurve {
 
         private double Frequency => double.Tau / Response.TotalSeconds;
 
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
-            Response > Duration.Zero && elapsed >= Duration.Zero
+        internal override Option<(double Progress, double Rate)> At(Duration elapsed)
+            => Response > Duration.Zero && elapsed >= Duration.Zero
                 ? Oscillated((float)Damping, double.Tau * (elapsed / Response), Initial / Frequency, Rest).Map(moved => (moved.Progress, Frequency * moved.Rate))
                 : None;
 
@@ -97,8 +97,8 @@ public abstract partial record TimingCurve {
 
         public double Initial { get => _initial.IfNone(TimeConstant > Duration.Zero ? 1d / TimeConstant.TotalSeconds : 0d); init => _initial = value; }
 
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed) =>
-            TimeConstant > Duration.Zero && elapsed >= Duration.Zero
+        internal override Option<(double Progress, double Rate)> At(Duration elapsed)
+            => TimeConstant > Duration.Zero && elapsed >= Duration.Zero
                 ? Oscillated(1d, elapsed / TimeConstant, Initial * TimeConstant.TotalSeconds, Rest).Map(moved => (moved.Progress, moved.Rate / TimeConstant.TotalSeconds))
                 : None;
 

@@ -18,13 +18,13 @@ public sealed partial class PixelExtent {
 
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
 
-    public PixelExtent Fitted(PixelExtent bound) =>
-        (long)bound.Width * Height <= (long)bound.Height * Width
+    public PixelExtent Fitted(PixelExtent bound)
+        => (long)bound.Width * Height <= (long)bound.Height * Width
             ? bound.Width < Width ? new(bound.Width, (int)((((long)Height * bound.Width) + Width - 1) / Width)) : this
             : bound.Height < Height ? new((int)((((long)Width * bound.Height) + Height - 1) / Height), bound.Height) : this;
 
-    public static Fin<PixelExtent> Validated(int width, int height) =>
-        Fault.Unless(width >= 1 && height >= 1 && width <= System.Array.MaxLength / 4 / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
+    public static Fin<PixelExtent> Validated(int width, int height)
+        => Fault.Unless(width >= 1 && height >= 1 && width <= System.Array.MaxLength / 4 / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
 }
 
 [ValueObject<float>(ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
@@ -32,8 +32,8 @@ public sealed partial class PixelExtent {
 public sealed partial class ShortSideLength {
     public double Pixels(PixelExtent extent) => (double)_value * extent.ShortSide;
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float value) =>
-        validationError = value > 0f && float.IsFinite(value) ? null : Fault.Of(ImagingReason.Range, value);
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float value)
+        => validationError = value > 0f && float.IsFinite(value) ? null : Fault.Of(ImagingReason.Range, value);
 }
 
 [SmartEnum<string>]
@@ -73,8 +73,8 @@ public abstract partial class PixelLayout {
 public sealed class PixelFrame {
     private readonly Vector4[] _pixels;
 
-    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) =>
-        fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
+    public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Action<Span<float>> fill) : this(origin, size, extent, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height))
+        => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, Vector4[] pixels) => (Origin, Size, Extent, _pixels) = (origin, size, extent, pixels);
 
@@ -85,9 +85,9 @@ public sealed class PixelFrame {
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
 
-    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels) =>
-        texels.ToArray() switch { var row => PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, row)) };
+    public static Fin<PixelFrame> Row(ReadOnlySpan<Vector4> texels)
+        => texels.ToArray() switch { var row => PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, row)) };
 
-    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout) =>
-        new(origin, size, extent, block => layout.Read(address, stride, MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width)));
+    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout)
+        => new(origin, size, extent, block => layout.Read(address, stride, MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width)));
 }

@@ -20,17 +20,15 @@ public sealed class SceneHost : IDisposable {
 
         internal bool Fits(SKImageInfo wanted, float at, SKPoint from) => info == wanted && scale.Equals(at) && origin == from;
 
-        internal void Damaged(Seq<SKRect> rects) =>
-            rects.Iter(rect => _damage.Op(SKRectI.Intersect(SKRectI.Ceiling(_device.MapRect(rect), outwards: true), info.Rect), SKRegionOperation.Union));
+        internal void Damaged(Seq<SKRect> rects)
+            => rects.Iter(rect => _damage.Op(SKRectI.Intersect(SKRectI.Ceiling(_device.MapRect(rect), outwards: true), info.Rect), SKRegionOperation.Union));
 
-        internal IO<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, Duration now) =>
-            _damage.IsEmpty ? IO.pure(surface)
-                : from reset in IO.lift(surface.Canvas.ResetMatrix)
-                  from scaled in IO.lift(() => surface.Canvas.Scale(scale))
-                  from painted in IO.lift(() => Painter.Paint(surface.Canvas, cache, mount, _damage, now, popup))
-                  from submitted in IO.lift(() => surface.Flush(submit: true))
-                  from cleared in IO.lift(_damage.SetEmpty)
-                  select surface;
+        internal Fin<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, Duration now)
+            => _damage.IsEmpty ? surface : Painter.Paint(surface.Canvas, SKMatrix.CreateScale(scale, scale), cache, mount, _damage, now, popup).Map(_ => {
+                surface.Flush(submit: true);
+                _damage.SetEmpty();
+                return surface;
+            });
 
         public void Dispose() {
             _damage.Dispose();
@@ -75,23 +73,23 @@ public sealed class SceneHost : IDisposable {
 
     // --- [SESSIONS]
 
-    public IO<Unit> Show(View next) =>
-        Changed(held => held.View.Exists(prior => ReferenceEquals(prior, next)) ? None : Some(held with { View = Some(next) }), (current, now) => current.Show(next, now));
+    public IO<Unit> Show(View next)
+        => Changed(held => held.View.Exists(prior => ReferenceEquals(prior, next)) ? None : Some(held with { View = Some(next) }), (current, now) => current.Show(next, now));
 
-    public IO<Unit> Rehost(Host host, StyleSheet sheet) =>
-        Changed(held => held.Hosting == Some((Host: host, Sheet: sheet)) ? None : Some(held with { Hosting = Some((Host: host, Sheet: sheet)) }), (current, now) => current.Rehost(host, sheet, now));
+    public IO<Unit> Rehost(Host host, StyleSheet sheet)
+        => Changed(held => held.Hosting == Some((Host: host, Sheet: sheet)) ? None : Some(held with { Hosting = Some((Host: host, Sheet: sheet)) }), (current, now) => current.Rehost(host, sheet, now));
 
-    public IO<bool> Receive(InputEvent input, Duration at) =>
-        Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Receive(input, at))));
+    public IO<bool> Receive(InputEvent input, Duration at)
+        => Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Receive(input, at))));
 
-    public IO<Unit> Released =>
-        from held in IO.lift(() => Stored(static held => (new Session(), held)))
+    public IO<Unit> Released
+        => from held in IO.lift(() => Stored(static held => (new Session(), held)))
         from cleared in IO.lift(() => Cleared(held))
         from stopped in held.Running.Traverse(static run => run(false)).As()
         select unit;
 
-    private IO<Unit> Changed(Func<Session, Option<Session>> changed, Func<Mount, Duration, Fin<Mount>> step) =>
-        from now in Now
+    private IO<Unit> Changed(Func<Session, Option<Session>> changed, Func<Mount, Duration, Fin<Mount>> step)
+        => from now in Now
         from applied in Applied(held => changed(held).Match(
             Some: next => next.Stepped(next.Current.Map(current => step(current, now)) || (from placed in next.Hosting from view in next.View select Mount.Create(placed.Host, placed.Sheet, view, _shaping))),
             None: () => (held, Option<Fin<Mount>>.None)))
@@ -99,12 +97,12 @@ public sealed class SceneHost : IDisposable {
 
     // --- [OUTPUTS]
 
-    private IO<bool> Applied(Func<Session, (Session Next, Option<Fin<Mount>> Moved)> step) =>
-        IO.lift(() => Stored(held => step(held) switch { var (next, moved) => (moved.Exists(static changed => changed.IsFail) ? held : next, (next.Running, Moved: moved)) }))
+    private IO<bool> Applied(Func<Session, (Session Next, Option<Fin<Mount>> Moved)> step)
+        => IO.lift(() => Stored(held => step(held) switch { var (next, moved) => (moved.Exists(static changed => changed.IsFail) ? held : next, (next.Running, Moved: moved)) }))
             .Bind(stepped => stepped.Moved.Match(Some: moved => IO.lift(moved).Bind(mount => Emitted(stepped.Running, mount)), None: static () => IO.pure(value: false)));
 
-    private IO<bool> Emitted(Option<Func<bool, IO<Unit>>> running, Mount mount) =>
-        from damaged in IO.lift(() => Damaged(mount))
+    private IO<bool> Emitted(Option<Func<bool, IO<Unit>>> running, Mount mount)
+        => from damaged in IO.lift(() => Damaged(mount))
         from invalidated in unless(mount.Output.Damage.IsEmpty, _backend.Invalidated(mount.Output.Damage.Map(static rect => SKRectI.Ceiling(rect, outwards: true)).Distinct())).As()
         from linked in Linked(running, mount)
         from context in IO.syncContext
@@ -122,8 +120,8 @@ public sealed class SceneHost : IDisposable {
         return toSeq(_rasters.Values).Iter(held => held.Damaged(mount.Output.Damage));
     }
 
-    private IO<Unit> Linked(Option<Func<bool, IO<Unit>>> held, Mount mount) =>
-        from animated in IO.lift(() => Animated)
+    private IO<Unit> Linked(Option<Func<bool, IO<Unit>>> held, Mount mount)
+        => from animated in IO.lift(() => Animated)
         let animating = mount.Animating(animated)
         from running in held.Match(
             Some: static run => IO.pure(Some(run)),
@@ -145,17 +143,17 @@ public sealed class SceneHost : IDisposable {
 
     // --- [DRAWING]
 
-    public IO<Option<SKSurface>> Paint(float scale, Option<Seq<Key>> popup = default) =>
-        from held in IO.lift(() => Volatile.Read(ref _session))
+    public IO<Option<SKSurface>> Paint(float scale, Option<Seq<Key>> popup = default)
+        => from held in IO.lift(() => Volatile.Read(ref _session))
         from now in Now
-        from drawn in (from current in held.Current
-                       from frame in popup.Match(
-                           Some: path => current.Hosted.Find(hosted => hosted is Hosted.Popup && hosted.Path == path).Map(static hosted => hosted.Frame),
-                           None: Some(SKRect.Create(current.Host.Size)))
-                       let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
-                       where info.Width > 0 && info.Height > 0
-                       select (Mount: current, Origin: frame.Location, Info: info))
-            .Traverse(target => IO.lift(() => Rastered(popup, target.Info, scale, target.Origin)).Bind(raster => raster.Drawn(target.Mount, popup, now))).As()
+        from drawn in IO.lift((from current in held.Current
+                               from frame in popup.Match(
+                                   Some: path => current.Hosted.Find(hosted => hosted is Hosted.Popup && hosted.Path == path).Map(static hosted => hosted.Frame),
+                                   None: Some(SKRect.Create(current.Host.Size)))
+                               let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
+                               where info.Width > 0 && info.Height > 0
+                               select (Mount: current, Origin: frame.Location, Info: info))
+            .Traverse(target => Rastered(popup, target.Info, scale, target.Origin).Bind(raster => raster.Drawn(target.Mount, popup, now))).As())
         from linked in held.Current.Traverse(current => Linked(held.Running, current)).As()
         select drawn;
 

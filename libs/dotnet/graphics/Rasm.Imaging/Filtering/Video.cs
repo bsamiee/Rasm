@@ -35,16 +35,16 @@ public sealed partial class TelevisionSystem {
 
     public long Frame(double seconds) => (long)double.Floor(seconds * _lineRate / Lines);
 
-    public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount) =>
-        Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>
+    public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount)
+        => Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) =>
             new PixelPass.Positional(signal, new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Video {
-    public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share) =>
-        Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma).Bind(_ => Gaussian.Taps(double.Abs(delay) + (3d * sigma))).Map(count => {
+    public static Fin<ImmutableArray<double>> Echo(double sigma, double delay, float share)
+        => Fault.Unless(sigma >= 0d, ImagingReason.Range, sigma).Bind(_ => Gaussian.Taps(double.Abs(delay) + (3d * sigma))).Map(count => {
             double nearest = double.Abs(delay - double.Round(delay, MidpointRounding.ToEven));
             double[] shape = [.. Enumerable.Range(0, count).Select(tap => double.Abs(tap - (count / 2) + delay))
                 .Select(distance => sigma > 0d ? double.Exp(((nearest * nearest) - (distance * distance)) / (2d * sigma * sigma)) : double.Max(1d - distance, 0d))];
@@ -61,16 +61,16 @@ public static class Video {
                select input.Recolored(new PixelPass.Point(processed.Opaque, back));
     }
 
-    public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes) =>
-        from blurred in lobes.Traverse(lobe =>
+    public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes)
+        => from blurred in lobes.Traverse(lobe =>
             from row in Gaussian.Kernel(lobe.Sigma.X)
             from column in Gaussian.Kernel(lobe.Sigma.Y)
             select (PixelPass)new PixelPass.Filtered(input.Straight, new ImageFilter.Separable([.. row.Select(tap => tap * lobe.Weight)], column, WrapMode.Clamp))).As()
-        from first in blurred.Head.ToFin(Fault.Of(ImagingReason.NoSamples, lobes))
-        select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
+           from first in blurred.Head.ToFin(Fault.Of(ImagingReason.NoSamples, lobes))
+           select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 
-    public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed) =>
-        Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => BlendingMode.Add.Composite(signal,
+    public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed)
+        => Gaussian.Kernel(length, 2d).Map(PixelPass (taps) => BlendingMode.Add.Composite(signal,
             new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Periodic)).Opaque,
                 new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
             1f, []).WithAlpha(signal));

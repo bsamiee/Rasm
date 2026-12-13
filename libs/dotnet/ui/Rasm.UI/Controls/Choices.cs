@@ -51,8 +51,8 @@ public sealed record Toggle(Check Value, Func<Edit<Check>, IO<Unit>> Edited) {
 
     internal static View.Box Glyphed(StyleRole glyph, Check check) => new() { Role = glyph, States = check == Check.Off ? [StyleState.Disabled] : [] };
 
-    internal View.Overlay Thumbed(HashSet<StyleState> state) =>
-        new(new View.Flex(PhysicalAxis.Horizontal, Seq(s_spacer, s_spacer)), [
+    internal View.Overlay Thumbed(HashSet<StyleState> state)
+        => new(new View.Flex(PhysicalAxis.Horizontal, Seq(s_spacer, s_spacer)), [
             new View.Box { Role = StyleRole.Handle, States = state, Align = new UnitPoint(Value.Map(off: Fraction.MinValue, on: Fraction.MaxValue, mixed: Fraction.Half), Fraction.Half) },
         ]) {
             Role = StyleRole.Switch,
@@ -100,16 +100,16 @@ public sealed record Picker(Seq<Key> Items, Option<Key> Value, Func<Key, string>
 
     private Part.Choice Choosing(Seq<Key> items) => new(items, Value, Edited) { Rest = Rest.Map(static rest => (Selection)new Selection.One(Some(rest))) };
 
-    private View Faced(Key key, Search query, TextAlignment alignment, CultureInfo culture) =>
-        Face.Map(face => face(key)).IfNone(() => new View.Text(query.Marked(Text(key), culture)) { MaxLines = 1, Alignment = alignment, Align = UnitPoint.Center });
+    private View Faced(Key key, Search query, TextAlignment alignment, CultureInfo culture)
+        => Face.Map(face => face(key)).IfNone(() => new View.Text(query.Marked(Text(key), culture)) { MaxLines = 1, Alignment = alignment, Align = UnitPoint.Center });
 }
 
 public sealed record TokenField(Seq<Key> Items, Func<Key, View> Face, Selection Selection, Func<Edit<Selection>, IO<Unit>> Selected) {
     public Option<Func<Edit<Seq<Key>>, IO<Unit>>> Edited { get; init; }
     public Option<TextField> Entry { get; init; }
 
-    public View Drawn =>
-        new View.Flex(PhysicalAxis.Horizontal,
+    public View Drawn
+        => new View.Flex(PhysicalAxis.Horizontal,
             Seq(new Part.Choice(Items, Selection, Selected) { Reorder = Edited, Removed = Edited.Map(edited => Part.Choice.Without(Items, edited)) } switch {
                 var choice => choice.Drawn(key => new View.Flex(PhysicalAxis.Horizontal, Face(key).Cons(choice.Dismiss(key).ToSeq())) { Role = StyleRole.Chip }, static chips => new View.Flex(PhysicalAxis.Horizontal, chips) { Wraps = true }),
             })

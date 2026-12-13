@@ -81,7 +81,7 @@ public sealed class SolidsEditsAndTopologyTests {
             new TopologyFace.Trimmed(0, Reversed: false,
                 IterableNE.create((BrepLoopType.Outer, IterableNE.create<TopologyTrim>(new TopologyTrim.Along(0, Rev3d: false, curve, Some(IsoStatus.South)))))),
         ]);
-        Assert.Equal(Some(RhinoReason.Invalid), ((await SolidAssembly.Build(input).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
+        Assert.Equal(Some(RhinoReason.Invalid), (await SolidAssembly.Build(input).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [EXTRUSIONS]
@@ -221,8 +221,8 @@ public sealed class SolidsEditsAndTopologyTests {
 
     // --- [GEOMETRY]
 
-    private static BrepTopology DeclaredTriangle(Brep reference) =>
-        new(
+    private static BrepTopology DeclaredTriangle(Brep reference)
+        => new(
             toSeq(reference.Surfaces),
             toSeq(reference.Curves3D),
             toSeq(reference.Vertices).Map(static vertex => (vertex.Location, Some(vertex.Tolerance))),
@@ -230,13 +230,13 @@ public sealed class SolidsEditsAndTopologyTests {
             [new TopologyFace.Trimmed(0, Reversed: false, IterableNE.create((BrepLoopType.Outer,
                 IterableNE.create(Trim(reference, reference.Trims[0]), reference.Trims.Skip(1).Select(trim => Trim(reference, trim))))))]);
 
-    private static TopologyTrim Trim(Brep reference, BrepTrim trim) =>
-        trim.TrimType is BrepTrimType.Singular
+    private static TopologyTrim Trim(Brep reference, BrepTrim trim)
+        => trim.TrimType is BrepTrimType.Singular
             ? new TopologyTrim.Singular(trim.StartVertex.VertexIndex, reference.Curves2D[trim.TrimCurveIndex], trim.IsoStatus)
             : new TopologyTrim.Along(trim.Edge.EdgeIndex, trim.IsReversed(), reference.Curves2D[trim.TrimCurveIndex], Some(trim.IsoStatus));
 
-    private static PolylineCurve Rectangle(Plane plane, double left, double bottom, double right, double top) =>
-        new([plane.PointAt(left, bottom), plane.PointAt(right, bottom), plane.PointAt(right, top), plane.PointAt(left, top), plane.PointAt(left, bottom)]);
+    private static PolylineCurve Rectangle(Plane plane, double left, double bottom, double right, double top)
+        => new([plane.PointAt(left, bottom), plane.PointAt(right, bottom), plane.PointAt(right, top), plane.PointAt(left, top), plane.PointAt(left, bottom)]);
 
     private static void AssertValid(Brep solid) {
         Assert.True(solid.IsValidTopology(out string topology), topology);

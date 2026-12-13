@@ -131,21 +131,22 @@ impl StateMachineTest for HandlesHarness {
 #[tokio::test(start_paused = true)]
 async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Result<(), Failure> {
     let retention = SignedDuration::from_secs(10);
-    let handles = Handles::<Uuid, String>::new(retention, TaskTracker::new());
+    let tracker = TaskTracker::new();
+    let handles = Handles::<Uuid, String>::new(retention, tracker.clone());
     let key = uuid_of(1);
     handles.hold(key, "alive".to_owned());
 
     time::advance(Duration::from_secs(7)).await;
-    tokio::task::yield_now().await;
     assert_eq!(handles.get(key)?, "alive", "handle survives before retention and resets TTL");
 
     time::advance(Duration::from_secs(7)).await;
-    tokio::task::yield_now().await;
     assert_eq!(handles.get(key)?, "alive", "reset TTL extends lifetime past original deadline");
 
-    time::advance(Duration::from_secs(10)).await;
-    tokio::task::yield_now().await;
+    let renewed = time::Instant::now();
+    tracker.close();
+    tracker.wait().await;
     assert_matches!(handles.get(key), Err(HandleError::Ended { by: Ending::Idle(dur), .. }) if dur == retention, "idle handle expires at retention");
+    assert_eq!(renewed.elapsed(), retention.unsigned_abs(), "the replacement expiry honors the full retention interval");
     Ok(())
 }
 

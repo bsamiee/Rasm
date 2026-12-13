@@ -23,6 +23,7 @@ import {
 } from '@pulumi/cloudflare';
 import { all, type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
 import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { App } from '#/app';
 import { Identity } from '#/auth/identity';
 import { Session } from '#/auth/session';
@@ -93,6 +94,22 @@ const PostgresUrl = Schema.URLFromString.pipe(
     ),
 );
 const decodePostgresUrl = Schema.decodeEffect(PostgresUrl);
+const Properties = Schema.Record(Schema.String, Schema.Unknown);
+const stagedFields = {
+    modules: Schema.StructWithRest(Schema.Struct({ name: Schema.NonEmptyString, contentFile: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.Array, Schema.optionalKey),
+    assets: Schema.StructWithRest(Schema.Struct({ directory: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.NullOr, Schema.optionalKey),
+};
+const decodePriorVersion = Schema.decodeUnknownEffect(
+    Schema.StructWithRest(
+        Schema.Struct({
+            id: Schema.NonEmptyString,
+            inputs: Schema.StructWithRest(Schema.Struct({ ...stagedFields, workerId: Schema.NonEmptyString }), [Properties]),
+            outputs: Schema.StructWithRest(Schema.Struct(stagedFields), [Properties]),
+        }),
+        [Properties],
+    ),
+);
+const readVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -106,12 +123,42 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
             Effect.map((name) => Record.set(indexed, name, entry)),
         ),
     );
+const restage =
+    (path: Path.Path, staged: { readonly modules: string; readonly assets: string }) =>
+    <P extends { readonly modules?: readonly { readonly name: string; readonly contentFile?: string }[]; readonly assets?: { readonly directory?: string } | null }>(properties: P) => ({
+        ...properties,
+        ...UndefinedOr.match(properties.modules, {
+            onUndefined: () => ({}),
+            onDefined: (modules) => ({ modules: modules.map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(staged.modules, module.name) })) }),
+        }),
+        ...(properties.assets?.directory === undefined ? {} : { assets: { ...properties.assets, directory: staged.assets } }),
+    });
+const restoreModules = Effect.fnUntraced(function* ({ accountId, workerId, versionId, names, directory }: { readonly accountId: string; readonly workerId: string; readonly versionId: string; readonly names: ReadonlySet<string>; readonly directory: string }) {
+    const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
+    const modules = yield* HttpClientRequest.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/workers/${workerId}/versions/${versionId}`).pipe(
+        HttpClientRequest.setUrlParam('include', 'modules'),
+        HttpClientRequest.bearerToken(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')),
+        HttpClient.execute,
+        Effect.flatMap(
+            HttpClientResponse.matchStatus({
+                404: () => Effect.succeed([]),
+                orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(readVersionModules), Effect.map(({ result }) => result.modules)),
+            }),
+        ),
+        Effect.provide(FetchHttpClient.layer),
+    );
+    yield* Effect.forEach(
+        modules.filter(({ name }) => names.has(name)),
+        ({ name, content_base64 }) => fs.makeDirectory(path.dirname(path.join(directory, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(path.join(directory, name), content_base64))),
+        { concurrency: 'unbounded', discard: true },
+    );
+}, Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, 'workers.versions.modules')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, rollout = 100, tag, options }: { readonly app: App; readonly environment: keyof typeof App.environments; readonly root: string; readonly rollout?: number; readonly tag?: string; readonly options?: CustomResourceOptions }) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const context = yield* Effect.context<never>();
+    const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
     const resourceName = app.resourceName(environment);
     const { protect, suffix } = App.environments[environment];
@@ -228,8 +275,26 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
             entries,
             Effect.fnUntraced(function* ({ config, bundleDir, assetsDir, workersDev, script }, directory) {
                 const workerName = qualify(config.name);
-                const stagedAssets = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
+                const stagedRoot = path.join(root, '.cloudflare', 'staged', environment, directory);
+                const staged = { modules: path.join(stagedRoot, 'modules'), assets: path.join(stagedRoot, 'assets') };
+                const stagedAssets = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, staged.assets);
                 const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (assets) => path.join(assets, App.workerAssets.headers))), (file) => fs.exists(file));
+                const modules = [
+                    ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], source: path.join(bundle, module) }))) ?? []),
+                    ...headers.map((source) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, source })),
+                ];
+                yield* fs.remove(staged.modules, { recursive: true, force: true }).pipe(
+                    Effect.andThen(Effect.forEach(modules, ({ name, source }) => fs.makeDirectory(path.dirname(path.join(staged.modules, name)), { recursive: true }).pipe(Effect.andThen(fs.copyFile(source, path.join(staged.modules, name)))), { discard: true })),
+                    Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)),
+                );
+                const migrate = Effect.fnUntraced(function* ([prior, ...descendants]: readonly Record.ReadonlyRecord<string, unknown>[]) {
+                    const version = yield* decodePriorVersion(prior).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
+                    const migrated = { ...version, inputs: restage(path, staged)(version.inputs), outputs: restage(path, staged)(version.outputs) };
+                    const absent = yield* Effect.filter(migrated.inputs.modules ?? [], ({ contentFile }) => (contentFile === undefined ? Effect.succeed(false) : Effect.map(fs.exists(contentFile), (exists) => !exists))).pipe(Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)));
+                    yield* Array.isArrayNonEmpty(absent) ? restoreModules({ accountId, workerId: version.inputs.workerId, versionId: version.id, names: new Set(absent.map(Struct.get('name'))), directory: staged.modules }) : Effect.void;
+                    yield* migrated.inputs.assets?.directory === undefined ? Effect.void : fs.makeDirectory(migrated.inputs.assets.directory, { recursive: true }).pipe(Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.assets)));
+                    return Equal.equals(migrated, version) ? undefined : { newState: [migrated, ...descendants] };
+                });
                 const triggers = config.triggers ?? [];
                 const exported = config.exports ?? {};
                 const env = config.env ?? {};
@@ -348,10 +413,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                         cacheOptions: config.cache,
                         mainModule: config.manifest?.mainModule,
                         modules: pipe(
-                            [
-                                ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundle, module) }))) ?? []),
-                                ...headers.map((contentFile) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, contentFile })),
-                            ],
+                            modules.map(({ name, contentType }) => ({ name, contentType, contentFile: path.join(staged.modules, name) })),
                             Option.liftPredicate(Array.isArrayNonEmpty),
                             Option.getOrUndefined,
                         ),
@@ -370,7 +432,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                             Option.getOrUndefined,
                         ),
                     },
-                    storeOptions,
+                    mergeOptions(storeOptions, { stateMigrations: [({ oldState }) => Effect.runPromiseWith(context)(migrate(oldState))] }),
                 );
                 const deployment = new WorkersDeployment(
                     workerName,

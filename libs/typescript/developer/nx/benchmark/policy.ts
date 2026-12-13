@@ -1,5 +1,5 @@
 import padjust from '@stdlib/stats-padjust';
-import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Match, Number, Record, Schema, Struct } from 'effect';
 import { Sample } from '#/benchmark/sample';
 import type { Suite } from '#/benchmark/suite';
 import { NxError } from '#/errors';
@@ -7,37 +7,55 @@ import { NxError } from '#/errors';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const POLARITY_SIGN = { lower: 1, higher: -1 } as const;
+const ALPHA = 0.05;
+const TAIL_SAMPLES = 10;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Thresholds = {
-    alpha: { schema: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), description: 'Two-sided Mann-Whitney U-test significance level' },
-    minDeltaRatio: { schema: NonNegative, description: 'Minimum relative median regression ratio for timing metrics' },
-    instructionMinDeltaRatio: { schema: NonNegative, description: 'Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio' },
-    noiseFloorNs: { schema: NonNegative, description: 'Absolute nanosecond noise floor below which latency shifts are ignored' },
-    tailRatio: { schema: NonNegative, description: 'Maximum tolerated P90 tail latency regression ratio' },
-    allocTolerance: { schema: NonNegative, description: 'Relative ceiling tolerance for allocation metrics' },
-    allocToleranceBytes: { schema: NonNegative, description: 'Absolute byte ceiling tolerance for allocation metrics' },
+    alpha: { schema: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThan(1)), description: 'Two-sided significance level after Benjamini-Hochberg adjustment' },
+    minDeltaRatio: { schema: NonNegative, description: 'Minimum relative regression in paired timing' },
+    instructionMinDeltaRatio: { schema: NonNegative, description: 'Maximum tolerated relative rise in retired instructions' },
+    noiseFloorNs: { schema: NonNegative, description: 'Absolute nanosecond noise floor for paired time metrics' },
+    tailRatio: { schema: NonNegative, description: 'Maximum tolerated relative rise in paired P90' },
+    allocTolerance: { schema: NonNegative, description: 'Relative tolerance for sampled counts' },
+    allocToleranceBytes: { schema: NonNegative, description: 'Additional absolute tolerance for sampled byte counts' },
 } as const;
+
+type Pair = ReturnType<Suite['align']>['paired'][number];
 
 class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Policy')({
     ...Record.map(Struct.omit(Thresholds, ['alpha', 'instructionMinDeltaRatio']), ({ schema }) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0)))),
-    alpha: Thresholds.alpha.schema,
+    alpha: Thresholds.alpha.schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(ALPHA)), Schema.withConstructorDefault(Effect.succeed(ALPHA))),
     instructionMinDeltaRatio: Schema.optionalKey(Thresholds.instructionMinDeltaRatio.schema),
 }) {
     static readonly thresholds = Thresholds;
 
+    // --- [SAMPLING]
+
+    static readonly pairsFor = (metrics: number, alpha = ALPHA): number => (metrics > 0 ? Number.max(6, Math.floor(Math.log2((2 * metrics) / alpha)) + 1) : 0);
+
+    static readonly roundsFor = (metrics: number, alpha = ALPHA): number => {
+        const required = (rounds: number): number => (Sample.roundsFloor(rounds, rounds) < alpha / metrics ? rounds : required(rounds + 1));
+        return metrics > 0 ? required(1) : 0;
+    };
+
+    required(suite: Suite, mode: 'stored' | 'paired'): number {
+        const count = Number.sumAll(suite.forGate(mode).benchmarks.flatMap(({ metrics }) => Record.values(metrics).map((series) => (mode === 'stored' ? globalThis.Number(statisticalCount(series)) : 1 + globalThis.Number(this.tailRatio > 0 && series.samples.length >= TAIL_SAMPLES)))));
+        return mode === 'stored' ? Policy.roundsFor(count, this.alpha) : Policy.pairsFor(count, this.alpha);
+    }
+
     // --- [FORMATTING]
 
-    static readonly formatComparison = ({ benchmark, metric, baselineMedian, candidateMedian, baselineP90, candidateP90, deltaRatio, pValue, qValue, status, reason }: ReturnType<Policy['evaluateSuite']>['comparisons'][number]): string =>
-        `${benchmark} [${metric}]: median ${baselineMedian.toFixed(2)} -> ${candidateMedian.toFixed(2)} (${(deltaRatio * 100).toFixed(2)}%), p90 ${baselineP90.toFixed(2)} -> ${candidateP90.toFixed(2)}, p=${pValue.toExponential(2)}, q=${qValue.toExponential(2)} [${reason === 'none' ? status : `${status}:${reason}`}]`;
+    static readonly formatComparison = ({ benchmark, metric, statistic, baselineMedian, candidateMedian, unit, deltaRatio, pValue, qValue, status, reason }: ReturnType<Policy['evaluateSuite']>['comparisons'][number]): string =>
+        `${benchmark} [${metric}, ${statistic}]: ${baselineMedian.toFixed(2)} -> ${candidateMedian.toFixed(2)}${unit === undefined ? '' : ` ${unit}`} (${(deltaRatio * 100).toFixed(2)}%)${pValue === undefined ? '' : `, p=${pValue.toExponential(2)}, q=${qValue?.toExponential(2)}`} [${reason === undefined ? status : `${status}:${reason}`}]`;
 
     // --- [EVALUATION]
 
     static readonly adjustPValues = (pValues: readonly number[]): readonly number[] =>
         Array.match(pValues, {
-            onEmpty: Array.empty<number>,
+            onEmpty: () => [],
             onNonEmpty: (items) =>
                 padjust(
                     items.map((value) => (globalThis.Number.isFinite(value) ? Number.clamp(value, { minimum: 0, maximum: 1 }) : 1)),
@@ -45,77 +63,111 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
                 ),
         });
 
-    private evaluateMetric({ benchmark, metric, baseline, isTimed, unit, baseSample, candSample, baseRounds, candRounds }: ReturnType<Suite['align']>['paired'][number], stats: ReturnType<Sample['compare']>, { qValue, adjust }: { readonly qValue: number; readonly adjust: boolean }) {
-        const minRatio = baseline.budget === 'instructions' && this.instructionMinDeltaRatio !== undefined ? this.instructionMinDeltaRatio : this.minDeltaRatio;
-        const noiseFloor = isTimed ? this.noiseFloorNs : 0;
-        const hasBound = minRatio > 0 || noiseFloor > 0;
-        const deterministic = baseSample.sorted.length === 1 || candSample.sorted.length === 1;
-        const bounded = baseline.budget === 'ceiling' || baseline.budget === 'zero-tolerance';
-        const significant = (adjust ? qValue : stats.pValue) < this.alpha;
-        const signedShift = stats.shift * POLARITY_SIGN[baseline.polarity];
-        const signedDeltaRatio = stats.deltaRatio * POLARITY_SIGN[baseline.polarity];
-        const signedDelta = (stats.candidateMedian - stats.baselineMedian) * POLARITY_SIGN[baseline.polarity];
-        const absDelta = Math.abs(signedDelta);
-        const ceilingTolerance = isTimed ? Number.max(Math.abs(stats.baselineMedian) * minRatio, noiseFloor) : Math.abs(stats.baselineMedian) * this.allocTolerance + (unit === 'bytes' ? this.allocToleranceBytes : 0);
+    private timing(pair: Pair) {
+        const { baseline, candidate, baseRounds, candRounds } = pair;
+        const groupedBase = baseline.rounds !== undefined;
+        const groupedHead = candidate.rounds !== undefined;
+        const oldRounds = groupedBase ? baseRounds : baseRounds[0]?.map((value) => [value]) ?? [];
+        const nextRounds = groupedHead ? candRounds : candRounds[0]?.map((value) => [value]) ?? [];
+        const zipped = Array.zipWith(oldRounds, nextRounds, (base, head) => [Sample.of(base), Sample.of(head)] as const);
+        const valid = groupedBase === groupedHead && zipped.length > 0 && oldRounds.length === nextRounds.length;
+        const statistics = [
+            ['median', (sample: Sample) => sample.median, this.minDeltaRatio],
+            ...(this.tailRatio > 0 && valid && groupedBase && zipped.every(([base, head]) => base.sorted.length >= TAIL_SAMPLES && head.sorted.length >= TAIL_SAMPLES) ? [['p90', (sample: Sample) => sample.p90, this.tailRatio] as const] : []),
+        ] as const;
+        return statistics.map(([statistic, measure, ratio]) => {
+            const values = zipped.map(([left, right]) => [measure(left), measure(right)] as const);
+            const [old, next] = Array.unzip(values);
+            const invalid = !valid || values.some(([base, head]) => base < 0 || head < 0 || ((base === 0 || head === 0) && base !== head));
+            const differences = invalid ? [] : values.map(([base, head]) => (base === head ? 0 : Math.log(head / base)));
+            const { shift, lower, upper, pValue, resolution } = Sample.signedRank(differences, this.alpha);
+            const baselineMedian = Sample.of(old).median;
+            const candidateMedian = Sample.of(next).median;
+            const deltaRatio = Math.expm1(shift);
+            return {
+                statistic,
+                baselineMedian,
+                candidateMedian,
+                n: values.length,
+                deltaRatio,
+                lower: Math.expm1(lower),
+                upper: Math.expm1(upper),
+                pValue,
+                resolution,
+                tolerance: Number.max(baselineMedian * ratio, pair.unit === 'ns' ? this.noiseFloorNs : 0),
+                delta: baselineMedian * deltaRatio,
+                invalid,
+            };
+        });
+    }
+
+    private counts({ baseline, baseRounds, candRounds, unit }: Pair) {
+        const bounded = baseline.budget === 'zero-tolerance';
+        const statistical = statisticalCount(baseline);
+        const sample = (rounds: Pair['baseRounds']) => Sample.of(statistical ? rounds.map((round) => Sample.of(round).median) : rounds.flat());
+        const old = sample(baseRounds);
+        const next = sample(candRounds);
+        const statistic = 'median' as const;
         const quantile = baseline.polarity === 'lower' ? 1 : 0;
-        const verdict = Option.match(
-            Array.findFirst(
-                [
-                    [() => baseline.budget === 'zero-tolerance' && (candSample.quantile(quantile) - baseSample.quantile(quantile)) * POLARITY_SIGN[baseline.polarity] > 0, { status: 'regressed', reason: 'zero-tolerance' }],
-                    [() => baseline.budget === 'ceiling' && signedDelta > ceilingTolerance, { status: 'regressed', reason: baseline.polarity === 'lower' ? 'alloc-ceiling' : 'metric-floor' }],
-                    [() => deterministic && !bounded && signedDelta > 0 && signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'regressed', reason: 'deterministic-regression' }],
-                    [() => !bounded && significant && signedShift > 0 && hasBound && signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'regressed', reason: 'median-regression' }],
-                    [
-                        () => {
-                            const tailBound = Number.max(Math.abs(baseSample.p90) * this.tailRatio, noiseFloor);
-                            return (
-                                !bounded &&
-                                baseline.polarity === 'lower' &&
-                                this.tailRatio > 0 &&
-                                candSample.p90 - baseSample.p90 > tailBound &&
-                                baseSample.sorted.length >= 4 &&
-                                candSample.sorted.length >= 4 &&
-                                this.alpha > 0 &&
-                                Sample.bootstrapQuantileDeltaCI(baseRounds, candRounds, { probability: 0.9, confidence: Number.max(0, 1 - 2 * this.alpha) }).lower > 0
-                            );
-                        },
-                        { status: 'regressed', reason: 'tail-regression' },
-                    ],
-                    [() => !bounded && significant && signedShift > 0 && !hasBound, { status: 'regressed', reason: 'stochastic-dominance' }],
-                    [() => (deterministic || significant) && signedDelta < 0 && -signedDeltaRatio >= minRatio && absDelta >= noiseFloor, { status: 'improved', reason: 'none' }],
-                ] as const,
-                ([matched]) => matched(),
-            ),
-            { onNone: () => ({ status: 'unchanged' as const, reason: 'none' as const }), onSome: ([, outcome]) => outcome },
+        const baselineMedian = bounded ? old.quantile(quantile) : old.median;
+        const candidateMedian = bounded ? next.quantile(quantile) : next.median;
+        const delta = candidateMedian - baselineMedian;
+        const deltaRatio = baselineMedian === 0 ? Math.sign(delta) : delta / Math.abs(baselineMedian);
+        const tolerance = Match.value({ budget: baseline.budget, bounded: bounded || baselineMedian === 0, statistical }).pipe(
+            Match.when({ bounded: true }, () => 0),
+            Match.when({ budget: 'instructions' }, () => Math.abs(baselineMedian) * (this.instructionMinDeltaRatio ?? this.minDeltaRatio)),
+            Match.when({ statistical: true }, () => Math.abs(baselineMedian) * this.allocTolerance + (unit === 'bytes' ? this.allocToleranceBytes : 0)),
+            Match.orElse(() => 0),
         );
-        return { benchmark, metric, unit, polarity: baseline.polarity, budget: baseline.budget, ...verdict, baselineP90: baseSample.p90, candidateP90: candSample.p90, ...stats, qValue };
+        const ranks = statistical ? old.compare(next) : undefined;
+        return [{ statistic, baselineMedian, candidateMedian, n: statistical ? Number.min(old.sorted.length, next.sorted.length) : 1, deltaRatio, lower: undefined, upper: undefined, pValue: ranks?.pValue, resolution: statistical ? Sample.roundsFloor(old.sorted.length, next.sorted.length) : 0, tolerance, delta, invalid: false }];
     }
 
-    evaluateSuite(baseline: Suite, candidate: Suite) {
-        const { missingBenchmarks, addedBenchmarks, missingMetrics, paired } = baseline.align(candidate);
-        const statistical = paired.filter(isStatistical);
-        const adjust = statistical.filter(({ isTimed }) => isTimed).length >= 10;
-        const iterations = adjust && this.alpha > 0 ? Number.clamp(Math.ceil((2 * statistical.length) / this.alpha), { minimum: 1000, maximum: 10_000 }) : 1000;
-        const evaluated = paired.map((pair) => ({
-            pair,
-            stats: isStatistical(pair) && (pair.baseRounds.length > 1 || pair.candRounds.length > 1) ? Sample.compareRounds(pair.baseRounds, pair.candRounds, { iterations }) : pair.baseSample.compare(pair.candSample),
-        }));
-        const qValues = Policy.adjustPValues(evaluated.filter(({ pair }) => isStatistical(pair)).map(({ stats }) => stats.pValue));
-        const [, comparisons] = Array.mapAccum(evaluated, 0, (index, { pair, stats }) => (isStatistical(pair) ? [index + 1, this.evaluateMetric(pair, stats, { qValue: qValues[index] ?? stats.pValue, adjust })] : [index, this.evaluateMetric(pair, stats, { qValue: stats.pValue, adjust: false })]));
+    evaluateSuite(baseline: Suite, candidate: Suite, mode: 'stored' | 'paired' = 'stored') {
+        const { missingBenchmarks, addedBenchmarks, missingMetrics, addedMetrics, incompatible, paired } = baseline.align(candidate, mode);
+        const measured = paired.flatMap((pair) => (mode === 'paired' ? this.timing(pair) : this.counts(pair)).map((reading) => ({ pair, reading })));
+        const family = measured.flatMap(({ reading }) => Array.fromNullishOr(reading.pValue));
+        const adjusted = Policy.adjustPValues(family);
+        const [, comparisons] = Array.mapAccum(measured, 0, (index, { pair: { benchmark, metric, baseline: series, unit }, reading: { invalid, resolution, tolerance, delta, ...reading } }) => {
+            const qValue = reading.pValue === undefined ? undefined : adjusted[index];
+            const changed = (qValue === undefined || qValue < this.alpha) && Math.abs(delta) > tolerance;
+            const outcome = Match.value({
+                invalid, underpowered: reading.pValue !== undefined && resolution >= this.alpha / family.length,
+                changed, regressed: delta * POLARITY_SIGN[series.polarity] > 0, invariant: series.budget === 'zero-tolerance', statistic: reading.statistic,
+            }).pipe(
+                Match.when({ invalid: true }, () => ({ status: 'insufficient', reason: 'invalid-observations' }) as const),
+                Match.when({ underpowered: true }, () => ({ status: 'insufficient', reason: 'insufficient-resolution' }) as const),
+                Match.when({ changed: true, regressed: false }, () => ({ status: 'improved', reason: undefined }) as const),
+                Match.when({ changed: true, invariant: true }, () => ({ status: 'regressed', reason: 'zero-tolerance' }) as const),
+                Match.when({ changed: true, statistic: 'p90' }, () => ({ status: 'regressed', reason: 'tail-regression' }) as const),
+                Match.when({ changed: true }, () => ({ status: 'regressed', reason: 'median-regression' }) as const),
+                Match.orElse(() => ({ status: 'unchanged', reason: undefined }) as const),
+            );
+            return [index + globalThis.Number(reading.pValue !== undefined), { benchmark, metric, unit, ...reading, qValue, ...outcome } as const];
+        });
         const regressed = comparisons.filter(({ status }) => status === 'regressed');
+        const insufficient = comparisons.filter(({ status }) => status === 'insufficient');
         const missing = [...missingBenchmarks, ...missingMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]`)];
-        return { comparisons, regressed, missing, added: addedBenchmarks, passed: regressed.length === 0 && missing.length === 0 };
+        const added = [...addedBenchmarks, ...addedMetrics.map(({ benchmark, metric }) => `${benchmark} [${metric}]`)];
+        return { comparisons, regressed, insufficient, missing, added, incompatible, passed: regressed.length === 0 && missing.length === 0 && insufficient.length === 0 && incompatible.length === 0 };
     }
 
-    static readonly accept = (evaluation: ReturnType<Policy['evaluateSuite']>, subject: string) => {
-        const findings = [...evaluation.missing.map((dropped) => `missing baseline coverage: ${dropped}`), ...evaluation.regressed.map(Policy.formatComparison)];
-        return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected benchmark run', findings }, subject)) : Effect.succeed(evaluation);
+    static readonly accept = (evaluation: ReturnType<Policy['evaluateSuite']>, subject: string, mode: 'stored' | 'paired') => {
+        const findings = [
+            ...evaluation.missing.map((dropped) => `missing baseline coverage: ${dropped}`),
+            ...evaluation.incompatible,
+            ...evaluation.insufficient.map(Policy.formatComparison),
+            ...evaluation.regressed.map(Policy.formatComparison),
+            ...(mode === 'stored' ? evaluation.added.map((added) => `baseline needs -c update to compare ${added}`) : []),
+            ...(mode === 'paired' && evaluation.comparisons.length === 0 ? ['no paired timing metrics in both builds'] : []),
+        ];
+        return Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'benchmark gate refused the run', findings }, subject)) : Effect.succeed(evaluation);
     };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isStatistical = ({ baseline, baseSample, candSample }: ReturnType<Suite['align']>['paired'][number]): boolean => baseline.budget !== 'ceiling' && baseline.budget !== 'zero-tolerance' && baseSample.sorted.length > 1 && candSample.sorted.length > 1;
+const statisticalCount = (series: Suite['benchmarks'][number]['metrics'][string]): boolean => series.sampling !== 'exact' && series.budget !== 'zero-tolerance';
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

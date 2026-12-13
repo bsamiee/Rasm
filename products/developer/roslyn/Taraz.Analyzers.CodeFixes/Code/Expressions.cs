@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Editing;
 using Microsoft.CodeAnalysis.Formatting;
+using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Analyzers.CodeFixes.Code;
@@ -29,13 +30,37 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
 
     // --- [QUERIES]
 
-    private static void Bound(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site, (current, generator) =>
-            current is QueryExpressionSyntax { FromClause: var first, Body.Clauses: [FromClauseSyntax second] }
-                ? Invoked(Access(Parenthesized(first.Expression), Identifier(generator, diagnostic.Properties[nameof(Descriptors.QueryBind)]!)),
-                        [SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), second.Expression.WithoutTrivia())])
-                    .WithTriviaFrom(current).WithAdditionalAnnotations(Formatter.Annotation)
-                : current);
+    private static void Bound(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) {
+        QueryExpressionSyntax query = (QueryExpressionSyntax)site;
+        SemanticModel model = editor.SemanticModel;
+        ISymbol? range = model.GetDeclaredSymbol(query.FromClause, cancellation);
+        ExpressionSyntax body = ((FromClauseSyntax)query.Body.Clauses[0]).Expression;
+        DataFlowAnalysis? flow = model.AnalyzeDataFlow(body);
+        bool reads = range is null || flow is not { Succeeded: true } || flow.ReadInside.Contains(range, SymbolEqualityComparer.Default);
+        bool captures = flow is not { Succeeded: true } || flow.DataFlowsIn.Any(symbol => !SymbolEqualityComparer.Default.Equals(symbol, range))
+            || flow.UsedLocalFunctions.Any(static method => !method.IsStatic);
+        bool forwarded = body is InvocationExpressionSyntax { Expression: IdentifierNameSyntax receiver, ArgumentList.Arguments: [{ Expression: IdentifierNameSyntax item }] }
+            && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(item, cancellation).Symbol, range)
+            && model.GetSymbolInfo(receiver, cancellation).Symbol is IParameterSymbol { Type: INamedTypeSymbol { TypeKind: TypeKind.Delegate, NullableAnnotation: not NullableAnnotation.Annotated } } parameter
+            && model.GetOperation(query, cancellation) is ITranslatedQueryOperation { Operation: IInvocationOperation original }
+            && original.Arguments.Any(argument => SymbolEqualityComparer.Default.Equals(argument.Parameter?.Type, parameter.Type))
+            && query.FirstAncestorOrSelf<ArrowExpressionClauseSyntax>() is { Parent: MethodDeclarationSyntax } method
+            && model.AnalyzeDataFlow(method.Expression) is { Succeeded: true } scope && !scope.WrittenInside.Contains(parameter, SymbolEqualityComparer.Default);
+        Replaced(editor, site.Parent is ParenthesizedExpressionSyntax parent ? parent : site, (current, generator) => {
+            QueryExpressionSyntax held = current is ParenthesizedExpressionSyntax group ? (QueryExpressionSyntax)group.Expression : (QueryExpressionSyntax)current;
+            FromClauseSyntax first = held.FromClause;
+            FromClauseSyntax second = (FromClauseSyntax)held.Body.Clauses[0];
+            ExpressionSyntax next = forwarded ? ((InvocationExpressionSyntax)second.Expression).Expression : second.Expression;
+            SyntaxTriviaList Between(int start, int end) => Following(current.DescendantTrivia(TextSpan.FromBounds(start, end)));
+            SyntaxTriviaList leading = Between(first.Expression.Span.End, next.SpanStart);
+            ExpressionSyntax step = next.WithoutLeadingTrivia().WithTrailingTrivia(Between(next.Span.End, current.Span.End));
+            return Invoked(Access(Parenthesized(first.Expression.WithoutTrivia()), Identifier(generator, diagnostic.Properties[nameof(Descriptors.QueryBind)]!)),
+                    [forwarded ? step.WithLeadingTrivia(leading) : SyntaxFactory.SimpleLambdaExpression(default, captures ? default : SyntaxFactory.TokenList(Punctuation(SyntaxKind.StaticKeyword)),
+                        SyntaxFactory.Parameter(reads ? first.Identifier.WithoutTrivia() : SyntaxFactory.Identifier("_").WithoutTrivia()), Punctuation(SyntaxKind.EqualsGreaterThanToken).WithTrailingTrivia(leading), block: null, step)])
+                .WithLeadingTrivia(current.GetLeadingTrivia().Concat(Relocated(current.DescendantTrivia(TextSpan.FromBounds(current.SpanStart, first.Expression.SpanStart)))))
+                .WithTrailingTrivia(current.GetTrailingTrivia()).WithAdditionalAnnotations(Formatter.Annotation);
+        });
+    }
 
     // --- [FOLDS]
 

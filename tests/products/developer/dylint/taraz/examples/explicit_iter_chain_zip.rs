@@ -21,7 +21,7 @@ struct Partial {
 }
 
 impl Partial {
-    fn iter(&self) -> slice::Iter<'_, u32> { self.values[1..].iter() }
+    fn iter(&self) -> slice::Iter<'_, u32> { self.values[1..].iter() } //~ single_reader
 }
 
 impl<'a> IntoIterator for &'a Partial {

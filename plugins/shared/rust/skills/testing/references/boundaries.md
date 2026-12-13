@@ -128,7 +128,7 @@ async fn silent_peer_is_refused_at_the_deadline() {
 `line` reads one line under a deadline and a byte limit, and `Instant` is `tokio::time::Instant`:
 - `start_paused = true` fails to compile under `flavor = "multi_thread"`, and needs tokio's `test-util` feature
 - Paused time jumps to the next timer once every task idles, and `timeout` and `sleep` finish at once with `elapsed()` equal to the deadline
-- `tokio::time::advance(<step>)` moves the paused clock a step, firing timers it passes, for state between timers (an entry before its expiry)
+- `tokio::time::advance(<step>)` moves the paused clock for checks between deadlines. Await a task's completion before checking the effects of its timer
 - Absence holds exactly: a `timeout` on a channel that never answers ends once every task idles, and the test asserts nothing arrived
 - Peers under a paused clock are in memory (`duplex`, `Builder`), as answers from a real socket or child process lose to a timer the clock jumps to
 - `std::time::Instant` and `SystemTime` keep real time, and a running `spawn_blocking` task holds the paused clock still

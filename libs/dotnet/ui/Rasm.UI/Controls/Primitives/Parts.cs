@@ -43,8 +43,8 @@ public abstract record Part {
 
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim) => gesture is Gesture.Press ? Some(new Reply([], Some(Holding(aim)))) : None;
 
-        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
-            from perform in Optional(gesture as Gesture.Perform)
+        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
+            => from perform in Optional(gesture as Gesture.Perform)
             from effect in perform.Act.SwitchPartially(
                 (Press: this, aim.Owner.Bounds),
                 @default: static (_, _) => Option<IO<Unit>>.None,
@@ -55,8 +55,8 @@ public abstract record Part {
                 delete: static held => held.Press.Delete)
             select new Reply([effect], None);
 
-        private Track Holding(HitTarget aim) =>
-            new(_ => new Reply([], Some(Holding(aim))),
+        private Track Holding(HitTarget aim)
+            => new(_ => new Reply([], Some(Holding(aim))),
                 gesture => gesture is Gesture.Press press && aim.Owner.Bounds.Contains(press.At) ? Seq(Run(aim.Owner.Bounds)) : [],
                 static () => []);
 
@@ -86,18 +86,18 @@ public abstract record Part {
 
         // --- [DRAWING]
 
-        public View Drawn(Func<Func<View, Key, View>, View> content) =>
-            content((node, key) => Member(node, key, Some(StyleRole.ListRow))) switch {
+        public View Drawn(Func<Func<View, Key, View>, View> content)
+            => content((node, key) => Member(node, key, Some(StyleRole.ListRow))) switch {
                 var held => held with { Part = this, Accessible = held.Accessible.Combine(new Accessible { Role = Composite }) },
             };
 
-        public View Drawn(Seq<View> faces, Func<Seq<View>, View> container) =>
-            Drawn(member => container(toSeq(Items.Zip(faces, (key, face) => member(face, key)))));
+        public View Drawn(Seq<View> faces, Func<Seq<View>, View> container)
+            => Drawn(member => container(toSeq(Items.Zip(faces, (key, face) => member(face, key)))));
 
         public View Drawn(Func<Key, View> item, Func<Seq<View>, View> container) => Drawn(member => container(Items.Map(key => member(item(key), key))));
 
-        public View Drawn(Seq<Key> shown, Func<Key, View> item, Func<Seq<View>, View> container) =>
-            Drawn(member => container(shown.Map(key => member(item(key), key) switch {
+        public View Drawn(Seq<Key> shown, Func<Key, View> item, Func<Seq<View>, View> container)
+            => Drawn(member => container(shown.Map(key => member(item(key), key) switch {
                 var node => _members.Contains(key) ? node : node.WithState(StyleState.Disabled),
             })));
 
@@ -105,13 +105,13 @@ public abstract record Part {
             Seq<Key> shown = Items.Filter(items.ContainsKey).Strict();
             return new(axis, across, shown) {
                 Realized = toHashMap(shown.Filter(realized.Contains).Choose(key => items.Find(key).Map(item => (key, Member(face(item), key, None))))),
-                Part = shown == Items ? this : this with { Items = shown },
+                Part = shown.Count == Items.Count ? this : this with { Items = shown },
                 Accessible = new Accessible { Role = Composite },
             };
         }
 
-        private View Member(View node, Key key, Option<StyleRole> row) =>
-            node with {
+        private View Member(View node, Key key, Option<StyleRole> row)
+            => node with {
                 Key = key,
                 Role = node.Role | row,
                 States = node.States.Union((Value.Holds(key) ? Seq(StyleState.Selected) : []) + (Highlighted.Contains(key) ? Seq(StyleState.Highlighted) : [])),
@@ -120,8 +120,8 @@ public abstract record Part {
 
         // --- [REMOVAL]
 
-        public static Func<Seq<Key>, IO<Unit>> Without(Seq<Key> items, Func<Edit<Seq<Key>>, IO<Unit>> edited) =>
-            removed => toHashSet(removed) switch { var gone => edited(Edit.Of(EditPhase.Commit, items.Filter(item => !gone.Contains(item)))) };
+        public static Func<Seq<Key>, IO<Unit>> Without(Seq<Key> items, Func<Edit<Seq<Key>>, IO<Unit>> edited)
+            => removed => toHashSet(removed) switch { var gone => edited(Edit.Of(EditPhase.Commit, items.Filter(item => !gone.Contains(item)))) };
 
         internal Option<View> Dismiss(Key key) => Removed.Map(removed => Press.Dismiss(removed([key])));
 
@@ -131,8 +131,8 @@ public abstract record Part {
 
         internal override Option<Seq<Key>> Revealed(LayoutNode layout) => Value.Lead.Bind(lead => Paths(layout, [lead]).Head);
 
-        internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
-            from press in Optional(gesture as Gesture.Press)
+        internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
+            => from press in Optional(gesture as Gesture.Press)
             from session in Item(aim.Hit, aim.Owner.Layout).Map(key => Session(Reorder.IsSome ? CursorShape.Grab : CursorShape.Default) with {
                 Step = (start, gesture) => Optional(gesture as Gesture.Press).Map(press => start.Value.Pressed(Items, key, press.Modifiers, press.Clicked) switch {
                     var selection => start with {
@@ -149,8 +149,8 @@ public abstract record Part {
             from reply in session.Began(press)
             select reply;
 
-        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
-            gesture is Gesture.Perform perform
+        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
+            => gesture is Gesture.Perform perform
                 ? perform.Act.SwitchPartially(
                     (Choice: this, Aim: aim, perform.Modifiers),
                     @default: static (held, act) => act.Toward.Bind(toward => toward.Granularity.Switch(
@@ -183,16 +183,16 @@ public abstract record Part {
             return (before.Bind(Hovered) == hovered ? [] : Hover(hovered).ToSeq()) + (before.Map(Seen) == Some(seen) ? [] : Viewed(seen).ToSeq());
         }
 
-        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Session(CursorShape cursor) =>
-            new((Value, Items, None),
+        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Session(CursorShape cursor)
+            => new((Value, Items, None),
                 Seq(Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Value, edit => Some(Edited(edit))))
                 + Reorder.Map(static reorder => Receiver<(Selection Value, Seq<Key> Order, Option<Figure> Outline)>.Of(static held => held.Order, edit => Some(reorder(edit)))).ToSeq(),
                 cursor) {
                 Preview = static held => held.Outline,
             };
 
-        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Enclosing(HitTarget aim) =>
-            Session(CursorShape.Default) with {
+        private Session<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Enclosing(HitTarget aim)
+            => Session(CursorShape.Default) with {
                 Step = (start, gesture) => gesture is Gesture.Press press
                     ? Some(start with {
                         Value = start.Value.Enclosed(Items, toHashSet(Marquee.Covered(press, Framed(aim), static tile => tile.Frame).Map(static tile => tile.Item)), press.Modifiers),
@@ -201,19 +201,19 @@ public abstract record Part {
                     : None,
             };
 
-        private Option<Reply> Stepping(Func<Selection, Selection> next) =>
-            Session(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) }));
+        private Option<Reply> Stepping(Func<Selection, Selection> next)
+            => Session(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) }));
 
-        private static Option<Reply> Activated((Choice Choice, HitTarget Aim, KeyModifiers Modifiers) held) =>
-            held.Choice.Item(held.Aim.Hit, held.Aim.Owner.Layout).Bind(key => held.Choice.Stepping(start => start.Pressed(held.Choice.Items, key, held.Modifiers, clicked: true)));
+        private static Option<Reply> Activated((Choice Choice, HitTarget Aim, KeyModifiers Modifiers) held)
+            => held.Choice.Item(held.Aim.Hit, held.Aim.Owner.Layout).Bind(key => held.Choice.Stepping(start => start.Pressed(held.Choice.Items, key, held.Modifiers, clicked: true)));
 
         // --- [READS]
 
-        private Option<Key> Item(Seq<Key> over, LayoutNode layout) =>
-            toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1).Choose(Tile).Head;
+        private Option<Key> Item(Seq<Key> over, LayoutNode layout)
+            => toSeq(SuperEnumerable.TraverseDepthFirst(layout, node => node.Children.Find(child => over.StartsWith(child.Path)).ToSeq())).Skip(1).Choose(Tile).Head;
 
-        private Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) =>
-            layout.Children.Bind(child => toSeq(SuperEnumerable.TraverseDepthFirst((Layout: child, Key: Tile(child)), held => held.Key.IsSome
+        private Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout)
+            => layout.Children.Bind(child => toSeq(SuperEnumerable.TraverseDepthFirst((Layout: child, Key: Tile(child)), held => held.Key.IsSome
                     ? []
                     : held.Layout.Children.Map(node => (Layout: node, Key: Tile(node))))))
                 .Choose(static held => held.Key.Map(key => (Key: key, held.Layout)));
@@ -240,8 +240,8 @@ public abstract record Part {
 
         private Option<Key> Hovered(HoverState sight) => sight.Hover.Choose(path => Item(path, sight.Layout)).Head;
 
-        private HashSet<Key> Seen(HoverState sight) =>
-            toHashSet(Optional(sight.Layout.View as View.Lazy).Match(
+        private HashSet<Key> Seen(HoverState sight)
+            => toHashSet(Optional(sight.Layout.View as View.Lazy).Match(
                 Some: lazy => Layouts.Visible(sight.Scene, sight.Layout, lazy),
                 None: () => Tiles(sight.Layout).Filter(tile => sight.Scene.Bounds(tile.Layout.Path).Exists(static bounds => !bounds.IsEmpty)).Map(static tile => tile.Key)));
 
@@ -260,8 +260,8 @@ public abstract record Part {
 
         // --- [GESTURES]
 
-        internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
-            aim.Frame.Bind(frame => gesture.SwitchPartially(
+        internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
+            => aim.Frame.Bind(frame => gesture.SwitchPartially(
                 (Viewport: this, Frame: frame, Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
                 @default: static (held, _) => held.Viewport.Panning(held.Frame, held.Style),
                 press: static (held, press) =>
@@ -272,8 +272,8 @@ public abstract record Part {
                     : held.Viewport.Boxed ? held.Viewport.Boxing(held.Frame)
                     : held.Viewport.Panning(held.Frame, held.Style)).Began(gesture));
 
-        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
-            from frame in aim.Frame
+        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
+            => from frame in aim.Frame
             from move in gesture.SwitchPartially(
                 (Viewport: this, Frame: frame, Center: new SKPoint(aim.Owner.Bounds.MidX, aim.Owner.Bounds.MidY), Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
                 @default: static (_, _) => Option<Func<PlotPlane, Option<PlotPlane>>>.None,
@@ -295,21 +295,21 @@ public abstract record Part {
 
         // --- [SESSIONS]
 
-        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Tracking(PlotFrame frame, Func<PlotPlane, Gesture, Option<PlotPlane>> step) =>
-            new((frame.Plane, None), [Receiver<(PlotPlane Plane, Option<Figure.Region> Box)>.Of(static view => view.Plane, edit => Some(Edited(edit)))], CursorShape.Grab) {
+        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Tracking(PlotFrame frame, Func<PlotPlane, Gesture, Option<PlotPlane>> step)
+            => new((frame.Plane, None), [Receiver<(PlotPlane Plane, Option<Figure.Region> Box)>.Of(static view => view.Plane, edit => Some(Edited(edit)))], CursorShape.Grab) {
                 Step = (start, gesture) => step(start.Plane, gesture).Bind(plane => Bounded(frame, plane)).Map(static plane => (plane, Option<Figure.Region>.None)),
             };
 
-        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Boxing(PlotFrame frame) =>
-            Tracking(frame, static (_, _) => None) with {
+        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Boxing(PlotFrame frame)
+            => Tracking(frame, static (_, _) => None) with {
                 Cursor = CursorShape.Crosshair,
                 Step = (start, gesture) => gesture is Gesture.Press press ? Some(start with { Box = press.Enclosed(frame).Map(box => box with { First = box.First.Filter(_ => Free.Contains(PhysicalAxis.Horizontal)), Second = box.Second.Filter(_ => Free.Contains(PhysicalAxis.Vertical)) }) }) : None,
                 Released = view => view.Box.Bind(box => Fitted(frame, view.Plane, box)).Map(static plane => (plane, Option<Figure.Region>.None)).IfNone(view),
                 Preview = static view => view.Box.Map(static box => (Figure)box),
             };
 
-        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Panning(PlotFrame frame, RoleStyle style) =>
-            Tracking(frame, (start, gesture) => gesture.SwitchPartially(
+        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Panning(PlotFrame frame, RoleStyle style)
+            => Tracking(frame, (start, gesture) => gesture.SwitchPartially(
                 (Viewport: this, Frame: frame, Start: start, Style: style),
                 @default: static (_, _) => Option<PlotPlane>.None,
                 press: static (held, press) => held.Viewport.Panned(held.Frame, held.Start, press.From, press.At),
@@ -318,25 +318,25 @@ public abstract record Part {
 
         // --- [MOVES]
 
-        private Option<Func<PlotPlane, Option<PlotPlane>>> Wheeled(PlotFrame frame, Gesture.Scroll scroll, RoleStyle style, bool notch) =>
-            (MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical) switch {
+        private Option<Func<PlotPlane, Option<PlotPlane>>> Wheeled(PlotFrame frame, Gesture.Scroll scroll, RoleStyle style, bool notch)
+            => (MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical) switch {
                 var along => scroll.Modifiers.Primary || (notch && along.Map(horizontal: false, vertical: Free.Contains(along)))
                     ? Some(Notched(frame, scroll.At, style.Metrics[Metric.Notch], -along.Of(scroll.Delta) / style.Metrics[Metric.Extent]))
                     : Free.Contains(along) ? Some<Func<PlotPlane, Option<PlotPlane>>>(start => Panned(frame, start, scroll.At, scroll.At + (SKPoint)scroll.Delta)) : None,
             };
 
-        private Option<PlotPlane> Panned(PlotFrame frame, PlotPlane start, SKPoint from, SKPoint to) =>
-            frame.Delta(from, to).Bind(travel => start.Shifted(-Free.Fold(Vector2.Zero, (held, along) => along.With(held, along.Of(travel)))));
+        private Option<PlotPlane> Panned(PlotFrame frame, PlotPlane start, SKPoint from, SKPoint to)
+            => frame.Delta(from, to).Bind(travel => start.Shifted(-Free.Fold(Vector2.Zero, (held, along) => along.With(held, along.Of(travel)))));
 
-        private Option<PlotPlane> Zoomed(PlotPlane start, Vector2 about, float factor) =>
-            from rooms in start.Dimensions.Filter(free => Free.Contains(free.Along)).Traverse(free => Room(free)).As()
+        private Option<PlotPlane> Zoomed(PlotPlane start, Vector2 about, float factor)
+            => from rooms in start.Dimensions.Filter(free => Free.Contains(free.Along)).Traverse(free => Room(free)).As()
             from room in Limits.Validated(rooms.Map(static limit => limit.Min).Max(0f), rooms.Map(static limit => limit.Max).Min(float.PositiveInfinity)).ToOption()
             let held = room.Clamped(factor)
             from plane in held.CompareTo(1f) is 0 ? Some(start) : start.Scaled(about, about, Free.Fold(Vector2.One, (factors, along) => along.With(factors, held)))
             select plane;
 
-        private Func<PlotPlane, Option<PlotPlane>> Notched(PlotFrame frame, SKPoint about, float notch, float notches) =>
-            start => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow(notch, notches)));
+        private Func<PlotPlane, Option<PlotPlane>> Notched(PlotFrame frame, SKPoint about, float notch, float notches)
+            => start => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow(notch, notches)));
 
         private Option<PlotPlane> Fitted(PlotFrame frame, PlotPlane start, Figure.Region box) {
             Seq<(PlaneAxis Free, AxisRange Target)> targets = start.Dimensions.Map(free => (free, free.Along.Map(horizontal: box.First, vertical: box.Second).IfNone(free.Axis.Domain)));
@@ -346,8 +346,8 @@ public abstract record Part {
                    select plane;
         }
 
-        private Option<PlotPlane> Cycled(PlotFrame frame, PlotPlane start) =>
-            start != Rest
+        private Option<PlotPlane> Cycled(PlotFrame frame, PlotPlane start)
+            => start != Rest
                 ? Some(Rest)
                 : from natural in Natural
                   from factors in start.Dimensions.Filter(free => Free.Contains(free.Along))
@@ -355,16 +355,16 @@ public abstract record Part {
                   from plane in start.Scaled(start.Center, start.Center, factors.Fold(Vector2.One, static (held, factor) => factor.Along.With(held, factor.Factor)))
                   select plane;
 
-        private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane) =>
-            Bounds.Match(
+        private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane)
+            => Bounds.Match(
                     Some: bounds => plane.Shifted(plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound => held.Along.With(delta, float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta))),
                     None: () => Some(plane))
                 .Filter(held => (frame with { Plane = held }).Resolves);
 
         // --- [READS]
 
-        private Option<Limits> Room(PlaneAxis held) =>
-            from rest in Rest.Dimension(held.Along)
+        private Option<Limits> Room(PlaneAxis held)
+            => from rest in Rest.Dimension(held.Along)
             let span = MathF.Abs(held.Axis.Domain.Span)
             let ratio = span / MathF.Abs(rest.Domain.Span)
             from room in Limits.Validated(Magnification.Min / ratio, float.Min(Magnification.Max / ratio, Bounds.Bind(bounds => bounds.Dimension(held.Along)).Map(bound => MathF.Abs(bound.Domain.Span) / span).IfNone(float.PositiveInfinity))).ToOption()
@@ -372,8 +372,8 @@ public abstract record Part {
 
         // --- [DRAWING]
 
-        public View Zooms(PlotPlane view) =>
-            new View.Flex(PhysicalAxis.Horizontal, [
+        public View Zooms(PlotPlane view)
+            => new View.Flex(PhysicalAxis.Horizontal, [
                 Zoom(StyleRole.Add, Some(Stepped(view, -1))),
                 Zoom(StyleRole.Subtract, Some(Stepped(view, 1))),
                 Zoom(StyleRole.Revert, view == Rest ? None : Some<Part>(new Press(_ => Edited(Edit.Of(EditPhase.Commit, Rest))))),
@@ -383,8 +383,8 @@ public abstract record Part {
 
         internal View.Plot Overview(PlotPlane view, Seq<View> content) => new(Rest, content.Add(new Brush(view, Edited).Drawn(Rest))) { Role = StyleRole.Well, Aspect = Rest.Proportion };
 
-        private static View.Flex Zoom(StyleRole glyph, Option<Part> part) =>
-            new(PhysicalAxis.Horizontal, [new View.Box { Role = glyph }]) {
+        private static View.Flex Zoom(StyleRole glyph, Option<Part> part)
+            => new(PhysicalAxis.Horizontal, [new View.Box { Role = glyph }]) {
                 Role = StyleRole.Button,
                 States = part.IsSome ? [StyleState.Borderless] : [StyleState.Borderless, StyleState.Disabled],
                 Part = part,
@@ -400,8 +400,8 @@ public abstract record Part {
 
             internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) => Pressed(aim).Performed(gesture, aim);
 
-            private Press Pressed(HitTarget aim) =>
-                new(_ => Owner.Zoomed(View, View.Center, MathF.Pow(aim.Owner.Layout.Styled(StyleRole.Handle).Metrics[Metric.Notch], Notches))
+            private Press Pressed(HitTarget aim)
+                => new(_ => Owner.Zoomed(View, View.Center, MathF.Pow(aim.Owner.Layout.Styled(StyleRole.Handle).Metrics[Metric.Notch], Notches))
                     .Map(plane => Owner.Edited(Edit.Of(EditPhase.Commit, plane))).IfNone(unitIO));
         }
     }
@@ -409,8 +409,8 @@ public abstract record Part {
     public sealed record Trace(Func<Edit<Seq<PointerSample>>, IO<Unit>> Edited) : Part {
         public bool Closed { get; init; }
 
-        internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
-            from press in Optional(gesture as Gesture.Press)
+        internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
+            => from press in Optional(gesture as Gesture.Press)
             from frame in aim.Frame
             from reply in new Session<Seq<PointerSample>>([], [Receiver<Seq<PointerSample>>.Of(static points => points, edit => Some(Edited(edit)))], CursorShape.Crosshair) {
                 Step = (_, gesture) => gesture is Gesture.Press press ? Some(press.Trail.Choose(sample => frame.At(sample.At).Map(at => sample with { At = at }))) : None,
@@ -420,8 +420,8 @@ public abstract record Part {
     }
 
     public sealed record Selecting(Func<Edit<TextRange>, IO<Unit>> Edited) : Part {
-        internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
-            from press in Optional(gesture as Gesture.Press)
+        internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
+            => from press in Optional(gesture as Gesture.Press)
             from text in aim.Owner.Layout.TextNode
             from reply in (Spanning(text) with {
                 Step = (_, next) => Optional(next as Gesture.Press).Map(moved => (Caret(text, aim.Owner.Bounds.Location, moved.From), Caret(text, aim.Owner.Bounds.Location, moved.At), moved.Clicks) switch {
@@ -434,19 +434,19 @@ public abstract record Part {
             }).Began(press)
             select reply;
 
-        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
-            from perform in Optional(gesture as Gesture.Perform)
+        internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
+            => from perform in Optional(gesture as Gesture.Perform)
             where perform.Act == Act.SelectAll
             from text in aim.Owner.Layout.TextNode
             from reply in Spanning(text).Stepped(_ => Some(Whole(text)))
             select reply;
 
-        private Session<TextRange> Spanning(LayoutNode.Text text) =>
-            new(text.Typeset.Text.Selected.IfNone(new TextRange(0)), [Receiver<TextRange>.Of(static range => range, edit => Some(Edited(edit)))], CursorShape.Text);
+        private Session<TextRange> Spanning(LayoutNode.Text text)
+            => new(text.Typeset.Text.Selected.IfNone(new TextRange(0)), [Receiver<TextRange>.Of(static range => range, edit => Some(Edited(edit)))], CursorShape.Text);
 
         private static TextRange Whole(LayoutNode.Text text) => new(0, text.Typeset.Source.Length);
 
-        private static int Caret(LayoutNode.Text text, SKPoint origin, SKPoint at) =>
-            text.Typeset.HitTest(new SKPoint(at.X - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex;
+        private static int Caret(LayoutNode.Text text, SKPoint origin, SKPoint at)
+            => text.Typeset.HitTest(new SKPoint(at.X - origin.X - text.Origin.X, at.Y - origin.Y - text.Origin.Y)).ClosestCodePointIndex;
     }
 }

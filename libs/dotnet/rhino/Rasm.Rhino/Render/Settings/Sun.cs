@@ -50,9 +50,9 @@ public sealed record SunSite {
 
     public static IO<SunSite> Here(Angle north, LocalDateTime moment)
         => from located in Products.Accepted(static () => (Sun.Here(out double latitude, out double longitude), (Latitude: latitude, Longitude: longitude)))
-        from zone in IO.lift(DateTimeZoneProviders.Tzdb.GetSystemDefault)
-        from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
-        select site;
+           from zone in IO.lift(DateTimeZoneProviders.Tzdb.GetSystemDefault)
+           from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
+           select site;
 
     private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving)
         => (Fault.Unless(standard >= s_minStandard && standard <= s_maxStandard, RhinoReason.OutOfRange, standard),
@@ -91,9 +91,9 @@ public sealed record SunSite {
 
     internal IO<T> Observed<T>(Func<Sun, Fin<T>> read)
         => (from sun in use(static () => new Sun { Accuracy = Sun.Accuracies.Maximum })
-         from placed in Write(sun)
-         from value in IO.lift(read(sun))
-         select value).Bracket();
+            from placed in Write(sun)
+            from value in IO.lift(read(sun))
+            select value).Bracket();
 
     internal static Fin<DateTime> Universal(Instant at)
         => Fault.Unless(s_dated.Contains(at.InUtc().Date), RhinoReason.OutOfRange, at).Map(_ => DateTime.SpecifyKind(at.ToDateTimeUtc(), DateTimeKind.Unspecified));
@@ -108,13 +108,13 @@ public sealed record SunSite {
 
     public Fin<SunDay> Day(LocalDate date)
         => from dated in Fault.Unless(s_dated.Contains(date), RhinoReason.OutOfRange, date)
-        let altitude = fun((double hour) => Sun.AltitudeFromValues(
-            Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
-        let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
-        from noon in Root(hour => altitude(hour + HourAccuracy) - altitude(hour - HourAccuracy), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
-        from daylight in Lit(altitude, noon, RiseAltitude)
-        from twilight in Lit(altitude, noon, Sun.TwilightZone())
-        select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, twilight.Rise), At(date, twilight.Set)));
+           let altitude = fun((double hour) => Sun.AltitudeFromValues(
+               Place.Latitude.Degrees.ToDouble(), Place.Longitude.Degrees.ToDouble(), Hours, Minutes, date.ToDateTimeUnspecified(), hour))
+           let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
+           from noon in Root(hour => altitude(hour + HourAccuracy) - altitude(hour - HourAccuracy), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
+           from daylight in Lit(altitude, noon, RiseAltitude)
+           from twilight in Lit(altitude, noon, Sun.TwilightZone())
+           select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, twilight.Rise), At(date, twilight.Set)));
 
     private Instant At(LocalDate date, double hour)
         => date.AtMidnight().WithOffset(Wall).ToInstant() + Duration.FromHours(hour);
@@ -127,10 +127,10 @@ public sealed record SunSite {
     private static Fin<double> Edge(Func<double, double> altitude, double threshold, double outer, double noon)
         => altitude(outer) >= threshold ? outer : Root(hour => altitude(hour) - threshold, Math.Min(outer, noon), Math.Max(outer, noon));
 
-    private static Fin<double> Root(Func<double, double> function, double lower, double upper)
-        => Brent.TryFindRoot(function, lower, upper, HourAccuracy, RootIterations, out double root)
+    private static Fin<double> Root(Func<double, double> function, double start, double end)
+        => Brent.TryFindRoot(function, start, end, HourAccuracy, RootIterations, out double root)
             ? root
-            : Fault.Of(RhinoReason.Missing, (lower, upper));
+            : Fault.Of(RhinoReason.Missing, (start, end));
 }
 
 public sealed record SunSample(Vector3d Direction, Angle Azimuth, Angle Altitude, Color Color, double JulianDay);

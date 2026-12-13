@@ -46,12 +46,15 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
     public Fin<TResult> Invoke<T, TResult>(Entry<T> entry, Func<rasm_rhino_status, T, Fin<TResult>> answer) where T : unmanaged {
         T value = default;
         bool referenced = false;
-        try {
+        try
+        {
             DangerousAddRef(ref referenced);
             return answer(entry((rasm_rhino_session*)handle, &value), value);
-        } catch (ObjectDisposedException) when (!referenced) {
+        } catch (ObjectDisposedException) when (!referenced)
+        {
             return answer(rasm_rhino_status.missing, value);
-        } finally {
+        } finally
+        {
             if (referenced)
                 DangerousRelease();
         }
@@ -122,9 +125,11 @@ internal static unsafe class Native {
     [SupportedOSPlatform("macos")]
     public static IO<T> WithGeometry<T>(Seq<GeometryBase> sources, Func<Fin<T>> work) {
         IO<T> invoke = IO.lift(() => {
-            try {
+            try
+            {
                 return work();
-            } finally {
+            } finally
+            {
                 GC.KeepAlive(sources);
             }
         });
@@ -136,10 +141,12 @@ internal static unsafe class Native {
         => IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
             session.Call<rasm_rhino_handle, rasm_rhino_handle>((native, handle) => {
                 rasm_rhino_status status = rasm_rhino_status.failed;
-                try {
+                try
+                {
                     status = add(native, handle);
                     return status;
-                } finally {
+                } finally
+                {
                     if (status is not rasm_rhino_status.done && handle->pool is not 0)
                         _ = NativeMethods.rasm_rhino_release(native, *handle);
                 }
@@ -150,9 +157,11 @@ internal static unsafe class Native {
     public static IO<rasm_rhino_handle> Register<TContext>(object subject, TContext context, Registration register) where TContext : class
         => Acquire(subject, (session, handle) => {
             GCHandle<object> held = new(context);
-            try {
+            try
+            {
                 return register(session, (void*)GCHandle<object>.ToIntPtr(held), handle);
-            } finally {
+            } finally
+            {
                 if (handle->pool is 0)
                     Free(held);
             }

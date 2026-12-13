@@ -29,50 +29,59 @@ public sealed class MetalTests(Fixtures fixtures) {
             using Mesh far = Colored(new Interval(-4, 4), new Interval(-4, 4), 0, Color.Blue);
             BoundingBox bounds = new(new Point3d(-5, -5, -1), new Point3d(5, 5, 3));
             Assert.True(port.ZoomBoundingBox(bounds));
-            Rectangle drawn = Rectangle.Empty;
-            Size capturing = Size.Empty;
             EventHandler<CalculateBoundingBoxEventArgs> include = (_, args) => {
                 if (args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
                     args.IncludeBoundingBox(bounds);
             };
-            EventHandler<DrawEventArgs> draw = (_, args) => {
-                if (args.RhinoDoc?.RuntimeSerialNumber != doc.RuntimeSerialNumber || args.Display.FrameSize != capturing)
-                    return;
-                using IMTLCommandQueue queue = Session.RunSafe(Frame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue), CancellationToken.None).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
-                args.Display.PushDepthTesting(enable: false);
-                args.Display.PushDepthWriting(enable: false);
-                try {
-                    RenderState.Around([RenderState.DepthTest(enabled: true), RenderState.DepthWrite(enabled: true)], pipeline => {
-                        pipeline.DrawMeshFalseColors(near);
-                        pipeline.DrawMeshFalseColors(far);
-                    })(args.Display);
-                } finally {
-                    args.Display.PopDepthWriting();
-                    args.Display.PopDepthTesting();
-                }
-
-                using RhinoViewport viewport = args.Viewport;
-                drawn = Samples(viewport);
-            };
             DisplayPipeline.CalculateBoundingBox += include;
-            DisplayPipeline.PostDrawObjects += draw;
-            try {
+            try
+            {
                 Rectangle region = new(70, 25, 120, 110);
-                ((Color Top, Color Left, Color Bottom) colors, (float Top, float Left, float Bottom, float Min, float Max) depths) Capture(Size pixels) {
-                    drawn = Rectangle.Empty;
-                    capturing = pixels;
-                    return Session.RunSafe(Frame.CaptureDepth(view, pixels, captured => IO.lift(() => {
-                        Bitmap bitmap = captured.Color;
-                        Assert.Equal(pixels, bitmap.Size);
-                        Assert.Equal((region.Width, region.Height), (captured.Depth.Width, captured.Depth.Height));
-                        Assert.True(!drawn.IsEmpty && region.Contains(drawn), $"Samples {drawn} must lie within depth region {region}");
-                        int top = drawn.Top - region.Top;
-                        int bottom = drawn.Bottom - 1 - region.Top;
-                        int left = drawn.Left - region.Left;
-                        int right = drawn.Right - 1 - region.Left;
-                        return ((bitmap.GetPixel(drawn.Right - 1, drawn.Top), bitmap.GetPixel(drawn.Left, drawn.Top), bitmap.GetPixel(drawn.Right - 1, drawn.Bottom - 1)),
-                                (captured.Depth.Span[top, right], captured.Depth.Span[top, left], captured.Depth.Span[bottom, right], captured.Min, captured.Max));
-                    }), Some(region)), CancellationToken.None).ThrowIfFail();
+                ((Color Top, Color Left, Color Bottom) colors, (float Top, float Left, float Bottom, float Min, float Max) depths) Capture(Size pixels)
+                {
+                    Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
+                    EventHandler<DrawEventArgs> draw = (_, args) => {
+                        if (args.RhinoDoc?.RuntimeSerialNumber != doc.RuntimeSerialNumber || args.Display.FrameSize != pixels)
+                            return;
+                        using IMTLCommandQueue queue = Session.RunSafe(Frame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue), CancellationToken.None).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
+                        args.Display.PushDepthTesting(enable: false);
+                        args.Display.PushDepthWriting(enable: false);
+                        try
+                        {
+                            RenderState.Around([RenderState.DepthTest(enabled: true), RenderState.DepthWrite(enabled: true)], pipeline => {
+                                pipeline.DrawMeshFalseColors(near);
+                                pipeline.DrawMeshFalseColors(far);
+                            })(args.Display);
+                        } finally
+                        {
+                            args.Display.PopDepthWriting();
+                            args.Display.PopDepthTesting();
+                        }
+
+                        using RhinoViewport viewport = args.Viewport;
+                        Rectangle sampled = Samples(viewport);
+                        samples.Swap(_ => Some(sampled));
+                    };
+                    DisplayPipeline.PostDrawObjects += draw;
+                    try
+                    {
+                        return Session.RunSafe(Frame.CaptureDepth(view, pixels, captured => IO.lift(() => {
+                            Bitmap bitmap = captured.Color;
+                            Rectangle drawn = Assert.Single(samples.Value.ToSeq());
+                            Assert.Equal(pixels, bitmap.Size);
+                            Assert.Equal((region.Width, region.Height), (captured.Depth.Width, captured.Depth.Height));
+                            Assert.True(!drawn.IsEmpty && region.Contains(drawn), $"Samples {drawn} must lie within depth region {region}");
+                            int top = drawn.Top - region.Top;
+                            int bottom = drawn.Bottom - 1 - region.Top;
+                            int left = drawn.Left - region.Left;
+                            int right = drawn.Right - 1 - region.Left;
+                            return ((bitmap.GetPixel(drawn.Right - 1, drawn.Top), bitmap.GetPixel(drawn.Left, drawn.Top), bitmap.GetPixel(drawn.Right - 1, drawn.Bottom - 1)),
+                                    (captured.Depth.Span[top, right], captured.Depth.Span[top, left], captured.Depth.Span[bottom, right], captured.Min, captured.Max));
+                        }), Some(region)), CancellationToken.None).ThrowIfFail();
+                    } finally
+                    {
+                        DisplayPipeline.PostDrawObjects -= draw;
+                    }
                 }
 
                 ((Color Top, Color Left, Color Bottom) colors, (float Top, float Left, float Bottom, float Min, float Max) depths) = Capture(new Size(240, 180));
@@ -92,8 +101,8 @@ public sealed class MetalTests(Fixtures fixtures) {
                 Assert.Equal(depths.Left, depths.Top, precision: 5);
                 Assert.Equal(depths.Bottom, depths.Min, precision: 5);
                 Assert.Equal(depths.Left, depths.Max, precision: 5);
-            } finally {
-                DisplayPipeline.PostDrawObjects -= draw;
+            } finally
+            {
                 DisplayPipeline.CalculateBoundingBox -= include;
             }
         })));

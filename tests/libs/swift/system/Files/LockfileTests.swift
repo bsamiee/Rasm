@@ -19,7 +19,7 @@ private struct WorkError: Error, Equatable {}
         let folder = try #require(TemporaryDirectory.current)
         let (kept, lost) = (folder.appending(component: "kept.lock"), folder.appending(component: "lost.lock"))
         let outcome = await Result { () async throws(AggregateError<FileError>) in
-            try await Lockfile.withLocks([Lockfile(kept, stale: .seconds(2)), Lockfile(lost, stale: .seconds(2))]) { () async throws(WorkError) in
+            try await Lockfile.withLocks([Lockfile(kept, stale: .seconds(2)), Lockfile(lost, stale: .seconds(2))]) {
                 do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
                 _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
             }
@@ -44,9 +44,7 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
         try Data().write(to: inside)
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-60)], ofItemAtPath: lock.path(percentEncoded: false))
-        let outcome = await Result { () async throws(AggregateError<FileError>) in
-            try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }) { () async throws(WorkError) in }
-        }
+        let outcome = await Result { () async throws(AggregateError<FileError>) in try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }) {} }
         let reason: FileError.Reason? =
             switch outcome {
             case .failure(let aggregate): aggregate.first.reason
@@ -65,22 +63,24 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch], ofItemAtPath: lock.path(percentEncoded: false))
         let (waits, waiting) = AsyncStream<Void>.makeStream()
         let (events, emitEvent) = AsyncStream<UInt?>.makeStream()
-        let holder = Task {
-            _ = await waits.first { _ in true }
-            try FileManager.default.removeItem(at: lock)
-            emitEvent.yield(DispatchSource.FileSystemEvent.delete.rawValue)
-            emitEvent.finish()
-        }
+        async let holder: Void = {
+            defer { emitEvent.finish() }
+            switch await waits.first(where: { _ in true }) {
+            case .some:
+                try FileManager.default.removeItem(at: lock)
+                emitEvent.yield(DispatchSource.FileSystemEvent.delete.rawValue)
+            case nil: break
+            }
+        }()
         let result = try await Lockfile.withLocks(
             [Lockfile(lock, stale: .seconds(3600))], within: .seconds(3600), clock: TestClock(), wallClock: { .testEpoch },
-            releaseEvents: { _ throws(Errno) in
+            releaseEvents: { _ in
                 waiting.yield()
                 waiting.finish()
                 emitEvent.yield(nil)
                 return events
-            }
-        ) { () async throws(WorkError) -> Int in 42 }
-        try await holder.value
+            }, { 42 })
+        try await holder
         expectNoDifference(result.outcome, .success(42))
         expectNoDifference(result.released, nil)
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))
@@ -89,7 +89,7 @@ private struct WorkError: Error, Equatable {}
     @Test func bodyFailureReturnsInOutcomeWhileReleasingLocks() async throws {
         let folder = try #require(TemporaryDirectory.current)
         let lock = folder.appending(component: "work.lock")
-        let result = try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }) { () async throws(WorkError) -> Int in throw WorkError() }
+        let result = try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }, { () async throws(WorkError) -> Int in throw WorkError() })
         expectNoDifference(result.outcome, .failure(WorkError()))
         expectNoDifference(result.released, nil)
         #expect(!FileManager.default.fileExists(atPath: lock.path(percentEncoded: false)))

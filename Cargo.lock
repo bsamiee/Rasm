@@ -10736,6 +10736,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "validated",
 ]
 
 [[package]]
@@ -14942,6 +14943,7 @@ dependencies = [
  "itertools 0.15.0",
  "nonempty-collections",
  "nuts-rs",
+ "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-semantic-conventions",
  "rayon",

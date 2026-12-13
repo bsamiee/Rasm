@@ -1,27 +1,38 @@
 import { dirname, join, resolve } from 'node:path';
+import { arch, platform } from 'node:process';
+import { detectPackageManager, getPackageManagerCommand, targetToTargetString } from '@nx/devkit';
 import { BenchGate } from '@rasm/nx/benchmark/gate';
+import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
+import { Reach } from '@rasm/nx/reach';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Record, Schema, Struct } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const HOSTS = ['dotnet', 'metal', 'rhino'] as const;
 const PROFILES = {
-    default: { diagnostic: false, rhinoArgs: [], hosts: ['dotnet', 'rhino'] },
-    smoke: { diagnostic: true, rhinoArgs: ['--job', 'dry'], hosts: ['dotnet', 'rhino'] },
-    proxy: { diagnostic: true, rhinoArgs: ['--job', 'short'], hosts: ['dotnet', 'rhino'] },
-    analysis: { diagnostic: true, rhinoArgs: [], hosts: ['dotnet'] },
-    simd: { diagnostic: true, rhinoArgs: [], hosts: ['dotnet'] },
+    default: HOSTS,
+    smoke: HOSTS,
+    proxy: HOSTS,
+    analysis: ['dotnet', 'metal'],
+    simd: ['dotnet'],
+    trace: HOSTS,
 } as const;
+const FULL_REPORT = '-report-full.json';
+const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const NativePlan = Schema.Struct({ tree: Schema.String, presets: Schema.NonEmptyArray(Schema.Struct({ configure: Schema.NonEmptyString })) });
+const hasCpp = Schema.is(Schema.Array(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runnable = (benchHost?: string | null) => {
-    const ecosystem = benchHost === 'rhino' ? 'rhino' : 'dotnet';
-    return { ecosystem, profiles: Record.filter(PROFILES, ({ hosts }) => hosts.some((host) => host === ecosystem)) };
-};
+const runnable = (ecosystem = 'dotnet') => ({ ecosystem, profiles: Record.filter(PROFILES, (hosts) => hosts.some((host) => host === ecosystem)) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,41 +45,142 @@ const bench = Object.assign(
             arguments: executor.defaulted(Schema.Array(Schema.NonEmptyString), [], 'BenchmarkDotNet arguments the configuration states through MSBuild NxBenchArguments'),
             suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Gated suite name, the project name qualified by MSBuild NxBenchSuite' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where BenchmarkDotNet artifacts are written' }),
-            benchHost: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property (metal or rhino)' }),
+            benchHost: Schema.optionalKey(Schema.Literals(['metal', 'rhino'])).annotate({ description: 'Optional host runtime declared via MSBuild BenchHost property' }),
             profile: executor.defaulted(Schema.Literals(Struct.keys(PROFILES)), 'default', 'BenchmarkDotNet execution profile'),
+            paired: executor.defaulted(Schema.Boolean, false, 'Compares alternating fresh processes from the merge base and current workspace'),
+            baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run measures as its base'),
             noBuild: executor.defaulted(Schema.Boolean, false, 'Skips MSBuild before running benchmark projects'),
             ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
         }).annotate({
-            description: 'Builds and runs BenchmarkDotNet assemblies in an optimized configuration, decodes Full JSON reports, and gates regressions via @rasm/nx/benchmark',
+            description: 'Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons',
         }),
-        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, noBuild, __unparsed__: words, ...gating }, { root, project: node }) {
+        function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, paired, baseRef, noBuild, __unparsed__: words, ...gating }, { root, project: node, projectGraph }) {
             const fs = yield* FileSystem.FileSystem;
-            const projectFile = resolve(root, project);
             const artifactsDir = resolve(root, outputDir);
-            const { ecosystem, profiles } = runnable(benchHost);
-            const { diagnostic, rhinoArgs } = yield* Effect.fromNullishOr(profiles[profile]).pipe(Effect.mapError(() => NxError.of({ _tag: 'Refused', detail: `${profile} profile runs on ${PROFILES[profile].hosts.join(' and ')} benchmarks alone` }, node.name)));
+            const ecosystem = benchHost ?? 'dotnet';
+            yield* PROFILES[profile].some((host) => host === ecosystem)
+                ? Effect.void
+                : Effect.fail(NxError.of({ _tag: 'Refused', detail: `${profile} profile runs on ${PROFILES[profile].join(' and ')} benchmarks alone` }, node.name));
+            yield* paired && (profile !== 'default' || words.length > 0) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Paired timing requires the default profile and complete benchmark coverage' }, node.name)) : Effect.void;
             const suiteName = suite ?? node.name;
-            const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic, words, ...gating });
             yield* fs.makeDirectory(artifactsDir, { recursive: true });
             const output = yield* fs.makeTempDirectory({ directory: artifactsDir, prefix: 'run-' });
-            const reports = (yield* Effect.forEach(
-                frameworks,
-                Effect.fnUntraced(function* (framework) {
-                    const folder = join(output, framework);
-                    yield* fs.makeDirectory(folder, { recursive: true });
-                    const buildArgs = [projectFile, '--configuration', configuration, '--framework', framework];
-                    yield* noBuild ? Effect.void : run(['dotnet', 'build', ...buildArgs], { cwd: dirname(projectFile), stdout: 'inherit', stderr: 'inherit' });
-                    yield* run(['dotnet', 'run', '--no-build', '--project', ...buildArgs, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...(ecosystem === 'rhino' ? rhinoArgs : []), ...words], {
-                        cwd: dirname(projectFile),
-                        env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile === 'default' ? (benchHost ?? 'headless') : profile },
-                        stdout: 'inherit',
-                        stderr: 'inherit',
-                    });
-                    const files = yield* fs.glob('**/*-report-full.json', { root: folder }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: `${folder}/**/*-report-full.json` }, node.name)));
-                    return yield* Effect.forEach(files.toSorted(), (rel) => fs.readFileString(join(folder, rel)).pipe(Effect.map((text) => ({ file: join(folder, rel), text, ...(frameworks.length > 1 && { framework }) }))));
-                }),
-            )).flat();
-            yield* decodeBdnFullJson(reports, { ecosystem, suiteName, includeJob: profile === 'simd' }).pipe(Effect.flatMap(gate.check));
+            const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic: paired || profile !== 'default', words, artifact: join(output, 'suite.json'), ...gating });
+            const command = (at: string, framework: string) => {
+                const file = resolve(at, project);
+                return { argv: [file, '--configuration', configuration, '--framework', framework] as const, cwd: dirname(file) };
+            };
+            const build = (at: string) =>
+                noBuild
+                    ? Effect.void
+                    : Effect.forEach(
+                          frameworks,
+                          (framework) => {
+                              const { argv, cwd } = command(at, framework);
+                              return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
+                          },
+                          { discard: true },
+                      );
+            const round = Effect.fnUntraced(function* (at: string, label: string) {
+                const reports = yield* Effect.forEach(
+                    frameworks,
+                    Effect.fnUntraced(function* (framework) {
+                        const folder = join(output, label, framework);
+                        yield* fs.makeDirectory(folder, { recursive: true });
+                        const { argv, cwd } = command(at, framework);
+                        const program = ['dotnet', 'run', '--no-build', '--project', ...argv, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
+                        const invocation = platform === 'darwin' && profile !== 'smoke' ? (['caffeinate', '-dims', ...program] as const) : program;
+                        yield* run(invocation, { cwd, env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
+                        const paths = yield* fs.glob('**/{*-report-full,*-samples-*}.json', { root: folder });
+                        const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf('-samples-')));
+                        yield* grouped.size > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `${folder}/**/*${FULL_REPORT}` }, node.name));
+                        const read = (relative: string) => {
+                            const file = join(folder, relative);
+                            return Effect.map(fs.readFileString(file), (text) => ({ file, text }));
+                        };
+                        return yield* Effect.forEach(
+                            [...grouped].toSorted(([left], [right]) => left.localeCompare(right)),
+                            Effect.fnUntraced(function* ([prefix, files]) {
+                                const report = `${prefix}${FULL_REPORT}`;
+                                yield* files.includes(report) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name));
+                                const [doc, companions] = yield* Effect.all([
+                                    read(report),
+                                    Effect.forEach(
+                                        files.filter((file) => file !== report),
+                                        read,
+                                    ),
+                                ]);
+                                return { ...doc, companions, ...(frameworks.length > 1 && { framework }) };
+                            }),
+                        );
+                    }),
+                );
+                const measured = yield* decodeBdnFullJson(reports.flat(), { ecosystem, suiteName, includeJob: profile === 'simd' });
+                yield* profile === 'trace'
+                    ? Effect.gen(function* () {
+                          const directory = join(output, label);
+                          const traces = yield* fs.glob('**/*.nettrace', { root: directory });
+                          const populated = yield* Effect.filter(traces, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
+                          yield* traces.length === measured.benchmarks.length && populated.length === traces.length ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty EventPipe traces, found ${populated.length} nonempty of ${traces.length}` }, directory));
+                      })
+                    : Effect.void;
+                return measured;
+            });
+            yield* build(root);
+            return yield* paired
+                ? Effect.gen(function* () {
+                      const projects = Record.values(projectGraph.nodes);
+                      const linked = Reach(
+                          Record.keys(projectGraph.nodes),
+                          Record.values(projectGraph.dependencies).flatMap((edges) => edges.map(({ source, target }) => [source, target] as const)),
+                      );
+                      const builds = linked.reach([node.name]).flatMap((name) => {
+                          const data = projectGraph.nodes[name]?.data;
+                          const technologies: unknown = data?.metadata?.technologies;
+                          const target = data?.targets?.['build'];
+                          return hasCpp(technologies) && technologies.includes('cpp') && target !== undefined ? [{ name, target }] : [];
+                      });
+                      const install = builds.length === 0 ? [] : getPackageManagerCommand(detectPackageManager(root), root).ciInstall.split(' ');
+                      const { tree, sha } = yield* BenchGate.base({ root, ref: baseRef, ...(Array.isArrayNonEmpty(install) && { install }) });
+                      yield* builds.length > 0 && !noBuild
+                          ? Effect.gen(function* () {
+                                const config = configuration.toLowerCase();
+                                const owners = new Map(projects.filter(({ data: { targets } }) => targets?.['configure'] !== undefined).map(({ name, data }) => [data.root, name]));
+                                const configures = yield* Effect.forEach(builds, Effect.fnUntraced(function* ({ name, target: { configurations, defaultConfiguration, options } }) {
+                                    const raw: unknown = { ...options, ...(configurations?.[config] ?? configurations?.[defaultConfiguration ?? '']) };
+                                    const plan = yield* NxWorkspace.decode<typeof NativePlan, unknown>(NativePlan, name)(raw);
+                                    const project = yield* Effect.fromNullishOr(owners.get(plan.tree)).pipe(
+                                        Effect.mapError(() => NxError.of({ _tag: 'Missing', expected: 'Nx configure target for the native dependency tree' }, plan.tree)),
+                                    );
+                                    return plan.presets.map(({ configure }) => targetToTargetString({ project, target: 'configure', configuration: configure }));
+                                }));
+                                yield* Effect.forEach(
+                                    [...new Set(configures.flat()), targetToTargetString({ project: node.name, target: 'build', configuration: config })],
+                                    (target) => run(['node', join(tree, 'node_modules', 'nx', 'bin', 'nx.js'), 'run', target, '--outputStyle=static'], {
+                                        cwd: tree,
+                                        env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: join(tree, '.cache', 'nx', 'workspace-data'), ARTIFACTS_DIR: join(tree, '.artifacts') },
+                                        ...STDIO,
+                                    }),
+                                    { discard: true },
+                                );
+                            })
+                          : build(tree);
+                      const pair = (index: number) => {
+                          const base = round(tree, `base-${index + 1}`);
+                          const head = round(root, `head-${index + 1}`);
+                          return Effect.all(index % 2 === 0 ? { base, head } : { head, base });
+                      };
+                      const first = yield* pair(0);
+                      const rest = yield* Effect.forEach(Array.makeBy(gate.required(first.head, 'paired'), (index) => index).slice(1), pair);
+                      const measured = Array.make(first, ...rest);
+                      const [baseline, candidate] = yield* Effect.all([Suite.merge(Array.map(measured, Struct.get('base'))), Suite.merge(Array.map(measured, Struct.get('head')))]);
+                      yield* gate.compare(new Suite({ ...baseline, host: { platform, arch, ...baseline.host, commit: sha } }), candidate);
+                  })
+                : Effect.gen(function* () {
+                      const first = yield* round(root, 'head-1');
+                      const rest = yield* Effect.forEach(Array.range(1, profile === 'default' && gating.baselinesDir !== undefined ? gate.required(first, 'stored') : 1).slice(1), (index) => round(root, `head-${index}`));
+                      yield* Suite.merge(Array.make(first, ...rest)).pipe(Effect.flatMap(gate.check));
+                  });
         },
     ),
     { runnable },

@@ -17,8 +17,8 @@ public sealed class SessionTests {
     }
 
     [Fact]
-    public Task ConcurrentCallersEachRunOnTheMainThread() =>
-        Gen.Int[2, 16].SampleAsync(static async callers =>
+    public Task ConcurrentCallersEachRunOnTheMainThread()
+        => Gen.Int[2, 16].SampleAsync(static async callers =>
             Assert.All(
                 await Task.WhenAll(Enumerable.Range(0, callers).Select(static _ => Task.Run(static () => RhinoHost.RunAsync(IO.lift(static () => RhinoApp.IsOnMainThread).OnUiThread())))),
                 Assert.True));
@@ -28,6 +28,6 @@ public sealed class SessionTests {
     [Fact]
     public async Task ExceptionOnTheMainThreadReturnsAsTheRunFailure() {
         InvalidOperationException thrown = new(nameof(ExceptionOnTheMainThreadReturnsAsTheRunFailure));
-        Assert.Same(thrown, ((await IO.lift(Unit () => throw thrown).OnUiThread().RequireFailureAsync()).Single<Error>()).ToException());
+        Assert.Same(thrown, (await IO.lift(Unit () => throw thrown).OnUiThread().RequireFailureAsync()).Single<Error>().ToException());
     }
 }

@@ -21,8 +21,8 @@ public sealed record Span(string Text) {
 
     public static Span FromString(string text) => new(text);
 
-    public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets) =>
-        runs.Zip(runs.Scan(0, static (start, run) => start + run.Text.Length)).Bind(held =>
+    public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets)
+        => runs.Zip(runs.Scan(0, static (start, run) => start + run.Text.Length)).Bind(held =>
             toSeq(held.Second.Cons(toSeq(offsets.Filter(at => at > held.Second && at < held.Second + held.First.Text.Length).Distinct().Order())).Add(held.Second + held.First.Text.Length)
                 .AsIterable().Window(2, cut => held.First with { Text = held.First.Text[(cut[0] - held.Second)..(cut[1] - held.Second)] })))
             .Filter(static piece => piece.Text.Length > 0);
@@ -53,8 +53,8 @@ public sealed record TextFace : Monoid<TextFace> {
     public Option<char> Replacement { get; init; }
     public Option<TextDirection> Direction { get; init; }
 
-    public TextFace Combine(TextFace rhs) =>
-        new() {
+    public TextFace Combine(TextFace rhs)
+        => new() {
             Family = rhs.Family | Family,
             Weight = rhs.Weight | Weight,
             Width = rhs.Width | Width,

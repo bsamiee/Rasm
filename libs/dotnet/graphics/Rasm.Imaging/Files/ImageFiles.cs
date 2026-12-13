@@ -69,40 +69,40 @@ public abstract partial record ImageFile {
     public abstract IO<Unit> Write(FileMetadata metadata, Stream stream);
 
     public sealed record Raster(PixelFrame Frame, Option<ColorEncoding> Encoding, bool Alpha, RasterCodec Codec) : ImageFile {
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            (from image in use(() => new SixLabors.ImageSharp.Image<RgbaVector>(Frame.Extent.Width, Frame.Extent.Height))
-             let coded = Codec.Switch<Raster, (IImageEncoder Encoder, bool Alpha, Option<ColorEncoding> Profile)>(
-                 this,
-                 png: static (file, png) => (
-                     new PngEncoder { BitDepth = png.Wide ? PngBitDepth.Bit16 : PngBitDepth.Bit8, ColorType = file.Alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb },
-                     file.Alpha,
-                     file.Encoding),
-                 jpeg: static (file, jpeg) => (new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, false, file.Encoding.Filter(_ => jpeg.Color.Profiled)))
-             from described in IO.lift(() => {
-                 ExifProfile exif = new();
-                 exif.SetValue(ExifTag.Software, metadata.Software);
-                 exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
-                 exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
-                 Seq(ExifTag.XResolution, ExifTag.YResolution).Iter(tag => exif.SetValue(tag, new SixLabors.ImageSharp.Rational(metadata.Density)));
-                 exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
-                 exif.SetValue(ExifTag.ColorSpace, Encoding.Exists(static held => held.Gamut == Gamut.StandardRgb && held.Transfer == Transfer.Gamma.Srgb) ? (ushort)1 : ushort.MaxValue);
-                 image.Metadata.HorizontalResolution = metadata.Density;
-                 image.Metadata.VerticalResolution = metadata.Density;
-                 image.Metadata.ExifProfile = exif;
-                 coded.Profile.Bind(held => held.Icc(metadata.Created)).Iter(icc => image.Metadata.IccProfile = icc);
-                 coded.Profile.Bind(static held => held.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
-                 image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
-                 Range(0, image.Height).Iter(y => CopyRow(Frame, coded.Alpha, y, MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span)));
-             })
-             from saved in IO.liftAsync(environment => image.SaveAsync(stream, coded.Encoder, environment.Token).ToUnit())
-             select saved)
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream)
+            => (from image in use(() => new SixLabors.ImageSharp.Image<RgbaVector>(Frame.Extent.Width, Frame.Extent.Height))
+                let coded = Codec.Switch<Raster, (IImageEncoder Encoder, bool Alpha, Option<ColorEncoding> Profile)>(
+                    this,
+                    png: static (file, png) => (
+                        new PngEncoder { BitDepth = png.Wide ? PngBitDepth.Bit16 : PngBitDepth.Bit8, ColorType = file.Alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb },
+                        file.Alpha,
+                        file.Encoding),
+                    jpeg: static (file, jpeg) => (new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, false, file.Encoding.Filter(_ => jpeg.Color.Profiled)))
+                from described in IO.lift(() => {
+                    ExifProfile exif = new();
+                    exif.SetValue(ExifTag.Software, metadata.Software);
+                    exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
+                    exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
+                    Seq(ExifTag.XResolution, ExifTag.YResolution).Iter(tag => exif.SetValue(tag, new SixLabors.ImageSharp.Rational(metadata.Density)));
+                    exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
+                    exif.SetValue(ExifTag.ColorSpace, Encoding.Exists(static held => held.Gamut == Gamut.StandardRgb && held.Transfer == Transfer.Gamma.Srgb) ? (ushort)1 : ushort.MaxValue);
+                    image.Metadata.HorizontalResolution = metadata.Density;
+                    image.Metadata.VerticalResolution = metadata.Density;
+                    image.Metadata.ExifProfile = exif;
+                    coded.Profile.Bind(held => held.Icc(metadata.Created)).Iter(icc => image.Metadata.IccProfile = icc);
+                    coded.Profile.Bind(static held => held.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
+                    image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
+                    Range(0, image.Height).Iter(y => CopyRow(Frame, coded.Alpha, y, MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span)));
+                })
+                from saved in IO.liftAsync(environment => image.SaveAsync(stream, coded.Encoder, environment.Token).ToUnit())
+                select saved)
                 .Bracket()
                 | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
     }
 
     public sealed record Tiff(PixelFrame Frame, OutputDepth Depth, Option<ColorEncoding> Encoding, bool Alpha) : ImageFile {
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            Scanlines(stream, Frame, Depth, Alpha, metadata, RgbFields(Depth, Encoding, metadata), []);
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream)
+            => Scanlines(stream, Frame, Depth, Alpha, metadata, RgbFields(Depth, Encoding, metadata), []);
     }
 
     public sealed record Dng(PixelFrame Frame, Gamut Gamut, string CameraModel, Option<float> Exposure, Option<Length> FocalLength, Option<float> Aperture) : ImageFile {
@@ -112,8 +112,8 @@ public abstract partial record ImageFile {
             new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
         ];
 
-        public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            IO.lift(Fault.Unless(
+        public override IO<Unit> Write(FileMetadata metadata, Stream stream)
+            => IO.lift(Fault.Unless(
                 Exposure.ForAll(static stops => float.Abs(stops) < int.MaxValue) && FocalLength.ForAll(static focal => (double)focal.Millimeters is >= 0d and < int.MaxValue) && Aperture.ForAll(static stop => stop is >= 0f and < int.MaxValue),
                 ImagingReason.Range, (Exposure, FocalLength, Aperture)))
             .Bind(_ => Scanlines(stream, Frame, OutputDepth.Float32, alpha: false, metadata, [
@@ -135,35 +135,35 @@ public abstract partial record ImageFile {
 
     public static ColorEncoding ReadEncoding { get; } = new(Gamut.StandardRgb, Transfer.Gamma.Srgb);
 
-    public static IO<PixelFrame> Read(string path, Option<string> layer = default) =>
-        use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
+    public static IO<PixelFrame> Read(string path, Option<string> layer = default)
+        => use(() => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
             .Bind(stream => iff(IO.lift(() => Claimed(stream)), Loaded(stream, layer), Decoded(stream, path)).As())
             .Bracket()
             | @catch(static error => error.IsExceptional, error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
     // --- [RASTER]
 
-    private static IO<PixelFrame> Decoded(Stream stream, string path) =>
-        (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding, stream, environment.Token))
-         from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
-         from image in iff(
-             toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
-                 frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
-             Tagged(stream, path),
-             use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))).As()
-         from source in IO.lift(Source(image.Metadata, path))
-         from target in IO.lift(ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer)))
-         from converted in IO.lift(() => source.Iter(profile => Converted(image, new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))))
-         from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
-         from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
-         select new PixelFrame(Point.Empty, size, size, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))
+    private static IO<PixelFrame> Decoded(Stream stream, string path)
+        => (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding, stream, environment.Token))
+            from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
+            from image in iff(
+                toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
+                    frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
+                Tagged(stream, path),
+                use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))).As()
+            from source in IO.lift(Source(image.Metadata, path))
+            from target in IO.lift(ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer)))
+            from converted in IO.lift(() => source.Iter(profile => Converted(image, new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))))
+            from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
+            from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
+            select new PixelFrame(Point.Empty, size, size, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))
             .Bracket()
             | @catch(
                 static error => error.HasException<SixLabors.ImageSharp.UnknownImageFormatException>() || error.HasException<NotSupportedException>(),
                 error => IO.fail<PixelFrame>(Fault.Of(ImagingReason.UnknownFormat, path, inner: error)));
 
-    private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Tagged(Stream stream, string path) =>
-        use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))
+    private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Tagged(Stream stream, string path)
+        => use(IO.lift(() => Optional(BitMiracle.LibTiff.Classic.Tiff.ClientOpen(path, "r", stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, path))))
             .Bind(tiff => tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt() switch {
                 16 => Floated<Half>(tiff, path),
                 32 => Floated<float>(tiff, path),
@@ -196,7 +196,7 @@ public abstract partial record ImageFile {
                        from left in Enumerable.Sequence(0, width - 1, block.Across)
                        from plane in Enumerable.Range(0, samples / interleaved)
                        select (Top: top, Left: left, Plane: plane, Index: block.At(left, top, (short)plane), Rows: int.Min(block.Down, height - top), Count: int.Min(block.Across, width - left)))
-                   .TraverseM(at =>
+                   .FoldM(unit, (_, at) =>
                        from live in guard(!token.IsCancellationRequested, Errors.Cancelled).ToFin()
                        from filled in Fault.Unless(block.Read(at.Index, bytes) >= 0, ImagingReason.Refused, path, at.Index)
                        select lanes.Filter(lane => lane.Sample / interleaved == at.Plane).Iter(lane => Range(0, at.Rows).Iter(row => Tensor.ConvertTruncating(
@@ -219,14 +219,14 @@ public abstract partial record ImageFile {
 
     private static DecoderOptions Decoding { get; } = new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = ColorProfileHandling.Preserve };
 
-    private static Fin<Option<IccProfile>> Source(ImageMetadata metadata, string path) =>
-        Optional(metadata.CicpProfile)
+    private static Fin<Option<IccProfile>> Source(ImageMetadata metadata, string path)
+        => Optional(metadata.CicpProfile)
             .Traverse(cicp => ColorEncoding.Of(cicp).Bind(encoding => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, (path, encoding.Transfer)))))
             .As()
             .Map(found => found | Optional(metadata.IccProfile));
 
-    private static void Converted(SixLabors.ImageSharp.Image<RgbaVector> image, ColorProfileConverter converter) =>
-        Range(0, image.Height).Iter(y => {
+    private static void Converted(SixLabors.ImageSharp.Image<RgbaVector> image, ColorProfileConverter converter)
+        => Range(0, image.Height).Iter(y => {
             Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span);
             using SpanOwner<Rgb> colors = SpanOwner<Rgb>.Allocate(row.Length);
             Rgb.FromScaledVector4(row, colors.Span);
@@ -236,12 +236,12 @@ public abstract partial record ImageFile {
 
     // --- [WRITING]
 
-    private static Fin<PixelFrame> Canvas(Seq<PixelFrame> frames, bool windowed) =>
-        from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.NoSamples, frames.Count))
-        from matched in frames.Map(static (frame, index) => (Frame: frame, Index: index))
-            .Traverse(entry => Fault.Unless(entry.Frame.Extent == canvas.Extent && (!windowed || entry.Frame.Window == canvas.Window), ImagingReason.Mismatch, (entry.Frame.Window, entry.Frame.Extent), entry.Index))
-            .As()
-        select canvas;
+    private static Fin<PixelFrame> Canvas(Seq<PixelFrame> frames, bool windowed)
+        => from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.NoSamples, frames.Count))
+           from matched in frames.Map(static (frame, index) => (Frame: frame, Index: index))
+               .Traverse(entry => Fault.Unless(entry.Frame.Extent == canvas.Extent && (!windowed || entry.Frame.Window == canvas.Window), ImagingReason.Mismatch, (entry.Frame.Window, entry.Frame.Extent), entry.Index))
+               .As()
+           select canvas;
 
     private static void CopyRow(PixelFrame frame, bool alpha, int y, Span<Vector4> line) {
         Rectangle visible = Rectangle.Intersect(frame.Window, new Rectangle(0, y, frame.Extent.Width, 1));
@@ -283,7 +283,7 @@ public abstract partial record ImageFile {
                 from pixels in use(() => MemoryOwner<Vector4>.Allocate(frame.Extent.Width))
                 from samples in use(() => MemoryOwner<float>.Allocate(channels * frame.Extent.Width))
                 let segment = line.DangerousGetArray()
-                from written in IO.lift(Fin<Seq<Unit>> (environment) => toSeq(Range(0, frame.Extent.Height)).TraverseM(y => {
+                from written in IO.lift(Fin<Unit> (environment) => toSeq(Range(0, frame.Extent.Height)).FoldM(unit, (_, y) => {
                     CopyRow(frame, alpha, y, pixels.Span);
                     MemoryMarshal.Cast<Vector4, float>(pixels.Span).AsSpan2D(frame.Extent.Width, 4)[.., ..channels].CopyTo(samples.Span.AsSpan2D(frame.Extent.Width, channels));
                     depth.Encode(samples.Span, line.Span);

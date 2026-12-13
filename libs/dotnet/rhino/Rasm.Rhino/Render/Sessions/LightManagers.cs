@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Rasm.Rhino.Objects;
 using Rhino;
 using Rhino.Render;
@@ -20,15 +22,6 @@ public sealed record LightManagerDefinition(Func<RhinoDoc, IO<Seq<EngineLight>>>
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSelf : DefinedLightManager<TSelf>, IDefined<LightManagerDefinition> {
-
-    // --- [SLOTS]
-
-    private static readonly Atom<Option<DefinedLightManager<TSelf>>> s_constructed = Atom(Option<DefinedLightManager<TSelf>>.None);
-
-    protected DefinedLightManager() => s_constructed.Swap(_ => Some(this));
-
-    public static IO<DefinedLightManager<TSelf>> Present
-        => IO.lift(static () => s_constructed.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TSelf).Name)));
 
     // --- [IDENTITY]
 
@@ -126,4 +119,18 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
             Light? none = null;
             OnCustomLightEvent(doc, change, ref none);
         });
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class LightManagerRegistration {
+    extension(LightManagerSupport) {
+        public static IO<T> Registered<T>() where T : LightManagerSupport
+            => IO.lift(static () => Optional(Providers(owner: null)
+                .Where(static row => row.Value is T).OrderByDescending(static row => row.Key).FirstOrDefault().Value as T)
+                .ToFin(Fault.Of(RhinoReason.Missing, typeof(T)))).OnUiThread();
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "g_all_providers")]
+    private static extern ref Dictionary<int, LightManagerSupport> Providers(LightManagerSupport? owner);
 }

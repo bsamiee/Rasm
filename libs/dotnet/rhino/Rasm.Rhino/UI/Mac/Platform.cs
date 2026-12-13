@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreAnimation;
@@ -41,14 +43,25 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     // --- [FONTS]
 
-    private readonly AtomHashMap<(float Size, bool Bold), Font> _faces = AtomHashMap<(float Size, bool Bold), Font>();
+    private readonly Dictionary<(float Size, bool Bold), Font?> _faces = [];
 
     public IO<Unit> Digits(Control control)
-        => IO.lift(() => Optional(control as CommonControl).Iter(common => common.Font = _faces.FindOrAdd((common.Font.Size, common.Font.Bold), () => {
-            Font.IHandler face = Platform.Instance.Create<Font.IHandler>();
-            ((WidgetHandler<NSFont, Font>)face).Control = Conversions.Required(NSFont.MonospacedDigitSystemFontOfSize(common.Font.Size, common.Font.Bold ? NSFontWeight.Bold : NSFontWeight.Regular)).ThrowIfFail();
-            return new Font(face);
-        })));
+        => IO.lift(() => Optional(control as CommonControl).Iter(common => {
+            (float size, bool bold) = (common.Font.Size, common.Font.Bold);
+            ref Font? cached = ref CollectionsMarshal.GetValueRefOrAddDefault(_faces, (size, bold), out _);
+            if (cached is { } available)
+            {
+                common.Font = available;
+                return;
+            }
+
+            Font.IHandler handler = Platform.Instance.Create<Font.IHandler>();
+            ((WidgetHandler<NSFont, Font>)handler).Control = Conversions.Required(
+                NSFont.MonospacedDigitSystemFontOfSize(size, bold ? NSFontWeight.Bold : NSFontWeight.Regular)).ThrowIfFail();
+            Font created = new(handler);
+            cached = created;
+            common.Font = created;
+        })).OnUiThread();
 
     // --- [FRAMES]
 
@@ -58,10 +71,10 @@ internal sealed class AppKitPlatform : IHostPlatform {
             NSWindow window => window.ContentView,
             _ => null,
         }))
-        from relay in use(() => new NSMenuItem("", (sender, _) => Session.Run(IO.lift(() => Conversions.Required(sender as CADisplayLink).Map(ticked => ticked.Paused = !tick(Duration.FromSeconds(ticked.TargetTimestamp)))))))
-        from link in use(IO.lift(() => (Conversions.Required(relay.Target), Conversions.Required(relay.Action)).Apply((target, action) => host.GetDisplayLink(target, action)).As()), static held => Products.Each(Seq(IO.lift(held.Invalidate), IO.lift(held.Dispose))).Map(unit))
-        from scheduled in IO.lift(() => link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common))
-        select fun((bool running) => IO.lift(() => { link.Paused = !running; }));
+           from relay in use(() => new NSMenuItem("", (sender, _) => Session.Run(IO.lift(() => Conversions.Required(sender as CADisplayLink).Map(ticked => ticked.Paused = !tick(Duration.FromSeconds(ticked.TargetTimestamp)))))))
+           from link in use(IO.lift(() => (Conversions.Required(relay.Target), Conversions.Required(relay.Action)).Apply((target, action) => host.GetDisplayLink(target, action)).As()), static held => Products.Each(Seq(IO.lift(held.Invalidate), IO.lift(held.Dispose))).Map(unit))
+           from scheduled in IO.lift(() => link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common))
+           select fun((bool running) => IO.lift(() => { link.Paused = !running; }));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

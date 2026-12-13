@@ -10,7 +10,7 @@ internal import Encoding
 public import Foundation
 internal import Host
 internal import IOKit.hidsystem
-internal import PrivateSPI
+internal import MacOSSPI
 internal import Processes
 internal import System
 internal import Applications

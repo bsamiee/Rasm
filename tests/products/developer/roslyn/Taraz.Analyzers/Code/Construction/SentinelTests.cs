@@ -121,6 +121,14 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
             internal static string Read(string key) => Lookup(key, defaultValue: "");
             internal static void Log(string label = "") { }
             internal static string Spliced(string? text) => $"[{text ?? ""}]";
+            internal static string Qualified(Option<string> name, string channel) {
+                string prefix = name.Match(Some: static value => value + ".", None: static () => "");
+                return prefix + channel;
+            }
+            internal static string Leaked(Option<string> name, string channel, bool qualify) {
+                string prefix = {|#3:name.Match(Some: static value => value + ".", None: static () => "")|};
+                return qualify ? prefix + channel : prefix;
+            }
             internal static string Host(Option<string> text) => text.IfNone("");
             internal static int Named(string? text) => (text ?? "none").Length;
             internal static void Trace([CallerMemberName] string member = "") { }
@@ -129,7 +137,8 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
         """,
         s_reported.WithLocation(0).WithArguments("text ?? \"\"", "\"\""),
         s_reported.WithLocation(1).WithArguments("""text.IfNone("")""", "\"\""),
-        s_reported.WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""));
+        s_reported.WithLocation(2).WithArguments("""text.Match(None: () => "", Some: value => value.Trim())""", "() => \"\""),
+        s_reported.WithLocation(3).WithArguments("""name.Match(Some: static value => value + ".", None: static () => "")""", "static () => \"\""));
 
     [Fact]
     public Task ReportsDefaultsDecodedAsAbsenceAndKeepsActualDefaultValues() => VerifyAnalyzerAsync(

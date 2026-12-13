@@ -47,13 +47,13 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
         return Drawn(culture, toSeq(Range(0, Lines.Count)).Filter(line => !hidden.Contains(line)).Map(static line => Some(line)), None);
     }
 
-    internal static System.Range Clamped(System.Range range, int length) =>
-        int.Clamp(range.Start.GetOffset(length), 0, length) switch { var start => start..int.Clamp(range.End.GetOffset(length), start, length) };
+    internal static System.Range Clamped(System.Range range, int length)
+        => int.Clamp(range.Start.GetOffset(length), 0, length) switch { var start => start..int.Clamp(range.End.GetOffset(length), start, length) };
 
     internal static Seq<int> Spanned(System.Range lines) => lines.End.Value > lines.Start.Value ? toSeq(Range(lines.Start.Value, lines.End.Value - lines.Start.Value)) : [];
 
-    internal static View Number(Option<int> number, int count, CultureInfo culture) =>
-        new View.Overlay(new View.Text([count.ToString(culture)]) { Opacity = Fraction.MinValue }, number.Map(at => (View)new View.Text([at.ToString(culture)]) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }).ToSeq());
+    internal static View Number(Option<int> number, int count, CultureInfo culture)
+        => new View.Overlay(new View.Text([count.ToString(culture)]) { Opacity = Fraction.MinValue }, number.Map(at => (View)new View.Text([at.ToString(culture)]) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }).ToSeq());
 
     // --- [ROWS]
 
@@ -120,8 +120,8 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
 public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(System.Range Original, System.Range Modified)> Hunks) {
     public View Drawn(CultureInfo culture) {
         (int originals, int modifieds) = (Original.Lines.Count, Modified.Lines.Count);
-        static Seq<(Option<int> Left, Option<int> Right)> Paired(System.Range left, System.Range right) =>
-            toSeq(CodeView.Spanned(left).Map(static line => Some(line)).ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
+        static Seq<(Option<int> Left, Option<int> Right)> Paired(System.Range left, System.Range right)
+            => toSeq(CodeView.Spanned(left).Map(static line => Some(line)).ZipLongest(CodeView.Spanned(right).Map(static line => Some(line)), static (from, to) => (Left: from, Right: to)));
         Seq<(System.Range Original, System.Range Modified)> ordered = toSeq(Hunks
             .Map(hunk => (Original: CodeView.Clamped(hunk.Original, originals), Modified: CodeView.Clamped(hunk.Modified, modifieds)))
             .OrderBy(static hunk => hunk.Original.Start.Value)
@@ -142,8 +142,8 @@ public sealed record Diff(Key Key, CodeView Original, CodeView Modified, Seq<(Sy
         }.Grown;
     }
 
-    private CodeView Changed(CodeView side, Func<(System.Range Original, System.Range Modified), System.Range> lines, StyleState change) =>
-        side with { Decorations = side.Decorations + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Clamped(lines(hunk), side.Lines.Count))).Map(line => new Decoration(line) { States = [change] }) };
+    private CodeView Changed(CodeView side, Func<(System.Range Original, System.Range Modified), System.Range> lines, StyleState change)
+        => side with { Decorations = side.Decorations + Hunks.Bind(hunk => CodeView.Spanned(CodeView.Clamped(lines(hunk), side.Lines.Count))).Map(line => new Decoration(line) { States = [change] }) };
 }
 
 public sealed record Document(string Text) {
@@ -163,8 +163,8 @@ public sealed record Document(string Text) {
 
     private const string Bullet = "•";
 
-    private View.Flex Stacked(ContainerBlock container, CultureInfo culture) =>
-        new(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => block switch {
+    private View.Flex Stacked(ContainerBlock container, CultureInfo culture)
+        => new(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => block switch {
             HeadingBlock heading => new View.Text(Inlines(heading.Inline)) { Role = heading.Level > 1 ? StyleRole.Headline : StyleRole.Title, Accessible = new Accessible { Role = AccessRole.Heading } },
             ParagraphBlock paragraph => new View.Text(Inlines(paragraph.Inline)) { Width = Sizing.Grow.Unit },
             CodeBlock code => Fenced(code),
@@ -216,8 +216,8 @@ public sealed record Document(string Text) {
 
     private Seq<Span> Inlines(ContainerInline? container) => Optional(container).Map(held => Inlined(held, new Span(""))).IfNone([]);
 
-    private Seq<Span> Inlined(ContainerInline container, Span style) =>
-        toSeq(container.AsEnumerable()).Bind(inline => inline switch {
+    private Seq<Span> Inlined(ContainerInline container, Span style)
+        => toSeq(container.AsEnumerable()).Bind(inline => inline switch {
             LiteralInline literal => Seq(style with { Text = literal.Content.ToString() }),
             CodeInline code => Seq(style with { Text = code.Content, Role = StyleRole.Code }),
             EmphasisInline emphasis => Inlined(emphasis, style with { Role = emphasis.DelimiterCount > 1 ? StyleRole.Strong : StyleRole.Emphasis }),
@@ -230,6 +230,6 @@ public sealed record Document(string Text) {
             _ => Seq<Span>(),
         });
 
-    private Span Linked(Span style, string? url) =>
-        Uri.TryCreate(url, UriKind.RelativeOrAbsolute, out Uri? uri) ? style with { Role = StyleRole.Link, Part = Followed.Map(followed => (Part)new Part.Press(_ => followed(uri))) } : style;
+    private Span Linked(Span style, string? url)
+        => Uri.TryCreate(url, UriKind.RelativeOrAbsolute, out Uri? uri) ? style with { Role = StyleRole.Link, Part = Followed.Map(followed => (Part)new Part.Press(_ => followed(uri))) } : style;
 }

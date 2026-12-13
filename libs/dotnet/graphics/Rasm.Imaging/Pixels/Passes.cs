@@ -49,8 +49,8 @@ public sealed record PixelTable {
 
     public static PixelTable Row(ReadOnlySpan<Vector4> texels) => new([.. texels], texels.Length);
 
-    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width) =>
-        Fault.Unless(width > 0 && texels.Length > 0 && texels.Length % width is 0, ImagingReason.Miscounted, (width, texels.Length))
+    public static Fin<PixelTable> Validated(ImmutableArray<Vector4> texels, int width)
+        => Fault.Unless(width > 0 && texels.Length > 0 && texels.Length % width is 0, ImagingReason.Miscounted, (width, texels.Length))
             .Map(_ => new PixelTable(texels, width));
 
     public bool Equals([NotNullWhen(true)] PixelTable? other) => other is not null && Width == other.Width && Texels.AsSpan().SequenceEqual(other.Texels.AsSpan());
@@ -62,8 +62,8 @@ public record PixelKernel(Assembly Library, string Entry, ReadOnlyMemory<byte> P
     public Seq<PixelTable> Tables { get; init; } = [];
     public long Taps { get; init; } = 1L;
 
-    public virtual bool Equals([NotNullWhen(true)] PixelKernel? other) =>
-        other is not null
+    public virtual bool Equals([NotNullWhen(true)] PixelKernel? other)
+        => other is not null
         && (EqualityContract, Library, Entry, Taps, Tables) == (other.EqualityContract, other.Library, other.Entry, other.Taps, other.Tables)
         && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
@@ -118,8 +118,8 @@ public abstract partial class PixelPass {
 
     public PixelPass Straight => new Positional(this, new PositionalOperation.Unpremultiply()).Opaque;
 
-    public PixelPass WithAlpha(PixelPass source) =>
-        new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
+    public PixelPass WithAlpha(PixelPass source)
+        => new Positional(this, new PositionalOperation.Channels(source, ChannelSource.InputRed, ChannelSource.InputGreen, ChannelSource.InputBlue, ChannelSource.SourceAlpha));
 
     public PixelPass Recolored(PixelPass color) => new Positional(color.WithAlpha(this), new PositionalOperation.Premultiply());
 

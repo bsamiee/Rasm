@@ -14,6 +14,8 @@ internal static partial class RhinoPlatform {
 
     // --- [LIFETIME]
 
+    internal static partial string? AlertLog => null;
+
     internal static partial IDisposable? Prepare(string application, string scratchPrefix, string hostKind) {
         Resolver.Initialize(new FileInfo(application) switch {
             { Exists: false } => throw new FileNotFoundException("Rhino core DLL is missing.", application),
@@ -43,22 +45,25 @@ internal static partial class RhinoPlatform {
     private const uint AllInput = 0x04FF;
     private const uint InputAvailable = 0x0004;
     private const uint Completed = 0x0000;
-    private const uint Queued = Completed + 1;
+    private const uint Queued = Completed + 1u;
     private const uint Drained = 0x0102;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static partial void Pump(RhinoCore core, Task work, string hostKind) =>
-        _ = Monad.recur<IO, bool, Unit>(true, idle =>
-            IO.lift(() => Wait(1, ((IAsyncResult)work).AsyncWaitHandle.SafeWaitHandle.DangerousGetHandle(), idle ? 0u : Infinite, AllInput, InputAvailable)).Bind(signal => signal switch {
-                Completed => IO.pure(Next.Done<bool, Unit>(unit)),
+    internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
+        using WaitHandle completed = ((IAsyncResult)work).AsyncWaitHandle;
+        nint handle = completed.SafeWaitHandle.DangerousGetHandle();
+        _ = Monad.recur<IO, uint, Unit>(0u, milliseconds =>
+            IO.lift(() => Wait(count: 1u, in handle, milliseconds, AllInput, InputAvailable)).Bind(signal => signal switch {
+                Completed => IO.pure(Next.Done<uint, Unit>(unit)),
                 Queued => IO.lift(() => {
                     _ = core.DoEvents();
                     Eto.Forms.Application.Instance?.RunIteration();
-                    return Next.Loop<bool, Unit>(true);
+                    return Next.Loop<uint, Unit>(0u);
                 }),
-                Drained => IO.lift(() => Next.Loop<bool, Unit>(core.DoIdle())),
+                Drained => IO.lift(() => Next.Loop<uint, Unit>(core.DoIdle() ? 0u : Infinite)),
                 _ => throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Rhino could not wait on window messages and the {hostKind} run."),
             })).As().Run();
+    }
 
     [LibraryImport("user32", EntryPoint = "MsgWaitForMultipleObjectsEx", SetLastError = true)]
     private static partial uint Wait(uint count, in nint handles, uint milliseconds, uint wakeMask, uint flags);
@@ -67,13 +72,13 @@ internal static partial class RhinoPlatform {
 
     internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
 
-    internal static partial void Close(RhinoDoc doc, string hostKind) =>
-        _ = (doc switch {
+    internal static partial void Close(RhinoDoc doc, string hostKind)
+        => _ = (doc switch {
             { IsHeadless: true } => IO.lift(doc.Dispose),
             _ => (from serial in IO.lift(() => {
-                      doc.Modified = false;
-                      return doc.RuntimeSerialNumber;
-                  })
+                doc.Modified = false;
+                return doc.RuntimeSerialNumber;
+            })
                   from replacement in use(static () => RhinoDoc.Create(modelTemplateFileName: null), static replacement => IO.lift(replacement.Dispose))
                   select serial)
                 .Bind(serial => when(RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial),

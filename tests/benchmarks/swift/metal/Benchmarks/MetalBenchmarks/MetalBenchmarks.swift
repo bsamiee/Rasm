@@ -1,4 +1,5 @@
 internal import Benchmark
+internal import BenchmarkSupport
 internal import Effects
 internal import Encoding
 internal import Foundation
@@ -7,7 +8,7 @@ internal import Rendering
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let gpuTime: BenchmarkMetric = .custom("gpuTime")
+private let gpuTime: BenchmarkMetric = .custom("gpu_ns", useScalingFactor: false)
 private let resolutions: [(width: Int, height: Int)] = [(1_920, 1_080), (3_840, 2_160)]
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -20,9 +21,7 @@ private struct Surface {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage private struct MetalBenchmarkError: DomainError {
-    @ErrorReason enum Reason { case rendering(RenderingError) }
-}
+@ErrorStorage private struct MetalBenchmarkError: DomainError { @ErrorReason enum Reason { case rendering(RenderingError) } }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,7 +38,8 @@ private func paths(_ count: Int, width: Int, height: Int) -> [VectorPath] {
             return .cubic(start, start + 0.552_284_8 * (end - center), end + 0.552_284_8 * (start - center), end)
         }
         return VectorPath(
-            segments: segments, fillColor: SIMD4(turn.truncatingRemainder(dividingBy: 1), 0.45, 1 - turn.truncatingRemainder(dividingBy: 1), 0.85), fillRule: index.isMultiple(of: 3) ? .evenOdd : .nonZero)
+            segments: segments, fillColor: SIMD4(turn.truncatingRemainder(dividingBy: 1), 0.45, 1 - turn.truncatingRemainder(dividingBy: 1), 0.85),
+            fillRule: index.isMultiple(of: 3) ? .evenOdd : .nonZero)
     }
 }
 
@@ -79,19 +79,27 @@ private func rasterized(_ scene: VectorSceneData, by renderer: Renderer, into te
     try await MetalBenchmarkError.catching(as: MetalBenchmarkError.Reason.rendering) { () async throws(RenderingError) in try await renderer.run([.vector(scene, into: texture)]) }
 }
 
-private func record(_ metrics: GPUCommitMetrics, in benchmark: Benchmark) { benchmark.measurement(gpuTime, Int(((metrics.gpuEndTime - metrics.gpuStartTime) * 1e9).rounded())) }
+private func record(_ metrics: GPUCommitMetrics, in benchmark: Benchmark) {
+    benchmark.stopMeasurement()
+    let (start, end) = (metrics.gpuStartTime, metrics.gpuEndTime)
+    switch Int(exactly: ((end - start) * 1e9).rounded()) {
+    case let elapsed? where start > 0 && elapsed > 0: benchmark.measurement(gpuTime, elapsed)
+    default: benchmark.error("Metal command produced no valid GPU timestamp interval")
+    }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let benchmarks: @Sendable () -> Void = {
-    Benchmark.defaultConfiguration = .init(metrics: .default + [gpuTime])
+    let measurement = Measurement.current
+    Benchmark.defaultConfiguration = measurement.configuration()
     let effects: [(label: String, effect: any ComputeEffect)] = [
         ("clearGlass", GlassEffect.clearGlass()), ("liquidLens", GlassEffect.liquidLens()), ("dualKawase", BlurEffect.dualKawase()), ("gaussian", BlurEffect.gaussian())
     ]
     resolutions.forEach { width, height in
         let resolution = "\(width)x\(height)"
         effects.forEach { label, effect in
-            Benchmark("ComputeEffect.encode", configuration: .init(tags: ["effect": label, "resolution": resolution])) { benchmark, surface in
+            Benchmark("ComputeEffect.encode", configuration: measurement.configuration(tags: ["effect": label, "resolution": resolution], timing: [gpuTime])) { benchmark, surface in
                 record(try await encoded(effect, on: surface), in: benchmark)
             } setup: {
                 try await surface(width: width, height: height)
@@ -99,12 +107,12 @@ let benchmarks: @Sendable () -> Void = {
         }
         [64, 1_024].forEach { count in
             let tags = ["paths": "\(count)", "resolution": resolution]
-            Benchmark("VectorGeometry.buildScene", configuration: .init(tags: tags)) { benchmark, input in
+            Benchmark("VectorGeometry.buildScene", configuration: .init(tags: tags)) { _, input in
                 blackHole(VectorGeometry.buildScene(paths: input, viewportWidth: UInt32(width), viewportHeight: UInt32(height)))
             } setup: {
                 paths(count, width: width, height: height)
             }
-            Benchmark("Pass.vector", configuration: .init(tags: tags)) { benchmark, fixture in
+            Benchmark("Pass.vector", configuration: measurement.configuration(tags: tags, timing: [gpuTime])) { benchmark, fixture in
                 record(try await rasterized(fixture.scene, by: fixture.target.renderer, into: fixture.target.texture), in: benchmark)
             } setup: {
                 (scene: scene(count, width: width, height: height), target: try target(width: width, height: height))

@@ -48,7 +48,7 @@ describe('stylelint-taraz config', () => {
         expect(result.results[0]?.warnings.map(({ rule }) => rule).toSorted()).toStrictEqual(['color-named', 'color-no-hex', 'taraz/no-raw-token-literals']);
     });
 
-    it('accepts Chrome 158 @function calls alongside stylelint-config-standard while still rejecting invalid values', async () => {
+    it('checks custom function preludes and declaration values alongside stylelint-config-standard', async () => {
         const validResult = await stylelint.lint({
             code: [
                 '@function --step(--n <number>) returns <length> {',
@@ -78,11 +78,11 @@ describe('stylelint-taraz config', () => {
         expect(validResult.results[0]?.warnings).toStrictEqual([]);
 
         const invalidResult = await stylelint.lint({
-            code: ['@layer components {', '    .card {', '        width: bogus-value;', '    }', '}'].join('\n'),
+            code: ['@function --tint(--base <color> --pct <percentage>) returns <color> {', '    result: var(--base);', '}', '', '@layer components {', '    .card {', '        width: bogus-value;', '    }', '}'].join('\n'),
             config: { extends: ['stylelint-config-standard', taraz] },
         });
 
-        expect(invalidResult.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['declaration-property-value-no-unknown']);
+        expect(invalidResult.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['at-rule-prelude-no-invalid', 'declaration-property-value-no-unknown']);
     });
 
     it('tracks style() custom property reads in patched projectwallace/no-unused-custom-properties', async () => {

@@ -202,22 +202,22 @@ file sealed class FrameBufferConduit(Action<Size, ReadOnlySpan<byte>> read) : Di
 public static class Conduits {
     public static IO<Unit> Enable(ConduitDefinition definition, RedrawPolicy redraw)
         => from scope in IO.env
-        from shown in IO.lift(static () => Atom(HashSet<Guid>()))
-        from slots in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-        from made in definition.Channels.TraverseM(channel => channel.Attach(definition, viewport => Shows(definition.Binding, shown.Value, viewport))).As()
-        let conduits = made.Somes().Map(conduit => Filtered(conduit, definition)).Strict()
-        from released in Products.Released(() => conduits.Iter(static conduit => conduit.Enabled = false))
-        let refresh = Redrawn(definition.Binding, redraw, Rebound(definition, conduits, shown, slots)).Scoped(scope)
-        from watched in definition.Binding.Switch(
-            refresh,
-            everywhere: static (_, _) => IO.pure(unit),
-            bound: static (updated, bound) => ViewsChanged(bound.Document).Attach(_ => updated))
-        from changed in definition.Looks.Traverse(looks =>
-            Subscriptions.Changed(looks).Attach(_ => refresh)
-            >> SelectionChanged(definition.Binding).Attach(_ =>
-                when(looks.Value.Exists(static look => look.Scope.Selection is not ObjectSelection.Any && !look.Effects.IsEmpty), refresh).As())).As()
-        from installed in refresh
-        select unit;
+           from shown in IO.lift(static () => Atom(HashSet<Guid>()))
+           from slots in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           from made in definition.Channels.TraverseM(channel => channel.Attach(definition, viewport => Shows(definition.Binding, shown.Value, viewport))).As()
+           let conduits = made.Somes().Map(conduit => Filtered(conduit, definition)).Strict()
+           from released in Products.Released(() => conduits.Iter(static conduit => conduit.Enabled = false))
+           let refresh = Redrawn(definition.Binding, redraw, Rebound(definition, conduits, shown, slots)).Scoped(scope)
+           from watched in definition.Binding.Switch(
+               refresh,
+               everywhere: static (_, _) => IO.pure(unit),
+               bound: static (updated, bound) => ViewsChanged(bound.Document).Attach(_ => updated))
+           from changed in definition.Looks.Traverse(looks =>
+               Subscriptions.Changed(looks).Attach(_ => refresh)
+               >> SelectionChanged(definition.Binding).Attach(_ =>
+                   when(looks.Value.Exists(static look => look.Scope.Selection is not ObjectSelection.Any && !look.Effects.IsEmpty), refresh).As())).As()
+           from installed in refresh
+           select unit;
 
     private static HostEvent<Unit> ViewsChanged(RhinoDoc document)
         => Subscriptions.Merged(
@@ -288,47 +288,48 @@ public static class Conduits {
 
     private static IO<Unit> Hosted(ConduitDefinition definition, uint document, Seq<Guid> ports, bool exclusive)
         => from looks in IO.lift(() => definition.Looks.Map(static held => held.Value).IfNone([]))
-        let lists = definition.Channels.Choose(static channel => Optional(channel.Widget))
-        let configured = definition.Lighting.IsSome || !definition.Clipping.IsEmpty || definition.Depth.IsSome || !looks.IsEmpty
-        let requests = lists.IsEmpty
-            ? configured ? Seq((List: (ShownWidget?)null, Configured: true)) : Seq<(ShownWidget? List, bool Configured)>()
-            : lists.Map(static (list, index) => (List: (ShownWidget?)list, Configured: index is 0))
-        from added in requests.IsEmpty
-            ? IO.pure(unit)
-            : OperatingSystem.IsMacOS()
-                ? requests.TraverseM(row => Added(row.List, definition, row.Configured, looks, document, ports, exclusive)).As().Map(unit)
-                : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(ConduitDefinition)))
-        select unit;
+           let lists = definition.Channels.Choose(static channel => Optional(channel.Widget))
+           let configured = definition.Lighting.IsSome || !definition.Clipping.IsEmpty || definition.Depth.IsSome || !looks.IsEmpty
+           let requests = lists.IsEmpty
+               ? configured ? Seq((List: (ShownWidget?)null, Configured: true)) : Seq<(ShownWidget? List, bool Configured)>()
+               : lists.Map(static (list, index) => (List: (ShownWidget?)list, Configured: index is 0))
+           from added in requests.IsEmpty
+               ? IO.pure(unit)
+               : OperatingSystem.IsMacOS()
+                   ? requests.TraverseM(row => Added(row.List, definition, row.Configured, looks, document, ports, exclusive)).As().Map(unit)
+                   : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(ConduitDefinition)))
+           select unit;
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<rasm_rhino_handle> Added(ShownWidget? list, ConduitDefinition settings, bool configured, Seq<ObjectLook> looks, uint document, Seq<Guid> ports, bool exclusive)
         => Native.Acquire((document, ports), (session, attached) => {
             Option<(Seq<Light> Lights, DisplayPipelineAttributes.LightingSchema Scheme)> lighting = configured ? settings.Lighting : None;
-            using SimpleArrayGeometryPointer lights = new(lighting.Map(static value => value.Lights).IfNone([]));
+            using SimpleArrayGeometryPointer? lights = lighting.Map(static value => new SimpleArrayGeometryPointer(value.Lights)).ValueUnsafe();
             Seq<Plane> clipping = configured ? settings.Clipping : [];
             Option<Interval> depth = configured ? settings.Depth : None;
             Interval range = depth.IfNone(default(Interval));
-            (ObjectScope Scope, rasm_rhino_look_effect[] Effects)[] lowered = configured
-                ? [.. looks.Select(static look => (look.Scope, Effects: (rasm_rhino_look_effect[])[.. look.Effects.Select(Effect)]))]
-                : [];
-            Guid[] ids = [.. lowered.SelectMany(static row => row.Scope.Objects)];
-            rasm_rhino_look_effect[] effects = [.. lowered.SelectMany(static row => row.Effects)];
-            rasm_rhino_object_look[] rules = new rasm_rhino_object_look[lowered.Length];
+            Seq<ObjectLook> selected = configured ? looks : [];
+            Guid[] ids = [.. selected.SelectMany(static look => look.Scope.Objects)];
+            rasm_rhino_look_effect[] effects = [.. selected.SelectMany(static look => look.Effects).Select(Effect)];
+            Span<rasm_rhino_object_look> rules = new rasm_rhino_object_look[selected.Count];
             fixed (Guid* viewports = ports.AsSpan(), objects = ids)
             fixed (Plane* cuts = clipping.AsSpan())
             fixed (rasm_rhino_look_effect* entries = effects)
-            fixed (rasm_rhino_object_look* rows = rules) {
+            fixed (rasm_rhino_object_look* rows = rules)
+            {
                 int firstObject = 0;
                 int firstEffect = 0;
-                for (int index = 0; index < lowered.Length; index++) {
-                    (ObjectScope scope, rasm_rhino_look_effect[] rowEffects) = lowered[index];
+                ReadOnlySpan<ObjectLook> configuredLooks = selected.AsSpan();
+                for (int index = 0; index < configuredLooks.Length; index++)
+                {
+                    (ObjectScope scope, Seq<LookEffect> rowEffects) = configuredLooks[index];
                     rules[index] = new() {
                         scope = new() { objects = objects + firstObject, count = (nuint)scope.Objects.Count, geometry = scope.Geometry, selection = (rasm_rhino_selection_scope)scope.Selection },
                         effects = entries + firstEffect,
-                        effect_count = (nuint)rowEffects.Length,
+                        effect_count = (nuint)rowEffects.Count,
                     };
                     firstObject += scope.Objects.Count;
-                    firstEffect += rowEffects.Length;
+                    firstEffect += rowEffects.Count;
                 }
 
                 rasm_rhino_conduit conduit = new() {
@@ -336,14 +337,16 @@ public static class Conduits {
                     looks = rows, look_count = (nuint)rules.Length,
                     clipping = cuts, clipping_count = (nuint)clipping.Count,
                     depth = depth.IsSome ? &range : null,
-                    lights = lighting.IsSome ? (void*)lights.ConstPointer() : null,
+                    lights = (void*)(lights?.ConstPointer() ?? nint.Zero),
                     lighting = lighting.Map(static value => value.Scheme).IfNone(default(DisplayPipelineAttributes.LightingSchema)),
                     document = document,
                     space = settings.Space,
                     flags = (exclusive && list is not null ? rasm_rhino_conduit_flags.exclusive : default)
                         | (settings.Extents ? rasm_rhino_conduit_flags.extents : default),
                 };
-                return Hosts.Add(session, list?.Handle ?? default, rasm_rhino_host_kind.conduit, new() { conduit = conduit }, attached);
+                rasm_rhino_status status = Hosts.Add(session, list?.Handle ?? default, rasm_rhino_host_kind.conduit, new() { conduit = conduit }, attached);
+                GC.KeepAlive(settings);
+                return status;
             }
         });
 

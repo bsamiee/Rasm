@@ -54,23 +54,24 @@ public enum PanelDismissReason: Hashable, Sendable {
 @MainActor final class SurfaceGlassView: NSGlassEffectView {
     var cornerPolicy: SurfaceCornerPolicy {
         didSet {
-            switch cornerPolicy {
-            case oldValue: break
-            default: refreshCornerGeometry()
+            switch cornerPolicy == oldValue ? nil : cornerPolicy {
+            case .some: refreshCornerGeometry()
+            case nil: break
             }
         }
     }
 
     var perCornerRadii: SurfaceCornerRadii? {
         didSet {
-            switch perCornerRadii {
-            case oldValue: break
-            default: refreshCornerGeometry()
+            switch perCornerRadii == oldValue ? nil : perCornerRadii {
+            case .some: refreshCornerGeometry()
+            case nil: break
             }
         }
     }
 
     var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
+    var onEffectiveCornerRadiiChange: (@MainActor (RectangleCornerRadii?) -> Void)?
     var acceptsFirstMouseClick = true
 
     private let contentMask = CAShapeLayer()
@@ -79,9 +80,9 @@ public enum PanelDismissReason: Hashable, Sendable {
 
     override var style: NSGlassEffectView.Style {
         didSet {
-            switch style {
-            case oldValue: break
-            default: invalidateShadowOnNextTurn()
+            switch style == oldValue ? nil : style {
+            case .some: invalidateShadowOnNextTurn()
+            case nil: break
             }
         }
     }
@@ -138,7 +139,17 @@ public enum PanelDismissReason: Hashable, Sendable {
     override func viewDidChangeEffectiveCornerRadii() {
         super.viewDidChangeEffectiveCornerRadii()
         updateContentMask()
+        onEffectiveCornerRadiiChange?(logicalCornerRadii())
         invalidateShadowOnNextTurn()
+    }
+
+    func logicalCornerRadii() -> RectangleCornerRadii? {
+        effectiveCornerRadii.map { radii in
+            let rightToLeft = userInterfaceLayoutDirection == .rightToLeft
+            return RectangleCornerRadii(
+                topLeading: max(0, rightToLeft ? radii.topRight : radii.topLeft), bottomLeading: max(0, rightToLeft ? radii.bottomRight : radii.bottomLeft),
+                bottomTrailing: max(0, rightToLeft ? radii.bottomLeft : radii.bottomRight), topTrailing: max(0, rightToLeft ? radii.topLeft : radii.topRight))
+        }
     }
 
     func resolvedCornerConfiguration() -> NSViewCornerConfiguration {
@@ -170,9 +181,9 @@ public enum PanelDismissReason: Hashable, Sendable {
         switch (contentView, effectiveCornerRadii) {
         case (let content?, let radii?):
             let radius = max(0, min(radii.topLeft, radii.topRight, radii.bottomLeft, radii.bottomRight))
-            switch cornerRadius {
-            case radius: break
-            default: cornerRadius = radius
+            switch cornerRadius == radius ? nil : radius {
+            case let next?: cornerRadius = next
+            case nil: break
             }
             content.wantsLayer = true
             let corners = RectangleCornerRadii(
@@ -353,6 +364,7 @@ extension NSView { fileprivate func topLeftPoint(_ point: CGPoint) -> CGPoint { 
     var notchOutline: NotchIslandShape?
     var notchOffset: CGFloat = 0
     var notchKeepsContentVisible = true
+    var effectiveCornerRadii: RectangleCornerRadii?
 
     var theme: Theme
     var profile: PanelProfile
@@ -388,21 +400,29 @@ private struct SurfacePanelRootView<Content: View>: View {
         let native = notch == nil && chrome.usesNativeGlass(in: theme, reduceTransparency: reduceTransparency) ? chrome : nil
         let drawsSurface = native == nil && chrome.glassStyle != nil
         let customGlass = allowsGlass ? theme.surface[chrome.role] : nil
-        let outline = notch.map(AnyShape.init) ?? AnyShape(drawsSurface ? chrome.outline(in: direction) : ConcentricRectangle(corners: .fixed(0)))
-        return WindowRoot(overlays: overlays) { panelContent(in: direction) }.background {
+        let resolvedRadii = box.effectiveCornerRadii ?? chrome.resolvedCornerRadii(in: theme, direction: direction)
+        let containerShape = UnevenRoundedRectangle(cornerRadii: resolvedRadii, style: .continuous)
+        let surfaceOutline = chrome.outline(in: direction)
+        let rooted = WindowRoot(overlays: overlays) { panelContent(in: direction) }.background {
             switch (drawsSurface, customGlass, notch) {
             case (true, let treatment?, _):
                 let glass = treatment.interactive(chrome.interaction == .interactive)
-                Color.clear.glassEffect(chrome.tint.map { glass.tint($0) } ?? glass, in: outline)
-            case (true, nil, _): outline.fill(theme.colors[chrome.role.opaqueBacking]).overlay { chrome.tint.map { outline.fill($0) } }
+                Color.clear.glassEffect(chrome.tint.map { glass.tint($0) } ?? glass, in: surfaceOutline)
+            case (true, nil, _): surfaceOutline.fill(theme.colors[chrome.role.opaqueBacking]).overlay { chrome.tint.map { surfaceOutline.fill($0) } }
             case (false, _, let notch?): Color.clear.surface(.notchBezel(box.notchKeepsContentVisible ? .expanded : .compact), in: notch).allowsHitTesting(false)
             default: EmptyView()
             }
-        }.clipShape(outline).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(
-            \.renderActivity, sleepGate.activity
-        ).environment(\.windowState, windowObserver.state).environment(\.panelAvailableSize, availableSize).onGeometryChange(for: CGSize.self, of: \.size) { _ in onFittingSizeChange() }.onChange(
-            of: direction
-        ) { _, _ in onFittingSizeChange() }.inheritedWindowScope(scope)
+        }
+        return Group {
+            switch (notch, drawsSurface && customGlass == nil) {
+            case (let notch?, _): rooted.clipShape(notch)
+            case (nil, true): rooted.clipShape(surfaceOutline)
+            case (nil, false): rooted
+            }
+        }.containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(
+            of: native, initial: true
+        ) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(\.windowState, windowObserver.state).environment(\.panelAvailableSize, availableSize)
+            .onGeometryChange(for: CGSize.self, of: \.size) { _ in onFittingSizeChange() }.onChange(of: direction) { _, _ in onFittingSizeChange() }.inheritedWindowScope(scope)
     }
 
     @ViewBuilder private func panelContent(in direction: LayoutDirection) -> some View {
@@ -427,8 +447,6 @@ private struct SurfacePanelRootView<Content: View>: View {
         weak var window: NSWindow?
         weak var responder: NSView?
     }
-
-    private static var fallbackPanelSize: CGSize { CGSize(width: 320, height: 240) }
 
     public let overlays: OverlayController
     public var profile: PanelProfile { contentBox.profile }
@@ -477,7 +495,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     private var notchRegion: CGRect?
     private var notchAnimation: FramePacer?
     private var notchKeyboardPin: NotchSurfacePin?
-    package var onInteractiveDismissRequest: (@MainActor (PanelDismissReason) -> Void)?
+    public var onInteractiveDismissRequest: (@MainActor (PanelDismissReason) -> Void)?
     package var onPresented: (@MainActor () -> Void)?
     package var onPresentationChanged: (@MainActor (Bool) -> Void)?
     package var onFittingSizeChange: (@MainActor () -> Void)?
@@ -594,8 +612,13 @@ private struct SurfacePanelRootView<Content: View>: View {
     }
 
     public func updateFrame(at placement: PanelPlacement, size: CGSize? = nil, referenceScreen: NSScreen? = nil) {
-        panelWindow.map { _ in _ = place(at: placement, size: size, referenceScreen: referenceScreen) }
+        switch panelWindow {
+        case .some: _ = place(at: placement, size: size, referenceScreen: referenceScreen)
+        case nil: break
+        }
     }
+
+    public func order(_ place: NSWindow.OrderingMode, relativeTo otherWindowNumber: Int) { panelWindow?.order(place, relativeTo: otherWindowNumber) }
 
     private func place(at placement: PanelPlacement, size: CGSize?, referenceScreen: NSScreen?) -> SurfacePanelWindow? {
         let request: (PanelPlacement, CGSize?, NSScreen?, CGPoint?)? =
@@ -763,18 +786,25 @@ private struct SurfacePanelRootView<Content: View>: View {
     }
 
     private func applyChrome(_ chrome: PanelChromeConfiguration?) {
-        panelWindow.map { window in
+        switch panelWindow {
+        case let window?:
             let responder = FocusRestoreStack.unwrapResponder(window.firstResponder)
             switch (glassView, chrome, hostingView) {
-            case (let glass?, let chrome?, _): glass.apply(chrome)
+            case (let glass?, let chrome?, _):
+                glass.apply(chrome)
+                contentBox.effectiveCornerRadii = glass.logicalCornerRadii()
             case (let glass?, nil, let host?):
+                glass.onEffectiveCornerRadiiChange = nil
                 glass.detachContent()
                 window.contentView = host
                 glassView = nil
+                contentBox.effectiveCornerRadii = nil
             case (nil, let chrome?, let host?):
                 let glass = makeGlassHost(for: host, chrome: chrome)
                 window.contentView = glass
-                glassView = glass as? SurfaceGlassView
+                let surfaceGlass = glass as? SurfaceGlassView
+                glassView = surfaceGlass
+                contentBox.effectiveCornerRadii = surfaceGlass?.logicalCornerRadii()
             default: break
             }
             switch (dragOverlayView, window.contentView) {
@@ -791,6 +821,7 @@ private struct SurfacePanelRootView<Content: View>: View {
             }
             observer?.synchronize()
             window.invalidateShadow()
+        case nil: break
         }
     }
 
@@ -877,6 +908,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         }
         panel.level = profile.level
         panel.collectionBehavior = profile.collectionPolicy
+        panel.sharingType = profile.sharingType
         panel.allowsKeyFocus = profile.allowsKeyWindow
         panel.becomesKeyOnlyIfNeeded = !profile.takesKeyOnPresentation
         panel.allowsMainFocus = profile.allowsMainWindow
@@ -892,7 +924,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         panel.inheritActivation = { [weak self] application in self?.previousActiveApplication = self?.previousActiveApplication ?? application }
         panel.onEscapeKey = { [weak self, weak panel] in
             switch (self, panel) {
-            case let (surface?, window?) where surface.isPresented:
+            case (let surface?, let window?) where surface.isPresented:
                 surface.overlays.handleHostedEscape(in: window) || (surface.profile.dismissal.dismissOnEscape && surface.requestInteractiveDismiss(.escapeKey))
             default: false
             }
@@ -1013,6 +1045,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         switch view {
         case let glass as SurfaceGlassView:
             glass.hitRegion = { [weak self] point, bounds in self?.allowsPointer(at: point, in: bounds) ?? false }
+            glass.onEffectiveCornerRadiiChange = { [weak self] radii in self?.contentBox.effectiveCornerRadii = radii }
             glass.acceptsFirstMouseClick = profile.usesFirstMouse
         default: break
         }
@@ -1088,7 +1121,8 @@ private struct SurfacePanelRootView<Content: View>: View {
                     owner.contentBox.notchKeepsContentVisible = expanded
                     owner.contentBox.notchOffset = geometry.notchCenterX - envelope.midX
                     owner.setAvailableSize(geometry.screenFrame.size)
-                    var outline = NotchIslandShape(topCornerRadius: geometry.hasHardwareNotch ? -12 : 8, bottomCornerRadius: 18)
+                    let notch = owner.contentBox.panelTheme.surface.notch
+                    var outline = NotchIslandShape(topCornerRadius: geometry.hasHardwareNotch ? notch.concaveTopCornerRadius : notch.convexTopCornerRadius, bottomCornerRadius: notch.bottomCornerRadius)
                     outline.viewport = CGRect(x: region.minX - envelope.minX, y: envelope.maxY - region.maxY, width: region.width, height: region.height)
                     owner.contentBox.notchOutline = interactive ? outline : nil
                     owner.applyFrame(envelope, to: window, display: visible)
@@ -1191,7 +1225,7 @@ private struct SurfacePanelRootView<Content: View>: View {
 
     private var resolvedTransition: SurfaceTransitionConfiguration { .resolved(for: motionPolicy, scale: contentBox.panelTheme.motion, configuration: transitionConfiguration) }
 
-    private func resolvedPanelSize(explicit: CGSize?) -> CGSize { explicit.flatMap { $0.isPositiveFinite ? $0 : nil } ?? measuredPanelSize ?? Self.fallbackPanelSize }
+    private func resolvedPanelSize(explicit: CGSize?) -> CGSize { explicit.flatMap { $0.isPositiveFinite ? $0 : nil } ?? measuredPanelSize ?? contentBox.panelTheme.panels.fallbackSize }
 
     private var measuredPanelSize: CGSize? { hostingView.map(\.intrinsicContentSize).flatMap { $0.isPositiveFinite ? $0 : nil } }
 }

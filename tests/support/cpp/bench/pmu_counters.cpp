@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -47,9 +48,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto ratio(std::uint64_t numerator, std::uint64_t denominator) noexcept -> double {
-    return denominator > 0U ? static_cast<double>(numerator) / static_cast<double>(denominator) : 0.0;
-}
+constexpr auto ratio(std::uint64_t numerator, std::uint64_t denominator) noexcept -> double { return denominator > 0U ? static_cast<double>(numerator) / static_cast<double>(denominator) : 0.0; }
 
 auto verify_thermal(benchmark::State& state, Thermal_state before) -> void {
     const Thermal_state after = thermal_state();
@@ -190,7 +189,8 @@ auto publish(benchmark::State& state, const Pmu_window& window) -> void {
     verify_oracle(state, !read_all || (count == members && running > 0U), "perf_event_open counters were never scheduled on a PMU");
     auto opened_rows = std::views::indices(event_rows.size()) | std::views::filter([&window](std::size_t row) { return opened(window.descriptors[row]); });
     const auto counts = std::ranges::fold_left(std::views::zip(opened_rows, std::span{group}.subspan(3U, read_all && running > 0U ? members : 0U)),
-        std::array<std::optional<std::uint64_t>, event_rows.size()>{}, [](auto held, const auto& entry) {
+        std::array<std::optional<std::uint64_t>, event_rows.size()>{},
+        [](auto held, const auto& entry) {
             const auto& [row, value] = entry;
             held[row] = value;
             return held;
@@ -198,7 +198,8 @@ auto publish(benchmark::State& state, const Pmu_window& window) -> void {
     const double scale = ratio(enabled, running);
     std::ranges::for_each(std::views::zip(event_rows, counts), [&state, scale](const auto& entry) {
         const auto& [row, value] = entry;
-        std::ranges::for_each(value, [&state, scale, &row](std::uint64_t counted) { state.counters[row.name] = benchmark::Counter{static_cast<double>(counted) * scale, benchmark::Counter::kAvgIterations}; });
+        std::ranges::for_each(
+            value, [&state, scale, &row](std::uint64_t counted) { state.counters[row.name] = benchmark::Counter{static_cast<double>(counted) * scale, benchmark::Counter::kAvgIterations}; });
     });
     const auto ipc = counts[0].and_then([&counts](std::uint64_t instructions) {
         return counts[1].and_then([instructions](std::uint64_t cycles) { return cycles != 0U ? std::optional{ratio(instructions, cycles)} : std::nullopt; });

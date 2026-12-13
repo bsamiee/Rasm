@@ -14,8 +14,8 @@ internal sealed record Countdown(Duration Left, Option<Duration> Since) {
 
     internal bool Elapsed(Duration now) => Deadline.Exists(deadline => deadline <= now);
 
-    internal Countdown Held(bool held, Duration now) =>
-        Since.Match(
+    internal Countdown Held(bool held, Duration now)
+        => Since.Match(
             Some: since => held && Left - (now - since) > Duration.Zero ? new Countdown(Left - (now - since), None) : this,
             None: () => !held && Left > Duration.Zero ? this with { Since = Some(now) } : this);
 
@@ -30,8 +30,8 @@ internal sealed record Timers {
 
     internal Option<Duration> Due => (toSeq(Expiries.Values) + toSeq(Hovers.Values)).Choose(static countdown => countdown.Deadline).Min<Seq, Duration>();
 
-    internal Timers Rearmed(Scene scene, Option<SKPoint> pointer, HashMap<Seq<Key>, Duration> hovering, Duration now) =>
-        this with {
+    internal Timers Rearmed(Scene scene, Option<SKPoint> pointer, HashMap<Seq<Key>, Duration> hovering, Duration now)
+        => this with {
             Expiries = toHashMap(scene.Order.Choose(layout => layout.View.Expires.Map(expiry => (layout.Path,
                 Expiries.Find(layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))
                     .Held(held: pointer.Exists(at => scene.Visible(layout.Path).Exists(shown => shown.Contains(at))), now))))),

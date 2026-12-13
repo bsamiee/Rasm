@@ -89,11 +89,10 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     let app = captured.ok_or(Failure::Missing(Missing::CapturedApp))?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
-    drop(first.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?);
-    drop(second.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?);
-    tokio::task::yield_now().await;
+    assert_eq!(first.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
+    assert_eq!(second.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
     assert_eq!(sub_starts.load(Ordering::SeqCst), 1, "two subscribers share one subscription task");
-    drop(second.asked(2, "resources/unsubscribe", json!({ "uri": "shared://item" })).await?);
+    assert_eq!(second.asked(2, "resources/unsubscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));
 
     (0..80).for_each(|_| app.routers.notify_resource_list_changed());
     let saw_resync_uri = stream::unfold(&mut first, async |client| Some((client.next().await, client)))

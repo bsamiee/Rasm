@@ -123,7 +123,7 @@ public sealed record PointGuide {
                 base_object = BaseReference,
                 excluded = ExcludedObject,
                 draw_bounds = DrawBounds.IfNone(default(BoundingBox)),
-                @base = start.IfNone(Point3d.Unset),
+                @base = start.IfNone(default(Point3d)),
                 distance = distance.IfNone(0d),
                 flags = Flags,
                 elevator = Permits.Elevator,
@@ -214,24 +214,24 @@ public sealed class PointOption {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Distance<TResult>(
-        RhinoDoc document, string caption, Length initial, Option<Length> lower, Option<Length> upper, Func<PointOption, IO<Length>, IO<TResult>> body)
+        RhinoDoc document, string caption, Length initial, Option<Length> minimum, Option<Length> maximum, Func<PointOption, IO<Length>, IO<TResult>> body)
         => IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
-            .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), lower.Map(value => Quantities.As(value, documentUnit)), upper.Map(value => Quantities.As(value, documentUnit)),
+            .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), minimum.Map(value => Quantities.As(value, documentUnit)), maximum.Map(value => Quantities.As(value, documentUnit)),
                 rasm_rhino_number_format.distance, (option, read) => body(option, read.Map(value => Quantities.From(value, documentUnit)))));
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Angle<TResult>(
-        string caption, Angle initial, bool radians, Option<Angle> lower, Option<Angle> upper,
+        string caption, Angle initial, bool radians, Option<Angle> minimum, Option<Angle> maximum,
         Func<PointOption, IO<Angle>, IO<TResult>> body) {
         double Measured(Angle value) => (radians ? value.Radians : value.Degrees).ToDouble();
-        return With(caption, Measured(initial), lower.Map(Measured), upper.Map(Measured),
+        return With(caption, Measured(initial), minimum.Map(Measured), maximum.Map(Measured),
             radians ? rasm_rhino_number_format.radians : rasm_rhino_number_format.degrees,
             (option, read) => body(option, read.Map(value => radians ? UnitsNet.Angle.FromRadians(Quantities.Exact(value)) : UnitsNet.Angle.FromDegrees(Quantities.Exact(value)))));
     }
 
     [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<TResult> With<TResult>(
-        string caption, double initial, Option<double> lower, Option<double> upper, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body)
+        string caption, double initial, Option<double> minimum, Option<double> maximum, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body)
         => from name in OptionType.Named(caption)
         from value in IO.lift(() => {
             double[] pinned = GC.AllocateArray<double>(1, pinned: true);
@@ -243,7 +243,7 @@ public sealed class PointOption {
             fixed (char* english = name.English, localized = name.Local) {
                 rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
                     (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, held,
-                    Conversions.Unset(lower), Conversions.Unset(upper), format, index);
+                    Conversions.Unset(minimum), Conversions.Unset(maximum), format, index);
                 GC.KeepAlive(getter);
                 return status;
             }

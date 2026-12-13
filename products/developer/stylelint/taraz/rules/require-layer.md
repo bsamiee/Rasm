@@ -1,13 +1,12 @@
 # [REQUIRE_LAYER]
 
-`taraz/require-layer` reports styles outside the cascade layer order, so specificity alone never decides between layers. Reference: [@layer](https://developer.mozilla.org/en-US/docs/Web/CSS/@layer).
+`taraz/require-layer` keeps style rules in named cascade layers and checks blocks against the declared layer order. [Cascade layers](https://drafts.csswg.org/css-cascade-5/#layer-order)
 
 ## [01]-[REPORTS]
 
-Each message names its case:
-- `unlayered` -> top-level rule outside a named `@layer`, `@keyframes` stops excluded
-- `unordered` -> `@layer` block naming a layer missing from its parent's `@layer` order statement, which places it last and above every declared layer
-- `fragmentedLayer` -> second `@layer` block of one layer in a stylesheet
+- `unlayered` reports a style rule outside a named `@layer`. Keyframe stops are exempt
+- `unordered` reports a named block missing from its parent's unconditional `@layer` order
+- `fragmentedLayer` reports a layer reopened in the same enclosing context. Layers can open independently in separate conditional blocks
 
 ## [02]-[OPTIONS]
 

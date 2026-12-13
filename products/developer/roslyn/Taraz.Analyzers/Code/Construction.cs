@@ -127,9 +127,16 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.Sentinel, Desc
                 _ => null,
             };
         bool Yielded(IOperation value) => Empty(value) || (Lambda(value) is { } function && Sole(function.Body) is { } returned && Empty(returned));
-        static bool Spliced(IOperation value) =>
-            Chain(value.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IConditionalOperation or IParenthesizedOperation))
-                is IInterpolationOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String };
+        static bool Spliced(IOperation value) {
+            static bool Conjoined(IOperation use) =>
+                Chain(use.Parent, static held => held.Parent)
+                    .FirstOrDefault(static held => held is not (IConversionOperation { OperatorMethod: null } or IConditionalOperation or IParenthesizedOperation))
+                    is IInterpolationOperation { Parent: IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } }
+                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String };
+            return Conjoined(value)
+                || (Consumer(value) is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
+                    && Root(value).Descendants().OfType<ILocalReferenceOperation>().All(read => !Same(read.Local, local) || Conjoined(read)));
+        }
         static bool Converted(IOperation value, IOperation? receiver) =>
             value.Parent is IReturnOperation { Parent: IBlockOperation { Operations.Length: 1, Parent: IMethodBodyOperation } }
             && receiver is not null && Stripped(receiver) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };
@@ -205,8 +212,8 @@ public sealed class SentinelAnalyzer() : RuleAnalyzer(Descriptors.Sentinel, Desc
             new Rule.Operations<IOperation>([OperationKind.Coalesce, OperationKind.Invocation], (value, _) => value switch {
                 ICoalesceOperation coalesce when Empty(coalesce.WhenNull) && !Spliced(coalesce) && !Converted(coalesce, coalesce.Value) =>
                     [Diagnostic.Create(Descriptors.Sentinel, coalesce.Syntax.GetLocation(), coalesce.Syntax, coalesce.WhenNull.Syntax)],
-                IInvocationOperation call when !Spliced(call) && !Converted(call, Receiver(call))
-                    && call.Arguments.FirstOrDefault(argument => Among(argument.Parameter, fallbacks) && Yielded(argument.Value)) is { } absent =>
+                IInvocationOperation call when call.Arguments.FirstOrDefault(argument => Among(argument.Parameter, fallbacks) && Yielded(argument.Value)) is { } absent
+                    && !Spliced(call) && !Converted(call, Receiver(call)) =>
                     [Diagnostic.Create(Descriptors.Sentinel, call.Syntax.GetLocation(), call.Syntax, absent.Value.Syntax)],
                 _ => [],
             }),

@@ -1,15 +1,17 @@
 use core::iter;
 
-use clippy_utils::is_from_proc_macro;
 use clippy_utils::res::MaybeResPath as _;
+use clippy_utils::visitors::local_used_once;
+use clippy_utils::{get_parent_expr, is_from_proc_macro};
 use itertools::Itertools as _;
-use rustc_hir::{Expr, ExprKind, HirId, LoopSource, Node, Stmt, StmtKind};
+use rustc_attr_ir::LangItem;
+use rustc_hir::{BindingMode, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause, TyCtxt};
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
-use crate::{emit, expanded_externally};
+use crate::{bounds_of, emit, expanded_externally, parameter_of};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -45,7 +47,7 @@ impl Statement {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` before the tail, and assignment to locals");
+lint!(STATEMENT_CONTROL_FLOW: "loops, `if` statements without `else`, `return` before the tail, and reassignment of local variables");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -72,7 +74,38 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let found = match expr.kind {
             ExprKind::Loop(_, _, source, _) => Some(Statement::Loop(source)),
             ExprKind::Ret(_) if !tail(cx.tcx, expr.hir_id) => Some(Statement::Exit),
-            ExprKind::Assign(target, ..) | ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(cx.tcx.hir_name(local))),
+            ExprKind::Assign(target, ..)
+                if let Some(local) = target.res_local_id()
+                    && matches!(cx.tcx.hir_node(local), Node::Pat(Pat { kind: PatKind::Binding(BindingMode(_, Mutability::Mut), ..), .. })) =>
+            {
+                let tcx = cx.tcx;
+                let owner = tcx.hir_enclosing_body_owner(expr.hir_id);
+                let transferred = match tcx.hir_node(tcx.local_def_id_to_hir_id(owner)) {
+                    Node::Expr(closure @ Expr { kind: ExprKind::Closure(held), .. })
+                        if tcx.hir_enclosing_body_owner(local) != owner && held.kind == ClosureKind::Closure && held.capture_clause == CaptureBy::Ref =>
+                    {
+                        let body = tcx.hir_body(held.body).value;
+                        let direct = body.hir_id == expr.hir_id
+                            || matches!(body.kind, ExprKind::Block(block, _)
+                            if block.expr.is_some_and(|tail| tail.hir_id == expr.hir_id) || block.stmts.iter().any(|step| {
+                                matches!(step.kind, StmtKind::Expr(value) | StmtKind::Semi(value) if value.hir_id == expr.hir_id)
+                            }));
+                        direct
+                            && get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).is_some_and(|(callee, parameter)| {
+                                bounds_of(tcx, callee, parameter).filter_map(|bound| tcx.fn_trait_kind_from_def_id(bound.def_id())).eq([ty::ClosureKind::FnOnce])
+                                    && tcx.param_env(callee).caller_bounds().non_trait_clauses().iter().filter_map(Clause::as_projection_clause).map(Binder::skip_binder).any(|bound| {
+                                        bound.self_ty() == parameter
+                                            && tcx.is_lang_item(bound.trait_def_id(tcx), LangItem::FnOnce)
+                                            && bound.term.as_type().is_some_and(|output| output.is_unit() || output.is_bool())
+                                    })
+                            })
+                            && local_used_once(cx, body, local).is_some_and(|use_| use_.hir_id == target.hir_id)
+                    }
+                    _ => false,
+                };
+                (!transferred).then(|| Statement::Assignment(tcx.hir_name(local)))
+            }
+            ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(cx.tcx.hir_name(local))),
             _ => None,
         };
         found.into_iter().for_each(|statement| statement.report(cx, expr));

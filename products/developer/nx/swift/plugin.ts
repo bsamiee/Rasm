@@ -57,7 +57,7 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-const decodePackageFiles = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })));
+const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 
 class AnalyzerScheme extends Schema.Opaque<AnalyzerScheme>()(
     Schema.Struct({
@@ -362,12 +362,7 @@ const plugin = Plugin({
                                     const packageManifest = Array.fromNullishOr(NxWorkspace.findManifest(pathToFileURL(join(workspaceRoot, file))))
                                         .map(relativize)
                                         .filter(NxWorkspace.isContained);
-                                    const files = yield* Effect.forEach(packageManifest, (at) =>
-                                        fs.readFileString(join(workspaceRoot, at)).pipe(
-                                            Effect.flatMap(decodePackageFiles),
-                                            Effect.map(({ files: entries }) => entries.map((entry) => posix.join(posix.dirname(at), entry))),
-                                        ),
-                                    );
+                                    const files = yield* Effect.forEach(packageManifest, (at) => NxWorkspace.decodeFile(PackageFiles, at, { root: workspaceRoot }).pipe(Effect.map(({ files: entries }) => entries.map((entry) => posix.join(posix.dirname(at), entry)))));
                                     return { file, ...described, files: files.flat(), packageManifest };
                                 }).pipe(
                                     Effect.result,
@@ -400,10 +395,11 @@ const plugin = Plugin({
                       }),
                   );
                   const moduleTargets = describedPackages.flatMap(Struct.get('targets'));
-                  const systemPaths = Array.dedupe(moduleTargets.filter(({ module_type }) => module_type === 'SystemLibraryTarget').map(Struct.get('at')));
-                  const realSystemPaths = new Map(
+                  const isNativeTarget = (moduleType: string) => moduleType === 'SystemLibraryTarget' || moduleType === 'ClangTarget';
+                  const nativePaths = Array.dedupe(moduleTargets.filter(({ module_type }) => isNativeTarget(module_type)).map(Struct.get('at')));
+                  const realNativePaths = new Map(
                       yield* Effect.forEach(
-                          systemPaths,
+                          nativePaths,
                           (at) =>
                               fs.realPath(join(workspaceRoot, at)).pipe(
                                   Effect.map(relativize),
@@ -413,21 +409,21 @@ const plugin = Plugin({
                           { concurrency: 'unbounded' },
                       ),
                   );
-                  const hasNativeAliases = realSystemPaths.entries().some(([at, real]) => at !== real);
-                  const systemRootOf = (at: string) => realSystemPaths.get(at) ?? at;
-                  const cmakeMarkers = Array.dedupe([...realSystemPaths.values()]).map((at) => escapeGlob(join(at, 'CMakeLists.txt')));
+                  const hasNativeAliases = realNativePaths.entries().some(([at, real]) => at !== real);
+                  const nativeRootOf = (at: string) => realNativePaths.get(at) ?? at;
+                  const cmakeMarkers = Array.dedupe([...realNativePaths.values()]).map((at) => escapeGlob(join(at, 'CMakeLists.txt')));
                   const cmakeRoots = new Set((yield* cmakeMarkers.length > 0 ? glob(cmakeMarkers) : Effect.succeed(Array.empty<readonly string[]>())).flat().map((file) => dirname(file)));
-                  const ownedSystemTargets = Array.groupBy(
-                      moduleTargets.filter(({ module_type }) => module_type === 'SystemLibraryTarget'),
-                      ({ at }) => systemRootOf(at),
+                  const ownedNativeTargets = Array.groupBy(
+                      moduleTargets.filter(({ module_type }) => isNativeTarget(module_type)),
+                      ({ at }) => nativeRootOf(at),
                   );
-                  const systemOwner = (real: string) => ownedSystemTargets[real]?.find(({ at }) => at === real) ?? ownedSystemTargets[real]?.[0];
+                  const nativeOwner = (real: string) => ownedNativeTargets[real]?.find(({ at }) => at === real) ?? ownedNativeTargets[real]?.[0];
                   const rootOf = (node: PackageGraphNode) => {
-                      const real = 'module_type' in node && node.module_type === 'SystemLibraryTarget' ? systemRootOf(node.at) : undefined;
-                      return UndefinedOr.match(real, { onUndefined: () => node.root, onDefined: (at) => (cmakeRoots.has(at) ? at : (systemOwner(at)?.root ?? node.root)) });
+                      const real = 'module_type' in node && isNativeTarget(node.module_type) ? nativeRootOf(node.at) : undefined;
+                      return UndefinedOr.match(real, { onUndefined: () => node.root, onDefined: (at) => (cmakeRoots.has(at) ? at : (nativeOwner(at)?.root ?? node.root)) });
                   };
-                  const ownsNativeCheck = (target: (typeof moduleTargets)[number]) => target.module_type !== 'SystemLibraryTarget' || (!cmakeRoots.has(systemRootOf(target.at)) && systemOwner(systemRootOf(target.at)) === target);
-                  const clangHeaderRoots = Array.dedupe(moduleTargets.filter(ownsNativeCheck).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot).map(systemRootOf)));
+                  const ownsNativeCheck = (target: (typeof moduleTargets)[number]) => !isNativeTarget(target.module_type) || (!cmakeRoots.has(nativeRootOf(target.at)) && nativeOwner(nativeRootOf(target.at)) === target);
+                  const clangHeaderRoots = Array.dedupe(moduleTargets.filter(ownsNativeCheck).flatMap(({ headerRoot }) => Array.fromNullishOr(headerRoot).map(nativeRootOf)));
                   const clangHeaderGlobs = clangHeaderRoots.map((dir) => join(escapeGlob(dir), CLANG_HEADER_GLOB));
                   const clangHeaderResults = yield* clangHeaderGlobs.length > 0 ? glob(clangHeaderGlobs) : Effect.succeed(Array.empty<readonly string[]>());
                   const clangHeadersByRoot = new Map(Array.zip(clangHeaderRoots, clangHeaderResults));
@@ -646,7 +642,7 @@ const plugin = Plugin({
                                                           parallelism: false,
                                                           inputs: suiteInputs,
                                                           options: { packagePath: folder, ...(gated ? { target: target.name } : { mode: 'executable', executable: target.name }), ...(options.outputPath !== undefined && { outputDir: resolveOutput(options.outputPath, target.at, target.name) }), ...committed },
-                                                          ...(gated && { configurations: { ...(committed.baselinesDir !== undefined && { update: { updateBaseline: true } }), smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } } }),
+                                                          ...(gated && { configurations: { ...(committed.baselinesDir !== undefined && { update: { updateBaseline: true } }), paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } } }),
                                                           metadata: {
                                                               description: gated ? `Runs Release benchmark target ${target.name} of ${title} via ordo-one/benchmark, gating it against its committed baseline` : `Runs companion executable ${target.name} of ${title} in release`,
                                                               help: { command: 'swift package benchmark --help', example: { options: { updateBaseline: true } } },

@@ -52,19 +52,21 @@ struct Vector_winding_out {
     const uint width [[threads_per_threadgroup]]) {
     const uint2 extent = vector_tile_extent(uniforms);
     const uint count = extent.x * extent.y;
-    ulong base = 0UL;
-    for (uint first = 0U; first < count; first += metal::min(width, count - first)) {
-        const bool present = lane < count - first;
-        const uint value = present ? bins[first + lane].count : 0U;
-        const uint2 halves = (uint2(value) >> uint2(0U, 16U)) & 0xFFFFU;
-        const uint2 prefix = metal::simd_prefix_exclusive_sum(halves);
-        const uint2 totals = metal::simd_broadcast(prefix + halves, ushort(width - 1U));
-        const ulong offset = base + ulong(prefix.x) + (ulong(prefix.y) << 16U);
-        if (present) {
-            bins[first + lane].offset = uint(metal::min(offset, ulong(UINT_MAX)));
+    const auto scan = [&](const auto& self, const uint first, const ulong base) -> void {
+        if (first < count) {
+            const bool present = lane < count - first;
+            const uint value = present ? bins[first + lane].count : 0U;
+            const uint2 halves = (uint2(value) >> uint2(0U, 16U)) & 0xFFFFU;
+            const uint2 prefix = metal::simd_prefix_exclusive_sum(halves);
+            const uint2 totals = metal::simd_broadcast(prefix + halves, ushort(width - 1U));
+            const ulong offset = base + ulong(prefix.x) + (ulong(prefix.y) << 16U);
+            if (present) {
+                bins[first + lane].offset = uint(metal::min(offset, ulong(UINT_MAX)));
+            }
+            [[clang::musttail]] return self(self, first + metal::min(width, count - first), base + ulong(totals.x) + (ulong(totals.y) << 16U));
         }
-        base += ulong(totals.x) + (ulong(totals.y) << 16U);
-    }
+    };
+    scan(scan, 0U, 0UL);
 }
 
 [[kernel, max_total_threads_per_threadgroup(32)]] void vector_tile_scatter(constant rasm_vector_tile_uniforms& uniforms [[buffer(0)]],
@@ -78,15 +80,17 @@ struct Vector_winding_out {
     const float2 high = low + float(uniforms.tile_size);
     const rasm_vector_tile_bin bin = bins[tile];
     const uint limit = bin.count == 0U ? 0U : uniforms.primitive_count;
-    uint base = bin.offset;
-    for (uint first = 0U; first < limit; first += metal::min(width, limit - first)) {
-        const uint primitive = first + lane;
-        const bool present = lane < limit - first && vector_reaches(primitives[primitive], low, high);
-        const uint rank = metal::simd_prefix_exclusive_sum(uint(present));
-        const uint count = metal::simd_broadcast(rank + uint(present), ushort(width - 1U));
-        if (present) {
-            indices[base + rank] = primitive;
+    const auto scatter = [&](const auto& self, const uint first, const uint base) -> void {
+        if (first < limit) {
+            const uint primitive = first + lane;
+            const bool present = lane < limit - first && vector_reaches(primitives[primitive], low, high);
+            const uint rank = metal::simd_prefix_exclusive_sum(uint(present));
+            const uint count = metal::simd_broadcast(rank + uint(present), ushort(width - 1U));
+            if (present) {
+                indices[base + rank] = primitive;
+            }
+            [[clang::musttail]] return self(self, first + metal::min(width, limit - first), base + count);
         }
-        base += count;
-    }
+    };
+    scatter(scatter, 0U, bin.offset);
 }

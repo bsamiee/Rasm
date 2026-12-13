@@ -34,8 +34,8 @@ public class BakesBenchmarks {
     [ParamsSource(nameof(Cases))]
     public BakesCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<BakesCase> Cases() =>
-        from items in new[] { 1_000, 100_000 }
+    public static IEnumerable<BakesCase> Cases()
+        => from items in new[] { 1_000, 100_000 }
         from regime in new[] { BakesRegime.Replace, BakesRegime.Add }
         select new BakesCase($"{regime.ToString().ToLowerInvariant()}-{items}", items, regime);
 
@@ -53,8 +53,8 @@ public class BakesBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Guid> Reconcile() =>
-        Case.Regime switch {
+    public Seq<Guid> Reconcile()
+        => Case.Regime switch {
             BakesRegime.Replace => Reconciled(ProceduralFixtures.Required(_baked)),
             BakesRegime.Add => Added(),
         };
@@ -68,8 +68,8 @@ public class BakesBenchmarks {
         }
     }
 
-    private Seq<Guid> Reconciled(File3dm target) =>
-        RhinoBenchHost.Run(Bakes.Reconcile(target, Process, s_process, ProceduralFixtures.Required(_anchors), StashOverwriteMode.Overwrite));
+    private Seq<Guid> Reconciled(File3dm target)
+        => RhinoBenchHost.Run(Bakes.Reconcile(target, Process, s_process, ProceduralFixtures.Required(_anchors), StashOverwriteMode.Overwrite));
 
     private Seq<Guid> Added() {
         using File3dm target = new();
@@ -80,6 +80,6 @@ public class BakesBenchmarks {
         File3dm baked = ProceduralFixtures.Required(_baked);
         Seq<Point3d> located = toSeq(baked.Objects).Choose(static held => Optional(held.Geometry as Point).Map(static point => point.Location)).Strict();
         DigestValidator.Require(Case.Name, written.Count == Case.Items && baked.Objects.Count == Case.Items && located.Count == Case.Items);
-        return DigestValidator.HashSpan<Point3d>([.. located.OrderBy(static point => point.Z).ThenBy(static point => point.X)]);
+        return DigestValidator.HashSpan([.. located.OrderBy(static point => point.Z).ThenBy(static point => point.X)]);
     }
 }

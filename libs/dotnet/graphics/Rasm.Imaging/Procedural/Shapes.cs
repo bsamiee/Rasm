@@ -15,8 +15,8 @@ public abstract partial record DistanceField {
 
     public static float Band(ShortSideLength feather, PixelExtent extent) => float.Max((float)feather.Pixels(extent), 1f);
 
-    public static Matrix3x2 Frame(PixelExtent extent, Vector2 center, Angle rotation) =>
-        Matrix3x2.CreateTranslation(new Vector2(0.5f) - center) * Matrix3x2.CreateScale(new Vector2(1f, -1f) / extent.ShortSide) * Matrix3x2.CreateRotation(-(float)rotation.Radians);
+    public static Matrix3x2 Frame(PixelExtent extent, Vector2 center, Angle rotation)
+        => Matrix3x2.CreateTranslation(new Vector2(0.5f) - center) * Matrix3x2.CreateScale(new Vector2(1f, -1f) / extent.ShortSide) * Matrix3x2.CreateRotation(-(float)rotation.Radians);
 
     // --- [PRIMITIVES]
 
@@ -28,8 +28,8 @@ public abstract partial record DistanceField {
         public Vector2 Half { get; }
         public float Exponent { get; }
 
-        public static Fin<Ellipse> Validated(Vector2 half, float exponent) =>
-            Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ellipse(half, exponent));
+        public static Fin<Ellipse> Validated(Vector2 half, float exponent)
+            => Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ellipse(half, exponent));
     }
 
     public sealed record Box(Vector2 Half, float Roundness) : DistanceField;
@@ -42,8 +42,8 @@ public abstract partial record DistanceField {
         public float Inset { get; }
         public float Roundness { get; }
 
-        public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness) =>
-            Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
+        public static Fin<Polygon> Validated(Vector2 half, int sides, float inset, float roundness)
+            => Fault.Unless(sides >= 3, ImagingReason.Degenerate, sides).Map(_ => new Polygon(half, sides, inset, roundness));
     }
 
     public sealed record Ring : DistanceField {
@@ -53,8 +53,8 @@ public abstract partial record DistanceField {
         public float Exponent { get; }
         public float Inset { get; }
 
-        public static Fin<Ring> Validated(Vector2 half, float exponent, float inset) =>
-            Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ring(half, exponent, inset));
+        public static Fin<Ring> Validated(Vector2 half, float exponent, float inset)
+            => Fault.Unless(Positive(half.X) && Positive(half.Y) && Positive(exponent), ImagingReason.Degenerate, (half, exponent)).Map(_ => new Ring(half, exponent, inset));
     }
 
     public sealed record Cross(Vector2 Half, float Inset, float Roundness) : DistanceField;
@@ -74,8 +74,8 @@ public abstract partial record DistanceField {
         public float Apex { get; }
         public float Roundness { get; }
 
-        public static Fin<Triangle> Validated(Vector2 half, float apex, float roundness) =>
-            Fault.Unless(Positive(half.X) && Positive(half.Y), ImagingReason.Degenerate, half).Map(_ => new Triangle(half, apex, roundness));
+        public static Fin<Triangle> Validated(Vector2 half, float apex, float roundness)
+            => Fault.Unless(Positive(half.X) && Positive(half.Y), ImagingReason.Degenerate, half).Map(_ => new Triangle(half, apex, roundness));
     }
 
     public sealed record Capsule(Vector2 Start, Vector2 End, float From, float To) : DistanceField;

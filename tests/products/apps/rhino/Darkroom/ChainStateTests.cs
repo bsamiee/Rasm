@@ -66,7 +66,7 @@ public sealed class ChainStateTests {
     public void DisabledUnknownKindsDoNotRunButEnabledUnknownKindsNameTheirRefusal() {
         Guid missing = Guid.NewGuid();
         PixelPass input = new PixelPass.Frame();
-        ChainState disabled = new([new(missing, On: false, 1f)], ValueSet.Empty);
+        ChainState disabled = new([new(missing, On: false, 1f)], ValueSet.Of([]));
         ChainState enabled = disabled with { Entries = [new(missing, On: true, 1f)] };
 
         ChainGraph untouched = disabled.Graph(input, Context(None)).Run();
@@ -83,7 +83,7 @@ public sealed class ChainStateTests {
     public void GuidesAreTheUnionOfEnabledRequirementsAndExcludeDisabledEffects() {
         EffectKind denoise = Kind(nameof(Denoise));
         EffectKind outline = Kind(nameof(GeometryOutline), PostEffectType.Late);
-        ChainState both = new([new(denoise.Id, On: true, 1f), new(outline.Id, On: true, 1f)], ValueSet.Empty);
+        ChainState both = new([new(denoise.Id, On: true, 1f), new(outline.Id, On: true, 1f)], ValueSet.Of([]));
         ChainState contourOnly = both with { Entries = [new(denoise.Id, On: false, 1f), new(outline.Id, On: true, 1f)] };
 
         Assert.Equal(4, both.Needs.Count);

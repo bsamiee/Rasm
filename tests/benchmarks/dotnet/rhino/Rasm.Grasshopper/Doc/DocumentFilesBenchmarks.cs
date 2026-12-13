@@ -2,7 +2,6 @@ using BenchmarkDotNet.Attributes;
 using Grasshopper2.Doc;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
 
 namespace Rasm.Grasshopper.Benchmarks.Doc;
 
@@ -39,8 +38,8 @@ public class DocumentFilesBenchmarks {
         }
     }
 
-    private IO<T> Opened<T>(Func<Document, T> read) =>
-        use(DocumentFiles.Read(_stored), static held => IO.lift(held.Close)).Map(read).Bracket();
+    private IO<T> Opened<T>(Func<Document, T> read)
+        => use(DocumentFiles.Read(_stored), static held => IO.lift(held.Close)).Map(read).Bracket();
 
     private Unit Restored() {
         (int objects, int wires) = RhinoBenchHost.Run(Opened(static restored => (restored.Objects.Count, WireGraph.Of(restored.Objects.Connectivity).Graph.EdgeCount)));

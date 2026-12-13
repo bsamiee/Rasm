@@ -4,7 +4,7 @@ Reports completed native future batches collected into a `Result` that keeps onl
 
 ## [01]-[REASON]
 
-Each future of a joined batch already ran to completion, so collecting into `Result` reports its first error and drops every other one.
+Each future of a joined batch already ran to completion. Collecting its outcomes into `Result`, including through a collection-only `process_results` callback, keeps the first error and drops the rest.
 
 ## [02]-[REWRITE]
 

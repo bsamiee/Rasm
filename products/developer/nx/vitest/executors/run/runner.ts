@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
-import process, { env } from 'node:process';
+import process, { arch, env, platform, versions } from 'node:process';
 import { buffer } from 'node:stream/consumers';
 import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
@@ -45,6 +45,7 @@ const runGroup = Effect.fnUntraced(
             readonly createVitest: (options: CliOptions & { readonly benchmarkOnly?: boolean }) => Promise<Vitest>;
             readonly parseCLI: typeof parseCLI;
             readonly TestsNotFoundError: typeof TestsNotFoundError;
+            readonly version: string;
         } = createRequire(entry);
         const { node, filter, options } = yield* Effect.try({
             try: () => {
@@ -53,7 +54,7 @@ const runGroup = Effect.fnUntraced(
             },
             catch: (cause) => new Cause.UnknownError(cause, `${config} does not prepare Vitest`),
         });
-        const named = new Map(group.flatMap((task) => task.options.projects.filter(String.isNonEmpty).flatMap((name) => variants.map((variant) => [`${name}${variant}`, task] as const))));
+        const named = new Map(group.flatMap((task) => task.options.projects.map((name) => [name, task] as const)));
         const vitest = yield* Effect.tryPromise({
             try: () =>
                 node.createVitest({
@@ -66,13 +67,13 @@ const runGroup = Effect.fnUntraced(
                     watch: false,
                     ...overrides,
                     ...(benchmark && { benchmark: { ...options.benchmark, retainSamples: true } }),
-                    project: [...named.keys()],
+                    project: [...named.keys()].filter(String.isNonEmpty).flatMap((name) => variants.map((variant) => `${name}${variant}`)),
                     ...(group.length === 1 && attachmentsDir !== undefined && { attachmentsDir: resolve(root, attachmentsDir) }),
                 }),
             catch: (cause) => new Cause.UnknownError(cause, `${config} does not start Vitest`),
         });
         const parents = new Map(vitest.config.resolvedProjects.filter(({ hidden }) => hidden === true).map(({ viteConfig, projectConfig }) => [viteConfig, projectConfig.name]));
-        const owners = new Map(vitest.projects.map((project) => [project, named.get(parents.get(project.viteConfig) ?? project.name)]));
+        const owners = new Map(vitest.projects.map((project) => [project, named.get(parents.get(project.viteConfig) ?? (project.config.benchmark.enabled ? project.serializedConfig.benchmark.projectName : project.name))]));
         owners.forEach((owner, project) => {
             Object.assign(project.config.benchmark, benchmark ? { retainSamples: true } : {});
             Object.assign(
@@ -80,10 +81,15 @@ const runGroup = Effect.fnUntraced(
                 UndefinedOr.map(owner?.options.attachmentsDir, (folder) => ({ attachmentsDir: resolve(root, folder) })),
             );
         });
-        const { testModules, unhandledErrors } = yield* Effect.tryPromise({
-            try: () => vitest.start(filter),
-            catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`),
-        }).pipe(
+        const unowned = vitest.projects.flatMap((project) => (owners.get(project) === undefined ? [project.name] : [])).sort();
+        const start =
+            unowned.length === 0
+                ? Effect.tryPromise({
+                      try: () => vitest.start(filter),
+                      catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`),
+                  })
+                : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`));
+        const { testModules, unhandledErrors } = yield* start.pipe(
             Effect.catchIf(
                 ({ cause }) => cause instanceof node.TestsNotFoundError,
                 () => Effect.succeed<TestRunResult>({ testModules: [], unhandledErrors: [] }),
@@ -108,23 +114,23 @@ const runGroup = Effect.fnUntraced(
             onNonEmpty: Function.identity,
         });
         const span = UndefinedOr.makeReducer(Struct.makeCombiner({ startTime: Number.ReducerMin, endTime: Number.ReducerMax }));
+        const modules = Map.groupBy(testModules, ({ project }) => owners.get(project));
         return group.map((task) => {
-            const own = new Set(testModules.filter(({ project }) => (owners.get(project) ?? task) === task));
-            const lines = [...(own.size > 0 || vitest.config.passWithNoTests ? [] : [`no ${kind} module of ${task.id} ran`]), ...failures.filter(({ mod }) => mod === undefined || own.has(mod)).map(Struct.get('said'))];
+            const own = modules.get(task) ?? [];
+            const lines = [...(own.length > 0 || vitest.config.passWithNoTests ? [] : [`no ${kind} module of ${task.id} ran`]), ...failures.filter(({ mod }) => mod === undefined || owners.get(mod.project) === task).map(Struct.get('said'))];
             const times = own
                 .values()
                 .flatMap((mod) => mod.children.allTests())
                 .map((testCase) => UndefinedOr.map(testCase.diagnostic(), ({ startTime, duration }) => ({ startTime: Math.round(startTime), endTime: Math.round(startTime + duration) })));
-            const measuredTests = benchmark ? [...own].flatMap((mod) => Array.fromIterable(mod.children.allTests())) : [];
+            const measuredTests = benchmark ? own.flatMap((mod) => Array.fromIterable(mod.children.allTests())) : [];
             const benchmarks = measuredTests.flatMap((testCase) => decodeBenchmarks(testCase, benchmarkArtifacts));
             const host = Option.getOrUndefined(Array.findFirst(measuredTests, (testCase) => decodeHostMeta(testCase.meta()).pipe(Option.flatMapNullishOr(Struct.get('host')))));
             return {
                 task: task.id,
                 result: {
-                    success: lines.length === 0 && own.values().every((mod) => mod.ok()),
+                    success: lines.length === 0 && own.every((mod) => mod.ok()),
                     terminalOutput: lines.join('\n'),
-                    ...(benchmark && { benchmarks }),
-                    ...(host !== undefined && { host }),
+                    ...(benchmark && { benchmarks, host: { platform, arch, ...host, toolchain: `node-${versions.node}-v8-${versions.v8}-vitest-${node.version}` } }),
                     ...span.combineAll(times),
                 },
             };

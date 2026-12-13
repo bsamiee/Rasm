@@ -11,9 +11,9 @@ const SESSION_METRICS = {
     undo_memory_bytes: { unit: 'bytes', budget: 'ceiling' },
     phys_footprint_bytes: { unit: 'bytes', budget: 'ceiling' },
     interval_max_phys_footprint_bytes: { unit: 'bytes', budget: 'ceiling' },
-    instructions: { budget: 'instructions' },
-    pcore_ratio: { polarity: 'higher', budget: 'latency' },
-    energy_nj: { unit: 'nJ', budget: 'ceiling' },
+    instructions: { budget: 'instructions', sampling: 'context' },
+    pcore_ratio: { polarity: 'higher', budget: 'latency', sampling: 'context' },
+    energy_nj: { unit: 'nJ', budget: 'ceiling', sampling: 'context' },
 } as const;
 const CYCLES_METRICS = {
     render_time_no_sync_s: { unit: 's', budget: 'latency' },
@@ -48,7 +48,7 @@ const metricSeries = <K extends string, S extends object>(rows: readonly Partial
     );
 
 const decodeBlenderBenchmark = Effect.fnUntraced(function* ({ benchmarkText, verdictText, metricsText, suiteName, subject, gpu }: { readonly benchmarkText: string; readonly verdictText: string; readonly metricsText?: string; readonly suiteName: string; readonly subject: string; readonly gpu?: string }) {
-    const [entries, verdict, metrics] = yield* Effect.all([Pytest.entries(benchmarkText, subject), NxWorkspace.decode(SessionVerdictJson, subject)(verdictText), Option.fromUndefinedOr(metricsText).pipe(Option.map(NxWorkspace.decode(MetricsJson, subject)), Effect.transposeOption)]);
+    const [measured, verdict, metrics] = yield* Effect.all([Pytest.decode(benchmarkText, suiteName, subject), NxWorkspace.decode(SessionVerdictJson, subject)(verdictText), Option.fromUndefinedOr(metricsText).pipe(Option.map(NxWorkspace.decode(MetricsJson, subject)), Effect.transposeOption)]);
     const sessionMetrics = {
         ...metricSeries([verdict], SESSION_METRICS),
         ...Record.mapEntries(metricSeries(Option.match(metrics, { onNone: Array.empty, onSome: (value) => value.cycles_log }), CYCLES_METRICS), (series, key) => [`cycles_${key}`, series]),
@@ -62,11 +62,12 @@ const decodeBlenderBenchmark = Effect.fnUntraced(function* ({ benchmarkText, ver
         host: {
             platform,
             arch,
+            ...measured.host,
             ...(gpu !== undefined && { gpu }),
             ...(Predicate.isNotNullish(verdict.pcore_ratio) && { pCoreRatio: verdict.pcore_ratio }),
-            runtimeFlags: [`blender_version=${verdict.blender_version}`, `blender_build_hash=${verdict.blender_build_hash}`],
+            toolchain: [verdict.blender_version, verdict.blender_build_hash, ...Array.fromNullishOr(measured.host?.toolchain)].join('-'),
         },
-        benchmarks: [...entries, ...(Record.isEmptyRecord(sessionMetrics) ? [] : [{ name: '__session__', metrics: sessionMetrics }])],
+        benchmarks: [...measured.benchmarks, ...(Record.isEmptyRecord(sessionMetrics) ? [] : [{ name: '__session__', metrics: sessionMetrics }])],
     });
 });
 

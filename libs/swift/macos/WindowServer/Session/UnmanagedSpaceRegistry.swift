@@ -7,7 +7,7 @@ internal import Encoding
 internal import Files
 package import Foundation
 package import IdentifiedCollections
-internal import PrivateSPI
+internal import MacOSSPI
 package import Processes
 internal import Synchronization
 package import System

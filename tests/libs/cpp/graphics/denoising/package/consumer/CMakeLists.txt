@@ -39,7 +39,6 @@ set(CMAKE_LINK_WARNING_AS_ERROR ON)
 set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
 
 set(warnings -Weverything -Wno-c++98-compat-pedantic -Wno-nullability-extension -Wno-pre-c23-compat)
-set(skip_code 77)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -100,13 +99,11 @@ endforeach()
 add_executable(denoiser denoiser.mm)
 target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising "${metal_framework}" "${foundation_framework}")
 target_compile_options(denoiser PRIVATE ${warnings} -fobjc-arc)
-target_compile_definitions(denoiser PRIVATE "RASM_SKIP_CODE=${skip_code}")
 
 add_test(
     NAME bad_digest
-    COMMAND "${CMAKE_COMMAND}" "-Dconsumer=$<TARGET_FILE:denoiser>" "-Dprefix=${CMAKE_PREFIX_PATH}" "-Dskip_code=${skip_code}" -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-Dconsumer=$<TARGET_FILE:denoiser>" "-Dprefix=${CMAKE_PREFIX_PATH}" -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime.cmake"
 )
-set_tests_properties(bad_digest PROPERTIES SKIP_RETURN_CODE ${skip_code})
 foreach(case IN ITEMS null_output null_error)
     add_test(NAME ${case} COMMAND denoiser ${case})
 endforeach()

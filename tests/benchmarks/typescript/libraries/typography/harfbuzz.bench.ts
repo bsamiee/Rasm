@@ -17,13 +17,11 @@ const { TypographyCorpus } = await import('#/corpus');
 
 describe('@rasm/harfbuzz', () => {
     it('loads the HarfBuzz WASM module graph in a fresh worker', async ({ bench }) => {
-        await bench.compare(
-            BenchmarkCase.async(bench, 'harfbuzz.load cold', {
-                work: () => Effect.runPromise(Wasm.cold('harfbuzzjs')),
-                validate: ({ proof }) => assert.match(proof, /^\d+\.\d+\.\d+/u),
-                fingerprint: Struct.get('proof'),
-            }),
-        );
+        await BenchmarkCase.async(bench, 'harfbuzz.load cold', {
+            work: () => Effect.runPromise(Wasm.cold('harfbuzzjs')),
+            validate: ({ proof }) => assert.match(proof, /^\d+\.\d+\.\d+/u),
+            fingerprint: Struct.get('proof'),
+        }).run();
     });
 
     it('shapes Latin, Naskh and Nastaliq in warm buffers', async ({ bench, onTestFinished }) => {

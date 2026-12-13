@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <simd/matrix_types.h>
 
 #include <algorithm>
 #include <array>
@@ -341,6 +342,23 @@ TEST_CASE("Compute resolve rasterizes a curved quadratic Bezier lens against its
             CAPTURE(col, row, inside);
             CHECK_THAT(pixels[(row * width) + col], approx_vec(inside ? red_over_blue : backdrop, half_tolerance, 0.0));
         });
+    }
+}
+
+TEST_CASE("Quadratic Bezier distance matches the parabola's vertex, two normals, and endpoints", "[gpu][vector]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
+        const std::array curve{simd_float3x2{.columns = {{-1.0F, 1.0F}, {0.0F, -1.0F}, {1.0F, 1.0F}}}};
+        const std::array<simd_float2, 4> positions{{{0.0F, -1.0F}, {-0.75F, 0.0F}, {0.75F, 0.0F}, {0.0F, 2.0F}}};
+        const std::array expected{1.0F, 0.125F, 0.125F, 2.0F};
+        const auto output = upload_buffer(harness, std::array{-1.0F, -1.0F, -1.0F, -1.0F});
+        const std::array bindings{
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, curve)},
+            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, positions)},
+            Buffer_binding{.index = 2, .buffer = output},
+        };
+        checked(harness.dispatch("bezier_distance_probe", MTLSizeMake(positions.size(), 1, 1), bindings));
+        CHECK_THAT(checked(harness.read<float>(output)), approx_vec(expected, 0.000001, 0.0));
     }
 }
 

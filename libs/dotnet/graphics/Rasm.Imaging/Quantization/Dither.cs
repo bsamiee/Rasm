@@ -106,8 +106,8 @@ public abstract partial record QuantizationScheme {
         public float PreserveHue { get; }
         public float Cell { get; }
 
-        public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell) =>
-            Fault.Unless(float.IsFinite(cell) && cell > 0f, ImagingReason.Range, cell).Map(_ => new Posterized(levels, amount, preserveHue, cell));
+        public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)
+            => Fault.Unless(float.IsFinite(cell) && cell > 0f, ImagingReason.Range, cell).Map(_ => new Posterized(levels, amount, preserveHue, cell));
     }
 
     public sealed record Palette(PaletteSource Source, Dither Method, float Strength) : QuantizationScheme;

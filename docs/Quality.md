@@ -93,7 +93,6 @@ Rules failing a condition, each found by asking what an author does to silence i
 
 Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
 - Languages with an extended rule API (TypeScript, CSS, C#, Rust, Python) take new rules there, and `ast-grep` keeps what that API misses
-- Nesting depth belongs to the oxlint product, Dylint `NESTED_LOGIC`, and the Roslyn product, and to `ast-grep` in Java and Python
 - Rules state one construct with a message naming the replacement, and shared matchers sit in `utilDirs` per language
 - `hk` passes every changed file to `ast-grep` with SARIF output, so `sgconfig.yml` languages pick each rule's files and rule ids reach diagnostics
 - `outlineRules` catalogs serve `ast-grep outline` reads apart from checks, over grammars `sgconfig.yml` registers as custom languages

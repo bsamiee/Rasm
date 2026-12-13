@@ -12,9 +12,9 @@ package enum SurfaceTransitionPhase: Equatable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SurfaceTransitionConfiguration: Equatable, Sendable {
-    public static let defaultClosedScale: CGFloat = 0.96
-    private static let defaultOpenDuration: TimeInterval = 0.18
-    private static let defaultCloseDuration: TimeInterval = 0.14
+    public static var defaultClosedScale: CGFloat { MotionScale.defaultScaleFadeFactor }
+    private static var defaultOpenDuration: TimeInterval { MotionScale.defaultPanelOpenDuration }
+    private static var defaultCloseDuration: TimeInterval { MotionScale.defaultPanelCloseDuration }
 
     public let openDuration: TimeInterval
     public let closeDuration: TimeInterval
@@ -27,7 +27,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 
     public static let instant = Self(openDuration: 0, closeDuration: 0, closedScale: 1, curve: .linear)
 
-    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = Self.defaultClosedScale, curve: UnitCurve = .easeOut) {
+    public init(openDuration: TimeInterval, closeDuration: TimeInterval, closedScale: CGFloat = MotionScale.defaultScaleFadeFactor, curve: UnitCurve = .easeOut) {
         self.openDuration = openDuration.isFinite ? max(0, openDuration) : 0
         self.closeDuration = closeDuration.isFinite ? max(0, closeDuration) : 0
         self.closedScale = closedScale.isFinite && closedScale > 0 ? closedScale : Self.defaultClosedScale
@@ -36,7 +36,7 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
 
     package static func resolved(for policy: MotionPolicy, scale: MotionScale = .standard, configuration: Self? = nil) -> Self {
         switch policy {
-        case .system: configuration ?? Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, curve: scale.decelerateCurve)
+        case .system: configuration ?? Self(openDuration: scale.panelOpenDuration, closeDuration: scale.panelCloseDuration, closedScale: scale.scaleFadeFactor, curve: scale.decelerateCurve)
         case .reduced:
             Self(
                 openDuration: min(configuration?.openDuration ?? scale.reducedDuration, scale.reducedDuration),
@@ -76,9 +76,11 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
     isolated deinit { cancel() }
 
     func cancel() {
-        active.take().map { transition in
+        switch active.take() {
+        case let transition?:
             transition.pacer.stop()
             Self.applyTransform(transition.transform, to: transition.layer)
+        case nil: break
         }
     }
 
@@ -140,11 +142,13 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
     }
 
     private static func applyTransform(_ transform: CATransform3D, to layer: CALayer?) {
-        layer.map { layer in
+        switch layer {
+        case let layer?:
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             layer.transform = transform
             CATransaction.commit()
+        case nil: break
         }
     }
 }

@@ -7,9 +7,10 @@ use std::process::Stdio;
 
 use dap_types::messages::{Events, Message, Request, Response};
 use dap_types::requests::{self, Attach, Initialize, SetBreakpoints, Threads};
-use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, Thread, ThreadsResponse};
+use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, SourceBreakpoint, Thread, ThreadsResponse};
 use futures::future::OptionFuture;
 use futures::{TryStreamExt as _, stream};
+use itertools::Itertools as _;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
 use rmcp::model::{CallToolResult, object};
 use serde_json::{Value, json};
@@ -19,9 +20,9 @@ use tokio::net::TcpListener;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::runtime::Runtime;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
-use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
+use tokio_util::codec::{Framed, LinesCodec};
 
 use super::{answer, ask, converse, runtime, spoken, tool_call};
 
@@ -38,6 +39,7 @@ struct Debugging {
     wire: Mutex<Framed<Join<ChildStdout, ChildStdin>, LinesCodec>>,
     held: usize,
     edits: Vec<(String, usize, bool)>,
+    observed: Mutex<mpsc::UnboundedReceiver<Vec<SourceBreakpoint>>>,
     _agent: Child,
     _adapter: JoinSet<Result<(), Box<dyn Error + Send + Sync>>>,
     _folder: TempDir,
@@ -57,7 +59,7 @@ async fn frame(reader: &mut BufReader<OwnedReadHalf>) -> Result<Option<Message>,
     .transpose()
 }
 
-fn reply(Request { seq, command, arguments }: Request) -> Result<impl Iterator<Item = Message>, Box<dyn Error + Send + Sync>> {
+fn reply(Request { seq, command, arguments }: Request, observed: &mpsc::UnboundedSender<Vec<SourceBreakpoint>>) -> Result<impl Iterator<Item = Message>, Box<dyn Error + Send + Sync>> {
     let body = match command.as_str() {
         <Initialize as requests::Request>::COMMAND => Some(serde_json::to_value(Capabilities { supports_configuration_done_request: Some(true), ..Capabilities::default() })?),
         <SetBreakpoints as requests::Request>::COMMAND => {
@@ -75,7 +77,9 @@ fn reply(Request { seq, command, arguments }: Request) -> Result<impl Iterator<I
                 offset: None,
                 reason: None,
             });
-            Some(serde_json::to_value(SetBreakpointsResponse { breakpoints: breakpoints.collect() })?)
+            let response = serde_json::to_value(SetBreakpointsResponse { breakpoints: breakpoints.collect() })?;
+            observed.send(placed)?;
+            Some(response)
         }
         <Threads as requests::Request>::COMMAND => Some(serde_json::to_value(ThreadsResponse { threads: vec![Thread { id: 1, name: "main".to_owned() }] })?),
         _ => None,
@@ -84,7 +88,7 @@ fn reply(Request { seq, command, arguments }: Request) -> Result<impl Iterator<I
     Ok(iter::once(Message::Response(Response { seq, request_seq: seq, success: true, command, body, message: None })).chain(initialized))
 }
 
-async fn adapter(listener: TcpListener) -> Result<(), Box<dyn Error + Send + Sync>> {
+async fn adapter(listener: TcpListener, observed: mpsc::UnboundedSender<Vec<SourceBreakpoint>>) -> Result<(), Box<dyn Error + Send + Sync>> {
     let (socket, _) = listener.accept().await?;
     let (read, output) = socket.into_split();
     let requests = stream::try_unfold(BufReader::new(read), async |mut reader| Ok::<_, Box<dyn Error + Send + Sync>>(frame(&mut reader).await?.map(|message| (message, reader))));
@@ -92,7 +96,7 @@ async fn adapter(listener: TcpListener) -> Result<(), Box<dyn Error + Send + Syn
         .try_fold(output, async |mut writer: OwnedWriteHalf, message| {
             let framed = match message {
                 Message::Request(request) =>
-                    reply(request)?.map(|sent| serde_json::to_string(&sent).map(|encoded| format!("Content-Length: {}\r\n\r\n{encoded}", encoded.len()))).collect::<Result<String, _>>()?,
+                    reply(request, &observed)?.map(|sent| serde_json::to_string(&sent).map(|encoded| format!("Content-Length: {}\r\n\r\n{encoded}", encoded.len()))).collect::<Result<String, _>>()?,
                 Message::Event(_) | Message::Response(_) => String::new(),
             };
             writer.write_all(framed.as_bytes()).await?;
@@ -102,18 +106,24 @@ async fn adapter(listener: TcpListener) -> Result<(), Box<dyn Error + Send + Syn
         .map(drop)
 }
 
-fn bound(text: &str, held: usize, line: usize, added: bool) -> Result<(), Refused> {
-    let count = text.lines().filter(|row| row.starts_with("breakpoint ") && row.ends_with(": bound")).count();
-    Refused::equal(count, held + usize::from(added), "held breakpoints answered bound")?;
-    Refused::unless(text.contains(&format!("{SOURCE}:{line}:")) == added, "toggled breakpoint held exactly while added")
+fn bound(text: &str, delivered: &[SourceBreakpoint], held: usize, line: usize, added: bool) -> Result<(), Refused> {
+    let expected = (1..=held).chain(added.then_some(line)).map(usize::strict_cast::<u64>);
+    Refused::unless(delivered.iter().map(|point| point.line).sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
+    let omitted = text.lines().next_back().and_then(|row| row.strip_prefix("more: ")).and_then(|tail| tail.split_whitespace().next());
+    let hidden = omitted.map(str::parse::<usize>).transpose().or_refuse("answer budget reports the hidden row count")?.unwrap_or_default();
+    let visible = text.lines().filter(|row| row.starts_with("breakpoint ") && row.ends_with(": bound")).count();
+    Refused::equal(visible + hidden, delivered.len(), "answer accounts for all bound breakpoints")?;
+    let shown = text.contains(&format!("{SOURCE}:{line}:"));
+    Refused::unless(shown == added || (added && hidden > 0), "answer displays the edit while in budget")
 }
 
 async fn debugging(held: usize) -> Result<Debugging, Box<dyn Error>> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
+    let (notices, mut observed) = mpsc::unbounded_channel();
     let mut serving = JoinSet::new();
-    drop(serving.spawn(adapter(listener)));
+    drop(serving.spawn(adapter(listener, notices)));
     let mut agent = Command::new(env!("CARGO_BIN_FILE_DERANG"))
         .arg("--folder")
         .arg(folder.path())
@@ -133,24 +143,30 @@ async fn debugging(held: usize) -> Result<Debugging, Box<dyn Error>> {
     let session = spoken(&attached)?.lines().find_map(|row| row.strip_prefix("session: ")).and_then(|row| row.split([',', ' ']).next()).or_refuse("attach answers a session id")?.to_owned();
     let placed = (1..=held).map(|line| json!({"file": SOURCE, "line": line})).collect::<Vec<_>>();
     let seeded = answer::<CallToolResult>(ask(&mut wire, &tool_call(2, "breakpoints", object(json!({"session": session, "add": placed})))).await?.as_bytes(), 2)?;
-    bound(spoken(&seeded)?, held, held + 1, false)?;
+    bound(spoken(&seeded)?, &observed.try_recv()?, held, held + 1, false)?;
     let edits = (0..EDITS).zip(FIRST_EDIT..).map(|(index, id)| {
         let (line, added) = (held + 1 + index / 2, index.is_multiple_of(2));
         let change = if added { json!({"session": session, "add": [{"file": SOURCE, "line": line}]}) } else { json!({"session": session, "remove": [format!("{SOURCE}:{line}")]}) };
         (tool_call(id, "breakpoints", object(change)), line, added)
     });
-    Ok(Debugging { wire: Mutex::new(wire), held, edits: edits.collect(), _agent: agent, _adapter: serving, _folder: folder })
+    Ok(Debugging { wire: Mutex::new(wire), held, edits: edits.collect(), observed: Mutex::new(observed), _agent: agent, _adapter: serving, _folder: folder })
 }
 
-async fn toggle(debugging: &Debugging) -> Result<Vec<String>, LinesCodecError> { converse(&debugging.wire, debugging.edits.iter().map(|(request, _, _)| request)).await }
+async fn toggle(debugging: &Debugging) -> Result<Vec<(String, Vec<SourceBreakpoint>)>, Refused> {
+    let answers = converse(&debugging.wire, debugging.edits.iter().map(|(request, _, _)| request)).await.or_refuse("breakpoint edits answered")?;
+    let mut observed = debugging.observed.lock().await;
+    let paired = answers.into_iter().map(|answer| observed.try_recv().or_refuse("one adapter request per edit").map(|request| (answer, request))).collect::<Result<_, _>>()?;
+    Refused::unless(observed.is_empty(), "adapter sends no additional breakpoint edits")?;
+    Ok(paired)
+}
 
-fn toggled(debugging: &Debugging, answers: &Result<Vec<String>, LinesCodecError>) -> Result<u64, Refused> {
+fn toggled(debugging: &Debugging, answers: &Result<Vec<(String, Vec<SourceBreakpoint>)>, Refused>) -> Result<u64, Refused> {
     let answers = answers.as_ref().or_refuse("breakpoint edits answered")?;
     Refused::equal(answers.len(), debugging.edits.len(), "one answer per edit")?;
-    iter::zip(&debugging.edits, answers).zip(FIRST_EDIT..).try_for_each(|((&(_, line, added), answered), id)| {
+    iter::zip(&debugging.edits, answers).zip(FIRST_EDIT..).try_for_each(|((&(_, line, added), (answered, delivered)), id)| {
         let result = answer::<CallToolResult>(answered.as_bytes(), id)?;
         Refused::unless(result.is_error != Some(true), "edit answered without error")?;
-        bound(spoken(&result)?, debugging.held, line, added)
+        bound(spoken(&result)?, delivered, debugging.held, line, added)
     })?;
     Ok(digest(debugging.edits.iter().map(|&(_, line, added)| [line.strict_cast::<u64>(), u64::from(added)].map(u64::to_le_bytes).concat())))
 }

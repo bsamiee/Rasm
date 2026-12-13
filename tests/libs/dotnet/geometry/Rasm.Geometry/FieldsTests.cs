@@ -37,10 +37,10 @@ public sealed class FieldsTests {
 
     [Fact]
     public void BoundsTransformedEnclosesRotatedBoxCorners() {
-        Bounds unit = Bounds.Validated(new(0d, 0d, 0d), new(1d, 1d, 1d)).ThrowIfFail();
+        Bounds cube = Bounds.Validated(new(0d, 0d, 0d), new(1d, 1d, 1d)).ThrowIfFail();
         double halfRoot2 = double.Sqrt(0.5d);
         AffineMap rotZ45 = AffineMap.Validated(new(halfRoot2, halfRoot2, 0d), new(-halfRoot2, halfRoot2, 0d), new(0d, 0d, 1d), new(0d, 0d, 0d)).ThrowIfFail();
-        Bounds transformed = unit.Transformed(rotZ45).ThrowIfFail();
+        Bounds transformed = cube.Transformed(rotZ45).ThrowIfFail();
 
         TransformsTests.Close(new(-halfRoot2, 0d, 0d), transformed.Min, 1e-12, "rotZ45 min");
         TransformsTests.Close(new(halfRoot2, 2d * halfRoot2, 1d), transformed.Max, 1e-12, "rotZ45 max");

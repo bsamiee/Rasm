@@ -20,8 +20,8 @@ public sealed record GradingPrimary(
     float Saturation, float Vibrance, float Pivot, float PivotBlack, float PivotWhite, float ClampBlack, float ClampWhite) {
     private const float LowerBound = 0.01f;
 
-    public static GradingPrimary Neutral(GradingStyle style) =>
-        (new GradingRgbm(0f, 0f, 0f, 0f), new GradingRgbm(1f, 1f, 1f, 1f)) switch {
+    public static GradingPrimary Neutral(GradingStyle style)
+        => (new GradingRgbm(0f, 0f, 0f, 0f), new GradingRgbm(1f, 1f, 1f, 1f)) switch {
             var (zero, one) => new(zero, one, one, zero, zero, zero, one, 1f, 0f, style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity),
         };
 
@@ -57,6 +57,6 @@ public sealed record GradingPrimary(
 }
 
 public sealed record GradingWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth) {
-    public Option<ColorTransform> Graded(Gamut working) =>
-        Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
+    public Option<ColorTransform> Graded(Gamut working)
+        => Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
 }

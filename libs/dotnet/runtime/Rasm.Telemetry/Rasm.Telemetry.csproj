@@ -6,6 +6,10 @@
         <Description>JSON Lines logging, per-user folders, OpenTelemetry exporters chosen by configuration, and trace context passed to child processes</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Native Interop">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">

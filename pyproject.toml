@@ -444,7 +444,7 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool"]      
 # --- [MODULES]
 
 overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
-untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.instrumentation.structlog", "opentelemetry.sdk._configuration", "ots", "pvlib", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
+untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
 init_forbid_extra             = true
@@ -571,6 +571,7 @@ ignore                    = [
     "lambda-assignment",                                                                                                                                                                         # Pushes a `def` statement for a callback each `match` arm binds
     "magic-value-comparison",                                                                                                                                                                    # Moves a compared literal into a constant only that comparison reads
     "raise-exception-with-message",                                                                                                                                                              # Pushes an exception class per message, raises stay for defects
+    "return-in-generator",                                                                                                                                                                       # A typed generator's return value is part of its `yield from` contract
     "string-literal-in-exception",                                                                                                                                                               # Moves message into a local only the raise reads
 
     # --- [IMPORTS]
@@ -631,7 +632,7 @@ ignore                    = [
 flake8-bandit             = { check-typed-exception = true }
 flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
 flake8-import-conventions = { extend-aliases = { "dask.array" = "da", "dask.dataframe" = "dd", datetime = "datetime", scipy = "sp", sympy = "sym", xarray = "xr" }, banned-from = ["builtins"] }
-flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                                      # Blender names deferred `bpy.props` definitions by this class alone
+flake8-self               = { extend-ignore-names = ["_PropertyDeferred", "_is_gil_enabled", "_jit"] }                                                                                           # Blender's deferred property type and CPython's documented runtime queries
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
 isort                     = { combine-as-imports = true, force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
@@ -642,7 +643,8 @@ pylint                    = { allow-dunder-method-names = ["__name__", "__versio
 task-tags                 = ["---", "TODO", "FIXME", "XXX"]                                                                                                                                      # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
 
 [tool.ruff.lint.per-file-ignores]
-"plugins/antigravity/orchestrate/hooks/orchestrate_guard.py" = ["TID251"]
+"plugins/antigravity/orchestrate/hooks/orchestrate_guard.py" = ["banned-api"] # The hook runs under `python3 -I` and uses stdlib `json` without third-party dependencies
+
 # --- [TESTS]
 
 "**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
@@ -848,11 +850,7 @@ addopts                          = [
 cache_dir                        = ".cache/pytest"
 collect_imported_tests           = false
 empty_parameter_set_mark         = "fail_at_collect"
-filterwarnings                   = [
-    "error",
-    # opentelemetry-instrumentation 0.67b1 imports the logs module its SDK 1.46 deprecated
-    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:opentelemetry.instrumentation.log_utils",
-]
+filterwarnings                   = ["error"]
 markers                          = [
     "limit_memory: native and Python peak memory budget enforced by pytest-memray",
     "limit_leaks: native and Python leak budget enforced by pytest-memray",

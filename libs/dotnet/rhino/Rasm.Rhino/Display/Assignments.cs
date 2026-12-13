@@ -41,7 +41,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode)
         => DisplayModes.With(mode, description =>
-            IO.lift(() => Assignable(description)).Bind(allowed => OperatingSystem.IsMacOSVersionAtLeast(27)
+            IO.lift(() => Assignable(description)) >> (OperatingSystem.IsMacOSVersionAtLeast(27)
                 ? AttributeEdits.WriteOverride(staged, slot, Some(mode))
                 : Products.Accepted(() => {
                     _ = staged.SetDisplayModeOverride(description, slot);

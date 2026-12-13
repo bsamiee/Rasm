@@ -88,20 +88,33 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         case action(@MainActor () -> Void)
     }
 
-    private static var contextMenuVerticalOffset: CGFloat { 4 }
+    private enum PanelState {
+        case hidden
+        case presented
+    }
+
+    private var panelState: PanelState { isPresented ? .presented : .hidden }
+    private var contextMenuVerticalOffset: CGFloat { panel?.theme.panels.contextMenuVerticalOffset ?? PanelMetrics.standard.contextMenuVerticalOffset }
 
     public var isPresented: Bool { panel?.isPresented == true }
     public var isMenuTracking: Bool { !trackingMenus.isEmpty }
     public var isEnabled = true {
         didSet {
-            switch isEnabled {
-            case oldValue: break
-            default: applyEnabledState()
+            switch isEnabled == oldValue ? nil : isEnabled {
+            case .some: applyEnabledState()
+            case nil: break
             }
         }
     }
 
-    public var contextMenu: NSMenu? { didSet { statusItem?.button.map(updateAccessibilityActions(on:)) } }
+    public var contextMenu: NSMenu? {
+        didSet {
+            switch statusItem?.button {
+            case let button?: updateAccessibilityActions(on: button)
+            case nil: break
+            }
+        }
+    }
 
     private var statusItem: NSStatusItem?
     private let panel: SurfacePanel<Content>?
@@ -248,9 +261,9 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 
     public func togglePanel() {
-        switch isPresented {
-        case true: dismissPanel()
-        case false: showPanel()
+        switch panelState {
+        case .presented: dismissPanel()
+        case .hidden: showPanel()
         }
     }
 
@@ -285,8 +298,10 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 
     public func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
-        guard self.statusItem === statusItem, statusItem.expandedInterfaceSession == nil else { return }
-        dismissPanel(animated: animated)
+        switch self.statusItem {
+        case let installed? where installed === statusItem && statusItem.expandedInterfaceSession == nil: dismissPanel(animated: animated)
+        default: break
+        }
     }
 
     @objc private func handlePrimaryAction() {
@@ -378,11 +393,11 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     private func showContextMenu() -> Bool {
         switch (statusItem?.button, contextMenu) {
-        case let (button?, menu?) where isEnabled && (unsafe button.window) != nil:
+        case (let button?, let menu?) where isEnabled && (unsafe button.window) != nil:
             let previous = activeContextMenu
             activeContextMenu = menu
             defer { activeContextMenu = previous }
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + Self.contextMenuVerticalOffset), in: button)
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + contextMenuVerticalOffset), in: button)
             return true
         default: return false
         }
@@ -398,10 +413,13 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     private func installMonitors() {
         clickMonitor = EventMonitor.local(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            guard let self, let button = statusItem?.button, Self.contains(event, in: button) else { return event }
-            switch event.type {
-            case .leftMouseDown where !event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command): return event
-            default: return showContextMenu() ? nil : event
+            switch (self, self?.statusItem?.button) {
+            case (let session?, let button?) where Self.contains(event, in: button):
+                switch event.type {
+                case .leftMouseDown where !event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command): return event
+                default: return session.showContextMenu() ? nil : event
+                }
+            default: return event
             }
         }
         let center = NotificationCenter.default

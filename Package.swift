@@ -7,8 +7,7 @@ import PackageDescription
 let cLanguageStandard = CLanguageStandard.c2x
 let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("InternalImportsByDefault"),
-    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
-    .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
+    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
     .unsafeFlags(["-Xcc", "-std=\(cLanguageStandard.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
     .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
@@ -52,7 +51,6 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (.package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.1"), ["Clocks"]), (.package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"), ["CustomDump"]),
     (.package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"), ["IssueReportingTestSupport"]),
-    (.package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.7"), ["SnapshotTesting"]),
     (.package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0"), ["PropertyBased"])
 ]
 
@@ -72,11 +70,8 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 func library(
-    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], swift: [SwiftSetting] = moduleSettings, linker: [LinkerSetting]? = nil,
-    plugins: [Target.PluginUsage]? = nil
-) -> Target {
-    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, swiftSettings: swift, linkerSettings: linker, plugins: plugins)
-}
+    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], swift: [SwiftSetting] = moduleSettings, linker: [LinkerSetting]? = nil, plugins: [Target.PluginUsage]? = nil
+) -> Target { .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, swiftSettings: swift, linkerSettings: linker, plugins: plugins) }
 func suite(of subject: Target, _ dependencies: [String]) -> Target {
     .testTarget(
         name: "\(subject.name)Tests", dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: subject.path.map { path in "tests/\(path)" },
@@ -99,9 +94,9 @@ let exported: [(target: Target, suite: [String]?)] = [
 
     // --- [LIBRARIES]
 
-    (library("Pointer", "libs/swift/hid/Pointer", []), nil), (library("Keyboard", "libs/swift/hid/Keyboard", ["Caching", "Encoding", "Host", "Algorithms", "CasePaths"]), ["Encoding", "CasePathsCore"]),
-    (library("Caching", "libs/swift/storage/Caching", ["OrderedCollections"]), nil),
-    (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "HeapModule"]), []),
+    (library("Pointer", "libs/swift/hid/Pointer", []), nil),
+    (library("Keyboard", "libs/swift/hid/Keyboard", ["Caching", "Encoding", "Host", "Algorithms", "CasePaths"]), ["Encoding", "CasePathsCore"]),
+    (library("Caching", "libs/swift/storage/Caching", ["OrderedCollections"]), nil), (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "HeapModule"]), []),
     (library("Encoding", "libs/swift/serialization/Encoding", ["CodingMacros", "CasePaths"]), ["Processes", "Search", "AsyncAlgorithms", "CasePathsCore", "PropertyBased"]),
     (library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths"]), ["Encoding"]),
     (
@@ -118,7 +113,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     (
         library(
             "RPC", "libs/swift/network/RPC",
-            ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing", "W3CTraceContext"]),
+            ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "Clocks", "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing", "W3CTraceContext"]),
         ["Encoding", "Search", "AsyncAlgorithms", "CasePathsCore"]
     ),
     (
@@ -147,7 +142,7 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "PrivateSPI", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
+                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
                 "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), ["Desktop", "Encoding", "Rendering", "Clocks", "Tagged"]
     ),
@@ -184,7 +179,7 @@ let exported: [(target: Target, suite: [String]?)] = [
             ]),
         [
             "Caching", "Color", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "AsyncAlgorithms", "CasePathsCore", "Clocks", "ConcurrencyExtras", "IdentifiedCollections",
-            "OrderedCollections", "SnapshotTesting"
+            "OrderedCollections"
         ]
     ),
     (
@@ -202,7 +197,7 @@ let exported: [(target: Target, suite: [String]?)] = [
                 "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "Processes", "RPC", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
                 "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
             ], exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "RelayMain.swift", "icons"], swift: moduleSettings + [.defaultIsolation(MainActor.self)]),
-        ["CasePathsCore", "Encoding", "Interface", "IdentifiedCollections", "OrderedCollections", "SnapshotTesting"]
+        ["CasePathsCore", "Encoding", "Interface", "IdentifiedCollections", "OrderedCollections"]
     ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"]), nil),
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"]), nil),
 
@@ -211,14 +206,13 @@ let exported: [(target: Target, suite: [String]?)] = [
     (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"], swift: swiftSettings), nil)
 ]
 let darwinExports: (target: Target, suite: [String]?) = (
-    target: library(
-        "DarwinExports", "libs/swift/macos/DarwinExports", ["Concurrency", "DarwinExportsABI", "Encoding", "CasePaths", "OrderedCollections"], linker: linkerSettings),
+    target: library("DarwinExports", "libs/swift/macos/DarwinExports", ["Concurrency", "DarwinExportsABI", "Encoding", "CasePaths", "OrderedCollections"], linker: linkerSettings),
     suite: ["DarwinExportsABI"]
 )
 let plugins: [Target] = [.plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [dependency("MetalCompiler")], path: "libs/swift/developer/MetalShaderPlugin")]
 let unexported: [Target] = [
     .target(
-        name: "PrivateSPI", path: "libs/swift/macos/PrivateSPI", cxxSettings: [.treatAllWarnings(as: .error), .enableWarning("all"), .enableWarning("extra"), .unsafeFlags(["-std=c++26"])],
+        name: "MacOSSPI", path: "libs/swift/macos/MacOSSPI", cxxSettings: [.treatAllWarnings(as: .error), .enableWarning("all"), .enableWarning("extra"), .unsafeFlags(["-std=c++26"])],
         linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
             .linkedFramework("CoreGraphics"),
@@ -228,19 +222,18 @@ let unexported: [Target] = [
             ])
         ]),
     .executableTarget(
-        name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/developer/MetalCompiler", swiftSettings: moduleSettings,
-        linkerSettings: linkerSettings),
+        name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/developer/MetalCompiler", swiftSettings: moduleSettings, linkerSettings: linkerSettings),
     .macro(
         name: "CodingMacros",
         dependencies: ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
         path: "libs/swift/developer/CodingMacros", swiftSettings: moduleSettings, linkerSettings: linkerSettings),
-    library("TestingSupport", "tests/support/swift/TestingSupport", ["TestSupport", "SnapshotTesting"], swift: swiftSettings)
+    library("TestingSupport", "tests/support/swift/TestingSupport", ["Files", "TestSupport"], swift: swiftSettings)
 ]
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
-    products: exported.map { module in .library(name: module.target.name, targets: [module.target.name]) }
-        + [.library(name: darwinExports.target.name, type: .dynamic, targets: [darwinExports.target.name])] + plugins.map { plugin in .plugin(name: plugin.name, targets: [plugin.name]) },
-    dependencies: catalog.map(\.dependency),
+    products: exported.map { module in .library(name: module.target.name, targets: [module.target.name]) } + [
+        .library(name: darwinExports.target.name, type: .dynamic, targets: [darwinExports.target.name])
+    ] + plugins.map { plugin in .plugin(name: plugin.name, targets: [plugin.name]) }, dependencies: catalog.map(\.dependency),
     targets: exported.map(\.target) + [darwinExports.target] + plugins + unexported
         + (exported + [darwinExports]).compactMap { module in module.suite.map { dependencies in suite(of: module.target, dependencies) } }, cLanguageStandard: cLanguageStandard)

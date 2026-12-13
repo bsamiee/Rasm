@@ -11,27 +11,12 @@ using Rhino.Resources;
 using Rhino.Runtime;
 using Rhino.UI;
 using Rhino.UI.Controls;
-using SkinMembers = (
-    string ApplicationName,
-    System.Drawing.Bitmap? MainRhinoIcon,
-    System.Action<int> OnBeginLoadAtStartPlugIns,
-    System.Action<string> OnBeginLoadPlugIn,
-    System.Action OnEndLoadPlugIn,
-    System.Action OnEndLoadAtStartPlugIns,
-    System.Action OnMainFrameWindowCreated,
-    System.Action OnLicenseCheckCompleted,
-    System.Action OnBuiltInCommandsRegistered,
-    System.Action ShowSplash,
-    System.Action HideSplash,
-    System.Action ShowHelp,
-    System.Action ShowChooseTemplate,
-    System.Action ShowChooseRecent);
 
 namespace Rasm.Rhino.PlugIns;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined<SkinDefinition> {
+public sealed partial class SkinBody {
 
     // --- [STATE]
 
@@ -59,111 +44,107 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
     private readonly Action<int> _setBootSplashProgress;
     private readonly Action _dismissBootSplash;
     private readonly Func<string, RhinoDoc?> _openNewDocument;
+    private readonly Type _implementation;
+    private readonly Func<SkinDefinition> _definition;
 
-    public SkinBody(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument) {
-        (_hasBootSplash, _setBootSplashProgress, _dismissBootSplash, _openNewDocument) = (hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
+    internal SkinBody(Skin host, Type implementation, Func<SkinDefinition> definition, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument) {
+        (_implementation, _definition, _hasBootSplash, _setBootSplashProgress, _dismissBootSplash, _openNewDocument) = (implementation, definition, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
         Session.RunSafe(
-            Session.Bind(host, typeof(TDefinition)).Bind(static _ => Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
+            Session.Bind(host, implementation).Bind(static _ => Subscriptions.Inline<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static handler => handler.Invoke)
                 .Attach(static _ => Session.Close).Scoped()),
             CancellationToken.None).ThrowIfFail();
     }
 
-    // --- [MEMBERS]
-
-    public SkinMembers Members
-        => (ApplicationName, MainRhinoIcon, OnBeginLoadAtStartPlugIns, OnBeginLoadPlugIn, OnEndLoadPlugIn, OnEndLoadAtStartPlugIns, OnMainFrameWindowCreated,
-            OnLicenseCheckCompleted, OnBuiltInCommandsRegistered, ShowSplash, HideSplash, ShowHelp, ShowChooseTemplate, ShowChooseRecent);
-
     // --- [IDENTITY]
 
-    private static string ApplicationName
-        => TDefinition.Definition.ApplicationName.IfNone(static () => typeof(TDefinition).Assembly switch {
-            var assembly => Optional(assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(static title => title.Title).IfNone(() => assembly.GetName().Name ?? typeof(TDefinition).Name),
+    public string ApplicationName
+        => _definition().ApplicationName.IfNone(() => _implementation.Assembly switch {
+            var assembly => Optional(assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(static title => title.Title).IfNone(() => assembly.GetName().Name ?? _implementation.Name),
         });
 
-    private static System.Drawing.Bitmap? MainRhinoIcon
+    public System.Drawing.Bitmap? MainRhinoIcon
         => Session.Run(
-            IconResource.PlugIn(typeof(TDefinition).Assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As(),
+            IconResource.PlugIn(_implementation.Assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As(),
             Option<System.Drawing.Bitmap>.None).ValueUnsafe();
 
-    private static IO<Option<Control>> Mark
-        => TDefinition.Definition.Splash.Match(
+    private IO<Option<Control>> Mark
+        => _definition().Splash.Match(
             Some: static content => content.Map(static control => Some(control)),
-            None: static () =>
-                IconResource.PlugIn(typeof(TDefinition).Assembly).TraverseM(static art => Icons.Frames(art, IconSlot.Splash).Bind(static icon => use(() => new ImageView { Image = icon })))
+            None: () =>
+                IconResource.PlugIn(_implementation.Assembly).TraverseM(static art => Icons.Frames(art, IconSlot.Splash).Bind(static icon => use(() => new ImageView { Image = icon })))
                     .As().Map(static view => view.Map(static image => (Control)image)));
 
     // --- [LOADS]
 
-    private void OnBeginLoadAtStartPlugIns(int expectedCount)
-        => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(TDefinition.Definition.PlugIns));
+    public void OnBeginLoadAtStartPlugIns(int expectedCount)
+        => Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current) >> PlugInRegistry.LoadPlugIns(_definition().PlugIns));
 
-    private void OnBeginLoadPlugIn(string description)
+    public void OnBeginLoadPlugIn(string description)
         => Session.Run(Advanced(current => current is SkinLoad.Loading loading ? loading with { Current = Some(description) } : current));
 
-    private void OnEndLoadPlugIn()
+    public void OnEndLoadPlugIn()
         => Session.Run(Advanced(static current => current is SkinLoad.Loading loading ? loading with { Ended = loading.Ended + 1 } : current)
             .Bind(next => IO.lift(() => next.Percent.Iter(_setBootSplashProgress))));
 
-    private void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(_dismissBootSplash)));
+    public void OnEndLoadAtStartPlugIns() => Session.Run(Advanced(static _ => new SkinLoad.Ready()).Bind(_ => IO.lift(_dismissBootSplash)));
 
     private IO<SkinLoad> Advanced(Func<SkinLoad, SkinLoad> transition)
         => from next in _load.SwapIO(transition)
-        from shown in IO.lift(() => {
-            _splash.Value.Iter(owned => {
-                Refresh(next, owned.Value.Status, owned.Value.Bar);
-                Placed(owned.Value.Window, Size.Max(owned.Value.Window.ClientSize, Size.Ceiling(owned.Value.Window.Content.GetPreferredSize())));
-            });
-            Application.Instance.RunIteration();
-        })
-        select next;
+           from shown in IO.lift(() => {
+               _splash.Value.Iter(owned => {
+                   Refresh(next, owned.Value.Status, owned.Value.Bar);
+                   Placed(owned.Value.Window, Size.Max(owned.Value.Window.ClientSize, Size.Ceiling(owned.Value.Window.Content.GetPreferredSize())));
+               });
+               Application.Instance.RunIteration();
+           })
+           select next;
 
     // --- [HOOKS]
 
-    private void OnMainFrameWindowCreated() => Session.Run(TDefinition.Definition.MainFrameCreated);
+    public void OnMainFrameWindowCreated() => Session.Run(_definition().MainFrameCreated);
 
-    private void OnLicenseCheckCompleted() => Session.Run(TDefinition.Definition.LicenseChecked);
+    public void OnLicenseCheckCompleted() => Session.Run(_definition().LicenseChecked);
 
-    private void OnBuiltInCommandsRegistered() => Session.Run(TDefinition.Definition.CommandsRegistered);
+    public void OnBuiltInCommandsRegistered() => Session.Run(_definition().CommandsRegistered);
 
     // --- [SPLASH]
 
-    private void ShowSplash()
+    public void ShowSplash()
         => Session.Run(unless(_hasBootSplash(), Products.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As());
 
-    private void HideSplash() => Session.Run(Products.Clear(_splash).Scoped());
+    public void HideSplash() => Session.Run(Products.Clear(_splash).Scoped());
 
     private IO<Splash> Splashed
         => from mark in Mark
-        from status in use(static () => new Label { Font = EtoFonts.NormalFont, TextAlignment = TextAlignment.Center })
-        from bar in use(static () => new ProgressBar())
-        from detail in use(() => new StackLayout(status, bar) {
-            Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Dialog),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        })
-        from content in Layout(mark, detail)
-        from window in use(() => new Form {
-            Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
-            Content = content,
-        }, static form => {
-            form.Close();
-            form.Content = null;
-            form.Dispose();
-        })
-        from shown in IO.lift(() => {
-            Refresh(_load.Value, status, bar);
-            window.UseRhinoStyle();
-            Placed(window, Size.Ceiling(content.GetPreferredSize()));
-            window.Show();
-        })
-        select new Splash(window, status, bar);
+           from status in use(static () => new Label { Font = EtoFonts.NormalFont, TextAlignment = TextAlignment.Center })
+           from bar in use(static () => new ProgressBar())
+           from detail in use(() => new StackLayout(status, bar) {
+               Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Dialog),
+               HorizontalContentAlignment = HorizontalAlignment.Stretch,
+           })
+           from content in Layout(mark, detail)
+           from window in use(() => new Form {
+               Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
+               Content = content,
+           }, static form => {
+               form.Close();
+               form.Content = null;
+               form.Dispose();
+           })
+           from shown in IO.lift(() => {
+               Refresh(_load.Value, status, bar);
+               window.UseRhinoStyle();
+               Placed(window, Size.Ceiling(content.GetPreferredSize()));
+               window.Show();
+           })
+           select new Splash(window, status, bar);
 
     // --- [HELP]
 
-    private void ShowHelp()
+    public void ShowHelp()
         => Session.Run(
             from mark in Mark
-            from detail in TDefinition.Definition.About.IfNone(static () =>
+            from detail in _definition().About.IfNone(static () =>
                 use(static () => new Label { Text = LocalText.Of("Rhino {0}", arguments: [RhinoApp.Version]).Local, Font = EtoFonts.NormalFont, TextAlignment = TextAlignment.Center })
                     .Map(static label => (Control)label))
             from content in Layout(mark, detail)
@@ -179,21 +160,21 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     // --- [DOCUMENTS]
 
-    private void ShowChooseTemplate()
+    public void ShowChooseTemplate()
         => Session.Run(
             Chosen(
-                from paths in HostDialogs.ShowOpenFileDialog(static () => new() {
+                from paths in HostDialogs.ShowOpenFileDialog(() => new() {
                     Title = LocalText.Of("New from Template").Local,
                     Filter = HostDialogs.Filter(Seq((LocalText.Of("Rhino Templates").Local, Seq(".3dm")))),
-                    InitialDirectory = TDefinition.Definition.TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
+                    InitialDirectory = _definition().TemplateFolder.IfNone(static () => FileSettings.TemplateFolder),
                 })
                 from opened in paths.TraverseM(path => IO.lift(() => Conversions.Required(_openNewDocument(path)))).As()
                 select unit));
 
-    private void ShowChooseRecent()
+    public void ShowChooseRecent()
         => Session.Start(
             Chosen(
-                from recent in TDefinition.Definition.Recent
+                from recent in _definition().Recent
                 from opened in recent.Map(static path => new ChoiceItem<string>(path, path)).AsIterableNE().TraverseM(Reopened).As()
                 select unit));
 
@@ -201,9 +182,9 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
     private static IO<Unit> Reopened(IterableNE<ChoiceItem<string>> items)
         => from path in HostDialogs.ShowListBox(LocalText.Of("Open Recent"), LocalText.Of("Choose a file to open"), items, None)
-        from existing in IO.lift(InputPath.Of(path))
-        from document in Documents.With(new DocumentSource.Opened(existing), static _ => IO.pure(unit))
-        select document;
+           from existing in IO.lift(InputPath.Of(path))
+           from document in Documents.With(new DocumentSource.Opened(existing), static _ => IO.pure(unit))
+           select document;
 
     // --- [LAYOUT]
 
@@ -222,14 +203,12 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
             None: () => bar.Indeterminate = true);
     }
 
-    private static IO<StackLayout> Layout(Option<Control> mark, Control detail)
-        => from heading in use(static () => new Label { Text = ApplicationName, Font = EtoFonts.HeadingFont })
-        from layout in use(() => new StackLayout([.. mark.ToSeq().Map<StackLayoutItem>(static control => control), heading, new StackLayoutItem(detail, HorizontalAlignment.Stretch)]) {
+    private IO<StackLayout> Layout(Option<Control> mark, Control detail)
+        => use(() => new Label { Text = ApplicationName, Font = EtoFonts.HeadingFont }).Bind(heading => use(() => new StackLayout([.. mark.ToSeq().Map<StackLayoutItem>(static control => control), heading, new StackLayoutItem(detail, HorizontalAlignment.Stretch)]) {
             Padding = RhinoLayout.Padding(RhinoLayout.PaddingType.Dialog),
             Spacing = RhinoLayout.StackedSpacing(Orientation.Vertical, RhinoLayout.SpacingType.Dialog),
             HorizontalContentAlignment = HorizontalAlignment.Center,
-        })
-        select layout;
+        }));
 
     private static void Placed(Form window, Size client) {
         window.ClientSize = client;
@@ -241,7 +220,7 @@ internal sealed partial class SkinBody<TDefinition> where TDefinition : IDefined
 
 public static partial class PlugInShell {
 
-    public static SkinMembers Skin<TDefinition>(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument)
+    public static SkinBody Skin<TDefinition>(Skin host, Func<bool> hasBootSplash, Action<int> setBootSplashProgress, Action dismissBootSplash, Func<string, RhinoDoc?> openNewDocument)
         where TDefinition : IDefined<SkinDefinition>
-        => new SkinBody<TDefinition>(host, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument).Members;
+        => new(host, typeof(TDefinition), static () => TDefinition.Definition, hasBootSplash, setBootSplashProgress, dismissBootSplash, openNewDocument);
 }

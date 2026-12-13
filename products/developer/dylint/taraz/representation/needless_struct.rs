@@ -41,7 +41,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ItemKind::Struct(_, _, VariantData::Struct { fields: [_], .. }) if !expanded_externally(cx, item.span) && !exported(cx, item.owner_id.def_id) && candidate() => {
                 self.structs.entry(item.owner_id.def_id).or_insert(true);
             }
-            ItemKind::Impl(implementation) if !implementation.of_trait.is_some_and(|declared| declared.trait_ref.trait_def_id().is_diag_item(cx, sym::Debug)) => {
+            ItemKind::Impl(implementation)
+                if !(cx.tcx.is_builtin_derived(item.owner_id.to_def_id()) && implementation.of_trait.is_some_and(|declared| declared.trait_ref.trait_def_id().is_diag_item(cx, sym::Debug))) =>
+            {
                 self.disqualify(cx.tcx.type_of(item.owner_id).instantiate_identity().skip_normalization(), || false);
             }
             _ => {}

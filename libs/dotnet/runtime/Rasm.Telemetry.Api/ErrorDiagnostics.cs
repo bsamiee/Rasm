@@ -21,8 +21,12 @@ public static partial class ErrorDiagnostics {
             .IfNone(() => error.Head.Code is 0 ? error.Head.GetType().ToString() : error.Head.Code.ToString(CultureInfo.InvariantCulture));
 
     private static Seq<Error> Causes(Error error, Func<Error, bool> descends)
-        => toSeq(LanguageExt.List.unfold(error.AsIterable().ToSeq(), pending => pending.Head.Map(cause =>
-            (cause, (descends(cause) ? cause.Inner.ToSeq().Bind(static inner => inner.AsIterable().ToSeq()) : []) + pending.Tail))));
+        => toSeq(LanguageExt.List.unfold(Stack(error), pending => pending.Pop(
+            (rest, cause) => Some(cause switch {
+                ManyErrors many => (Option<Error>.None, many.Errors.FoldBack(rest, static (held, inner) => held.Push(inner))),
+                _ => (Some(cause), descends(cause) ? cause.Inner.Fold(rest, static (held, inner) => held.Push(inner)) : rest),
+            }),
+            static () => Option<(Option<Error>, Stck<Error>)>.None))).Somes();
 
     private static (Option<Exception> Thrown, string Stated) Parts(Error error)
         => Causes(error, static cause => !cause.IsExceptional).Partition(static cause => cause.IsExceptional) switch {

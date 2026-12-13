@@ -15,12 +15,14 @@ UI or document read in a solver-thread `Process`, run on the UI thread.
 
 ## [02]-[REFUSES]
 
-Grasshopper 2 runs component solutions on background threads unless its constructor or a base component's sets `ThreadingState.UiSingleThreaded`, so `Process` reading `RhinoDoc`, an Eto control, or a `RhinoApp` UI member races the UI thread.
+Grasshopper 2 selects the thread for `Process` after `PreProcess`. A write in one constructor branch leaves other construction paths running on solver threads. `SingleThreaded` also uses a solver thread.
+
+Set `ThreadingState.UiSingleThreaded` on the component for every solution that reads live Rhino or Eto state. Marshal a read explicitly when work leaves the UI thread.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` reads {1} inside `Process`, which Grasshopper 2 runs on solver threads, set `Threading = ThreadingState.UiSingleThreaded` in the constructor or read it once in `PreProcess(Solution)`
+`{0}` reads {1} on a Grasshopper 2 solver thread, set `ThreadingState.UiSingleThreaded` for `Process` or marshal the read to Rhino's UI thread
 ```

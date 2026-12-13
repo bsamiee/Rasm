@@ -30,8 +30,8 @@ internal static class MountFixtures {
     private static Theme Theme { get; } =
         Theme.Validated(new Seeds(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")), new TextFace { Family = "Mansub" }, 13f).ThrowIfFail();
 
-    internal static CultureInfo Culture(TextCorpus script) =>
-        script switch {
+    internal static CultureInfo Culture(TextCorpus script)
+        => script switch {
             TextCorpus.Latin => English,
             TextCorpus.PersoArabic or TextCorpus.MixedBidi => Persian,
         };
@@ -58,14 +58,14 @@ internal static class MountFixtures {
             static members => new View.Flex(PhysicalAxis.Vertical, members));
     }
 
-    internal static SKRect Row(Mount mount, uint index) =>
-        mount.Scene.Order.Find(layout => layout.View.Key == Some<Key>(new Key.Ordinal(index))).Bind(layout => mount.Scene.Bounds(layout.Path))
+    internal static SKRect Row(Mount mount, uint index)
+        => mount.Scene.Order.Find(layout => layout.View.Key == Some<Key>(new Key.Ordinal(index))).Bind(layout => mount.Scene.Bounds(layout.Path))
             .IfNone(static () => throw new InvalidOperationException("Row is missing from the scene."));
 
     // --- [ORACLES]
 
-    internal static ulong Digest(string label, Mount mount) =>
-        DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan<SKRect>([.. mount.Scene.Order.Map(static layout => layout.Frame), .. mount.Output.Damage]));
+    internal static ulong Digest(string label, Mount mount)
+        => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan([.. mount.Scene.Order.Map(static layout => layout.Frame), .. mount.Output.Damage]));
 
     internal static ulong Digest(string label, SKPixmap pixels) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(pixels.GetPixelSpan()));
 
@@ -79,6 +79,6 @@ internal static class MountFixtures {
             return stream.Length;
         }
 
-        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan<byte>(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
+        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
     }
 }

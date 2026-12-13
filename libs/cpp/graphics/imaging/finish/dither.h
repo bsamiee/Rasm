@@ -123,20 +123,29 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
     const uint2 reach = uint2(dither.weights.get_width(), dither.weights.get_height());
     const uint lanes = size.x * size.y;
     const uint lane = local.y * size.x + local.x;
+    const auto stride_do = [](const uint first, const uint limit, const uint step, const auto& body) {
+        const auto run = [&](const auto& self, const uint index) -> void {
+            if (index < limit) {
+                body(index);
+                [[clang::musttail]] return self(self, index + step);
+            }
+        };
+        run(run, first);
+    };
     if (window.start == 0U) {
-        for (uint row = local.y; row < extent.y; row += size.y) {
-            for (uint column = local.x; column < extent.x; column += size.x) {
+        stride_do(local.y, extent.y, size.y, [&](const uint row) {
+            stride_do(local.x, extent.x, size.x, [&](const uint column) {
                 const uint2 at(column, row);
                 output.write(unpremultiply_translucent(input.read(at)), at);
-            }
-        }
+            });
+        });
         output.fence();
         metal::threadgroup_barrier(metal::mem_flags::mem_texture);
     }
-    for (uint step = window.start; step < window.end; ++step) {
+    stride_do(window.start, window.end, 1U, [&](const uint step) {
         const uint first = (step < extent.x ? 0U : (step - extent.x) / reach.x + 1U);
         const uint end = metal::min(extent.y, step / reach.x + 1U);
-        for (uint row = first + lane; row < end; row += lanes) {
+        stride_do(first + lane, end, lanes, [&](const uint row) {
             const uint2 at(step - reach.x * row, row);
             const float4 value = output.read(at);
             if (value.a != 0.0F) {
@@ -146,21 +155,25 @@ inline void diffused(metal::texture2d<float, metal::access::read_write> output,
                 const int2 origin = int2(at) - int2(dither.offset, 0);
                 const int2 low = metal::max(-origin, 0);
                 const int2 high = metal::min(int2(extent) - origin, int2(reach));
-                for (int y = low.y; y < high.y; ++y) {
-                    for (int x = low.x; x < high.x; ++x) {
-                        const int2 tap(x, y);
+                const auto diffuse = [&](const auto& self, const int2 tap) -> void {
+                    if (tap.y < high.y) {
                         const float weight = dither.weights.read(uint2(tap)).x;
                         const uint2 target = uint2(origin + tap);
                         const float4 held = weight != 0.0F ? output.read(target) : float4(0.0F);
                         if (held.a > 0.0F) {
                             output.write(float4(metal::saturate(held.rgb + error * weight), held.a), target);
                         }
+                        const int2 next = metal::select(tap + int2(1, 0), int2(low.x, tap.y + 1), bool2(tap.x + 1 >= high.x));
+                        [[clang::musttail]] return self(self, next);
                     }
+                };
+                if (low.x < high.x) {
+                    diffuse(diffuse, low);
                 }
             }
-        }
+        });
         output.fence();
         metal::threadgroup_barrier(metal::mem_flags::mem_texture);
-    }
+    });
 }
 #endif

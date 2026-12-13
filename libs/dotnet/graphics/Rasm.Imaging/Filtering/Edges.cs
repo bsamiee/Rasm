@@ -27,8 +27,8 @@ public abstract partial record ContourMarks {
 }
 
 public sealed record ContourWidth(double Pixels, Option<(double Meters, Camera Camera)> World, Option<(double Near, PixelPass Taper)> Taper) {
-    public static Fin<ContourWidth> Of(double pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper) =>
-        pixels is 0d || world.Exists(static meters => meters is 0d)
+    public static Fin<ContourWidth> Of(double pixels, Option<double> world, Option<Camera> camera, Option<(double Near, PixelPass Taper)> taper)
+        => pixels is 0d || world.Exists(static meters => meters is 0d)
             ? new ContourWidth(0d, None, None)
             : world.Traverse(meters => camera.Map(view => (Meters: meters, Camera: view)).ToFin(Fault.Of(ImagingReason.Missing, camera))).As()
                 .Map(placed => new ContourWidth(pixels, placed, taper));
@@ -88,6 +88,6 @@ public sealed partial class EdgeOperator {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Contours {
-    public static PixelPass Lines(PixelPass input, PixelPass edges, float threshold, float width, SignalLight line, SignalLight under, float floor, BlendingMode mode) =>
-        mode.Composite(input, new PixelPass.Filtered(edges, new ImageFilter.Lines(threshold, width, line, under, floor)), 1f, []);
+    public static PixelPass Lines(PixelPass input, PixelPass edges, float threshold, float width, SignalLight line, SignalLight under, float floor, BlendingMode mode)
+        => mode.Composite(input, new PixelPass.Filtered(edges, new ImageFilter.Lines(threshold, width, line, under, floor)), 1f, []);
 }

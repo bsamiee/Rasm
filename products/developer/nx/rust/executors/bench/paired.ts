@@ -22,7 +22,12 @@ const build = (command: readonly [string, ...string[]], cwd: string) =>
     run([...command, '--no-run', '--message-format=json'], { cwd, stderr: 'inherit' }).pipe(
         Effect.flatMap(({ stdout }) =>
             Effect.fromOption(
-                Array.findFirst(stdout.split('\n'), (line) => decodeArtifact(line).pipe(Option.filter(({ target }) => target.kind.includes('bench')), Option.map(({ executable }) => executable))),
+                Array.findFirst(stdout.split('\n'), (line) =>
+                    decodeArtifact(line).pipe(
+                        Option.filter(({ target }) => target.kind.includes('bench')),
+                        Option.map(({ executable }) => executable),
+                    ),
+                ),
                 () => NxError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, cwd),
             ),
         ),
@@ -30,7 +35,7 @@ const build = (command: readonly [string, ...string[]], cwd: string) =>
 
 const names = (binary: string, cwd: string) => run([binary, 'list'], { cwd }).pipe(Effect.map(({ stdout }) => stdout.trim().split(/\r?\n/u).filter(String.isNonEmpty).toSorted()));
 
-const entry = (name: string, samples: Array.NonEmptyReadonlyArray<number>): Suite['benchmarks'][number] => ({ name, metrics: { time: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } });
+const entry = (name: string, samples: Array.NonEmptyReadonlyArray<number>): Suite['benchmarks'][number] => ({ name, metrics: { wall_ns: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

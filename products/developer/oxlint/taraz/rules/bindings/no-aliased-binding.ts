@@ -1,6 +1,7 @@
 import { isIdentifierName, isKeyword, isStrictBindReservedWord } from '@babel/helper-validator-identifier';
 import type { ESTree } from '@oxlint/plugins';
 import { Exports } from '#/ast/exports';
+import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
@@ -49,6 +50,23 @@ const noAliasedBinding = Rule.make(import.meta.url, {
             const isConstant = variable?.references.every((reference) => reference.init || !reference.isWrite()) ?? init.name !== 'undefined';
             const isNarrowedImport = variable?.defs[0]?.type === 'ImportBinding' && Nodes.closest(node, (ancestor): ancestor is ESTree.IfStatement => ancestor.type === 'IfStatement' && Scopes.reads(variable).some((read) => Nodes.contains(ancestor.test, read))) !== undefined;
             return id.type === 'Identifier' && (id.typeAnnotation ?? null) === null && isConstant && !isNarrowedImport ? aliased(node, init.name, id.name) : [];
+        },
+        'VariableDeclaration[kind="const"] > VariableDeclarator[init.type="MemberExpression"]': (node: ESTree.VariableDeclarator & { readonly init: ESTree.MemberExpression }, { sourceCode }) => {
+            const { id, init } = node;
+            const owner = init.object.type === 'MemberExpression' ? init.object.object : init.object;
+            const member = Members.of(sourceCode, init);
+            const binding = owner.type === 'Identifier' ? Scopes.resolve(sourceCode, owner) : undefined;
+            const reads = sourceCode.getDeclaredVariables(node)[0]?.references.filter((reference) => reference.isRead()) ?? [];
+            return id.type === 'Identifier' &&
+                (id.typeAnnotation ?? null) === null &&
+                node.parent.parent?.type !== 'ExportNamedDeclaration' &&
+                member?.module === 'Effect' &&
+                (member.source === 'effect' || member.source === 'effect/Effect') &&
+                binding !== undefined &&
+                reads.length > 0 &&
+                reads.every(({ identifier }) => Scopes.lookup(sourceCode.getScope(identifier), binding.name) === binding && identifier.parent.type !== 'ExportSpecifier' && (identifier.parent.type !== 'Property' || !identifier.parent.shorthand))
+                ? aliased(node, sourceCode.getText(init), id.name)
+                : [];
         },
     },
 });

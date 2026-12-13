@@ -78,8 +78,8 @@ const [sheets, themeConfigs] = Array.partition(
     (file) => (basename(file) === THEME_CONFIG ? Result.fail(file) : Result.succeed(file)),
 );
 
-const ownerThemes = (manifest: Option.Option<string>) =>
-    manifest.pipe(
+const overrides = Record.toEntries(Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file))).map(([owner, files]) => {
+    const themes = Option.liftPredicate(owner, (path) => path !== files[0]).pipe(
         Option.flatMap((path) =>
             Option.liftPredicate(join(dirname(path), THEME_CONFIG), (config) => themeConfigs.includes(config)).pipe(
                 Option.map((config) => themeAt(config, (module: { readonly default: Theme }) => module.default)),
@@ -93,6 +93,8 @@ const ownerThemes = (manifest: Option.Option<string>) =>
         ),
         Option.toArray,
     );
+    return { files, referenceFiles: [{ files }, ...themes] };
+});
 
 // --- [STYLELINT] -----------------------------------------------------------------------
 
@@ -102,9 +104,10 @@ const stylelintConfig: Config = {
     ignoreDisables: true,
     ignoreFiles: IGNORE_FILES,
     languageOptions: {
+        ...taraz.languageOptions,
         directionality: { block: 'top-to-bottom', inline: 'left-to-right' },
     },
-    overrides: Record.values(Array.groupBy(sheets, (file) => Option.getOrElse(manifestOf(file), () => file))).map((files) => ({ files, referenceFiles: [{ files }, ...ownerThemes(manifestOf(files[0]))] })),
+    overrides,
     rules: {
         'a11y/no-obsolete-attribute': true,
         'a11y/no-obsolete-element': true,

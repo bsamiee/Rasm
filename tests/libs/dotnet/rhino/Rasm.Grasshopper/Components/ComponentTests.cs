@@ -43,8 +43,8 @@ public sealed class Subtraction : Component<Subtraction>, IComponentDefinition<S
 
     // --- [INPUTS]
 
-    public static IO<(Document Document, Subtraction Component)> Placed(Seq<double> minuends, Seq<double> subtrahends) =>
-        from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
+    public static IO<(Document Document, Subtraction Component)> Placed(Seq<double> minuends, Seq<double> subtrahends)
+        => from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
         from component in DocumentEdits.Add(document, new Subtraction())
         from fed in IO.lift(() => {
             component.Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(minuends);
@@ -63,8 +63,8 @@ public sealed class ComponentTests {
     // --- [SOLUTIONS]
 
     [Fact]
-    public Task ComponentWritesEachMinuendLessItsSubtrahendInInputOrder() =>
-        s_pairs.SampleAsync(static async pairs => {
+    public Task ComponentWritesEachMinuendLessItsSubtrahendInInputOrder()
+        => s_pairs.SampleAsync(static async pairs => {
             (Seq<double> outputs, Seq<MessageLevel> messages) = await RhinoHost.RunAsync((
                 from placed in Subtraction.Placed(pairs.Map(static pair => pair.Minuend), pairs.Map(static pair => pair.Subtrahend))
                 from solved in Solutions.Run(placed.Document, SolutionMode.Headless)
@@ -74,8 +74,8 @@ public sealed class ComponentTests {
         });
 
     [Fact]
-    public Task SubtrahendAboveItsMinuendFailsTheSolutionWithTheFullComponentMessage() =>
-        Gen.Int[-1_000_000, 1_000_000].Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (minuend, excess) => {
+    public Task SubtrahendAboveItsMinuendFailsTheSolutionWithTheFullComponentMessage()
+        => Gen.Int[-1_000_000, 1_000_000].Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (minuend, excess) => {
             double subtrahend = (minuend + excess) * ModelGrid.Model.Absolute;
             Fault<RhinoReason> fault = (await Subtraction.Placed([minuend * ModelGrid.Model.Absolute], [subtrahend]).Bind(static placed => Solutions.Run(placed.Document, SolutionMode.Headless)).Bracket().RequireFailureAsync()).Single<Fault<RhinoReason>>();
             Assert.Equal(RhinoReason.Unfinished, fault.Reason);
@@ -87,12 +87,12 @@ public sealed class ComponentTests {
     // --- [IDENTITY]
 
     [Fact]
-    public async Task ComponentIdentityIsTheVersionFiveUuidOfItsTypeNameUnderItsAssemblyGuid() =>
-        Assert.Equal(new Guid(0x63a3bbda, 0x5032, 0x52bf, 0x98, 0x05, 0x30, 0x98, 0x34, 0xc6, 0x9d, 0xf1), await RhinoHost.RunAsync(IO.lift(static () => new Subtraction().CustomIoId).OnUiThread()));
+    public async Task ComponentIdentityIsTheVersionFiveUuidOfItsTypeNameUnderItsAssemblyGuid()
+        => Assert.Equal(new Guid(0x63a3bbda, 0x5032, 0x52bf, 0x98, 0x05, 0x30, 0x98, 0x34, 0xc6, 0x9d, 0xf1), await RhinoHost.RunAsync(IO.lift(static () => new Subtraction().CustomIoId).OnUiThread()));
 
     [Fact]
-    public async Task IdentityWithoutAnOwnerFailsAsMissing() =>
-        Assert.Equal(RhinoReason.Missing, ((await IO.lift(static () => new ValueParameter<double>().CustomIoId).OnUiThread().RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
+    public async Task IdentityWithoutAnOwnerFailsAsMissing()
+        => Assert.Equal(RhinoReason.Missing, (await IO.lift(static () => new ValueParameter<double>().CustomIoId).OnUiThread().RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
 
     // --- [GENERATORS]
 

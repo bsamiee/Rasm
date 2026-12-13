@@ -1,11 +1,13 @@
 """Darkroom render queue from dispatch to written frames: the dispatch job preparing a ramped plane's queue, then the supervisor rendering every frame and delivering its temporal denoise companion, each round already a set of fresh Blender processes."""
 
 from functools import partial
+from importlib import import_module
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import mkdtemp
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
@@ -83,7 +85,17 @@ def _plane(scene: bpy.types.Scene, ramp: tuple[float, ...], /) -> None:
 
 @pytest.mark.enable_socket
 @pytest.mark.parametrize("frames,width,height", _QUEUES)
-def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, blender_artifacts: Path, frames: int, width: int, height: int) -> None:
+def test_queue_pipeline(
+    benchmark: BenchmarkFixture,
+    request: pytest.FixtureRequest,
+    addon: ModuleType,
+    darkroom: SimpleNamespace,
+    camera_scene: bpy.types.Scene,
+    blender_artifacts: Path,
+    frames: int,
+    width: int,
+    height: int,
+) -> None:
     """Measures one queue per round from dispatch to the supervisor's exit, every round's plan, progress, and interior temporal frames audited outside the timing and every round writing the same frames."""
     configure_cycles_cpu(camera_scene, threads=4, resolution=(width, height))
     camera_scene.render.compositor_device = "CPU"
@@ -101,17 +113,19 @@ def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
     preferences.command = preferences.topic = ""
     preferences.awake = preferences.shutdown = False
     dispatcher = settled(queue.bound(darkroom.identity))
-    host, rendering = dispatcher.host, darkroom.rendering
+    host = dispatcher.host
+    load = partial(import_module, package=addon.__name__)
+    supervision, jobs, records = (load(path) for path in (".rasm.rendering.batch.supervision", ".rasm.rendering.batch.queue", ".rasm.records"))
     domain, operator = darkroom.identity.name(bpy.types.Operator, queue.dispatching.key).split(".", 1)
     dispatch = getattr(getattr(bpy.ops, domain), operator)
-    render_log = darkroom.identity.reports.logs / f"{host.commands[rendering.RunCommand.RENDER]}.log"
+    render_log = darkroom.identity.reports.logs / f"{host.commands[supervision.RunCommand.RENDER]}.log"
     logged = catch(lambda: render_log.stat().st_size, exception=OSError)().default_value(0)
     expected = tuple(range(1, frames + 1))
     levels = np.asarray(ramp[1:-1], dtype=np.float32) * 2**_EXPOSURE
     interior = np.stack((levels, levels, levels, np.ones_like(levels)), axis=-1)
     digests: list[str] = []
 
-    supervised = partial(rendering.Run, target=rendering.LocalMachine(retries=0, sampled=False))
+    supervised = partial(supervision.Run, target=supervision.LocalMachine(retries=0, sampled=False))
 
     def released() -> None:
         dispatcher.state.unwatched()
@@ -120,7 +134,7 @@ def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
 
     def setup() -> tuple[tuple[Path], dict[str, object]]:
         folder = Path(mkdtemp(prefix="round-", dir=blender_artifacts))
-        sink.directory = os.path.join(os.fsdecode(bpy.path.template_escape(str(folder / "composite"))), "{blend_name}")
+        sink.directory = str(Path(os.fsdecode(bpy.path.template_escape(str(folder / "composite")))) / "{blend_name}")
         blender = bpy.context.preferences
         assert blender is not None
         blender.filepaths.render_output_directory = str(folder)
@@ -128,7 +142,7 @@ def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
         assert bpy.ops.wm.save_as_mainfile(filepath=str(folder / "BenchQueue.blend")) == {"FINISHED"}
         return (folder,), {}
 
-    def pipeline(folder: Path, /) -> None:
+    def pipeline(folder: Path, /) -> Path:
         assert dispatch(scope="LAYER") == {"FINISHED"}
         preparing = dispatcher.state.preparing
         assert isinstance(preparing, Some)
@@ -139,9 +153,10 @@ def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
             if process.poll() is None:
                 process.kill()
                 process.wait()
-        binary, *args = host.argv(rendering.RunCommand.SUPERVISE, supervised(queue=_sent(dispatcher).issued[0]))
+        binary, *args = host.argv(supervision.RunCommand.SUPERVISE, supervised(queue=_sent(dispatcher).issued[0]))
         with (folder / "supervisor.log").open("wb") as stream:
             subprocess.run((binary, "--offline-mode", *args), stdout=stream, stderr=subprocess.STDOUT, timeout=600, check=True)
+        return folder
 
     def audited(folder: Path, /) -> None:
         try:
@@ -150,8 +165,8 @@ def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
             assert (temporal.raw_source, temporal.prerequisites) == (0, (0,))
             assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == base.raw_frames == expected
             stem = supervised(queue=sent.issued[0]).key_for(sent.queue, host).hex()
-            progress = settled(darkroom.records.RecordFile(path=host.path(stem, rendering.RunFile.PROGRESS), decoder=rendering.PROGRESS_DECODER).read())
-            assert progress.ending is rendering.Ending.SUCCEEDED, (folder / "supervisor.log").read_text(encoding="utf-8", errors="replace")
+            progress = settled(records.RecordFile(path=host.path(stem, supervision.RunFile.PROGRESS), decoder=jobs.PROGRESS_DECODER).read())
+            assert progress.ending is jobs.Ending.SUCCEEDED, (folder / "supervisor.log").read_text(encoding="utf-8", errors="replace")
             assert not progress.pending
             assert tuple((mark.job, mark.frame) for mark in progress.marks) == sent.queue.steps
             written = np.stack(tuple(map(read_exr, sorted((folder / "composite" / Path(temporal.file).stem).glob("*.exr")))))
@@ -161,9 +176,12 @@ def test_queue_pipeline(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
             digests.append(digest_array(written))
         finally:
             released()
+        shutil.rmtree(folder)
 
     try:
-        benchmark.pedantic(pipeline, setup=setup, teardown=audited, rounds=3, warmup_rounds=1)
+        last = benchmark.pedantic(pipeline, setup=setup, teardown=audited, rounds=3, warmup_rounds=1)
+        if request.config.getoption("benchmark_disable"):
+            audited(last)
     finally:
         released()
     with render_log.open("rb") as stream:

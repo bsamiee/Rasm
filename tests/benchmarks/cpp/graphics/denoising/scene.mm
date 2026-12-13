@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <iterator>
 #include <limits>
 #include <ranges>
 #include <string_view>
@@ -18,58 +17,59 @@
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@implementation RASMCapturingQueue {
-    id<MTLCommandQueue> _queue;
-    std::vector<id<MTLCommandBuffer>> _captured;
-}
+@interface RASMCapturingQueue ()
+@property (nonatomic, strong, readonly) id<MTLCommandQueue> upstream;
+@property (nonatomic, strong, readonly) NSMutableArray<id<MTLCommandBuffer>>* commands;
+@end
+
+@implementation RASMCapturingQueue
 
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
     if ((self = [super init])) {
-        _queue = queue;
+        _upstream = queue;
+        _commands = [NSMutableArray new];
     }
     return self;
 }
 
 - (id<MTLCommandBuffer>)captured:(id<MTLCommandBuffer>)command {
-    if (command != nil) {
-        _captured.push_back(command);
-    }
+    command == nil ? void() : [self.commands addObject:command];
     return command;
 }
 
 - (std::size_t)count {
-    return _captured.size();
+    return self.commands.count;
 }
 
-- (std::vector<id<MTLCommandBuffer>>)take:(std::size_t)count {
-    const auto end = _captured.begin() + static_cast<std::ptrdiff_t>(std::min(count, _captured.size()));
-    std::vector<id<MTLCommandBuffer>> taken{std::make_move_iterator(_captured.begin()), std::make_move_iterator(end)};
-    _captured.erase(_captured.begin(), end);
+- (NSArray<id<MTLCommandBuffer>>*)take:(std::size_t)count {
+    const auto range = NSMakeRange(0, std::min(count, self.commands.count));
+    NSArray<id<MTLCommandBuffer>>* const taken = [self.commands subarrayWithRange:range];
+    [self.commands removeObjectsInRange:range];
     return taken;
 }
 
 - (id<MTLCommandBuffer>)commandBuffer {
-    return [self captured:[_queue commandBuffer]];
+    return [self captured:[self.upstream commandBuffer]];
 }
 
 - (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor*)descriptor {
-    return [self captured:[_queue commandBufferWithDescriptor:descriptor]];
+    return [self captured:[self.upstream commandBufferWithDescriptor:descriptor]];
 }
 
 - (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences {
-    return [self captured:[_queue commandBufferWithUnretainedReferences]];
+    return [self captured:[self.upstream commandBufferWithUnretainedReferences]];
 }
 
 - (id)forwardingTargetForSelector:(SEL)selector {
-    return [_queue respondsToSelector:selector] ? _queue : [super forwardingTargetForSelector:selector];
+    return [self.upstream respondsToSelector:selector] ? self.upstream : [super forwardingTargetForSelector:selector];
 }
 
 - (BOOL)respondsToSelector:(SEL)selector {
-    return [super respondsToSelector:selector] || [_queue respondsToSelector:selector];
+    return [super respondsToSelector:selector] || [self.upstream respondsToSelector:selector];
 }
 
 - (BOOL)conformsToProtocol:(Protocol*)protocol {
-    return [super conformsToProtocol:protocol] || [_queue conformsToProtocol:protocol];
+    return [super conformsToProtocol:protocol] || [self.upstream conformsToProtocol:protocol];
 }
 
 @end
@@ -127,10 +127,10 @@ auto surface_of(float across, float down) noexcept -> Surface {
 auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t height, std::size_t count) -> std::expected<Scene, std::string> {
     const std::size_t pixels = std::size_t{width} * height;
     const std::size_t floats = pixels * channels_per_pixel;
-    const auto planes = std::views::iota(0UZ, 3U + count)
-                        | std::views::transform([device, floats](std::size_t) { return [device newBufferWithLength:floats * sizeof(float) options:MTLResourceStorageModeShared]; })
-                        | std::ranges::to<std::vector>();
-    return (std::ranges::contains(planes, nil) ? std::expected<void, std::string>{std::unexpect, "Cannot allocate shared HDR and AOV buffers"} : std::expected<void, std::string>{}).transform([&] {
+    return test::metal::collected(std::views::iota(0UZ, 3U + count) | std::views::transform([device, floats](std::size_t) -> std::expected<id<MTLBuffer>, std::string> {
+        const id<MTLBuffer> plane = [device newBufferWithLength:floats * sizeof(float) options:MTLResourceStorageModeShared];
+        return plane == nil ? std::expected<id<MTLBuffer>, std::string>{std::unexpect, "Cannot allocate shared HDR and AOV buffers"} : std::expected<id<MTLBuffer>, std::string>{plane};
+    })).transform([&](const std::vector<id<MTLBuffer>>& planes) {
         const auto plane = [&planes](std::size_t at) { return static_cast<id<MTLBuffer> _Nonnull>(planes[at]); };
         const auto colors = std::views::iota(3UZ, planes.size()) | std::views::transform([&](std::size_t at) { return buffer_span<float>(plane(at)).first(floats); }) | std::ranges::to<std::vector>();
         auto noise = std::views::iota(0UZ, count)
@@ -234,19 +234,27 @@ auto sync(Session& session) -> std::expected<void, std::string> {
     return checked_status(status, error, "rasm_metal_denoiser_sync failed");
 }
 
-auto submit(Fixture& fixture) -> std::expected<void, std::string> { return execute(fixture.session, fixture.requests[fixture.submitted++ % fixture.requests.size()]); }
+auto submit(Fixture& fixture) -> std::expected<void, std::string> {
+    return execute(fixture.session, fixture.requests[fixture.submitted % fixture.requests.size()]).transform([&fixture] { ++fixture.submitted; });
+}
 
-auto timing_of(std::span<const id<MTLCommandBuffer>> commands) -> std::expected<Queue_timing, std::string> {
+auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands) -> std::expected<Queue_timing, std::string> {
     constexpr Gpu_interval empty{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
     const auto widened = [](Gpu_interval held, double start, double end) { return Gpu_interval{.start = std::min(held.start, start), .end = std::max(held.end, end)}; };
-    const bool complete = !commands.empty() && std::ranges::all_of(commands, [](id<MTLCommandBuffer> command) {
-        return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime >= command.GPUStartTime && command.kernelStartTime > 0.0
-               && command.kernelEndTime >= command.kernelStartTime;
+    const auto indices = std::views::indices(commands.count);
+    const bool complete = !indices.empty() && std::ranges::all_of(indices, [commands](NSUInteger at) {
+        const id<MTLCommandBuffer> command = commands[at];
+        return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime > command.GPUStartTime && std::isfinite(command.GPUEndTime)
+               && command.kernelStartTime > 0.0 && command.kernelEndTime > command.kernelStartTime && std::isfinite(command.kernelEndTime);
     });
-    return complete ? std::expected<Queue_timing, std::string>{std::ranges::fold_left(commands, Queue_timing{.gpu = empty, .schedule = empty}, [&widened](Queue_timing held, id<MTLCommandBuffer> command) {
-        return Queue_timing{.gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime), .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime)};
-    })}
-                    : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
+    return complete
+               ? std::expected<Queue_timing, std::string>{std::ranges::fold_left(indices,
+                     Queue_timing{.gpu = empty, .schedule = empty},
+                     [&](Queue_timing held, NSUInteger at) {
+                         const id<MTLCommandBuffer> command = commands[at];
+                         return Queue_timing{.gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime), .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime)};
+                     })}
+               : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
 }
 
 auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string> {

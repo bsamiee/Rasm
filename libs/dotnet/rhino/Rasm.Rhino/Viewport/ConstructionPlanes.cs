@@ -19,10 +19,10 @@ public sealed record ConstructionPlaneState(StateName Name, Option<ViewportTarge
         => from source in Source.Match(
             Some: target => Viewports.With(doc, target, static row => ConstructionPlanes.Read(row.Viewport)),
             None: static () => IO.lift(static () => new ConstructionPlane()))
-        from staged in Stage(source)
-        from named in IO.lift(() => { source.Name = Name; })
-        from written in ConstructionPlanes.Written(doc, Name, source)
-        select written;
+           from staged in Stage(source)
+           from named in IO.lift(() => { source.Name = Name; })
+           from written in ConstructionPlanes.Written(doc, Name, source)
+           select written;
 }
 
 public sealed record ConstructionPlaneRestore(StateName Name, ViewportSet Viewports) : NamedRestore(ConstructionPlanes.Table, Name) {
@@ -52,8 +52,8 @@ public static class ConstructionPlanes {
 
     private static IO<Option<NamedEntry>> Current(RhinoDoc doc, Guid viewport)
         => from plane in Viewports.With(doc, new ViewportTarget.Id(viewport), static row => IO.lift(() => row.Viewport.ConstructionPlane()))
-        from tolerances in Tolerances.Read(doc, Space.Model)
-        select Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(Entry);
+           from tolerances in Tolerances.Read(doc, Space.Model)
+           select Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(Entry);
 
     // --- [WRITES]
 
@@ -62,8 +62,8 @@ public static class ConstructionPlanes {
 
     internal static IO<NamedWrite> Written(RhinoDoc doc, string name, Option<ConstructionPlane> next, [CallerMemberName] string action = "")
         => from prior in Stored(doc, name)
-        from written in unless(prior.Map(Stated) == next.Map(Stated), Commits.Undoable(doc, $"{action} {name}", IO.pure(prior), row => Put(doc, name, row), next)).As()
-        select NamedWrite.Undoable;
+           from written in unless(prior.Map(Stated) == next.Map(Stated), Commits.Undoable(doc, $"{action} {name}", IO.pure(prior), row => Put(doc, name, row), next)).As()
+           select NamedWrite.Undoable;
 
     private static IO<Option<ConstructionPlane>> Stored(RhinoDoc doc, string name)
         => IO.lift(() => Conversions.Present(doc.NamedConstructionPlanes.Find(name)).Map(index => doc.NamedConstructionPlanes[index]));
@@ -120,10 +120,10 @@ public static class ConstructionPlanes {
 
     internal static IO<ConstructionPlane> Moved(ConstructionPlane plane, Transform xform)
         => from dilation in IO.lift(() => NamedTable.Dilation(xform))
-        from moved in IO.lift(() => {
-            Plane staged = plane.Plane;
-            return Fault.Unless(staged.Transform(xform), RhinoReason.Declined, xform).Map(_ => staged);
-        })
-        from scaled in IO.lift(() => { (plane.Plane, plane.GridSpacing, plane.SnapSpacing) = (moved, plane.GridSpacing * dilation, plane.SnapSpacing * dilation); })
-        select plane;
+           from moved in IO.lift(() => {
+               Plane staged = plane.Plane;
+               return Fault.Unless(staged.Transform(xform), RhinoReason.Declined, xform).Map(_ => staged);
+           })
+           from scaled in IO.lift(() => { (plane.Plane, plane.GridSpacing, plane.SnapSpacing) = (moved, plane.GridSpacing * dilation, plane.SnapSpacing * dilation); })
+           select plane;
 }

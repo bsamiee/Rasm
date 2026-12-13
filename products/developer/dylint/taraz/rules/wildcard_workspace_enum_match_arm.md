@@ -6,6 +6,8 @@ Reports `match` catch-all arms short of relaying an error unchanged, `if .. else
 
 Catch-all arms, `if .. else` variant tests, `matches!`, and `let .. else` send each variant they leave unnamed to one branch, so a new variant joins it with no compiler error.
 
+Sibling fields fixed to different variants separate branch inputs. Each catch-all covers the remaining inputs of its branch.
+
 ## [02]-[REWRITE]
 
 ```rust

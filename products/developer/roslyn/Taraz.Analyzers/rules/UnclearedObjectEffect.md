@@ -15,7 +15,7 @@ Display object effect left set, reset it after the draw.
 
 ## [02]-[REFUSES]
 
-`DisplayPipelineAttributes` color fade, dither transparency, and diagonal hatch effects persist on the attributes for the rest of the frame once a draw callback sets them.
+`DisplayPipelineAttributes` color fade, dither transparency, and diagonal hatch effects persist after a draw callback returns. Capture the effect before changing it and restore it on every exit, or reset the amount to zero when the effect started disabled. Use `finally` for draws that can throw.
 
 ## [03]-[MESSAGE]
 

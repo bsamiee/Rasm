@@ -64,30 +64,30 @@ internal sealed record Routing {
 
     internal static Seq<Seq<AutomationElement>> Stops(Seq<AutomationElement> tree) => tree.Bind(Stopped);
 
-    internal static Option<Seq<Key>> Traversed(Seq<Seq<AutomationElement>> stops, Option<Seq<Key>> focused, int sign, bool cycles) =>
-        from target in focused.Map(focus => stops.FindIndex(stop => stop.Exists(element => element.Id == focus))).Filter(static index => index >= 0).Map(index => index + sign)
+    internal static Option<Seq<Key>> Traversed(Seq<Seq<AutomationElement>> stops, Option<Seq<Key>> focused, int sign, bool cycles)
+        => from target in focused.Map(focus => stops.FindIndex(stop => stop.Exists(element => element.Id == focus))).Filter(static index => index >= 0).Map(index => index + sign)
                        | (stops.IsEmpty ? None : Some(sign > 0 ? 0 : stops.Count - 1))
         where cycles || (target >= 0 && target < stops.Count)
         from stop in stops.At(((target % stops.Count) + stops.Count) % stops.Count)
         from entry in stop.Find(static element => element.States.Contains(StyleState.Selected)) | (sign > 0 ? stop.Head : stop.Last)
         select entry.Id;
 
-    internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward) =>
-        candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance))) switch {
+    internal static Option<T> Toward<T>(SKRect origin, Seq<(T Item, SKRect Frame)> candidates, Bearing toward)
+        => candidates.Choose(candidate => Distance(origin, candidate.Frame, toward).Map(distance => (candidate.Item, Distance: distance))) switch {
             { IsEmpty: true } => None,
             var ahead => Some(ahead.MinBy(static held => held.Distance).Item),
         };
 
-    private static Seq<Seq<AutomationElement>> Stopped(AutomationElement element) =>
-        element.Role.Composite
+    private static Seq<Seq<AutomationElement>> Stopped(AutomationElement element)
+        => element.Role.Composite
             ? AutomationElement.Flattened(element.Children).Filter(Focusable) switch {
                 { IsEmpty: true } => Focusable(element) ? [[element]] : [],
                 var members => [members],
             }
             : (Focusable(element) ? Seq<Seq<AutomationElement>>([element]) : []) + element.Children.Bind(Stopped);
 
-    private static bool Focusable(AutomationElement element) =>
-        !element.States.Contains(StyleState.Disabled) && !element.Actions.IsEmpty;
+    private static bool Focusable(AutomationElement element)
+        => !element.States.Contains(StyleState.Disabled) && !element.Actions.IsEmpty;
 
     private static Option<float> Distance(SKRect origin, SKRect candidate, Bearing toward) {
         SKMatrix facing = toward.Along.Map(horizontal: new SKMatrix(toward.Sign, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f), vertical: new SKMatrix(0f, toward.Sign, 0f, 1f, 0f, 0f, 0f, 0f, 1f));

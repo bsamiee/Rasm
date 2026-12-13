@@ -30,17 +30,12 @@ public struct NotchBehaviorState: Equatable, Sendable {
     }
 }
 
-public struct NotchIslandShape: Shape, Sendable {
+@Animatable public struct NotchIslandShape: Shape, Sendable {
     public var topCornerRadius: CGFloat
     public var bottomCornerRadius: CGFloat
-    var viewport: CGRect?
+    @AnimatableIgnored var viewport: CGRect?
 
-    public var animatableData: AnimatableValues<CGFloat, CGFloat> {
-        get { AnimatableValues(topCornerRadius, bottomCornerRadius) }
-        set { (topCornerRadius, bottomCornerRadius) = newValue.value }
-    }
-
-    public init(topCornerRadius: CGFloat = -12, bottomCornerRadius: CGFloat = 18) {
+    public init(topCornerRadius: CGFloat = SurfaceConfiguration.Notch.hardware.concaveTopCornerRadius, bottomCornerRadius: CGFloat = SurfaceConfiguration.Notch.hardware.bottomCornerRadius) {
         self.topCornerRadius = topCornerRadius
         self.bottomCornerRadius = bottomCornerRadius
     }
@@ -268,7 +263,10 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
     public func stopMonitoring() {
         displayTask?.cancel()
         displayTask = nil
-        screenParamToken.take().map(NotificationCenter.default.removeObserver)
+        switch screenParamToken.take() {
+        case let token?: NotificationCenter.default.removeObserver(token)
+        case nil: break
+        }
         localMouseMoveMonitor.take()?.cancel()
         globalMouseMoveMonitor.take()?.cancel()
         hoverEnabled = false
@@ -317,22 +315,25 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
         let nextHover = hovered ?? previous.isHovered
         let nextPinCount = pinCount ?? previous.activePinCount
         let expansionChanged = (nextHover || nextPinCount > 0) != previous.isExpanded
-        let next = NotchBehaviorState(
+        let candidate = NotchBehaviorState(
             geometry: geometry ?? previous.geometry, isHovered: nextHover, activePinCount: nextPinCount,
             transitionGeneration: expansionChanged ? previous.transitionGeneration &+ 1 : previous.transitionGeneration)
-        switch next {
-        case previous: break
-        default:
+        let update = candidate == previous ? nil : candidate
+        switch update {
+        case let next?:
             state = next
             presentationStateChanged?(previous, next)
-            switch state.geometry {
-            case next.geometry where previous.geometry != next.geometry: onGeometryChanged?(next.geometry)
-            default: break
+            let geometryUpdate = state.geometry == next.geometry && previous.geometry != next.geometry ? next.geometry : nil
+            switch geometryUpdate {
+            case let changed?: onGeometryChanged?(changed)
+            case nil: break
             }
-            switch state.transitionGeneration {
-            case next.transitionGeneration where expansionChanged: onExpansionChanged?(next.isExpanded, next.transitionGeneration)
-            default: break
+            let expansionUpdate = state.transitionGeneration == next.transitionGeneration && expansionChanged ? (next.isExpanded, next.transitionGeneration) : nil
+            switch expansionUpdate {
+            case (let expanded, let generation)?: onExpansionChanged?(expanded, generation)
+            case nil: break
             }
+        case nil: break
         }
     }
 }
@@ -350,21 +351,30 @@ public struct NotchFadeMask: View {
 }
 
 public struct NotchExteriorShadowModifier: ViewModifier {
-    private let shape: NotchIslandShape
-    private let radius: CGFloat
-    private let color: Color
+    @Environment(\.theme) private var theme
 
-    public init(shape: NotchIslandShape, radius: CGFloat, isVisible: Bool, color: Color = .black.opacity(0.45)) {
+    private let shape: NotchIslandShape
+    private let radius: CGFloat?
+    private let isVisible: Bool
+    private let color: Color?
+
+    public init(shape: NotchIslandShape, radius: CGFloat? = nil, isVisible: Bool = true, color: Color? = nil) {
         self.shape = shape
-        self.radius = isVisible ? radius : 0
+        self.radius = radius
+        self.isVisible = isVisible
         self.color = color
     }
 
     public func body(content: Content) -> some View {
-        content.background {
-            switch radius {
-            case 0: EmptyView()
-            default: shape.fill(color).shadow(color: color, radius: radius, y: 4).overlay { shape.blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false)
+        let notch = theme.surface.notch
+        let resolvedRadius = isVisible ? (radius ?? notch.exteriorShadowRadius) : 0
+        let resolvedColor = color ?? Color.black.opacity(notch.exteriorShadowOpacity)
+        return content.background {
+            switch resolvedRadius {
+            case ...0: EmptyView()
+            default:
+                shape.fill(resolvedColor).shadow(color: resolvedColor, radius: resolvedRadius, y: notch.exteriorShadowYOffset).overlay { shape.blendMode(.destinationOut) }.compositingGroup()
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -375,7 +385,7 @@ extension View {
 
     public func notchFadeMask() -> some View { mask(NotchFadeMask()) }
 
-    public func notchExteriorShadow(shape: NotchIslandShape, radius: CGFloat = 14, color: Color = .black.opacity(0.45), isVisible: Bool = true) -> some View {
+    public func notchExteriorShadow(shape: NotchIslandShape, radius: CGFloat? = nil, color: Color? = nil, isVisible: Bool = true) -> some View {
         modifier(NotchExteriorShadowModifier(shape: shape, radius: radius, isVisible: isVisible, color: color))
     }
 }

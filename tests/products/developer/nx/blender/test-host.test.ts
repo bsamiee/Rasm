@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
+import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, Stream } from 'effect';
@@ -51,7 +53,7 @@ const setupSuite = async (workspace: Workspace) => {
     await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
 };
 
-const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio) =>
+const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio, peakBytes = 134742016) =>
     [
         'xml=""; artifacts=""; bench=""; mode=""; gpu=""; cycles="0"; disabled="0"',
         'args="$*"',
@@ -67,7 +69,7 @@ const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = B
         'esac; done',
         'mkdir -p "$artifacts"',
         `printf '%s' '${Formatter.formatJson({ ...BENCH_VERDICT, pcore_ratio: pCoreRatio })}' > "$artifacts/session-exit.json"`,
-        String.raw`printf '{"cycles_log":[{"render_time_no_sync_s":0.42,"avg_time_per_sample_s":0.01,"peak_bytes":134742016}]}' > "$artifacts/metrics.json"`,
+        String.raw`printf '{"cycles_log":[{"render_time_no_sync_s":0.42,"avg_time_per_sample_s":0.01,"peak_bytes":${peakBytes}}]}' > "$artifacts/metrics.json"`,
         'printf \'<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_bench_alpha"/></testsuite>\' > "$xml"',
         `[ "$disabled" = "0" ] && [ -n "$bench" ] && printf '{"benchmarks":[{"name":"test_bench_alpha","stats":{"data":[${samples.join(',')}]},"extra_info":{"digest":"deadbeef"}}]}' > "$bench"`,
         'true',
@@ -218,7 +220,7 @@ describe('@rasm/nx-blender:test-host', () => {
             ecosystem: suite.ecosystem,
             gpu: suite.host?.gpu,
             pCoreRatio: suite.host?.pCoreRatio,
-            runtimeFlags: suite.host?.runtimeFlags,
+            toolchain: suite.host?.toolchain,
             wall: suite.benchmarks[0]?.metrics['wall_ns']?.samples,
             allocBudget: suite.benchmarks[0]?.metrics['allocs']?.budget,
             digest: suite.benchmarks[0]?.digest,
@@ -230,9 +232,9 @@ describe('@rasm/nx-blender:test-host', () => {
             ecosystem: 'blender',
             gpu: 'metal',
             pCoreRatio: 0.92,
-            runtimeFlags: [`blender_version=${BENCH_VERDICT.blender_version}`, `blender_build_hash=${BENCH_VERDICT.blender_build_hash}`],
+            toolchain: `${BENCH_VERDICT.blender_version}-${BENCH_VERDICT.blender_build_hash}`,
             wall: [10_000_000, 11_000_000, 12_000_000],
-            allocBudget: 'zero-tolerance',
+            allocBudget: 'ceiling',
             digest: 'abc123',
             sessionName: '__session__',
             cyclesRender: [1.25],
@@ -255,82 +257,48 @@ describe('@rasm/nx-blender:test-host', () => {
         expect(invocation[4]).toContain('-m blender_ui');
     });
 
-    it('records the first gated run as a GPU-keyed baseline, gates regressions via Policy, appends TSV ledger, and skips gating in smoke mode', async ({ workspace }) => {
+    it('records explicit native count baselines and refuses changed placement or memory', async ({ workspace }) => {
         await setupSuite(workspace);
         const graph = await workspace.graph(blender, SETTINGS);
         const dump = join(workspace.root, 'gpu.txt');
         const fast = Array.from({ length: 15 }, (_, index) => 0.01 + index * 0.0001);
-        const slow = Array.from({ length: 15 }, (_, index) => 0.03 + index * 0.0001);
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(fast, dump) });
-
-        const filtered = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'update' }, { __unparsed__: ['-k', 'alpha'] }).catch((error: unknown) => error);
-        const created = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' });
-        const baselineFile = join(workspace.root, 'tests/benchmarks/baselines/blender/darwin-arm64-metal/rasm-bench-darkroom.json');
-        const baselineExists = existsSync(baselineFile);
-
-        const updated = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }, { updateBaseline: true });
-        const [mode, gpu, cycles, disabled, args] = readFileSync(dump, 'utf-8').trim().split('|');
-        const ledger = 'tests/benchmarks/ledger/decision.tsv';
-        workspace.committed();
-        const passed = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' });
-        const ledgerHasBench = readFileSync(join(workspace.root, ledger), 'utf-8').includes('test_bench_alpha');
-
-        expect({
-            filtered: refused(/not a partial one/u)(filtered),
-            created,
-            baselineExists,
-            packageSelected: args?.includes('--package rasm-bench-darkroom'),
-            benchmarkSamples: args?.includes('--benchmark-json '),
-            benchmarkDiscovery: args?.includes('-o python_files=bench_*.py'),
-            updated,
-            invoked: [mode, gpu, cycles, disabled],
-            passed,
-            ledgerHasBench,
-        }).toStrictEqual({
-            filtered: true,
-            created: { success: true },
-            baselineExists: true,
-            packageSelected: true,
-            benchmarkSamples: true,
-            benchmarkDiscovery: true,
-            updated: { success: true },
-            invoked: ['bench', 'metal', '1', '0'],
-            passed: { success: true },
-            ledgerHasBench: true,
+        const slower = Array.from({ length: 15 }, (_, index) => 0.03 + index * 0.0001);
+        const mockPath = join(workspace.root, '.bin');
+        const task = { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' };
+        const baselineFile = Suite.resolvePath({
+            directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'blender', suite: task.project,
+            platform: 'darwin', arch: 'arm64', gpu: 'metal', cpuCores: availableParallelism(),
+            toolchain: `${BENCH_VERDICT.blender_version}-${BENCH_VERDICT.blender_build_hash}`,
         });
+        Workspace.prependPath(mockPath, { uv: benchUvScript(fast, dump) });
 
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(fast, undefined, 0.97) });
+        await expect(workspace.execute(testHost, task)).rejects.toSatisfy(refused(/committed count baseline/u));
+        await expect(workspace.execute(testHost, task, { updateBaseline: true, __unparsed__: ['-k', 'alpha'] })).rejects.toSatisfy(refused(/not a partial one/u));
+        await expect(workspace.execute(testHost, task, { updateBaseline: true })).resolves.toStrictEqual({ success: true });
 
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' })).rejects.toSatisfy(refused(/P-core residency below 98%/u));
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }, { updateBaseline: true })).rejects.toSatisfy(refused(/P-core residency below 98%/u));
+        const [mode, gpu, cycles, disabled, args] = readFileSync(dump, 'utf-8').trim().split('|');
+        const ledger = join(workspace.root, 'tests/benchmarks/ledger/decision.tsv');
+        workspace.committed();
+        Workspace.prependPath(mockPath, { uv: benchUvScript(slower) });
+
+        await expect(workspace.execute(testHost, task)).resolves.toStrictEqual({ success: true });
+
+        Workspace.prependPath(mockPath, { uv: benchUvScript(fast, undefined, 0.97) });
+
+        await expect(workspace.execute(testHost, task)).rejects.toSatisfy(refused(/P-core residency below 98%/u));
 
         const committed = readFileSync(baselineFile, 'utf-8');
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(slow) });
+        Workspace.prependPath(mockPath, { uv: benchUvScript(fast, undefined, BENCH_VERDICT.pcore_ratio, 2 * 134742016) });
 
-        const regressed = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }).catch((error: unknown) => error);
-        const ledgerRejected = readFileSync(join(workspace.root, ledger), 'utf-8').includes('revert\tblender\tmedian-regression');
+        await expect(workspace.execute(testHost, task)).rejects.toSatisfy(refused(/cycles_peak_bytes.*median-regression/u));
+        await expect(workspace.execute(testHost, task, { updateBaseline: true })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
+        await expect(workspace.execute(testHost, { ...task, configuration: 'smoke' })).resolves.toStrictEqual({ success: true });
 
-        const loosened = await decodeBlenderBenchmark({
-            benchmarkText: Formatter.formatJson({ benchmarks: [{ name: 'test_bench_alpha', stats: { data: slow }, extra_info: { digest: 'deadbeef' } }] }),
-            verdictText: Formatter.formatJson(BENCH_VERDICT),
-            metricsText: '{"cycles_log":[{"render_time_no_sync_s":0.42,"avg_time_per_sample_s":0.01,"peak_bytes":134742016}]}',
-            suiteName: 'rasm-bench-darkroom',
-            subject: 'benchmark.json',
-            gpu: 'metal',
-        }).pipe(Effect.runPromise);
-        writeFileSync(baselineFile, loosened.encode());
-        const updateRejected = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }, { updateBaseline: true }).catch((error: unknown) => error);
-        const baselineHeld = readFileSync(baselineFile, 'utf-8') === loosened.encode();
-        writeFileSync(baselineFile, committed);
-
-        const smoked = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'smoke' });
-
-        expect({ regressed: refused(/regression/u)(regressed), ledgerRejected, updateRejected: refused(/floor-guard rejected loosened benchmark baseline/u)(updateRejected), baselineHeld, smoked }).toStrictEqual({
-            regressed: true,
-            ledgerRejected: true,
-            updateRejected: true,
-            baselineHeld: true,
-            smoked: { success: true },
+        expect({ invoked: [mode, gpu, cycles, disabled], args, ledger: readFileSync(ledger, 'utf-8'), held: readFileSync(baselineFile, 'utf-8') }).toStrictEqual({
+            invoked: ['bench', 'metal', '1', '0'],
+            args: expect.stringMatching(/--package rasm-bench-darkroom.*-o python_files=bench_\*\.py.*--benchmark-json/u),
+            ledger: expect.stringContaining('revert\tmedian-regression'),
+            held: committed,
         });
     });
 });

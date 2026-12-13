@@ -60,9 +60,9 @@ public static class ContentField {
 
     internal static IO<Option<T>> Unwrapped<T>(Func<object?> read, string name) where T : notnull
         => (from held in Products.Maybe(read)
-         from variant in Products.Acquired(IO.pure(held.Filter(s_variantType.IsInstanceOfType).Bind(static lent => Optional(lent as IDisposable))))
-         from value in IO.lift(variant.Match(Some: static lent => Optional(AsObject(lent)), None: () => held).Traverse(found => Conversions.Cast<T>(found, name)).As())
-         select value).Bracket();
+            from variant in Products.Acquired(IO.pure(held.Filter(s_variantType.IsInstanceOfType).Bind(static lent => Optional(lent as IDisposable))))
+            from value in IO.lift(variant.Match(Some: static lent => Optional(AsObject(lent)), None: () => held).Traverse(found => Conversions.Cast<T>(found, name)).As())
+            select value).Bracket();
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     [return: UnsafeAccessorType(VariantName)]

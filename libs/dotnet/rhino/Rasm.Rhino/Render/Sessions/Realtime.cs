@@ -178,29 +178,29 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
              from attached in Attached
              from feed in DefinedChangeFeed.Of(doc, view, _attributes.Value, TSelf.Definition.Queue with { NotifyChanges = !target.ForCapture }, Wake)
              select new RealtimeRun(Ref(new RealtimeSession(target, now, Pass: 0, Conversions.Present(target.ForCapture && passes > 0, passes))), feed)).Scoped()
-         from world in opened.Feed.World
-         from started in Start(new RealtimeStart(opened.Session.Value.Target, doc, view, viewport, opened.Feed))
-         select unit)
+            from world in opened.Feed.World
+            from started in Start(new RealtimeStart(opened.Session.Value.Target, doc, view, viewport, opened.Feed))
+            select unit)
         .Catch(error => Products.Each(Seq(IO.lift(Stop).Bind(static stop => stop), Closed)).Map(static _ => unit) >> IO.fail<Unit>(error)).As();
 
     private IO<Unit> Attached
         => from hud in (from control in toSeq(HudControl.Items) from gesture in toSeq(HudGesture.Items) select (Control: control, Gesture: gesture))
             .TraverseM(pair => pair.Gesture.Of(pair.Control)(this).Attach(_ =>
                 when(pair.Gesture.Acts, Changed(pair.Control.Act)).As() >> Delivered(new HudEvent.Clicked(pair.Control, pair.Gesture)))).As()
-        from passes in Subscriptions.On<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler).Attach(args => Edited(args.MaxPasses))
-        from settings in Settings.TraverseM(react => Subscriptions.Inline<DisplayPipelineSettingsChangedEventArgs>(
-            handler => OnDisplayPipelineSettingsChanged += handler, handler => OnDisplayPipelineSettingsChanged -= handler).Attach(args => react(args.Attributes))).As()
-        from framebuffer in Framebuffer.TraverseM(draw => Subscriptions.Inline<InitFramebufferEventArgs>(handler => OnInitFramebuffer += handler, handler => OnInitFramebuffer -= handler).Attach(args => draw(args.Pipeline))).As()
-        from middleground in Middleground.TraverseM(draw => Subscriptions.Inline<DrawMiddlegroundEventArgs>(handler => OnDrawMiddleground += handler, handler => OnDrawMiddleground -= handler).Attach(args => draw(args.Pipeline))).As()
-        select unit;
+           from passes in Subscriptions.On<HudMaxPassesChangedEventArgs>(handler => MaxPassesChanged += handler, handler => MaxPassesChanged -= handler).Attach(args => Edited(args.MaxPasses))
+           from settings in Settings.TraverseM(react => Subscriptions.Inline<DisplayPipelineSettingsChangedEventArgs>(
+               handler => OnDisplayPipelineSettingsChanged += handler, handler => OnDisplayPipelineSettingsChanged -= handler).Attach(args => react(args.Attributes))).As()
+           from framebuffer in Framebuffer.TraverseM(draw => Subscriptions.Inline<InitFramebufferEventArgs>(handler => OnInitFramebuffer += handler, handler => OnInitFramebuffer -= handler).Attach(args => draw(args.Pipeline))).As()
+           from middleground in Middleground.TraverseM(draw => Subscriptions.Inline<DrawMiddlegroundEventArgs>(handler => OnDrawMiddleground += handler, handler => OnDrawMiddleground -= handler).Attach(args => draw(args.Pipeline))).As()
+           select unit;
 
     private IO<Unit> Closed => Products.Clear(_sessions).Scoped();
 
     private IO<Unit> Resized(RealtimeTarget target, Func<RealtimeTarget, IO<Unit>> resize)
         => from sized in IO.lift(() => target.Window.SetSize(target.Size))
-        from restarted in Changed((session, now) => (session with { Target = target }).Restarted(now))
-        from resized in resize(target)
-        select unit;
+           from restarted in Changed((session, now) => (session with { Target = target }).Restarted(now))
+           from resized in resize(target)
+           select unit;
 
     // --- [FRAMES]
 
@@ -247,8 +247,8 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     private IO<Unit> Edited(int maxPasses)
         => from limited in Changed((session, _) => session with { Limit = Some(maxPasses) })
-        from delivered in Delivered(new HudEvent.MaxPassesEdited(maxPasses))
-        select unit;
+           from delivered in Delivered(new HudEvent.MaxPassesEdited(maxPasses))
+           select unit;
 
     private IO<Unit> Delivered(HudEvent hudEvent) => Hud.TraverseM(deliver => deliver(hudEvent)).As().Map(static _ => unit);
 
@@ -267,9 +267,9 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
 
     private IO<Unit> Changed(Func<RealtimeSession, Instant, RealtimeSession> change)
         => from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
-        from swapped in atomicIO(() => _sessions.Value.Iter(owned => owned.Value.Session.Value = change(owned.Value.Session.Value, now)))
-        from redrawn in IO.lift(SignalRedraw)
-        select unit;
+           from swapped in atomicIO(() => _sessions.Value.Iter(owned => owned.Value.Session.Value = change(owned.Value.Session.Value, now)))
+           from redrawn in IO.lift(SignalRedraw)
+           select unit;
 }
 
 public abstract class DefinedRealtimeEngineInfo<TEngine> : RealtimeDisplayModeClassInfo where TEngine : DefinedRealtimeEngine<TEngine>, IDefined<RealtimeDefinition> {

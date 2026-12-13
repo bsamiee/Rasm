@@ -41,7 +41,7 @@ const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boo
 const INTENTS = [
     {
         holds: (rule: Rule): boolean => Option.exists(Selector.resolve(rule), (ast) => Selector.nodes(ast).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && Predicate.isString(node.value) && INLINE_EDGE.test(node.value))),
-        moves: (nodes: readonly ComponentValue[], reads: ReturnType<typeof Value.reads>): boolean => reads.length > 0 || shifts(nodes, (token) => (isTokenDimension(token) || isTokenPercentage(token)) && token[4].value !== 0),
+        moves: (nodes: readonly ComponentValue[], reads: readonly string[]): boolean => reads.length > 0 || shifts(nodes, (token) => (isTokenDimension(token) || isTokenPercentage(token)) && token[4].value !== 0),
     },
     {
         holds: (rule: Rule): boolean => Sheet.declarations(rule).some((decl) => INSET_PROPS.has(decl.prop.toLowerCase()) && Value.significant(Value.of(decl)).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident)))),
@@ -76,7 +76,7 @@ const noLogicalPhysicalTranslate = LintRule.make({
                                 onSome: (intent) =>
                                     Sheet.declarations(rule).flatMap((decl) =>
                                         (TRANSLATIONS[decl.prop.toLowerCase()]?.(decl) ?? [])
-                                            .filter(({ nodes }) => pipe(Value.reads(nodes, { kind: 'var', guarded: true }), (reads) => intent.moves(nodes, reads) && !reads.some(({ name }) => resolved.isDirectionProperty(name))))
+                                            .filter(({ nodes }) => pipe(Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }), (reads) => intent.moves(nodes, reads) && !reads.some((name) => resolved.isDirectionProperty(name))))
                                             .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
                                     ),
                             },

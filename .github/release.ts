@@ -82,7 +82,7 @@ const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHU
 const seal = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
     const tags = notes.map(({ tag }) => tag);
     const commitMessage = readNxJsonFromDisk().release?.git?.commitMessage;
-    assert.ok(Schema.is(Schema.NonEmptyString)(commitMessage), 'Nx release must declare a commit message');
+    assert.ok(Predicate.isString(commitMessage) && commitMessage.length > 0, 'Nx release must declare a commit message');
     yield* git('commit', '-m', commitMessage, '-m', `Actions-Run: ${GITHUB_RUN_ID}\nActions-Tags: ${tags.join(' ')}`);
     yield* Effect.forEach(notes, (note) => command('git', ['tag', '--annotate', '--cleanup=verbatim', '--file=-', '--', note.tag], writeNote(note)), { discard: true });
     yield* command('gh', ['auth', 'setup-git']);

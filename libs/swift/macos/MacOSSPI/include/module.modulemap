@@ -1,0 +1,10 @@
+module MacOSSPI {
+    header "accessibility.h"
+    header "launch_services.h"
+    header "layer_surface.h"
+    header "multitouch.h"
+    header "tcc.h"
+    private textual header "weak_symbol.h"
+    header "window_server.h"
+    export *
+}

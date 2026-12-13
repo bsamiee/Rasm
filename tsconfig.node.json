@@ -6,7 +6,7 @@
         "types": ["node"],
         "tsBuildInfoFile": ".cache/tsc/tsconfig.node.tsbuildinfo"
     },
-    "include": ["*.ts", "package.json", ".config/*.ts", ".config/*.mjs", ".github/*.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
+    "include": ["*.ts", "package.json", ".config/*.ts", ".config/*.mjs", ".github/*.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/benchmarks/typescript/vitest.config.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
     "references": [
         {
             "path": "./libs/typescript/web/ui"

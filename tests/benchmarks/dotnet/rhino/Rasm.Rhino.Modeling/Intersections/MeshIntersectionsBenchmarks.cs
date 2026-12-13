@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.Json;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Rhino.Modeling.Intersections;
@@ -30,10 +32,10 @@ public class MeshIntersectionsBenchmarks {
     [ParamsSource(nameof(Cases))]
     public MeshIntersectionsCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<MeshIntersectionsCase> Cases() =>
-        from divisions in new[] { 40, 100 }
-        from regime in new[] { MeshIntersectionsRegime.Within, MeshIntersectionsRegime.Between }
-        select new MeshIntersectionsCase($"grid{divisions}-{regime.ToString().ToLowerInvariant()}", divisions, regime);
+    public static IEnumerable<MeshIntersectionsCase> Cases()
+        => from divisions in ModelingFixtures.GridDivisions
+           from regime in toSeq(Enum.GetValues<MeshIntersectionsRegime>())
+           select new MeshIntersectionsCase(string.Create(CultureInfo.InvariantCulture, $"grid{divisions}-{JsonNamingPolicy.KebabCaseLower.ConvertName(regime.ToString())}"), divisions, regime);
 
     [GlobalSetup]
     public void Prepare() {
@@ -47,8 +49,8 @@ public class MeshIntersectionsBenchmarks {
     }
 
     [Benchmark]
-    public MeshCrossings MeshMesh() =>
-        RhinoBenchHost.Run(MeshIntersections.MeshMesh(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_sets), overlaps: false, overlapMesh: false, progress: None));
+    public MeshCrossings MeshMesh()
+        => RhinoBenchHost.Run(MeshIntersections.MeshMesh(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_sets), overlaps: false, overlapMesh: false, progress: None));
 
     [GlobalCleanup]
     public void Verify() {
@@ -62,6 +64,6 @@ public class MeshIntersectionsBenchmarks {
 
     private static ulong Digest(MeshCrossings crossings) {
         DigestValidator.Require("mesh-crossings", !crossings.Polylines.IsEmpty && crossings.OverlapMesh.IsNone);
-        return DigestValidator.HashSpan<double>([crossings.Polylines.Count, .. crossings.Polylines.Map(static polyline => polyline.Length)]);
+        return DigestValidator.HashSpan([crossings.Polylines.Count, .. crossings.Polylines.Map(static polyline => polyline.Length)]);
     }
 }

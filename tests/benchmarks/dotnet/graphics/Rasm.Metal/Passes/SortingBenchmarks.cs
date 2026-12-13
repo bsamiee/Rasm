@@ -30,11 +30,11 @@ public class SortingBenchmarks : FramePassBenchmarks {
         Start(
             new PixelPass.Sorted(new PixelPass.Frame(), SortOrder.Keyed.Validated(0, descending: true).ThrowIfFail()),
             Seq(253u, 254u).Map(seed => MetalFixtures.Frame(extent, Rows(MetalFixtures.Plate(extent, seed), extent.Width, Regime), extent)).Strict(),
-            static (frame, sorted) => DigestValidator.HashSpan<Vector4>(Rows(MetalFixtures.Pixels(frame.Read), (int)frame.Read.Width, SortingRegime.Descending)) == DigestValidator.HashSpan<Vector4>(sorted));
+            static (frame, sorted) => DigestValidator.HashSpan(Rows(MetalFixtures.Pixels(frame.Read), (int)frame.Read.Width, SortingRegime.Descending)) == DigestValidator.HashSpan(sorted));
     }
 
-    private static Vector4[] Rows(Vector4[] pixels, int width, SortingRegime regime) =>
-        [.. pixels.Chunk(width).SelectMany(row => regime switch {
+    private static Vector4[] Rows(Vector4[] pixels, int width, SortingRegime regime)
+        => [.. pixels.Chunk(width).SelectMany(row => regime switch {
             SortingRegime.Ascending => row.OrderBy(static pixel => pixel.X),
             SortingRegime.Descending => row.OrderByDescending(static pixel => pixel.X),
             _ => row.Index().OrderBy(static entry => (uint)entry.Index * 2_654_435_761u).Select(static entry => entry.Item),

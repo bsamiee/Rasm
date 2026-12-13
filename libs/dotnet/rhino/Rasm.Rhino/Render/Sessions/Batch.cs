@@ -51,7 +51,8 @@ file sealed class AsyncContext : AsyncRenderContext {
         => Session.Run(Products.Each(Seq(IO.lift(_cancellation.Cancel), IO.lift(JoinRenderThread), IO.lift(base.StopRendering))));
 
     protected override void Dispose(bool isDisposing) {
-        if (isDisposing) {
+        if (isDisposing)
+        {
             Session.Run(Products.Clear(_works).Scoped());
             _cancellation.Dispose();
         }
@@ -123,7 +124,7 @@ file sealed class BatchPipeline : RenderPipeline {
                 window,
                 from view in _start.Switch(
                     _document,
-                    full: static (doc, _) => use(() => new RenderSourceView(doc)).Bind(source => use(Products.Of(source.GetViewInfo))),
+                    full: static (doc, _) => use(() => new RenderSourceView(doc)).Bind(static source => use(Products.Of(source.GetViewInfo))),
                     region: static (_, region) => use(() => new ViewInfo(region.View.ActiveViewport)))
                 from feed in Scene(window, view)
                 from work in _engine.Open(_start, quiet, window, feed)

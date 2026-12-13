@@ -12,7 +12,7 @@ dependencies      = ["expression", "hypothesis", "msgspec", "packaging", "pytest
 
 [project.optional-dependencies]
 arrays    = ["numpy"]
-bench     = ["pytest-benchmark", "pytest-memray; sys_platform != 'win32'"]
+bench     = ["memray; sys_platform != 'win32'", "pytest-benchmark", "pytest-memray; sys_platform != 'win32'"]
 fonts     = ["fonttools"]
 hosting   = ["anyio", "hypercorn"]
 ocio      = ["opencolorio; python_version == '3.13'"]

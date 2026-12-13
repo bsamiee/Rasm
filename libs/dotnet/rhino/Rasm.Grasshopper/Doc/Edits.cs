@@ -45,7 +45,8 @@ public static class DocumentEdits {
                 .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
                     if (entry.Value.HasFlag(Effects.ExpireSolution))
                         target.Expire();
-                    if (entry.Value.HasFlag(Effects.ExpireLayout)) {
+                    if (entry.Value.HasFlag(Effects.ExpireLayout))
+                    {
                         target.OnLayoutChanged();
                         target.Attributes?.InvalidateLayout();
                     }

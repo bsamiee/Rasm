@@ -28,8 +28,8 @@ public class ZBufferBenchmarks {
     [ParamsSource(nameof(Cases))]
     public ZBufferCase Case { get; init; } = Cases().First();
 
-    public static IEnumerable<ZBufferCase> Cases() =>
-        from mode in new[] { ViewportDisplayMode.Wireframe, ViewportDisplayMode.Shaded, ViewportDisplayMode.Rendered }
+    public static IEnumerable<ZBufferCase> Cases()
+        => from mode in new[] { ViewportDisplayMode.Wireframe, ViewportDisplayMode.Shaded, ViewportDisplayMode.Rendered }
         from samples in new[] { 10, 1_000 }
         select new ZBufferCase($"{mode.ToString().ToLowerInvariant()}-{samples}", mode, samples);
 
@@ -50,8 +50,8 @@ public class ZBufferBenchmarks {
     }
 
     [Benchmark]
-    public Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> Capture() =>
-        RhinoBenchHost.Run(ZBuffer.Capture(ProceduralFixtures.Required(_view).MainViewport, static capture => {
+    public Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> Capture()
+        => RhinoBenchHost.Run(ZBuffer.Capture(ProceduralFixtures.Required(_view).MainViewport, static capture => {
             capture.ShowCurves(on: true);
             capture.ShowIsocurves(on: false);
             capture.ShowMeshWires(on: false);
@@ -67,6 +67,6 @@ public class ZBufferBenchmarks {
         }
     }
 
-    private static ulong Digest(Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> samples) =>
-        DigestValidator.HashSpan<float>([.. samples.Map(static sample => sample.Depth)]);
+    private static ulong Digest(Seq<(System.Drawing.Point Pixel, float Depth, Point3d World)> samples)
+        => DigestValidator.HashSpan([.. samples.Map(static sample => sample.Depth)]);
 }

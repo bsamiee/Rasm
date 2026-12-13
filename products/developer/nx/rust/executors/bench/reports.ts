@@ -2,11 +2,11 @@ import { dirname, join } from 'node:path';
 import type { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Number, Option, Record, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const P_CORE_FLOOR = 0.95;
+const P_CORE_FLOOR = 0.98;
 const CALLGRIND_CASE = /^case_(?<index>\d+)$/u;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -64,7 +64,7 @@ const Reports = {
                 Effect.forEach(files, (file) =>
                     Effect.all([NxWorkspace.decodeFile(CriterionSample, file), NxWorkspace.decodeFile(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(
                         Effect.flatMap(([{ iters, times }, { full_id }]) =>
-                            NxWorkspace.decode(Samples, file)(Array.zipWith(times, iters, (time, iterations) => time / iterations)).pipe(Effect.map((samples): Suite['benchmarks'][number] => ({ name: full_id, metrics: { time: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } }))),
+                            NxWorkspace.decode(Samples, file)(Array.zipWith(times, iters, (time, iterations) => time / iterations)).pipe(Effect.map((samples): Suite['benchmarks'][number] => ({ name: full_id, metrics: { wall_ns: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } }))),
                         ),
                     ),
                 ),
@@ -84,7 +84,7 @@ const Reports = {
                                 ),
                             ]),
                         ),
-                        Effect.map(([name, { data }]): Suite['benchmarks'][number] => ({ name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], polarity: 'lower', budget: 'instructions' } } })),
+                        Effect.map(([name, { data }]): Suite['benchmarks'][number] => ({ name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], polarity: 'lower', budget: 'instructions', sampling: 'exact' } } })),
                     ),
                 ),
             ),
@@ -98,10 +98,20 @@ const Reports = {
                 }),
             ),
             Effect.flatMap((rows) =>
-                Array.match(rows.filter(({ threads, ratio }) => threads === 'one' && Option.exists(ratio, Array.some((share) => share < P_CORE_FLOOR))), {
-                    onEmpty: () => Effect.succeed(rows),
-                    onNonEmpty: (low) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `P-core residency below ${P_CORE_FLOOR}; counter measurements are invalid`, findings: Array.map(low, Struct.get('name')) }, file)),
-                }),
+                Array.match(
+                    rows.filter(
+                        ({ threads, ratio }) =>
+                            threads === 'one' &&
+                            Option.exists(
+                                ratio,
+                                Array.some((share) => !Number.between(share, { minimum: P_CORE_FLOOR, maximum: 1 })),
+                            ),
+                    ),
+                    {
+                        onEmpty: () => Effect.succeed(rows),
+                        onNonEmpty: (low) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `P-core residency below ${P_CORE_FLOOR}; counter measurements are invalid`, findings: Array.map(low, Struct.get('name')) }, file)),
+                    },
+                ),
             ),
             Effect.map(
                 Array.map(({ name, digest, threads, series, ratio }): Suite['benchmarks'][number] => ({
@@ -111,7 +121,13 @@ const Reports = {
                         ...Record.filterMap(NativeMetrics[mode], (rule, key) =>
                             series(key).pipe(
                                 Result.fromOption(() => undefined),
-                                Result.map((samples): Metric => ({ samples, polarity: 'lower', budget: threads === 'pool' ? (rule.pooled ?? rule.budget) : rule.budget, ...Struct.pick(rule, ['unit']) })),
+                                Result.map((samples): Metric => ({
+                                    samples,
+                                    polarity: 'lower',
+                                    budget: threads === 'pool' ? (rule.pooled ?? rule.budget) : rule.budget,
+                                    ...(mode === 'alloc' && threads === 'one' && ['alloc_count', 'alloc_bytes', 'realloc_count'].includes(key) && { sampling: 'exact' }),
+                                    ...Struct.pick(rule, ['unit']),
+                                })),
                             ),
                         ),
                         ...Option.match(ratio, { onNone: () => ({}), onSome: (samples) => ({ p_core_ratio: { samples, polarity: 'higher', budget: 'latency' } satisfies Metric }) }),

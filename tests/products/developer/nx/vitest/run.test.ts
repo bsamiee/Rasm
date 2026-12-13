@@ -122,6 +122,25 @@ describe('test runs', () => {
 });
 
 describe('batched test tasks', () => {
+    it('rejects a batch without project owners before either suite runs', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                ...ROOT,
+                'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
+                'packages/a/package.json': '{"name":"a","type":"module"}',
+                'packages/a/a.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('runs', () => writeFileSync('a-ran', ''));\n",
+                'packages/b/package.json': '{"name":"b","type":"module"}',
+                'packages/b/b.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('runs', () => writeFileSync('b-ran', ''));\n",
+            })
+            .graph(plugin);
+
+        const results = await workspace.batch(run, { graph, projects: ['a', 'b'], target: 'test' }, { projects: [] });
+        const refusal = 'no Nx task owns Vitest projects a, b';
+
+        expect(Record.map(results, ({ success, terminalOutput }) => [success, terminalOutput.includes(refusal)])).toStrictEqual({ 'a:test': [false, true], 'b:test': [false, true] });
+        expect([existsSync(join(workspace.root, 'a-ran')), existsSync(join(workspace.root, 'b-ran'))]).toStrictEqual([false, false]);
+    });
+
     it('runs every task of one configuration in one Vitest run, deciding each from its own projects and writing its attachments to its own folder', async ({ workspace }) => {
         const graph = await workspace
             .write({

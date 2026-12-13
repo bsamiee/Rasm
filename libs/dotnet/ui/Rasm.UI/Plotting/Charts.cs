@@ -22,8 +22,8 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
     public Option<double> Value { get; init; }
     public Option<Vector2> LabelAt { get; init; }
 
-    public static Fin<Plotted> Histogram(Key key, string label, Samples samples, Seq<float> edges) =>
-        Fault.Unless(edges.Count >= 2 && edges.AsIterable().Window(2).All(static pair => pair[0] < pair[1]), UIReason.Order, edges)
+    public static Fin<Plotted> Histogram(Key key, string label, Samples samples, Seq<float> edges)
+        => Fault.Unless(edges.Count >= 2 && edges.AsIterable().Window(2).All(static pair => pair[0] < pair[1]), UIReason.Order, edges)
             .Bind(_ => Binned(samples, edges))
             .Map(figure => new Plotted(key, label, figure));
 
@@ -73,8 +73,8 @@ public sealed partial class Stacking {
     [UseDelegateFromConstructor]
     internal partial Fin<Seq<Plotted>> Arranged(Seq<Plotted> series, PlotPlane plane);
 
-    private static Fin<Seq<Plotted>> Summed(Seq<Plotted> series, Func<Seq<float[]>, Seq<float[]>> transform) =>
-        from layers in series.Traverse(static plotted => plotted.Figure.SwitchPartially<Key, Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)>>(
+    private static Fin<Seq<Plotted>> Summed(Seq<Plotted> series, Func<Seq<float[]>, Seq<float[]>> transform)
+        => from layers in series.Traverse(static plotted => plotted.Figure.SwitchPartially<Key, Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)>>(
             plotted.Key,
             @default: static (key, _) => Fault.Of(UIReason.Range, key),
             curve: static (_, curve) => Pure((curve.Domain, curve.Samples.Values, fun((Samples baseline, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })))),
@@ -84,8 +84,8 @@ public sealed partial class Stacking {
         let bounds = transform(values.Scan(new float[values.Head.Map(static held => held.Length).IfNone(0)], static (sum, held) => Combined(sum, held.Span, TensorPrimitives.Add)).Strict())
         select series.Map((plotted, index) => plotted with { Figure = layers[index].Rebuilt(new Samples(bounds[index]), new Samples(bounds[index + 1])) });
 
-    private static Fin<Seq<Plotted>> Dodged(Seq<Plotted> series, PlotPlane plane) =>
-        series.Map(static (plotted, index) => (Plotted: plotted, Index: index)).Traverse(held => held.Plotted.Figure is Figure.Bars bars
+    private static Fin<Seq<Plotted>> Dodged(Seq<Plotted> series, PlotPlane plane)
+        => series.Map(static (plotted, index) => (Plotted: plotted, Index: index)).Traverse(held => held.Plotted.Figure is Figure.Bars bars
             ? from width in Fraction.Validated((float)bars.Width / series.Count)
               let offset = (((held.Index + 0.5f) / series.Count) - 0.5f) * (float)bars.Width * plane.Bandwidth * bars.Values.Slot(bars.Domain)
               from domain in AxisRange.Validated(bars.Domain.From + offset, bars.Domain.To + offset)
@@ -105,18 +105,18 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 
     internal Option<ColorValue> Threshold(float value) => Ramp.Valued(Axis.Fraction(value));
 
-    internal static DataSeries Series(Option<ColorAxis> color, uint ordinal, Option<ColorValue> fixedColor, Option<double> value) =>
-        new(ordinal) { Color = fixedColor, Value = value.Map(held => color.Map(axis => (double)axis.Axis.Fraction((float)held)).IfNone(held)) };
+    internal static DataSeries Series(Option<ColorAxis> color, uint ordinal, Option<ColorValue> fixedColor, Option<double> value)
+        => new(ordinal) { Color = fixedColor, Value = value.Map(held => color.Map(axis => (double)axis.Axis.Fraction((float)held)).IfNone(held)) };
 
-    internal static bool Shows(Option<ColorAxis> color, Option<double> value) =>
-        color.ForAll(axis => value.ForAll(held => axis.Shown.ForAll(range => axis.Axis.Contains(range, (float)held))));
+    internal static bool Shows(Option<ColorAxis> color, Option<double> value)
+        => color.ForAll(axis => value.ForAll(held => axis.Shown.ForAll(range => axis.Axis.Contains(range, (float)held))));
 
     internal static StyleSheet Sheet(Option<ColorAxis> color) => color.Map(static axis => new StyleSheet(HashMap((StyleRole.Series, new ViewStyle { Scale = axis.Ramp })))).IfNone(StyleSheet.Empty);
 }
 
 public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edited) {
-    internal View Drawn(PlotPlane plane) =>
-        new Handles<PlotPlane>(Value, Points.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
+    internal View Drawn(PlotPlane plane)
+        => new Handles<PlotPlane>(Value, Points.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
             Placed = (brush, at, _) =>
                 from banded in brush.Dimensions.Fold(Some(brush), (held, free) =>
                     from current in held
@@ -132,8 +132,8 @@ public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edit
             },
         ]);
 
-    private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, bool start) =>
-        Lens<PlotPlane, Vector2>.New(
+    private static Lens<PlotPlane, Vector2> End(PlotPlane plane, PhysicalAxis along, bool start)
+        => Lens<PlotPlane, Vector2>.New(
             brush => along.With(plane.Center, brush.Dimension(along).Map(axis => start ? axis.Domain.From : axis.Domain.To).IfNone(along.Of(plane.Center))),
             to => brush =>
                 (from axis in brush.Dimension(along)
@@ -157,8 +157,8 @@ public abstract partial record Legend {
 
     internal static Option<Legend> Of(Option<ColorAxis> color, Option<Swatches> swatches) => color.Map(static axis => (Legend)new Ramp(axis)) | swatches.Map(static held => (Legend)held);
 
-    internal static StyleSheet Scaled(ColorRamp ramp) =>
-        new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())), Scale = ramp })));
+    internal static StyleSheet Scaled(ColorRamp ramp)
+        => new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())), Scale = ramp })));
 
     public sealed record Swatches(Seq<Plotted> Series) : Legend {
         public Option<Selection> Shown { get; init; }
@@ -225,8 +225,8 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
     public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
-    public Fin<View> Drawn(CultureInfo culture) =>
-        Stacking.Arranged(Series, Plane).Map(arranged => {
+    public Fin<View> Drawn(CultureInfo culture)
+        => Stacking.Arranged(Series, Plane).Map(arranged => {
             Legend.Swatches swatches = new(Series) { Shown = Shown, Toggled = Toggled };
             Selection visible = swatches.Visible;
             string title = culture.TextInfo.Listed(Series.Map(static plotted => plotted.Label));
@@ -255,8 +255,8 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
         return shown && ColorAxis.Shows(Color, plotted.Value) ? mark : mark.WithState(StyleState.Disabled);
     }
 
-    private static Option<View> Pinned(Plotted plotted) =>
-        plotted.LabelAt.Map(at => (View)new View.Pin(at, new View.Text([plotted.Label]) { Role = StyleRole.Label }) { Align = UnitPoint.Center });
+    private static Option<View> Pinned(Plotted plotted)
+        => plotted.LabelAt.Map(at => (View)new View.Pin(at, new View.Text([plotted.Label]) { Role = StyleRole.Label }) { Align = UnitPoint.Center });
 
     private View Crossed(Nearest nearest, HashMap<Key, Plotted> keyed, CultureInfo culture) {
         AxisRange across = Plane.Dimension(PhysicalAxis.Vertical).Map(static axis => axis.Domain).IfNone(AxisRange.Unit);

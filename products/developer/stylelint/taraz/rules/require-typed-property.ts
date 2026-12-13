@@ -27,7 +27,7 @@ const requireTypedProperty = LintRule.make({
         const isTyped = (name: string): boolean => options.registeredProperties(name) || Option.exists(resolved.registration(name), ({ typed }) => typed);
         const untyped =
             (node: AtRule | Declaration, context: string) =>
-            ({ name, span }: ReturnType<typeof Value.reads>[number]) =>
+            ({ name, span }: Parameters<Parameters<typeof Value.reads>[1]['property']>[0]) =>
                 isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, context] as const, span: Value.at(node, span) }];
         return [
             ...Array.fromIterable(sheet.registry.registered.values()).flatMap(({ name, syntax, initialValue, typed }) =>
@@ -44,7 +44,7 @@ const requireTypedProperty = LintRule.make({
             ...[
                 ...sheet.declarations.filter((decl) => STYLE_RANGE.test(decl.value)).map((node) => ({ node, context: 'style() range query' })),
                 ...sheet.atRules.filter((atRule) => Sheet.at('container')(atRule) && STYLE_RANGE.test(atRule.params)).map((node) => ({ node, context: '@container style() range query' })),
-            ].flatMap(({ node, context }) => Value.reads(Value.of(node), { kind: 'style', rangeOnly: true, guarded: true }).flatMap(untyped(node, context))),
+            ].flatMap(({ node, context }) => Value.reads(Value.of(node), { kind: 'style', rangeOnly: true, guarded: true, property: untyped(node, context) })),
             ...sheet.declarations
                 .filter((decl) => TRANSITION.test(decl.prop) && decl.value.includes('--') && !(decl.parent !== undefined && Sheet.declarations(decl.parent).some((sibling) => sibling.prop.toLowerCase() === 'transition-behavior' && Value.idents(sibling).has('allow-discrete'))))
                 .flatMap((decl) => Value.split(Value.of(decl), 'comma').flatMap((group) => (group.some((item) => Option.contains(Value.ident(item), 'allow-discrete')) ? [] : Array.filterMap(group, Filter.fromPredicateOption(Value.dashed)).flatMap(untyped(decl, decl.prop))))),

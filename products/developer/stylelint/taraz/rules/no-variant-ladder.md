@@ -15,7 +15,7 @@ Index variants report when `minRun` distinct indices assign different numeric va
 |  [01]   | `minVariants`         | Integer from 2                      | `3`          |
 |  [02]   | `minSharedProperties` | Integer from 1                      | `2`          |
 |  [03]   | `minSimilarity`       | Number from 0 to 1                  | `0.8`        |
-|  [04]   | `minRun`              | Distinct indices from 2              | `3`          |
+|  [04]   | `minRun`              | Distinct indices from 2             | `3`          |
 |  [05]   | `includeNthOfType`    | Boolean, adds `:nth-of-type()` runs | `false`      |
 |  [06]   | `tokenLayers`         | Layer names                         | `['tokens']` |
 

@@ -121,7 +121,8 @@ file class ValueAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> key, Option
     public override bool Write(GrasshopperIO.IWriter writer, GrasshopperIO.Name location, TValue instance) => key.Write(writer, location, instance.ToValue());
 
     public override bool Read(GrasshopperIO.IReader reader, GrasshopperIO.Name location, out TValue instance) {
-        if (key.Read(reader, location, out TKey stored) && KeyConversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read) {
+        if (key.Read(reader, location, out TKey stored) && KeyConversions<TValue, TKey, TError>.Validated(stored).ToOption().Case is TValue read)
+        {
             instance = read;
             return true;
         }

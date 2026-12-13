@@ -28,16 +28,16 @@ public abstract partial record Scope {
 
         public int Bins => (BinsPerStop * (TopStop + 1)) + 1;
 
-        public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working) =>
-            Fault.Unless(binsPerStop >= 1 && topStop >= 0 && (binsPerStop * ((long)topStop + 1)) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
+        public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working)
+            => Fault.Unless(binsPerStop >= 1 && topStop >= 0 && (binsPerStop * ((long)topStop + 1)) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
                 .Map(_ => new Histogram(binsPerStop, topStop, working));
 
         public Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));
 
         public float LowerBound(int bin) => bin < BinsPerStop ? (float)bin / BinsPerStop : float.Exp2((float)(bin - BinsPerStop) / BinsPerStop);
 
-        public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin) =>
-            TensorPrimitives.Sum(plane) is > 0f and var covered ? Some((double)TensorPrimitives.Sum(plane[..(bin + 1)]) / covered) : None;
+        public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin)
+            => TensorPrimitives.Sum(plane) is > 0f and var covered ? Some((double)TensorPrimitives.Sum(plane[..(bin + 1)]) / covered) : None;
     }
 
     public sealed record Waveform(PixelExtent Plot, Gamut Working) : Scope(planes: 4);
@@ -53,8 +53,8 @@ public abstract partial record Scope {
 
         public float Reach => 0.5f / Magnification;
 
-        public static Fin<Vectorscope> Validated(PixelExtent plot, YbrConfiguration ybr, float magnification) =>
-            Fault.Unless(magnification is > 0f and <= float.MaxValue, ImagingReason.Range, magnification).Map(_ => new Vectorscope(plot, ybr, magnification));
+        public static Fin<Vectorscope> Validated(PixelExtent plot, YbrConfiguration ybr, float magnification)
+            => Fault.Unless(magnification is > 0f and <= float.MaxValue, ImagingReason.Range, magnification).Map(_ => new Vectorscope(plot, ybr, magnification));
     }
 
     public sealed record Chromaticity(PixelExtent Plot, ColorEncoding Signal) : Scope(planes: 1);

@@ -69,7 +69,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
         => Existing.Bind(found => IO.lift(() => found.Bind(node => SettingOverloads<T>.Default(node, key))));
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
-        => Existing.Bind(found => IO.lift(() => found.ToSeq()
+        => Existing.Bind(static found => IO.lift(() => found.ToSeq()
             .Bind(static node => Names(node).Values.Map(key => (Key: key, Type: Conversions.Present(node.TryGetSettingType(key, out Type type), type))))
             .Strict()));
 

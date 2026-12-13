@@ -14,8 +14,8 @@ use nonempty_collections::nev;
 use proptest::prelude::*;
 use proptest::property_test;
 use rasm_bcf::{
-    Alphabet, AspectRatio, BcfError, BimSnippet, Bitmap, Camera, ClippingPlane, Coloring, Comment, CommentUuid, Component, Components, Constraint, DocumentReference,
-    DocumentReferenceUuid, Extension, File, Guid, IfcGuid, Issues, Line, Placement, Project, Projection, Resource, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
+    Alphabet, AspectRatio, BcfError, BimSnippet, Bitmap, Camera, ClippingPlane, Coloring, Comment, CommentUuid, Component, Components, Constraint, DocumentReference, DocumentReferenceUuid, Extension,
+    File, Guid, IfcGuid, Issues, Line, Placement, Project, Projection, Resource, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
 };
 use rasm_drawing::PositiveLength;
 use rstest::rstest;
@@ -167,12 +167,10 @@ fn canonical_bcf3_xml_outputs_match_approved_snapshots() -> Result<(), Failure> 
     let extensions = read_zip_text(&bytes, "extensions.xml")?;
     let markup = read_zip_text(&bytes, &format!("{tid}/markup.bcf"))?;
     let viewpoint = read_zip_text(&bytes, &format!("{tid}/{vid}.bcfv"))?;
-    insta::with_settings!({ prepend_module_to_snapshot => false }, {
-        insta::assert_snapshot!("bcf3-version", version);
-        insta::assert_snapshot!("bcf3-extensions", extensions);
-        insta::assert_snapshot!("bcf3-markup", markup);
-        insta::assert_snapshot!("bcf3-viewpoint", viewpoint);
-    });
+    insta::assert_snapshot!("bcf3-version", version);
+    insta::assert_snapshot!("bcf3-extensions", extensions);
+    insta::assert_snapshot!("bcf3-markup", markup);
+    insta::assert_snapshot!("bcf3-viewpoint", viewpoint);
     Ok(())
 }
 
@@ -293,7 +291,10 @@ fn colliding_archive_entries_with_different_content_are_refused_on_write(#[case]
 #[test]
 fn archive_read_refuses_ambiguous_case_insensitive_entry_names() -> Result<(), Failure> {
     let bytes = zip_bytes(&[("bcf.version", VERSION_3.as_bytes()), ("notes.txt", b"first note"), ("Notes.txt", b"second note")])?;
-    assert_matches!(read(Cursor::new(bytes)), Err(errors) if matches!(errors.first(), BcfError::Archive { entry, .. } if entry.as_ref() == "notes.txt"));
+    assert_matches!(
+        read(Cursor::new(bytes)),
+        Err(errors) if matches!(errors.split_first(), (BcfError::Entry { entry, placement: Placement::Ambiguous }, []) if entry.as_ref() == "notes.txt")
+    );
     Ok(())
 }
 

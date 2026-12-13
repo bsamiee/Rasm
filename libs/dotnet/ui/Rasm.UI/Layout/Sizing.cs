@@ -11,8 +11,8 @@ public abstract partial record Sizing {
     internal bool Stretches => GrowWeight > 0f;
     internal virtual Option<float> Definite => None;
 
-    public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space) =>
-        Layouts.Distribute(sizes.Zip(content).Map(held => (held.First, Layouts.Based(held.First, held.Second, space), held.First.Floor(0f))), space);
+    public static Seq<float> Shared(Seq<Sizing> sizes, Seq<float> content, float space)
+        => Layouts.Distribute(sizes.Zip(content).Map(held => (held.First, Layouts.Based(held.First, held.Second, space), held.First.Floor(0f))), space);
 
     internal float Floor(float content) => float.Max(Limits.Min, content);
 

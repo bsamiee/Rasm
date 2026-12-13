@@ -76,18 +76,18 @@ public static class Details {
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detailId, DetailState wanted)
         => from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detailId)
-        from page in Products.Of(() => found.Object.ParentPageView)
-        from held in IO.lift(State(doc, found.Object, found.Geometry))
-        let change = wanted.Except(held)
-        from activated in change.Active.Traverse(active => Viewports.Activate(page, Conversions.Present(active, detailId))).As()
-        from scaled in change.Scale.Traverse(scale => Products.Accepted(() => found.Geometry.SetScale(
-            Quantities.As(scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits), doc.ModelUnits, 1d, doc.PageUnits))).As()
-        from locked in IO.lift(() => change.ProjectionLocked.Iter(value => found.Geometry.IsProjectionLocked = value))
-        from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Products.Accepted(found.Object.CommitChanges)).As()
-        from layered in change.Layers.Traverse(layers => toSeq(layers.AsIterable()).TraverseM(row => Rows.Edit(doc, Layers.Kind, new ComponentRef<Layer>.ById(row.Key), [
-            Rows.Set<Layer, bool>(layer => layer.PerViewportIsVisible(detailId), (layer, visible) => layer.SetPerViewportVisible(detailId, visible), row.Value)])).As()).As()
-        from named in change.Name.Traverse(name => Objects.AttributeEdits.Modify(doc, [found.Object], _ => [Rows.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, held) => attributes.Name = held, name).Write], quiet: true)).As()
-        select unit;
+           from page in Products.Of(() => found.Object.ParentPageView)
+           from held in IO.lift(State(doc, found.Object, found.Geometry))
+           let change = wanted.Except(held)
+           from activated in change.Active.Traverse(active => Viewports.Activate(page, Conversions.Present(active, detailId))).As()
+           from scaled in change.Scale.Traverse(scale => Products.Accepted(() => found.Geometry.SetScale(
+               Quantities.As(scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits), doc.ModelUnits, 1d, doc.PageUnits))).As()
+           from locked in IO.lift(() => change.ProjectionLocked.Iter(value => found.Geometry.IsProjectionLocked = value))
+           from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Products.Accepted(found.Object.CommitChanges)).As()
+           from layered in change.Layers.Traverse(layers => toSeq(layers.AsIterable()).TraverseM(row => Rows.Edit(doc, Layers.Kind, new ComponentRef<Layer>.ById(row.Key), [
+               Rows.Set<Layer, bool>(layer => layer.PerViewportIsVisible(detailId), (layer, visible) => layer.SetPerViewportVisible(detailId, visible), row.Value)])).As()).As()
+           from named in change.Name.Traverse(name => Objects.AttributeEdits.Modify(doc, [found.Object], _ => [Rows.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, held) => attributes.Name = held, name).Write], quiet: true)).As()
+           select unit;
 
     // --- [ARRANGEMENT]
 
@@ -114,10 +114,10 @@ public static class Details {
 
     public static IO<Seq<Guid>> Arrange(RhinoDoc doc, BoundingBox region, Arrangement arrangement)
         => from ids in IO.lift(Conversions.Unique(arrangement.Details, identity))
-        from frames in ids.TraverseM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id).Map(found => (Key: id, Value: found.Geometry.GetBoundingBox(accurate: true)))).As()
-        from moved in Offsets(region, arrangement, toHashMap(frames)).Filter(static row => !row.Offset.IsZero).TraverseM(row =>
-            new ObjectTarget.Ids(Seq(row.Id)).Each(doc, found => doc.Objects.Transform(found, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty)).As()
-        select moved.Flatten();
+           from frames in ids.TraverseM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id).Map(found => (Key: id, Value: found.Geometry.GetBoundingBox(accurate: true)))).As()
+           from moved in Offsets(region, arrangement, toHashMap(frames)).Filter(static row => !row.Offset.IsZero).TraverseM(row =>
+               new ObjectTarget.Ids(Seq(row.Id)).Each(doc, found => doc.Objects.Transform(found, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty)).As()
+           select moved.Flatten();
 
     private static Seq<(Guid Id, Vector3d Offset)> Spaced(PaperAxis axis, BoundingBox region, Seq<(Guid Id, BoundingBox Frame)> rows)
         => (rows.Fold(axis.Along(region.Diagonal), (free, row) => free - axis.Along(row.Frame.Diagonal)) / (rows.Count + 1)) switch {

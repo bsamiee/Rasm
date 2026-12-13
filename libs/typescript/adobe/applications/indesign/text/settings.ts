@@ -5,7 +5,7 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { Direction } from '@rasm/typography/text/direction';
 import type { Capitalization, CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, OTFFigureStyle, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, Position, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
-import { Array, Effect, Equal, flow, Match, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
+import { Array, Effect, Equal, flow, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 
@@ -13,10 +13,6 @@ import { Properties } from '#/scripting/properties';
 
 type MemberName<E> = Extract<keyof E, Uppercase<string>>;
 type Placed = InDesignDOMObject<unknown> & Pick<TextDefault, 'paragraphDirection'>;
-type Change = {
-    readonly paragraph?: Pick<typeof ParagraphStyle.Partial.Type, keyof Settings['paragraph']>;
-    readonly character?: Pick<typeof CharacterStyle.Partial.Type, keyof Settings['character']>;
-};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -91,17 +87,9 @@ const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Settings extends Schema.Class<Settings, { readonly brand: unique symbol }>('Settings')({
-    paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
-    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'smallCapScale', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
-}) {
-    toJSON() {
-        return Option.getOrUndefined(Schema.encodeOption(Schema.toCodecJson(Settings))(this));
-    }
-}
 const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decode(SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
 const DirectionMember = Schema.Literals(['LEFT_TO_RIGHT_DIRECTION', 'RIGHT_TO_LEFT_DIRECTION'] as const satisfies readonly MemberName<typeof ParagraphDirectionOptions>[]).transform(['LTR', 'RTL']);
-class Placement extends Schema.Opaque<Placement>()(Schema.Struct({ paragraphDirection: DirectionMember, side: Schema.optionalKey(Schema.Literals(Struct.keys(SPINE_TO_FORE))) })) {}
+const Placement = Schema.Struct({ paragraphDirection: DirectionMember, side: Schema.optionalKey(Schema.Literals(Struct.keys(SPINE_TO_FORE))) });
 const alignmentMembers = Schema.Struct({ justification: Schema.Literals(Struct.keys(ALIGNMENTS)), singleWordJustification: Schema.optionalKey(Schema.Literals(Struct.keys(SINGLE_WORDS))) });
 const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(NUMBERING)) }).pipe(
     Schema.decodeTo(Schema.toType(CharacterStyle.fields.numberingSystem), {
@@ -160,7 +148,7 @@ const spacing = Schema.Struct(Struct.Record(Array.flatMap(Record.values(SPACING)
         encode: SchemaGetter.transform((values) => Record.collect(SPACING, (axis, bounds) => Struct.renameKeys(values[axis], bounds)).reduce((all, each) => Struct.assign(all, each))),
     }),
 );
-class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('TextSettings')({
+const hostSettings = {
     paragraph: Schema.Struct({
         direction: Schema.Struct({ paragraphDirection: Schema.optionalKey(DirectionMember) }).pipe(
             Schema.decodeTo(Schema.toType(ParagraphStyle.fields.direction), {
@@ -205,12 +193,22 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
             }),
         ),
     }),
+};
+class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('Settings')({
+    paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
+    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'smallCapScale', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
 }) {
-    static readonly Settings = Settings;
     static readonly kashidaWidths = kashidaWidths;
     static readonly thousandths = thousandths;
-    static readonly read: (target: Placed) => Effect.Effect<Settings, ObjectModelError, InDesign> = (target) => Effect.map(readSettings(target), Struct.get('settings'));
-    static readonly write: (target: Text | TextDefault, change: Change) => Effect.Effect<readonly string[], ObjectModelError | Schema.SchemaError | SearchError, InDesign> = Effect.fnUntraced(function* (target, { paragraph = {}, character = {} }) {
+    static readonly encodeDeltas = Schema.encodeEffect(Schema.Struct({ kerning: thousandths, tracking: thousandths, baselineShift: Schema.Finite, marks }));
+    static readonly read: (target: Placed) => Effect.Effect<TextSettings, ObjectModelError, InDesign> = (target) => Effect.map(readSettings(target), Struct.get('settings'));
+    static readonly write: (
+        target: Text | TextDefault,
+        change: {
+            readonly paragraph?: Pick<typeof ParagraphStyle.Partial.Type, keyof TextSettings['paragraph']>;
+            readonly character?: Pick<typeof CharacterStyle.Partial.Type, keyof TextSettings['character']>;
+        },
+    ) => Effect.Effect<readonly string[], ObjectModelError | Schema.SchemaError | SearchError, InDesign> = Effect.fnUntraced(function* (target, { paragraph = {}, character = {} }) {
         const { placed, held, settings } = yield* readSettings(target);
         const merged = yield* Effect.all({ paragraph: ParagraphStyle.merge(ParagraphStyle.make(settings.paragraph), paragraph), character: CharacterStyle.merge(CharacterStyle.make(settings.character), character) });
         const { meanings, schema } = sections({ ...placed, paragraphDirection: Option.getOrElse(merged.paragraph.direction, () => placed.paragraphDirection) });
@@ -228,7 +226,7 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
             }),
         );
     });
-    static readonly change = (target: Text | TextDefault, change: Change) =>
+    static readonly change = (target: Text | TextDefault, change: Parameters<typeof TextSettings.write>[1]) =>
         Effect.andThen(
             InDesign.commit(
                 `Set ${Struct.keys(change)
@@ -238,17 +236,22 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
             ),
             TextSettings.read(target),
         );
+
+    toJSON() {
+        return Option.getOrUndefined(encodeSettings(this));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const flatten = (grouped: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>>>): Record.ReadonlyRecord<string, unknown> => Record.fromEntries(Record.values(grouped).flatMap(Record.values).flatMap(Record.toEntries));
+const encodeSettings = Schema.encodeOption(Schema.toCodecJson(TextSettings));
 const inverse = <K extends string, V>(table: Record.ReadonlyRecord<K, V>, wanted: Predicate.Predicate<V>, message: string) =>
     Effect.fromOption(
         Option.map(Record.findFirst(table, wanted), ([member]) => member),
         () => new SchemaIssue.InvalidValue({ message }),
     );
-const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: Placement) => {
+const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placement.Type) => {
     const [left, right] = Direction.toVisual(paragraphDirection, 'start' as const, 'end' as const);
     const [spine, fore] = Direction.toVisual(SPINE_TO_FORE[side], left, right);
     const sided = { left, center: 'center', right, justified: 'justified', spine, fore } as const;
@@ -259,35 +262,25 @@ const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: Placement) => {
         justification: justifications,
         ...FEATURE_MEMBERS,
     };
-    return {
-        meanings,
-        schema: TextSettings.mapFields((fields) =>
-            Struct.evolve(fields, {
-                paragraph: (group) =>
-                    group.mapFields(
-                        Struct.assign({
-                            alignment: alignmentMembers.pipe(
-                                Schema.decodeTo(Schema.toType(ParagraphStyle.fields.alignment), {
-                                    decode: SchemaGetter.transform(({ justification, singleWordJustification = 'FULLY_JUSTIFIED' }) =>
-                                        Match.valueTags(ALIGNMENTS[justification], { Aligned: ({ _tag, edge }) => ({ _tag, side: sided[edge] }), Justified: ({ _tag, edge }) => ({ _tag, last: sided[edge], single: sided[SINGLE_WORDS[singleWordJustification]] }) }),
-                                    ),
-                                    encode: SchemaGetter.transformEffect(
-                                        ParagraphStyle.fields.alignment.schema.match({
-                                            Aligned: (aligned) => Effect.all({ justification: inverse(justifications, Equal.equals(aligned), `No justification member for ${aligned._tag} ${aligned.side}`) }),
-                                            Justified: ({ _tag, last, single }) =>
-                                                Effect.all({
-                                                    justification: inverse(justifications, Equal.equals({ _tag, side: last }), `No justification member for ${_tag} ${last}`),
-                                                    singleWordJustification: inverse(SINGLE_WORDS, (word) => sided[word] === single, `No singleWordJustification member for ${single}`),
-                                                }),
-                                        }),
-                                    ),
-                                }),
-                            ),
-                        }),
-                    ),
+    const alignment = alignmentMembers.pipe(
+        Schema.decodeTo(Schema.toType(ParagraphStyle.fields.alignment), {
+            decode: SchemaGetter.transform(({ justification, singleWordJustification = 'FULLY_JUSTIFIED' }) => {
+                const { _tag, edge } = ALIGNMENTS[justification];
+                return _tag === 'Aligned' ? { _tag, side: sided[edge] } : { _tag, last: sided[edge], single: sided[SINGLE_WORDS[singleWordJustification]] };
             }),
-        ),
-    };
+            encode: SchemaGetter.transformEffect(
+                ParagraphStyle.fields.alignment.schema.match({
+                    Aligned: (aligned) => Effect.all({ justification: inverse(justifications, Equal.equals(aligned), `No justification member for ${aligned._tag} ${aligned.side}`) }),
+                    Justified: ({ _tag, last, single }) =>
+                        Effect.all({
+                            justification: inverse(justifications, Equal.equals({ _tag, side: last }), `No justification member for ${_tag} ${last}`),
+                            singleWordJustification: inverse(SINGLE_WORDS, (word) => sided[word] === single, `No singleWordJustification member for ${single}`),
+                        }),
+                }),
+            ),
+        }),
+    );
+    return { meanings, schema: Schema.Struct({ ...hostSettings, paragraph: hostSettings.paragraph.mapFields(Struct.assign({ alignment })) }) };
 };
 const readSettings = Effect.fnUntraced(function* (target: Placed) {
     const placed = yield* Properties.pick(Placement, target, () =>
@@ -304,9 +297,9 @@ const readSettings = Effect.fnUntraced(function* (target: Placed) {
     const holders = { paragraph: target, character: target, preferences: Option.getOrElse(InDesign.owner(target), () => app).textPreferences };
     const held = yield* Properties.read(Schema.toEncoded(schema), `settings of ${target.toSpecifier()}`, () => Record.map(schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, (row) => Properties.picked(row, holders[group]))));
     const { preferences, ...settings } = yield* Effect.orDie(Schema.decodeEffect(schema)(held));
-    return { placed, held, settings: Settings.make({ ...settings, character: { ...settings.character, ...preferences } }) };
+    return { placed, held, settings: TextSettings.make({ ...settings, character: { ...settings.character, ...preferences } }) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Settings, TextSettings };
+export { TextSettings };

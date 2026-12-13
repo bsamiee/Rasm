@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Data, Effect, Function, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
 import type { Node, Root } from 'postcss';
 import stylelint, { type PostcssResult, type Problem, type Rule, type RuleMessages } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
@@ -22,16 +22,20 @@ const Matcher = Schema.declare((input: unknown): input is Predicate.Predicate<st
 class LintRule<RuleName extends string, Body extends Rule> extends Data.Class<{ readonly ruleName: `${string}/${RuleName}`; readonly rule: Body }> {
     // --- [OPTIONS]
 
-    static readonly Pattern = Schema.Union([Schema.String.check(Schema.makeFilter((text: string) => Option.match(regex(text), { onNone: () => true, onSome: Result.isSuccess }), { expected: 'literal string or valid /pattern/flags regular expression' })), Schema.RegExp]).pipe(
+    static readonly Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
         Schema.decodeTo(Matcher, {
-            decode: SchemaGetter.transform((pattern: string | RegExp): Predicate.Predicate<string> =>
-                pattern instanceof RegExp
-                    ? (text) => pattern.test(text)
-                    : Option.match(Option.flatMap(regex(pattern), Result.getSuccess), {
-                          onNone: () => (text: string) => text === pattern,
-                          onSome: (compiled) => (text: string) => compiled.test(text),
-                      }),
-            ),
+            decode: SchemaGetter.transformEffect((pattern: string | RegExp, options) => {
+                const literal = typeof pattern === 'string' ? REGEX_LITERAL.exec(pattern)?.groups : undefined;
+                return literal === undefined && typeof pattern === 'string'
+                    ? Effect.succeed((text: string) => text === pattern)
+                    : Effect.try({
+                          try: () => {
+                              const compiled = new RegExp(literal?.['body'] ?? pattern, literal?.['flags']);
+                              return (text: string) => text.search(compiled) !== -1;
+                          },
+                          catch: () => new SchemaIssue.InvalidValue({ expected: 'literal string or valid /pattern/flags regular expression' }, pattern, options),
+                      });
+            }),
             encode: SchemaGetter.forbidden(() => 'a compiled pattern keeps no source'),
         }),
     );
@@ -100,10 +104,6 @@ class LintRule<RuleName extends string, Body extends Rule> extends Data.Class<{ 
         });
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const regex = (text: string): Option.Option<Result.Result<RegExp, unknown>> => Option.fromNullishOr(REGEX_LITERAL.exec(text)?.groups).pipe(Option.map(({ body = '', flags = '' }) => Result.try(() => new RegExp(body, flags))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

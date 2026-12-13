@@ -1,1 +1,1 @@
-timestamp	commit	suite	benchmark	metric	baseline	candidate	delta_pct	p_value	decision	variable	notes
+timestamp	commit	base_commit	mode	ecosystem	suite	benchmark	metric	statistic	unit	n	baseline	candidate	delta_pct	lower_pct	upper_pct	p_value	q_value	decision	reason

@@ -4,7 +4,7 @@ package import CasePaths
 package import CoreGraphics
 internal import CryptoKit
 internal import Dispatch
-internal import PrivateSPI
+internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

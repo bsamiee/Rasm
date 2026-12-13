@@ -15,9 +15,9 @@ Imperative statement, write the expression form.
 
 ## [02]-[REFUSES]
 
-Use queries and folds for traversal, `switch` or `?:` for decisions, and one binding per value. Buffer kernels keep direct writes through span indexers, `ref foreach`, and resolved buffer APIs. Local arrays can be filled or shuffled before a return while their references stay in the method. Assignments that feed buffer writes or advance their traversal stay with the loop.
+Use queries and folds for traversal, `switch` or `?:` for decisions, and one binding per value. Buffer kernels keep direct writes through span indexers, `ref foreach`, resolved buffer APIs, and ordered span reductions. A seek can position the stream that fills a span, and a delegate can fill a span read by a later buffer write. Local arrays can be filled or shuffled before a return while their references stay in the method. Assignments feeding a buffer write, traversal, or `finally` cleanup stay in the scope owning the work.
 
-Referenced `void` contracts keep their implementation shape. `IDE0045`, `IDE0046`, and `IDE0066` own the respective expression conversions.
+Early exits and branches that perform resolved host effects keep their control statements. A referenced `void` contract keeps its implementation shape. `IDE0045`, `IDE0046`, and `IDE0066` own the respective expression conversions.
 
 ## [03]-[MESSAGE]
 

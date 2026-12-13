@@ -16,7 +16,7 @@ public sealed record JsonLinesLoggerProviderCase(string Name, LogLevel Level, in
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Logging")]
-public partial class JsonLinesLoggerProviderBenchmarks {
+public partial class JsonLinesLoggerProviderBenchmarks : IDisposable {
     private const string Service = "rasm-benchmark";
     private const string Category = "Rasm.Telemetry.Benchmarks";
     private DirectoryInfo? _folder;
@@ -45,7 +45,7 @@ public partial class JsonLinesLoggerProviderBenchmarks {
                 _ => static (logger, level) => Placed(logger, level, "A-101", "A", "L01", "1:100", "C", "P1-RSM", 12, 0.75d),
             };
         } catch {
-            Release();
+            Dispose();
             throw;
         }
     }
@@ -57,20 +57,25 @@ public partial class JsonLinesLoggerProviderBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Verify() => Release(() => {
-        string path = ProceduralFixtures.Required(_path);
-        string? first = File.Exists(path) ? File.ReadLines(path).FirstOrDefault() : null;
-        DigestValidator.Require(Case.Name, (Case.Level, first) switch {
-            (LogLevel.Debug, null) => true,
-            (LogLevel.Information, { } line) => Matches(JsonElement.Parse(line)),
-            _ => false,
-        });
-    });
+    public void Verify() {
+        try {
+            Interlocked.Exchange(ref _services, value: null)?.Dispose();
+            string path = ProceduralFixtures.Required(_path);
+            string? first = File.Exists(path) ? File.ReadLines(path).FirstOrDefault() : null;
+            DigestValidator.Require(Case.Name, (Case.Level, first) switch {
+                (LogLevel.Debug, null) => true,
+                (LogLevel.Information, { } line) => Matches(JsonElement.Parse(line)),
+                _ => false,
+            });
+        } finally {
+            Dispose();
+        }
+    }
 
     private bool Matches(JsonElement record) {
         (string body, JsonElement attributes) = Case.Values switch {
-            1 => ("Placed sheet A-101", JsonSerializer.SerializeToElement(new { Sheet = "A-101" })),
-            _ => ("Placed sheet A-101 of A on L01 at 1:100 revision C in P1-RSM with 12 sheets at 0.75 coverage",
+            1 => ("Placed sheet {Sheet}", JsonSerializer.SerializeToElement(new { Sheet = "A-101" })),
+            _ => ("Placed sheet {Sheet} of {Discipline} on {Storey} at {Scale} revision {Revision} in {Series} with {Count} sheets at {Coverage} coverage",
                 JsonSerializer.SerializeToElement(new { Sheet = "A-101", Discipline = "A", Storey = "L01", Scale = "1:100", Revision = "C", Series = "P1-RSM", Count = 12, Coverage = 0.75d })),
         };
         return record.GetProperty("severity_number").GetInt32() is 9
@@ -81,13 +86,17 @@ public partial class JsonLinesLoggerProviderBenchmarks {
             && JsonElement.DeepEquals(record.GetProperty("attributes"), attributes);
     }
 
-    private void Release(Action? verify = null) {
+    public void Dispose() {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing) {
         try {
-            using ConfigurationManager? settings = _settings;
-            _services?.Dispose();
-            verify?.Invoke();
+            using ConfigurationManager? settings = disposing ? Interlocked.Exchange(ref _settings, value: null) : null;
+            using ServiceProvider? services = disposing ? Interlocked.Exchange(ref _services, value: null) : null;
         } finally {
-            _folder?.Delete(recursive: true);
+            (disposing ? Interlocked.Exchange(ref _folder, value: null) : null)?.Delete(recursive: true);
         }
     }
 

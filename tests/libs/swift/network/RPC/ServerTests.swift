@@ -4,10 +4,10 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import RPC
-internal import System
-internal import Testing
-internal import TestSupport
 import Search
+internal import System
+internal import TestSupport
+internal import Testing
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ private struct Session: Sendable {
     let events: AsyncStream<String>
     let serving: Task<Void, any Error>
 
-    init() {
+    private init() {
         let transport = LineTransport(of: JSONValue.self)
         let (events, event) = AsyncStream<String>.makeStream()
         (input, output, self.events) = (transport.input, transport.messages, events)
@@ -69,6 +69,16 @@ private struct Session: Sendable {
                     }
                 })
         }
+    }
+
+    static func run(_ exercise: (Self) async throws -> Void) async throws {
+        let session = Self()
+        let test = await Result { try await exercise(session) }
+        session.input.finish()
+        session.serving.cancel()
+        let stopped = await session.serving.result
+        try test.get()
+        try stopped.get()
     }
 
     func send(_ message: JSONValue) throws { input.yield(try JSONLines.encode(message, using: JSONEncoder())) }
@@ -121,8 +131,8 @@ private func answer(_ id: Int, _ result: JSONValue) -> JSONValue { .object(["jso
 
 private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(id)), "chunk": .bool(true), "result": .array([.integer(value)])]) }
 
-private extension JSONValue {
-    var fields: [String: JSONValue]? {
+extension JSONValue {
+    fileprivate var fields: [String: JSONValue]? {
         switch self {
         case .object(let fields): fields
         default: nil
@@ -141,10 +151,11 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
 
 @Suite(.timeLimit(.minutes(1))) struct ServerTests {
     @Test func answersARequestWithItsResultUnderItsId() async throws {
-        let session = Session()
-        try session.call(31, "add", ["left": .integer(9), "right": .integer(4)])
-        let replies = [try await session.reply()] + (try await session.closed())
-        expectNoDifference(replies, [answer(31, .integer(5))])
+        try await Session.run { session in
+            try session.call(31, "add", ["left": .integer(9), "right": .integer(4)])
+            let replies = [try await session.reply()] + (try await session.closed())
+            expectNoDifference(replies, [answer(31, .integer(5))])
+        }
     }
 
     @Test func decodesScalarMethodParametersBeyond64BitsAndLeavesOtherKeysAbsent() async throws {
@@ -167,153 +178,164 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
     @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(
         method: String, wrappers: String
     ) async throws {
-        let session = Session()
-        let failed = try await session.failure(2, method, ["name": .string("Xcode")])
-        let message = wrappers + SearchError(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
-        expectNoDifference(failed.id, .integer(2))
-        expectNoDifference(
-            failed.reasons,
-            [
+        try await Session.run { session in
+            let failed = try await session.failure(2, method, ["name": .string("Xcode")])
+            let message = wrappers + SearchError(subject: "application", query: "Xcode", candidates: ["Finder"]).localizedDescription
+            expectNoDifference(failed.id, .integer(2))
+            expectNoDifference(
+                failed.reasons,
                 [
-                    "_tag": .string("Fail"),
-                    "error": .object([
-                        "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "message": .string(message), "subject": .string("application"), "query": .string("Xcode"),
-                        "candidates": .array([.string("Finder")])
-                    ])
-                ]
-            ])
-        expectNoDifference(failed.rest, [])
+                    [
+                        "_tag": .string("Fail"),
+                        "error": .object([
+                            "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Missing")]), "message": .string(message), "subject": .string("application"), "query": .string("Xcode"),
+                            "candidates": .array([.string("Finder")])
+                        ])
+                    ]
+                ])
+            expectNoDifference(failed.rest, [])
+        }
     }
 
     @Test(arguments: [nil, JSONValue.null]) func decodesZeroArgumentCallsWithAbsentOrNullParams(params: JSONValue?) async throws {
-        let session = Session()
-        var fields: [String: JSONValue] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable")]
-        fields["params"] = params
-        try session.send(.object(fields))
-        let failed = cause(of: try await session.reply())
-        expectNoDifference(failed.id, .integer(15))
-        expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
-        _ = try await session.closed()
+        try await Session.run { session in
+            var fields: [String: JSONValue] = ["jsonrpc": .string("2.0"), "id": .integer(15), "method": .string("unreadable")]
+            fields["params"] = params
+            try session.send(.object(fields))
+            let failed = cause(of: try await session.reply())
+            expectNoDifference(failed.id, .integer(15))
+            expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
+            _ = try await session.closed()
+        }
     }
 
     @Test func encodesAForeignErrorAsItsDomainAndMessageWithEachUnderlyingErrorAsItsCause() async throws {
-        let session = Session()
-        let failed = try await session.failure(14, "unreadable", [:])
-        let missing = Errno.noSuchFileOrDirectory.localizedDescription
-        expectNoDifference(
-            failed.reasons,
-            [
+        try await Session.run { session in
+            let failed = try await session.failure(14, "unreadable", [:])
+            let missing = Errno.noSuchFileOrDirectory.localizedDescription
+            expectNoDifference(
+                failed.reasons,
                 [
-                    "_tag": .string("Fail"),
-                    "error": .object([
-                        "name": .string(String(reflecting: Wrapped.self)), "message": .string("wrapped \(missing)"),
-                        "cause": .object(["name": .string(NSPOSIXErrorDomain), "message": .string(missing)])
-                    ])
-                ]
-            ])
-        expectNoDifference(failed.rest, [])
+                    [
+                        "_tag": .string("Fail"),
+                        "error": .object([
+                            "name": .string(String(reflecting: Wrapped.self)), "message": .string("wrapped \(missing)"),
+                            "cause": .object(["name": .string(NSPOSIXErrorDomain), "message": .string(missing)])
+                        ])
+                    ]
+                ])
+            expectNoDifference(failed.rest, [])
+        }
     }
 
     @Test func truncatesCauseChainsAtDepthTwoInSerializedJSON() async throws {
-        let session = Session()
-        let failed = try await session.failure(16, "deep", ["name": .string("Finder")])
-        let reason = try #require(failed.reasons.first)
-        expectNoDifference(reason["_tag"], .string("Fail"))
-        let depth0 = try #require(reason["error"]?.fields, "Expected depth-2 cause chain in \(reason)")
-        let depth1 = try #require(depth0["cause"]?.fields, "Expected depth-2 cause chain in \(reason)")
-        let depth2 = try #require(depth1["cause"]?.fields, "Expected depth-2 cause chain in \(reason)")
-        expectNoDifference(depth0["name"], .string(String(reflecting: Wrapped.self)))
-        expectNoDifference(depth1["name"], .string(String(reflecting: Wrapped.self)))
-        expectNoDifference(depth2["name"], .string(String(reflecting: Wrapped.self)))
-        expectNoDifference(depth2["cause"], nil)
-        expectNoDifference(failed.rest, [])
+        try await Session.run { session in
+            let failed = try await session.failure(16, "deep", ["name": .string("Finder")])
+            let reason = try #require(failed.reasons.first)
+            expectNoDifference(reason["_tag"], .string("Fail"))
+            let depth0 = try #require(reason["error"]?.fields, "Expected depth-2 cause chain in \(reason)")
+            let depth1 = try #require(depth0["cause"]?.fields, "Expected depth-2 cause chain in \(reason)")
+            let depth2 = try #require(depth1["cause"]?.fields, "Expected depth-2 cause chain in \(reason)")
+            expectNoDifference(depth0["name"], .string(String(reflecting: Wrapped.self)))
+            expectNoDifference(depth1["name"], .string(String(reflecting: Wrapped.self)))
+            expectNoDifference(depth2["name"], .string(String(reflecting: Wrapped.self)))
+            expectNoDifference(depth2["cause"], nil)
+            expectNoDifference(failed.rest, [])
+        }
     }
 
     @Test func encodesAnUndecodableRequestAsAFailCauseNamingItsMethodMalformed() async throws {
-        let session = Session()
-        let failed = try await session.failure(3, "missing", [:])
-        let error = failed.reasons.first?["error"]?.fields ?? [:]
-        expectNoDifference(failed.id, .integer(3))
-        expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
-        let method: JSONValue? =
-            switch error["values"] {
-            case .array(let values)?: values.first
-            default: nil
-            }
-        expectNoDifference([error["_tag"], error["reason"], method], [.string("RPCError"), .string("malformed"), .string("missing")])
-        expectNoDifference(failed.rest, [])
+        try await Session.run { session in
+            let failed = try await session.failure(3, "missing", [:])
+            let error = failed.reasons.first?["error"]?.fields ?? [:]
+            expectNoDifference(failed.id, .integer(3))
+            expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
+            let method: JSONValue? =
+                switch error["values"] {
+                case .array(let values): values.first
+                default: nil
+                }
+            expectNoDifference([error["_tag"], error["reason"], method], [.string("RPCError"), .string("malformed"), .string("missing")])
+            expectNoDifference(failed.rest, [])
+        }
     }
 
     @Test func interruptCancelsTheRunningCallAndAnswersItWithAnInterruptCause() async throws {
-        let session = Session()
-        try session.call(6, "wait", ["id": .integer(6)])
-        let started = await session.event()
-        try session.control("@effect/rpc/Interrupt", 6)
-        let cancelled = await session.event()
-        let replies = try await session.closed()
-        expectNoDifference([started, cancelled], ["started 6", "cancelled 6"])
-        expectNoDifference(replies.map { reply in cause(of: reply).id }, [.integer(6)])
-        expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
+        try await Session.run { session in
+            try session.call(6, "wait", ["id": .integer(6)])
+            let started = await session.event()
+            try session.control("@effect/rpc/Interrupt", 6)
+            let cancelled = await session.event()
+            let replies = try await session.closed()
+            expectNoDifference([started, cancelled], ["started 6", "cancelled 6"])
+            expectNoDifference(replies.map { reply in cause(of: reply).id }, [.integer(6)])
+            expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
+        }
     }
 
     @Test func sendsEachStreamChunkOnlyAfterTheAckOfThePreviousOne() async throws {
-        let session = Session()
-        try session.call(4, "count", ["to": .integer(3)])
-        let first = try await session.reply()
-        try session.control("@effect/rpc/Ack", 40)
-        try session.call(5, "add", ["left": .integer(3), "right": .integer(1)])
-        let concurrent = try await session.reply()
-        let acknowledged = try await Array(
-            (1...3).async.map { _ in
-                try session.control("@effect/rpc/Ack", 4)
-                return try await session.reply()
-            })
-        let closed = try await session.closed()
-        expectNoDifference([first, concurrent] + acknowledged + closed, [chunk(4, 1), answer(5, .integer(2)), chunk(4, 2), chunk(4, 3), answer(4, .null)])
+        try await Session.run { session in
+            try session.call(4, "count", ["to": .integer(3)])
+            let first = try await session.reply()
+            try session.control("@effect/rpc/Ack", 40)
+            try session.call(5, "add", ["left": .integer(3), "right": .integer(1)])
+            let concurrent = try await session.reply()
+            let acknowledged = try await Array(
+                (1...3).async.map { _ in
+                    try session.control("@effect/rpc/Ack", 4)
+                    return try await session.reply()
+                })
+            let closed = try await session.closed()
+            expectNoDifference([first, concurrent] + acknowledged + closed, [chunk(4, 1), answer(5, .integer(2)), chunk(4, 2), chunk(4, 3), answer(4, .null)])
+        }
     }
 
     @Test func dropsACallReusingTheIdOfARunningOne() async throws {
-        let session = Session()
-        try session.call(7, "wait", ["id": .integer(7)])
-        try session.call(7, "wait", ["id": .integer(70)])
-        try session.call(8, "add", ["left": .integer(15), "right": .integer(5)])
-        let first = try await session.reply()
-        try session.control("@effect/rpc/Interrupt", 7)
-        let rest = try await session.closed()
-        let events = await Array(session.events)
-        expectNoDifference(first, answer(8, .integer(10)))
-        expectNoDifference(rest.map { reply in cause(of: reply).id }, [.integer(7)])
-        expectNoDifference(events, ["started 7", "cancelled 7"])
+        try await Session.run { session in
+            try session.call(7, "wait", ["id": .integer(7)])
+            try session.call(7, "wait", ["id": .integer(70)])
+            try session.call(8, "add", ["left": .integer(15), "right": .integer(5)])
+            let first = try await session.reply()
+            try session.control("@effect/rpc/Interrupt", 7)
+            let rest = try await session.closed()
+            let events = await Array(session.events)
+            expectNoDifference(first, answer(8, .integer(10)))
+            expectNoDifference(rest.map { reply in cause(of: reply).id }, [.integer(7)])
+            expectNoDifference(events, ["started 7", "cancelled 7"])
+        }
     }
 
     @Test func closingTheInputEndsAStreamWithoutItsNextChunkOrCompletion() async throws {
-        let session = Session()
-        try session.call(9, "count", ["to": .integer(3)])
-        let first = try await session.reply()
-        let rest = try await session.closed()
-        expectNoDifference([first] + rest, [chunk(9, 1)])
+        try await Session.run { session in
+            try session.call(9, "count", ["to": .integer(3)])
+            let first = try await session.reply()
+            let rest = try await session.closed()
+            expectNoDifference([first] + rest, [chunk(9, 1)])
+        }
     }
 
     @Test func interruptStopsAStreamBeforeItsNextChunkWhateverTheSourceHolds() async throws {
-        let session = Session()
-        try session.call(10, "buffered", ["to": .integer(3)])
-        let first = try await session.reply()
-        try session.control("@effect/rpc/Interrupt", 10)
-        let rest = try await session.closed()
-        let events = await Array(session.events)
-        expectNoDifference([first] + rest, [chunk(10, 1)])
-        expectNoDifference(events, ["pulled 1"])
+        try await Session.run { session in
+            try session.call(10, "buffered", ["to": .integer(3)])
+            let first = try await session.reply()
+            try session.control("@effect/rpc/Interrupt", 10)
+            let rest = try await session.closed()
+            let events = await Array(session.events)
+            expectNoDifference([first] + rest, [chunk(10, 1)])
+            expectNoDifference(events, ["pulled 1"])
+        }
     }
 
     @Test func cancellingTheServerWhileItWaitsOnARunningCallAfterTheInputClosesInterruptsTheCall() async throws {
-        let session = Session()
-        try session.call(13, "wait", ["id": .integer(13)])
-        let started = await session.event()
-        session.input.finish()
-        session.serving.cancel()
-        try await session.serving.value
-        let events = await Array(session.events.map(Optional.some))
-        expectNoDifference([started] + events, ["started 13", "cancelled 13"])
+        try await Session.run { session in
+            try session.call(13, "wait", ["id": .integer(13)])
+            let started = await session.event()
+            session.input.finish()
+            session.serving.cancel()
+            try await session.serving.value
+            let events = await Array(session.events.map(Optional.some))
+            expectNoDifference([started] + events, ["started 13", "cancelled 13"])
+        }
     }
 
     enum InputEnd: Sendable {

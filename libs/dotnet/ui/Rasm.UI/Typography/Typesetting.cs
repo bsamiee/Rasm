@@ -44,22 +44,22 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
         var bounds => new(float.Max(0f, -bounds.Left), float.Max(0f, -bounds.Top), float.Max(0f, bounds.Right - Size.Width), float.Max(0f, bounds.Bottom - Size.Height)),
     };
 
-    internal Option<float> At(Baseline baseline) =>
-        from line in Lines.Skip(baseline.Line.GetOffset(Lines.Count)).Head
+    internal Option<float> At(Baseline baseline)
+        => from line in Lines.Skip(baseline.Line.GetOffset(Lines.Count)).Head
         from rise in (float)baseline.Rise switch {
             0f => Some(0f),
             var share => _capHeight.Value.Map(cap => cap * share),
         }
         select line.Y + line.Metrics.Baseline - rise;
 
-    internal Option<int> PartAt(SKPoint local) =>
-        HitTest(local).OverCodePointIndex switch {
+    internal Option<int> PartAt(SKPoint local)
+        => HitTest(local).OverCodePointIndex switch {
             < 0 => None,
             var index => ((TextStyle)Source.GetStyleAtOffset(index + 1)).Span,
         };
 
-    internal HitTestResult HitTest(SKPoint at) =>
-        (from row in toSeq(Lines.AsEnumerable().Index().TakeUntil(row => at.Y < row.Item.Y + row.Item.Metrics.Height)).Last
+    internal HitTestResult HitTest(SKPoint at)
+        => (from row in toSeq(Lines.AsEnumerable().Index().TakeUntil(row => at.Y < row.Item.Y + row.Item.Metrics.Height)).Last
          let line = row.Item
          let over = at.Y >= line.Y && at.Y < line.Y + line.Metrics.Height
          let hit = line.HitTest(at.X)
@@ -125,8 +125,8 @@ internal sealed class Typeset(Shaping shaping, View.Text text, TextStyle style, 
                     },
         };
 
-        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs) =>
-            runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
+        internal static (float Baseline, float Height) Measure(IEnumerable<Run> runs)
+            => runs.Aggregate((Baseline: 0f, Descent: 0f), static (held, run) => {
                 float leading = (((run.Metrics.Descent - run.Metrics.Ascent) * (run.Style.LineHeight - 1f)) + run.Metrics.Leading) / 2f;
                 return (float.MaxNumber(held.Baseline, -run.Metrics.Ascent + run.Rise + leading), float.MaxNumber(held.Descent, run.Metrics.Descent - run.Rise + leading));
             }) switch { var metrics => (metrics.Baseline, metrics.Baseline + metrics.Descent) };
@@ -178,11 +178,11 @@ internal static class Typesetting {
         };
     }
 
-    private static SKColorF Colored(Cascade cascade, RoleStyle style) =>
-        cascade.Theme.Color(style.Text, style).Map(color => cascade.Theme.Legible(style, cascade.Background, color, Tone.Text)).IfNone(SKColors.Transparent);
+    private static SKColorF Colored(Cascade cascade, RoleStyle style)
+        => cascade.Theme.Color(style.Text, style).Map(color => cascade.Theme.Legible(style, cascade.Background, color, Tone.Text)).IfNone(SKColors.Transparent);
 
-    private static TextStyle SpanStyle(Shaping shaping, Cascade cascade, TextStyle face, Span span, int head) =>
-        (span switch {
+    private static TextStyle SpanStyle(Shaping shaping, Cascade cascade, TextStyle face, Span span, int head)
+        => (span switch {
             { Role.IsNone: true, States.IsEmpty: true } => face,
             _ => Resolve(shaping, cascade, cascade.Resolve(span.Role.IfNone(cascade.Enclosing.Role), span.States.Union(cascade.Enclosing.States))),
         }) with { Language = span.Language, Span = span.Part.Map(_ => head) };
@@ -208,14 +208,14 @@ internal static class Typesetting {
             .Bind(held => Optional(SKFontManager.Default.MatchCharacter(style.FontFamily, style.FontWeight, (int)style.FontWidth, style.FontItalic ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright, held.Tags, held.Point)));
     }
 
-    private static Option<int> Presenting(Seq<int> points) =>
-        points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties is var held && held.HasFlag(EmojiProperties.EmojiPresentation) && !held.HasFlag(EmojiProperties.EmojiComponent))
+    private static Option<int> Presenting(Seq<int> points)
+        => points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties is var held && held.HasFlag(EmojiProperties.EmojiPresentation) && !held.HasFlag(EmojiProperties.EmojiComponent))
         | points.Find(static point => point is EmojiPresentation)
         | points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties.HasFlag(EmojiProperties.EmojiModifier))
         | points.Find(static point => UnicodeInfo.GetCharInfo(point).EmojiProperties.HasFlag(EmojiProperties.EmojiPresentation));
 
-    private static Seq<(int Start, int End)> Graphemes(string text) =>
-        toSeq(SuperEnumerable.Generate((Start: 0, End: StringInfo.GetNextTextElementLength(text, 0)), prior => (prior.End, prior.End + StringInfo.GetNextTextElementLength(text, prior.End)))
+    private static Seq<(int Start, int End)> Graphemes(string text)
+        => toSeq(SuperEnumerable.Generate((Start: 0, End: StringInfo.GetNextTextElementLength(text, 0)), prior => (prior.End, prior.End + StringInfo.GetNextTextElementLength(text, prior.End)))
             .TakeWhile(segment => segment.Start < text.Length)).Strict();
 
     // --- [SETS]
@@ -406,7 +406,11 @@ internal static class Typesetting {
                 }
                 float advance = pen + style.LetterSpacing - opened;
                 float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
-                for (int glyph = first; glyph < end; glyph++) positions[glyph].X += (snapped - advance) / 2f;
+                float shift = (snapped - advance) / 2f;
+                for (int glyph = first; glyph < end; glyph++) {
+                    SKPoint uncentered = positions[glyph];
+                    positions[glyph] = new SKPoint(uncentered.X + shift, uncentered.Y);
+                }
                 pen = opened + snapped;
                 int stop = rtl ? first is 0 ? text.Start + text.Length : (int)infos[first - 1].Cluster - offset + text.Start : end == infos.Length ? text.Start + text.Length : (int)infos[end].Cluster - offset + text.Start;
                 carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
@@ -579,9 +583,9 @@ internal static class Typesetting {
                 fill.StrokeWidth = weight;
                 halo.StrokeWidth = weight + run.Style.HaloWidth;
                 SKPoint start = new(at.X + from, at.Y + position);
-                SKPoint end = new(at.X + to, at.Y + position);
-                if (outlined) canvas.DrawLine(start, end, halo);
-                canvas.DrawLine(start, end, fill);
+                SKPoint finish = new(at.X + to, at.Y + position);
+                if (outlined) canvas.DrawLine(start, finish, halo);
+                canvas.DrawLine(start, finish, fill);
             }
         }
     }

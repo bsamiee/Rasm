@@ -81,7 +81,24 @@ impl<'tcx> Pass<'tcx> {
                 ControlFlow::Break(Sink::Compared),
             ),
             (&["slice::join"], &[0, 1], ControlFlow::Continue(())),
-            (&["core::option::Option::unwrap_or_default", "core::option::Option::as_deref", "str::split_once"], &[0], ControlFlow::Continue(())),
+            (
+                &[
+                    "core::option::Option::unwrap_or_default",
+                    "core::option::Option::as_deref",
+                    "str::split_once",
+                    "str::trim_start",
+                    "str::trim_end",
+                    "str::trim_ascii",
+                    "str::trim_ascii_start",
+                    "str::trim_ascii_end",
+                    "str::to_lowercase",
+                    "str::to_uppercase",
+                    "str::to_ascii_lowercase",
+                    "str::to_ascii_uppercase",
+                ],
+                &[0],
+                ControlFlow::Continue(()),
+            ),
             (&["alloc::vec::Vec::push"], &[1], ControlFlow::Break(Sink::Stored)),
         ];
         Self {

@@ -1,5 +1,4 @@
 import { connect, type NetConnectOpts } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { fromReadable } from '@effect/platform-node/NodeStream';
 import { it } from '@effect/vitest';
@@ -7,6 +6,7 @@ import { ExitError } from '@rasm/process/errors';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshError } from '@rasm/ssh/errors';
+import { containers } from '@rasm/testing/containers';
 import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Record, Schema, Stream, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -123,14 +123,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         yield* fs.rename(`${files.certified}-cert.pub`, files.certificate);
         const readPublicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
         const [trusted, signer, authorized] = yield* Effect.all([readPublicKey(files.server), readPublicKey(files.authority), readPublicKey(files.client)]);
-        const image = yield* Effect.tryPromise({
-            try: () =>
-                GenericContainer.fromDockerfile(fileURLToPath(new URL('./', import.meta.url)))
-                    .withBuildkit()
-                    .build('rasm/test-ssh', { deleteOnExit: false }),
-            catch: (cause) => new Cause.UnknownError(cause, 'rasm/test-ssh image failed to build'),
-        });
-        const defined = image
+        const defined = new GenericContainer(containers.sshd)
             .withExposedPorts(served, ...spare)
             .withTmpFs({ '/tmp': 'rw' })
             .withCopyFilesToContainer([
@@ -139,17 +132,12 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
                 { source: `${files.authority}.pub`, target: '/keys/authority.pub' },
             ])
             .withCopyContentToContainer([{ content: `${authorized}\n`, target: '/keys/authorized' }])
-            .withCommand(['/usr/sbin/sshd', '-D', '-e', '-p', `${served}`, ...policy])
+            .withEntrypoint(['/usr/sbin/sshd'])
+            .withCommand(['-D', '-e', '-p', `${served}`, ...policy])
             .withWaitStrategy(Wait.forLogMessage(`Server listening on 0.0.0.0 port ${served}.`));
         const container = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => defined.start(), catch: (cause) => new Cause.UnknownError(cause, 'sshd container failed to start') }));
-        return {
-            container,
-            files,
-            trusted,
-            signer,
-            spare,
-            mappedPort: (inside: number): SshdEndpoint => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } }),
-        };
+        const mappedPort = (inside: number): SshdEndpoint => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } });
+        return { container, files, trusted, signer, spare, mappedPort, served: mappedPort(served) };
     });
 
     static readonly describe = it.layer(Layer.effect(Sshd, Sshd.make).pipe(Layer.provideMerge([layer, FetchHttpClient.layer])), { excludeTestServices: true, concurrent: true });

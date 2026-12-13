@@ -18,12 +18,12 @@ const dismissOverlay = async (page: Page, waitClosed: (target: Page) => Promise<
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('incurs zero cumulative layout shift on the host page during open, step, and dismiss', async ({ page, fixtures, openSite, openOverlay, waitClosed }) => {
+it('keeps the host page layout stable during open, step, and dismiss', async ({ page, fixtures, openSite, openOverlay, waitClosed }) => {
     await openSite('https://cls-peer.example/', 'CLS Peer');
     await page.goto(fixtures.url('/'));
     await page.bringToFront();
 
-    await Budgets.assertZeroCls(page, async () => {
+    await Budgets.assertStableLayout(page, async () => {
         await openOverlay(page);
         await page.keyboard.press('ArrowRight');
         await dismissOverlay(page, waitClosed);

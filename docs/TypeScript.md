@@ -140,18 +140,20 @@ Written compiler options and project references:
 
 ## [04]-[TESTING]
 
-Vitest root layout and `@rasm/nx-vitest` inference:
-- Root `vitest.config.ts` loads shared options (`vitestConfig.base`, `vitestConfig.bounded`) from pure-JS `@rasm/testing/vitest`
-- `vitest.config.ts` reruns every suite when a `global-setup.ts` changes (`forceRerunTriggers`)
+Vitest configurations and `@rasm/nx-vitest` inference
+- Root `vitest.config.ts` discovers portable suites through `@rasm/testing/vitest` under `tests/{libs,products,tools,e2e}/`
+- `tests/benchmarks/typescript/vitest.config.ts` discovers benchmark packages and preserves their names, roots, and Nx targets
 - Suites splitting into Vitest projects (Workers, container, or browser runs) keep a local `vitest.config.ts`, and root `vitest run` skips them
-- Workspace packages with `vitest` in `devDependencies` (not `peerDependencies`) and no local `vitest.config.ts` run as inline projects
+- Both configs select packages with a `vitest` development dependency and skip peers, fixtures, and packages with a local Vitest config
 - Inline projects share `threads`, and `nx.metadata.vitestIsolate`, a `global-setup.ts`, or an `nx` or `@nx/devkit` dependency select isolated `forks`
 - `nx.metadata.vitestLong`, a `global-setup.ts`, or a container, WebDriver, or MCP conformance dependency select `vitestConfig.long` timeouts
-- `vitestConfig.bounded` adds `--process-timeout` and `--process-timeout-worker-stacks` on `pool === 'forks'` when inspector is off
-- `vitestConfig.base` sets `allowOnly: false`, `restoreMocks`, `restoreRandom`, `unstubEnvs`, `unstubGlobals`, and `.artifacts/vitest/attachments`
+- Forks outside benchmarks have a process timeout while the inspector is off
+- Shared defaults disallow `.only`, refuse snapshot writes, and restore mocks, stubs, and randomness
+- Each suite writes attachments under `.artifacts/vitest/<package>/attachments`
+- `--reporter=json` writes `output.json` under `.artifacts/vitest/<config owner>/`, and the shared benchmark run writes `bench.json` there
 - Omitted inline `include` lets Vitest skip `*.test-d.ts` (type-checked by `tsc --noEmit`) while Knip still recognizes `*.test-d.ts` entries
 - Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
-- `@rasm/nx-vitest` infers `bench` (`cache: false`, `parallelism: false`, `--experimental.viteModuleRunner=false`) where `*.bench.ts` files match
+- `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching
 
 ## [05]-[PUBLISHING]
 

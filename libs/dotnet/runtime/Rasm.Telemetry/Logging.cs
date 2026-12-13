@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Win32.SafeHandles;
 using NLog.Config;
 using NLog.Extensions.Logging;
 using NLog.Layouts;
@@ -193,14 +195,41 @@ internal sealed class LogSettingsFactory(IConfiguration settings, string program
     public LogSettings Create(string name) => LogSettings.Read(settings, program, roots);
 }
 
-internal sealed class PlatformAtomicFileTarget : AtomicFileTarget {
+internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
     protected override Stream CreateFileStream(string filePath, int bufferSize)
-        => when(OperatingSystem.IsMacOS() && !File.Exists(filePath), Created(filePath)).As().Map(_ => base.CreateFileStream(filePath, bufferSize)).Run();
+        => OperatingSystem.IsMacOS() && ConcurrentWrites && KeepFileOpen && !ReplaceFileContentsOnEachWrite
+            ? AppendStream.At(filePath)
+            : base.CreateFileStream(filePath, bufferSize);
 
-    private static IO<Unit> Created(string filePath)
-        => (from folder in IO.lift(() => Optional(Path.GetDirectoryName(filePath)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir))))
-         from created in use(() => new FileStream(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
-         select unit).Bracket();
+    private sealed partial class AppendStream : FileStream {
+        private const int WriteAppendCloseOnExec = 0x0001 | 0x00000008 | 0x01000000;
+        private readonly SafeFileHandle _handle;
+
+        private AppendStream(SafeFileHandle handle) : base(handle, FileAccess.Write, bufferSize: 1) => _handle = handle;
+
+        public static AppendStream At(string path) {
+            using SafeFileHandle created = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            return Open(path, WriteAppendCloseOnExec) switch {
+                < 0 => throw new IOException($"{path}: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}"),
+                var descriptor => new AppendStream(new SafeFileHandle(descriptor, ownsHandle: true)),
+            };
+        }
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+            => ignore(Appended(_handle, buffer, (nuint)buffer.Length) switch {
+                < 0 => throw new IOException(Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())),
+                var written when written == buffer.Length => unit,
+                _ => throw new IOException("The log record could not be appended in full"),
+            });
+
+        [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        private static partial int Open(string path, int flags);
+
+        [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
+        private static partial nint Appended(SafeFileHandle handle, ReadOnlySpan<byte> buffer, nuint count);
+    }
 }
 
 internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilterOptions>, IDisposable {

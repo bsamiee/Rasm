@@ -91,7 +91,7 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
 @pytest.mark.parametrize(
     "value,expected",
     [
-        ("x" * 200, "x" * 200),
+        pytest.param("x" * 200, "x" * 200, id="long-string"),
         (Path("/var/data/file.json"), "/var/data/file.json"),
         (_BytesPath(), "bytes/path.bin"),
         (_Outer.Inner, "_Outer.Inner"),

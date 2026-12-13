@@ -413,7 +413,8 @@ const plugin = Plugin({
                                                                     },
                                                                     configurations: {
                                                                         update: { updateBaseline: true },
-                                                                        ...Record.map(Record.remove(bench.runnable(node.benchHost).profiles, 'default'), (_, profile) => ({ profile })),
+                                                                        paired: { paired: true },
+                                                                        ...Record.map(Record.remove(bench.runnable(node.benchHost ?? undefined).profiles, 'default'), (_, profile) => ({ profile })),
                                                                         ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
                                                                     },
                                                                     cache: false,

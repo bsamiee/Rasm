@@ -1,13 +1,16 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join, relative } from 'node:path';
-import { arch, platform } from 'node:process';
+import { arch, platform, versions } from 'node:process';
 import plugin from '@rasm/nx-vitest';
 import { bench } from '@rasm/nx-vitest/executors/bench/executor';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Schema } from 'effect';
+import { Effect, Schema, Stream } from 'effect';
+import { Csv } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
+import { version } from 'vitest/node';
 import { installVitest } from '#/installed';
 
 const { it } = Workspace;
@@ -57,23 +60,34 @@ describe('benchmark runs', () => {
         expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ baselinesDir: 'benchmarks/baselines', ledgerPath: 'benchmarks/ledger/decision.tsv', ecosystem: 'fixture' });
     });
 
-    it('runs only the named project benchmark files without executing regular tests or sibling benchmarks', async ({ workspace }) => {
-        const graph = await workspace
+    it('selects a package and preserves its benchmark identity under the shared configuration', async ({ workspace }) => {
+        const options = { outputPath: '.artifacts/vitest/{projectName}' };
+        const before = await workspace
+            .install(import.meta.resolve('@rasm/testing/package.json'))
             .write({
                 ...ROOT,
-                'vitest.config.ts': "export default { test: { projects: ['packages/*'] } };\n",
-                'packages/a/package.json': '{"name":"a","type":"module"}',
-                'packages/a/a.test.ts': "import { writeFileSync } from 'node:fs';\nimport { test } from 'vitest';\n\ntest('test ran', () => writeFileSync('a-test-ran', ''));\n",
-                'packages/a/a.bench.ts': "import { writeFileSync } from 'node:fs';\nimport { it } from 'vitest';\n\nit('bench ran', ({ bench }) => bench('mark', () => writeFileSync('a-bench-ran', '')).run({ iterations: 1, time: 1, warmupIterations: 0, warmupTime: 0 }));\n",
-                'packages/b/package.json': '{"name":"b","type":"module"}',
-                'packages/b/b.bench.ts': "import { writeFileSync } from 'node:fs';\nimport { it } from 'vitest';\n\nit('sibling ran', ({ bench }) => bench('mark', () => writeFileSync('b-bench-ran', '')).run({ iterations: 1, time: 1, warmupIterations: 0, warmupTime: 0 }));\n",
+                'benchmarks/vitest.config.ts': "import { vitestConfig } from '@rasm/testing/vitest';\n\nexport default vitestConfig.workspace(import.meta.dirname, { benchmark: '**/package.json' });\n",
+                'benchmarks/a/package.json': '{"name":"a","private":true,"type":"module","devDependencies":{"vitest":"*"}}',
+                'benchmarks/a/a.test.ts': "throw new Error('portable test ran in benchmark mode');\n",
+                'benchmarks/a/nested/a.bench.ts': [
+                    "import { BenchmarkCase } from '@rasm/testing/bench/case';",
+                    "import { expect, it } from 'vitest';",
+                    "it('adds', ({ bench }) => BenchmarkCase.sync(bench, 'sum', { work: () => [3, 9].reduce((total, n) => total + n, 0), validate: (sum) => expect(sum).toBe(12) }).run());",
+                ].join('\n'),
+                'benchmarks/b/package.json': '{"name":"b","private":true,"type":"module","devDependencies":{"vitest":"*"}}',
             })
-            .graph(plugin);
+            .graph(plugin, options);
 
-        const result = await workspace.execute(bench, { graph, project: 'a', target: 'bench' });
+        expect(before.nodes['b']?.data.targets?.['test']).toBeUndefined();
 
-        expect(result).toMatchObject({ success: true });
-        expect([existsSync(join(workspace.root, 'a-bench-ran')), existsSync(join(workspace.root, 'a-test-ran')), existsSync(join(workspace.root, 'b-bench-ran'))]).toStrictEqual([true, false, false]);
+        const graph = await workspace.write({ 'benchmarks/b/b.browser.bench.ts': "throw new Error('sibling browser benchmark ran');\n" }).graph(plugin, options);
+
+        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'smoke' })).resolves.toMatchObject({ success: true });
+
+        const captured = Schema.decodeSync(Schema.fromJsonString(Suite))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8'));
+
+        expect(captured.benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum']);
+        expect(graph.nodes['b']?.data.targets?.['bench']?.options).toMatchObject({ config: 'benchmarks/vitest.config.ts', projects: ['b browser'] });
     });
 
     it('fails when a benchmark throws an error', async ({ workspace }) => {
@@ -102,85 +116,63 @@ describe('benchmark runs', () => {
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
     });
 
-    it('records the first gated run under ecosystem/platform-arch, updates it, enforces git ratchet, supports smoke, and tags bench:host when metadata.host is set', async ({ workspace }) => {
-        const meteredBench = [
-            "import { env } from 'node:process';",
-            "import { it } from 'vitest';",
-            "it('metered', ({ bench, task }) => {",
-            "    const churn = Number(env['FIXTURE_CHURN'] ?? '0');",
-            "    const alloc = Number(env['FIXTURE_ALLOC'] ?? '0');",
-            "    Object.assign(task.meta, { benchmarks: { kernel: { digest: 'ok', metrics: { churn_bytes: { samples: [churn, churn, churn, churn, churn, churn], unit: 'bytes', budget: 'ceiling' }, leaked_handles: { samples: [alloc, alloc, alloc, alloc, alloc, alloc], budget: 'zero-tolerance' } } } } });",
-            "    return bench('kernel', () => 1 + 1).run({ iterations: 6, time: 1, warmupIterations: 0, warmupTime: 0 });",
-            '});',
-        ].join('\n');
+    it('stores a baseline only on update and records a zero-tolerance regression without loosening the baseline', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...ROOT,
                 'libs/adobe-suite/package.json': '{"name":"adobe-suite","type":"module","nx":{"metadata":{"host":"adobe"}}}',
                 'libs/adobe-suite/vitest.config.ts': 'export default {};\n',
-                'libs/adobe-suite/kernel.bench.ts': `${meteredBench}\n`,
+                'libs/adobe-suite/kernel.bench.ts': [
+                    "import { env } from 'node:process';",
+                    "import { it } from 'vitest';",
+                    "it('metered', ({ bench, task }) => {",
+                    "    const alloc = Number(env['FIXTURE_ALLOC'] ?? '0');",
+                    "    Object.assign(task.meta, { benchmarks: { kernel: { digest: 'ok', metrics: { leaked_handles: { samples: [alloc], budget: 'zero-tolerance' } } } } });",
+                    "    return bench('kernel', () => 1 + 1).run({ iterations: 6, time: 1, warmupIterations: 0, warmupTime: 0 });",
+                    '});',
+                ].join('\n'),
             })
             .graph(plugin, { baselinesPath: 'baselines', outputPath: '.artifacts/vitest/{projectName}', ledgerPath: 'ledger.tsv' });
-        const baselineFile = Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'adobe', suite: 'adobe-suite', platform, arch });
+        const baselineHost = join(workspace.root, 'baselines/adobe', [platform, arch, availableParallelism()].join('-'));
+        const task = { graph, project: 'adobe-suite', target: 'bench' };
 
         expect(graph.nodes['adobe-suite']?.data.tags).toContain('bench:host');
-        expect(graph.nodes['adobe-suite']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'adobe', baselinesDir: 'baselines', ledgerPath: 'ledger.tsv' });
+        await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/committed count baseline, run -c update/u));
 
-        const smoke = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench', configuration: 'smoke' });
+        expect(existsSync(baselineHost)).toBe(false);
+        await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).resolves.toMatchObject({ success: true });
 
-        const ungated = existsSync(baselineFile);
-        const created = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench' }, { rounds: 1 });
-        const baselineExists = existsSync(baselineFile);
-        const updated = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench', configuration: 'update' }, { noiseFloorNs: 1e9, minDeltaRatio: 100, tailRatio: 100, rounds: 1 });
         workspace.committed();
-        const recorded = readFileSync(baselineFile, 'utf-8');
+        const [toolchain] = Schema.decodeUnknownSync(Schema.Tuple([Schema.String]))(readdirSync(baselineHost));
+        const baselineFile = join(baselineHost, toolchain, 'adobe-suite.json');
+        const committed = Schema.decodeSync(Schema.fromJsonString(Suite))(readFileSync(baselineFile, 'utf-8'));
 
-        const steady = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench' }, { noiseFloorNs: 1e9, minDeltaRatio: 100, tailRatio: 100, rounds: 1 });
+        expect(decodeURIComponent(toolchain)).toBe(['node', versions.node, 'v8', versions.v8, 'vitest', version].join('-'));
+        await expect(workspace.execute(bench, task, { rounds: 1 })).resolves.toMatchObject({ success: true });
 
         vi.stubEnv('FIXTURE_ALLOC', '1');
-        const zeroAllocViolation = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench' }, { noiseFloorNs: 1e9, minDeltaRatio: 100, tailRatio: 100, rounds: 1 }).catch((error: unknown) => error);
-        const committed = Schema.decodeSync(Schema.fromJsonString(Suite))(recorded);
+
+        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/zero-tolerance/u));
+
         const loosenedDisk = new Suite({
             ...committed,
             benchmarks: committed.benchmarks.map((entry) => ({
                 ...entry,
-                metrics: { ...entry.metrics, leaked_handles: { samples: [1, 1, 1, 1, 1, 1], polarity: 'lower', budget: 'zero-tolerance' } },
+                metrics: { ...entry.metrics, leaked_handles: { samples: [1], polarity: 'lower', budget: 'zero-tolerance' } },
             })),
         }).encode();
         workspace.write({ [relative(workspace.root, baselineFile)]: loosenedDisk });
-        const loosenedUpdate = await workspace.execute(bench, { graph, project: 'adobe-suite', target: 'bench', configuration: 'update' }, { noiseFloorNs: 1e9, minDeltaRatio: 100, tailRatio: 100, rounds: 1 }).catch((error: unknown) => error);
 
-        vi.unstubAllEnvs();
+        await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
 
-        const ledger = readFileSync(join(workspace.root, 'ledger.tsv'), 'utf-8');
+        const ledger = await Stream.make(readFileSync(join(workspace.root, 'ledger.tsv'), 'utf-8')).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect, Effect.runPromise);
 
-        expect({
-            smoke: smoke.success,
-            ungated,
-            created: created.success,
-            baselineExists,
-            updated: updated.success,
-            outputExists: existsSync(join(workspace.root, '.artifacts/vitest/adobe-suite/bench/adobe-suite.json')),
-            steady: steady.success,
-            zeroAllocViolation: refused(/zero-tolerance/u)(zeroAllocViolation),
-            loosenedUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(loosenedUpdate),
-            baselineUntouched: readFileSync(baselineFile, 'utf-8') === loosenedDisk,
-            ledgerHeader: ledger.split('\n')[0],
-            ledgerRegression: ledger.includes('zero-tolerance'),
-        }).toStrictEqual({
-            smoke: true,
-            ungated: false,
-            created: true,
-            baselineExists: true,
-            updated: true,
-            outputExists: true,
-            steady: true,
-            zeroAllocViolation: true,
-            loosenedUpdate: true,
-            baselineUntouched: true,
-            ledgerHeader: 'timestamp\tcommit\tsuite\tbenchmark\tmetric\tbaseline\tcandidate\tdelta_pct\tp_value\tdecision\tvariable\tnotes',
-            ledgerRegression: true,
-        });
+        expect(readFileSync(baselineFile, 'utf-8')).toBe(loosenedDisk);
+        expect(ledger).toMatchObject([
+            { mode: 'stored', ecosystem: 'adobe', suite: 'adobe-suite', metric: 'leaked_handles', baseline: '0', candidate: '0', decision: 'unchanged' },
+            { mode: 'stored', ecosystem: 'adobe', suite: 'adobe-suite', metric: 'leaked_handles', baseline: '0', candidate: '1', decision: 'revert', reason: 'zero-tolerance' },
+        ]);
     }, 120_000);
 
     it('consumes fresh raw provider Suites instead of synthesizing samples from host report summaries', async ({ workspace }) => {

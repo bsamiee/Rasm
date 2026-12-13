@@ -1,12 +1,16 @@
 use core::hint::black_box;
+use std::env;
 
+use opentelemetry::metrics::noop::NoopMeterProvider;
+use opentelemetry::metrics::{Histogram, Meter, MeterProvider as _};
+use opentelemetry::{Key, KeyValue};
 use opentelemetry_otlp::OTEL_EXPORTER_OTLP_ENDPOINT;
 use opentelemetry_semantic_conventions::attribute::{SERVICE_NAME, SERVICE_VERSION};
 use serde::Deserialize;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT"; //~ restated_constant
+const ENDPOINT_LABEL: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,11 +22,20 @@ struct Event {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-//~vv restated_constant SERVICE_NAME
-//~v restated_constant HTTP_SERVER_REQUEST_DURATION
-const fn spelled() -> [(&'static str, &'static str); 2] { [("service.name", "bridge"), ("http.server.request.duration", "1.5")] }
+fn endpoint() -> Option<String> { env::var_os("OTEL_EXPORTER_OTLP_ENDPOINT").and_then(|value| value.into_string().ok()) } //~ restated_constant OTEL_EXPORTER_OTLP_ENDPOINT
 
-fn located(key: &str) -> bool { matches!(key, "code.file.path") } //~ restated_constant
+fn attribute() -> KeyValue { KeyValue::new("service.name", "service.namespace") } //~ restated_constant SERVICE_NAME
+
+fn instrument(meter: &Meter) -> Histogram<f64> { meter.f64_histogram("http.server.request.duration").build() } //~ restated_constant HTTP_SERVER_REQUEST_DURATION
+
+fn located(key: &Key, label: &str) -> bool {
+    match key.as_str() {
+        "code.file.path" => if let "service.version" = label { true } else { false }, //~ restated_constant CODE_FILE_PATH
+        _ => false,
+    }
+}
+
+fn labelled(key: &str) -> bool { matches!(key, "code.file.path") }
 
 macro_rules! namespaced {
     () => {
@@ -31,7 +44,7 @@ macro_rules! namespaced {
     };
 }
 
-const fn expanded() -> &'static str { namespaced!() }
+const fn expanded() -> Key { Key::from_static_str(namespaced!()) }
 
 const fn moved() -> (&'static str, &'static str) { ("mcp.method.name", "tools/list") }
 
@@ -45,4 +58,8 @@ fn decoded(event: Event) -> String { event.service }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn main() { black_box(&(ENDPOINT, spelled, located, expanded, moved, unloaded, worded, derived, decoded)); }
+fn main() {
+    let meter = NoopMeterProvider::new().meter("fixture");
+    black_box((ENDPOINT_LABEL, endpoint(), attribute(), instrument(&meter), located(&expanded(), "service.version"), labelled("code.file.path")));
+    black_box((moved(), unloaded(), worded(), derived(), decoded));
+}

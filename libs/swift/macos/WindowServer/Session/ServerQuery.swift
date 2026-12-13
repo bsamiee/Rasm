@@ -5,7 +5,7 @@ public import CoreGraphics
 public import Desktop
 internal import Encoding
 public import Foundation
-internal import PrivateSPI
+internal import MacOSSPI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

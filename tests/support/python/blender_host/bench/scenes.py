@@ -2,7 +2,6 @@
 
 import math
 from pathlib import Path
-from time import monotonic, sleep
 from typing import Literal
 
 import bmesh
@@ -10,7 +9,6 @@ import bpy
 import msgspec
 import numpy as np
 import numpy.typing as npt
-import pytest
 
 from rasm.blender.data import Snapshot
 from rasm.testing import settled
@@ -246,15 +244,6 @@ def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
     return digest_bytes("".join(rows).encode())
 
 
-def wait_shaders_headless(*, timeout: float = 30.0, poll_interval: float = 0.01) -> None:
-    """Blocks until Blender's deferred `SHADER_COMPILATION` job finishes in headless mode, failing loud on timeout."""
-    deadline = monotonic() + timeout
-    while bpy.app.is_job_running("SHADER_COMPILATION"):
-        if monotonic() >= deadline:
-            pytest.fail(f"SHADER_COMPILATION still active after {timeout:.2f}s", pytrace=False)
-        sleep(poll_interval)
-
-
 def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | None = None, file_name: str = "result_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:
     """Adds a compositor effect with a scene-linear RGBA EXR output."""
     tree = bpy.data.node_groups.new("EXR capture", "CompositorNodeTree")
@@ -304,5 +293,4 @@ __all__ = [
     "build_turntable_scene",
     "digest_node_tree",
     "digest_scene_geometry",
-    "wait_shaders_headless",
 ]

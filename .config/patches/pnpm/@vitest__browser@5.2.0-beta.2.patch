@@ -1,0 +1,11 @@
+diff --git a/dist/client/__vitest_browser__/tester-vuJ2w2JF.js b/dist/client/__vitest_browser__/tester-vuJ2w2JF.js
+--- a/dist/client/__vitest_browser__/tester-vuJ2w2JF.js
++++ b/dist/client/__vitest_browser__/tester-vuJ2w2JF.js
+@@ -878,6 +878,7 @@ function createBrowserRunner(mocker, state, coverageModule) {
+ 	return class BrowserTestRunner extends TestRunner {
+ 		constructor(options) {
+ 			super(options.config);
++			this.moduleRunner = moduleRunner;
+ 			_defineProperty(this, "config", void 0);
+ 			_defineProperty(this, "hashMap", browserHashMap);
+ 			_defineProperty(this, "sourceMapCache", /* @__PURE__ */ new Map());

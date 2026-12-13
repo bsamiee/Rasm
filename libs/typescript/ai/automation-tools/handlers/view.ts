@@ -1,4 +1,4 @@
-import { Instance, type Window } from '@rasm/macos-automation/application/instance';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
@@ -39,7 +39,7 @@ const Render = Context.Reference<(row: Effect.Success<typeof Target.current>['ro
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const windows = (state: Instance['state']): readonly Window[] => Instance.State.matchOrElse(state, { running: Struct.get('windows') }, Array.empty);
+const windows = Instance.State.matchOrElse({ running: Struct.get('windows') }, Array.empty);
 const bounds = (state: Instance['state']) => HashSet.fromIterable(windows(state).map(({ number, frame }) => Tuple.make(number, frame)));
 const front = (state: Instance['state']) => {
     const shown = windows(state).filter((window) => window.presented && window.kind !== 'menu');
@@ -105,7 +105,7 @@ const View = {
             const { instance } = snapshot;
             const index = yield* InterfaceIndex.lastOf(instance);
             const hasSparse = (numbers: ReadonlySet<number | undefined>) => Option.exists(index, (held) => InterfaceIndex.list(held).some(({ element }) => element._tag === 'container' && numbers.has(element.window) && isSparseContainer(element)));
-            const needsText = (covers: Predicate.Predicate<Window>, isSparse: typeof hasSparse = hasSparse) => {
+            const needsText = (covers: Predicate.Predicate<ReturnType<typeof windows>[number]>, isSparse: typeof hasSparse = hasSparse) => {
                 const targeted = windows(snapshot.state).filter(covers);
                 return ((isWatched(snapshot) || Option.isSome(index)) && targeted.some(({ container }) => container === undefined)) || isSparse(new Set(targeted.map(Struct.get('number'))));
             };

@@ -61,11 +61,11 @@ public static class Points {
         }
     }
 
-    public static Points<TValue> Indexed<TValue>(Lens<TValue, Seq<Vector2>> points) where TValue : notnull =>
-        Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some((points.Set(held.Map(static item => item.Item), value), held.Map(static item => item.Key))), static (_, at) => Some(at));
+    public static Points<TValue> Indexed<TValue>(Lens<TValue, Seq<Vector2>> points) where TValue : notnull
+        => Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some((points.Set(held.Map(static item => item.Item), value), held.Map(static item => item.Key))), static (_, at) => Some(at));
 
-    public static Points<TValue> Scalar<TValue>(PlotPlane.Track plane, Lens<TValue, float> value) where TValue : notnull =>
-        Fixed([lens(value, Lens<float, Vector2>.New(along => plane.Along.With(new Vector2(0.5f), along), at => _ => plane.Along.Of(at)))]);
+    public static Points<TValue> Scalar<TValue>(PlotPlane.Track plane, Lens<TValue, float> value) where TValue : notnull
+        => Fixed([lens(value, Lens<float, Vector2>.New(along => plane.Along.With(new Vector2(0.5f), along), at => _ => plane.Along.Of(at)))]);
 
     private static Key.Ordinal Keyed(int index) => new((uint)index);
 }
@@ -96,8 +96,8 @@ public sealed partial class Marquee {
     [UseDelegateFromConstructor]
     private partial Seq<int> Covering(Gesture.Press press, Seq<SKRect> frames);
 
-    private static Seq<int> Inside(Seq<SKRect> frames, Func<SKRect, bool> holds) =>
-        frames.Map(static (frame, index) => (Frame: frame, Index: index)).Filter(held => holds(held.Frame)).Map(static held => held.Index);
+    private static Seq<int> Inside(Seq<SKRect> frames, Func<SKRect, bool> holds)
+        => frames.Map(static (frame, index) => (Frame: frame, Index: index)).Filter(held => holds(held.Frame)).Map(static held => held.Index);
 }
 
 public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<Edit<TValue>, IO<Unit>> Edited) : Part where TValue : notnull {
@@ -144,8 +144,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     // --- [GESTURES]
 
-    internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
-        from frame in Framed(aim.Owner.Layout, aim.Owner.Bounds)
+    internal override Option<Reply> Began(Gesture gesture, HitTarget aim)
+        => from frame in Framed(aim.Owner.Layout, aim.Owner.Bounds)
         from session in gesture.SwitchPartially(
             (Handles: this, Aim: aim, Frame: frame),
             @default: static (_, _) => Option<Session<State>>.None,
@@ -155,8 +155,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         from reply in session.Began(gesture)
         select reply;
 
-    internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
-        Framed(aim.Owner.Layout, aim.Owner.Bounds).Bind(frame => gesture.SwitchPartially(
+    internal override Option<Reply> Performed(Gesture gesture, HitTarget aim)
+        => Framed(aim.Owner.Layout, aim.Owner.Bounds).Bind(frame => gesture.SwitchPartially(
             (Handles: this, Aim: aim, Frame: frame),
             @default: static (_, _) => Option<Reply>.None,
             scroll: static (held, scroll) => held.Handles.Moving(held.Aim, held.Frame).Bind(session => session.Stepped(scroll)),
@@ -177,8 +177,8 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                 }).Map(start.Rebuilt)),
                 selectAll: static state => state.Handles.Selected.Bind(_ => state.Handles.Stepped(start => Some(start with { Selection = start.Selection.All(state.Handles.Keys(start.Value)) }))))));
 
-    private Session<State> Session(CursorShape cursor) =>
-        new(new State(Value, Selection), Seq(Receiver<State>.Of(static held => held.Value, edit => Some(Edited(edit)))) + Selected.Map(static selected => Receiver<State>.Of(static held => held.Selection, edit => Some(selected(edit)))).ToSeq(), cursor) {
+    private Session<State> Session(CursorShape cursor)
+        => new(new State(Value, Selection), Seq(Receiver<State>.Of(static held => held.Value, edit => Some(Edited(edit)))) + Selected.Map(static selected => Receiver<State>.Of(static held => held.Selection, edit => Some(selected(edit)))).ToSeq(), cursor) {
             Detent = static held => held.Detent,
             Preview = static held => held.Outline,
         };
@@ -201,18 +201,18 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                     from placed in Points.Placed(start.Value, target, Nearest(start.Value, target, frame))
                     select Dragged(start with { Value = placed.Value }, placed.Key, moved, aim, frame))));
 
-        Session<State> Tracking(CursorShape shape, Func<State, Gesture.Press, Option<State>> step) =>
-            Session(shape) with { Step = (start, gesture) => gesture.SwitchPartially(start, @default: static (_, _) => Option<State>.None, press: step) };
+        Session<State> Tracking(CursorShape shape, Func<State, Gesture.Press, Option<State>> step)
+            => Session(shape) with { Step = (start, gesture) => gesture.SwitchPartially(start, @default: static (_, _) => Option<State>.None, press: step) };
     }
 
-    private static HashSet<Key> Covered(Marquee marquee, PlotFrame frame, Gesture.Press press, Seq<HandlePoint> read) =>
-        toHashSet(marquee.Covered(press, read.Zip(frame.Points(read.Map(static point => point.At))), static held => SKRect.Create(held.Second, SKSize.Empty)).Map(static held => held.First.Key));
+    private static HashSet<Key> Covered(Marquee marquee, PlotFrame frame, Gesture.Press press, Seq<HandlePoint> read)
+        => toHashSet(marquee.Covered(press, read.Zip(frame.Points(read.Map(static point => point.At))), static held => SKRect.Create(held.Second, SKSize.Empty)).Map(static held => held.First.Key));
 
-    private State Spread(State start, Key key, Gesture.Press press, HitTarget aim) =>
-        press.Scrolled.Y.CompareTo(0f) is 0 ? start : Points.Spread(start.Value, key, press.Scrolled.Y / Extent(aim, key)).Map(value => start with { Value = value }).IfNone(start);
+    private State Spread(State start, Key key, Gesture.Press press, HitTarget aim)
+        => press.Scrolled.Y.CompareTo(0f) is 0 ? start : Points.Spread(start.Value, key, press.Scrolled.Y / Extent(aim, key)).Map(value => start with { Value = value }).IfNone(start);
 
-    private State Dragged(State start, Key key, Gesture.Press press, HitTarget aim, PlotFrame frame) =>
-        start.Selection.Pressed(Keys(start.Value), key, press.Modifiers, press.Clicked) switch {
+    private State Dragged(State start, Key key, Gesture.Press press, HitTarget aim, PlotFrame frame)
+        => start.Selection.Pressed(Keys(start.Value), key, press.Modifiers, press.Clicked) switch {
             var selection when press.Dragged.IsNone => start with { Selection = selection },
             var selection => (Points.DraggedOut && Metrics(aim.Owner.Layout, key)[Metric.Reach] is var reach && !SKRect.Inflate(frame.Box, reach, reach).Contains(press.At) ? Points.Removed(start.Value, [key]) : None).Match(
                 Some: removed => (start with { Selection = selection }).Rebuilt(removed),
@@ -232,13 +232,13 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
         return Moved(start, detent.Match(Some: to => targets.Map(target => target with { At = to }), None: () => targets), press.Modifiers) with { Detent = detent };
     }
 
-    private static Vector2 Geared(PlotFrame frame, Gesture.Press press, float gearing) =>
-        frame.Plane.Dimensions.Fold(Vector2.Zero, (travel, free) => free.Along.With(travel, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along)));
+    private static Vector2 Geared(PlotFrame frame, Gesture.Press press, float gearing)
+        => frame.Plane.Dimensions.Fold(Vector2.Zero, (travel, free) => free.Along.With(travel, free.Along.Of((Vector2)(press.At - press.From)) * gearing * frame.Sign(free.Along)));
 
     private State Moved(State start, Seq<HandlePoint> targets, KeyModifiers modifiers) => start.Rebuilt(Points.Moved(start.Value, targets, modifiers));
 
-    private Option<Session<State>> Moving(HitTarget aim, PlotFrame frame) =>
-        Aimed(aim).Filter(_ => !aim.Scene.Owners(aim.Owner.Layout.Path.Init).Exists(static owner => owner.Part is Viewport)).Map(point => Session(DragCursor(frame)) with {
+    private Option<Session<State>> Moving(HitTarget aim, PlotFrame frame)
+        => Aimed(aim).Filter(_ => !aim.Scene.Owners(aim.Owner.Layout.Path.Init).Exists(static owner => owner.Part is Viewport)).Map(point => Session(DragCursor(frame)) with {
             Step = (start, gesture) => gesture.SwitchPartially(
                 (Handles: this, Start: start, Point: point, Frame: frame, Notch: Extent(aim, point.Key)),
                 @default: static (_, _) => Option<State>.None,
@@ -251,16 +251,16 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
                 rotate: static (held, rotate) => held.Frame.Plane.Rotated(held.Point.At, rotate.Rotation).Map(to => held.Handles.Moved(held.Start, [held.Point with { At = to }], rotate.Modifiers))),
         });
 
-    private Option<Reply> Nudged(HitTarget aim, KeyModifiers modifiers, Func<HandlePoint, Vector2> move) =>
-        Aimed(aim).Bind(point => Stepped(start => Some(Moved(start, [point with { At = move(point) }], modifiers))));
+    private Option<Reply> Nudged(HitTarget aim, KeyModifiers modifiers, Func<HandlePoint, Vector2> move)
+        => Aimed(aim).Bind(point => Stepped(start => Some(Moved(start, [point with { At = move(point) }], modifiers))));
 
-    private Option<Reply> Incrementing(HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign) =>
-        Aimed(aim).Bind(point => Stepped(start =>
+    private Option<Reply> Incrementing(HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign)
+        => Aimed(aim).Bind(point => Stepped(start =>
             Points.Incremented(start.Value, point.Key, sign).Map(value => start with { Value = value })
             || Some(Moved(start, [point with { At = frame.Plane.Dimensions.Head.Map(first => frame.Stepped(point.At, first.Along, sign, Extent(aim, point.Key))).IfNone(point.At) }], modifiers))));
 
-    private static Vector2 Snapped(PlotFrame frame, Vector2 value, bool snaps, float spacing) =>
-        snaps ? frame.Plane.Dimensions.Fold(value, (held, free) => frame.Stepped(held, free.Along, 0, spacing)) : value;
+    private static Vector2 Snapped(PlotFrame frame, Vector2 value, bool snaps, float spacing)
+        => snaps ? frame.Plane.Dimensions.Fold(value, (held, free) => frame.Stepped(held, free.Along, 0, spacing)) : value;
 
     // --- [READS]
 
@@ -268,17 +268,17 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
 
     internal override bool Offers(LayoutNode owner, Seq<Key> path) => path == owner.Path || path.Init == owner.Path.Add(s_layer);
 
-    private static HashMap<Metric, float> Metrics(LayoutNode layout, Key key) =>
-        (from plot in Child(layout, s_layer)
+    private static HashMap<Metric, float> Metrics(LayoutNode layout, Key key)
+        => (from plot in Child(layout, s_layer)
          from drawn in Child(plot, key)
          select drawn.Style.Metrics)
         .IfNone(() => layout.Styled(StyleRole.Handle).Metrics);
 
-    private static Option<PlotFrame> Framed(LayoutNode layout, SKRect bounds) =>
-        Child(layout, s_layer).Bind(plot => plot.Plotted(bounds.Location + plot.Frame.Location));
+    private static Option<PlotFrame> Framed(LayoutNode layout, SKRect bounds)
+        => Child(layout, s_layer).Bind(plot => plot.Plotted(bounds.Location + plot.Frame.Location));
 
-    private static Option<Key> HitKey(HitTarget aim) =>
-        aim.Owner.Layout.Path.Add(s_layer) switch { var layer => aim.Hit.StartsWith(layer) ? aim.Hit.At(layer.Count) : None };
+    private static Option<Key> HitKey(HitTarget aim)
+        => aim.Owner.Layout.Path.Add(s_layer) switch { var layer => aim.Hit.StartsWith(layer) ? aim.Hit.At(layer.Count) : None };
 
     private static CursorShape DragCursor(PlotFrame frame) => frame.Plane is PlotPlane.Track track ? CursorShape.Resizing(track.Along) : CursorShape.Move;
 

@@ -321,7 +321,8 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.SingleRead
                    let instance = site switch { IInvocationOperation call => call.Instance, IMemberReferenceOperation reference => reference.Instance, _ => null }
                    let arguments = site is IInvocationOperation invoked ? invoked.Arguments : []
                    where Folding(member, entry) && !Pin(member) && !reported.Contains(member) && reader.ContainingType is not null
-                       && member.DeclaringSyntaxReferences.Length is 1 && Valued(member) is { } body && !Cyclic(member)
+                       && member.DeclaringSyntaxReferences is [{ SyntaxTree: var tree }] && Valued(member) is { } body && !Cyclic(member)
+                       && (!end.Options.AnalyzerConfigOptionsProvider.GetOptions(tree).TryGetValue("build_metadata.Compile.Link", out string? link) || string.IsNullOrEmpty(link))
                        && (member is not IFieldSymbol { IsConst: false } || Once(site) || (body is IFieldInitializerOperation { Value.ConstantValue.HasValue: true }))
                        && ((arguments.IsEmpty && instance is null or IInstanceReferenceOperation) || Passed(body, instance, arguments))
                        && Accessible(body, member, reader.ContainingType)

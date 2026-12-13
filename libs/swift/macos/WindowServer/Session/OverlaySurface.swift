@@ -1,6 +1,6 @@
 package import AppKit
 package import CoreGraphics
-internal import PrivateSPI
+internal import MacOSSPI
 package import QuartzCore
 package import Desktop
 

@@ -25,8 +25,8 @@ public sealed record Shortcut(ConsoleKey Key, KeyModifiers Modifiers) {
         (ConsoleKey.OemMinus, ("-", "Minus sign")), (ConsoleKey.OemPlus, ("=", "=")), (ConsoleKey.Oem1, (";", ";")), (ConsoleKey.Oem2, ("/", "/")), (ConsoleKey.Oem3, ("`", "`")),
         (ConsoleKey.Oem4, ("[", "[")), (ConsoleKey.Oem5, ("\\", "\\")), (ConsoleKey.Oem6, ("]", "]")), (ConsoleKey.Oem7, ("'", "'")));
 
-    internal string Spelled =>
-        s_named.Find(Key).Map(static named => OperatingSystem.IsMacOS() ? named.Symbol : named.Name)
+    internal string Spelled
+        => s_named.Find(Key).Map(static named => OperatingSystem.IsMacOS() ? named.Symbol : named.Name)
             .IfNone(() => Key switch { >= ConsoleKey.D0 and <= ConsoleKey.Z => char.ToString((char)Key), _ => Key.ToString() }) switch {
                 var key when OperatingSystem.IsMacOS() => (Modifiers.Alternate ? "⌥" : "") + (Modifiers.Shift ? "⇧" : "") + (Modifiers.Primary ? "⌘" : "") + key,
                 var key => (Modifiers.Primary ? "Ctrl+" : "") + (Modifiers.Alternate ? "Alt+" : "") + (Modifiers.Shift ? "Shift+" : "") + key,
@@ -122,8 +122,8 @@ public abstract partial record InputEvent {
 
     public sealed record Perform(Act Act, Target Target) : InputEvent;
 
-    public static Option<InputEvent> Pointed(Edit<PointerSample> stroke, bool primary, bool secondary, int clicks, KeyModifiers modifiers) =>
-        stroke.Phase.Switch(
+    public static Option<InputEvent> Pointed(Edit<PointerSample> stroke, bool primary, bool secondary, int clicks, KeyModifiers modifiers)
+        => stroke.Phase.Switch(
             (Pointer: new Pointer(stroke, clicks), Primary: primary, Secondary: secondary),
             begin: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Secondary ? new Perform(Act.ShowMenu, new Target.At(sample.At)) : held.Pointer),
             preview: static held => held.Pointer.Stroke.Value.Map(InputEvent (sample) => held.Primary ? held.Pointer : new Hover(Some(sample.At))),
@@ -132,8 +132,8 @@ public abstract partial record InputEvent {
             cancel: static held => Some<InputEvent>(held.Pointer))
         .Map(input => input with { Modifiers = modifiers });
 
-    public static Option<InputEvent> Keyed(Option<Mount> mount, Shortcut stroke) =>
-        (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => new Perform(Act.Press, new Target.Element(element.Id)))
+    public static Option<InputEvent> Keyed(Option<Mount> mount, Shortcut stroke)
+        => (mount.Bind(held => AutomationElement.Flattened(held.Tree).Find(element => element.Accessible.Shortcut == Some(stroke))).Map(static element => new Perform(Act.Press, new Target.Element(element.Id)))
             || (stroke switch {
                 (ConsoleKey.Tab, { Shift: true }) => Act.Previous,
                 (ConsoleKey.Tab, _) => Act.Next,

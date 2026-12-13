@@ -18,22 +18,22 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     public static IO<SunPaths> Of(SunSite site, int year, Sphere dome)
         => from valid in IO.lift(() => Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome))
-        let days = toSeq(new DateInterval(new LocalDate(year, 1, 1), new LocalDate(year, 12, 31)))
-        let hours = toSeq(Range(0, NodaConstants.HoursPerDay)).Map(static hour => LocalTime.Midnight.PlusHours(hour))
-        from grid in site.Observed(sun => days.Traverse(date => hours.Traverse(hour => SunSite.Universal(date.At(hour).WithOffset(site.Standard).ToInstant()).Map(utc => {
-            sun.SetDateTime(utc, DateTimeKind.Utc);
-            return -sun.Vector;
-        })).As()).As())
-        let sky = Arr.createRange(grid.Bind(static row => row))
-        let axis = Polar(site)
-        let noon = hours.Count / 2
-        let declinations = days.Map((_, row) => (Row: row, Declination: Vector3d.Multiply(sky[(row * hours.Count) + noon], axis)))
-        let covered = Covered(Band(sky, hours.Count, declinations.MaxBy(static day => day.Declination).Row, declinations.MinBy(static day => day.Declination).Row), dome)
-        select new SunPaths(
-            toMap(hours.Map((hour, column) => (hour, Arcs(toSeq(Range(0, days.Count)).Map(row => sky[(row * hours.Count) + column]))
-                .Map(arc => arc.Map(point => Projected(dome, point)))))),
-            covered.Vertices,
-            covered.Faces);
+           let days = toSeq(new DateInterval(new LocalDate(year, 1, 1), new LocalDate(year, 12, 31)))
+           let hours = toSeq(Range(0, NodaConstants.HoursPerDay)).Map(static hour => LocalTime.Midnight.PlusHours(hour))
+           from grid in site.Observed(sun => days.Traverse(date => hours.Traverse(hour => SunSite.Universal(date.At(hour).WithOffset(site.Standard).ToInstant()).Map(utc => {
+               sun.SetDateTime(utc, DateTimeKind.Utc);
+               return -sun.Vector;
+           })).As()).As())
+           let sky = Arr.createRange(grid.Bind(static row => row))
+           let axis = Polar(site)
+           let noon = hours.Count / 2
+           let declinations = days.Map((_, row) => (Row: row, Declination: Vector3d.Multiply(sky[(row * hours.Count) + noon], axis)))
+           let covered = Covered(Band(sky, hours.Count, declinations.MaxBy(static day => day.Declination).Row, declinations.MinBy(static day => day.Declination).Row), dome)
+           select new SunPaths(
+               toMap(hours.Map((hour, column) => (hour, Arcs(toSeq(Range(0, days.Count)).Map(row => sky[(row * hours.Count) + column]))
+                   .Map(arc => arc.Map(point => Projected(dome, point)))))),
+               covered.Vertices,
+               covered.Faces);
 
     // --- [SKY]
 
@@ -59,12 +59,12 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     private static Seq<Seq<Vector3d>> Band(Arr<Vector3d> sky, int columns, int june, int december)
         => (from row in toSeq(Range(Math.Min(june, december), Math.Abs(december - june)))
-         from column in toSeq(Range(0, columns))
-         select Seq(
-                (row * columns) + column,
-                (row * columns) + ((column + 1) % columns),
-                ((row + 1) * columns) + ((column + 1) % columns),
-                ((row + 1) * columns) + column))
+            from column in toSeq(Range(0, columns))
+            select Seq(
+                   (row * columns) + column,
+                   (row * columns) + ((column + 1) % columns),
+                   ((row + 1) * columns) + ((column + 1) % columns),
+                   ((row + 1) * columns) + column))
             .Bind(quad => quad.ForAll(slot => sky[slot].Z > 0d)
                 ? Seq(quad.Map(slot => sky[slot]))
                 : Seq(Seq(quad[0], quad[1], quad[2]), Seq(quad[0], quad[2], quad[3]))
