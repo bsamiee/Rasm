@@ -93,9 +93,6 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
         )
         .filter(Array.isReadonlyArrayNonEmpty);
     const words = lines.flat().length;
-    if (words === 0) {
-        return { words };
-    }
     const wanted = new Set(lines.flatMap((line) => [...line.flatMap(Struct.get('glyphs')), ...(line.length > 1 ? [SPACE] : [])]));
     const fonts = Array.dedupeWith(
         Document.indices(document).flatMap((at) => PdfObject.entries(document.findPage(at).getInheritable('Resources').get('Font')).map(([, font]) => font)),
@@ -193,8 +190,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                     });
                 },
             });
-            const dictionary = nested(nested(page.getObject(), 'Resources'), 'Font');
-            const present = PdfObject.entries(dictionary);
+            const present = PdfObject.entries(page.getObject().getInheritable('Resources').get('Font'));
             const [kept, fresh] = Array.partition(
                 [...fonts.filter(({ font }) => !written.some((entry) => same(entry.font, font))), ...written].filter((entry) => entry.glyphs.some((glyph) => wanted.has(glyph))),
                 (entry) =>
@@ -210,7 +206,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                         fresh,
                         Array.makeBy(present.length + fresh.length, (at) => `${RESOURCE}${at}`).filter((name) => !present.some(([key]) => key === name)),
                         (entry, resource) => {
-                            dictionary.put(resource, entry.font);
+                            nested(nested(page.getObject(), 'Resources'), 'Font').put(resource, entry.font);
                             return { ...entry, resource };
                         },
                     ),
@@ -249,7 +245,9 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
     );
     yield* Effect.try({
         try: () => {
-            page.getObject().put('Contents', [document.addStream('q', {}), ...PdfObject.items(page.getObject().get('Contents')), document.addStream('Q', {}), document.addStream(['q', '3 Tr', 'BT', ...content.flat(), 'ET', 'Q'].join('\n'), {})]);
+            [content.flat()].filter(Array.isReadonlyArrayNonEmpty).forEach((operators) => {
+                page.getObject().put('Contents', [document.addStream('q', {}), ...PdfObject.items(page.getObject().get('Contents')), document.addStream('Q', {}), document.addStream(['q', '3 Tr', 'BT', ...operators, 'ET', 'Q'].join('\n'), {})]);
+            });
         },
         catch: PdfError.from(ENGINE, `page ${index + 1} text layer`),
     });

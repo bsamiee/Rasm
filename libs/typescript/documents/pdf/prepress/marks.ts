@@ -82,15 +82,13 @@ const Marks = {
                         const resources = object.getInheritable('Resources');
                         const contents = object.get('Contents');
                         const origin = [1, 0, 0, 1, media.minX, media.minY].map((operand) => document.newReal(operand).toString()).join(' ');
-                        if (Option.isSome(derived)) {
-                            Record.toEntries(Struct.pick(derived.value, ['TrimBox', 'BleedBox'])).forEach(([box, bounds]) => {
-                                object.put(box, Document.box.set(bounds));
-                            });
-                        }
-                        object.put('Contents', [document.addStream('q\n', {}), ...PdfObject.items(contents).filter((stream) => stream.isStream()), document.addStream(`\nQ\nq ${origin} cm\n${operators}\nQ\n`, {})]);
-                        if (registration && resources.get('ColorSpace', 'CSReg').isNull()) {
-                            object.put('Resources', { ...Record.fromEntries(PdfObject.entries(resources)), ColorSpace: { ...Record.fromEntries(PdfObject.entries(resources.get('ColorSpace'))), ...REGISTRATION } });
-                        }
+                        Record.toEntries<string, unknown>({
+                            ...Option.match(derived, { onNone: () => ({}), onSome: (fitted) => Record.map(Struct.pick(fitted, ['TrimBox', 'BleedBox']), (bounds) => Document.box.set(bounds)) }),
+                            Contents: [document.addStream('q\n', {}), ...PdfObject.items(contents).filter((stream) => stream.isStream()), document.addStream(`\nQ\nq ${origin} cm\n${operators}\nQ\n`, {})],
+                            ...(registration && resources.get('ColorSpace', 'CSReg').isNull() ? { Resources: { ...Record.fromEntries(PdfObject.entries(resources)), ColorSpace: { ...Record.fromEntries(PdfObject.entries(resources.get('ColorSpace'))), ...REGISTRATION } } } : {}),
+                        }).forEach(([key, value]) => {
+                            object.put(key, value);
+                        });
                     },
                     catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject),
                 });

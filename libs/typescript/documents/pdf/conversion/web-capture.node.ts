@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Schema, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Layer, Option, Record, Schema, UndefinedOr } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { Page } from 'playwright-core';
 import type { Standard } from '#/conformance/standard';
@@ -71,12 +71,7 @@ class WebCapture extends Context.Service<WebCapture, { readonly print: (source: 
                         onDefined: Effect.fnUntraced(function* (claimed) {
                             const document = yield* Document.open(printed);
                             const { info, language } = yield* Metadata.read(document);
-                            if (info.Title === undefined) {
-                                return yield* PdfError.of(NONCONFORMING, 'document title');
-                            }
-                            if (Option.isNone(language)) {
-                                return yield* PdfError.of(NONCONFORMING, 'document language');
-                            }
+                            yield* Array.match(Record.keys(Record.filter({ 'document title': info.Title === undefined, 'document language': Option.isNone(language) }, (absent) => absent)), { onEmpty: () => Effect.void, onNonEmpty: ([absent]) => PdfError.of(NONCONFORMING, absent) });
                             yield* Metadata.write(document, { info, claims: [claimed], displayTitle: true });
                             return yield* Document.save(document);
                         }, Effect.scoped),

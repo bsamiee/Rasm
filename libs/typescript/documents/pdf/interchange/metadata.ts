@@ -352,27 +352,7 @@ const Metadata = {
         return Properties.make({ ...facts, info, claims: identifications(described).map(({ standard }) => standard) });
     }),
     write: Effect.fn('Metadata.write')(function* (document: PDFDocument, { info, language, claims, displayTitle }: Changes) {
-        yield* Effect.all(
-            Array.getSomes([
-                Option.fromUndefinedOr(language).pipe(
-                    Option.map((locale) =>
-                        edit('document language', () => {
-                            document.getTrailer().get('Root').put('Lang', document.newString(locale.toString()));
-                        }),
-                    ),
-                ),
-                Option.fromUndefinedOr(displayTitle).pipe(
-                    Option.map((shown) =>
-                        edit('viewer preferences', () => {
-                            PdfObject.ensure(document.getTrailer().get('Root'), 'ViewerPreferences', () => document.newDictionary()).put('DisplayDocTitle', shown);
-                        }),
-                    ),
-                ),
-            ]),
-            { discard: true },
-        );
-        const identify = Effect.gen(function* () {
-            const given = info ?? Info.make({});
+        const identify = Effect.fnUntraced(function* (given: Info) {
             const { packet, size, described, info: stored } = yield* current(document);
             const at = yield* Option.match(Option.firstSomeOf([Option.fromUndefinedOr(given.ModDate), Option.fromUndefinedOr(stored.ModDate)]), { onNone: () => DateTime.now, onSome: Effect.succeed });
             const entries = yield* Schema.encodeEffect(Entries)(given).pipe(Effect.orDie);
@@ -510,9 +490,26 @@ const Metadata = {
                 );
             });
         });
-        if (info !== undefined || claims !== undefined) {
-            yield* identify;
-        }
+        yield* Effect.all(
+            Array.getSomes([
+                Option.fromUndefinedOr(language).pipe(
+                    Option.map((locale) =>
+                        edit('document language', () => {
+                            document.getTrailer().get('Root').put('Lang', document.newString(locale.toString()));
+                        }),
+                    ),
+                ),
+                Option.fromUndefinedOr(displayTitle).pipe(
+                    Option.map((shown) =>
+                        edit('viewer preferences', () => {
+                            PdfObject.ensure(document.getTrailer().get('Root'), 'ViewerPreferences', () => document.newDictionary()).put('DisplayDocTitle', shown);
+                        }),
+                    ),
+                ),
+                Option.map(Option.firstSomeOf([Option.fromUndefinedOr(info), Option.as(Option.fromUndefinedOr(claims), Info.make({}))]), identify),
+            ]),
+            { discard: true },
+        );
     }),
 } as const;
 

@@ -1,5 +1,5 @@
 import type { MainModule } from '@u1f992/gs-wasm';
-import { Effect, Match, MutableRef, Option, Predicate, Record, Result, Schema } from 'effect';
+import { Effect, Function, Match, MutableRef, Option, Predicate, Record, Result, Schema } from 'effect';
 import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -62,10 +62,7 @@ const Ghostscript = {
                 }),
             catch: PdfError.from({ _tag: 'Engine', engine: 'ghostscript' }, subject),
         });
-        const { stdout, stderr } = yield* Effect.all(Record.map(chunks, (parts) => Effect.promise(() => new Blob(parts).text())));
-        if (code !== 0) {
-            return yield* PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject, stderr);
-        }
+        const { stdout, stderr } = yield* Effect.all(Record.map(chunks, (parts) => Effect.promise(() => new Blob(parts).text()))).pipe(Effect.filterOrFail(Function.constant(code === 0), (printed) => PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject, printed.stderr)));
         const gs = yield* Effect.fromOption(MutableRef.get(module), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject));
         const written = yield* Schema.decodeUnknownEffect(Listing)(gs.FS.readdir(ROOT.output)).pipe(
             Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(Schema.decodeUnknownEffect(Entry)(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),

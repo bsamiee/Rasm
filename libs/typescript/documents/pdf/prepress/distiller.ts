@@ -1,4 +1,4 @@
-import { Effect, Option, Record, Schema, SchemaGetter } from 'effect';
+import { Effect, Option, Predicate, Record, Schema, SchemaGetter } from 'effect';
 import { Standard } from '#/conformance/standard';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -81,17 +81,10 @@ const Distiller = {
     distill: Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, parameters: typeof Parameters.Encoded) {
         const { OutputIntent: intent, ...distiller } = yield* Schema.decodeEffect(Parameters)(parameters);
         const mupdf = yield* Document.mupdf;
-        const input = yield* Effect.option(Document.acquire(() => mupdf.Document.openDocument(bytes, ''), 'distiller input'));
-        const tagged = input.pipe(
-            Option.flatMapNullishOr((document) => document.asPDF()),
-            Option.exists((document) => {
-                const catalog = document.getTrailer().get('Root');
-                return !catalog.get('StructTreeRoot').isNull() || catalog.get('MarkInfo').get('Marked').asBoolean();
-            }),
+        yield* Effect.option(Document.acquire(() => mupdf.Document.openDocument(bytes, ''), 'distiller input')).pipe(
+            Effect.map(Option.flatMapNullishOr((document) => document.asPDF())),
+            Effect.filterOrFail(Predicate.not(Option.exists((document) => !document.getTrailer().get('Root', 'StructTreeRoot').isNull() || document.getTrailer().get('Root', 'MarkInfo', 'Marked').asBoolean())), () => PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document')),
         );
-        if (tagged) {
-            return yield* PdfError.of({ _tag: 'Unsupported', engine: 'ghostscript' }, 'tagged document');
-        }
         const target = yield* Option.fromUndefinedOr(intent).pipe(
             Option.map((wanted) => {
                 const { family, part } = Standard.facts[wanted.standard];

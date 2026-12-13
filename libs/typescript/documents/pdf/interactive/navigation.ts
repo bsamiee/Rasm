@@ -132,14 +132,12 @@ const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly
             open,
         };
         iterator.insert(entry);
-        if (children.length > 0) {
-            iterator.prev();
-            iterator.down();
-            place(document, iterator, children);
-            iterator.up();
-            iterator.update(entry);
-            iterator.next();
-        }
+        iterator.prev();
+        iterator.down();
+        place(document, iterator, children);
+        iterator.up();
+        iterator.update(entry);
+        iterator.next();
     });
 };
 

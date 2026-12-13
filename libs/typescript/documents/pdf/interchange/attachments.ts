@@ -53,23 +53,22 @@ const find = (document: PDFDocument, name: string): Effect.Effect<PDFObject, Pdf
 
 const withdraw = (document: PDFDocument, specification: PDFObject, name: string): void => {
     const catalog = document.getTrailer().get('Root');
-    const associated = PdfObject.present(catalog.get('AF'));
-    if (Option.isSome(associated)) {
-        Array.match(
-            PdfObject.elements(associated.value).filter((file) => file.asIndirect() !== specification.asIndirect()),
-            {
-                onEmpty: () => {
-                    catalog.delete('AF');
-                },
-                onNonEmpty: (kept) => {
-                    catalog.put('AF', kept);
-                },
+    Array.match(
+        PdfObject.elements(catalog.get('AF')).filter((file) => file.asIndirect() !== specification.asIndirect()),
+        {
+            onEmpty: () => {
+                catalog.delete('AF');
             },
-        );
-    }
-    if (Option.isSome(PdfObject.present(catalog.get('Collection', 'D')).pipe(Option.filter((initial) => initial.isString() && initial.asString() === name)))) {
-        catalog.get('Collection').delete('D');
-    }
+            onNonEmpty: (kept) => {
+                catalog.put('AF', kept);
+            },
+        },
+    );
+    [catalog.get('Collection')]
+        .filter((collection) => Option.contains(PdfObject.text(collection.get('D')), name))
+        .forEach((collection) => {
+            collection.delete('D');
+        });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -110,10 +109,7 @@ const Attachments = {
     add: Effect.fn('Attachments.add')(function* (document: PDFDocument, { name, media, bytes, created, modified, description, relationship, checksum }: Source) {
         yield* Effect.try({
             try: () => {
-                const replaced = Record.get(document.getEmbeddedFiles(), name);
-                if (Option.isSome(replaced)) {
-                    withdraw(document, replaced.value, name);
-                }
+                Option.toArray(Record.get(document.getEmbeddedFiles(), name)).forEach((replaced) => withdraw(document, replaced, name));
                 const specification = document.addEmbeddedFile(name, media.essence, bytes, undated(created), undated(modified), checksum);
                 Record.toEntries(
                     Record.getSomes({
@@ -123,17 +119,12 @@ const Attachments = {
                 ).forEach(([key, value]) => {
                     specification.put(key, value);
                 });
-                if (relationship !== undefined) {
-                    const catalog = document.getTrailer().get('Root');
-                    Option.match(PdfObject.present(catalog.get('AF')), {
-                        onNone: () => {
-                            catalog.put('AF', [specification]);
-                        },
-                        onSome: (associated) => {
-                            associated.push(specification);
-                        },
-                    });
-                }
+                Array.fromNullishOr(relationship).forEach(() => {
+                    document
+                        .getTrailer()
+                        .get('Root')
+                        .put('AF', [...PdfObject.elements(document.getTrailer().get('Root', 'AF')), specification]);
+                });
                 document.insertEmbeddedFile(name, specification);
             },
             catch: PdfError.from(ENGINE, `attachment ${name}`),
@@ -192,13 +183,7 @@ const Attachments = {
                         catalog.delete('Collection');
                     },
                     onSome: ({ view, initial }) => {
-                        const dictionary = document.newDictionary();
-                        dictionary.put('Type', document.newName('Collection'));
-                        dictionary.put('View', document.newName(VIEWS[view]));
-                        if (initial !== undefined) {
-                            dictionary.put('D', document.newString(initial));
-                        }
-                        catalog.put('Collection', dictionary);
+                        catalog.put('Collection', { Type: document.newName('Collection'), View: document.newName(VIEWS[view]), ...Record.getSomes({ D: Option.fromUndefinedOr(initial).pipe(Option.map((text) => document.newString(text))) }) });
                     },
                 });
             },

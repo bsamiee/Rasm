@@ -315,14 +315,11 @@ const Annotations = {
             try: () => {
                 const target = page.createAnnotation(valid._tag);
                 Struct.keys(ACCESS).forEach(<K extends keyof Values>(key: K) => {
-                    const value: Values[K] | undefined = written[key];
-                    if (value !== undefined) {
-                        ACCESS[key].write(target, value, engine);
-                    }
+                    Array.fromNullishOr(written[key]).forEach((value) => ACCESS[key].write(target, value, engine));
                 });
-                if (group !== undefined) {
-                    target.getObject().put('OC', group);
-                }
+                Array.fromNullishOr(group).forEach((content) => {
+                    target.getObject().put('OC', content);
+                });
                 target.update();
             },
             catch: PdfError.from(ENGINE, `page ${index + 1} ${valid._tag} annotation`),

@@ -12,7 +12,6 @@ const BASE = { ON: Option.some(false), OFF: Option.some(true), Unchanged: Option
 const SINGULAR = ['Annots', 'B', 'StructParents'] as const;
 const LISTED = ['Order', 'RBGroups', 'Locked', 'AS'] as const;
 const AGREED = ['Name', 'Creator', 'Intent', 'ListMode'] as const;
-const BOUNDARIES = { MediaBox: null, CropBox: null, BleedBox: null, TrimBox: null, ArtBox: null } as const satisfies Record<PageBox, null>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,12 +24,11 @@ const BaseState = Schema.Literals(Struct.keys(BASE));
 const numbers = (array: PDFObject): ReadonlySet<number> => new Set(PdfObject.elements(array).map((item) => item.asIndirect()));
 
 const restore = (target: PDFObject, held: PDFObject): void => {
-    PdfObject.pairs(held).forEach(([key, value]) => {
-        const missing = target.get(key).isNull() ? Option.some(value) : Option.none();
-        if (Option.isSome(missing)) {
-            target.put(key, missing.value);
-        }
-    });
+    PdfObject.pairs(held)
+        .filter(([key]) => target.get(key).isNull())
+        .forEach(([key, value]) => {
+            target.put(key, value);
+        });
 };
 
 const configuration = (dictionary: PDFObject) => {
@@ -53,10 +51,9 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
                     try: () => {
                         pages.forEach((index) => {
                             graft.graftPage(-1, document, index);
-                            const group = PdfObject.present(document.findPage(index).get('Group'));
-                            if (Option.isSome(group)) {
-                                output.findPage(output.countPages() - 1).put('Group', graft.graftObject(group.value));
-                            }
+                            Option.toArray(PdfObject.present(document.findPage(index).get('Group'))).forEach((group) => {
+                                output.findPage(output.countPages() - 1).put('Group', graft.graftObject(group));
+                            });
                         });
                         return { graft, properties: document.getTrailer().get('Root', 'OCProperties') };
                     },
@@ -68,8 +65,7 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
     yield* Effect.try({
         try: () => {
             const sources = carried.filter(({ properties }) => properties.isDictionary()).map(({ graft, properties }) => ({ graft, groups: PdfObject.elements(properties.get('OCGs')), defaults: properties.get('D'), alternates: PdfObject.elements(properties.get('Configs')) }));
-            if (Array.isArrayNonEmpty(sources)) {
-                const first = Array.headNonEmpty(sources);
+            Array.take(sources, 1).forEach((first) => {
                 const grafted = (graft: (typeof first)['graft'], objects: readonly PDFObject[]) => objects.map((object) => graft.graftObject(object));
                 output
                     .getTrailer()
@@ -95,17 +91,20 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
                                     alternates.map((dictionary) => {
                                         const copied = graft.graftObject(dictionary);
                                         const { base, off } = configuration(dictionary);
-                                        if (Option.isSome(base)) {
-                                            copied.put('BaseState', 'Unchanged' satisfies keyof typeof BASE);
-                                            copied.put(
-                                                'ON',
-                                                grafted(
-                                                    graft,
-                                                    groups.filter((group) => !off(group)),
-                                                ),
-                                            );
-                                            copied.put('OFF', grafted(graft, groups.filter(off)));
-                                        }
+                                        Option.toArray(base)
+                                            .flatMap(() =>
+                                                Record.toEntries({
+                                                    BaseState: 'Unchanged' satisfies keyof typeof BASE,
+                                                    ON: grafted(
+                                                        graft,
+                                                        groups.filter((group) => !off(group)),
+                                                    ),
+                                                    OFF: grafted(graft, groups.filter(off)),
+                                                }),
+                                            )
+                                            .forEach(([key, value]) => {
+                                                copied.put(key, value);
+                                            });
                                         return copied;
                                     }),
                                 ),
@@ -113,7 +112,7 @@ const compose = Effect.fnUntraced(function* (parts: readonly { readonly document
                             Array.isReadonlyArrayNonEmpty,
                         ),
                     });
-            }
+            });
         },
         catch: PdfError.from(ENGINE, 'optional content assembly'),
     });
@@ -178,11 +177,8 @@ const Assembly = {
             edit(document, pages, (page) => {
                 const inverse = mupdf.Matrix.invert(page.getTransform());
                 const owner = page.getObject();
-                Struct.keys(BOUNDARIES).forEach((box) => {
-                    const rect = boundaries[box];
-                    if (rect !== undefined) {
-                        owner.put(box, mupdf.Rect.transform(Document.box.set(rect), inverse));
-                    }
+                Record.toEntries<string, Box>(boundaries).forEach(([box, rect]) => {
+                    owner.put(box, mupdf.Rect.transform(Document.box.set(rect), inverse));
                 });
             }),
         ),

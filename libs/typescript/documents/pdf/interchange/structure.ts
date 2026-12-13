@@ -435,24 +435,19 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
         try: () => {
             const catalog = document.getTrailer().get('Root');
             const containers = holders.entries().toArray();
-            const keyed = new Set(owned.map((entry) => entry.object));
+            Document.indices(document).forEach((index) => {
+                const leaf = document.findPage(index);
+                leaf.delete('StructParents');
+                PdfObject.items(leaf.get('Annots')).forEach((annotation) => {
+                    annotation.delete('StructParent');
+                });
+                leaf.put('Tabs', 'S');
+            });
             containers.forEach(([holder], key) => {
                 document.newIndirect(holder).put('StructParents', key);
             });
             owned.forEach((entry, index) => {
                 document.newIndirect(entry.object).put('StructParent', containers.length + index);
-            });
-            Document.indices(document).forEach((index) => {
-                const leaf = document.findPage(index);
-                if (!holders.has(leaf.asIndirect())) {
-                    leaf.delete('StructParents');
-                }
-                PdfObject.items(leaf.get('Annots'))
-                    .filter((annotation) => !keyed.has(annotation.asIndirect()))
-                    .forEach((annotation) => {
-                        annotation.delete('StructParent');
-                    });
-                leaf.put('Tabs', 'S');
             });
             structure.writeObject({
                 Type: 'StructTreeRoot',
@@ -620,10 +615,7 @@ const Structure = {
                 const [next, span] = UndefinedOr.match(STEPS.get(operation.operator), { onUndefined: () => [walk, Option.none<Span>()] as const, onDefined: (step) => step(walk, operation, end) });
                 return [{ ...next, cursor: end }, span];
             });
-            if (walked.unbalanced || walked.depth !== 0) {
-                return yield* PdfError.of(MALFORMED, subject);
-            }
-            return { index, bytes, spans: walked.tagged ? [] : Array.getSomes(found) };
+            return yield* walked.unbalanced || walked.depth !== 0 ? PdfError.of(MALFORMED, subject) : Effect.succeed({ index, bytes, spans: walked.tagged ? [] : Array.getSomes(found) });
         }, Effect.scoped);
         const geometric = (index: number) => Text.extract({ document, index }, { order: 'Geometric' });
         const targets = yield* Effect.forEach(
