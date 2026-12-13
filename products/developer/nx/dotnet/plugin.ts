@@ -219,7 +219,7 @@ const plugin = Plugin({
                                                     metadata: { description: `Verifies locked NuGet restore for ${solution}` },
                                                 },
                                             },
-                                            context.upgrade('dotnet', {
+                                            context.upgrade({
                                                 options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: ENVIRONMENT }, { apply: ['dotnet', 'restore', solution, '--force-evaluate', '-p:RestoreLockedMode=false'] }] },
                                                 inputs: Array.dedupe([...declared, ...upgrade.map((at) => NxWorkspace.fileset(at))]),
                                                 description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow, then updates lock files`,
@@ -394,7 +394,6 @@ const plugin = Plugin({
                                                     ? [
                                                           {
                                                               verb: hosted ? 'test-host' : 'test',
-                                                              standalone: hosted,
                                                               target: {
                                                                   executor: context.executor('test'),
                                                                   ...configure(({ configuration, testFrameworks }) => ({
@@ -421,7 +420,6 @@ const plugin = Plugin({
                                                         onNonEmpty: (benchmarks) => [
                                                             {
                                                                 verb: 'bench',
-                                                                standalone: true,
                                                                 target: {
                                                                     executor: context.executor('bench'),
                                                                     options: {

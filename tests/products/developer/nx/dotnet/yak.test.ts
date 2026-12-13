@@ -128,7 +128,7 @@ describe('Yak target inference', () => {
         const {
             jobs: { deliver },
         } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
-        const publishing = deliver.steps.filter(({ run }) => run !== undefined && /^[\t ]*pnpm exec nx run-many --targets=nx-release-publish(?:\s|$)/mu.test(run));
+        const publishing = deliver.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/u.test(run));
         const graph = await workspace
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),

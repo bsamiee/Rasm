@@ -166,7 +166,7 @@ describe('central package versions', () => {
         const after = await workspace.write({ [solution]: nugetConfig('https://changed.example/v3/index.json') }).graph(plugin);
 
         await expect(workspace.hashed({ graph: after, project: 'First', target: 'check--dotnet' })).resolves.toBe(hash);
-        expect(after.nodes['First']?.data.targets?.['upgrade--dotnet']?.inputs).toContain(`{workspaceRoot}/${solution}`);
+        expect(after.nodes['First']?.data.targets?.['upgrade']?.inputs).toContain(`{workspaceRoot}/${solution}`);
 
         const importedChange = await workspace.write({ [imported]: '<Project><!-- changed --></Project>\n' }).graph(plugin);
 
