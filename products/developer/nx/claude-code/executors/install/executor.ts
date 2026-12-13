@@ -65,10 +65,7 @@ const install = executor(
         const selection = yield* UndefinedOr.match(marketplace, {
             onUndefined: () => Effect.succeed([name]),
             onDefined: Effect.fnUntraced(function* (file) {
-                const [catalog, registered] = yield* Effect.all(
-                    [Effect.flatMap(fs.readFileString(path.join(root, file)), Schema.decodeEffect(Marketplace.Json)), claude(root, 'marketplace', 'list').pipe(Effect.flatMap(({ stdout }) => readMarketplaces(stdout)))],
-                    { concurrency: 'unbounded' },
-                );
+                const [catalog, registered] = yield* Effect.all([Effect.flatMap(fs.readFileString(path.join(root, file)), Schema.decodeEffect(Marketplace.Json)), claude(root, 'marketplace', 'list').pipe(Effect.flatMap(({ stdout }) => readMarketplaces(stdout)))], { concurrency: 'unbounded' });
                 return registered.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.source(file))];
             }),
         });
@@ -79,10 +76,7 @@ const install = executor(
         if (Option.isSome(inPlace)) {
             return yield* NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${inPlace.value}` }, pluginId);
         }
-        const target = yield* Effect.fromOption(
-            Option.flatMapNullishOr(found, Struct.get('installPath')),
-            () => NxError.of({ _tag: 'Missing', expected: 'installPath' }, pluginId),
-        );
+        const target = yield* Effect.fromOption(Option.flatMapNullishOr(found, Struct.get('installPath')), () => NxError.of({ _tag: 'Missing', expected: 'installPath' }, pluginId));
         const sessions = path.join(target, SESSIONS);
         yield* delivery.install([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, SESSIONS)), fs.exists(sessions)));
         yield* Console.log(`installed: ${folder} as ${pluginId} in ${target}`);
