@@ -63,9 +63,7 @@ const unreal = executor(
                 const searched = NxWorkspace.ancestorsOrSelf(NxWorkspace.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
                 const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
                 const destination = resolve(dir, at);
-                return yield* NxWorkspace.isContained(relative(dir, destination))
-                    ? Effect.succeed({ destination, configuration, tree, installed: posix.relative(tree, data.root) })
-                    : Effect.fail(NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor));
+                return yield* NxWorkspace.isContained(relative(dir, destination)) ? Effect.succeed({ destination, configuration, tree, installed: posix.relative(tree, data.root) }) : Effect.fail(NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor));
             }),
         );
         yield* Effect.forEach(
