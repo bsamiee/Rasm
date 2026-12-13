@@ -135,27 +135,30 @@ function register(on: On) {
     mount(on, {
         layer,
         hooks: {
-            'turn.step': (e, next) =>
-                Effect.gen(function* () {
-                    const [engine, { runner, tool }] = yield* Effect.all([Engine, Runner]);
-                    return yield* Option.match(yield* runner(Option.fromUndefinedOr(e.agentId)), {
-                        onNone: () => Effect.succeed(next(e)),
-                        onSome: Effect.fnUntraced(function* (agent) {
-                            const messages: readonly SessionMessage[] = yield* engine.messages({ agent });
-                            return next.reply(
-                                e.index === 0
-                                    ? { answer: '', toolUses: [{ name: tool, input: yield* Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(Effect.flatMap(({ text }) => Schema.decodeEffect(FieldsJson)(text))) }] }
-                                    : {
-                                          answer: Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool).pipe(
-                                              Option.flatMapNullishOr(Struct.get('text')),
-                                              Option.getOrElse(() => 'run gave no verdict'),
-                                          ),
-                                          toolUses: [],
-                                      },
-                            );
-                        }),
-                    });
-                }).pipe(Channel.unwrap),
+            'turn.step': {
+                match: { agentId: /./u },
+                run: (e, next) =>
+                    Effect.gen(function* () {
+                        const [engine, { runner, tool }] = yield* Effect.all([Engine, Runner]);
+                        return yield* Option.match(yield* runner(Option.fromUndefinedOr(e.agentId)), {
+                            onNone: () => Effect.succeed(next(e)),
+                            onSome: Effect.fnUntraced(function* (agent) {
+                                const messages: readonly SessionMessage[] = yield* engine.messages({ agent });
+                                return next.reply(
+                                    e.index === 0
+                                        ? { answer: '', toolUses: [{ name: tool, input: yield* Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')).pipe(Effect.flatMap(({ text }) => Schema.decodeEffect(FieldsJson)(text))) }] }
+                                        : {
+                                              answer: Array.findLast(messages.flatMap(Struct.get('toolUses')), (use) => use.tool === tool).pipe(
+                                                  Option.flatMapNullishOr(Struct.get('text')),
+                                                  Option.getOrElse(() => 'run gave no verdict'),
+                                              ),
+                                              toolUses: [],
+                                          },
+                                );
+                            }),
+                        });
+                    }).pipe(Channel.unwrap),
+            },
             'agent.report': (e, next) =>
                 Effect.flatMap(Runner, ({ runs, agent }) =>
                     e.subagentType === agent
