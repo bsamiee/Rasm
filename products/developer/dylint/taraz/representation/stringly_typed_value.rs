@@ -1,11 +1,8 @@
 use core::iter;
-use core::ops::ControlFlow;
-
 use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::macros::matching_root_macro_call;
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
-use clippy_utils::visitors::for_each_expr;
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::{fn_def_id, get_parent_expr, peel_blocks, peel_hir_expr_while, sym};
 use itertools::Itertools as _;
 use rustc_ast::LitKind;
@@ -19,13 +16,13 @@ use rustc_middle::ty::{self, AdtDef, Ty, TyCtxt};
 use rustc_span::{Span, Spanned, Symbol};
 
 use super::text_view;
-use crate::{Access, Place, access, associated_trait, constructed, emit, expanded_externally, exported, fn_item_value, impl_owner, in_test, is_text, literal_or_const, paths, place};
+use crate::{Access, Place, access, associated_trait, constructed, emit, expanded_externally, exported, fn_item_value, impl_owner, in_test, is_text, literal_or_const, paths, place, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
     collections: FxHashSet<DefId>,
-    interned: FxHashSet<DefId>,
+    interned: FxHashMap<DefId, &'static str>,
     branches: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)> = FxIndexMap::with_hasher(FxBuildHasher),
     written: FxHashMap<Place, Option<FxIndexSet<Symbol>>> = FxHashMap::with_hasher(FxBuildHasher),
     keyed: FxIndexMap<Place, (Vec<Span>, FxIndexSet<Symbol>)> = FxIndexMap::with_hasher(FxBuildHasher),
@@ -45,7 +42,15 @@ impl Pass {
                 .filter_map(|collection| tcx.get_diagnostic_item(collection))
                 .chain(paths(tcx, PathNS::Type, &["indexmap::IndexMap", "indexmap::IndexSet"]))
                 .collect(),
-            interned: paths(tcx, PathNS::Value, &["xot::Xot::local_name_str", "xot::Xot::uri_str", "xot::Xot::namespace_str", "xot::Xot::prefix_str"]),
+            interned: resolve(
+                tcx,
+                PathNS::Value,
+                &[
+                    ("xot::Xot::uri_str", "look up the URI through `Xot::namespace` and compare the ID from `Xot::namespace_for_name`"),
+                    ("xot::Xot::namespace_str", "look up the URI through `Xot::namespace` and compare its `NamespaceId`"),
+                    ("xot::Xot::prefix_str", "look up the prefix through `Xot::prefix` and compare its `PrefixId`"),
+                ],
+            ),
             ..
         }
     }
@@ -148,19 +153,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let value = peel_hir_expr_while(subject, |inner| text_view(cx, inner));
             match place(cx, value) {
                 Some(held) => record(self.branches.entry(held).or_default(), expr.span.source_callsite(), tags),
-                None if let ExprKind::Match(..) | ExprKind::Binary(..) = expr.kind
+                None if !self.interned.is_empty() && let ExprKind::Match(..) | ExprKind::Binary(..) = expr.kind
                     && let Some(callee) = fn_def_id(cx, value)
-                    && (self.interned.contains(&callee)
-                        || body_of(callee).is_some_and(|body| {
-                            let owned = cx.tcx.typeck_body(body.id());
-                            for_each_expr(cx.tcx, body.value, |inner| match owned.type_dependent_def_id(inner.hir_id) {
-                                Some(method) if self.interned.contains(&method) => ControlFlow::Break(()),
-                                Some(_) | None => ControlFlow::Continue(()),
-                            })
-                            .is_some()
-                        })) =>
+                    && let Some(&comparison) = self.interned.get(&callee).or_else(|| {
+                        let body = body_of(callee)?;
+                        let returned = peel_blocks(body.value);
+                        let owned = cx.tcx.typeck_body(body.id());
+                        let origin = match returned.kind {
+                            ExprKind::MethodCall(..) => owned.type_dependent_def_id(returned.hir_id),
+                            ExprKind::Call(function, _) => function.res(owned).opt_def_id(),
+                            _ => None,
+                        }?;
+                        self.interned.get(&origin)
+                    }) =>
                     emit(cx, STRINGLY_TYPED_VALUE, subject.hir_id, subject.span, format!("text from `{}` is compared with string literals", cx.tcx.def_path_str(callee)), |diag| {
-                        _ = diag.help("look up each name once through `Xot::name` or `Xot::add_name` and compare its `NameId`");
+                        _ = diag.help(comparison);
                     }),
                 None => {}
             }

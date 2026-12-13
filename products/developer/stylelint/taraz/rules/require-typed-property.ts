@@ -69,9 +69,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                 .flatMap(({ node, tokens, mayAllowDiscrete }) =>
                     mayAllowDiscrete
                         ? []
-                        : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) =>
-                              options.registeredProperties(name) || resolved.typedProperties.has(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }],
-                          ),
+                        : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) => (options.registeredProperties(name) || resolved.typedProperties.has(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }])),
                 ),
         ];
     },

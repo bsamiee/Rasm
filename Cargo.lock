@@ -14962,6 +14962,7 @@ dependencies = [
  "uuid",
  "validated",
  "walkdir",
+ "xot",
 ]
 
 [[package]]

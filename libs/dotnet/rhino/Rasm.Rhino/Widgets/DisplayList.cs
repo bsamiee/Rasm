@@ -53,12 +53,11 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool where T : unm
     public rasm_rhino_range Add<TSource>(Seq<TSource> sources, Func<TSource, T> row) {
         int count = sources.Count;
         rasm_rhino_range range = new() { first = (uint)_rows.WrittenCount, count = (uint)count };
-        Span<T> lowered = _rows.GetSpan(count)[..count];
-        lowered.Clear();
-        int at = 0;
-        foreach (TSource source in sources)
-            lowered[at++] = row(source);
-        _rows.Advance(count);
+        Add(count, static (held, lowered) => {
+            int at = 0;
+            foreach (TSource source in held.Sources)
+                lowered[at++] = held.Row(source);
+        }, (Sources: sources, Row: row));
         return range;
     }
 

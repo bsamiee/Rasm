@@ -100,6 +100,7 @@ serde                              = { workspace = true }
 serde_json                         = { workspace = true }
 serde_path_to_error                = { workspace = true }
 uuid                               = { workspace = true }
+xot                                = { workspace = true }
 fs-err                             = { workspace = true, features = ["tokio"] }
 walkdir                            = { workspace = true }
 rmcp                               = { workspace = true }
