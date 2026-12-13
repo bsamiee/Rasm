@@ -26,26 +26,23 @@ const Directory = Provider.layers(
         const resolveKey = Effect.fnUntraced(
             function* (key: string, operation: ObjectStorageError['operation']) {
                 const invalid = ObjectStorageError.of({ _tag: 'InvalidKey' }, operation, key);
-                if (key.includes('\0') || key.includes('\\') || !key.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')) {
-                    return yield* invalid();
-                }
-                const target = yield* path.resolveWithin(resolvedRoot, key).pipe(
+                const target = yield* Option.liftPredicate(key, (held) => !held.includes('\0') && !held.includes('\\') && held.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')).pipe(
+                    Option.flatMap((held) => path.resolveWithin(resolvedRoot, held)),
                     Option.filter((candidate) => candidate !== resolvedRoot),
                     Effect.fromOption(invalid),
                 );
                 const base = yield* fs.realPath(resolvedRoot).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(resolvedRoot)));
-                const found = yield* Effect.findFirstFilter(
+                return yield* Effect.findFirstFilter(
                     Array.unfold(target, (current) => (current === resolvedRoot || path.dirname(current) === current ? Option.none() : Option.some([current, path.dirname(current)] as const))),
                     (candidate) =>
                         fs.realPath(candidate).pipe(
                             Effect.map((real) => Result.succeed({ candidate, real })),
                             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                         ),
+                ).pipe(
+                    Effect.filterOrFail(Predicate.not(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base)))), () => invalid()),
+                    Effect.as(target),
                 );
-                if (found.pipe(Option.exists(({ candidate, real }) => !path.resolveWithin(base, path.relative(base, real)).pipe(Option.exists((resolved) => candidate !== target || resolved !== base))))) {
-                    return yield* invalid();
-                }
-                return target;
             },
             (effect, key, operation) => Effect.catchTag(effect, 'PlatformError', fail(operation, key)),
         );

@@ -108,10 +108,12 @@ const layers = Provider.layers(
                     'get',
                     new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }),
                     key,
+                ).pipe(
+                    Effect.filterOrFail(
+                        (sent) => sent.Body !== undefined || (sent.ContentLength ?? 0) <= 0,
+                        () => ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)(),
+                    ),
                 );
-                if (result.Body === undefined && (result.ContentLength ?? 0) > 0) {
-                    return yield* ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)();
-                }
                 return {
                     info: objectInfo(key, { ...result, ...(result.ContentRange !== undefined && { ChecksumSHA256: undefined }) }),
                     stream: UndefinedOr.match(result.Body, { onUndefined: () => Stream.empty, onDefined: (body) => Stream.fromReadableStream<Uint8Array, ObjectStorageError>({ evaluate: () => body.transformToWebStream(), onError: fail('get', key) }) }),
