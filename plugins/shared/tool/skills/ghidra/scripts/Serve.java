@@ -45,13 +45,16 @@ public class Serve extends Script {
                                 runScript(request.script(), arguments, requested);
                                 return program;
                             });
-                    if (!program.isChanged()) {
-                        return Optional.empty();
+                    boolean changed = program.isChanged();
+                    if (changed) {
+                        program.save(
+                                String.join(" ", Lists.asList(request.script(), arguments)),
+                                MONITOR.get());
                     }
-                    String comment = String.join(" ", Lists.asList(request.script(), arguments));
-                    program.save(comment, MONITOR.get());
-                    return Optional.of(program.getDomainFile().getPathname());
+                    return Optional.of(program.getDomainFile().getPathname()).filter(_ -> changed);
                 },
-                Exception.class);
+                Exception.class,
+                LinkageError.class,
+                StackOverflowError.class);
     }
 }

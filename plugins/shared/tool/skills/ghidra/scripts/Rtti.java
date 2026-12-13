@@ -6,8 +6,8 @@ import headless.ReportScript;
 import headless.Result;
 
 import rtti.Itanium;
+import rtti.Itanium.Vtable;
 import rtti.TypeInfo;
-import rtti.Vtable;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -25,6 +25,6 @@ public class Rtti extends ReportScript {
                 new Section("VTABLES", vtables.values().stream().map(Vtable::row).toList()),
                 new Section("SLOTS", vtables.values().stream().flatMap(Vtable::rows).toList()),
                 new Section("USERS", vtables.values().stream().flatMap(abi::users).toList()),
-                Section.faults("FAILED", types.faults(), vtables.faults()));
+                Section.faults("FAILED", types, vtables));
     }
 }

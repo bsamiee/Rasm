@@ -1,7 +1,5 @@
 import module java.base;
 
-import com.google.common.collect.Streams;
-
 import emulation.Convention;
 import emulation.Layout;
 import emulation.Machine;
@@ -10,10 +8,13 @@ import emulation.Stub;
 import emulation.Trace;
 
 import headless.ReportScript;
+import headless.Result;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public class Emu extends ReportScript {
+    private record Launch(List<Stub> stubs, List<Plan.Run> runs) {}
+
     @Override
     protected String form() {
         return "<out> <plan>";
@@ -21,31 +22,27 @@ public class Emu extends ReportScript {
 
     @Override
     protected List<Section> sections(List<String> operands) throws Exception {
-        Path file = Path.of(nonEmpty(operands, "plan").getFirst());
+        var file = Path.of(nonEmpty(operands, "plan").getFirst());
         none(operands.subList(1, operands.size()));
         Plan plan = value(Plan.read(file, currentProgram));
         Layout layout = value(Layout.of(currentProgram));
         Convention convention = value(Convention.of(currentProgram));
-        List<Stub> stubs = Stub.of(currentProgram, layout, plan.stubs());
-        Set<String> externals =
-                stubs.stream().map(Stub::name).collect(Collectors.toUnmodifiableSet());
-        List<Plan.Run> runs = value(plan.check(externals)).runs();
-        Supplier<Machine> fresh = () -> new Machine(currentProgram, layout, convention, stubs);
-        Stream<Machine> machines =
-                runs.stream()
-                        .gather(
-                                Gatherers.<Plan.Run, Machine>scan(
-                                        () -> null,
-                                        (previous, run) ->
-                                                run.keep() && previous != null
-                                                        ? previous
-                                                        : fresh.get()));
-        List<Trace> traces =
-                Streams.zip(
-                                runs.stream().takeWhile(_ -> !MONITOR.get().isCancelled()),
-                                machines,
-                                (run, machine) -> machine.run(run, plan.budget(run)))
-                        .toList();
+        Result<List<Stub>> stubs = Stub.of(currentProgram, layout, convention, plan.stubs());
+        Launch launch = value(stubs.zip(plan.check(), Launch::new));
+        Supplier<Machine> fresh =
+                () -> new Machine(currentProgram, layout, convention, launch.stubs());
+        var machines =
+                Gatherer.<Plan.Run, AtomicReference<Machine>, Trace>ofSequential(
+                        AtomicReference::new,
+                        (machine, run, down) ->
+                                !MONITOR.get().isCancelled()
+                                        && down.push(
+                                                machine.updateAndGet(previous ->
+                                                                run.keep() && previous != null
+                                                                        ? previous
+                                                                        : fresh.get())
+                                                        .run(run)));
+        List<Trace> traces = launch.runs().stream().gather(machines).toList();
         MONITOR.get().checkCancelled();
         Stream<Section> columns =
                 Arrays.stream(Trace.Column.values())
@@ -58,7 +55,8 @@ public class Emu extends ReportScript {
         return Stream.concat(
                         Stream.of(
                                 new Section("LAYOUT", layout.rows()),
-                                new Section("STUBS", stubs.stream().map(Stub::row).toList())),
+                                new Section(
+                                        "STUBS", launch.stubs().stream().map(Stub::row).toList())),
                         columns)
                 .toList();
     }

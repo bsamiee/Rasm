@@ -17,7 +17,7 @@ public record Neighbor(Function function, Neighbor.Role role) {
         default String text() {
             return switch (this) {
                 case Seed _ -> "seed";
-                case Reached(var direction, var depth) ->
+                case Reached(var direction, long depth) ->
                         direction.name().toLowerCase(Locale.ROOT) + ":" + depth;
             };
         }
@@ -64,15 +64,15 @@ public record Neighbor(Function function, Neighbor.Role role) {
         Stream<Neighbor> reached =
                 Streams.mapWithIndex(
                                 levels.limit(depth + 1L),
-                                (level, index) -> reached(level, direction, index))
+                                (level, index) ->
+                                        level.stream()
+                                                .map(function ->
+                                                        new Neighbor(
+                                                                function,
+                                                                new Role.Reached(
+                                                                        direction, index))))
                         .skip(1)
-                        .flatMap(List::stream);
+                        .flatMap(UnaryOperator.identity());
         return Stream.concat(claimed.stream(), reached).toList();
-    }
-
-    private static List<Neighbor> reached(List<Function> level, Direction direction, long depth) {
-        return level.stream()
-                .map(function -> new Neighbor(function, new Role.Reached(direction, depth)))
-                .toList();
     }
 }

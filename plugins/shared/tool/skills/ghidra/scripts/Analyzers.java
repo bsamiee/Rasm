@@ -29,7 +29,7 @@ public class Analyzers extends Script {
                         .map(name ->
                                 Result.cond(
                                         known.contains(name),
-                                        () -> name,
+                                        name,
                                         new Fault.Invalid("Argument", name, "names no analyzer")));
         Set<String> requested = new LinkedHashSet<>(value(Result.all(names)));
         Set<String> registered = getCurrentAnalysisOptionsAndValues(currentProgram).keySet();

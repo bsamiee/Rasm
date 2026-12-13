@@ -37,30 +37,33 @@ public record Trace(
     }
 
     public Stream<String> rows(Column column) {
-        return switch (column) {
-            case RUNS -> Stream.of(run());
-            case CALLS ->
-                    activity.calls().stream()
-                            .map(call ->
-                                    "%s %s %s from %s"
-                                            .formatted(id, call.step(), call.stub(), call.from()));
-            case READS ->
-                    reads.entrySet().stream()
-                            .map(read ->
-                                    "%s %s %s"
-                                            .formatted(
-                                                    id,
-                                                    read.getKey(),
-                                                    NumericUtilities.convertBytesToString(
-                                                            read.getValue())));
-            case EXECUTED -> activity.executed().stream().map(range -> id + " " + range);
-            case UNINITIALIZED -> activity.uninitialized().stream().map(range -> id + " " + range);
-            case USEROPS ->
-                    activity.userops().entrySet().stream()
-                            .map(userop ->
-                                    "%s %s count=%s"
-                                            .formatted(id, userop.getElement(), userop.getCount()));
-        };
+        Stream<String> cells =
+                switch (column) {
+                    case RUNS -> Stream.of(run());
+                    case CALLS ->
+                            activity.calls().stream()
+                                    .map(call ->
+                                            "%s %s from %s"
+                                                    .formatted(
+                                                            call.step(), call.stub(), call.from()));
+                    case READS ->
+                            reads.entrySet().stream()
+                                    .map(read ->
+                                            read.getKey()
+                                                    + " "
+                                                    + NumericUtilities.convertBytesToString(
+                                                            read.getValue()));
+                    case EXECUTED -> activity.executed().stream().map(Object::toString);
+                    case UNINITIALIZED -> activity.uninitialized().stream().map(Object::toString);
+                    case USEROPS ->
+                            activity.userops().entrySet().stream()
+                                    .map(userop ->
+                                            "%s count=%s"
+                                                    .formatted(
+                                                            userop.getElement(),
+                                                            userop.getCount()));
+                };
+        return cells.map(row -> id + " " + row);
     }
 
     private String run() {
@@ -72,13 +75,13 @@ public record Trace(
                     case Stop.Faulted(var fault) -> "faulted %s: %s".formatted(where, fault.text());
                 };
         return Stream.concat(
-                        Stream.of(id, outcome),
+                        Stream.of(outcome),
                         results.entrySet().stream()
                                 .map(result ->
-                                        "%s=%#x"
+                                        "%s=0x%s"
                                                 .formatted(
                                                         result.getKey().getName(),
-                                                        result.getValue())))
+                                                        result.getValue().toString(16))))
                 .collect(Collectors.joining(" "));
     }
 }

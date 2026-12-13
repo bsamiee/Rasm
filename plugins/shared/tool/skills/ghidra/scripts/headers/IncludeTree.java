@@ -2,7 +2,6 @@ package headers;
 
 import module java.base;
 
-import com.google.common.collect.Maps;
 import com.google.common.collect.Streams;
 import com.google.common.graph.Traverser;
 
@@ -18,10 +17,12 @@ import org.apache.commons.io.file.PathUtils;
 public final class IncludeTree {
     private final List<Path> roots;
     private final Path overlay;
+    private final Pattern layers;
 
     public IncludeTree(List<Path> roots, Path overlay) {
         this.roots = roots;
         this.overlay = overlay;
+        this.layers = Pattern.compile(Pattern.quote(overlay.toString()) + "/(\\d+)");
     }
 
     // --- [PATHS]
@@ -34,7 +35,7 @@ public final class IncludeTree {
         return overlay.resolve(Integer.toString(roots.indexOf(root)));
     }
 
-    private Path target(Path file) {
+    public Path target(Path file) {
         return roots.stream()
                 .filter(file::startsWith)
                 .findFirst()
@@ -42,7 +43,14 @@ public final class IncludeTree {
                 .orElse(file);
     }
 
-    private Stream<Path> found(Stream<Path> directories, String name) {
+    public String original(String text) {
+        return layers.matcher(text)
+                .replaceAll(layer ->
+                        Matcher.quoteReplacement(
+                                roots.get(Integer.parseInt(layer.group(1))).toString()));
+    }
+
+    private static Stream<Path> found(Stream<Path> directories, String name) {
         return directories
                 .map(directory -> CParserUtils.getFile(directory.toString(), name.strip()))
                 .filter(Objects::nonNull)
@@ -61,11 +69,9 @@ public final class IncludeTree {
                     "(?m)^[ \\t]*#[ \\t]*(?:include(?:_next)?|import)["
                             + " \\t]*[<\"]([^>\"\\r\\n]+)[>\"]");
 
-    public record Overlay(Map<Path, Path> sources, List<Fault> faults) {}
-
     private record Source(Path file, String text, List<Path> includes) {}
 
-    public Overlay write(List<Path> headers) {
+    public Result.Parts<Path> write(List<Path> headers) {
         Map<Path, Result<Source>> sources = new HashMap<>();
         Traverser<Path> tree =
                 Traverser.forGraph(file ->
@@ -78,7 +84,7 @@ public final class IncludeTree {
                         Streams.stream(tree.breadthFirst(headers))
                                 .map(file -> sources.get(file).flatMap(this::copy)));
         List<Path> parsed = headers.stream().filter(copied.values()::contains).toList();
-        return new Overlay(Maps.toMap(parsed, this::target), copied.faults());
+        return new Result.Parts<>(parsed, copied.faults());
     }
 
     private Result<Source> read(Path file) {

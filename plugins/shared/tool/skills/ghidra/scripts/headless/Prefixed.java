@@ -11,7 +11,9 @@ public interface Prefixed {
         return text.substring(prefix().length());
     }
 
-    static <E extends Prefixed> Optional<E> match(Collection<E> cases, String text) {
-        return cases.stream().filter(each -> text.startsWith(each.prefix())).findFirst();
+    static <E extends Enum<E> & Prefixed> Optional<E> match(Class<E> cases, String text) {
+        return EnumSet.allOf(cases).stream()
+                .filter(each -> text.startsWith(each.prefix()))
+                .findFirst();
     }
 }

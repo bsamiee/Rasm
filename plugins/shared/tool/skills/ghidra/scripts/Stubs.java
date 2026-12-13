@@ -3,6 +3,7 @@ import module java.base;
 import callgraph.Functions;
 
 import headless.ReportScript;
+import headless.Result.Outcome;
 import headless.Result;
 
 import objc.MessageStubs;
@@ -20,7 +21,7 @@ public class Stubs extends ReportScript {
                                 .map(MessageStubs::rename));
         return Stream.concat(
                         Section.byStatus(MessageStubs.Status.class, renamed.values()),
-                        Stream.of(Section.faults("REJECTED", renamed.faults())))
+                        Stream.of(Section.faults("REJECTED", renamed)))
                 .toList();
     }
 }

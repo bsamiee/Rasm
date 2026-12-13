@@ -97,29 +97,26 @@ public final class Itanium {
     }
 
     private Result<TypeInfo> typeinfo(Candidate candidate) {
-        Address address = candidate.address();
-        TypeInfo.Kind kind = candidate.kind();
         return decode(
-                address,
-                kind.label(),
-                reader -> {
-                    reader.setPointerIndex(address.getOffset() + pointer);
-                    Address text = address(reader.readNextValue(pointer) & ~NON_UNIQUE);
-                    String name = reader.readAsciiString(text.getOffset());
-                    List<TypeInfo.Base> bases =
-                            switch (kind) {
-                                case CLASS -> List.of();
-                                case SI ->
-                                        List.of(
-                                                new TypeInfo.Base(
-                                                        address(reader.readNextValue(pointer)),
-                                                        0,
-                                                        Set.of(TypeInfo.Flag.PUBLIC)));
-                                case VMI -> bases(reader);
-                            };
-                    Address end = address.getNewAddress(reader.getPointerIndex() - 1);
-                    return new TypeInfo(address, end, kind, name, bases);
-                });
+                candidate.address(),
+                candidate.kind().label(),
+                reader -> typeinfo(candidate, reader));
+    }
+
+    private TypeInfo typeinfo(Candidate candidate, BinaryReader reader) throws IOException {
+        Address address = candidate.address();
+        reader.setPointerIndex(address.getOffset() + pointer);
+        Address text = address(reader.readNextValue(pointer) & ~NON_UNIQUE);
+        String name = reader.readAsciiString(text.getOffset());
+        List<TypeInfo.Base> bases =
+                switch (candidate.kind()) {
+                    case CLASS -> List.of();
+                    case SI ->
+                            List.of(TypeInfo.Base.single(address(reader.readNextValue(pointer))));
+                    case VMI -> bases(reader);
+                };
+        Address end = address.getNewAddress(reader.getPointerIndex() - 1);
+        return new TypeInfo(address, end, candidate.kind(), name, bases);
     }
 
     private List<TypeInfo.Base> bases(BinaryReader reader) throws IOException {
@@ -204,46 +201,57 @@ public final class Itanium {
                                 (set, from) ->
                                         set.add(from.subtract(pointer), from.add(pointer - 1L)),
                                 AddressSet::add);
-        Result.Parts<Vtable> read =
-                Result.partition(headers.stream().map(header -> vtable(header, ends)));
-        List<Vtable> vtables =
-                read.values().stream().filter(vtable -> vtable.offset() <= 0).toList();
-        return new Result.Parts<>(vtables, read.faults());
+        return Result.partition(headers.stream().flatMap(header -> vtable(header, ends)));
     }
 
-    private Result<Vtable> vtable(Header header, AddressSetView ends) {
+    private Stream<Result<Vtable>> vtable(Header header, AddressSetView ends) {
         Address vtable = header.from().subtract(pointer);
+        return switch (decode(
+                vtable, "vtable", reader -> reader.readValue(vtable.getOffset(), pointer))) {
+            case Result.Success(Long offset) when offset > 0 -> Stream.empty();
+            case Result.Success(Long offset) -> {
+                Result.Parts<Slot> slots = slots(header.from(), ends);
+                yield Stream.concat(
+                        Stream.of(
+                                new Result.Success<>(
+                                        new Vtable(vtable, header.type(), offset, slots.values()))),
+                        slots.faults().stream().map(Result.Failure::new));
+            }
+            case Result.Failure(var faults) -> Stream.of(new Result.Failure<>(faults));
+        };
+    }
+
+    private Result.Parts<Slot> slots(Address from, AddressSetView ends) {
         Stream<Address> entries =
-                Stream.ofNullable(program.getMemory().getBlock(header.from()))
+                Stream.ofNullable(program.getMemory().getBlock(from))
                         .flatMap(block ->
                                 Stream.iterate(
-                                        header.from().add(pointer),
+                                        from.add(pointer),
                                         at ->
                                                 block.contains(at.add(pointer - 1L))
                                                         && !ends.contains(at),
                                         at -> at.add(pointer)));
+        var readable =
+                Gatherer.<Result<Optional<Slot>>, Result<Slot>>ofSequential((_, entry, down) ->
+                        switch (entry) {
+                            case Result.Success(var found) ->
+                                    found.isPresent()
+                                            && down.push(new Result.Success<>(found.get()));
+                            case Result.Failure(var faults) -> {
+                                down.push(new Result.Failure<>(faults));
+                                yield false;
+                            }
+                        });
+        return Result.partition(entries.map(this::entry).gather(readable));
+    }
+
+    private Result<Optional<Slot>> entry(Address at) {
         return decode(
-                vtable,
-                "vtable",
-                reader -> {
-                    long offset = reader.readNextValue(pointer);
-                    List<Slot> slots =
-                            IOStream.adapt(entries)
-                                    .map(at ->
-                                            slot(
-                                                    address(
-                                                            reader.readValue(
-                                                                    at.getOffset(), pointer))))
-                                    .unwrap()
-                                    .takeWhile(Optional::isPresent)
-                                    .flatMap(Optional::stream)
-                                    .toList();
-                    return new Vtable(vtable, header.type(), offset, slots);
-                });
+                at, "slot", reader -> slot(address(reader.readValue(at.getOffset(), pointer))));
     }
 
     private Optional<Slot> slot(Address target) {
-        Optional<MemoryBlock> block = Optional.ofNullable(program.getMemory().getBlock(target));
+        var block = Optional.ofNullable(program.getMemory().getBlock(target));
         return Optional.ofNullable(program.getFunctionManager().getFunctionAt(target))
                 .map(_ -> Target.FUNCTION)
                 .or(() -> block.filter(MemoryBlock::isExternalBlock).map(_ -> Target.IMPORT))

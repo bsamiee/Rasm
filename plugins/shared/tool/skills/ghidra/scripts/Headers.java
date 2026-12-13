@@ -1,5 +1,7 @@
 import module java.base;
 
+import com.google.common.collect.Maps;
+
 import ghidra.framework.Application;
 
 import headers.Frontend;
@@ -52,7 +54,7 @@ public class Headers extends ReportScript {
     }
 
     private static Result<Argument> argument(String token) {
-        Form form = Prefixed.match(EnumSet.allOf(Form.class), token).orElseThrow();
+        Form form = Prefixed.match(Form.class, token).orElseThrow();
         String operand = form.operand(token);
         Path path = Path.of(operand).toAbsolutePath().normalize();
         Result<Argument> parsed =
@@ -64,18 +66,18 @@ public class Headers extends ReportScript {
                     case INCLUDE ->
                             Result.cond(
                                     Files.isDirectory(path),
-                                    () -> new Argument.Include(path),
+                                    new Argument.Include(path),
                                     new Fault.Refused("names no directory"));
                     case DEFINE ->
                             Result.cond(
                                     MACRO.matcher(operand).matches(),
-                                    () -> new Argument.Define(token),
+                                    new Argument.Define(token),
                                     new Fault.Refused("names no macro"));
                     case OPTION -> new Result.Failure<>(new Fault.Refused("matches no usage form"));
                     case HEADER ->
                             Result.cond(
                                     Files.isRegularFile(path),
-                                    () -> new Argument.Header(path),
+                                    new Argument.Header(path),
                                     new Fault.Refused("names no file"));
                 };
         return parsed.mapFaults(fault -> new Fault.Within("Argument", token, fault));
@@ -109,26 +111,26 @@ public class Headers extends ReportScript {
                         .toList();
         Path overlay =
                 Files.createTempDirectory(Application.getUserTempDirectory().toPath(), "headers");
-        try {
+        try (AutoCloseable _ = () -> PathUtils.deleteDirectory(overlay)) {
             var tree = new IncludeTree(includes, overlay);
-            IncludeTree.Overlay written = tree.write(nonEmpty(headers, "header"));
+            Result.Parts<Path> written = tree.write(nonEmpty(headers, "header"));
             var frontend =
                     new Frontend(
                             currentProgram.getDataTypeManager(),
                             tree.searchPath(),
                             defines,
                             macros);
-            Frontend.Parsed parsed = frontend.parse(written.sources());
-            Result.Parts<String> applied = Prototypes.apply(currentProgram, parsed.functions());
+            Frontend.Parsed parsed = frontend.parse(Maps.toMap(written.values(), tree::target));
+            Prototypes.apply(currentProgram, parsed.functions());
+            Result.Parts<String> applied = Prototypes.compare(currentProgram, parsed.functions());
             return List.of(
                     new Section("PARSED", parsed.headers().values()),
-                    Section.faults("FAILED", written.faults(), parsed.headers().faults()),
-                    Section.comments("PREPROCESSOR", parsed.preprocessor().lines()),
-                    Section.comments("PARSER", parsed.parser().lines()),
+                    Section.faults("FAILED", written, parsed.headers()),
+                    Section.comments(
+                            "PREPROCESSOR", parsed.preprocessor().lines().map(tree::original)),
+                    Section.comments("PARSER", parsed.parser().lines().map(tree::original)),
                     new Section("APPLIED", applied.values()),
-                    Section.faults("REJECTED", applied.faults()));
-        } finally {
-            PathUtils.deleteDirectory(overlay);
+                    Section.faults("REJECTED", applied));
         }
     }
 }

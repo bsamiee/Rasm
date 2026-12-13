@@ -19,6 +19,7 @@ import ghidra.pcode.exec.PcodeStateCallbacks;
 import ghidra.pcode.exec.PcodeUseropLibrary;
 import ghidra.pcode.exec.SleighProgramCompiler;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.address.AddressRange;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.address.AddressSpace;
@@ -27,8 +28,11 @@ import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
-import ghidra.program.model.mem.MemoryAccessException;
 import ghidra.program.model.pcode.PcodeOp;
+
+import headless.Script;
+
+import org.apache.commons.lang3.function.Failable;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -42,7 +46,9 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
             AddressSetView uninitialized,
             Multiset<String> userops) {}
 
-    private static final class Run {
+    static final ScopedValue<Run> RUN = ScopedValue.newInstance();
+
+    static final class Run {
         private final long budget;
         private final List<Call> calls = new ArrayList<>();
         private final AddressSet executed = new AddressSet();
@@ -52,6 +58,15 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
 
         Run(long budget) {
             this.budget = budget;
+        }
+
+        Activity activity() {
+            return new Activity(
+                    steps,
+                    List.copyOf(calls),
+                    new AddressSet(executed),
+                    new AddressSet(uninitialized),
+                    ImmutableMultiset.copyOf(userops));
         }
     }
 
@@ -84,7 +99,6 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
     private final Map<Address, Stub> stubs;
     private final PcodeExpression target;
     private final InstructionCache cache;
-    private Run run = new Run(0);
 
     Recorder(
             Program program,
@@ -100,24 +114,12 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
                         (SleighLanguage) program.getLanguage(), convention.target());
     }
 
-    // --- [RUNS]
+    // --- [STEPS]
 
-    void begin(long budget) {
-        run = new Run(budget);
-    }
-
-    Activity activity() {
-        return new Activity(
-                run.steps,
-                List.copyOf(run.calls),
-                new AddressSet(run.executed),
-                new AddressSet(run.uninitialized),
-                ImmutableMultiset.copyOf(run.userops));
-    }
-
-    private void step(PcodeThread<byte[]> thread) {
+    private static void step(PcodeThread<byte[]> thread) {
+        Run run = RUN.get();
         run.steps++;
-        thread.setSuspended(run.steps >= run.budget);
+        thread.setSuspended(run.steps >= run.budget || Script.MONITOR.get().isCancelled());
     }
 
     // --- [CALLBACKS]
@@ -128,28 +130,26 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
             PcodeExecutorStatePiece<A, U> piece,
             AddressSetView set,
             Reason reason) {
-        if (set.isEmpty() || !set.getMinAddress().getAddressSpace().isMemorySpace()) {
-            return set;
-        }
+        return set.isEmpty() || !set.getMinAddress().getAddressSpace().isMemorySpace()
+                ? set
+                : load(PcodeStateCallbacks.checkValueDomain(piece, byte[].class), set, reason);
+    }
+
+    private <A> AddressSetView load(
+            PcodeExecutorStatePiece<A, byte[]> piece, AddressSetView set, Reason reason) {
         AddressSetView image = set.intersect(loaded);
-        PcodeExecutorStatePiece<A, byte[]> bytes =
-                PcodeStateCallbacks.checkValueDomain(piece, byte[].class);
-        image.forEach(range -> {
+        for (AddressRange range : image) {
             byte[] buffer = new byte[(int) range.getLength()];
-            try {
-                memory.getBytes(range.getMinAddress(), buffer);
-            } catch (MemoryAccessException exception) {
-                throw new IllegalStateException(exception);
-            }
-            bytes.setVarInternal(
+            Failable.run(() -> memory.getBytes(range.getMinAddress(), buffer));
+            piece.setVarInternal(
                     range.getAddressSpace(),
                     range.getMinAddress().getOffset(),
                     buffer.length,
                     buffer);
-        });
-        AddressSetView missing = image.isEmpty() ? set : set.subtract(image);
+        }
+        AddressSetView missing = set.subtract(image);
         if (reason == Reason.EXECUTE_READ) {
-            run.uninitialized.add(missing);
+            RUN.get().uninitialized.add(missing);
         }
         return missing;
     }
@@ -180,13 +180,15 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
     @Override
     public void beforeExecuteInject(
             PcodeThread<byte[]> thread, Address address, PcodeProgram program) {
-        if (stubs.get(address) instanceof Stub stub) {
+        Stub stub = stubs.get(address);
+        if (stub != null) {
             Address from =
                     thread.getArithmetic()
                             .toAddress(
                                     target.evaluate(thread.getExecutor()),
                                     address.getAddressSpace(),
                                     Purpose.INSPECT);
+            Run run = RUN.get();
             run.calls.add(new Call(run.steps, stub.name(), from));
         }
     }
@@ -198,7 +200,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
 
     @Override
     public void afterExecuteInstruction(PcodeThread<byte[]> thread, Instruction instruction) {
-        run.executed.add(instruction.getMinAddress(), instruction.getMaxAddress());
+        RUN.get().executed.add(instruction.getMinAddress(), instruction.getMaxAddress());
         step(thread);
     }
 
@@ -209,7 +211,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
             PcodeFrame frame,
             String opName,
             PcodeUseropLibrary<byte[]> library) {
-        run.userops.add(opName);
+        RUN.get().userops.add(opName);
         return true;
     }
 }

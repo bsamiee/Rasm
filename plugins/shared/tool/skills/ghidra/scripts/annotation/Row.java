@@ -2,6 +2,8 @@ package annotation;
 
 import module java.base;
 
+import callgraph.Selection.Seed;
+
 import com.google.common.collect.Maps;
 import com.google.common.collect.Streams;
 
@@ -11,7 +13,6 @@ import ghidra.program.model.symbol.SymbolUtilities;
 
 import headless.Fault;
 import headless.Result;
-import headless.Script;
 
 import org.apache.commons.lang3.EnumUtils;
 
@@ -40,7 +41,28 @@ public sealed interface Row {
 
     enum Kind {
         FUNCTION,
-        LABEL
+        LABEL;
+
+        private Result<Row> row(Address start, Cells cells) {
+            Optional<String> namespace = cells.symbol(Cell.NAMESPACE);
+            Optional<String> name = cells.symbol(Cell.NAME);
+            Optional<String> comment = cells.text(Cell.COMMENT);
+            return switch (this) {
+                case FUNCTION ->
+                        locals(cells.text(Cell.LOCALS))
+                                .map(locals ->
+                                        new Procedure(
+                                                start,
+                                                namespace,
+                                                name,
+                                                cells.text(Cell.PROTOTYPE),
+                                                comment,
+                                                locals));
+                case LABEL ->
+                        Result.of(name, new Fault.Refused("label row names no label"))
+                                .map(label -> new Label(start, namespace, label, comment));
+            };
+        }
     }
 
     // --- [LOCALS]
@@ -56,30 +78,44 @@ public sealed interface Row {
     }
 
     Pattern LOCAL =
-            Pattern.compile("\\s*((re:)?(.*?))\\s*=\\s*([^:=]*?)\\s*(?::\\s*([^=]*?)\\s*)?");
+            Pattern.compile(
+                    "\\s*(?<local>(?<regex>re:)?(?<pattern>.*?))\\s*=\\s*(?<name>[^:=]*?)\\s*(?::\\s*(?<type>[^=]*?)\\s*)?");
 
     private static Result<Local> local(String entry) {
         Matcher parts = LOCAL.matcher(entry);
-        if (!parts.matches()) {
-            return new Result.Failure<>(new Fault.Invalid("Local", entry, "holds no `=`"));
-        }
-        String local = parts.group(1);
-        String name = parts.group(4);
-        boolean regex = parts.group(2) != null;
-        if (name.isEmpty()) {
-            int flags = regex ? 0 : Pattern.LITERAL;
-            return Result.attempt(
-                            () -> Pattern.compile(parts.group(3), flags).asMatchPredicate(),
-                            PatternSyntaxException.class)
-                    .<Local>map(matcher -> new Removal(local, matcher))
-                    .mapFaults(fault -> new Fault.Within("Local", local, fault));
-        }
-        Optional<String> type =
-                Optional.ofNullable(parts.group(5)).filter(Predicate.not(String::isEmpty));
         return Result.cond(
-                !regex,
-                () -> new Rename(local, name, type),
-                new Fault.Invalid("Local", local, "renames by regex, which names no single local"));
+                        parts.matches(), parts, new Fault.Invalid("Local", entry, "holds no `=`"))
+                .flatMap(Row::local);
+    }
+
+    private static Result<Local> local(MatchResult parts) {
+        String local = parts.group("local");
+        boolean regex = parts.group("regex") != null;
+        return switch (parts.group("name")) {
+            case "" ->
+                    Result.attempt(
+                                    () ->
+                                            Pattern.compile(
+                                                            parts.group("pattern"),
+                                                            regex ? 0 : Pattern.LITERAL)
+                                                    .asMatchPredicate(),
+                                    PatternSyntaxException.class)
+                            .<Local>map(matcher -> new Removal(local, matcher))
+                            .mapFaults(fault -> new Fault.Within("Local", local, fault));
+            case String _ when regex ->
+                    new Result.Failure<>(
+                            new Fault.Invalid(
+                                    "Local",
+                                    local,
+                                    "renames by regex, which names no single local"));
+            case String name ->
+                    new Result.Success<>(
+                            new Rename(
+                                    local,
+                                    name,
+                                    Optional.ofNullable(parts.group("type"))
+                                            .filter(Predicate.not(String::isEmpty))));
+        };
     }
 
     // --- [CELLS]
@@ -101,8 +137,7 @@ public sealed interface Row {
                                     Arrays.stream(Cell.values()),
                                     Arrays.stream(line.split("\t", -1)).map(String::strip),
                                     Map::entry)
-                            .filter(cell ->
-                                    !cell.getValue().isEmpty() && !"-".equals(cell.getValue()))
+                            .filter(cell -> !Set.of("", "-").contains(cell.getValue()))
                             .collect(
                                     Maps.toImmutableEnumMap(
                                             Map.Entry::getKey, Map.Entry::getValue)));
@@ -159,33 +194,15 @@ public sealed interface Row {
     }
 
     private static Result<Row> parse(Cells cells, Program program) {
-        Optional<String> namespace = cells.symbol(Cell.NAMESPACE);
-        Optional<String> name = cells.symbol(Cell.NAME);
-        Optional<String> comment = cells.text(Cell.COMMENT);
-        Result<Address> address = Script.address(program, cells.text(Cell.ADDRESS).orElse("-"));
+        record Start(Address address, Kind kind) {}
         String kind = cells.text(Cell.KIND).orElseGet(Kind.FUNCTION::name);
-        return switch (EnumUtils.getEnumIgnoreCase(Kind.class, kind)) {
-            case null ->
-                    address.zip(
-                            new Result.Failure<Row>(
-                                    new Fault.Invalid("Kind", kind, "names no kind")),
-                            (_, row) -> row);
-            case FUNCTION ->
-                    address.zip(
-                            locals(cells.text(Cell.LOCALS)),
-                            (start, locals) ->
-                                    new Procedure(
-                                            start,
-                                            namespace,
-                                            name,
-                                            cells.text(Cell.PROTOTYPE),
-                                            comment,
-                                            locals));
-            case LABEL ->
-                    address.zip(
-                            Result.of(name, new Fault.Refused("label row names no label")),
-                            (start, label) -> new Label(start, namespace, label, comment));
-        };
+        return Seed.address(program, cells.text(Cell.ADDRESS).orElse("-"))
+                .zip(
+                        Result.ofNullable(
+                                EnumUtils.getEnumIgnoreCase(Kind.class, kind),
+                                new Fault.Invalid("Kind", kind, "names no kind")),
+                        Start::new)
+                .flatMap(start -> start.kind().row(start.address(), cells));
     }
 
     private static Result<List<Local>> locals(Optional<String> cell) {

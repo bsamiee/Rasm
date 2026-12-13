@@ -2,12 +2,7 @@ package headless;
 
 import module java.base;
 
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.Maps;
-
 import org.apache.commons.lang3.exception.ExceptionUtils;
-import org.apache.commons.lang3.function.TriFunction;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,6 +22,19 @@ public sealed interface Result<T> {
 
     record Parts<T>(List<T> values, List<Fault> faults) {}
 
+    record Outcome<E extends Enum<E>>(E status, String row) {}
+
+    final class Refusal extends IllegalArgumentException {
+        @Serial private static final long serialVersionUID = 1L;
+
+        private final transient List<Fault> faults;
+
+        public Refusal(List<Fault> faults) {
+            super(faults.stream().map(Fault::text).collect(Collectors.joining("\n")));
+            this.faults = List.copyOf(faults);
+        }
+    }
+
     // --- [CONSTRUCTORS]
 
     static <T> Result<T> of(Optional<T> value, Fault absent) {
@@ -37,15 +45,15 @@ public sealed interface Result<T> {
         return of(Optional.ofNullable(value), absent);
     }
 
-    static <T> Result<T> cond(boolean test, Supplier<? extends T> value, Fault fault) {
-        return test ? new Success<>(value.get()) : new Failure<>(fault);
+    static <T> Result<T> cond(boolean test, T value, Fault fault) {
+        return test ? new Success<>(value) : new Failure<>(fault);
     }
 
-    @SafeVarargs
-    static <T> Result<T> attempt(
-            Callable<? extends T> call, Class<? extends Throwable>... expected) {
+    static <T> Result<T> attempt(Callable<? extends T> call, Class<?>... expected) {
         try {
             return new Success<>(call.call());
+        } catch (Refusal refusal) {
+            return new Failure<>(refusal.faults);
         } catch (Throwable thrown) {
             return Arrays.stream(expected).anyMatch(type -> type.isInstance(thrown))
                     ? new Failure<>(new Fault.Thrown(thrown))
@@ -59,29 +67,20 @@ public sealed interface Result<T> {
         return results.collect(
                 Collectors.teeing(
                         Collectors.flatMapping(Result::values, Collectors.toUnmodifiableList()),
-                        Collectors.flatMapping(Result::faults, Collectors.toUnmodifiableList()),
+                        Collectors.flatMapping(
+                                result -> result.faults().stream(),
+                                Collectors.toUnmodifiableList()),
                         Parts::new));
+    }
+
+    static <T> Result<T> unless(Stream<Fault> faults, Supplier<? extends T> value) {
+        List<Fault> found = faults.toList();
+        return found.isEmpty() ? new Success<>(value.get()) : new Failure<>(found);
     }
 
     static <T> Result<List<T>> all(Stream<Result<T>> results) {
         Parts<T> parts = partition(results);
-        return parts.faults().isEmpty()
-                ? new Success<>(parts.values())
-                : new Failure<>(parts.faults());
-    }
-
-    static <T, K, V> Result<Map<K, V>> keyed(
-            String noun, Stream<T> items, Function<T, K> key, Function<T, V> value) {
-        ImmutableListMultimap<K, V> grouped =
-                items.collect(ImmutableListMultimap.toImmutableListMultimap(key, value));
-        List<Fault> repeated =
-                grouped.asMap().entrySet().stream()
-                        .filter(entry -> entry.getValue().size() > 1)
-                        .<Fault>map(entry -> new Fault.Invalid(noun, entry.getKey(), "repeats"))
-                        .toList();
-        return repeated.isEmpty()
-                ? new Success<>(Maps.transformValues(grouped.asMap(), Iterables::getOnlyElement))
-                : new Failure<>(repeated);
+        return unless(parts.faults().stream(), parts::values);
     }
 
     static <A, B> Result<Optional<B>> traverse(Optional<A> value, Function<A, Result<B>> mapper) {
@@ -114,29 +113,24 @@ public sealed interface Result<T> {
         return switch (this) {
             case Success(var value) -> other.map(each -> combine.apply(value, each));
             case Failure(var faults) ->
-                    new Failure<>(Stream.concat(faults.stream(), other.faults()).toList());
+                    new Failure<>(Stream.concat(faults.stream(), other.faults().stream()).toList());
         };
     }
 
-    static <A, B, C, R> Result<R> zip(
-            Result<A> a, Result<B> b, Result<C> c, TriFunction<A, B, C, R> combine) {
-        return a.<B, Function<C, R>>zip(b, (x, y) -> z -> combine.apply(x, y, z))
-                .zip(c, Function::apply);
+    default T orThrow() {
+        return switch (this) {
+            case Success(var value) -> value;
+            case Failure(var faults) -> throw new Refusal(faults);
+        };
     }
 
     // --- [PROJECTIONS]
 
-    private Stream<T> values() {
-        return switch (this) {
-            case Success(var value) -> Stream.of(value);
-            case Failure<T> _ -> Stream.empty();
-        };
+    default Stream<T> values() {
+        return this instanceof Success(var value) ? Stream.of(value) : Stream.empty();
     }
 
-    private Stream<Fault> faults() {
-        return switch (this) {
-            case Success<T> _ -> Stream.empty();
-            case Failure(var faults) -> faults.stream();
-        };
+    default List<Fault> faults() {
+        return List.of();
     }
 }

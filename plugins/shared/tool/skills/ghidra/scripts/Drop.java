@@ -4,6 +4,7 @@ import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeManager;
 
 import headless.ReportScript;
+import headless.Result.Outcome;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

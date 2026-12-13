@@ -34,9 +34,10 @@ public final class Programs implements AutoCloseable {
 
     public Result<Program> open(String name) {
         String path = Strings.CS.prependIfMissing(name, DomainFolder.SEPARATOR);
-        return opened.get(path) instanceof Program cached
-                ? new Result.Success<>(cached)
-                : load(path).mapFaults(fault -> new Fault.Within("Program", path, fault));
+        return switch (opened.get(path)) {
+            case null -> load(path).mapFaults(fault -> new Fault.Within("Program", path, fault));
+            case Program cached -> new Result.Success<>(cached);
+        };
     }
 
     private Result<Program> load(String path) {

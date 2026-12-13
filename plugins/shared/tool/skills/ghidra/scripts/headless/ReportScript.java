@@ -20,7 +20,7 @@ public abstract class ReportScript extends Script {
     @Override
     protected final String body() throws Exception {
         List<String> args = nonEmpty(List.of(getScriptArgs()), "<out>");
-        Path out = Path.of(args.getFirst());
+        var out = Path.of(args.getFirst());
         List<String> operands = args.subList(1, args.size());
         List<Section> sections = sections(operands);
         Stream<String> arguments =
@@ -32,7 +32,7 @@ public abstract class ReportScript extends Script {
                         .collect(Collectors.joining(" "));
         String subject =
                 "// %s %s ".formatted(currentProgram.getName(), currentProgram.getLanguageID());
-        Stream<String> index = Stream.of(Section.divider("INDEX"), subject + counts);
+        var index = Stream.of(Section.divider("INDEX"), subject + counts);
         PathUtils.createParentDirectories(out);
         Files.write(out, Stream.concat(index, sections.stream().flatMap(Section::text)).toList());
         return "Wrote %s %s".formatted(out, counts);
@@ -40,9 +40,7 @@ public abstract class ReportScript extends Script {
 
     // --- [SECTIONS]
 
-    public record Outcome<E extends Enum<E>>(E status, String row) {}
-
-    protected record Section(String name, long count, List<String> lines) {
+    public record Section(String name, long count, List<String> lines) {
         public Section(String name, List<String> rows) {
             this(name, rows.size(), rows);
         }
@@ -52,18 +50,19 @@ public abstract class ReportScript extends Script {
                     name, texts.filter(Predicate.not(String::isBlank)).map("// "::concat).toList());
         }
 
-        @SafeVarargs
-        public static Section faults(String name, List<Fault>... faults) {
-            return comments(name, Arrays.stream(faults).flatMap(List::stream).map(Fault::text));
+        public static Section faults(String name, Result.Parts<?>... parts) {
+            return comments(
+                    name,
+                    Arrays.stream(parts).flatMap(each -> each.faults().stream()).map(Fault::text));
         }
 
         public static <E extends Enum<E>> Stream<Section> byStatus(
-                Class<E> statuses, List<Outcome<E>> outcomes) {
+                Class<E> statuses, List<Result.Outcome<E>> outcomes) {
             ImmutableListMultimap<E, String> rows =
                     outcomes.stream()
                             .collect(
                                     ImmutableListMultimap.toImmutableListMultimap(
-                                            Outcome::status, Outcome::row));
+                                            Result.Outcome::status, Result.Outcome::row));
             return Arrays.stream(statuses.getEnumConstants())
                     .map(status -> new Section(status.name(), rows.get(status)));
         }

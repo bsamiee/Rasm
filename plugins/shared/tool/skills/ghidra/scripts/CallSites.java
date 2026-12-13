@@ -10,8 +10,8 @@ import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Multimaps;
 
-import decompiler.Call;
-import decompiler.Decompilation;
+import decompilation.Call;
+import decompilation.Decompilation;
 
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
@@ -67,7 +67,7 @@ public class CallSites extends ReportScript {
                         .toList();
         return List.of(
                 new Section("CALLS", calls.size(), rows),
-                Section.faults("FAILED", decompiled.faults(), read.faults()));
+                Section.faults("FAILED", decompiled, read));
     }
 
     // --- [CALLEES]

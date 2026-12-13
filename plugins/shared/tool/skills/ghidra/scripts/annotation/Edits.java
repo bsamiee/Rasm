@@ -3,12 +3,12 @@ package annotation;
 import module java.base;
 
 import ghidra.app.cmd.function.ApplyFunctionSignatureCmd;
+import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.cmd.function.FunctionRenameOption;
 import ghidra.app.util.NamespaceUtils;
 import ghidra.app.util.cparser.C.CParserUtils;
 import ghidra.app.util.cparser.C.ParseException;
 import ghidra.app.util.cparser.C.TokenMgrError;
-import ghidra.program.flatapi.FlatProgramAPI;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeConflictHandler;
@@ -31,7 +31,7 @@ import ghidra.util.exception.InvalidInputException;
 import ghidra.util.exception.UsrException;
 
 import headless.Fault;
-import headless.ReportScript.Outcome;
+import headless.Result.Outcome;
 import headless.Result;
 import headless.Script;
 
@@ -98,13 +98,11 @@ public final class Edits {
     }
 
     private String place(Row.Procedure row) throws UsrException {
-        var api = new FlatProgramAPI(program, Script.MONITOR.get());
         Function function =
-                Optional.ofNullable(api.getFunctionAt(row.address()))
-                        .or(() -> Optional.ofNullable(api.createFunction(row.address(), null)))
-                        .orElseThrow(() ->
-                                new InvalidInputException(
-                                        "No function starts or disassembles here"));
+                switch (program.getFunctionManager().getFunctionAt(row.address())) {
+                    case null -> create(row.address());
+                    case Function found -> found;
+                };
         Symbol symbol = function.getSymbol();
         symbol.setNameAndNamespace(
                 row.name().orElseGet(symbol::getName),
@@ -112,6 +110,14 @@ public final class Edits {
                 row.name().isPresent() ? SourceType.USER_DEFINED : symbol.getSource());
         row.comment().ifPresent(function::setComment);
         return function.getName(true);
+    }
+
+    private Function create(Address address) throws InvalidInputException {
+        var command = new CreateFunctionCmd(address);
+        command.applyTo(program, Script.MONITOR.get());
+        return Optional.ofNullable(command.getFunction())
+                .orElseThrow(
+                        () -> new InvalidInputException("No function starts or disassembles here"));
     }
 
     // --- [SIGNATURES]
@@ -154,7 +160,7 @@ public final class Edits {
     }
 
     private static Stream<Result<String>> removed(Function function, Row.Removal removal) {
-        List<Variable> matched =
+        var matched =
                 List.of(
                         function.getLocalVariables(
                                 variable -> removal.matcher().test(variable.getName())));
@@ -171,7 +177,7 @@ public final class Edits {
     // --- [LOCALS]
 
     public Result<Outcome<Status>> rename(LocalSymbolMap symbols, Row.Rename rename) {
-        Result<HighSymbol> symbol =
+        var symbol =
                 Result.ofNullable(
                         symbols.getNameToSymbolMap().get(rename.local()),
                         new Fault.Invalid("Local", rename.local(), "matches no decompiled local"));

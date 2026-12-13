@@ -24,7 +24,8 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 [FACTS]:
 - Run: Postscripts take the output path as their first argument, `Serve.java` none
 - Run: Runs name one program, as every program of a run writes the same `<out>`
-- Run: Refused imports exit 0 with `REPORT: Import failed`, script exceptions with `REPORT SCRIPT ERROR` as later postscripts run on
+- Run: Refused imports exit 0 with `REPORT: Import failed`, and a script that throws reports `REPORT SCRIPT ERROR` as later postscripts run on
+- Run: A script that fails to load skips every later postscript, and an `Error` aborts the run without saving
 - Install: Releases omit the decompiler of some platforms, `<decompiler>` being `$GHIDRA_INSTALL_DIR/Ghidra/Features/Decompiler`
 - Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds `ghidra_opt`, moved to `<decompiler>/os/<platform>/decompile`
 - Install: `<platform>` is `<os>_<arch>` (`mac_arm_64`, `linux_x86_64`)
@@ -126,7 +127,7 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
 - Seed: `tag:<tag>` names functions with the tag
 - Setting: Both replace the program's stored decompiler `timeout=<seconds>` and `payload=<megabytes>` (30 and 50 by default)
-- Setting: `Decompile.java` alone takes `callers=<depth>` and `callees=<depth>`, and a repeated setting is refused
+- Setting: `Decompile.java` alone takes `callers=<depth>` and `callees=<depth>`, `CallSites.java` refuses them by name, and a repeated setting is refused
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
 - Neighbors: Callees expand before callers, so a function reached both ways keeps its callee role
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
@@ -147,10 +148,12 @@ echo stop | nc -U "$GHIDRA_PROJECT_DIR/<name>.sock"
 - Requests: `<program>` is a project path (`<file>` or `/<folder>/<file>`), `<script>` any script on `-scriptPath`, tab-split cells keep spaces
 - Requests: Run one at a time, a script edited between requests rebuilds before its next run
 - Requests: A failed or cancelled request rolls back its edits, the next request saves none of them
-- Requests: A malformed, oversized, or late line replies `failed 0.000000000s <cause>`, `stop` replies nothing
+- Requests: A refused request replies every fault and the script's usage joined by `; `, the usage keeping its line breaks
+- Requests: A script throwing `LinkageError` or `StackOverflowError` fails its request, and `Serve.java` serves on
+- Requests: A malformed or late line, or one with no newline before the connection closes, replies `failed 0.000000000s <cause>`, `stop` replies nothing
 - Requests: An empty cell between tabs passes an empty argument
 - Socket: Intake and reply each allow five seconds, so an idle connection delays the next request at most that long
-- Socket: A request line holds at most 64 KiB
+- Socket: A request line holds at most 65536 characters before its newline
 - Socket: `nc` exits 1 with no reply when no `Serve.java` runs on the project
 - Socket: Paths over 102 bytes on macOS fail `Serve.java` with `Unix domain path too long`, import under a shorter `<name>`
 
@@ -237,9 +240,11 @@ Types removed by path:
 - Steps: Plan `steps` caps each run at 100000 instructions and stub calls by default, a run's `steps` replaces it
 - Steps: Every step pays Ghidra's p-code interpreter, so a run raises its `steps` only after an `exhausted` stop
 - Values: Addresses in `entry`, `memory`, and `reads` are `0x<hex>` or a seed matching one function
-- Values: Reading stops at the first malformed value, checks of ids, steps, and stub names report every fault
+- Values: Reading stops at the first malformed value, naming its JSON path (`$.runs[1].steps`), and a map key's path ends at its map (`$.runs[1].registers.`)
+- Values: Checks of ids, steps, null runs and values, stub names, and stub Sleigh report every fault, a Sleigh fault naming its stub
 - Registers: Runs start from the program's register context at the entry, `registers` values replace it
 - Steps: The budget suspends between p-code ops, so instructions with no p-code ops run past it
+- Steps: A cancel suspends the run at its next step, and the script ends cancelled
 - Stubs: Thunks and pointer slots of an external function run the plan's Sleigh for its name or zero the return register, then return
 - Stubs: Sleigh writes registers and memory (`x0 = *[ram]:8 0x<hex>:8;`), a heap is a cell the stub advances
 - Layout: Sentinel return address, stub traps, and stack sit above the program's last block, inputs go outside program blocks and layout
@@ -275,15 +280,17 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 - Rtti: `<flags>` is `virtual`, `public`, both joined by `,`, or `-`
 - Rtti: `[VTABLES]` rows `<vtable> <typeinfo> <type> offset=<offset-to-top> slots=<count>`
 - Rtti: `[SLOTS]` rows `<vtable> <slot> <target> function|import|code <name>`, `[USERS]` rows `<vtable> <from> <function>|-`
-- Rtti: `[FAILED]` rows `// <address> class|si|vmi|vtable: <message>` per unreadable typeinfo or vtable
+- Rtti: `[FAILED]` rows `// <address> class|si|vmi|vtable|slot: <message>` per unreadable typeinfo, vtable, or slot
+- Rtti: An unreadable slot ends its vtable, which keeps the slots before it
 - Emu: `[LAYOUT]` rows `sentinel|traps|stack <address>`, `[STUBS]` rows `<address> <name> requested|fallback[ slot=<address>...]`
 - Emu: `[RUNS]` rows `<id> <stop> steps=<count> pc=<address>[: <cause>] <register>=0x<hex>...`, `[CALLS]` rows `<id> <step> <name> from <address>`
 - Emu: `[READS]` rows `<id> <address> <hex>`, `[USEROPS]` rows `<id> <name> count=<count>`
 - Emu: `[EXECUTED]` and `[UNINITIALIZED]` rows `<id> [<first>, <last>]` per range executed or read outside the image and the run's writes
 - Apply: `[NAMED]`, `[LABELED]`, `[TYPED]`, `[REMOVED]`, and `[RENAMED]` rows `<address> <result>`, `[REJECTED]` rows `// <address> <step>: <cause>`
-- Headers: `[PARSED]` and `[FAILED]` per header, `[PREPROCESSOR]` and `[PARSER]` messages, `[APPLIED]` per function
+- Headers: `[PARSED]` and `[FAILED]` per header, `[PREPROCESSOR]` and `[PARSER]` messages naming the original headers, `[APPLIED]` per function
 - Headers: `[REJECTED]` rows `` // <address> <name>: wants `<prototype>`, keeps `<prototype>` ``
-- Stubs: `[RENAMED]` rows `<address> <old> -> <new>`, `[UNCHANGED]` and `[UNRESOLVED]` rows `<address> <name>`
+- Stubs: `[RENAMED]` rows `<address> <old> -> <new>`, `[TYPED]` rows `<address> <name>` per stub whose name already held its selector
+- Stubs: `[UNCHANGED]` and `[UNRESOLVED]` rows `<address> <name>`
 - Stubs: `[REJECTED]` rows `// <address> <name>: <cause>`
 - Stubs: Renamed stubs take the `__objc_msgSend_stubs` convention where the program declares it, `unknown` elsewhere, and `ID` as `self` and return
 - Stubs: Programs without the `ID` type get names alone
@@ -294,21 +301,25 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 Each new postscript writing a file is one `headless.ReportScript` at the bundle root, its `sections` composing a named package that holds the logic, its `form` stating the operands:
 - Layout: `-postScript <Script>.java` resolves at a `-scriptPath` root alone, so entry scripts stay unpackaged and logic goes in a package
 - Layout: Package classes compile on the plain classpath of Ghidra's jars too, where JMH and JFR method timing reach them
+- Layout: Packages take names no Ghidra jar holds (`decompiler`, `generic`, `util`, `db`, `help`), as a bundle package another bundle file reads is imported and the framework's copy wins
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
 - Build: Bundles compile without `--enable-preview`, so a preview language feature or API fails the file and every file referencing it
 - Profiles: JFR method timing aborts on a bundle class, as the OSGi loader resolves no `jdk.jfr.tracing`, and JFR sampling reaches it
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
-- Script: `headless.Script` is the base of a postscript without a file, `body` returning its log line and `value` refusing with the usage
+- Script: `headless.Script` is the base of a postscript without a file, `body` returning its log line
+- Script: `value` throws `Result.Refusal` holding every fault and the usage, which `Result.attempt` turns back into faults
 - Script: `Script.MONITOR` binds the run's task monitor for every package member
-- Carriers: `Result` holds expected failures as `Fault` cases, `attempt` converts named exceptions, `zip` and `all` collect every fault
+- Carriers: `Result` holds expected failures as `Fault` cases, `attempt` converts named exceptions, `zip`, `all`, and `unless` collect every fault
 - Carriers: `Result.partition` splits results once into values and faults for a report
 - Libraries: Guava, Gson, commons-lang3, and commons-io are on the script classpath
 - Serve: `end(true)` commits the headless transaction, so each request's `withTransaction` owns its commit and its rollback
 - Serve: An aborted inner transaction aborts every transaction around it, so row edits of `Apply.java` open none of their own
+- Decompile: `DecompilerCallback` ignores a failed `openProgram`, so `Decompilation` opens one probe first
 - Emulation: A write over decoded bytes drops every cached decode, as self-modifying code can rewrite any block
 - Headers: CParser takes `f` and `d` float suffixes alone and no unnamed array parameter, so `Frontend` drops `L` and `f16` and reads `*[]` as `**`
 - Headers: `DefineTable.getParams` stops a `__VA_ARGS__` read at a nested call's `)`, so `MacroTable` returns every argument after a `,` or the start
 - Headers: `DefineTable.getParams` toggles on every quote, so `MacroTable` masks string and character literals before it counts parentheses
+- Headers: `PreProcessor` exposes no setter for its `DefineTable`, so `Frontend` writes the private `defs` field
 - Headers: `CParserUtils.parseSignature` takes the name after the last space, so `Edits` writes `*` as `* ` in a prototype
 - Stubs: `Objective-C Message Analyzer` names a stub `<selector>` in namespace `objc_stub`
 - Stubs: `MessageStubs` keeps the linker's `_objc_msgSend$<selector>`, which one seed regex selects

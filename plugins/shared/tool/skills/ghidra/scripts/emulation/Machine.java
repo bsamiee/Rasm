@@ -30,7 +30,6 @@ public final class Machine extends PcodeEmulator {
     private final Layout layout;
     private final Convention convention;
     private final Recorder.InstructionCache cache;
-    private final Recorder recorder;
 
     public Machine(Program program, Layout layout, Convention convention, List<Stub> stubs) {
         var cache = new Recorder.InstructionCache();
@@ -40,14 +39,13 @@ public final class Machine extends PcodeEmulator {
         this.layout = layout;
         this.convention = convention;
         this.cache = cache;
-        this.recorder = recorder;
         super(program.getLanguage(), recorder);
         int pointer = program.getDefaultPointerSize();
-        stubs.forEach(stub -> {
-            inject(stub.address(), convention.stub(stub.effect()));
+        for (Stub stub : stubs) {
+            injects.put(stub.address(), stub.effect());
             BigInteger target = stub.address().getOffsetAsBigInteger();
             stub.slots().forEach(slot -> getSharedState().setBigInteger(slot, pointer, target));
-        });
+        }
         addBreakpoint(layout.sentinel(), "1:1");
     }
 
@@ -75,9 +73,9 @@ public final class Machine extends PcodeEmulator {
 
         @Override
         protected boolean useCachedInstruction(Address address, RegisterValue context) {
-            if (!super.useCachedInstruction(address, context)
-                    && cache.get(address, context) instanceof InstructionBlock found) {
-                block = found;
+            InstructionBlock cached = cache.get(address, context);
+            if (!super.useCachedInstruction(address, context) && cached != null) {
+                block = cached;
             }
             return super.useCachedInstruction(address, context);
         }
@@ -91,7 +89,7 @@ public final class Machine extends PcodeEmulator {
 
     // --- [RUNS]
 
-    public Trace run(Plan.Run run, long budget) {
+    public Trace run(Plan.Run run) {
         PcodeThread<byte[]> thread = newThread(run.id());
         EmulatorUtilities.initializeRegisters(thread, program, run.entry());
         thread.getExecutor().executeSleigh(convention.enter(layout));
@@ -99,8 +97,8 @@ public final class Machine extends PcodeEmulator {
                 .forEach((register, value) ->
                         thread.getState().setRegisterValue(new RegisterValue(register, value)));
         run.memory().forEach(getSharedState()::setConcrete);
-        recorder.begin(budget);
-        Trace.Stop stop = execute(thread);
+        var recording = new Recorder.Run(run.steps());
+        Trace.Stop stop = ScopedValue.where(Recorder.RUN, recording).call(() -> execute(thread));
         List<Register> inspected =
                 run.results().isEmpty() ? List.of(convention.result()) : run.results();
         ImmutableMap<Register, BigInteger> results =
@@ -113,7 +111,7 @@ public final class Machine extends PcodeEmulator {
         ImmutableMap<Address, byte[]> reads =
                 ImmutableMap.copyOf(
                         Maps.transformEntries(run.reads(), getSharedState()::inspectConcrete));
-        return new Trace(run.id(), stop, thread.getCounter(), results, reads, recorder.activity());
+        return new Trace(run.id(), stop, thread.getCounter(), results, reads, recording.activity());
     }
 
     private Trace.Stop execute(PcodeThread<byte[]> thread) {

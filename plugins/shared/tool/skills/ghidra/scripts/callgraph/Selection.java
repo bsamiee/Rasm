@@ -2,17 +2,19 @@ package callgraph;
 
 import module java.base;
 
+import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.Iterables;
 import com.google.common.primitives.Ints;
 
-import decompiler.Decompilation;
+import decompilation.Decompilation;
 
+import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 
 import headless.Fault;
 import headless.Prefixed;
 import headless.Result;
-import headless.Script;
 
 import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.stream.Streams;
@@ -48,13 +50,19 @@ public record Selection(
             return name().toLowerCase(Locale.ROOT) + "=";
         }
 
-        private Result<Operand> assign(String text) {
+        private Result<Operand> assign(Set<Setting> accepted, String text) {
             String reason = "takes integer %s or more".formatted(minimum);
-            return Result.of(
-                            Optional.ofNullable(Ints.tryParse(operand(text)))
-                                    .filter(value -> value >= minimum),
-                            new Fault.Invalid("Setting", text, reason))
-                    .map(value -> new Operand.Assigned(this, value));
+            return Result.cond(
+                            accepted.contains(this),
+                            operand(text),
+                            new Fault.Refused("is not accepted by this script"))
+                    .flatMap(operand ->
+                            Result.of(
+                                    Optional.ofNullable(Ints.tryParse(operand))
+                                            .filter(value -> value >= minimum),
+                                    new Fault.Refused(reason)))
+                    .<Operand>map(value -> new Operand.Assigned(this, value))
+                    .mapFaults(fault -> new Fault.Within("Setting", text, fault));
         }
     }
 
@@ -80,14 +88,20 @@ public record Selection(
             return prefix;
         }
 
+        public static Result<Address> address(Program program, String text) {
+            return Result.ofNullable(
+                    program.getAddressFactory().getAddress(text),
+                    new Fault.Invalid("Address", text, "does not parse"));
+        }
+
         public static Result<List<Function>> functions(Program program, String text) {
-            Seed seed = Prefixed.match(EnumSet.allOf(Seed.class), text).orElseThrow();
+            Seed seed = Prefixed.match(Seed.class, text).orElseThrow();
             return seed.find(program, seed.operand(text))
                     .map(Stream::toList)
                     .flatMap(found ->
                             Result.cond(
                                     !found.isEmpty(),
-                                    () -> found,
+                                    found,
                                     new Fault.Refused("matches no function")))
                     .mapFaults(fault -> new Fault.Within("Seed", text, fault));
         }
@@ -95,7 +109,7 @@ public record Selection(
         private Result<Stream<Function>> find(Program program, String operand) {
             return switch (this) {
                 case ADDRESS ->
-                        Script.address(program, operand)
+                        address(program, operand)
                                 .map(address ->
                                         Stream.ofNullable(
                                                 program.getListing()
@@ -147,41 +161,44 @@ public record Selection(
 
     public static Result<Selection> parse(
             Set<Setting> accepted, Program program, List<String> operands) {
-        Stream<Result<Operand>> parsed =
-                operands.stream()
-                        .map(text ->
-                                Prefixed.match(accepted, text)
-                                        .map(setting -> setting.assign(text))
-                                        .orElseGet(() ->
-                                                Seed.functions(program, text)
-                                                        .map(Operand.Seeded::new)));
-        return Result.all(parsed).flatMap(Selection::of);
-    }
-
-    private static Result<Selection> of(List<Operand> operands) {
+        Result.Parts<Operand> parsed =
+                Result.partition(
+                        operands.stream()
+                                .map(text ->
+                                        Prefixed.match(Setting.class, text)
+                                                .map(setting -> setting.assign(accepted, text))
+                                                .orElseGet(() ->
+                                                        Seed.functions(program, text)
+                                                                .map(Operand.Seeded::new))));
         List<Function> seeds =
-                Streams.instancesOf(Operand.Seeded.class, operands)
+                Streams.instancesOf(Operand.Seeded.class, parsed.values())
                         .flatMap(seeded -> seeded.functions().stream())
                         .distinct()
                         .toList();
-        Stream<Operand.Assigned> assigned = Streams.instancesOf(Operand.Assigned.class, operands);
-        return Result.keyed("Setting", assigned, Operand.Assigned::setting, Operand.Assigned::value)
-                .flatMap(settings ->
-                        Result.cond(
-                                !seeds.isEmpty(),
-                                () -> of(seeds, settings),
-                                new Fault.Refused("Arguments name no seed")));
-    }
-
-    private static Selection of(List<Function> seeds, Map<Setting, Integer> settings) {
-        var limits =
-                new Decompilation.Limits(
-                        Optional.ofNullable(settings.get(Setting.TIMEOUT)),
-                        Optional.ofNullable(settings.get(Setting.PAYLOAD)));
-        return new Selection(
-                seeds,
-                settings.getOrDefault(Setting.CALLEES, 0),
-                settings.getOrDefault(Setting.CALLERS, 0),
-                limits);
+        ImmutableListMultimap<Setting, Integer> settings =
+                Streams.instancesOf(Operand.Assigned.class, parsed.values())
+                        .collect(
+                                ImmutableListMultimap.toImmutableListMultimap(
+                                        Operand.Assigned::setting, Operand.Assigned::value));
+        Stream<Fault> repeated =
+                settings.asMap().entrySet().stream()
+                        .filter(entry -> entry.getValue().size() > 1)
+                        .map(entry ->
+                                new Fault.Invalid("Setting", entry.getKey().prefix(), "repeats"));
+        Stream<Fault> unseeded =
+                seeds.isEmpty()
+                        ? Stream.of(new Fault.Refused("Arguments name no seed"))
+                        : Stream.empty();
+        return Result.unless(
+                Stream.of(parsed.faults().stream(), repeated, unseeded)
+                        .flatMap(UnaryOperator.identity()),
+                () ->
+                        new Selection(
+                                seeds,
+                                Iterables.getFirst(settings.get(Setting.CALLEES), 0),
+                                Iterables.getFirst(settings.get(Setting.CALLERS), 0),
+                                new Decompilation.Limits(
+                                        settings.get(Setting.TIMEOUT).stream().findFirst(),
+                                        settings.get(Setting.PAYLOAD).stream().findFirst())));
     }
 }

@@ -46,6 +46,10 @@ public record TypeInfo(
     }
 
     public record Base(Address address, long offset, Set<Flag> flags) {
+        static Base single(Address address) {
+            return new Base(address, 0, Set.of(Flag.PUBLIC));
+        }
+
         static Base decode(Address address, long offsetFlags) {
             return new Base(
                     address,

@@ -6,6 +6,7 @@ import callgraph.Functions;
 
 import ghidra.app.cmd.function.ApplyFunctionDataTypesCmd;
 import ghidra.app.util.opinion.MachoLoader;
+import ghidra.program.model.data.Category;
 import ghidra.program.model.data.CategoryPath;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinition;
@@ -26,17 +27,22 @@ import util.CollectionUtils;
 public final class Prototypes {
     private Prototypes() {}
 
-    public static Result.Parts<String> apply(
+    public static void apply(Program program, List<FunctionDefinition> definitions) {
+        List<Category> categories =
+                definitions.stream()
+                        .map(DataType::getCategoryPath)
+                        .distinct()
+                        .map(program.getDataTypeManager()::getCategory)
+                        .filter(Objects::nonNull)
+                        .toList();
+        for (Category category : categories) {
+            new ApplyFunctionDataTypesCmd(category, null, SourceType.USER_DEFINED, true, false)
+                    .applyTo(program, Script.MONITOR.get());
+        }
+    }
+
+    public static Result.Parts<String> compare(
             Program program, List<FunctionDefinition> definitions) {
-        definitions.stream()
-                .map(DataType::getCategoryPath)
-                .distinct()
-                .map(program.getDataTypeManager()::getCategory)
-                .filter(Objects::nonNull)
-                .map(category ->
-                        new ApplyFunctionDataTypesCmd(
-                                category, null, SourceType.USER_DEFINED, true, false))
-                .forEach(command -> command.applyTo(program, Script.MONITOR.get()));
         return Result.partition(
                 definitions.stream()
                         .flatMap(definition ->
@@ -44,9 +50,23 @@ public final class Prototypes {
                                         .map(function -> compare(definition, function))));
     }
 
+    private static Result<String> compare(FunctionDefinition wanted, Function function) {
+        String present = function.getPrototypeString(true, false);
+        var signature =
+                new FunctionDefinitionDataType(
+                        CategoryPath.ROOT, wanted.getName(), function.getSignature(true));
+        return Result.cond(
+                wanted.isEquivalentSignature(signature),
+                function.getEntryPoint() + " " + present,
+                new Fault.AtAddress(
+                        function.getEntryPoint(),
+                        function.getName(true),
+                        new Fault.Mismatch(wanted.getPrototypeString(), present)));
+    }
+
     private static Stream<Function> functions(Program program, String name) {
         List<String> names =
-                MachoLoader.MACH_O_NAME.equals(program.getExecutableFormat())
+                program.getExecutableFormat().equals(MachoLoader.MACH_O_NAME)
                         ? List.of(name, "_" + name)
                         : List.of(name);
         return names.stream()
@@ -58,19 +78,5 @@ public final class Prototypes {
                 .map(Functions::target)
                 .distinct()
                 .sorted(Functions.BY_ENTRY);
-    }
-
-    private static Result<String> compare(FunctionDefinition wanted, Function function) {
-        String present = function.getPrototypeString(true, false);
-        var signature =
-                new FunctionDefinitionDataType(
-                        CategoryPath.ROOT, wanted.getName(), function.getSignature(true));
-        return Result.cond(
-                wanted.isEquivalentSignature(signature),
-                () -> function.getEntryPoint() + " " + present,
-                new Fault.AtAddress(
-                        function.getEntryPoint(),
-                        function.getName(true),
-                        new Fault.Mismatch(wanted.getPrototypeString(), present)));
     }
 }

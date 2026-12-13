@@ -23,11 +23,11 @@ public record Convention(
         CompilerSpec spec = program.getCompilerSpec();
         PrototypeModel model = spec.getDefaultCallingConvention();
         DataType[] returned = {program.getDataTypeManager().getPointer(null)};
-        Result<Register> result =
+        var result =
                 Result.ofNullable(
                         model.getStorageLocations(program, returned, false, false)[0].getRegister(),
                         refusal(program, "returns pointers in no register"));
-        Result<PcodeOp> link =
+        var link =
                 Result.of(
                         CollectionUtils.asStream(program.getListing().getInstructions(true))
                                 .filter(instruction -> instruction.getFlowType().isCall())
@@ -38,16 +38,19 @@ public record Convention(
                                 .map(List::getFirst)
                                 .filter(op ->
                                         op.getOpcode() == PcodeOp.STORE
-                                                || op.getOutput() instanceof Varnode output
-                                                        && output.isRegister())
+                                                || (op.isAssignment()
+                                                        && op.getOutput().isRegister()))
                                 .findFirst(),
                         refusal(program, "holds no call storing its return address"));
-        return link.zip(result, (op, register) -> of(program, op, register));
+        return link.zip(result, (op, register) -> of(program, spec, model, op, register));
     }
 
-    private static Convention of(Program program, PcodeOp link, Register result) {
-        CompilerSpec spec = program.getCompilerSpec();
-        PrototypeModel model = spec.getDefaultCallingConvention();
+    private static Convention of(
+            Program program,
+            CompilerSpec spec,
+            PrototypeModel model,
+            PcodeOp link,
+            Register result) {
         String stack = spec.getStackPointer().getName();
         boolean pushes = link.getOpcode() == PcodeOp.STORE;
         Varnode address = pushes ? link.getInput(2) : link.getOutput();
@@ -79,6 +82,11 @@ public record Convention(
 
     public String enter(Layout layout) {
         long top = layout.top().getOffset() - pushed;
-        return "%s = %#x;\n%s = %#x;".formatted(stack, top, target, layout.sentinel().getOffset());
+        return "%s = 0x%s;\n%s = 0x%s;"
+                .formatted(
+                        stack,
+                        Long.toHexString(top),
+                        target,
+                        Long.toHexString(layout.sentinel().getOffset()));
     }
 }

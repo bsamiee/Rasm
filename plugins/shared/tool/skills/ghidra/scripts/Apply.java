@@ -6,12 +6,13 @@ import annotation.Row;
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.Maps;
 
-import decompiler.Decompilation;
+import decompilation.Decompilation;
 
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.pcode.LocalSymbolMap;
 
 import headless.ReportScript;
+import headless.Result.Outcome;
 import headless.Result;
 
 import org.apache.commons.lang3.stream.Streams;
@@ -67,13 +68,7 @@ public class Apply extends ReportScript {
                                                 .map(rename -> edits.rename(symbols, rename))));
         List<Outcome<Edits.Status>> edited =
                 Stream.of(named, typed, renamed).flatMap(stage -> stage.values().stream()).toList();
-        Section rejected =
-                Section.faults(
-                        "REJECTED",
-                        named.faults(),
-                        typed.faults(),
-                        decompiled.faults(),
-                        renamed.faults());
+        Section rejected = Section.faults("REJECTED", named, typed, decompiled, renamed);
         return Stream.concat(Section.byStatus(Edits.Status.class, edited), Stream.of(rejected))
                 .toList();
     }

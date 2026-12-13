@@ -22,7 +22,6 @@ import ghidra.program.model.symbol.SourceType;
 import ghidra.util.exception.UsrException;
 
 import headless.Fault;
-import headless.ReportScript.Outcome;
 import headless.Result;
 
 import util.CollectionUtils;
@@ -35,9 +34,10 @@ public final class MessageStubs {
     // --- [RECOGNITION]
 
     public static boolean isStub(Function function) {
-        return function.getProgram().getMemory().getBlock(function.getEntryPoint())
-                        instanceof MemoryBlock block
-                && Objc2Constants.OBJC2_STUBS.equals(block.getName());
+        return switch (function.getProgram().getMemory().getBlock(function.getEntryPoint())) {
+            case null -> false;
+            case MemoryBlock block -> block.getName().equals(Objc2Constants.OBJC2_STUBS);
+        };
     }
 
     public static Optional<String> selector(Function stub) {
@@ -60,18 +60,19 @@ public final class MessageStubs {
 
     public enum Status {
         RENAMED,
+        TYPED,
         UNCHANGED,
         UNRESOLVED
     }
 
-    public static Result<Outcome<Status>> rename(Function stub) {
+    public static Result<Result.Outcome<Status>> rename(Function stub) {
         String old = stub.getName(true);
         String row = stub.getEntryPoint() + " " + old;
         return selector(stub)
                 .map(selector -> rename(stub, Objc1Constants.OBJC_MSG_SEND + "$" + selector))
                 .orElseGet(() -> new Result.Success<>(Status.UNRESOLVED))
                 .map(status ->
-                        new Outcome<>(
+                        new Result.Outcome<>(
                                 status,
                                 status == Status.RENAMED ? row + " -> " + stub.getName(true) : row))
                 .mapFaults(fault -> new Fault.AtAddress(stub.getEntryPoint(), old, fault));
@@ -87,12 +88,11 @@ public final class MessageStubs {
                         ? CompilerSpec.CALLING_CONVENTION_unknown
                         : ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS;
         boolean typed = id == null || convention.equals(stub.getCallingConventionName());
+        boolean named = name.equals(stub.getName());
+        Status status = named ? (typed ? Status.UNCHANGED : Status.TYPED) : Status.RENAMED;
         return Result.attempt(
                 () -> {
-                    if (typed && name.equals(stub.getName())) {
-                        return Status.UNCHANGED;
-                    }
-                    if (id != null) {
+                    if (!typed) {
                         stub.updateFunction(
                                 convention,
                                 new ReturnParameterImpl(id, program),
@@ -102,8 +102,10 @@ public final class MessageStubs {
                                 SourceType.ANALYSIS);
                         stub.setVarArgs(true);
                     }
-                    stub.setName(name, SourceType.ANALYSIS);
-                    return Status.RENAMED;
+                    if (!named) {
+                        stub.setName(name, SourceType.ANALYSIS);
+                    }
+                    return status;
                 },
                 UsrException.class);
     }

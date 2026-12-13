@@ -1,4 +1,4 @@
-package decompiler;
+package decompilation;
 
 import module java.base;
 
@@ -56,18 +56,17 @@ public record Block(
 
     private static Stream<DataType> declared(ClangToken token) {
         return token instanceof ClangTypeToken named
-                        && DataTypeUtilities.getBaseDataType(named.getDataType())
-                                instanceof DataType base
-                        && (base instanceof Composite
-                                || base instanceof Enum
-                                || base instanceof TypeDef)
-                ? Stream.of(base)
+                ? Stream.ofNullable(DataTypeUtilities.getBaseDataType(named.getDataType()))
+                        .filter(base ->
+                                base instanceof Composite
+                                        || base instanceof Enum
+                                        || base instanceof TypeDef)
                 : Stream.empty();
     }
 
     private static Stream<Global> global(HighFunction high, ClangToken token) {
         return token instanceof ClangVariableToken variable
-                ? address(high, variable).map(address -> global(high, variable, address)).stream()
+                ? address(high, variable).map(address -> located(high, variable, address)).stream()
                 : Stream.empty();
     }
 
@@ -86,9 +85,9 @@ public record Block(
                                 high.getAddressFactory(), token.getPcodeOp()));
     }
 
-    private static Global global(HighFunction high, ClangVariableToken token, Address address) {
+    private static Global located(HighFunction high, ClangVariableToken token, Address address) {
         Program program = high.getFunction().getProgram();
-        Optional<Data> data = Optional.ofNullable(program.getListing().getDataAt(address));
+        var data = Optional.ofNullable(program.getListing().getDataAt(address));
         return new Global(
                 address,
                 token.getText(),

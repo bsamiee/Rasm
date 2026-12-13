@@ -7,10 +7,11 @@ import callgraph.Selection.Setting;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSetMultimap;
+import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Maps;
 
-import decompiler.Block;
-import decompiler.Decompilation;
+import decompilation.Block;
+import decompilation.Decompilation;
 
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeWriter;
@@ -34,7 +35,7 @@ public class Decompile extends ReportScript {
         Selection selection = value(Selection.parse(SETTINGS, currentProgram, operands));
         List<Neighbor> neighbors =
                 Neighbor.around(selection.seeds(), selection.callees(), selection.callers());
-        Map<Function, String> subjects =
+        ImmutableMap<Function, String> subjects =
                 neighbors.stream()
                         .filter(neighbor -> Functions.isDecompilable(neighbor.function()))
                         .collect(
@@ -52,27 +53,26 @@ public class Decompile extends ReportScript {
                 Functions.calls(blocks.keySet()).inverse();
         List<String> texts =
                 neighbors.stream().flatMap(neighbor -> text(neighbor, blocks, callers)).toList();
-        Set<DataType> types =
+        ImmutableSortedSet<DataType> types =
                 decompiled.values().stream()
                         .flatMap(block -> block.types().stream())
-                        .collect(distinct(DataType::getPathName));
+                        .collect(
+                                ImmutableSortedSet.toImmutableSortedSet(
+                                        Comparator.comparing(DataType::getPathName)));
         var declarations = new StringWriter();
         new DataTypeWriter(currentProgram.getDataTypeManager(), declarations)
-                .write(List.copyOf(types), MONITOR.get());
-        Set<Block.Global> globals =
+                .write(types.asList(), MONITOR.get());
+        ImmutableSortedSet<Block.Global> globals =
                 decompiled.values().stream()
                         .flatMap(block -> block.globals().stream())
-                        .collect(distinct(Block.Global::address));
+                        .collect(
+                                ImmutableSortedSet.toImmutableSortedSet(
+                                        Comparator.comparing(Block.Global::address)));
         return List.of(
                 new Section("FUNCTIONS", texts),
-                Section.faults("FAILED", decompiled.faults()),
+                Section.faults("FAILED", decompiled),
                 new Section("GLOBALS", globals.stream().map(Block.Global::row).toList()),
                 new Section("TYPES", types.size(), declarations.toString().lines().toList()));
-    }
-
-    private static <T, K extends Comparable<? super K>> Collector<T, ?, TreeSet<T>> distinct(
-            java.util.function.Function<T, K> key) {
-        return Collectors.toCollection(() -> new TreeSet<>(Comparator.comparing(key)));
     }
 
     // --- [BLOCKS]
@@ -87,22 +87,25 @@ public class Decompile extends ReportScript {
                         .formatted(
                                 Section.subdivider(function.getName(true)),
                                 function.getEntryPoint());
-        if (Functions.isForwarder(function)) {
-            String kind = function.isThunk() ? "thunk" : "stub";
-            return Stream.of(
-                    "%s %s -> %s"
-                            .formatted(header, kind, Functions.target(function).getName(true)));
-        }
         List<String> names = Functions.names(callers.get(function).stream());
-        return Stream.ofNullable(blocks.get(function))
-                .map(block ->
-                        "%s size=%s %s callers=%s%s\n%s"
+        return Functions.isForwarder(function)
+                ? Stream.of(
+                        "%s %s -> %s"
                                 .formatted(
                                         header,
-                                        function.getBody().getNumAddresses(),
-                                        neighbor.role().text(),
-                                        names.size(),
-                                        names.isEmpty() ? "" : ": " + String.join(", ", names),
-                                        block.body()));
+                                        function.isThunk() ? "thunk" : "stub",
+                                        Functions.target(function).getName(true)))
+                : Stream.ofNullable(blocks.get(function))
+                        .map(block ->
+                                "%s size=%s %s callers=%s%s\n%s"
+                                        .formatted(
+                                                header,
+                                                function.getBody().getNumAddresses(),
+                                                neighbor.role().text(),
+                                                names.size(),
+                                                names.isEmpty()
+                                                        ? ""
+                                                        : ": " + String.join(", ", names),
+                                                block.body()));
     }
 }

@@ -40,19 +40,21 @@ public final class Frontend {
         private static final Pattern LITERAL =
                 Pattern.compile("\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'");
 
+        // DefineTable.getParams reads a StringBuffer, which no StringBuilder replaces
         @Override
+        @SuppressWarnings("JdkObsolete")
         public String getParams(StringBuffer buf, int start, char endChar) {
-            if (start >= buf.length()) {
-                return "";
-            }
-            String rest = buf.substring(start);
-            if (endChar == 0 && (start == 0 || buf.charAt(start - 1) == ',')) {
-                return rest;
-            }
-            String masked =
-                    LITERAL.matcher(rest).replaceAll(text -> "_".repeat(text.end() - text.start()));
-            int length = super.getParams(new StringBuffer(masked), 0, endChar).length();
-            return rest.substring(0, length);
+            String rest = start < buf.length() ? buf.substring(start) : "";
+            boolean variadic =
+                    endChar == 0
+                            && (start == 0 || (!rest.isEmpty() && buf.charAt(start - 1) == ','));
+            var masked =
+                    new StringBuffer(
+                            LITERAL.matcher(rest)
+                                    .replaceAll(text -> "_".repeat(text.end() - text.start())));
+            return variadic
+                    ? rest
+                    : rest.substring(0, super.getParams(masked, 0, endChar).length());
         }
     }
 
@@ -117,7 +119,7 @@ public final class Frontend {
                 .flatMap(read ->
                         Result.cond(
                                 read,
-                                () -> output.toString(Charset.defaultCharset()),
+                                output.toString(Charset.defaultCharset()),
                                 new Fault.Refused("file is unreadable")));
     }
 

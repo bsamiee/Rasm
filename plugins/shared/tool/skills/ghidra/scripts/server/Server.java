@@ -11,13 +11,13 @@ import headless.Result;
 import headless.Script;
 
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.input.BoundedInputStream;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Server {
     private static final int BACKLOG = 32;
-    private static final int REQUEST_BYTES = 64 * 1024;
+    private static final int REQUEST_CHARACTERS = 64 * 1024;
+    private static final Pattern LINE = Pattern.compile("([^\n]*)\n");
     private static final int TRANSFER_SECONDS = 5;
 
     private final Path socket;
@@ -33,24 +33,27 @@ public final class Server {
 
     // --- [PROTOCOL]
 
-    private sealed interface Request {}
+    public sealed interface Request {}
 
     private record Stop() implements Request {}
 
     public record Run(String program, String script, List<String> arguments) implements Request {}
 
     private static Result<Request> parse(String line) {
-        List<String> cells = List.of(line.split("\t", -1));
-        if (cells.equals(List.of("stop"))) {
-            return new Result.Success<>(new Stop());
-        }
-        return Result.cond(
-                cells.size() > 1,
-                () -> new Run(cells.getFirst(), cells.get(1), cells.subList(2, cells.size())),
-                new Fault.Invalid(
-                        "Request",
-                        line,
-                        "matches no form <program> <script> <argument>... | stop"));
+        var cells = List.of(line.split("\t", -1));
+        return cells.equals(List.of("stop"))
+                ? new Result.Success<>(new Stop())
+                : cells.size() > 1
+                        ? new Result.Success<>(
+                                new Run(
+                                        cells.getFirst(),
+                                        cells.get(1),
+                                        cells.subList(2, cells.size())))
+                        : new Result.Failure<>(
+                                new Fault.Invalid(
+                                        "Request",
+                                        line,
+                                        "matches no form <program> <script> <argument>... | stop"));
     }
 
     private static String reply(Result<Optional<String>> outcome, Duration elapsed) {
@@ -111,7 +114,7 @@ public final class Server {
                 case Result.Success(Run run) -> {
                     long start = System.nanoTime();
                     Result<Optional<String>> outcome = handler.apply(run);
-                    Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+                    var elapsed = Duration.ofNanos(System.nanoTime() - start);
                     write(timer, channel, reply(outcome, elapsed));
                 }
                 case Result.Failure(var faults) ->
@@ -132,17 +135,21 @@ public final class Server {
     }
 
     private static Result<Request> read(SocketChannel channel) throws IOException {
-        BoundedInputStream input =
-                BoundedInputStream.builder()
-                        .setInputStream(Channels.newInputStream(channel))
-                        .setMaxCount(REQUEST_BYTES + 1L)
-                        .get();
-        var decoded = new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder());
-        return switch (new BufferedReader(decoded).readLine()) {
-            case null -> new Result.Failure<>(new Fault.Refused("request closed before a line"));
-            case String _ when input.getCount() > REQUEST_BYTES ->
-                    new Result.Failure<>(new Fault.Exceeded("Request", REQUEST_BYTES, "bytes"));
-            case String line -> parse(line);
+        var input =
+                new Scanner(
+                        new InputStreamReader(
+                                Channels.newInputStream(channel),
+                                StandardCharsets.UTF_8.newDecoder()));
+        String line = input.findWithinHorizon(LINE, REQUEST_CHARACTERS);
+        return switch (input.ioException()) {
+            case null ->
+                    line == null
+                            ? new Result.Failure<>(
+                                    new Fault.Refused(
+                                            "Request ends before a newline within %s characters"
+                                                    .formatted(REQUEST_CHARACTERS)))
+                            : parse(input.match().group(1));
+            case IOException failed -> throw failed;
         };
     }
 
@@ -152,9 +159,8 @@ public final class Server {
                     Channels.newOutputStream(channel).write(reply.getBytes(StandardCharsets.UTF_8));
                     return true;
                 };
-        if (timed(timer, "Reply", channel::shutdownOutput, transfer)
-                instanceof Result.Failure(var faults)) {
-            faults.stream().map(fault -> "Request reply failed, " + fault.text()).forEach(log);
-        }
+        timed(timer, "Reply", channel::shutdownOutput, transfer).faults().stream()
+                .map(fault -> "Request reply failed, " + fault.text())
+                .forEach(log);
     }
 }

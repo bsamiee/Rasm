@@ -30,7 +30,7 @@ public sealed interface Fault {
             case Refused(var reason) -> reason;
             case Invalid(var noun, var value, var reason) ->
                     "%s `%s` %s".formatted(noun, value, reason);
-            case Exceeded(var noun, var bound, var unit) ->
+            case Exceeded(var noun, long bound, var unit) ->
                     "%s exceeds %s %s".formatted(noun, bound, unit);
             case Mismatch(var wanted, var present) ->
                     "wants `%s`, keeps `%s`".formatted(wanted, present);
@@ -41,7 +41,7 @@ public sealed interface Fault {
                             .orElseGet(cause::toString);
             case Within(var noun, var value, var fault) ->
                     "%s `%s`: %s".formatted(noun, value, fault.text());
-            case AtLine(var file, var line, var fault) ->
+            case AtLine(var file, long line, var fault) ->
                     "%s:%s: %s".formatted(file, line, fault.text());
             case AtAddress(var address, var subject, var fault) ->
                     "%s %s: %s".formatted(address, subject, fault.text());

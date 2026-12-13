@@ -1,4 +1,4 @@
-package decompiler;
+package decompilation;
 
 import module java.base;
 
