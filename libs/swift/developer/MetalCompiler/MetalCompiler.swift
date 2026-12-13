@@ -5,6 +5,44 @@ internal import Foundation
 internal import Subprocess
 internal import System
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private protocol MetalSetting: RawRepresentable<String> {
+    static var name: String { get }
+    var arguments: [String] { get }
+}
+
+extension MetalSetting {
+    static func arguments(in environment: [String: String]) -> [String] { environment[name].flatMap(Self.init(rawValue:))?.arguments ?? [] }
+}
+
+private enum MathMode: String, MetalSetting {
+    case relaxed = "RELAXED", safe = "SAFE", fast = "FAST"
+
+    static let name = "MTL_MATH_MODE"
+    var arguments: [String] { ["-fmetal-math-mode=\(rawValue.lowercased())"] }
+}
+
+private enum FunctionPrecision: String, MetalSetting {
+    case precise = "PRECISE", fast = "FAST"
+
+    static let name = "MTL_MATH_FP32_FUNCTIONS"
+    var arguments: [String] { ["-fmetal-math-fp32-functions=\(rawValue.lowercased())"] }
+}
+
+private enum DebugInformation: String, MetalSetting {
+    case lineTables = "YES", sources = "INCLUDE_SOURCE"
+
+    static let name = "MTL_ENABLE_DEBUG_INFO"
+
+    var arguments: [String] {
+        switch self {
+        case .lineTables: ["-gline-tables-only"]
+        case .sources: ["-gline-tables-only", "-frecord-sources"]
+        }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct Library: Codable, Equatable, Sendable {
@@ -74,8 +112,10 @@ private struct Library: Codable, Equatable, Sendable {
         default: return false
         }
         let environment = ProcessInfo.processInfo.environment
-        let search = ["CPATH", "CPLUS_INCLUDE_PATH", "SDKROOT", "DEVELOPER_DIR", "TOOLCHAINS"].map { environment[$0] ?? "" }
-        let invocation = [version, build, directory.path(percentEncoded: false)] + search + options + configuration
+        let search = ["CPATH", "CPLUS_INCLUDE_PATH", "SDKROOT", "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET"].map { environment[$0] ?? "" }
+        let settings: [any MetalSetting.Type] = [MathMode.self, FunctionPrecision.self, DebugInformation.self]
+        let compile = options + settings.flatMap { $0.arguments(in: environment) }
+        let invocation = [version, build, directory.path(percentEncoded: false)] + search + compile + configuration
         let prior = previous?.inputs ?? [:]
         let changed = paths.union(prior.keys).filter { inputs[$0] != prior[$0] }
         let reusable = driver == previous?.driver && invocation == previous?.invocation && changed.isDisjoint(with: configuration) ? previous?.objects ?? [:] : [:]
@@ -84,7 +124,7 @@ private struct Library: Codable, Equatable, Sendable {
         let unchanged: Set<String>
         switch (added, candidates.isEmpty) {
         case (true, false):
-            let report = try await invoke(["metal"] + options + ["-M", "-MG", "-MP", "-MT", "shader"] + candidates)
+            let report = try await invoke(["metal"] + compile + ["-M", "-MG", "-MP", "-MT", "shader"] + candidates)
             let entries = report.output?.split(separator: /(?m)^shader:/).map { dependencies($0, excluding: root) } ?? []
             let matches = zip(candidates, entries).compactMap { source, headers in reusable[source]?.headers == headers ? source : nil }
             unchanged = entries.count == candidates.count ? Set(matches) : []
@@ -100,7 +140,7 @@ private struct Library: Codable, Equatable, Sendable {
                 return (object, "")
             default:
                 let id = UUID()
-                let arguments = ["metal"] + options + ["-c", source, "-o", file(id, in: pending).path(percentEncoded: false), "-MD", "-MP", "-MT", "shader", "-MF", "-"]
+                let arguments = ["metal"] + compile + ["-c", source, "-o", file(id, in: pending).path(percentEncoded: false), "-MD", "-MP", "-MT", "shader", "-MF", "-"]
                 let result = try await invoke(arguments)
                 return (result.output.map { Library.Object(id: id, headers: dependencies($0[...], excluding: root)) }, result.diagnostics)
             }

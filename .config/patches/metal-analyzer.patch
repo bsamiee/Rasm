@@ -1005,7 +1005,7 @@
 +        if self.watch_compiler_inputs.load(Ordering::Relaxed) {
 +            let options = DidChangeWatchedFilesRegistrationOptions {
 +                watchers: vec![FileSystemWatcher {
-+                    glob_pattern: GlobPattern::String("**/*.{h,hh,hpp,hxx,metalh,cfg,rsp}".to_owned()),
++                    glob_pattern: GlobPattern::String("**/*.{h,hh,hpp,hxx,metalh,cfg}".to_owned()),
 +                    kind: None,
 +                }],
 +            };
@@ -1464,7 +1464,7 @@
              platform: RwLock::new(CompilerPlatform::Macos),
              include_discovery_lock: tokio::sync::Mutex::new(()),
              toolchain_signature: RwLock::new(None),
-@@ -588,6 +606,86 @@
+@@ -588,6 +606,62 @@
          self.add_include_paths(paths);
      }
 
@@ -1485,13 +1485,6 @@
 +            root.map_or_else(|| PathBuf::from(path), |root| root.join(path))
 +        };
 +        let (_, mut flags) = self.resolve_effective_flags();
-+        if cfg!(target_os = "macos")
-+            && let Ok(target) = std::env::var("MACOSX_DEPLOYMENT_TARGET")
-+            && !target.is_empty()
-+            && !flags.iter().any(|flag| Self::is_target_or_sdk_flag(flag) || flag.starts_with("-mmacosx-version-min"))
-+        {
-+            flags.push(format!("-mmacosx-version-min={target}"));
-+        }
 +
 +        let mut files = BTreeSet::new();
 +        let mut config_path = false;
@@ -1502,27 +1495,10 @@
 +                files.insert(path);
 +            } else if flag == "--config" {
 +                config_path = true;
-+            } else if let Some((prefix, value)) = flag
-+                .strip_prefix("--config=")
-+                .map(|value| ("--config=", value))
-+                .or_else(|| flag.strip_prefix('@').map(|value| ("@", value)))
-+            {
++            } else if let Some(value) = flag.strip_prefix("--config=") {
 +                let path = resolve(value);
-+                *flag = format!("{prefix}{}", path.display());
++                *flag = format!("--config={}", path.display());
 +                files.insert(path);
-+            }
-+        }
-+        // Use the closest response file within the workspace, tracking absent
-+        // candidates so creating or removing an override invalidates its users.
-+        if let Some((directory, root)) = directory.zip(root) {
-+            for ancestor in directory.ancestors().take_while(|path| path.starts_with(root)) {
-+                let response = ancestor.join("metal.rsp");
-+                let exists = response.is_file();
-+                files.insert(response.clone());
-+                if exists {
-+                    flags.push(format!("@{}", response.display()));
-+                    break;
-+                }
 +            }
 +        }
 +        files.extend(self.cached_toolchain_signature().map(PathBuf::from));
@@ -1551,7 +1527,7 @@
      // ── Compilation ──────────────────────────────────────────────────────
 
      /// Compile the given Metal source text and return parsed diagnostics.
-@@ -628,7 +726,8 @@
+@@ -628,7 +702,8 @@
          let temp_file = self.temp_dir.join(format!("shader-{compilation_id}.metal"));
          let air_file = self.temp_dir.join(format!("shader-{compilation_id}.air"));
 
@@ -1561,7 +1537,7 @@
              error!("Failed to write temporary shader file: {}", e);
              return vec![MetalDiagnostic {
                  file: file_display_from_uri(uri),
-@@ -648,21 +747,7 @@
+@@ -648,21 +723,7 @@
              "-Wno-unneeded-internal-declaration".to_string(),
          ];
 
@@ -1584,7 +1560,7 @@
 
          debug!("Running: metal {}", args.join(" "));
 
-@@ -786,28 +871,6 @@
+@@ -786,28 +847,6 @@
          result
      }
 
