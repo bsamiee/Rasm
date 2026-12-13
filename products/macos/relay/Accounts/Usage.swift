@@ -255,7 +255,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     func blockingReset(at now: Date) -> RateLimitWindow? { accountLimits.filter { $0.blocks(at: now) }.max { lhs, rhs in (lhs.resetsAt ?? .distantPast) < (rhs.resetsAt ?? .distantPast) } }
 
     func displayedWindows(at now: Date) -> [RateLimitWindow] {
-        let longBuckets = Dictionary(currentWindows.lazy.filter { $0.kind.weeklyOrLonger == true }.map { ($0.kind.bucket, !$0.hasReset(at: now)) }, uniquingKeysWith: { $0 || $1 })
+        let longBuckets = Dictionary(currentWindows.lazy.filter { $0.kind.weeklyOrLonger == true }.map { ($0.kind.bucket, !$0.hasReset(at: now)) }, uniquingKeysWith: { lhs, rhs in lhs || rhs })
         return windows.values.filter { window in
             switch (window.kind.weeklyOrLonger, longBuckets[window.kind.bucket]) {
             case (false?, let active?): !retainedWindows.contains(window.kind) && (active ? window.blocks(at: now) : !window.hasReset(at: now))

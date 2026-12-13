@@ -126,6 +126,7 @@ package enum MultitouchDevice {
         func close() { cleanup.withLock { current in current.take() }?() }
     }
 
+    /// Returns 0 for every frame, so system gestures still receive frames it observes
     private static let frameCallback: MTContactFrameCallback = { _, touches, count, timestamp, frame, refcon in
         switch (count, timestamp) {
         case (0..., 0..<Double(Int64.max)) where unsafe (count == 0 || touches != nil):
@@ -135,11 +136,11 @@ package enum MultitouchDevice {
             }
         default: break
         }
-        // Observe frames without consuming system gestures
         return 0
     }
 
     /// A handler that has acquired its callback can finish during close.
+    /// Close stops delivery before it edits the native callback table, and a stopped device reporting `kIOReturnNotOpen` already lacks its callback.
     package static func startStream(
         for attachment: Attachment, handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
     ) throws(WindowServerError) -> @Sendable () -> Void {
@@ -171,11 +172,9 @@ package enum MultitouchDevice {
         let registered: Result<Void, WindowServerError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(subject: subject, reason: .refused))
         try registered.get()
         let close = { @Sendable in
-            // Stop delivery before mutating the native callback table
             let status = stop(device)
             switch (status, isRunning(device)) {
             case (KERN_SUCCESS, _), (kIOReturnNotOpen, false):
-                // False means the callback is already absent for this nonnull device
                 _ = unsafe unregister(device, frameCallback)
                 return true
             default: return false

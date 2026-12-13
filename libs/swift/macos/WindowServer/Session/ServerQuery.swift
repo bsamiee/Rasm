@@ -385,9 +385,8 @@ extension SkyLightRegistry {
         switch ids.first {
         case nil: descriptions = CGWindowListCopyWindowInfo(listing, kCGNullWindowID)
         case .some:
-            // Window Services expects raw CGWindowID values in this array
-            var addresses = unsafe ids.map { unsafe UnsafeRawPointer(bitPattern: Int($0)) }
-            descriptions = addresses.withUnsafeMutableBufferPointer { buffer in
+            var rawWindowIDs = unsafe ids.map { unsafe UnsafeRawPointer(bitPattern: Int($0)) }
+            descriptions = rawWindowIDs.withUnsafeMutableBufferPointer { buffer in
                 let encoded: CFArray? = unsafe CFArrayCreate(nil, buffer.baseAddress, buffer.count, nil)
                 return encoded.flatMap(CGWindowListCreateDescriptionFromArray)
             }

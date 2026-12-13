@@ -283,7 +283,7 @@ extension CGImageDestination {
         properties[kCGImageDestinationEmbedThumbnail] = embedThumbnail ? true : nil
         properties[kCGImagePropertyOrientation] = adjustedMetadata == nil ? nil : orientation?.rawValue
         CGImageDestinationAddImageAndMetadata(self, image, adjustedMetadata, properties as CFDictionary)
-        let auxiliaryImages = auxiliaryData.sorted { ($0.key as String) < ($1.key as String) }
+        let auxiliaryImages = auxiliaryData.sorted { lhs, rhs in (lhs.key as String) < (rhs.key as String) }
         auxiliaryImages.forEach { kind, data in CGImageDestinationAddAuxiliaryDataInfo(self, kind, data) }
         try finish(subject: subject)
         switch auxiliaryImages.isEmpty ? nil : reopen() {

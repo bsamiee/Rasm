@@ -41,6 +41,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
 
     init(washing ink: Self, over grounds: [Self], distance: Double) { source = .wash(ink: ink, grounds: grounds, distance: distance) }
 
+    /// Keeps a translucent ink that meets contrast, as AppKit differentiates labels by opacity, and resolves `opaque` only where it fails
     fileprivate init(contrasting ink: Self, opaque: Self?, on grounds: [Self], washes: [Self], requirement: ContrastRequirement, gamut: ColorGamut, increasedOnly: Bool) {
         source = .contrasted(ink: ink, opaque: opaque, grounds: grounds, washes: washes, requirement: requirement, gamut: gamut, increasedOnly: increasedOnly)
     }
@@ -83,7 +84,6 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
                     let washes = washes.map { wash in wash.color(in: environment) }
                     let backdrops = grounds.flatMap { ground in [ground] + washes.map { wash in wash.composited(over: ground) } }
                     let promoted = requirement.promoted(for: contrast)
-                    // AppKit differentiates labels by opacity. Forcing them opaque erases the hierarchy
                     let candidate: PerceptualColor =
                         switch opaque {
                         case let fallback? where preferred.alpha < 1 && !preferred.meetsMinimum(against: backdrops, requirement: promoted): fallback.color(in: environment)
@@ -248,7 +248,7 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     // --- [STORAGE]
 
-    // Materialize AppKit roles together. Authored colors still resolve in their view's environment
+    /// Resolves AppKit roles together, while authored colors still resolve in their view's environment
     struct SystemColors: Hashable, Sendable {
         let native: [Role: AdaptiveColor]
         private(set) var colors: [Role: AdaptiveColor] = [:]

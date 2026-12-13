@@ -5,9 +5,9 @@ internal import Testing
 internal import TestSupport
 @testable internal import Interface
 
-@Suite("Windowing MenuBar") struct MenuBarTests {
-    // --- [OPERATIONS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+@Suite("Windowing MenuBar") struct MenuBarTests {
     @Test func statusItemVisibilityProbeClassifiesAllStatesAndNegativeXDisplays() {
         let pid: pid_t = 9001
         let leftDisplayStrip = DisplayMenuBarStrip(displayID: 2, quartzRect: CGRect(x: -1920, y: 0, width: 1920, height: 24))

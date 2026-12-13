@@ -2,9 +2,9 @@ internal import AppKit
 internal import Testing
 internal import Interface
 
-@Suite("Windowing Observation") struct ObservationTests {
-    // --- [OPERATIONS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+@Suite("Windowing Observation") struct ObservationTests {
     @Test func detachedWindowStateAndChromeHeightMath() {
         let detached = WindowState.detached
         let detachedWindowNumberZero = detached.windowNumber == 0

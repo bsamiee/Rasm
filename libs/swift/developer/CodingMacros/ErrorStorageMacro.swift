@@ -5,14 +5,13 @@ public import SwiftSyntaxMacros
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public struct ErrorStorageMacro: MemberMacro, Sendable {
+    /// Emits Foundation witnesses on the concrete type, as clients importing only its declaring module otherwise select Foundation's default implementations
     public static func expansion(
         of attribute: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo _: [TypeSyntax], in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         let access = memberAccess(on: declaration, owner: context.lexicalContext.first?.asProtocol((any DeclGroupSyntax).self))
         let argument = attribute.arguments?.as(LabeledExprListSyntax.self)?.first?.expression
         let type = argument?.as(MemberAccessExprSyntax.self)
-        // Emit the Foundation witnesses on the concrete type. Otherwise clients that import only
-        // its declaring module can select Foundation's default implementations instead
         let fields: [VariableDeclSyntax]
         let initializer: InitializerDeclSyntax
         switch (declaration.is(StructDeclSyntax.self), argument, type?.declName.baseName.tokenKind, type?.base) {

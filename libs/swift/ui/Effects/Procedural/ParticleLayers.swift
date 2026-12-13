@@ -286,6 +286,7 @@ public enum ParticleLayers: Sendable {
         try PassGraph.require(valid, subject: "Image particle textures")
     }
 
+    /// Last bitonic stage clears its direction mask, as both image blocks finish descending and no comparison crosses their boundary
     private static func sortImagePoints(
         _ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, lattice: BufferBinding, bounds: BufferBinding, extent: SIMD2<Float>, into graph: inout PassGraph,
         groupWidth: UInt32
@@ -298,7 +299,6 @@ public enum ParticleLayers: Sendable {
             "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), lattice, bounds, ordering, threshold], reads: images, writes: [keys.buffer],
             grid: MTLSize(width: 2 * halfSlots, height: 1, depth: 1))
         let passes = try (0..<stages).flatMap { stage in (0...stage).reversed().map { (stage, $0) } }.map { stage, step throws(MetalPipelineError) in
-            // Both image blocks finish descending, so comparisons never need to cross their boundary
             let directionMask = stage + 1 < stages ? UInt32(2) << stage : 0
             let comparator = try graph.scratch.allocate(SIMD2(UInt32(1) << step, directionMask)).binding
             return ProceduralDispatch(

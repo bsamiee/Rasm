@@ -44,6 +44,112 @@ public struct OwnedFileDescriptor: ~Copyable, Sendable {
     }
 }
 
+private final class ChunkReader: Sendable {
+    // --- [STATE]
+
+    private enum State {
+        case inactive
+        case suspended
+        case reading(CheckedContinuation<Result<Data, Errno>?, Never>)
+        case ended
+    }
+
+    private let descriptor: Int32
+    private let source: any DispatchSourceRead
+    private let chunkSize: Int
+    private let state = Mutex<State>(.inactive)
+
+    init(descriptor: Int32, chunkSize: Int, queue: DispatchQueue) {
+        self.descriptor = descriptor
+        self.chunkSize = chunkSize
+        source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        source.setEventHandler { [weak self] in self?.readAvailable() }
+        source.setCancelHandler { _ = Darwin.close(descriptor) }
+    }
+
+    deinit { stop() }
+
+    // --- [READING]
+
+    func next() async -> Result<Data, Errno>? {
+        await withCheckedContinuation { reply in
+            let closed = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
+                switch state {
+                case .inactive:
+                    state = .reading(reply)
+                    source.activate()
+                    return nil
+                case .suspended:
+                    state = .reading(reply)
+                    source.resume()
+                    return nil
+                case .ended: return reply
+                case .reading: preconditionFailure("A descriptor stream has one reader")
+                }
+            }
+            closed?.resume(returning: nil)
+        }
+    }
+
+    private func readAvailable() {
+        let request = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
+            switch state {
+            case .reading(let reply): reply
+            case .inactive, .suspended, .ended: nil
+            }
+        }
+        _ = request.map { _ in
+            let result = Result { () throws(Errno) -> Data? in
+                var chunk = Data(count: max(1, min(Int(clamping: source.data), chunkSize)))
+                let count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in
+                    try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) }
+                }
+                chunk.count = count
+                return count == 0 ? nil : chunk
+            }
+            let completion = state.withLock { state -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? in
+                switch (state, result) {
+                case (.reading, .failure(.wouldBlock)): return nil
+                case (.reading(let reply), .success(let data?)):
+                    state = .suspended
+                    source.suspend()
+                    return (reply, .success(data))
+                case (.reading(let reply), .success(nil)):
+                    state = .ended
+                    source.cancel()
+                    return (reply, nil)
+                case (.reading(let reply), .failure(let error)):
+                    state = .ended
+                    source.cancel()
+                    return (reply, .failure(error))
+                case (.inactive, _), (.suspended, _), (.ended, _): return nil
+                }
+            }
+            _ = completion.map { reply, outcome in reply.resume(returning: outcome) }
+        }
+    }
+
+    func stop() {
+        let pending = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
+            switch exchange(&state, with: .ended) {
+            case .inactive:
+                source.cancel()
+                source.activate()
+                return nil
+            case .suspended:
+                source.cancel()
+                source.resume()
+                return nil
+            case .reading(let reply):
+                source.cancel()
+                return reply
+            case .ended: return nil
+            }
+        }
+        pending?.resume(returning: nil)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FileDescriptor {
@@ -246,116 +352,6 @@ extension FileDescriptor {
         }
     }
 }
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-private final class ChunkReader: Sendable {
-    // --- [STATE]
-
-    private enum State {
-        case inactive
-        case suspended
-        case reading(CheckedContinuation<Result<Data, Errno>?, Never>)
-        case ended
-    }
-
-    private let descriptor: Int32
-    private let source: any DispatchSourceRead
-    private let chunkSize: Int
-    private let state = Mutex<State>(.inactive)
-
-    init(descriptor: Int32, chunkSize: Int, queue: DispatchQueue) {
-        self.descriptor = descriptor
-        self.chunkSize = chunkSize
-        source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
-        source.setEventHandler { [weak self] in self?.readAvailable() }
-        source.setCancelHandler { _ = Darwin.close(descriptor) }
-    }
-
-    deinit { stop() }
-
-    // --- [READING]
-
-    func next() async -> Result<Data, Errno>? {
-        await withCheckedContinuation { reply in
-            let closed = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
-                switch state {
-                case .inactive:
-                    state = .reading(reply)
-                    source.activate()
-                    return nil
-                case .suspended:
-                    state = .reading(reply)
-                    source.resume()
-                    return nil
-                case .ended: return reply
-                case .reading: preconditionFailure("A descriptor stream has one reader")
-                }
-            }
-            closed?.resume(returning: nil)
-        }
-    }
-
-    private func readAvailable() {
-        let request = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
-            switch state {
-            case .reading(let reply): reply
-            case .inactive, .suspended, .ended: nil
-            }
-        }
-        _ = request.map { _ in
-            let result = Result { () throws(Errno) -> Data? in
-                var chunk = Data(count: max(1, min(Int(clamping: source.data), chunkSize)))
-                let count = try unsafe chunk.withUnsafeMutableBytes { buffer throws(Errno) in
-                    try fileCall(retryingInterrupts: true) { unsafe Darwin.read(descriptor, buffer.baseAddress, buffer.count) }
-                }
-                chunk.count = count
-                return count == 0 ? nil : chunk
-            }
-            let completion = state.withLock { state -> (CheckedContinuation<Result<Data, Errno>?, Never>, Result<Data, Errno>?)? in
-                switch (state, result) {
-                case (.reading, .failure(.wouldBlock)): return nil
-                case (.reading(let reply), .success(let data?)):
-                    state = .suspended
-                    source.suspend()
-                    return (reply, .success(data))
-                case (.reading(let reply), .success(nil)):
-                    state = .ended
-                    source.cancel()
-                    return (reply, nil)
-                case (.reading(let reply), .failure(let error)):
-                    state = .ended
-                    source.cancel()
-                    return (reply, .failure(error))
-                case (.inactive, _), (.suspended, _), (.ended, _): return nil
-                }
-            }
-            _ = completion.map { reply, outcome in reply.resume(returning: outcome) }
-        }
-    }
-
-    func stop() {
-        let pending = state.withLock { state -> CheckedContinuation<Result<Data, Errno>?, Never>? in
-            switch exchange(&state, with: .ended) {
-            case .inactive:
-                source.cancel()
-                source.activate()
-                return nil
-            case .suspended:
-                source.cancel()
-                source.resume()
-                return nil
-            case .reading(let reply):
-                source.cancel()
-                return reply
-            case .ended: return nil
-            }
-        }
-        pending?.resume(returning: nil)
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = false, _ operation: () -> Value) throws(Errno) -> Value {
     try withoutActuallyEscaping(operation) { operation throws(Errno) in

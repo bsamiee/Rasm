@@ -5,9 +5,9 @@ internal import SwiftUI
 internal import Testing
 @testable internal import Interface
 
-@Suite("Windowing Workbench") struct WorkbenchTests {
-    // --- [OPERATIONS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+@Suite("Windowing Workbench") struct WorkbenchTests {
     @Test func splitTreeMutationsEqualizeZoomAndPreserveNormalizedArea() throws {
         var tree = SplitTree<String>(pane: "A")
         tree = tree.inserting("B", relativeTo: "A", placement: .trailing, ratio: 0.7)

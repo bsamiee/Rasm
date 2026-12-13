@@ -88,7 +88,7 @@ public enum PanelDismissReason: Hashable, Sendable {
 
     override var cornerConfiguration: NSViewCornerConfiguration? { resolvedCornerConfiguration() }
 
-    init(frame: NSRect = .zero, chrome: PanelChromeConfiguration, tintColor: NSColor? = nil) {
+    init(chrome: PanelChromeConfiguration, tintColor: NSColor? = nil, frame: NSRect = .zero) {
         self.cornerPolicy = chrome.cornerPolicy
         super.init(frame: frame)
         apply(chrome, tintColor: tintColor)
@@ -1201,7 +1201,7 @@ private struct SurfacePanelRootView<Content: View>: View {
 @MainActor package enum SurfaceChrome {
     public static func makeGlassHost(chrome: PanelChromeConfiguration, contentView: NSView, tintColor: NSColor? = nil) -> NSView {
         chrome.glassStyle.map { _ -> NSView in
-            let glassView = SurfaceGlassView(frame: contentView.bounds, chrome: chrome, tintColor: tintColor)
+            let glassView = SurfaceGlassView(chrome: chrome, tintColor: tintColor, frame: contentView.bounds)
             glassView.contentView = contentView
             glassView.autoresizingMask = [.width, .height]
             return glassView

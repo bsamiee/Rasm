@@ -4,11 +4,13 @@ internal import SwiftUI
 internal import Testing
 import Desktop
 
+// --- [DOUBLES] -------------------------------------------------------------------------
+
 @MainActor private final class BoundSpaceRecorder { var count = 0 }
 
-@Suite("Windowing Panels") struct PanelsTests {
-    // --- [OPERATIONS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+@Suite("Windowing Panels") struct PanelsTests {
     @Test func panelArchetypesEncodeDistinctInvariants() {
         let notch = PanelProfile.notch
         #expect(!notch.constrainToVisibleFrame)

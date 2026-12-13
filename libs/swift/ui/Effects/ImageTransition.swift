@@ -341,12 +341,6 @@ extension Shader.Argument {
     internal static func workingColors(_ colors: SIMD4<Float>...) -> Self { .colorArray([Color(.sRGBLinear, white: 0.5)] + colors.map(EffectContext.color(inLinearDisplayP3:))) }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
 public enum RenderedImageTransition: Sendable {
     public struct Aperture: Equatable, Sendable {
         public let blades: Int
@@ -414,6 +408,10 @@ extension EffectBudget {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
 
 private func bokehPyramid(_ source: any MTLTexture, format: UInt8, radius: CGFloat, graph: inout PassGraph) throws(MetalPipelineError) -> (texture: any MTLTexture, format: UInt8) {
     let footprint = min(max(1, radius / 5), CGFloat(max(source.width, source.height)))

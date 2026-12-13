@@ -753,8 +753,10 @@ public final class ScrollToken: Sendable {
                 x: style.axes.contains(.horizontal) ? target.midX - visible.width / 2 : visible.minX, y: style.axes.contains(.vertical) ? target.midY - visible.height / 2 : visible.minY)
             let destination = insetClipView.constrainBoundsRect(CGRect(origin: origin, size: visible.size)).origin
             stopResidualMotion()
-            (visible.origin == destination ? nil : destination).map {
-                insetClipView.scroll(to: $0)
+            switch destination {
+            case visible.origin: break
+            default:
+                insetClipView.scroll(to: destination)
                 reflectScrolledClipView(insetClipView)
             }
             let revealed = insetClipView.bounds.intersects(target)
@@ -1144,7 +1146,7 @@ private struct ScrollHostRepresentable<Content: View, LeadingGutter: View, Trail
             }
         }
 
-        // An unconstrained fittingSize uses the ideal line count, clipping rows that wrap at the actual viewport width
+        /// Measures at the viewport width, as an unconstrained `fittingSize` uses the ideal line count and clips rows that wrap at that width
         func height(for width: CGFloat) -> CGFloat? {
             guard width.isFinite, width > 0 else { return nil }
             return document?.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height

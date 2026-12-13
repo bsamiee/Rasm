@@ -41,7 +41,7 @@ private struct PreparedRenderCommand: Sendable {
     let arguments: [(stage: Pass.RenderCommand.Stage, bindings: ReflectedArguments)]
 
     func encode(tables: [(any MTL4ArgumentTable)?], label: String, into scope: inout RenderPassScope) throws(MetalPipelineError) {
-        let usages = arguments.flatMap { $0.bindings.usages }
+        let usages = arguments.flatMap(\.bindings.usages)
         scope.setRenderPipelineState(pipeline)
         scope.setDepthStencilState(depthStencil)
         zip(arguments, tables).forEach { argument, table in scope.setArgumentTable(table, atStages: argument.stage.stages.table) }
@@ -522,7 +522,7 @@ public final class Renderer: Sendable {
             let bound = try ReflectedArguments(bindings, arguments: command.sharedArguments, stages: stage.stages.hazards, label: label, device: device, overriding: command.stageArguments[stage])
             return (stage: stage, bindings: bound)
         }
-        let usages = arguments.flatMap { $0.bindings.usages }
+        let usages = arguments.flatMap(\.bindings.usages)
         try PassResourceUsage.validateTextureBindings(usages, label: label)
         try PassGraph.require(
             !StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), usages.flatMap(\.storageRegions)), subject: label, message: "Draw resources overlap a render attachment")

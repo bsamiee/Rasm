@@ -141,29 +141,6 @@ public struct Theme: Equatable, Sendable {
     }
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-extension EnvironmentValues {
-    @Entry package var configuredTheme: Theme = .system
-    @Entry public var themeAccent: AdaptiveColor?
-    @Entry var systemColors: Palette.SystemColors?
-
-    public var theme: Theme {
-        get {
-            var effective = configuredTheme
-            effective.colors.systemColors = systemColors
-            effective.colors.scopedAccent = themeAccent
-            return effective
-        }
-        set {
-            var configured = newValue
-            configured.colors.systemColors = nil
-            configured.colors.scopedAccent = nil
-            configuredTheme = configured
-        }
-    }
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor @Observable private final class SystemColorObserver {
@@ -199,6 +176,27 @@ extension EnvironmentValues {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+extension EnvironmentValues {
+    @Entry package var configuredTheme: Theme = .system
+    @Entry public var themeAccent: AdaptiveColor?
+    @Entry var systemColors: Palette.SystemColors?
+
+    public var theme: Theme {
+        get {
+            var effective = configuredTheme
+            effective.colors.systemColors = systemColors
+            effective.colors.scopedAccent = themeAccent
+            return effective
+        }
+        set {
+            var configured = newValue
+            configured.colors.systemColors = nil
+            configured.colors.scopedAccent = nil
+            configuredTheme = configured
+        }
+    }
+}
 
 private struct SystemColorHost: ViewModifier { func body(content: Content) -> some View { content.environment(\.systemColors, SystemColorObserver.shared.colors) } }
 

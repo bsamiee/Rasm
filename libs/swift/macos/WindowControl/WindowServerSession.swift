@@ -177,7 +177,7 @@ struct WindowServerSession: Sendable {
         try await confirmActivation(subject: "focus window \(windowID)", policy: policy, clock: clock) { remaining async throws(WindowServerError) in
             switch await Self.isFrontmost(pid) {
             case true:
-                return switch try await self.focusedWindow(of: pid, remaining: remaining) {
+                return switch try await focusedWindow(of: pid, remaining: remaining) {
                 case windowID: await Self.isFrontmost(pid)
                 default: false
                 }
