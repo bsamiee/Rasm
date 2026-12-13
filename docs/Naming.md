@@ -36,7 +36,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
 - Files take the name of the type they hold (`RenderQueue.cs`)
 - ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rasm_rhino_status.done`)
-- `.config/patches/ClangSharp.patch` prefixes `@` to C# keyword enum members, as ClangSharp does for fields (`rasm_rhino_primitive_kind.@object`)
+- `.config/patches/dotnet/ClangSharp.patch` prefixes `@` to C# keyword enum members as to fields (`rasm_rhino_primitive_kind.@object`)
 
 ## [03]-[CPP]
 

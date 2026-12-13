@@ -131,7 +131,7 @@ Ecosystem details where a host or tool decides:
 - `.config/xcode/xcode.xcconfig` sets `COMPILATION_CACHE_ENABLE_CACHING`, and apps include `.config/xcode/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
-- Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
+- Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/dotnet/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 
 ## [05]-[COMMANDS]
