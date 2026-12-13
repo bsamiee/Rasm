@@ -68,8 +68,13 @@ const noTwoPassArray = Rule.make(import.meta.url, {
             const method = callee.type === 'MemberExpression' && !node.optional && !callee.optional ? Nodes.key(callee) : undefined;
             const inner = callee.type === 'MemberExpression' && (method === 'map' || method === 'filter') ? Nodes.unwrap(callee.object) : undefined;
             const first = inner?.type === 'CallExpression' && !inner.optional && inner.callee.type === 'MemberExpression' && !inner.callee.optional ? inner.callee : undefined;
-            const [callback] = node.arguments;
-            const needsArray = Nodes.isCallable(callback) && (callback.params.length >= 3 || callback.params.some((param) => param.type === 'RestElement'));
+            const needsArray =
+                first !== undefined &&
+                inner?.type === 'CallExpression' &&
+                [inner, node].some(({ arguments: args }) => {
+                    const [callback] = args;
+                    return args.length !== 1 || (Nodes.isCallable(callback) && (callback.params.length >= 3 || callback.params.some((param) => param.type === 'RestElement')));
+                });
             const eager = first !== undefined && !needsArray && Nodes.key(first) === (method === 'map' ? 'filter' : 'map') && Scopes.array(sourceCode, first.object);
             const member = Members.of(sourceCode, callee.type === 'CallExpression' && node.arguments.length === 1 ? callee.callee : callee);
             const mapped = member?.module === 'Array' && member.name === 'map';

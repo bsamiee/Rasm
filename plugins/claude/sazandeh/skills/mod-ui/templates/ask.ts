@@ -2,7 +2,7 @@ import { mount } from '@rasm/claude-harness/mount';
 import type { Element } from '@rasm/claude-harness/session/element';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
-import { Context, Duration, Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
+import { Cause, Context, Duration, Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ function register(on: On) {
                                   }),
                               ),
                               Effect.ensuring(held(Option.none())),
-                              Effect.catch((error) => Effect.as(Effect.logWarning('ask failed', error).pipe(Effect.annotateLogs({ url: e.url })), Option.some('question not asked'))),
+                              Effect.catch((error) => Effect.as(Effect.logWarning('ask failed', Cause.fail(error)).pipe(Effect.annotateLogs({ url: e.url })), Option.some('question not asked'))),
                           );
                           return yield* Option.match(refused, { onNone: () => next(e), onSome: (reason) => Effect.succeed({ deny: `WebFetch ${e.url}: refused, ${reason}` }) });
                       })

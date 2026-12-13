@@ -233,7 +233,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                     (Pattern::Variant { adt, variant, required: true }, Some(Pattern::Variant { adt: owner, variant: selected, required: true })) =>
                                         owner == adt && selected != variant,
                                     (Pattern::Scalar(ty, value), Some(Pattern::Scalar(other_ty, other))) => ty == other_ty && value != other,
-                                    (Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(_), _) => false,
+                                    (Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(_), Some(Pattern::Variant { .. } | Pattern::Scalar(..) | Pattern::CatchAll(_)) | None) => false,
                                 }))
                     });
                     let adt = enums.try_fold(None, |first, &(_, _, adt)| (!adt.variant_list_has_applicable_non_exhaustive()).then_some(first.or(Some(adt))))??;

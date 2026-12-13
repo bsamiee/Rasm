@@ -6,6 +6,8 @@
 
 `update`, `view`, `head`, and `parts` also run on the server and in tests. Read their model and props, and pass clock, randomness, and network results through messages or input values. Browser work belongs in an event handler, `Mount.make`, `HtmlCommand`, or `HtmlSubscription`. A component defined in a callback or factory creates a new component on each run, so components and constant keymaps (`HtmlKeyboard.shortcuts`) sit at module scope.
 
+Timers, listeners and network clients need a host lifetime. Starting an Effect with a runner at the end of a pipe also performs work during rendering.
+
 ## [02]-[REFUSED]
 
 ```ts

@@ -1,7 +1,7 @@
 import { setInitializer } from '@effect/platform-cloudflare/CloudflareDurableObjects';
 import { ATTR_FAAS_CRON, ATTR_FAAS_INVOCATION_START_TIME, ATTR_FAAS_TRIGGER, ATTR_MESSAGING_DESTINATION_NAME, ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_TYPE, FAAS_TRIGGER_VALUE_TIMER, MESSAGING_OPERATION_TYPE_VALUE_PROCESS } from '@opentelemetry/semantic-conventions/incubating';
 import { env } from 'cloudflare:workers';
-import { ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope } from 'effect';
+import { Cause, ConfigProvider, Context, DateTime, Deferred, Duration, Effect, Exit, Function, Layer, Option, Predicate, Record, References, Scheduler, Schema, Scope } from 'effect';
 import { HttpEffect, HttpMiddleware, HttpRouter, HttpServer, type HttpServerRequest, type HttpServerResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
 
@@ -154,7 +154,7 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                             (message) =>
                                 Schema.decodeUnknownEffect(queue.schema)(message.body).pipe(
                                     Effect.matchEffect({
-                                        onFailure: (error) => Effect.logError(error).pipe(Effect.andThen(Effect.scoped(queue.onDecodeError?.(error, message) ?? Effect.sync(() => message.ack())))),
+                                        onFailure: (error) => error.pipe(Cause.fail, Effect.logError, Effect.andThen(Effect.scoped(queue.onDecodeError?.(error, message) ?? Effect.sync(() => message.ack())))),
                                         onSuccess: (body) => queue.work(body, { id: message.id, attempts: message.attempts, timestamp: message.timestamp, queue: batch.queue, ack: () => message.ack(), retry: (options) => message.retry(options) }).pipe(Effect.scoped, Effect.andThen(Effect.sync(() => message.ack()))),
                                     }),
                                     Effect.catchCause((cause) => Effect.logError(cause).pipe(Effect.andThen(Effect.sync(() => message.retry())))),

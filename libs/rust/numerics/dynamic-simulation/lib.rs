@@ -10,9 +10,9 @@ use std::path::PathBuf;
 #[cfg(feature = "ode")]
 use diffsol::DiffsolError;
 #[cfg(feature = "ode")]
-use faer::sparse::{CreationError, linalg::LltError};
+use either::Either;
 #[cfg(feature = "ode")]
-use itertools::Either;
+use faer::sparse::{CreationError, linalg::LltError};
 use itertools::Itertools as _;
 use nalgebra::DMatrix;
 use nonempty_collections::NEVec;

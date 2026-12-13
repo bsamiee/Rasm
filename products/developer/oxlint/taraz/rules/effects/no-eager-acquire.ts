@@ -5,6 +5,7 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const ACQUIRE = { Effect: ['acquireDisposable', 'acquireRelease', 'acquireUseRelease'] };
 const OPEN = new Map([
     ['fs', ['open', 'openSync', 'opendir', 'opendirSync', 'watch']],
     ['fs/promises', ['open', 'opendir']],
@@ -22,12 +23,15 @@ const noEagerAcquire = Rule.make(import.meta.url, {
     type: 'problem',
     description: 'Report creation of a scoped resource before its acquisition Effect runs',
     messages: {
+        escape: 'This resource opens before the Effect runs and has no release here. Acquire it lazily in its owning scope',
         eager: 'Acquisition starts after this resource opens. Open it with `Effect.sync`, `Effect.try`, or `Effect.tryPromise` inside acquisition.',
     },
     check: {
         Program: (_, { sourceCode }) =>
-            Members.uses(sourceCode, { Effect: ['acquireDisposable', 'acquireRelease', 'acquireUseRelease'] }).flatMap((member) => {
-                const acquire = Scopes.origin(sourceCode, Nodes.call(member)?.arguments[0]);
+            Members.uses(sourceCode, { Effect: [...ACQUIRE.Effect, 'succeed'] }).flatMap((member) => {
+                const direct = Members.isCore(sourceCode, member, { Effect: ['succeed'] });
+                const call = Nodes.call(member);
+                const acquire = direct ? call : Scopes.origin(sourceCode, call?.arguments[0]);
                 const callee = Nodes.head(acquire);
                 const argument = acquire?.type === 'CallExpression' ? acquire.arguments[0] : undefined;
                 const immediate = Members.is(sourceCode, callee, { Effect: ['succeed'] });
@@ -38,7 +42,9 @@ const noEagerAcquire = Rule.make(import.meta.url, {
                 const resource = constructor || origin?.type === 'CallExpression' ? Scopes.origin(sourceCode, origin.callee) : undefined;
                 const imported = Scopes.builtin(sourceCode, resource);
                 const opens = (imported !== undefined && OPEN.get(imported.source)?.includes(imported.name) === true) || (constructor && resource !== undefined && (HOSTS.some((name) => Scopes.isGlobal(sourceCode, resource, name)) || Members.is(sourceCode, member, { Effect: ['acquireDisposable'] })));
-                return value !== undefined && (immediate || (callback !== undefined && origin !== undefined && !Nodes.contains(callback, origin))) && opens ? [{ node: value, messageId: 'eager' }] : [];
+                const standalone = direct && call !== undefined && value === origin && !Scopes.uses(sourceCode, call).some(({ parent }) => parent?.type === 'CallExpression' && Members.isCore(sourceCode, parent.callee, ACQUIRE));
+                const eager = direct ? standalone : immediate || (callback !== undefined && origin !== undefined && !Nodes.contains(callback, origin));
+                return value !== undefined && eager && opens ? [{ node: value, messageId: direct ? 'escape' : 'eager' }] : [];
             }),
     },
 });

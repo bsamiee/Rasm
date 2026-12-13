@@ -37,7 +37,7 @@ const Typesetting = {
         yield* Effect.forEach(Record.toEntries(source.files ?? {}), ([path, bytes]) => Effect.try({ try: () => compiler.mapShadow(join(workspace, path), buffer(bytes)), catch: PdfError.from({ _tag: 'Engine', engine: 'typst' }, path) }), { discard: true });
         const compiled = yield* Effect.try({ try: () => compiler.compile({ mainFileContent: source.main, ...Struct.pick(source, ['inputs']) }), catch: PdfError.from({ _tag: 'Engine', engine: 'typst' }, 'Typst source') });
         yield* Option.fromNullOr(compiled.takeWarnings()).pipe(
-            Option.map((warnings) => Effect.logWarning('Typst source', compiler.fetchDiagnostics(warnings))),
+            Option.map((warnings) => Effect.logWarning('Typst source').pipe(Effect.annotateLogs({ warnings: compiler.fetchDiagnostics(warnings) }))),
             Effect.transposeOption,
         );
         const document = yield* Option.match(Option.fromNullOr(compiled.takeDiagnostics()), {

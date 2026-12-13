@@ -15,31 +15,29 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
 
     [Fact]
     public void ModeKeyTechnicalComputesBitMasksColorsAndThicknesses() {
-        Color edgeColor = Color.FromArgb(12, 34, 56);
-        Seq<TechnicalStyle> styles = [
+        Color edge = Color.FromArgb(12, 34, 56);
+        Color intersection = Color.FromArgb(90, 80, 70);
+        HashMap<ModeKey, ModeValue> keys = ModeKey.Technical([
             new(TechnicalLine.Hidden, None, 1),
-            new(TechnicalLine.Edges, Some(edgeColor), 3),
-            new(TechnicalLine.Intersections, Some(Color.FromArgb(90, 80, 70)), 2),
-        ];
+            new(TechnicalLine.Edges, Some(edge), 3),
+            new(TechnicalLine.Intersections, Some(intersection), 2),
+        ]);
 
-        HashMap<ModeKey, ModeValue> keys = ModeKey.Technical(styles);
-        Assert.Equal(Some<ModeValue>(new ModeValue.Whole(1 | 2 | 32)), keys.Find(new ModeKey(@"Objects\Technical", "TechnicalMask")));
-        Assert.Equal(Some<ModeValue>(new ModeValue.Whole(2 | 32)), keys.Find(new ModeKey(@"Objects\Technical", "TechnicalUsageMask")));
-        Assert.Equal(Some<ModeValue>(new ModeValue.Colour(edgeColor)), keys.Find(new ModeKey(@"Objects\Technical", "TEColor")));
-        Assert.Equal(Some<ModeValue>(new ModeValue.Whole(3)), keys.Find(new ModeKey(@"Objects\Technical", "TEThickness")));
-        Assert.Equal(None, keys.Find(new ModeKey(@"Objects\Technical", "THColor")));
+        Assert.Equal(HashMap<ModeKey, ModeValue>(
+            (new(@"Objects\Technical", "TechnicalMask"), new ModeValue.Whole(1 | 2 | 32)),
+            (new(@"Objects\Technical", "TechnicalUsageMask"), new ModeValue.Whole(2 | 32)),
+            (new(@"Objects\Technical", "THThickness"), new ModeValue.Whole(1)),
+            (new(@"Objects\Technical", "TEColor"), new ModeValue.Colour(edge)),
+            (new(@"Objects\Technical", "TEThickness"), new ModeValue.Whole(3)),
+            (new(@"Objects\Technical", "TIColor"), new ModeValue.Colour(intersection)),
+            (new(@"Objects\Technical", "TIThickness"), new ModeValue.Whole(2))), keys);
     }
 
     // --- [MODE_VALUE_CODECS]
 
     [Fact]
-    public async Task ModeValueFormatsAndHoldsEveryCaseIncludingPackagedPaths() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string asset = Path.Combine(folder.FullName, "env.hdr");
-        await File.WriteAllTextAsync(asset, "hdr", TestContext.Current.CancellationToken);
-        FolderPath package = FolderPath.Of(folder.FullName).ThrowIfFail();
+    public void ModeValuesRoundTripTheirDisplayText() {
         Guid id = new(0x1e2fd83fu, 0xa0dc, 0x4b2e, 0x9d, 0x26, 0x49, 0xa8, 0xdb, 0xef, 0xce, 0x6f);
-
         Seq<(ModeValue Value, string Host)> values = [
             (new ModeValue.Flag(Value: true), "y"),
             (new ModeValue.Flag(Value: false), "n"),
@@ -51,64 +49,66 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
             (new ModeValue.Id(id), "1e2fd83f-a0dc-4b2e-9d26-49a8dbefce6f"),
             (new ModeValue.Vector(new Vector3d(1.5, -2.25, 3.75)), "1.5,-2.25,3.75"),
             (new ModeValue.Text("Technical Matte"), "Technical Matte"),
-            (new ModeValue.Packaged("env.hdr"), asset),
         ];
 
-        Assert.All(values, row => {
-            Assert.Equal(row.Host, row.Value.Formatted(Some(package)).ThrowIfFail());
-            Assert.True(row.Value.Holds(row.Host, Some(package)));
+        Assert.All(values, static row => {
+            Assert.Equal(row.Host, row.Value.Formatted(None).ThrowIfFail());
+            Assert.True(row.Value.Holds(row.Host, None));
         });
-
-        Assert.False(new ModeValue.Flag(Value: true).Holds("maybe", Some(package)));
-        Assert.False(new ModeValue.Whole(10).Holds("10.5", Some(package)));
-        Assert.True(new ModeValue.Whole(10).Holds("10.0", Some(package)));
-        _ = Expect.FailedReason(new ModeValue.Packaged("missing.hdr").Formatted(Some(package)), RhinoReason.Missing);
+        Assert.False(new ModeValue.Flag(Value: true).Holds("maybe", None));
+        Assert.False(new ModeValue.Whole(10).Holds("10.5", None));
+        Assert.True(new ModeValue.Whole(10).Holds("10.0", None));
     }
 
+    [Fact]
+    public async Task PackagedPathsResolveOnlyExistingAssets() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        Option<FolderPath> package = Some(FolderPath.Of(folder.FullName).ThrowIfFail());
+        ModeValue.Packaged value = new("env.hdr");
+        string asset = Path.Join(folder.FullName, value.Path);
+        _ = Expect.FailedReason(value.Formatted(package), RhinoReason.Missing);
+        await File.WriteAllTextAsync(asset, "hdr", TestContext.Current.CancellationToken);
+        Assert.Equal(asset, value.Formatted(package).ThrowIfFail());
+        Assert.True(value.Holds(asset, package));
+        Assert.False(value.Holds(value.Path, package));
+    }
+
+    public static TheoryData<string> InvalidColours => [
+        .. Seq("-1", "256", "NaN", "Infinity", "-Infinity")
+            .Bind(static channel => Seq($"{channel},20,30", $"10,{channel},30", $"10,20,{channel}")),
+        "10.5,20,30", "10,20.5,30", "10,20,30.5",
+    ];
+
     [Theory]
-    [InlineData("-1,20,30")]
-    [InlineData("256,20,30")]
-    [InlineData("10,-1,30")]
-    [InlineData("10,256,30")]
-    [InlineData("10,20,-1")]
-    [InlineData("10,20,256")]
-    [InlineData("10.5,20,30")]
-    [InlineData("10,20.5,30")]
-    [InlineData("10,20,30.5")]
-    [InlineData("NaN,20,30")]
-    [InlineData("10,Infinity,30")]
+    [MemberData(nameof(InvalidColours))]
     public void ModeValueColourRejectsNonByteChannelsWithoutThrowing(string host)
         => Assert.False(new ModeValue.Colour(Color.FromArgb(10, 20, 30)).Holds(host, None));
 
     // --- [MODE_TABLE_INI]
 
     [Fact]
-    public void ModeTableIniRoundTripsAndComputesOwnedSinceCoversAndHolds() {
+    public void IniRoundTripPreservesMetadataButOnlyOwnedSettingsAffectCoverage() {
         FolderPath package = FolderPath.Of(Path.GetTempPath()).ThrowIfFail();
         Guid modeId = Guid.NewGuid();
+        ModeKey width = new(@"Objects\Lines", "LineWidth");
         HashMap<ModeKey, ModeValue> declared = HashMap<ModeKey, ModeValue>(
             (ModeKey.s_englishName, new ModeValue.Text("Drafting")),
             (ModeKey.s_order, new ModeValue.Whole(0)),
             (ModeKey.s_derivedFrom, new ModeValue.Id(modeId)),
             (new ModeKey(@"Objects\Shading", "ShadeObjects"), new ModeValue.Flag(Value: true)),
-            (new ModeKey(@"Objects\Lines", "LineWidth"), new ModeValue.Whole(2)));
+            (width, new ModeValue.Whole(2)));
 
         ModeTable table = ModeTable.Of(declared, Some(package)).ThrowIfFail();
-        ModeTable reparsed = ModeTable.Parse(table.Rendered(modeId));
-        Assert.Equal(table, reparsed);
-
-        ModeTable owned = table.Owned;
-        Assert.False(owned.Rows.ContainsKey(ModeKey.s_order));
-        Assert.False(owned.Rows.ContainsKey(ModeKey.s_derivedFrom));
-        Assert.True(owned.Rows.ContainsKey(ModeKey.s_englishName));
-        Assert.True(table.Covers(owned));
+        Assert.Equal(table, ModeTable.Parse(table.Rendered(modeId)));
+        Assert.Equal(table.Rows.Remove(ModeKey.s_order).Remove(ModeKey.s_derivedFrom), table.Owned.Rows);
+        Assert.True(table.Covers(table.Owned));
         Assert.False(table.Covers(ModeTable.Unconfigured));
-        Assert.True(table.Holds(owned, declared, package));
+        Assert.True(table.Holds(table.Owned, declared, package));
 
-        ModeTable edited = table.With(new ModeTable(HashMap((new ModeKey(@"Objects\Lines", "LineWidth"), "4"))));
-        ModeTable diff = edited.Since(table);
-        Assert.Equal(HashMap((new ModeKey(@"Objects\Lines", "LineWidth"), "4")), diff.Rows);
-        Assert.False(edited.Covers(owned));
-        Assert.False(edited.Holds(owned, declared, package));
+        ModeTable edited = table.With(new(HashMap((width, "4"))));
+        ModeTable renamed = edited.With(new(HashMap((ModeKey.s_order, "5"), (ModeKey.s_englishName, "Ink"))));
+        Assert.Equal(HashMap((width, "4")), renamed.Since(table).Rows);
+        Assert.False(edited.Covers(table.Owned));
+        Assert.False(edited.Holds(table.Owned, declared, package));
     }
 }

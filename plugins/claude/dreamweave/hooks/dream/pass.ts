@@ -3,7 +3,7 @@ import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { ProcessTree } from '@rasm/process/tree';
 import type { Args, EventResult, Frozen } from 'claude-code';
-import { Array, DateTime, Duration, Effect, Match, Number, Option, Path, Record, Schema, Struct } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Match, Number, Option, Path, Record, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { DreamProbes } from '#/hooks/dream/probes';
 import { Activity } from '#/hooks/state/activity';
@@ -145,7 +145,7 @@ const dreamPass = {
             const intervalMs = Duration.toMillis(Duration.hours(config.dream_interval_hours));
             return config.dream_enabled && interactive && !busy && now - state.lastDreamMs >= intervalMs && state.sessionIds.length >= config.dream_min_sessions;
         },
-        Effect.tapError((error) => Effect.logWarning('dream eligibility unread', error)),
+        Effect.tapError((error) => Effect.logWarning('dream eligibility unread', Cause.fail(error))),
         Effect.orElseSucceed(() => false),
     ),
     runAutoDream: (folder: string) =>

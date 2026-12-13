@@ -3,7 +3,8 @@ use core::num::NonZero;
 use core::time::Duration;
 
 use bounded_integer::BoundedU32;
-use itertools::{Either, Itertools as _};
+use either::Either;
+use itertools::Itertools as _;
 use nalgebra::DVector;
 use nlopt::{Algorithm, FailState, MObjFn, Nlopt, ObjFn, OptResult, Target};
 use nonempty_collections::{NEBTreeMap, NEVec};

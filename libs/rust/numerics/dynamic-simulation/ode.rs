@@ -1,11 +1,11 @@
 use core::iter;
 
-use diffsol::matrix::MatrixRef;
 use diffsol::{
     AdjointOdeSolverMethod, CheckpointingPath, Context as _, DefaultDenseMatrix, DefaultSolver, DenseMatrix, DiffsolError, NonLinearOp as _, OdeEquations, OdeEquationsAdjoint, OdeEquationsImplicit,
     OdeEquationsImplicitAdjoint, OdeEquationsImplicitSens, OdeSolverMethod, OdeSolverProblem, OdeSolverState, OdeSolverStopReason, SensitivitiesOdeSolverMethod, Vector, VectorRef, VectorView as _,
     VectorViewMut as _,
 };
+use diffsol_la::matrix::MatrixRef;
 use itertools::Itertools as _;
 use nalgebra::{DMatrix, DMatrixView};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};

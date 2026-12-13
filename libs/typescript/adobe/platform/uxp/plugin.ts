@@ -3,7 +3,7 @@ import { HostObject } from '@rasm/object-model/host-object';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
 import uxp, { entrypoints } from 'adobe:uxp';
-import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, FiberSet, Function, flow, Layer, Logger, ManagedRuntime, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Stream } from 'effect';
+import { Array, Cause, Clock, Context, Duration, Effect, Fiber, FiberMap, FiberSet, Function, flow, Layer, Logger, ManagedRuntime, Path, PlatformError, Predicate, Record, Schema, Scope, ScopedRef, Stream, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { Socket } from 'effect/socket';
 import { UxpHost } from '#/host';
@@ -95,7 +95,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
             const services = startup.pipe(Layer.provideMerge(layer), Layer.provideMerge([Layer.succeed(UxpPlugin, manifest), Layer.provide(OtlpTelemetry.layerFromConfig({ resource: { serviceName: manifest.id } }), FetchHttpClient.layer)]), Layer.provideMerge(Layer.succeedContext(hostServices)));
             const runtime = yield* Effect.acquireRelease(
                 Effect.sync(() => ManagedRuntime.make(services)),
-                (held) => Effect.promise(() => held.dispose()),
+                Struct.get('disposeEffect'),
             );
             const runPanel = <X>(effect: Effect.Effect<unknown, X, Services>): Promise<void> => runtime.runPromise(effect.pipe(logFailure, Effect.asVoid));
             const [commandHandlers, panelHandlers] = yield* Effect.all([

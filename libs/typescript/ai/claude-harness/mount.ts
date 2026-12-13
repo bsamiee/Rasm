@@ -263,7 +263,7 @@ function serveEntry<R, S, N extends NonStreamingEvent>(
         startRuntime($, state).runtime,
         entry.run(e, initial).pipe(
             Effect.mapError((failure) => (isHarnessError(failure) ? failure : HarnessError.of({ _tag: 'Failed', event: next.event }, next.event, failure))),
-            Predicate.isFunction(onError) ? Effect.catch((error) => (MutableRef.get(called) ? Effect.fail(error) : Effect.logWarning(`${next.event} hook failed`, error).pipe(Effect.as(onError(e, error))))) : Function.identity,
+            Predicate.isFunction(onError) ? Effect.catch((error) => (MutableRef.get(called) ? Effect.fail(error) : Effect.logWarning('hook failed', Cause.fail(error)).pipe(Effect.annotateLogs({ event: next.event }), Effect.as(onError(e, error))))) : Function.identity,
         ),
         next.signal,
     );

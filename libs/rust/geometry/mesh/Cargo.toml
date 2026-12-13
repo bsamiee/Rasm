@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Mesh solids: import with repair, extrusion, hulls, booleans, sections, reduction, and measures"
 
+[package.metadata.cargo-shear]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

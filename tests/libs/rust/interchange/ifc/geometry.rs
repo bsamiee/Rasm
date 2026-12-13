@@ -53,13 +53,13 @@ fn usd_row_vector_transform_mesh_and_curve_are_encoded_in_wire_coordinates() -> 
     assert_abs_diff_eq!((moved - Point3::new(7.0, 22.0, 34.0)).norm(), 0.0, epsilon = 1.0e-12);
     let triangles = match &mesh.shape {
         Shape::Mesh(value) => Ok(value),
-        _ => Err(Failure::Missing(Missing::Mesh)),
+        Shape::Curve(_) | Shape::Points(_) => Err(Failure::Missing(Missing::Mesh)),
     }?;
     assert_eq!(triangles.vertices(), &[Vector::ZERO, Vector::new(1.0, 0.0, 0.0), Vector::new(0.0, 1.0, 0.0)]);
     assert_eq!(triangles.indices(), &[[0, 1, 2]]);
     let polyline = match &curve.shape {
         Shape::Curve(value) => Ok(value),
-        _ => Err(Failure::Missing(Missing::Curve)),
+        Shape::Mesh(_) | Shape::Points(_) => Err(Failure::Missing(Missing::Curve)),
     }?;
     assert_eq!(polyline.vertices(), &[Vector::ZERO, Vector::new(2.0, 0.0, 0.0), Vector::new(2.0, 2.0, 0.0)]);
     assert_eq!(polyline.indices(), &[[0, 1], [1, 2]]);
@@ -85,7 +85,7 @@ fn base64_points_decode_little_endian_float32_positions_and_colors(#[case] data_
     let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SinglePointsInstance))?;
     let pts = match &instance.shape {
         Shape::Points(value) => Ok(value),
-        _ => Err(Failure::Missing(Missing::ShapePoints)),
+        Shape::Mesh(_) | Shape::Curve(_) => Err(Failure::Missing(Missing::ShapePoints)),
     }?;
     assert_eq!(**pts, Points::Colored(vec![(Point3::new(1.0, 2.0, 3.0), color::OpaqueColor::new([1.0, 0.5, 0.0])), (Point3::new(4.0, 5.0, 6.0), color::OpaqueColor::new([0.0, 1.0, 0.25])),]));
     Ok(())
@@ -116,7 +116,7 @@ fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::Da
     let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SinglePcdInstance))?;
     let pts = match &instance.shape {
         Shape::Points(value) => Ok(value),
-        _ => Err(Failure::Missing(Missing::PcdPoints)),
+        Shape::Mesh(_) | Shape::Curve(_) => Err(Failure::Missing(Missing::PcdPoints)),
     }?;
     let colored = match pts.as_ref() {
         Points::Colored(value) => Ok(value),

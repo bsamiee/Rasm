@@ -2,6 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Document.Files;
 using Rasm.Testing;
 using Xunit;
+using static NodaTime.Duration;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
@@ -54,24 +55,23 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     public void OutputConventionComposeAndVersionOfRoundTripAcrossVersions() {
         OutputConvention convention = OutputConvention.Default;
         NamePart stem = NamePart.Validated("scene").ThrowIfFail();
-        Seq<NamePart> scope = [NamePart.Validated("cam1").ThrowIfFail()];
-        Seq<NamePart> parts = [NamePart.Validated("beauty").ThrowIfFail()];
-        FileExtension extension = FileExtension.Validated(".exr").ThrowIfFail();
+        OutputName first = new(
+            [NamePart.Validated("cam1").ThrowIfFail()], new OutputVersioning.Pinned(OutputVersion.MinValue),
+            [NamePart.Validated("beauty").ThrowIfFail()], Some(SequenceNumber.MinValue), FileExtension.Validated(".exr").ThrowIfFail());
 
-        Assert.Equal(None, convention.VersionOf(stem, scope, "unrelated_v001.exr"));
-        Gen.Int[1, 9999].Select(Gen.Int[0, 999]).Sample((versionNumber, frameNumber) => {
+        Assert.Equal("scene_cam1_v001_beauty.0000.exr", convention.Compose(stem, first, Some(OutputVersion.MinValue)));
+        Assert.Equal(None, convention.VersionOf(stem, first.Scope, "unrelated_v001.exr"));
+        Gen.Int[1, 9999].Select(Gen.Int[0, 9999]).Sample((versionNumber, frameNumber) => {
             OutputVersion version = OutputVersion.Validated(versionNumber).ThrowIfFail();
             SequenceNumber sequence = SequenceNumber.Validated(frameNumber).ThrowIfFail();
-            OutputName name = new(scope, new OutputVersioning.Pinned(version), parts, Some(sequence), extension);
-
-            string composed = convention.Compose(stem, name, Some(version));
-            Assert.Equal(Some(version), convention.VersionOf(stem, scope, composed));
+            OutputName name = first with { Version = new OutputVersioning.Pinned(version), Number = Some(sequence) };
+            Assert.Equal(Some(version), convention.VersionOf(stem, name.Scope, convention.Compose(stem, name, Some(version))));
         });
     }
 
     [Fact]
     public void OutputFolderAndStemResolveAbsoluteAndBesideDocumentPaths() {
-        string qualified = Path.Join(Path.GetTempPath(), "rasm-out");
+        string qualified = Path.Join(Path.GetTempPath(), "renders");
         OutputFolder absolute = OutputFolder.Validated(qualified).ThrowIfFail();
         Assert.Equal(qualified, absolute.Of(None).ThrowIfFail());
         Assert.Equal(qualified, absolute.ToValue());
@@ -81,8 +81,9 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
         OutputFolder beside = OutputFolder.Validated("//renders/final").ThrowIfFail();
         Assert.Equal("//renders/final", beside.ToValue());
         _ = Expect.FailedReason(beside.Of(None), RhinoReason.Missing);
-        string docPath = Path.Join(Path.GetTempPath(), "project", "tower.3dm");
-        Assert.Equal(Path.Join(Path.GetTempPath(), "project", "renders", "final"), beside.Of(Some(docPath)).ThrowIfFail());
+        string project = Path.Join(Path.GetTempPath(), "project");
+        string docPath = Path.Join(project, "tower.3dm");
+        Assert.Equal(Path.Join(project, "renders", "final"), beside.Of(Some(docPath)).ThrowIfFail());
 
         Stem docStem = Stem.Validated("").ThrowIfFail();
         Assert.IsType<Stem.DocumentName>(docStem);
@@ -97,32 +98,22 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
     // --- [FILE_PUBLICATION]
 
     [Fact]
-    public async Task FilePublicationEnforcesOverwriteFalseAsTakenAndCleansTempFile() {
+    public async Task FilePublicationPreservesExistingContentUntilOverwriteIsAllowed() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        OutputPath target = OutputPath.Of(Path.Combine(folder.FullName, "sub", "artifact.txt")).ThrowIfFail();
+        OutputPath target = OutputPath.Of(Path.Join(folder.FullName, "sub", "artifact.txt")).ThrowIfFail();
+        Func<FileStream, IO<Unit>> replace = static stream => IO.liftVAsync(env => stream.WriteAsync("replaced"u8.ToArray(), env.Token).ToUnit());
 
-        await FilePublication.Write(target, overwrite: false, static stream => IO.liftAsync(async env => {
-            await stream.WriteAsync("first"u8.ToArray(), env.Token).ConfigureAwait(false);
-            return unit;
-        })).RunAsync(TestContext.Current.CancellationToken);
+        await FilePublication.Write(target, overwrite: false, static stream => IO.liftVAsync(env => stream.WriteAsync("first"u8.ToArray(), env.Token).ToUnit())).RunAsync(token);
+        Assert.Equal("first", await File.ReadAllTextAsync(target, token));
 
-        Assert.Equal("first", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+        _ = await Expect.FailReasonAsync(FilePublication.Write(target, overwrite: false, replace), RhinoReason.Taken);
+        Assert.Equal("first", await File.ReadAllTextAsync(target, token));
+        Assert.Equal((string)target, Assert.Single(Directory.EnumerateFiles(target.Folder)));
 
-        _ = await Expect.FailReasonAsync(
-            FilePublication.Write(target, overwrite: false, static stream => IO.liftAsync(async env => {
-                await stream.WriteAsync("second"u8.ToArray(), env.Token).ConfigureAwait(false);
-                return unit;
-            })),
-            RhinoReason.Taken);
-
-        Assert.Equal("first", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
-        Assert.Empty(Directory.EnumerateFiles(target.Folder, "*.tmp"));
-
-        await FilePublication.Write(target, overwrite: true, static stream => IO.liftAsync(async env => {
-            await stream.WriteAsync("replaced"u8.ToArray(), env.Token).ConfigureAwait(false);
-            return unit;
-        })).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal("replaced", await File.ReadAllTextAsync(target, TestContext.Current.CancellationToken));
+        await FilePublication.Write(target, overwrite: true, replace).RunAsync(token);
+        Assert.Equal("replaced", await File.ReadAllTextAsync(target, token));
+        Assert.Equal((string)target, Assert.Single(Directory.EnumerateFiles(target.Folder)));
     }
 
     [Fact]
@@ -150,32 +141,39 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
 
     [Fact]
     public void ContentKeysNormalizeNegativeZeroAndNanAndSeparateLengthPrefixedFields() {
-        UInt128 posZero = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(0d));
-        UInt128 negZero = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(-0d));
-        Assert.Equal(posZero, negZero);
-
-        UInt128 nanA = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(double.NaN));
-        UInt128 nanB = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Number(BitConverter.Int64BitsToDouble(unchecked((long)0x7ff8_0000_0000_0001UL))));
-        Assert.Equal(nanA, nanB);
-
-        UInt128 splitA = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Text("ab").Text("c"));
-        UInt128 splitB = ContentKeys.Of<NamingAndPublicationTests>(static h => h.Text("a").Text("bc"));
-        Assert.NotEqual(splitA, splitB);
+        Assert.Equal(
+            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(0d)),
+            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(-0d)));
+        Assert.Equal(
+            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(double.NaN)),
+            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Number(BitConverter.Int64BitsToDouble(0x7ff8_0000_0000_0001L))));
+        Assert.NotEqual(
+            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Text("ab").Text("c")),
+            ContentKeys.Of<NamingAndPublicationTests>(static hash => hash.Text("a").Text("bc")));
     }
 
     [Fact]
-    public void ConversionsWholeUniqueAndWithinEnforceExactBoundaries() {
-        Assert.Equal(4, Conversions.Whole(NodaTime.Duration.FromSeconds(2), NodaTime.Duration.FromMilliseconds(500)).ThrowIfFail());
-        Assert.Equal(0, Conversions.Whole(NodaTime.Duration.Zero, NodaTime.Duration.FromSeconds(1)).ThrowIfFail());
-        _ = Expect.FailedReason(Conversions.Whole(NodaTime.Duration.FromSeconds(1), NodaTime.Duration.Zero), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Conversions.Whole(NodaTime.Duration.FromMilliseconds(10), NodaTime.Duration.FromMilliseconds(3)), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Conversions.Whole(NodaTime.Duration.FromSeconds(-1), NodaTime.Duration.FromSeconds(1)), RhinoReason.OutOfRange);
+    public void WholeRequiresAnExactNonnegativeCountThatFitsInAnInteger() {
+        Assert.Equal(4, Conversions.Whole(FromSeconds(2), FromMilliseconds(500)).ThrowIfFail());
+        Assert.Equal(0, Conversions.Whole(Zero, FromSeconds(1)).ThrowIfFail());
+        Assert.Equal(int.MaxValue, Conversions.Whole(FromNanoseconds(int.MaxValue), Epsilon).ThrowIfFail());
+        _ = Expect.FailedReason(Conversions.Whole(FromNanoseconds(int.MaxValue) + Epsilon, Epsilon), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(Conversions.Whole(FromSeconds(1), Zero), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(Conversions.Whole(FromMilliseconds(10), FromMilliseconds(3)), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(Conversions.Whole(FromSeconds(-1), FromSeconds(1)), RhinoReason.OutOfRange);
+    }
 
-        Assert.Equal(Seq("a", "b"), Conversions.Unique(Seq("a", "b"), identity).ThrowIfFail());
+    [Fact]
+    public void UniquePreservesOrderAndRejectsRepeatedKeys() {
+        Assert.Equal(Seq("b", "a"), Conversions.Unique(Seq("b", "a"), identity).ThrowIfFail());
         _ = Expect.FailedReason(Conversions.Unique(Seq("a", "b", "a"), identity), RhinoReason.Repeated);
+    }
 
-        Assert.True(Conversions.Within(0, 3).IsSucc);
-        Assert.True(Conversions.Within(2, 3).IsSucc);
+    [Fact]
+    public void WithinAcceptsOnlyIndicesBelowTheCount() {
+        Assert.Equal(unit, Conversions.Within(0, 3).ThrowIfFail());
+        Assert.Equal(unit, Conversions.Within(2, 3).ThrowIfFail());
+        _ = Expect.FailedReason(Conversions.Within(0, 0), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(Conversions.Within(-1, 3), RhinoReason.OutOfRange);
         _ = Expect.FailedReason(Conversions.Within(3, 3), RhinoReason.OutOfRange);
     }

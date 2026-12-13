@@ -239,9 +239,9 @@ fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, error: Ty<'tcx>
     };
     explanation.into_iter().for_each(|(shown, declared, help)| {
         emit(cx, UNTYPED_ERROR, node, span, format!("error `{shown}` is {}", <&str>::from(untyped)), |diag| {
-            if let Some(declared) = declared {
+            declared.into_iter().for_each(|declared| {
                 diag.span_note(cx.tcx.def_span(declared), "declared here");
-            }
+            });
             diag.help(help);
         });
     });

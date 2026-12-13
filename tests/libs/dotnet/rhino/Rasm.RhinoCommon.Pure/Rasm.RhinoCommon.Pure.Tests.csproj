@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Host-free Tier-0 tests of pure domain models in Rasm.RhinoCommon</Description>
+        <Description>Tests of Rasm.RhinoCommon domain models without launching Rhino</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Runtime Assets">
@@ -21,8 +21,16 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
+    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="QuikGraph" />
     </ItemGroup>
 
     <ItemGroup Label="Testing">

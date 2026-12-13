@@ -51,7 +51,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
         => Assert.Equal(
             [("graph/libs/Core", "graph/apps/App/App.csproj", true, false), ("graph/libs/Shared", "graph/Directory.Build.props", false, true)],
             analyzed.Node("graph/apps/App/App.csproj").References
-                .Select(static reference => (reference.Root, reference.Declared, reference.Linked, reference.Analyzer))
+                .Select(static reference => (reference.Root, reference.Declared, reference.Linked, reference.NamedOutput))
                 .OrderBy(static reference => reference.Root, StringComparer.Ordinal));
 
     [Fact]

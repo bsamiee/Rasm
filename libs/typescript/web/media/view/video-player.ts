@@ -1,5 +1,5 @@
 import { Messages } from '@rasm/web-ui/messages';
-import { Array, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
+import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
@@ -100,7 +100,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                 { concurrency: 'unbounded' },
             ).pipe(
                 Effect.map(() => (node.played.length > 0 ? Message.DeclinedSkin() : Message.LoadedSkin())),
-                Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Message.DeclinedSkin()))),
+                Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.DeclinedSkin()))),
             );
             const hold = Effect.succeed(Component.noop);
             const pause = Effect.sync(() => node.pause()).pipe(Effect.as(Component.noop));
@@ -112,7 +112,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                 catch: MediaError.from({ _tag: 'Unavailable' }, source.src),
             }).pipe(
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
-                Effect.catch((error) => Effect.logInfo(error).pipe(Effect.as(Message.Blocked()))),
+                Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(Message.Blocked()))),
             );
             return Stream.mergeAll<typeof Message.Type | Component.Noop, never, never>(
                 [

@@ -1,5 +1,7 @@
 import { ok } from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Record, Schema } from 'effect';
@@ -229,6 +231,8 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-two-pass-array': {
         valid: [
+            `const rows = [2, 3]; rows.filter((x, i, all) => x !== all[i - 1]).map(f); rows.map(f, owner).filter(keep);`,
+
             `const rows = [1, 2]; rows.filter(active).map((value, i, kept) => value / kept.length);`,
             `const ids = users.values().filter(active).map(id).toArray();`,
             `const query = (stream: Stream) => stream.map(read).filter(ok);`,
@@ -588,11 +592,19 @@ const CASES: Record.ReadonlyRecord<
     },
     'prefer-undefined-or': {
         valid: [
+            `import { Option } from 'effect'; Option.fromNullishOr(value ?? fallback); Option.fromUndefinedOr(value ?? null); function f(undefined) { return Option.fromNullishOr(x ?? undefined); }`,
             `import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));`,
             `import { Option } from 'effect'; const a = Option.match(Option.fromNullishOr(value), { onNone, onSome });`,
             `import { Option } from 'effect'; const a = Option.fromNullishOr(value).pipe(Option.map(project), Option.getOrUndefined);`,
         ],
         invalid: [
+            {
+                code: `import { Option, pipe } from 'effect';\nOption.fromNullishOr(value ?? null);\npipe(input ?? undefined, Option.fromNullishOr);`,
+                errors: [
+                    ['coalesce', 2],
+                    ['coalesce', 3],
+                ],
+            },
             { code: `import { Option } from 'effect';\nconst a = Option.match(Option.fromUndefinedOr(x), { onNone, onSome });`, errors: [['wrapped', 2]] },
             { code: `import { Option } from 'effect';\nconst a = Option.getOrUndefined(Option.fromUndefinedOr(open()));`, errors: [['direct', 2]] },
             { code: `import { Option, pipe } from 'effect';\nconst a = pipe(value, Option.fromNullishOr, Option.getOrUndefined);`, errors: [['nullish', 2]] },
@@ -794,6 +806,11 @@ const CASES: Record.ReadonlyRecord<
     },
     'prefer-tagged-handler': {
         valid: [
+            `import { Effect } from 'effect'; Effect.catchIf(e => e._tag !== 'Missing', fail); Effect.catch(e => { switch (e._tag) { case 1: return step; default: return stop; } });`,
+
+            `import { Effect } from 'effect'; Effect.catch(e => e._tag === 10 ? ok : bad); Effect.catch(e => e.kind === 'x' ? fx : log(e._tag === 'y'));`,
+            `import { Effect } from 'effect'; Effect.catch(e => log(e._tag === 'Missing')); Effect.catch(e => e._tag === 'Busy' && retryable(e) ? retry : fail(e));`,
+            `import { Effect } from 'effect'; Effect.catchIf(e => e._tag === 'Busy' || other._tag === 'Gone', run); Effect.catchIf(e => e._tag === 'A' || e._tag === 'B' && can(e), run); Effect.catchIf(e => e._tag === 1, run);`,
             `import { Effect } from 'effect'; task.pipe(Effect.catchTag('Gone', recover));`,
             `import { Effect } from 'effect'; Effect.catchIf(e => e._tag === 'Read' && e.transient, retry);`,
             `import { Effect } from 'effect'; Effect.catch(e => other._tag === 'Read' ? recover(e) : stop);`,
@@ -801,6 +818,15 @@ const CASES: Record.ReadonlyRecord<
             `const Effect = external; Effect.catch(e => e._tag === 'Read' ? retry : stop);`,
         ],
         invalid: [
+            {
+                code: `import { Effect } from 'effect'; Effect.catch(e => e._tag !== 'Busy' ? Effect.fail(e) : retry);\nEffect.catchIf(e => e.reason._tag === 'Busy' || e.reason._tag === 'Stale', retry);`,
+                errors: [
+                    ['tag', 1],
+                    ['reason', 2],
+                ],
+            },
+
+            { code: `import { Effect } from 'effect'; Effect.catchIf(job, e => e._tag === 'Busy' || 'Gone' === e._tag || e._tag === 'Lost', retry);`, errors: [['tag', 1]] },
             { code: `import { Effect as Fx } from 'effect'; Fx.catch(e => e._tag === 'Read' ? retry : Fx.fail(e));`, errors: [['tag', 1]] },
             { code: `import { catchIf } from 'effect/Effect'; catchIf(e => 'Read' === e['_tag'], retry);`, errors: [['tag', 1]] },
             { code: `import { Effect } from 'effect'; Effect.catch(task, e => e.reason._tag === 'Busy' ? retry : stop);`, errors: [['reason', 1]] },
@@ -809,6 +835,10 @@ const CASES: Record.ReadonlyRecord<
     },
     'prefer-tagged-union': {
         valid: [
+            `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', { kind: S.Literal('one') }), S.TaggedStruct('B', { kind: S.Literal('two') })]).pipe(S.toTaggedUnion('kind'));`,
+            `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', {}), S.TaggedStruct('B', {})]).mapMembers(map);`,
+            `import { Schema as S } from 'effect'; const Fill = S.Union([S.TaggedStruct('A', {}), S.TaggedStruct('B', {})]); S.Union([Fill, branch]).pipe(S.toTaggedUnion('_tag')); const cases = S.Union([S.TaggedStruct('X', {}), S.TaggedStruct('Y', {})]).members;`,
+            `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', {}), S.TaggedStruct('A', { x: S.String })]); S.Union([S.TaggedStruct('A', {}), other]); S.Union([S.TaggedStruct('A', {}), S.TaggedStruct('B', {})], { mode: 'oneOf' }); type Wire = { _tag: 'A' } | { _tag: 'B' };`,
             `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = State.cases.Idle.make({}); State.guards.Idle(x);`,
             `import { Schema, Match } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); Match.when({ _tag: 'Idle' }, done); const raw = { _tag: 'Idle' };`,
             `const State = other.TaggedUnion({ Idle: {} }); const x: typeof State.Type = { _tag: 'Idle' };`,
@@ -817,6 +847,13 @@ const CASES: Record.ReadonlyRecord<
             `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const isIdle = (s: Other) => s._tag === 'Idle';`,
         ],
         invalid: [
+            {
+                code: `import { Schema as S } from 'effect';\nconst Event = S.Union([S.TaggedStruct('Read', { id: S.Number }), S.TaggedStruct('Write', {})]);\ntype Result = { readonly '_tag': 'Left'; readonly value: number } | { readonly _tag: 'Right' };`,
+                errors: [
+                    ['schema', 2],
+                    ['data', 3],
+                ],
+            },
             { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const x = { _tag: 'Idle' } satisfies typeof State.Type;`, errors: [['construct', 1]] },
             { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); const fresh = (): typeof State.Type => ({ _tag: 'Idle' });`, errors: [['construct', 1]] },
             { code: `import { Schema } from 'effect'; const State = Schema.TaggedUnion({ Idle: {} }); function fresh(): typeof State.Type { return { _tag: 'Idle' }; }`, errors: [['construct', 1]] },
@@ -828,6 +865,10 @@ const CASES: Record.ReadonlyRecord<
     },
     'prefer-service-layer': {
         valid: [
+            `import { Context, Layer } from 'effect'; class Job extends Context.Service<Job, Shape>()('Job') { static Live = Layer.build(owned); static Test = this.Live; }`,
+            `import { Context, Layer } from 'effect'; class Logger extends Context.Service<Logger, Shape>()('Logger') { static Live = 'production'; static Test = Logger.Live; static Fake = Layer.succeed(Logger, fake); }`,
+            `import { Effect, Layer, ManagedRuntime, Context } from 'effect'; import { makeStore } from './adapter'; class Store extends Context.Service<Store, Shape>()('Store') { static layer = Layer.succeed(Store, live); static Test = Layer.succeed(Store, fake); } Layer.unwrap(Effect.gen(function* () {return Layer.succeed(Store)(makeStore(host));})).pipe(ManagedRuntime.make);`,
+            `import { Context, Layer } from 'effect'; class Service extends Context.Service<Service, Shape>()('Service') { static layer = Layer.succeed(Service, live); static Test = Other.layer; static mock = () => this.layer.pipe(Layer.provide(fake)); } class Other { static Live = 1; static Test = Other.Live; }`,
             `import { Layer } from '@effect/other'; import { makeStore } from './store'; Layer.effect(Store, makeStore());`,
             `import { Layer } from 'effect'; import { makeItem } from './items'; Layer.succeed(Factory, makeItem);`,
             `import { Effect } from 'effect'; import { makeList } from '#/list'; Effect.succeed(makeList());`,
@@ -835,10 +876,43 @@ const CASES: Record.ReadonlyRecord<
             `import { makeStore } from './store'; const build = Layer.effect(Store, makeStore());`,
         ],
         invalid: [
+            { code: `import { Layer } from 'effect'; class Cache { static Live: Layer.Layer<Cache> = build(); static Stub = Cache.Live; }`, errors: [['alias', 1]] },
+
+            { code: `import { Layer, ManagedRuntime } from 'effect'; import { makeStore } from './store'; ManagedRuntime.make(Layer.succeed(Factory, () => Layer.sync(Store, makeStore)));`, errors: [['layer', 1]] },
+            {
+                code: `import { Layer } from 'effect'; class Database { static layer = Layer.effect(Db, open).pipe(Layer.provide(deps)); static Fake = () => this.layer; }\nclass Cache { static Live = build(); static Stub: Layer.Layer<Cache> = Cache.Live; }`,
+                errors: [
+                    ['alias', 1],
+                    ['alias', 2],
+                ],
+            },
+            {
+                code: `import { Context as C, Layer } from 'effect'; class Store extends C.Service<Store, Shape>()('Store') {\nstatic Live = Layer.succeed(Store, live);\nstatic Test = Store.Live;\nstatic layerMock = () => this.Live;\n}`,
+                errors: [
+                    ['alias', 3],
+                    ['alias', 4],
+                ],
+            },
             { code: `import { Layer } from 'effect'; import { makeStore } from './store'; Layer.sync(Store, makeStore);`, errors: [['layer', 1]] },
             { code: `import { Layer } from 'effect'; import { makeStore as connect } from './store'; Layer.effect(Store, connect(config));`, errors: [['layer', 1]] },
             { code: `import { Effect } from 'effect'; import { makeCache } from '#/cache'; Effect.provideServiceEffect(Cache, makeCache());`, errors: [['layer', 1]] },
             { code: `import { Layer } from 'effect'; import { makeCache } from '#/cache'; Layer.succeed(Cache)(makeCache(config));`, errors: [['layer', 1]] },
+        ],
+    },
+    'prefer-effect-fn': {
+        valid: [
+            `import { Effect } from 'effect'; const run = (parent) => Effect.gen(function* () {yield* job;}).pipe(Effect.withSpan('job', { parent })); const weak = (name) => Effect.gen(function* () {yield* job;}).pipe(Effect.withSpan(name));`,
+            `import { Effect } from 'effect'; const step = Effect.gen(function* () { yield* read; }).pipe(Effect.withSpan('once')); const run = name => step.pipe(Effect.withSpan(name)); const start = () => Effect.gen(function* () { yield* open; }).pipe(Effect.withSpan('open'), Effect.retry(policy));`,
+        ],
+        invalid: [
+            {
+                code: `import { Effect as Fx } from 'effect';\nconst read = id => Fx.gen(function* () { return yield* find(id); }).pipe(Fx.scoped, Fx.withSpan('read', { attributes: { id } }));\nfunction send() { return Fx.withSpan(Fx.gen(function* () { yield* io; }), 'send'); }\nconst parse = text => Fx.gen(function* () { return yield* read(text); }).pipe(Fx.map(decode), Fx.withSpan('parse'));`,
+                errors: [
+                    ['span', 2],
+                    ['span', 3],
+                    ['span', 4],
+                ],
+            },
         ],
     },
     'prefer-effect-match': {
@@ -904,6 +978,7 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-eager-acquire': {
         valid: [
+            `import { Effect } from 'effect'; const open = Effect.sync(() => new WebSocket(endpoint)); function x(WebSocket) { return Effect.succeed(new WebSocket(arg)); }`,
             `import { Effect } from 'effect'; const capture = (host) => Effect.acquireRelease(Effect.succeed(host), detach);`,
             `import { Effect } from 'effect'; Effect.acquireUseRelease(Effect.sync(() => new Session()), use, close);`,
             `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(host.client), detach);`,
@@ -914,6 +989,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; import { open } from 'node:fs/promises'; Effect.acquireDisposable(Effect.promise(() => open(path)));`,
         ],
         invalid: [
+            { code: `import { Effect } from 'effect'; Effect.succeed(new WebSocket(endpoint));`, errors: [['escape', 1]] },
             {
                 code: `import { Effect } from 'effect';\nEffect.acquireRelease(Effect.succeed(new Worker(url)), terminate);\nconst worker = new Worker(url);\nEffect.acquireUseRelease(Effect.sync(() => worker), dispatch, terminate);`,
                 errors: [
@@ -935,9 +1011,67 @@ const CASES: Record.ReadonlyRecord<
             },
         ],
     },
+    'no-error-alias-in-failure': {
+        valid: [`import { Effect } from 'effect'; const err = new Error('bad'); Effect.die(err); Effect.fail(new Error('native rule')); Effect.fail(MyError.make({ cause: err })); function run(Error) { const e = new Error(); return Effect.fail(e); }`],
+        invalid: [
+            {
+                code: `import { Effect as Fx } from 'effect'; const reason = new Error('missing'); Fx.fail(reason);\nconst build = globalThis.Error; Fx.fail(new build(message));`,
+                errors: [
+                    ['error', 1],
+                    ['error', 2],
+                ],
+            },
+        ],
+    },
     'no-field-in-log-message': {
-        valid: [`import { Effect } from 'effect'; Effect.logInfo('started', cause);`],
-        invalid: [{ code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] }],
+        valid: [
+            `import { Effect } from '@effect/adapter'; import { Array } from 'effect'; Effect.logInfo({ value }); Array.groupBy(rows, console.log);`,
+
+            `import { Effect } from 'effect'; Effect.matchEffect({ onSuccess: e => Effect.logInfo(e), onFailure: fail });`,
+            `import { Effect, Cause } from 'effect'; Effect.tapCause(cause => Effect.logWarning('failed', cause)); Effect.catch(error => Effect.logError('failed', Cause.fail(error))); Effect.tapError(e => other(e, Effect.logInfo(message)));`,
+            `import { Array, Console } from 'effect'; Array.reduce(xs, Console.log, f); Array.reduce(Console.log, f); [1].reduce(f, Console.log); [1].findIndex(f, console.log);`,
+            `import { Effect, Console, Option } from 'effect'; Effect.flatMap(task, Console.log); Option.map(value, Effect.logInfo); topic.forEach(Console.log); [1].map(f, Console.log); function run(Console) { return Effect.forEach(xs, Console.log); }`,
+            `import { Effect } from 'effect'; Effect.logInfo('started', cause);`,
+        ],
+        invalid: [
+            {
+                code: `import { Effect, Console, Array } from 'effect'; Effect.findFirst(xs, Console.log);\nArray.takeWhile(console.log);\nEffect.tapErrorTag('Failed', e => Effect.logError(e));\nEffect.catchTags({ Failed: e => Effect.logWarning('load', e) });`,
+                errors: [
+                    ['index', 1],
+                    ['index', 2],
+                    ['failure', 3],
+                    ['failure', 4],
+                ],
+            },
+
+            {
+                code: `import { Effect } from 'effect'; Effect.tapError((failure) => Effect.logWarning('load failed', failure));\nEffect.matchEffect({ onFailure: e => Effect.logError(e), onSuccess: done });`,
+                errors: [
+                    ['failure', 1],
+                    ['failure', 2],
+                ],
+            },
+            {
+                code: `import { Array, Console, pipe } from 'effect';\nArray.reduce(xs, seed, Console.log);\npipe(xs, Array.reduceRight(seed, Console.warn));\n[1].reduce(console.info, 0);\nArray.every(xs, console.log);\n[1,2].findLastIndex(console.warn);`,
+                errors: [
+                    ['reduce', 2],
+                    ['reduce', 3],
+                    ['reduce', 4],
+                    ['index', 5],
+                    ['index', 6],
+                ],
+            },
+            {
+                code: `import { Effect as Fx, Console, Array, pipe } from 'effect';\nFx.forEach(lines, Console.log, { discard: true });\npipe(lines, Fx.forEach(Fx.logInfo, opts));\nconst emit = Console.warn; Array.map(rows, emit);\n[1, 2].forEach(console.log);`,
+                errors: [
+                    ['index', 2],
+                    ['index', 3],
+                    ['index', 4],
+                    ['index', 5],
+                ],
+            },
+            { code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] },
+        ],
     },
     'no-fold-over-run-collect': {
         valid: [
@@ -958,6 +1092,13 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.raceFirst(Effect.fail('closed')));`,
         ],
         invalid: [
+            {
+                code: `import { Stream, Schedule } from 'effect';\nStream.fromSchedule(Schedule.spaced('1 second')).pipe(Stream.runCollect);\nStream.make(1).pipe(Stream.repeat(Schedule.fixed(100)), Stream.runCollect);`,
+                errors: [
+                    ['unbounded', 2],
+                    ['unbounded', 3],
+                ],
+            },
             {
                 code: `import { Array, Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return [...(yield* Stream.runCollect(s))]; }`,
                 errors: [
@@ -1075,6 +1216,8 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-joined-path': {
         valid: [
+            `import { readFile } from 'node:fs/promises'; import { fileURLToPath } from 'node:url'; readFile(fileURLToPath(import.meta.url)); const key = import.meta.url.slice(7); readFile(import.meta.filename); readFile(input.slice(7));`,
+
             'const a = `${import.meta.dirname}/**/*.ts`; const b = join(import.meta.dirname, "x"); const c = `https://${host}/x`;',
             `import { readFile } from 'node:fs/promises'; import { fileURLToPath, pathToFileURL } from 'node:url'; const file = pathToFileURL(path); readFile(file); readFile(fileURLToPath(file)); log(file.pathname, file.href);`,
             `const site = new URL('https://example.test'); const link = new URL('./page', import.meta.url); const a = site.origin + site.pathname; const b = link.origin + link.pathname;`,
@@ -1094,6 +1237,15 @@ const CASES: Record.ReadonlyRecord<
             `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry); Option.map(path, entry => { const url = new URL(entry); return url.origin + url.pathname; });`,
         ],
         invalid: [
+            {
+                code: `import { readFile } from 'node:fs/promises';\nconst url = import.meta.url; readFile(url.slice(7));\nconst file = url.replace('file://', ''); readFile(file);\nreadFile(new URL(import.meta.url).pathname);\nconst href = new URL('./data', import.meta.url).href; readFile(href.substring(7));`,
+                errors: [
+                    ['pathname', 2],
+                    ['pathname', 3],
+                    ['pathname', 4],
+                    ['pathname', 5],
+                ],
+            },
             {
                 code: 'import { pathToFileURL } from "node:url";\nconst file = pathToFileURL(path);\nconst copy = file;\nconst a = `${file.origin}${copy.pathname}`;\nconst b = copy.origin + file["pathname"];',
                 errors: [
@@ -1146,6 +1298,7 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-nested-run': {
         valid: [
+            `import { Effect, ManagedRuntime } from 'effect'; const held = ManagedRuntime.make(layer); register(() => held.runPromise(task), held.dispose); Effect.acquireRelease(Effect.sync(() => ManagedRuntime.make(layer)), r => r.disposeEffect);`,
             `import { Effect } from 'effect'; host.on('x', () => Effect.runFork(run)); Effect.runPromise(Effect.gen(function* () { yield* run; }));`,
             `import { Effect, Stream } from 'effect'; Effect.succeed(() => Effect.runSync(run)); Effect.as(run, { handler: () => Effect.runFork(run) }); Stream.make(() => Effect.runFork(run));`,
             `import { Effect } from 'effect'; Effect.succeed({ run() { return Effect.runFork(task); } });`,
@@ -1154,6 +1307,14 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; const read = () => Effect.runSync(task); host.on('read', read);`,
         ],
         invalid: [
+            {
+                code: `import { ManagedRuntime } from 'effect';\nManagedRuntime.make(layer).context();\nconst services = ManagedRuntime.make(layer).contextEffect;`,
+                errors: [
+                    ['abandoned', 2],
+                    ['abandoned', 3],
+                ],
+            },
+            { code: `import { ManagedRuntime as Runtime } from 'effect'; Runtime.make(services).runPromise(task);`, errors: [['abandoned', 1]] },
             { code: `import { Context, Effect } from 'effect';\nEffect.sync(() => Effect.runSyncWith(Context.empty())(task));`, errors: [['nested', 2]] },
             { code: `import { Effect } from 'effect';\nfunction read() { return Effect.runSync(task); }\nEffect.sync(read);`, errors: [['nested', 2]] },
             { code: `import { Context, Effect } from 'effect';\nconst run = Effect.runSyncWith(Context.empty());\nEffect.sync(() => run(task));`, errors: [['nested', 3]] },
@@ -1745,6 +1906,7 @@ const CASES: Record.ReadonlyRecord<
     },
     'pure-ui-callback': {
         valid: [
+            `import { Html } from 'effect/ui/html'; import { Effect } from 'effect'; Html.component('ok').make({ view: () => h.button.on('click', () => setTimeout(run, 50)), update: () => task.pipe(Effect.map(read)) });`,
             `import { Html } from 'effect/ui'; Html.component('a').make({ update: (model) => model, view: (model) => h.div(model) }); document.title;`,
             `import { Html } from 'effect/ui/html'; const Widget = { of: <A>(schema: A) => Html.component('a').make({ update: (m) => m, view: (h) => h.div() }) }; export { Widget };`,
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; const KEYS = HtmlKeyboard.shortcuts([{ key: 'Escape', message: Msg.Close() }]); Html.component('a').make({ view: (h) => h.div.on('keydown', KEYS) });`,
@@ -1758,6 +1920,15 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(String(typeof Effect.runSync)) });`,
         ],
         invalid: [
+            {
+                code: `import { Html } from 'effect/ui/html'; import { Effect as Fx, pipe } from 'effect'; Html.component('clock').make({\nview: () => new WebSocket(url),\nupdate: () => pipe(task, Fx.runSync),\ninit: () => globalThis.setTimeout(start, 1),\nonPropsChange: () => addEventListener('resize', resize) });`,
+                errors: [
+                    ['ambient', 2],
+                    ['run', 3],
+                    ['ambient', 4],
+                    ['ambient', 5],
+                ],
+            },
             {
                 code: `import { Effect } from 'effect';\nimport { Html, Mount } from 'effect/ui';\nHtml.component('a').make({\nupdate: () => Effect.runSync(run),\nview: () => document.title,\nhead: () => Mount.make(f),\nparts: () => window.innerWidth });`,
                 errors: [
@@ -1827,4 +1998,24 @@ it('loads the exported Oxlint config and enables every specified Taraz rule as a
 
     expect(printed.jsPlugins).toStrictEqual([fileURLToPath(import.meta.resolve('oxlint-plugin-taraz'))]);
     expect(Record.filter(printed.rules, (_, rule) => rule.startsWith('taraz/'))).toStrictEqual(expected);
+});
+
+it('runs Taraz beside native TypeScript and Effect diagnostics in the workspace config', () => {
+    using project = mkdtempDisposableSync(join(import.meta.dirname, 'lint-'));
+    const input = join(project.path, 'program.ts');
+    writeFileSync(
+        input,
+        `import { Console, Effect } from 'effect';
+
+Effect.runPromise(Effect.fail(new Error('missing')));
+const failure = new Error('local');
+export const missing = Effect.fail(failure);
+export const emit = Effect.forEach(['a'], Console.log);
+`,
+    );
+    const oxlint = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')));
+    const run = spawnSync(process.execPath, [oxlint, '--format', 'json', input], { cwd: new URL('../../../../../', import.meta.url), encoding: 'utf-8' });
+    const result = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ diagnostics: Schema.Array(Schema.Struct({ code: Schema.String })) })))(run.stdout);
+
+    expect(result.diagnostics.map(({ code }) => code)).toStrictEqual(expect.arrayContaining(['typescript(no-floating-promises)', 'effecttsgo(global-error-in-effect-failure)', 'taraz(no-error-alias-in-failure)', 'taraz(no-field-in-log-message)']));
 });

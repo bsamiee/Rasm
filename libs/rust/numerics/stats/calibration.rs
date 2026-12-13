@@ -12,7 +12,7 @@ use num_complex::Complex64;
 use num_dual::DualNum;
 use nuts_rs::{Chain as _, CpuLogpFunc, CpuMath, CpuMathError, EuclideanAdaptOptions, HasDims, NutsSettings, Progress, Settings};
 use rand::rngs::ChaCha8Rng;
-use rand::{Rng, SeedableRng as _};
+use rand_core::{Rng, SeedableRng as _};
 use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use rustfft::FftPlanner;
 use serde::Serialize;

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use arrow::array::{AsArray as _, BooleanArray};
 use arrow::compute::cast_with_options;
 use arrow::datatypes::Schema;
-use arrow::record_batch::RecordBatch;
+use arrow_array::RecordBatch;
 use arrow_schema::extension::Uuid;
 use futures::future::OptionFuture;
-use futures::{Stream, StreamExt as _, TryStream, TryStreamExt as _, stream};
+use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures_core::{Stream, TryStream};
 use itertools::process_results;
 use newtype_uuid::{TypedUuid, TypedUuidKind};
 use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
@@ -23,9 +24,9 @@ use parquet::bloom_filter::Sbbf;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::ParquetMetaData;
 use parquet::file::properties::{DEFAULT_COERCE_TYPES, WriterProperties};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use serde_arrow::ArrayBuilder;
+use serde_core::Serialize;
+use serde_core::de::DeserializeOwned;
 
 use crate::{Record, STRICT, TablesError, rows};
 

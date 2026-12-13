@@ -181,7 +181,7 @@ jobs:
                   key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
                   restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ env.XCODE_SDK_BUILD }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
@@ -369,7 +369,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -418,7 +418,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
                   install: skip
                   dev-shell: ci-unreal

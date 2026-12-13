@@ -1,6 +1,7 @@
+use either::Either;
 use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
-use itertools::{Either, EitherOrBoth};
+use itertools::EitherOrBoth;
 use jiff::{Timestamp, civil};
 use newtype_uuid::TypedUuid;
 use validated::Validated;

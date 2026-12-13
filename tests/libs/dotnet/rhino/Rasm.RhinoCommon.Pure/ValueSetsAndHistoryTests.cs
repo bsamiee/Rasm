@@ -32,19 +32,15 @@ public sealed class ValueSetsAndHistoryTests {
         NestedSample initial = new(Level: 2, new PolyChoice.Alpha(Count: 5, Tag: "first"), Some("note"));
         ValueSet captured = ValueSet.Fields("owner", initial);
 
-        NestedSample recalled = captured.Recalled("owner", new NestedSample(Level: 99, new PolyChoice.Alpha(Count: 0, Tag: "other"), None)).ThrowIfFail();
-        Assert.Equal(initial, recalled);
+        NestedSample fallback = new(Level: 99, new PolyChoice.Alpha(Count: 0, Tag: "other"), None);
+        Assert.Equal(initial, captured.Recalled("owner", fallback).ThrowIfFail());
+        Assert.Equal(captured, ValueSet.Read(captured.Text()).ThrowIfFail());
 
-        ValueSet partial = new(HashMap((EntryKey.Named("owner", "Level"), "42")));
-        NestedSample merged = partial.Recalled("owner", initial).ThrowIfFail();
-        Assert.Equal(initial with { Level = 42 }, merged);
+        ValueSet partial = new(HashMap((EntryKey.Named("owner", nameof(NestedSample.Level)), "42")));
+        Assert.Equal(initial with { Level = 42 }, partial.Recalled("owner", initial).ThrowIfFail());
 
-        ValueSet betaStored = ValueSet.Fields("owner", initial with { Choice = new PolyChoice.Beta(0.75d) });
-        NestedSample switched = betaStored.Recalled("owner", initial).ThrowIfFail();
-        Assert.Equal(new PolyChoice.Beta(0.75d), switched.Choice);
-
-        ValueSet roundTripped = ValueSet.Read(captured.Text()).ThrowIfFail();
-        Assert.Equal(captured, roundTripped);
+        NestedSample switched = initial with { Choice = new PolyChoice.Beta(0.75d) };
+        Assert.Equal(switched, ValueSet.Fields("owner", switched).Recalled("owner", initial).ThrowIfFail());
     }
 
     [Fact]
@@ -82,93 +78,80 @@ public sealed class ValueSetsAndHistoryTests {
             Assert.Equal(ac, ab.Then(bc));
             Assert.Equal(second.Diff(first), ab.Inverse());
 
-            string json = JsonSerializer.Serialize(ab);
-            ValueDiff? decoded = JsonSerializer.Deserialize<ValueDiff>(json);
-            Assert.Equal(ab, decoded);
+            Assert.Equal(ab, JsonSerializer.Deserialize<ValueDiff>(JsonSerializer.Serialize(ab)));
         });
 
     // --- [VALUE_HISTORY]
 
     [Fact]
-    public void ValueHistoryCoalescesWithinWindowDropsNetZeroCapsCapacityAndWipesRedoOnCommit() {
+    public void HistoryCoalescesUntilTheWindowBoundaryAndDropsNetZeroChanges() {
+        HistoryLimits limits = HistoryLimits.Default;
+        Instant start = Instant.FromUnixTimeSeconds(0);
+        Instant boundary = start + limits.Window;
+        ValueSet zero = ValueSet.Fields("level", 0);
+        ValueSet one = ValueSet.Fields("level", 1);
+        ValueSet two = ValueSet.Fields("level", 2);
+
+        ValueHistory first = ValueHistory.Initial.Committed(zero.Diff(one), start, limits);
+        HistoryEntry entry = Assert.Single(first.Done);
+        ValueHistory merged = first.Committed(one.Diff(two), boundary - NodaTime.Duration.Epsilon, limits);
+        Assert.Equal(entry with { Diff = zero.Diff(two), At = boundary - NodaTime.Duration.Epsilon }, Assert.Single(merged.Done));
+        Assert.Equal(ValueHistory.Initial, merged.Committed(two.Diff(zero), boundary, limits));
+
+        ValueHistory split = first.Committed(one.Diff(two), boundary, limits);
+        Assert.Equal(Seq(one.Diff(two), zero.Diff(one)), split.Done.Map(static step => step.Diff));
+        Assert.Equal(Some(zero), split.Toward(entry.Serial));
+
+        ValueHistory undone = split.Undo(split.Done[0].Serial);
+        Assert.Equal(first.Done, undone.Done);
+        Assert.Equal(split, undone.Redo(Assert.Single(undone.Undone).Serial));
+
+        ValueDiff other = ValueSet.Fields("other", 0).Diff(ValueSet.Fields("other", 1));
+        ValueHistory branched = undone.Committed(other, boundary + NodaTime.Duration.FromSeconds(1), limits);
+        Assert.Empty(branched.Undone);
+        Assert.Equal(Seq(other, entry.Diff), branched.Done.Map(static step => step.Diff));
+    }
+
+    [Fact]
+    public void HistoryKeepsTheMostRecentChangesAtCapacity() {
         HistoryLimits limits = new(Capacity: 3, Window: NodaTime.Duration.FromSeconds(5));
-        Instant t0 = Instant.FromUtc(2026, 1, 1, 12, 0, 0);
-        EntryKey keyA = EntryKey.Named("s", "a");
-        EntryKey keyB = EntryKey.Named("s", "b");
-
-        ValueDiff a01 = new ValueSet(HashMap((keyA, "0"))).Diff(new ValueSet(HashMap((keyA, "1"))));
-        ValueDiff a12 = new ValueSet(HashMap((keyA, "1"))).Diff(new ValueSet(HashMap((keyA, "2"))));
-        ValueDiff a20 = new ValueSet(HashMap((keyA, "2"))).Diff(new ValueSet(HashMap((keyA, "0"))));
-        ValueDiff b01 = new ValueSet(HashMap((keyB, "0"))).Diff(new ValueSet(HashMap((keyB, "1"))));
-
-        ValueHistory h1 = ValueHistory.Initial.Committed(a01, t0, limits);
-        Assert.Single(h1.Done);
-
-        ValueHistory coalesced = h1.Committed(a12, t0 + NodaTime.Duration.FromSeconds(4), limits);
-        HistoryEntry coalescedEntry = Assert.Single(coalesced.Done);
-        Assert.Equal(HashMap((keyA, Change<string>.Mapped("0", "2"))), coalescedEntry.Diff.Changes);
-
-        ValueHistory cancelledOut = coalesced.Committed(a20, t0 + NodaTime.Duration.FromSeconds(5), limits);
-        Assert.Empty(cancelledOut.Done);
-
-        ValueHistory splitAtBoundary = h1.Committed(a12, t0 + NodaTime.Duration.FromSeconds(5), limits);
-        Assert.Equal(2, splitAtBoundary.Done.Count);
-
-        ValueHistory undone = splitAtBoundary.Undo(splitAtBoundary.Done[0].Serial);
-        Assert.Single(undone.Done);
-        HistoryEntry undoneEntry = Assert.Single(undone.Undone);
-
-        ValueHistory redone = undone.Redo(undoneEntry.Serial);
-        Assert.Equal(splitAtBoundary, redone);
-
-        ValueHistory committedOverUndo = undone.Committed(b01, t0 + NodaTime.Duration.FromSeconds(6), limits);
-        Assert.Empty(committedOverUndo.Undone);
-        Assert.Equal(2, committedOverUndo.Done.Count);
-
-        ValueHistory capped = Enumerable.Range(0, 6).Aggregate(ValueHistory.Initial, (history, i) => {
-            string key = string.Create(CultureInfo.InvariantCulture, $"k{i}");
-            return history.Committed(
-                new ValueSet(HashMap((EntryKey.Named("s", key), "0"))).Diff(new ValueSet(HashMap((EntryKey.Named("s", key), "1")))),
-                t0 + NodaTime.Duration.FromSeconds(i * 10),
-                limits);
-        });
-        Assert.Equal([t0 + NodaTime.Duration.FromSeconds(50), t0 + NodaTime.Duration.FromSeconds(40), t0 + NodaTime.Duration.FromSeconds(30)], capped.Done.Map(static entry => entry.At));
-
-        Assert.Equal(Some(new ValueSet(HashMap((keyA, "0")))), splitAtBoundary.Toward(splitAtBoundary.Done[1].Serial));
+        ValueHistory capped = Seq(0, 1, 2, 3, 4, 5).Fold(ValueHistory.Initial, (history, index) =>
+            history.Committed(ValueSet.Fields("level", index).Diff(ValueSet.Fields("level", index + 1)), Instant.FromUnixTimeSeconds(index * 10), limits));
+        Assert.Equal(Seq(50L, 40L, 30L), capped.Done.Map(static entry => entry.At.ToUnixTimeSeconds()));
     }
 
     // --- [HISTORY_BINDING]
 
     [Fact]
     public async Task HistoryBindingCommitsUndoesRedoesAndRevertsInApplicationScope() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         Atom<int> current = Atom(1);
-        Preference<int> pref = Preference.Property(() => current.Value, value => ignore(current.Swap(_ => value)));
-        ValueBinding binding = ValueBinding.Of("box", 1, pref);
-        BindingGroup group = new([binding]);
-        Atom<HashMap<Guid, ValueHistory>> registry = Atom(HashMap<Guid, ValueHistory>());
-        FakeTimeProvider clock = new(new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
-        HistoryBinding history = new(Guid.NewGuid(), "Box", group, new HistoryScope.ApplicationScope(registry), new HistoryLimits(8, NodaTime.Duration.FromSeconds(2)), clock);
+        Preference<int> pref = Preference.Of(current.ValueIO, value => writeIO(current, value).Map(unit));
+        BindingGroup group = new([ValueBinding.Of("box", 1, pref)]);
+        HistoryScope.ApplicationScope scope = new(Atom(HashMap<Guid, ValueHistory>()));
+        FakeTimeProvider clock = new();
+        HistoryBinding history = new(Guid.NewGuid(), "Box", group, scope, HistoryLimits.Default, clock);
+        ValueSet middle = ValueSet.Fields("box", 5);
+        ValueSet last = ValueSet.Fields("box", 9);
+        ValueDiff change = middle.Diff(last);
 
-        ValueDiff first = await history.Commit(ValueSet.Fields("box", 5), []).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(ValueSet.Fields("box", 1).Diff(middle), await history.Commit(middle, []).RunAsync(token));
         Assert.Equal(5, current.Value);
-        Assert.Equal(ValueSet.Fields("box", 1).Diff(ValueSet.Fields("box", 5)), first);
-
-        clock.Advance(TimeSpan.FromSeconds(5));
-        _ = await history.Commit(ValueSet.Fields("box", 9), []).RunAsync(TestContext.Current.CancellationToken);
+        clock.Advance(history.Limits.Window.ToTimeSpan());
+        Assert.Equal(change, await history.Commit(last, []).RunAsync(token));
         Assert.Equal(9, current.Value);
 
-        _ = await history.Undo.RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(change.Inverse(), await history.Undo.RunAsync(token));
         Assert.Equal(5, current.Value);
-
-        _ = await history.Redo.RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(change, await history.Redo.RunAsync(token));
         Assert.Equal(9, current.Value);
-
-        _ = await history.Revert(new EntryKey("box", [])).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(change.Inverse(), await history.Revert(new EntryKey("box", [])).RunAsync(token));
         Assert.Equal(5, current.Value);
 
-        await history.Clear.RunAsync(TestContext.Current.CancellationToken);
-        ValueHistory cleared = await history.History.RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(ValueHistory.Initial, cleared);
+        await history.Clear.RunAsync(token);
+        Assert.Equal(ValueHistory.Initial, await history.History.RunAsync(token));
+        Assert.Equal(ValueDiff.Unchanged, await history.Undo.RunAsync(token));
+        Assert.Equal(5, current.Value);
     }
 
     // --- [GENERATORS]

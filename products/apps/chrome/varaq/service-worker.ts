@@ -51,7 +51,6 @@ const Phase = Data.taggedEnum<Session['phase']>();
 
 const sendChannel = <A>(channel: Option.Option<{ readonly send: (message: A) => Effect.Effect<void> }>, payload: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send }) => send(payload) });
 const closeChannel = <A>(channel: Option.Option<{ readonly send: (message: A) => Effect.Effect<void>; readonly close: Effect.Effect<void> }>, farewell: A): Effect.Effect<void> => Option.match(channel, { onNone: () => Effect.void, onSome: ({ send, close }) => send(farewell).pipe(Effect.andThen(close)) });
-const injectRelease = (tabId: number, key: string) => Scripting.inject({ tabId, allFrames: true }, { kind: 'injection', func: release, args: [key] }).pipe(Effect.ignoreCause, Effect.forkDetach, Effect.asVoid);
 const tabIdOrNone = (tab: Option.Option<chrome.tabs.Tab>): number => Option.match(tab, { onNone: () => browser.tabs.TAB_ID_NONE, onSome: ({ id }) => id ?? browser.tabs.TAB_ID_NONE });
 const pair = (light: Color, dark: Color): string => `light-dark(${light.toCss()}, ${dark.toCss()})`;
 
@@ -65,6 +64,8 @@ const openMissingShortcuts = ExtensionError.call('extension commands', () => bro
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const main = Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    const injectRelease = (tabId: number, key: string) => Scripting.inject({ tabId, allFrames: true }, { kind: 'injection', func: release, args: [key] }).pipe(Effect.ignoreCause, Effect.forkIn(scope), Effect.asVoid);
     const fork = Effect.runForkWith(yield* Effect.context<RateLimiter.RateLimiter>());
     const capture = yield* Capture.make;
     const active = yield* SynchronizedRef.make(Option.none<Session>());
@@ -188,13 +189,13 @@ const main = Effect.gen(function* () {
                     ),
                 ),
             );
-        }).pipe(Effect.scoped, Effect.ensuring(dropSession((s) => s.key === key)), Effect.forkDetach);
+        }).pipe(Effect.scoped, Effect.ensuring(dropSession((s) => s.key === key)), Effect.forkIn(scope));
     }, Effect.catchNoSuchElement);
 
     yield* Storage.changes('sync', SyncChanges).pipe(
         Stream.runForEach(() => syncMaterial),
         Effect.ignoreCause({ log: 'Warn' }),
-        Effect.forkDetach,
+        Effect.forkScoped,
     );
     yield* ExtensionEvents.handle(browser.tabs.onZoomChange, ({ tabId, newZoomFactor }) => sendVar('--page-zoom', `${newZoomFactor}`, (s) => s.hostTabId === tabId));
     yield* ExtensionEvents.listen(browser.commands.onCommand, (command, tab) => {

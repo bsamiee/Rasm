@@ -227,7 +227,8 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
     return {
         serverProtocol,
         clientProtocol,
-        start: (reconnect ? Effect.retryOrElse(runOnce, options.retryPolicy ?? Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]), Function.constant(Effect.void)) : Effect.ignore(runOnce)).pipe(
+        start: (reconnect ? Effect.retry(runOnce, options.retryPolicy ?? Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')])) : runOnce).pipe(
+            Effect.ignore,
             Effect.ensuring(Deferred.fail(terminal, Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1006, closeReason: 'duplex closed' }) })).pipe(Effect.andThen(closed.open))),
             Effect.forkScoped({ startImmediately: true }),
             Effect.asVoid,

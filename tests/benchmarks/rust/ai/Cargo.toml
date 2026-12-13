@@ -5,9 +5,6 @@ name              = "rasm-bench-ai"
 edition.workspace = true
 description       = "MCP hub requests, report layout, and argument validation, and the derang and mcp-muxer products over warm stdio and HTTP/2"
 
-[package.metadata.cargo-shear]
-ignored = ["mcp-muxer", "derang"] # Executable artifacts named by Cargo's CARGO_BIN_FILE variables
-
 [package.metadata.nx]
 host = "ai" # Complete product subprocess lifecycles, including their local login environment
 
@@ -47,12 +44,13 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-clap     = { workspace = true }
-rasm-mcp = { workspace = true, features = ["app", "http"] }
-rmcp     = { workspace = true, features = ["macros", "server", "transport-io"] }
-schemars = { workspace = true }
-serde    = { workspace = true }
-tokio    = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+clap      = { workspace = true }
+rasm-mcp  = { workspace = true, features = ["app", "http"] }
+rmcp      = { workspace = true, features = ["macros", "server", "transport-io"] }
+schemars  = { workspace = true }
+serde     = { workspace = true }
+thiserror = { workspace = true }
+tokio     = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
 axum                = { workspace = true }

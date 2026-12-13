@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Vector drawing model: colors, pens, linetypes, hatches, regions, text, glyph runs, elements, and pages in a stated unit"
 
+[package.metadata.cargo-shear]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

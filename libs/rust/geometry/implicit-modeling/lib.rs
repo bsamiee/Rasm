@@ -7,13 +7,13 @@ use core::range::RangeInclusive;
 use core::{array, iter};
 
 use derive_where::derive_where;
-use fidget::context::Tree;
-use fidget::eval::{BulkEvaluator, TracingEvaluator};
-use fidget::jit::{JitFloatSliceEval, JitGradSliceEval, JitIntervalEval, JitShape};
 use fidget::render::{CancelToken, ThreadPool};
 use fidget::shape::{EzShape as _, ShapeBulkEval, ShapeBulkEvalError, ShapeTape, ShapeTracingEval, ShapeTracingEvalError, ShapeVars, Transformable};
 use fidget::types::{Grad, Interval};
 use fidget::var::Var;
+use fidget_core::context::Tree;
+use fidget_core::eval::{BulkEvaluator, TracingEvaluator};
+use fidget_jit::{JitFloatSliceEval, JitGradSliceEval, JitIntervalEval, JitShape};
 use itertools::{Itertools as _, iproduct, izip};
 use nalgebra::{Isometry3, Point3, Unit, Vector3, Vector4};
 use parry3d_f64::shape::TriMeshBuilderError;

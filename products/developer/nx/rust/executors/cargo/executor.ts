@@ -110,7 +110,7 @@ const runCargo = executor.batch(
                         const ended = clock.currentTimeMillisUnsafe();
                         const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, linted: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
                         const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
-                        yield* Effect.forEach(Array.dedupe(Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said')))), Console.log, { discard: true });
+                        yield* Effect.forEach(Array.dedupe(Array.difference(Record.keys(owned), group.map(Struct.get('at'))).flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said')))), (line) => Console.log(line), { discard: true });
                         const failing = new Set(events.filter(Struct.get('compileFailed')).map(({ owner }) => folders[owner] ?? owner));
                         const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
                         const results = group.map((task) => {

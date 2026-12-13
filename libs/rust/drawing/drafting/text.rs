@@ -432,20 +432,16 @@ pub(crate) fn labelled(typesetter: &mut Typesetter, style: &Style, label: &Label
         Some(Frame::Hexagon) => {
             let reach = rect.height() * 0.5 * FRAC_PI_6.tan();
             let middle = rect.center().y;
-            framed(
-                polyline([
-                    Point::new(rect.x0 - reach, middle),
-                    Point::new(rect.x0, rect.y0),
-                    Point::new(rect.x1, rect.y0),
-                    Point::new(rect.x1 + reach, middle),
-                    Point::new(rect.x1, rect.y1),
-                    Point::new(rect.x0, rect.y1),
-                ])
-                .into_elements()
-                .into_iter()
-                .chain(iter::once(PathEl::ClosePath))
-                .collect(),
-            )
+            let mut outline = polyline([
+                Point::new(rect.x0 - reach, middle),
+                Point::new(rect.x0, rect.y0),
+                Point::new(rect.x1, rect.y0),
+                Point::new(rect.x1 + reach, middle),
+                Point::new(rect.x1, rect.y1),
+                Point::new(rect.x0, rect.y1),
+            ]);
+            outline.close_path();
+            framed(outline)
         }
         Some(Frame::Triangle) => {
             let half = rect.height().mul_add(FRAC_PI_6.tan(), rect.width() * 0.5);

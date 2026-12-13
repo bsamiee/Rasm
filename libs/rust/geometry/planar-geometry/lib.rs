@@ -12,8 +12,9 @@ use cavalier_contours::polyline::{
     PlineVertex,
 };
 use cavalier_contours::shape_algorithms::{IndexedPolyline, Shape};
+use either::Either;
 use geo_types::{LineString, MultiPolygon, Polygon};
-use itertools::{Either, Itertools as _};
+use itertools::Itertools as _;
 use nalgebra::{Point2, Reflection2, Similarity2};
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator};
 use spade::InsertionError;

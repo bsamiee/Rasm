@@ -55,7 +55,7 @@ fn section_cap_is_intersected_by_the_view_window() -> Result<(), Failure> {
     let proj = Projection::Parallel { volume: Orthographic3::new(-0.5, 0.5, -0.25, 0.25, 1.5, 10.0), .. };
     let view = View::new(eye, proj, vec![Body::Solid(cube)], Deflection::try_new(Angle::new::<radian>(0.35))?, TOLERANCE, None)?;
     let caps = sections(&view)?;
-    let [(body, cap)] = <&[_; 1]>::try_from(caps.as_slice()).map_err(|_| Failure::Missing(Missing::ClippedCap))?;
+    let [(body, cap)] = caps.as_array::<1>().ok_or(Failure::Missing(Missing::ClippedCap))?;
     assert_eq!(*body, 0);
     assert_abs_diff_eq!(cap.area().abs(), 0.5, epsilon = 1.0e-3);
     assert_eq!(cap.bounding_box(), kurbo::Rect::new(-0.5, -0.25, 0.5, 0.25));

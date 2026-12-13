@@ -303,11 +303,7 @@ const plugin = Plugin({
                   const analyzer = yield* Array.isReadonlyArrayEmpty(containers)
                       ? Effect.succeed(idle)
                       : Effect.gen(function* () {
-                            yield* reader.developer.pipe(
-                                Effect.fromOption,
-                                Effect.flatMap((dev) => fs.access(join(dev, 'usr', 'bin', 'xcodebuild'))),
-                                Effect.mapError(() => new Cause.NoSuchElementError('xcodebuild absent')),
-                            );
+                            yield* Option.match(reader.developer, { onNone: () => Effect.succeed(false), onSome: (dev) => fs.exists(join(dev, 'usr', 'bin', 'xcodebuild')) }).pipe(Effect.filterOrFail(Function.identity, () => new Cause.NoSuchElementError('xcodebuild absent')));
                             const { binary, source } = yield* Analyzer();
                             const sources = Option.toArray(source)
                                 .map(relativize)

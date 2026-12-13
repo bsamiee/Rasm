@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Planar polylines with arcs and regions: offsets, booleans, clipping, and triangulation"
 
+[package.metadata.cargo-shear]
+ignored = ["num-complex"] # nalgebra::Similarity2 exposes Complex through UnitComplex in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

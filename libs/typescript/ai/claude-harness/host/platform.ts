@@ -272,7 +272,7 @@ function makePlatform($: EngineInterface, pluginOptions?: PluginOptions) {
         ),
         HostCall.platform('process.hookEnv', $.plugin.name, () => $.process.hookEnv()).pipe(
             Effect.map(ConfigProvider.fromEnvRecord),
-            Effect.catch((error) => Effect.logDebug('process.hookEnv unavailable', error).pipe(Effect.as(ConfigProvider.fromEnvRecord({})))),
+            Effect.catch((error) => Effect.logDebug('process.hookEnv unavailable', Cause.fail(error)).pipe(Effect.as(ConfigProvider.fromEnvRecord({})))),
             Effect.cached,
             Effect.map((getHookEnv) => ConfigProvider.make((path) => Effect.flatMap(getHookEnv, (provider) => provider.load(path))).pipe(ConfigProvider.orElse(ConfigProvider.fromUnknown(pluginOptions)))),
             ConfigProvider.layer,

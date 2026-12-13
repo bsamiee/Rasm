@@ -122,7 +122,7 @@ impl From<Boundary> for MultiPolygon<f64> {
 
 impl Serialize for Boundary {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: serde::Serializer {
+    where S: serde_core::Serializer {
         self.geometry.serialize(serializer)
     }
 }

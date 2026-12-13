@@ -6,6 +6,8 @@
 
 Type annotations tie a value to `Schema.TaggedUnion` or a type to its `Data.taggedEnum` constructors. The rule requires that the same owner is visible at the use. Raw protocol data and structural patterns passed to `Match.when` can contain a literal `_tag`.
 
+`Data.TaggedEnum` derives a readonly union for internal values without a runtime codec. `Schema.TaggedUnion` builds the tagged structs and their guards together when a codec is needed. Keep `Schema.Union` for nested unions, custom discriminants, member transforms, shared variants and explicit matching modes.
+
 ## [02]-[REFUSED]
 
 ```ts

@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Signal processing: transforms, convolution, spectral estimates, filters, octave bands, and room-acoustic decay"
 
+[package.metadata.cargo-shear]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

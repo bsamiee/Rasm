@@ -7,6 +7,8 @@ use clarabel::get_infinity;
 use clarabel::solver::{DefaultInfo, DefaultSettings, DefaultSolution, DefaultSolver, IPSolver as _, SolverStatus, SupportedConeT};
 use itertools::{EitherOrBoth, Itertools as _};
 use nonempty_collections::NEVec;
+#[cfg(target_os = "linux")]
+use openblas_src as _;
 use ordered_float::OrderedFloat;
 use validated::Validated;
 

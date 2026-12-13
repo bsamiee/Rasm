@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-swift';
@@ -236,6 +236,15 @@ describe('an analyzer built inside the workspace', () => {
 });
 
 describe('hosts lacking a tool the plugin reads', () => {
+    test('preserves filesystem errors when probing xcodebuild', async ({ workspace }) => {
+        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
+        vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
+        workspace.write({ 'App.xcodeproj/project.xcproj': PROJECT('App'), 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
+        symlinkSync('xcodebuild', join(workspace.root, 'Developer/usr/bin/xcodebuild'));
+
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/ELOOP|too many levels of symbolic links/iu));
+    });
+
     test('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         workspace.write({ 'proj/Package.swift': PACKAGE, 'other/Package.swift': PACKAGE.replace('"Proj"', '"Other"') });

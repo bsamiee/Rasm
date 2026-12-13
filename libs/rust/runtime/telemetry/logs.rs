@@ -16,7 +16,7 @@ use serde_with::hex::Hex;
 use serde_with::{DisplayFromStr, serde_as, skip_serializing_none};
 use tracing::dispatcher::WeakDispatch;
 use tracing::field::{self, Field, Visit};
-use tracing::{Dispatch, Event, Level, Subscriber};
+use tracing_core::{Dispatch, Event, Level, Subscriber};
 use tracing_log::NormalizeEvent as _;
 use tracing_subscriber::Layer;
 use tracing_subscriber::fmt::format::Writer;

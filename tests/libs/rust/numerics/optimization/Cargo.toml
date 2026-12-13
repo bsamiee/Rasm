@@ -28,12 +28,6 @@ rstest               = { workspace = true }
 thiserror            = { workspace = true }
 typed_floats         = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dev-dependencies]
-clarabel = { workspace = true, features = ["sdp-netlib"] }
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-clarabel = { workspace = true, features = ["sdp-accelerate"] }
-
 # --- [LINTS] ----------------------------------------------------------------------------
 
 [lints]

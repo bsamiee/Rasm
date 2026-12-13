@@ -105,7 +105,7 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
     let (_, out) = layers(&mut doc, &PROJECTION)?;
     let elements: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
     assert_eq!(elements.len(), 2, "background mask fill + text");
-    let (region, color, opacity) = match elements.as_slice() {
+    let (region, color, opacity) = match &elements {
         [Element::Fill { region, color, opacity }, _] => Ok((region, color, opacity)),
         _ => Err(Failure::Missing(Missing::BackgroundMask)),
     }?;
@@ -114,7 +114,7 @@ fn mtext_extracts_paragraphs_spans_and_background_mask() -> Result<(), Failure> 
     let bounds = region.bounding_box();
     assert_eq!(bounds, Rect::new(-21.5, -6.5, 21.5, 6.5));
     assert_abs_diff_eq!(region.area(), 43.0 * 13.0, epsilon = 1.0e-7);
-    let text = match elements.as_slice() {
+    let text = match &elements {
         [_, Element::Text { text, .. }] => Ok(text),
         _ => Err(Failure::Missing(Missing::Mtext)),
     }?;

@@ -6,6 +6,8 @@
 
 `Effect.runSync`, `runPromise`, and `runFork` start a separate runtime when an Effect combinator invokes the callback. Return the effect through `flatMap`, `suspend`, or `yield*` so it runs with the outer services, interruption, and tracing. A function stored as an Effect's success value is invoked by its eventual caller.
 
+Keep the disposal handle when a host needs a `ManagedRuntime`. Calling a runner or reading the context on a freshly created runtime loses that handle. A scoped owner can return `runtime.disposeEffect` directly from its release callback.
+
 ## [02]-[REFUSED]
 
 ```ts

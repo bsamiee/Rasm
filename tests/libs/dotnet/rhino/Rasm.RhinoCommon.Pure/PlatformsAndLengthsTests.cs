@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Reflection.Emit;
 using System.Runtime.Loader;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.Testing;
@@ -19,15 +18,13 @@ public sealed class PlatformsAndLengthsTests {
     [InlineData("macOS", new[] { "PresentationCore", "PresentationFramework", "WindowsBase" })]
     public void EveryTypeOfThePlugInAssemblyLoadsWhenOtherPlatformFrameworkIsAbsent(string platform, string[] absent) {
         Assembly plugIn = typeof(Session).Assembly;
-        HashSet<string> referenced = toHashSet(toSeq(plugIn.GetReferencedAssemblies()).Choose(static name => Optional(name.Name)));
-        Assert.All(absent, name => Assert.True(referenced.Contains(name)));
+        AssemblyName[] references = plugIn.GetReferencedAssemblies();
+        Assert.All(absent, name => Assert.Contains(references, reference => string.Equals(reference.Name, name, StringComparison.Ordinal)));
 
         Without isolated = new(platform, absent);
         try {
-            Exception? thrown = Record.Exception(() => isolated.LoadFromAssemblyPath(plugIn.Location).GetTypes());
-            Assert.True(thrown is null, thrown is ReflectionTypeLoadException loadFailure
-                ? $"LoaderExceptions for {platform}:{Environment.NewLine}{string.Join(Environment.NewLine, loadFailure.LoaderExceptions.OfType<Exception>().Select(static ex => ex.Message))}"
-                : thrown?.ToString());
+            Type[] types = isolated.LoadFromAssemblyPath(plugIn.Location).GetTypes();
+            Assert.Contains(types, static type => string.Equals(type.FullName, typeof(Session).FullName, StringComparison.Ordinal));
         } finally {
             isolated.Unload();
         }
@@ -35,15 +32,10 @@ public sealed class PlatformsAndLengthsTests {
 
     // --- [TOLERANCES_BOUNDARIES]
 
-    public static TheoryData<double, double, double> AcceptedToleranceLimits => new() {
-        { double.Epsilon, 0.01d, 0.1d },
-        { double.MaxValue, 0.01d, 0.1d },
-        { 0.01d, double.Epsilon, 0.1d },
-        { 0.01d, Math.BitDecrement(1d), 0.1d },
-        { 0.01d, 0.01d, double.Epsilon },
-        { 0.01d, 0.01d, Math.BitDecrement(Math.PI) },
-        { 0.01d, 0.01d, Math.PI },
-    };
+    public static MatrixTheoryData<double, double, double> AcceptedToleranceLimits => new(
+        [double.Epsilon, 0.01d, double.MaxValue],
+        [double.Epsilon, 0.01d, Math.BitDecrement(1d)],
+        [double.Epsilon, 0.1d, Math.BitDecrement(Math.PI), Math.PI]);
 
     [Theory]
     [MemberData(nameof(AcceptedToleranceLimits))]
@@ -54,26 +46,13 @@ public sealed class PlatformsAndLengthsTests {
         Assert.Equal(angle, valid.Angle);
     }
 
-    public static TheoryData<double, double, double> RejectedToleranceLimits => new() {
-        { 0d, 0.01d, 0.1d },
-        { -double.Epsilon, 0.01d, 0.1d },
-        { double.NaN, 0.01d, 0.1d },
-        { double.PositiveInfinity, 0.01d, 0.1d },
-        { double.NegativeInfinity, 0.01d, 0.1d },
-        { 0.01d, 0d, 0.1d },
-        { 0.01d, -double.Epsilon, 0.1d },
-        { 0.01d, 1d, 0.1d },
-        { 0.01d, Math.BitIncrement(1d), 0.1d },
-        { 0.01d, double.NaN, 0.1d },
-        { 0.01d, double.PositiveInfinity, 0.1d },
-        { 0.01d, double.NegativeInfinity, 0.1d },
-        { 0.01d, 0.01d, 0d },
-        { 0.01d, 0.01d, -double.Epsilon },
-        { 0.01d, 0.01d, Math.BitIncrement(Math.PI) },
-        { 0.01d, 0.01d, double.NaN },
-        { 0.01d, 0.01d, double.PositiveInfinity },
-        { 0.01d, 0.01d, double.NegativeInfinity },
-    };
+    public static TheoryData<double, double, double> RejectedToleranceLimits => [
+        .. Seq(0d, -double.Epsilon, double.NaN, double.PositiveInfinity, double.NegativeInfinity)
+            .Bind(static value => Seq((value, 0.01d, 0.1d), (0.01d, value, 0.1d), (0.01d, 0.01d, value))),
+        (0.01d, 1d, 0.1d),
+        (0.01d, Math.BitIncrement(1d), 0.1d),
+        (0.01d, 0.01d, Math.BitIncrement(Math.PI)),
+    ];
 
     [Theory]
     [MemberData(nameof(RejectedToleranceLimits))]
@@ -93,6 +72,7 @@ public sealed class PlatformsAndLengthsTests {
 
     [Theory]
     [InlineData(DistanceDisplayMode.Decimal, 0)]
+    [InlineData(DistanceDisplayMode.FeetInches, 4)]
     [InlineData(DistanceDisplayMode.Fractional, 8)]
     public void UnitsAndTolerancesAcceptInclusivePrecisionLimits(DistanceDisplayMode display, int precision) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
@@ -101,10 +81,17 @@ public sealed class PlatformsAndLengthsTests {
         Assert.Equal(display, accepted.Display);
     }
 
+    [Fact]
+    public void ResolutionPreservesPositiveLengths() {
+        UnitsNet.Length length = UnitsNet.Length.FromMillimeters(0.125);
+        Assert.Equal(length, Resolution.Validated(length).ThrowIfFail().Length);
+    }
+
     [Theory]
     [InlineData(0d)]
     [InlineData(-0.1d)]
     [InlineData(double.NaN)]
+    [InlineData(double.NegativeInfinity)]
     [InlineData(double.PositiveInfinity)]
     public void ResolutionRejectsNonPositiveAndNonFiniteLengths(double millimeters)
         => _ = Expect.FailedReason(Resolution.Validated(UnitsNet.Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
@@ -113,6 +100,6 @@ public sealed class PlatformsAndLengthsTests {
 
     private sealed class Without(string platform, string[] absent) : AssemblyLoadContext(platform, isCollectible: true) {
         protected override Assembly? Load(AssemblyName assemblyName)
-            => absent.Contains(assemblyName.Name, StringComparer.Ordinal) ? AssemblyBuilder.DefineDynamicAssembly(assemblyName, AssemblyBuilderAccess.RunAndCollect) : null;
+            => absent.Contains(assemblyName.Name, StringComparer.Ordinal) ? throw new FileLoadException(assemblyName.FullName) : null;
     }
 }

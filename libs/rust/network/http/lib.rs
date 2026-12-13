@@ -4,7 +4,8 @@ use core::time::Duration;
 use std::io;
 
 use axum::Router;
-use futures::{Stream, StreamExt as _, TryStreamExt as _, stream};
+use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures_core::Stream;
 use http::uri::Authority;
 use jiff::fmt::friendly::SpanPrinter;
 use nonempty_collections::{IntoIteratorExt as _, NEVec, NonEmptyIterator as _};

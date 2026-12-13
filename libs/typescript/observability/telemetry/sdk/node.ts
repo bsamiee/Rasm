@@ -250,7 +250,7 @@ const NodeTelemetry = {
                                     const { AggregationTemporality, InstrumentType, PeriodicExportingMetricReader } = yield* metricsSdk;
                                     const requested = (getStringFromEnv('OTEL_EXPORTER_OTLP_METRICS_PROTOCOL') ?? getStringFromEnv('OTEL_EXPORTER_OTLP_PROTOCOL'))?.trim() ?? 'http/protobuf';
                                     const protocol = yield* Effect.fromOption(Array.findFirst(Struct.keys(METRIC_EXPORTERS), Equal.equals(requested))).pipe(
-                                        Effect.catch(() => Effect.logWarning(`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL ${requested} unsupported, using http/protobuf`).pipe(Effect.as('http/protobuf' as const))),
+                                        Effect.catch(() => Effect.logWarning('Unsupported OTLP metrics protocol, using http/protobuf').pipe(Effect.annotateLogs({ requested }), Effect.as('http/protobuf' as const))),
                                     );
                                     const exporter = yield* Effect.tryPromise({ try: (): Promise<PushMetricExporter> => METRIC_EXPORTERS[protocol](), catch: (cause) => new Cause.UnknownError(cause, `OTLP ${protocol} metric exporter failed to initialize`) });
                                     return { reader: new PeriodicExportingMetricReader({ exporter, metricProducers: [yield* producer(exporter.selectAggregationTemporality?.(InstrumentType.COUNTER) === AggregationTemporality.DELTA ? 'delta' : 'cumulative')], ...timing }), start: Effect.void };

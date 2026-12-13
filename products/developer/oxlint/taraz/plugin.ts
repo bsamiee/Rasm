@@ -21,6 +21,7 @@ import { noLocalArrayMutation } from '#/rules/control-flow/no-local-array-mutati
 import { preferUndefinedOr } from '#/rules/control-flow/prefer-undefined-or';
 import { noDroppedTracerLogger } from '#/rules/effects/no-dropped-tracer-logger';
 import { noEagerAcquire } from '#/rules/effects/no-eager-acquire';
+import { noErrorAliasInFailure } from '#/rules/effects/no-error-alias-in-failure';
 import { noFieldInLogMessage } from '#/rules/effects/no-field-in-log-message';
 import { noFoldOverRunCollect } from '#/rules/effects/no-fold-over-run-collect';
 import { noIgnoredExitCode } from '#/rules/effects/no-ignored-exit-code';
@@ -35,6 +36,7 @@ import { noRunOutsideProgram } from '#/rules/effects/no-run-outside-program';
 import { noSingleReadCache } from '#/rules/effects/no-single-read-cache';
 import { noTaggedEnumCopy } from '#/rules/effects/no-tagged-enum-copy';
 import { noUntracedTrailingStep } from '#/rules/effects/no-untraced-trailing-step';
+import { preferEffectFn } from '#/rules/effects/prefer-effect-fn';
 import { preferEffectMatch } from '#/rules/effects/prefer-effect-match';
 import { preferServiceLayer } from '#/rules/effects/prefer-service-layer';
 import { preferTaggedHandler } from '#/rules/effects/prefer-tagged-handler';
@@ -84,6 +86,7 @@ const plugin = {
         preferUndefinedOr,
         noDroppedTracerLogger,
         noEagerAcquire,
+        noErrorAliasInFailure,
         noFieldInLogMessage,
         noFoldOverRunCollect,
         noIgnoredExitCode,
@@ -98,6 +101,7 @@ const plugin = {
         noSingleReadCache,
         noTaggedEnumCopy,
         noUntracedTrailingStep,
+        preferEffectFn,
         preferEffectMatch,
         preferServiceLayer,
         preferTaggedHandler,

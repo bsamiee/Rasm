@@ -5,6 +5,7 @@
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
         "@playwright/test": "catalog:",
         "@rasm/web-extension": "workspace:*",
         "@types/chrome": "catalog:",

@@ -3,7 +3,8 @@
 use core::{fmt, iter};
 use std::collections::BTreeSet;
 
-use itertools::{Either, Itertools as _};
+use either::Either;
+use itertools::Itertools as _;
 use nonempty_collections::{NEBTreeSet, NEVec};
 use petgraph::Direction;
 use petgraph::acyclic::{Acyclic, AcyclicEdgeError};

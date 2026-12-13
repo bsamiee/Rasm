@@ -77,7 +77,7 @@ fn write_honors_caller_audit_refusal_predicate() -> Result<(), Failure> {
     let refused = write(&doc, Format::Dxf, |issue| issue.location == location && issue.code == AuditIssueCode::DanglingReference, &mut sink);
     let issues = match refused.err().ok_or(Failure::Missing(Missing::SelectedAuditRefusal))? {
         CadError::Audit { issues } => Ok(issues),
-        error => Err(error),
+        error @ (CadError::Drawing { .. } | CadError::Unit { .. } | CadError::Omitted { .. } | CadError::Refused { .. } | CadError::Geometry { .. }) => Err(error),
     }?;
     assert_eq!(issues.len().get(), 1);
     assert_eq!(issues.first().location, location);
@@ -100,7 +100,7 @@ fn write_refuses_dropping_architecture_objects(#[case] format: Format) -> Result
     let result = write(&doc, format, |_| false, &mut sink);
     let records = match result.err().ok_or(Failure::Missing(Missing::OmittedArchitectureRecordRefusal))? {
         CadError::Omitted { records } => Ok(records),
-        error => Err(error),
+        error @ (CadError::Drawing { .. } | CadError::Unit { .. } | CadError::Audit { .. } | CadError::Refused { .. } | CadError::Geometry { .. }) => Err(error),
     }?;
     assert_eq!(records.len().get(), 1);
     assert_eq!(records.first().handle, handle);

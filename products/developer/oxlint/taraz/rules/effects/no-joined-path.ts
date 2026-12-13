@@ -69,20 +69,22 @@ const sameInput = (sourceCode: SourceCode, left: ESTree.Node | undefined, right:
         : key !== undefined && left?.type === 'MemberExpression' && right?.type === 'MemberExpression' && key === Nodes.key(right) && sameInput(sourceCode, left.object, right.object);
 };
 
-const fileUrl = (sourceCode: SourceCode, projection: ESTree.Node | undefined, local = false) => {
+const moduleUrl = (node: ESTree.Node | undefined) => node?.type === 'MemberExpression' && Nodes.key(node) === 'url' && node.object.type === 'MetaProperty' && node.object.meta.name === 'import';
+
+const fileUrl = (sourceCode: SourceCode, projection: ESTree.Node | undefined, local = false, key = 'pathname') => {
     const member = Scopes.origin(sourceCode, projection);
-    const address = member?.type === 'MemberExpression' && Nodes.key(member) === 'pathname' ? Scopes.origin(sourceCode, member.object) : undefined;
+    const address = member?.type === 'MemberExpression' && Nodes.key(member) === key ? Scopes.origin(sourceCode, member.object) : undefined;
     const call = address?.type === 'CallExpression' ? Scopes.builtin(sourceCode, address.callee) : undefined;
     const args = Scopes.urlInput(sourceCode, address);
     const base = Scopes.origin(sourceCode, args?.[1]);
     const input = Scopes.value(sourceCode, args?.[0])?.value;
-    const relative = local && base?.type === 'MemberExpression' && Nodes.key(base) === 'url' && base.object.type === 'MetaProperty' && base.object.meta.name === 'import';
+    const relative = local && moduleUrl(base);
     const root = relative ? import.meta.url : Scopes.value(sourceCode, base)?.value;
     const url = typeof input === 'string' ? URL.parse(input, typeof root === 'string' ? root : undefined) : undefined;
     const callback = args?.[0] !== undefined && input === undefined ? Nodes.closest(args[0], Nodes.isCallable) : undefined;
     const owner = callback?.parent;
     const map = owner?.type === 'CallExpression' && owner.arguments.at(-1) === callback && Members.isCore(sourceCode, owner.callee, { Option: ['map', 'flatMap', 'tap'] }) ? Pipes.applied(sourceCode, owner.callee) : undefined;
-    const file = (call?.source === 'url' && call.name === 'pathToFileURL') || url?.protocol === 'file:' || (map !== undefined && sameInput(sourceCode, converted(sourceCode, map.subject), args?.[0]));
+    const file = (local && moduleUrl(Scopes.origin(sourceCode, args?.[0]))) || (call?.source === 'url' && call.name === 'pathToFileURL') || url?.protocol === 'file:' || (map !== undefined && sameInput(sourceCode, converted(sourceCode, map.subject), args?.[0]));
     const stable = file && address !== undefined && member !== undefined && Scopes.uses(sourceCode, address).every((use) => use.range[0] >= member.range[0] || unchanged(use));
     return stable ? address : undefined;
 };
@@ -110,7 +112,15 @@ const noJoinedPath = Rule.make(import.meta.url, {
                       .getDeclaredVariables(node)
                       .flatMap(Scopes.reads)
                       .flatMap((use) => paths(sourceCode, use))
-                      .filter((argument) => fileUrl(sourceCode, argument, true) !== undefined)
+                      .filter((argument) => {
+                          const path = Scopes.origin(sourceCode, argument);
+                          const source = path?.type === 'CallExpression' && path.callee.type === 'MemberExpression' ? Scopes.origin(sourceCode, path.callee.object) : undefined;
+                          const strip = path?.type === 'CallExpression' && (moduleUrl(source) || fileUrl(sourceCode, source, true, 'href') !== undefined) ? path : undefined;
+                          const method = Nodes.key(strip?.callee);
+                          const offset = Scopes.value(sourceCode, strip?.arguments[0])?.value;
+                          const prefix = 'file://';
+                          return fileUrl(sourceCode, argument, true) !== undefined || ((method === 'slice' || method === 'substring') && offset === prefix.length) || (method === 'replace' && offset === prefix && Scopes.value(sourceCode, strip?.arguments[1])?.value === '');
+                      })
                       .map((argument) => ({ node: argument, messageId: 'pathname' }))
                 : [],
         MetaProperty: ({ meta, parent }, { sourceCode }) =>

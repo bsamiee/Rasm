@@ -6,6 +6,8 @@
 
 Effect registers release only after acquisition succeeds. Construction outside the acquire can leave a resource open if the Effect is never run, or reuse a closed resource on the next run. A promise starts its open call when that call runs, even when the acquisition awaits it later. A scope can register cleanup against an externally owned value.
 
+`Effect.succeed(new WebSocket(url))` starts the connection immediately, including when the caller never runs the returned effect. Open the connection during acquisition and give its scope the matching release operation.
+
 ## [02]-[REFUSED]
 
 ```ts

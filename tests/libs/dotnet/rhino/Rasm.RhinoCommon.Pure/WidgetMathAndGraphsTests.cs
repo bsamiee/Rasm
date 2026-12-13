@@ -1,6 +1,5 @@
 using CsCheck;
 using QuikGraph;
-using QuikGraph.Algorithms.Condensation;
 using Rasm.RhinoCommon.Blocks;
 using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.UI.Numeric;
@@ -36,17 +35,19 @@ public sealed class WidgetMathAndGraphsTests {
 
     [Fact]
     public void NumberScaleLinearAndLogarithmicInvertExactlyAcrossDomain() {
-        NumberRange linear = new(-50d, 150d);
-        NumberRange log = new(0.1d, 1000d) { Scale = NumberScale.Logarithmic };
-        Assert.Equal(50d, NumberScale.Linear.Value(linear, 0.5d), precision: 12);
-        Assert.Equal(10d, NumberScale.Logarithmic.Value(log, 0.5d), precision: 12);
+        Seq<(NumberRange Range, double Midpoint)> cases = [
+            (new(-50d, 150d), 50d),
+            (new(0.1d, 1000d) { Scale = NumberScale.Logarithmic }, 10d),
+        ];
 
-        Gen.Double[0.0, 1.0].Sample(fraction => {
-            double linValue = NumberScale.Linear.Value(linear, fraction);
-            Assert.Equal(fraction, NumberScale.Linear.Fraction(linear, linValue), precision: 12);
-
-            double logValue = NumberScale.Logarithmic.Value(log, fraction);
-            Assert.Equal(fraction, NumberScale.Logarithmic.Fraction(log, logValue), precision: 12);
+        Assert.All(cases, static row => {
+            NumberRange range = row.Range;
+            Assert.Equal(row.Midpoint, range.Scale.Value(range, 0.5d), precision: 12);
+            Gen.Double[0d, 1d].Sample(fraction => {
+                double value = range.Scale.Value(range, fraction);
+                Assert.InRange(value, range.Low, range.High);
+                Assert.Equal(fraction, range.Scale.Fraction(range, value), tolerance: 5e-13);
+            });
         });
     }
 
@@ -70,10 +71,9 @@ public sealed class WidgetMathAndGraphsTests {
     [Fact]
     public void GraduationSeriesAreStrictlyMonotonicWithPositiveDivisions() {
         Seq<Graduation> numbers = Graduation.Number(decimals: 2, span: 100d, new ValueFormat.Length());
-        Assert.NotEmpty(numbers);
+        AssertMonotonic(numbers);
         Assert.Equal(0.01d, numbers[0].Step, precision: 12);
         Assert.True(numbers[^1].Step >= 100d);
-        AssertMonotonic(numbers);
 
         Assert.All(Enum.GetValues<DimensionStyle.AngleDisplayFormat>(), static format => {
             AssertMonotonic(Graduation.Angular(format));
@@ -119,33 +119,38 @@ public sealed class WidgetMathAndGraphsTests {
 
         Assert.Equal(s1, WidgetStyleSheet.Empty.Combine(s1));
         Assert.Equal(s1, s1.Combine(WidgetStyleSheet.Empty));
+        Assert.Equal(ab, s1.Combine(s2).Styles[(WidgetRole.Handle, None)]);
         Assert.Equal(s1.Combine(s2).Combine(s3), s1.Combine(s2.Combine(s3)));
     }
 
     // --- [GRAPHS_AND_ROWS_PLAN]
 
     [Fact]
-    public async Task GraphsCondensationSourceFirstCyclesAndReachedHandleAcyclicAndCyclicInputs() {
-        AdjacencyGraph<string, SEquatableEdge<string>> dag = new();
-        _ = dag.AddVerticesAndEdgeRange([
-            new SEquatableEdge<string>("a", "b"),
-            new SEquatableEdge<string>("b", "c"),
-            new SEquatableEdge<string>("a", "c"),
-        ]);
-        IMutableBidirectionalGraph<AdjacencyGraph<string, SEquatableEdge<string>>, CondensedEdge<string, SEquatableEdge<string>, AdjacencyGraph<string, SEquatableEdge<string>>>> dagCondensed = dag.Condensed;
-        Assert.Empty(dagCondensed.Cycles);
-        Assert.Equal(["a", "b", "c"], dagCondensed.SourceFirst.ThrowIfFail());
+    public void CondensationOrdersDependenciesBeforeTheirDependents() {
+        Seq<SEquatableEdge<string>[]> paths = [
+            [new("b", "c"), new("a", "b")],
+            [new("a", "b"), new("b", "c"), new("a", "c")],
+        ];
+        Assert.All(paths.Map(static edges => edges.ToAdjacencyGraph().Condensed), static components => {
+            Assert.Empty(components.Cycles);
+            Assert.Equal(Seq("a", "b", "c"), components.SourceFirst.ThrowIfFail());
+        });
+    }
 
-        AdjacencyGraph<string, SEquatableEdge<string>> cyclic = new();
-        _ = cyclic.AddVerticesAndEdgeRange([
-            new SEquatableEdge<string>("x", "y"),
-            new SEquatableEdge<string>("y", "x"),
-            new SEquatableEdge<string>("z", "x"),
-        ]);
-        IMutableBidirectionalGraph<AdjacencyGraph<string, SEquatableEdge<string>>, CondensedEdge<string, SEquatableEdge<string>, AdjacencyGraph<string, SEquatableEdge<string>>>> cyclicCondensed = cyclic.Condensed;
-        Seq<string> cycle = Assert.Single(cyclicCondensed.Cycles);
-        Assert.Equal(Set("x", "y"), toSet(cycle));
-        _ = Expect.FailedReason(cyclicCondensed.SourceFirst, RhinoReason.Repeated);
+    [Fact]
+    public void CondensationRejectsSelfLoopsAndExcludesIncomingVerticesFromCycles() {
+        Seq<(SEquatableEdge<string>[] Edges, Set<string> Members)> cases = [
+            ([new("x", "x")], Set("x")),
+            ([new("x", "y"), new("y", "x"), new("z", "x")], Set("x", "y")),
+        ];
+        Assert.All(cases.Map(static row => (Components: row.Edges.ToAdjacencyGraph().Condensed, row.Members)), static row => {
+            Assert.Equal(row.Members, toSet(Assert.Single(row.Components.Cycles)));
+            _ = Expect.FailedReason(row.Components.SourceFirst, RhinoReason.Repeated);
+        });
+    }
+
+    [Fact]
+    public async Task ReachedKeepsMissingVerticesAndContinuesAlongReadableBranches() {
 
         HashMap<string, Seq<string>> adj = HashMap(
             ("root", Seq("ok", "missing")),
@@ -153,36 +158,31 @@ public sealed class WidgetMathAndGraphsTests {
             ("leaf", Seq<string>()));
         (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await Graphs.Reached(
             "root",
-            vertex => adj.Find(vertex).Match(
-                Some: neighbors => IO.pure(neighbors.Map(target => new SEquatableEdge<string>(vertex, target)).Strict()),
-                None: () => IO.fail<Seq<SEquatableEdge<string>>>(Fault.Of(RhinoReason.Missing, vertex))),
+            vertex => IO.lift(adj.Find(vertex).ToFin(Fault.Of(RhinoReason.Missing, vertex)))
+                .Map(neighbors => neighbors.Map(target => new SEquatableEdge<string>(vertex, target)).Strict()),
             identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(Set("root", "ok", "missing", "leaf"), toSet(reached.Vertices));
         Assert.Equal(
             HashSet(new SEquatableEdge<string>("root", "ok"), new SEquatableEdge<string>("root", "missing"), new SEquatableEdge<string>("ok", "leaf")),
             toHashSet(reached.Edges));
-        Assert.True(readings["ok"].IsSucc);
-        Assert.True(readings["leaf"].IsSucc);
+        Assert.Equal(Seq(new SEquatableEdge<string>("ok", "leaf")), readings["ok"].ThrowIfFail());
+        Assert.Empty(readings["leaf"].ThrowIfFail());
         _ = Expect.FailedReason(readings["missing"], RhinoReason.Missing);
     }
 
     [Fact]
     public void RowsPlanClassifiesCreateChangeRemoveAndRejectsDuplicatesOrUnsupportedPurge() {
-        Seq<string> existing = ["keep", "drop"];
+        Seq<string> existing = ["Keep", "drop"];
         Seq<string> wanted = ["keep", "add"];
+        Seq<RowPlan<string, string>> retained = [
+            new RowPlan<string, string>.Change("Keep", "keep"),
+            new RowPlan<string, string>.Create("add"),
+        ];
 
-        Seq<RowPlan<string, string>> kept = Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Keep).ThrowIfFail();
-        Assert.Equal(2, kept.Count);
-        RowPlan<string, string>.Change change = Assert.IsType<RowPlan<string, string>.Change>(kept[0]);
-        Assert.Equal(("keep", "keep"), (change.Row, change.Spec));
-        RowPlan<string, string>.Create create = Assert.IsType<RowPlan<string, string>.Create>(kept[1]);
-        Assert.Equal("add", create.Spec);
-
-        Seq<RowPlan<string, string>> deleted = Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Delete).ThrowIfFail();
-        Assert.Equal(3, deleted.Count);
-        RowPlan<string, string>.Remove removed = Assert.IsType<RowPlan<string, string>.Remove>(deleted[2]);
-        Assert.Equal("drop", removed.Row);
+        Assert.Equal(retained, Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Keep).ThrowIfFail());
+        Assert.Equal(retained.Add(new RowPlan<string, string>.Remove("drop", None)),
+            Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Delete).ThrowIfFail());
 
         _ = Expect.FailedReason(Rows.Plan(existing, ["dup", "DUP"], identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Keep), RhinoReason.Repeated);
         _ = Expect.FailedReason(Rows.Plan(existing, wanted, identity, identity, StringComparer.OrdinalIgnoreCase, Prune.Purge), RhinoReason.Unsupported);

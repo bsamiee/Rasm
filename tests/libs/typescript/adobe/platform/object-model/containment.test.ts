@@ -44,10 +44,10 @@ const Step = Schema.Struct({
     separator: Schema.Literals(['/', '//']),
     kind: Schema.Literals(['document', 'page_2', 'text-frame', '@activeDocument']),
     selector: Schema.optionalKey(
-        Schema.Union([
-            Schema.TaggedStruct('Index', { index: Schema.Int }),
-            Schema.TaggedStruct('Key', { key: Schema.Literals(['name', 'id', 'offset', 'space key', 'parent/path']), value: Schema.Union([Schema.Int, Schema.String, Schema.Literals(['Plan "B"', 'C:\\Proofs\\', String.raw`\u0041 stays text`, 'Plan to print', 'cut]here', '(open', '日本語'])]) }),
-        ]),
+        Schema.TaggedUnion({
+            Index: { index: Schema.Int },
+            Key: { key: Schema.Literals(['name', 'id', 'offset', 'space key', 'parent/path']), value: Schema.Union([Schema.Int, Schema.String, Schema.Literals(['Plan "B"', 'C:\\Proofs\\', String.raw`\u0041 stays text`, 'Plan to print', 'cut]here', '(open', '日本語'])]) },
+        }),
     ),
 });
 const Path = Schema.Union([Schema.Struct({ steps: Schema.Array(Step) }), Schema.Struct({ steps: Schema.NonEmptyArray(Step), end: Schema.NonEmptyArray(Step) })]);

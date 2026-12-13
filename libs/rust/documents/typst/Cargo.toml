@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Typst documents compiled in process to PDF, SVG, PNG, HTML, and bundles"
 
+[package.metadata.cargo-shear]
+ignored = ["rustc-hash"] # typst_bundle::VirtualFs exposes FxBuildHasher in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]
@@ -38,7 +41,6 @@ opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 png                                = { workspace = true, public = true }
 read-fonts                         = { workspace = true, public = true }
-skrifa                             = { workspace = true, public = true }
 merman                             = { workspace = true, public = true }
 merman-export                      = { workspace = true, public = true }
 merman-model                       = { workspace = true, public = true }

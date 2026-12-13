@@ -250,6 +250,7 @@ gauss-quad     = { version = "0.3.2", default-features = false, features = ["ray
 glamx          = { version = "0.3.1", features = ["nalgebra"] }
 libm           = "0.2.16"
 nalgebra       = { version = "0.35.0", features = ["serde-serialize", "convert-glam033", "convert-bytemuck", "rayon"] }
+openblas-src   = { version = "0.10", features = ["system"] }
 typenum        = "1.20.1"                                                                                               # Defines nalgebra and uom types
 ndarray        = { version = "0.17.2", features = ["rayon", "serde"] }
 ndarray-interp = "0.6.0"
@@ -275,7 +276,7 @@ rustfft      = "6.4.1"
 # --- [SOLVERS]
 
 basin      = "4.0.0"
-clarabel   = { version = "0.11.1", features = ["sdp", "blas-src", "lapack-src"] }                                                                                       # `sdp` leaves `blas_src` and `lapack_src` empty until a binary's own rows pick one implementation (`sdp-*` features exclude each other); default `serde` puts serde_json in `SolverError`; adds older thiserror, itertools, darling, and strsim, and a wasm web-time
+clarabel   = { version = "0.11.1", features = ["sdp", "blas-src", "lapack-src"] }                                                                                       # Conic optimization supplies its native BLAS and LAPACK provider
 diffsol    = "0.20.3"
 diffsol-la = "0.3.1"                                                                                                                                                    # Defines diffsol types
 fmi        = { git = "https://github.com/jondo2010/rust-fmi", rev = "2ffb3e69a15f442f64817eb9129b614236a1f85b", default-features = false, features = ["fmi2", "fmi3"] } # Commit linking the catalog's zip ahead of any release; default `ls-bus` adds the FMI 3 bus layer and bytes, and fmi-sys runs bindgen on libclang whatever the features

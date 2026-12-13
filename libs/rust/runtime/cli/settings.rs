@@ -10,7 +10,7 @@ use fs_err::tokio::read_to_string;
 use futures::future;
 use itertools::Itertools as _;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
-use serde::de::DeserializeOwned;
+use serde_core::de::DeserializeOwned;
 use serde_path_to_error::{Path, Segment};
 use toml::Spanned;
 use toml::de::{DeTable, DeValue, Deserializer};

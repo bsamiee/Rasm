@@ -6,6 +6,8 @@
 
 `UndefinedOr.match` and `UndefinedOr.map` operate directly on an optional value. A presence test can compare that value directly. An immediate unwrap returns the original value or normalizes its absence marker. Keep each conversion’s meaning of absence and evaluate a fallback only on absence.
 
+`Option.fromNullishOr` treats both `null` and `undefined` as absent. Coalescing one into the other before conversion repeats the same decision.
+
 ## [02]-[REFUSED]
 
 ```ts

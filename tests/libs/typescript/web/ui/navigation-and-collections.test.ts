@@ -185,14 +185,14 @@ describe('listbox, focus strip, and action menu', () => {
             {
                 seed: 2030,
                 runs: 40,
-                messages: Schema.Union([
-                    Schema.TaggedStruct('Stepped', { delta: Schema.Literals([-1, 1]) }),
-                    Schema.TaggedStruct('Paged', { direction: Schema.Literals([-1, 1]) }),
-                    Schema.TaggedStruct('JumpedEdge', { edge: Schema.Literals(['start', 'end']) }),
-                    Schema.TaggedStruct('PointerMoved', { x: Schema.Literals([10, 20]), y: Schema.Literal(10) }),
-                    Schema.TaggedStruct('Selected', { id: Schema.Literals(['A', 'B', 'C', 'D', 'E']), source: Schema.Literals(['keyboard', 'pointer']) }),
-                    Schema.TaggedStruct('ActivatedCurrent', {}),
-                ]),
+                messages: Schema.TaggedUnion({
+                    Stepped: { delta: Schema.Literals([-1, 1]) },
+                    Paged: { direction: Schema.Literals([-1, 1]) },
+                    JumpedEdge: { edge: Schema.Literals(['start', 'end']) },
+                    PointerMoved: { x: Schema.Literals([10, 20]), y: Schema.Literal(10) },
+                    Selected: { id: Schema.Literals(['A', 'B', 'C', 'D', 'E']), source: Schema.Literals(['keyboard', 'pointer']) },
+                    ActivatedCurrent: {},
+                }),
                 invariant: ({ model }) => {
                     const activeIndex = Option.match(model.activeId, { onNone: () => -1, onSome: (id) => stripItems.findIndex((entry) => entry.id === id) });
                     assert.strictEqual(model.window.beforeCount, model.window.start);
@@ -347,11 +347,11 @@ describe('viewport, carousel and section state', () => {
         Story.check(Viewport, viewOptions, {
             seed: 2031,
             runs: 25,
-            messages: Schema.Union([
-                Schema.TaggedStruct('Reset', {}),
-                Schema.TaggedStruct('Scale', { factor: Schema.Literals([0.25, 0.5, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }) }),
-                Schema.TaggedStruct('Pan', { delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) }),
-            ]),
+            messages: Schema.TaggedUnion({
+                Reset: {},
+                Scale: { factor: Schema.Literals([0.25, 0.5, 2, 5]), origin: Schema.Struct({ x: Schema.Literals([0, 50]), y: Schema.Literals([0, 40]) }) },
+                Pan: { delta: Schema.Struct({ x: Schema.Literals([-100, 0, 100]), y: Schema.Literals([-100, 0, 100]) }) },
+            }),
             invariant: ({ model }) => Number.between(viewOptions.bounds)(model.scale),
         }),
     );

@@ -4,7 +4,7 @@ use std::io::Cursor;
 use calamine::{Data, Range, RangeDeserializerBuilder, Sheets, open_workbook_auto_from_rs};
 use msoffice_crypto::Document;
 use secrecy::{ExposeSecret as _, SecretString};
-use serde::de::DeserializeOwned;
+use serde_core::de::DeserializeOwned;
 
 use crate::{Value, WorkbooksError, value};
 

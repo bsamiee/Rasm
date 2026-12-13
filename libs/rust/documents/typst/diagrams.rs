@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::error::Report;
 
 use itertools::Itertools as _;
-use merman::svg::export::{NativeFontContext, NativeFontLimits};
-use merman::{OperationControl, RenderError, RenderEvidence, RenderOutput, RenderRequest, Renderer, SvgOutput, SvgRequest};
+use merman::{RenderError, RenderEvidence, RenderOutput, RenderRequest, Renderer, SvgOutput, SvgRequest};
+use merman_export::{NativeFontContext, NativeFontLimits};
+use merman_model::OperationControl;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rayon::iter::{Either, IntoParallelIterator, ParallelIterator, walk_tree_prefix};
 use typst::diag::Warned;

@@ -11,6 +11,5 @@ macro_rules! instructions {
         }
 
         ::gungraun::library_benchmark_group!(name = cases; benchmarks = case);
-        ::gungraun::main!(library_benchmark_groups = cases);
     };
 }

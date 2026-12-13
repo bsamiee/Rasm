@@ -1,5 +1,5 @@
 use core::cell::OnceCell;
-use core::mem;
+use core::{iter, mem};
 
 use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
@@ -56,10 +56,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 || !representation.rust()
                 || representation.packed()
                 || representation.align.is_some()
-                || tcx
-                    .get_diagnostic_item(sym::Default)
-                    .into_iter()
-                    .chain(serialization.get_or_init(|| paths(tcx, PathNS::Type, &["serde::Serialize", "serde::Deserialize"])).iter().copied())
+                || iter::chain(tcx.get_diagnostic_item(sym::Default), serialization.get_or_init(|| paths(tcx, PathNS::Type, &["serde::Serialize", "serde::Deserialize"])).iter().copied())
                     .any(|builder| tcx.non_blanket_impls_for_ty(builder, record).next().is_some())
             {
                 Vec::new()

@@ -1,7 +1,7 @@
 use core::future::ready;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use rasm_mcp::{Hub, ResourceRouter, Routers, Server, Settings, resync};
@@ -69,7 +69,7 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
     let sub_starts = Arc::new(AtomicUsize::new(0));
     let watched = watch::Sender::new(0_u64);
     let slow_gate = Arc::new(Notify::new());
-    let mut captured = None;
+    let captured = OnceLock::new();
     let hub = Hub::routed(Implementation::new("shared", "1.0.0"), Settings { task_after: Some(Duration::ZERO), .. }, async |routers: Routers<SharedApp>| {
         let resources = ResourceRouter::default().resource(
             Resource::new("shared://item", "Item"),
@@ -82,11 +82,11 @@ async fn shared_subscriptions_deduplicate_tasks_lag_triggers_resync_and_drain_re
         routers.tools(SharedApp::tool_router())?;
         routers.resources(resources)?;
         let app = SharedApp { sub_starts: Arc::clone(&sub_starts), watched: watched.clone(), slow_gate: Arc::clone(&slow_gate), routers };
-        captured = Some(app.clone());
+        _ = captured.get_or_init(|| app.clone());
         Ok(app)
     })
     .await?;
-    let app = captured.ok_or(Failure::Missing(Missing::CapturedApp))?;
+    let app = captured.into_inner().ok_or(Failure::Missing(Missing::CapturedApp))?;
 
     let (mut first, mut second) = (Client::opened(&hub).await?, Client::opened(&hub).await?);
     assert_eq!(first.asked(1, "resources/subscribe", json!({ "uri": "shared://item" })).await?["result"], json!({}));

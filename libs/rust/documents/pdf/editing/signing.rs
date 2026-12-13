@@ -11,9 +11,9 @@ use rasn::der;
 use rasn::types::Oid;
 use rasn_cms::tsp::{MessageImprint, PkiStatus, TST_INFO, TimeStampReq, TimeStampResp, TstInfo};
 use rasn_cms::{AlgorithmIdentifier, SignedData};
-use reqwest::Url;
 use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
+use url::Url;
 
 use crate::{Document, PdfError, entry, resolved};
 

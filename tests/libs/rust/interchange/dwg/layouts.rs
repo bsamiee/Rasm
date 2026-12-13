@@ -107,7 +107,7 @@ fn multiple_viewports_roundtrip_independent_placements_clips_and_frozen_layers(#
             prop_assert!((region.area() - clip_area).abs() <= 1.0e-5);
             let [got] = viewport.layers.as_array().ok_or_else(|| TestCaseError::fail("frozen layer leaked into viewport"))?;
             prop_assert_eq!(got.name.to_ascii_lowercase(), layer.to_ascii_lowercase());
-            let path = match got.elements.as_slice() {
+            let path = match &got.elements {
                 [Element::Stroke { path, .. }] => Ok(path),
                 _ => Err(TestCaseError::fail("missing model geometry")),
             }?;
@@ -150,7 +150,7 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
     let out = pages(&mut doc, &PROJECTION, None)?;
     let [(_, page)] = out.as_array().ok_or(Failure::Missing(Missing::PaperLayout))?;
     let [first, second] = page.viewports.as_array().ok_or(Failure::Missing(Missing::TwoViewports))?;
-    let (pen, linetype) = match first.layers[0].elements.as_slice() {
+    let (pen, linetype) = match &first.layers[0].elements {
         [Element::Stroke { pen, linetype, .. }] => Ok((pen, linetype)),
         _ => Err(Failure::Missing(Missing::OverriddenStroke)),
     }?;
@@ -158,7 +158,7 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
     assert_abs_diff_eq!(pen.width.get(), 0.7, epsilon = 1.0e-6);
     assert_abs_diff_eq!(pen.opacity.get(), 128.0 / 255.0, epsilon = 1.0e-6);
     assert_eq!(linetype.as_ref().ok_or(Failure::Missing(Missing::ViewportDash))?.dashes.iter().copied().collect::<Vec<_>>(), vec![2.0, 3.0]);
-    let (original_pen, original_linetype) = match second.layers[0].elements.as_slice() {
+    let (original_pen, original_linetype) = match &second.layers[0].elements {
         [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }] => Ok((original_pen, original_linetype)),
         _ => Err(Failure::Missing(Missing::OriginalStroke)),
     }?;

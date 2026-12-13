@@ -3,8 +3,8 @@ use core::num::FpCategory;
 use average::{Estimate as _, Merge, Variance};
 use datasketches::tdigest::{TDigest, TDigestMut};
 use rayon::iter::{FromParallelIterator, IntoParallelIterator, ParallelIterator as _};
-use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_core::de::Error as _;
 use serde_with::{Bytes, DeserializeAs as _};
 
 use crate::StatsError;

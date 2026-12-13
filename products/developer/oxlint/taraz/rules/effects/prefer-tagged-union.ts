@@ -1,10 +1,13 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const distinct = (tags: readonly (string | undefined)[]) => tags.length > 1 && !tags.includes(undefined) && new Set(tags).size === tags.length;
 
 const union = (sourceCode: SourceCode, site: ESTree.Node, type: ESTree.TSType | undefined) => {
     const query = type?.type === 'TSTypeQuery' ? type.exprName : undefined;
@@ -38,10 +41,46 @@ const preferTaggedUnion = Rule.make(import.meta.url, {
     type: 'suggestion',
     description: 'Use the cases and guards of a locally declared Effect union',
     messages: {
+        data: 'Declare the cases once with Data.TaggedEnum for a type-only union',
+        schema: 'Use Schema.TaggedUnion to derive the tagged structs, constructors and guards from the case fields',
         guard: 'Use {{owner}} to select the case through its guard or match operation',
         construct: 'Build the case through {{owner}} to keep its tag and fields together',
     },
     check: {
+        TSUnionType: (node, { sourceCode }) => {
+            const alternatives = node.parent.type === 'TSTypeAliasDeclaration' && Members.imported(sourceCode) ? node.types : [];
+            const tags = alternatives.map((type) => {
+                const field =
+                    type.type === 'TSTypeLiteral' && type.members.every((item) => item.type === 'TSPropertySignature' && item.readonly)
+                        ? type.members.find((item) => item.type === 'TSPropertySignature' && !item.computed && ((item.key.type === 'Identifier' && item.key.name === '_tag') || Nodes.isLiteral(item.key, '_tag')))
+                        : undefined;
+                const tag = field?.type === 'TSPropertySignature' && !field.optional ? field.typeAnnotation?.typeAnnotation : undefined;
+                return tag?.type === 'TSLiteralType' && tag.literal.type === 'Literal' && typeof tag.literal.value === 'string' ? tag.literal.value : undefined;
+            });
+            return distinct(tags) ? [{ node, messageId: 'data' }] : [];
+        },
+        Program: (_, { sourceCode }) =>
+            Members.uses(sourceCode, { Schema: ['Union'] }).flatMap((member) => {
+                const call = Nodes.call(member);
+                const input = call?.arguments.length === 1 && Members.isCore(sourceCode, member, { Schema: ['Union'] }) ? call.arguments[0] : undefined;
+                const tags =
+                    input?.type === 'ArrayExpression'
+                        ? input.elements.map((element) => {
+                              const tag = element?.type === 'CallExpression' && element.arguments.length === 2 && Members.isCore(sourceCode, element.callee, { Schema: ['TaggedStruct'] }) ? element.arguments[0] : undefined;
+                              return tag?.type === 'Literal' && typeof tag.value === 'string' && tag.value !== '__proto__' && !/^\d+$/u.test(tag.value) ? tag.value : undefined;
+                          })
+                        : [];
+                const nested =
+                    call !== undefined &&
+                    Scopes.uses(sourceCode, call).some((use) => {
+                        const { parent } = use;
+                        const step = Pipes.next(sourceCode, use);
+                        const custom = Members.isCore(sourceCode, step?.callee, { Schema: ['toTaggedUnion'] }) && !Nodes.isLiteral(step?.rest[0], '_tag');
+                        const outer = parent?.type === 'ArrayExpression' ? parent.parent : undefined;
+                        return custom || (outer?.type === 'CallExpression' && Members.isCore(sourceCode, outer.callee, { Schema: ['Union'] })) || ['members', 'mapMembers', 'discriminants'].includes(Nodes.key(parent) ?? '');
+                    });
+                return call !== undefined && !nested && distinct(tags) ? [{ node: call, messageId: 'schema' }] : [];
+            }),
         BinaryExpression: guard,
         SwitchStatement: guard,
         ObjectExpression: (node, { sourceCode }) => {

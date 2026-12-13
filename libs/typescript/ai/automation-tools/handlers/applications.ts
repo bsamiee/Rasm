@@ -43,7 +43,7 @@ const Applications = {
                 const [server, handle, { call }] = yield* Effect.all([AutomationClient, Server.Handle, ToolCall]);
                 const preferred = Effect.gen(function* () {
                     const bundle = Equivalence.mapInput(Equivalence.String, ({ url }: Installation) => url.href);
-                    const listings = yield* Effect.forEach(documents, (document) => Effect.map(server.installationsOpening({ document }), Struct.get('installations')), { concurrency: 'unbounded' });
+                    const listings = yield* Effect.forEach(documents, (document) => Effect.map(server.installationsOpening({ document }), Struct.get('installations')));
                     const defaults = Array.dedupeWith(
                         listings.flatMap((found) => Array.take(found, 1)),
                         bundle,
@@ -138,7 +138,7 @@ const Applications = {
                     }),
                     onUndefined: Effect.fnUntraced(function* () {
                         const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
-                        const [bundles, instances, target, listings] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }), { concurrency: 'unbounded' })]);
+                        const [bundles, instances, target, listings] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }))]);
                         const entries = Record.values(bundles);
                         const runs = target.matching(instances);
                         const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document })));

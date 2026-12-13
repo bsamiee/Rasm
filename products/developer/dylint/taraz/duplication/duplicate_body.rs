@@ -348,7 +348,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 format!("replace {every} with one function generic over `S: {}`", traits.iter().map(|bound| bound.print_only_trait_path()).format(" + "))
             )))
         });
-        valued.chain(typed).for_each(|(family, varied, help)| match family.as_slice() {
+        valued.chain(typed).for_each(|(family, varied, help)| match &family {
             [root, members @ ..] if let Some(listed) = names(members) => {
                 let repeat = if matches!(members, [_]) { "repeats" } else { "repeat" };
                 report(cx, PARAMETERIZABLE_BODY, *root, format!("{listed} {repeat} the body of `{}` with {varied}", item_path(cx, root.to_def_id())), members, help);

@@ -81,14 +81,14 @@ use tokio::time::timeout;
 #[cfg(unix)]
 use tokio_util::either::Either;
 #[cfg(windows)]
-use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WIN32_ERROR};
 #[cfg(windows)]
 use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 #[cfg(windows)]
 use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 #[cfg(windows)]
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE, RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEINWAITTHREAD, WT_EXECUTEONLYONCE,
+    GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE, RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEINWAITTHREAD, WT_EXECUTEONLYONCE, WaitForSingleObject,
 };
 #[cfg(windows)]
 use windows::core::{Owned, PCWSTR};
@@ -337,13 +337,19 @@ pub fn standard() -> io::Result<(impl AsyncRead + Send + Unpin + 'static, impl A
 pub async fn exited(pid: NonZero<u32>) -> io::Result<()> {
     cfg_select! {
         windows => {{
-            let watched = match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
-                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => None,
-                opened => Some(Waiting::register(unsafe { OwnedHandle::from_raw_handle(opened?.0) })?),
-            };
-            match watched {
-                Some(waiting) => Ok(waiting.held.1.notified().await),
-                None => Ok(()),
+            match unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid.get()) } {
+                Err(error) if WIN32_ERROR::from_error(&error) == Some(ERROR_INVALID_PARAMETER) => Ok(()),
+                opened => {
+                    let process = unsafe { OwnedHandle::from_raw_handle(opened?.0) };
+                    match unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) } {
+                        WAIT_OBJECT_0 => Ok(()),
+                        _ => {
+                            let waiting = Waiting::register(process)?;
+                            waiting.held.1.notified().await;
+                            Ok(())
+                        }
+                    }
+                }
             }
         }}
         _ => {{

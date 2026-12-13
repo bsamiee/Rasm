@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use itertools::Itertools as _;
 use kurbo::{BezPath, PathEl, PathSeg, Point, Shape as _, Stroke, StrokeOpts, Vec2, segments, stroke};
+use smallvec::SmallVec;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Alignment, Linetype, Pen};
@@ -10,7 +11,7 @@ use crate::{Alignment, Linetype, Pen};
 
 #[must_use]
 pub fn phases<'path>(path: &'path BezPath, linetype: &Linetype, tolerance: StrictlyPositiveFinite) -> Vec<(Cow<'path, [PathEl]>, f64, kurbo::Dashes)> {
-    let pattern = linetype.dashes.iter().copied().collect::<kurbo::Dashes>();
+    let pattern: kurbo::Dashes = SmallVec::from_iter(linetype.dashes.iter().copied());
     let first = *linetype.dashes.first();
     let period = linetype.dashes.iter().sum::<f64>();
     let length = |elements: &[PathEl]| elements.perimeter(tolerance.get() / segments(elements.iter().copied()).count() as f64);

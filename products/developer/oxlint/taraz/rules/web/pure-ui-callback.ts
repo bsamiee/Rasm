@@ -2,6 +2,7 @@ import type { ESTree } from '@oxlint/plugins';
 import { Components } from '#/ast/components';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
@@ -17,7 +18,9 @@ const AMBIENT = new Map([
     ['crypto', new Set(['getRandomValues', 'randomUUID'])],
     ['performance', new Set(['now'])],
 ]);
-const GLOBALS = new Set([...BROWSER, ...HOST, ...AMBIENT.keys(), 'fetch']);
+const CONNECTIONS = new Set(['WebSocket', 'EventSource', 'XMLHttpRequest']);
+const CALLS = new Set(['Date', 'fetch', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'addEventListener', 'removeEventListener']);
+const GLOBALS = new Set([...BROWSER, ...HOST, ...AMBIENT.keys(), ...CONNECTIONS, ...CALLS]);
 const DEFINERS = { Component: ['lazy'], Html: ['customElement'], Mount: ['make', 'makeStream'] };
 const RUNNERS = { Effect: /^run(?:Fork|Callback|(?:Promise|Sync)(?:Exit)?)(?:With)?$/u };
 
@@ -65,7 +68,7 @@ const pureUiCallback = Rule.make(import.meta.url, {
                             Scopes.uses(sourceCode, node).flatMap((read) => {
                                 const site = read.parent;
                                 const method = site?.type === 'MemberExpression' && site.object === read ? Nodes.key(site) : undefined;
-                                const called = name === 'Date' || name === 'fetch' ? Nodes.call(read) : undefined;
+                                const called = CALLS.has(name) ? Nodes.call(read) : undefined;
                                 const ambient =
                                     site === null || method === undefined || AMBIENT.get(name)?.has(method) !== true
                                         ? []
@@ -73,7 +76,7 @@ const pureUiCallback = Rule.make(import.meta.url, {
                                               const invoked = Nodes.call(use);
                                               return invoked === undefined ? [] : [invoked.callee];
                                           });
-                                const now = name === 'Date' && site?.type === 'NewExpression' && site.callee === read && site.arguments.length === 0;
+                                const now = site?.type === 'NewExpression' && site.callee === read && (CONNECTIONS.has(name) || (name === 'Date' && site.arguments.length === 0));
                                 return [...(called === undefined ? [] : [called.callee]), ...ambient, ...(now ? [read] : [])];
                             }),
                         ),
@@ -86,7 +89,7 @@ const pureUiCallback = Rule.make(import.meta.url, {
                         return Scopes.uses(sourceCode, member).flatMap((use) => {
                             const call = Nodes.call(use);
                             const launched = contextual && call !== undefined ? Scopes.uses(sourceCode, call) : [];
-                            return (contextual ? launched : [use]).filter((each) => Nodes.call(each) !== undefined);
+                            return (contextual ? launched : [use]).filter((each) => Nodes.call(each) !== undefined || Pipes.steps(sourceCode, each.parent).indexOf(each) > 0);
                         });
                     }),
                     'run',

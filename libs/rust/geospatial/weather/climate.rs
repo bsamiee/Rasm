@@ -5,7 +5,8 @@ use core::ops::Mul;
 use core::range::RangeInclusive;
 use std::collections::BTreeMap;
 
-use itertools::{Either, Itertools as _};
+use either::Either;
+use itertools::Itertools as _;
 use jiff::civil;
 use ndarray::Array2;
 use rasm_site::Place;

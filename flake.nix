@@ -180,16 +180,12 @@
                   pkgs.local.cargo-nextest
                   pkgs.local.cargo-dylint
                   pkgs.sqlite
-                ]
-                ++ lib.optional isLinux pkgs.gfortran;
+                ];
                 variables = {
                   LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
-                  PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" [ pkgs.proj ];
-                }
-                // lib.optionalAttrs isLinux {
-                  FC = lib.getExe pkgs.gfortran;
-                  CMAKE_POLICY_VERSION_MINIMUM = lib.versions.majorMinor pkgs.cmake.version;
-                  LIBRARY_PATH = lib.makeLibraryPath [ pkgs.gfortran.cc ];
+                  PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
+                    [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat
+                  );
                 };
               };
 

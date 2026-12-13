@@ -1,4 +1,4 @@
-import { Effect, Schema, Stream } from 'effect';
+import { Cause, Effect, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaError } from '#/errors';
@@ -32,11 +32,11 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
                             }),
                         ),
                         Effect.scoped,
-                        Effect.catch((error) => Effect.logWarning(error).pipe(Effect.andThen(Effect.sync(() => context.transferFromImageBitmap(null))), Effect.as(Message.FailedLoad()))),
+                        Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.andThen(Effect.sync(() => context.transferFromImageBitmap(null))), Effect.as(Message.FailedLoad()))),
                     ),
                 ),
             );
-        }).pipe(Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Stream.succeed(Message.FailedLoad()))))),
+        }).pipe(Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.as(Stream.succeed(Message.FailedLoad()))))),
     ),
 );
 

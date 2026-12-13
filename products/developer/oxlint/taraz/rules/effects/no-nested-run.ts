@@ -26,9 +26,16 @@ const noNestedRun = Rule.make(import.meta.url, {
     type: 'problem',
     description: 'Report a runtime started inside an effect callback',
     messages: {
+        abandoned: 'This ManagedRuntime loses its disposal handle. Provide the layer to the effect or own the runtime with acquireRelease and disposeEffect',
         nested: '`{{name}}` starts a second runtime inside an effect callback, return the effect through `flatMap`, `suspend`, or `yield*`',
     },
     check: {
+        MemberExpression: (node, { sourceCode }) => {
+            const { object } = node;
+            const name = Nodes.key(node) ?? '';
+            const starts = name === 'contextEffect' || ((RUNNER.test(name) || name === 'context') && Nodes.call(node) !== undefined);
+            return starts && object.type === 'CallExpression' && Members.isCore(sourceCode, object.callee, { ManagedRuntime: ['make'] }) ? [{ node: object, messageId: 'abandoned' }] : [];
+        },
         Program: (_, { sourceCode }) =>
             Members.uses(sourceCode, { Effect: RUNNER })
                 .filter((member) => Members.isCore(sourceCode, member, { Effect: RUNNER }))

@@ -6,6 +6,8 @@
 
 Log messages render embedded records as text, preventing field filters and aggregation. Attach fields with `Effect.annotateLogs` and keep the message as text or a `Cause`.
 
+Indexed traversals pass extra arguments to a variadic logger. Use `(line) => Console.log(line)` to print only the item. A reducer also supplies its accumulator. When a failure handler logs a typed error, `Cause.fail(error)` preserves it as a cause. A cause handler already receives the cause.
+
 ## [02]-[REFUSED]
 
 ```ts

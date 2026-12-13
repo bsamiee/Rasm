@@ -58,7 +58,7 @@ fn wipeout_inside_inserted_block_clips_prior_model_space_entities() -> Result<()
     doc.add_entity(EntityType::Line(Line::from_coords(7.0, 2.0, 0.0, 13.0, 2.0, 0.0)))?;
     let (_, out) = layers(&mut doc, &PROJECTION)?;
     let elements = out.into_iter().flat_map(|layer| layer.elements).collect::<Vec<_>>();
-    let (region, clipped, after) = match elements.as_slice() {
+    let (region, clipped, after) = match &elements {
         [Element::Clip { region, keep: Side::Outside, elements: clipped }, Element::Stroke { path: after, .. }] => Ok((region, clipped, after)),
         _ => Err(Failure::Missing(Missing::OutsideClipFollowedByUnmaskedStroke)),
     }?;
@@ -351,7 +351,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. }).map_err(|error| TestCaseError::fail(error.to_string()))?.document;
     let (_, out) = layers(&mut reloaded, &PROJECTION).map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let elems: Vec<_> = out.into_iter().flat_map(|layer| layer.elements).collect();
-    let (path, linetype, pen, fill, hatch, pattern, text) = match elems.as_slice() {
+    let (path, linetype, pen, fill, hatch, pattern, text) = match &elems {
         [Element::Stroke { path, linetype, pen }, Element::Fill { region: fill, .. }, Element::Hatch { region: hatch, pattern, .. }, Element::Text { text, .. }] =>
             Ok((path, linetype, pen, fill, hatch, pattern, text)),
         _ => Err(TestCaseError::fail(format!("{format} lost or reordered the stroke, fill, hatch or text"))),

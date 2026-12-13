@@ -492,7 +492,10 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
                 Record.map(
                     Record.filterMap(snapshots, (slot) => Result.fromOption(Record.get(slot.pending, stored), Function.constVoid)),
                     (json) =>
-                        Schema.decodeEffect(codec)(json).pipe(Effect.provideContext(context), Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', error).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome })),
+                        Schema.decodeEffect(codec)(json).pipe(
+                            Effect.provideContext(context),
+                            Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', Cause.fail(error)).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome }),
+                        ),
                 ),
             );
             yield* Effect.all(

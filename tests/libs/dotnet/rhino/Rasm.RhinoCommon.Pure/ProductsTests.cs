@@ -8,24 +8,25 @@ namespace Rasm.RhinoCommon.Pure.Tests;
 public sealed class ProductsTests {
     [Fact]
     public async Task EachReplaysLargeBatchesInOrder() {
-        int[] expected = [.. Enumerable.Range(1, 100_000)];
-        IO<Seq<int>> batch = Products.Each(toSeq(expected).Map(static index => IO.lift(() => index)));
         CancellationToken token = TestContext.Current.CancellationToken;
+        Seq<int> expected = toSeq(Enumerable.Range(1, 100_000));
+        IO<int> next = Atom(0).SwapIO(static count => count + 1);
+        IO<Seq<(int Index, int Call)>> batch = Products.Each(expected.Map(index => next.Map(call => (Index: index, Call: call))));
 
-        Assert.Equal(expected, (await batch.RunAsync(token)).AsEnumerable());
-        Assert.Equal(expected, (await batch.RunAsync(token)).AsEnumerable());
+        Assert.Equal(expected.Map(static index => (Index: index, Call: index)), await batch.RunAsync(token));
+        Assert.Equal(expected.Map(index => (Index: index, Call: index + expected.Count)), await batch.RunAsync(token));
     }
 
     [Fact]
     public async Task EachCollectsFailuresInOrderAndRunsLaterCleanup() {
         Error first = Fault.Of(RhinoReason.Declined, 1);
         Error second = Fault.Of(RhinoReason.Missing, 3);
-        TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Atom<int> releases = Atom(0);
+        IO<Unit> cleanup = Products.Released(releases.SwapIO(static count => count + 1).Map(unit));
+        Error failed = await Products.Each([IO.fail<Unit>(first), cleanup, IO.fail<Unit>(second)]).RequireFailureAsync();
 
-        Error failed = await Products.Each([IO.fail<Unit>(first), Products.Released(released.SetResult), IO.fail<Unit>(second)]).RequireFailureAsync();
-
-        Assert.Equal([first, second], Assert.IsType<ManyErrors>(failed).Errors.AsEnumerable());
-        Assert.True(released.Task.IsCompletedSuccessfully);
+        Assert.Equal(Seq(first, second), Assert.IsType<ManyErrors>(failed).Errors);
+        Assert.Equal(1, releases.Value);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-import { Array, type Cause, Context, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Equal, Filter, Formatter, Function, HashMap, HashSet, Option, Predicate, Record, RequestResolver, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { SqlClient, type SqlConnection, type SqlError, SqlResolver, SqlSchema } from 'effect/sql';
 import { Engine } from '#/engine';
@@ -256,7 +256,7 @@ const compileQueries = <F extends Fields>(table: Table<F, TableCapabilities>, de
                 Effect.all(Record.map(documentCodecs, (codec, field) => codec(row[field]))).pipe(
                     Effect.map((upgradedFields) => ({ ...row, ...upgradedFields })),
                     Effect.matchEffect({
-                        onFailure: (failure) => Effect.annotateLogs(Effect.logInfo('row retired: document matches no declared schema', failure), { table: table.name, ...pickKey(row) }).pipe(Effect.as(Result.fail(row))),
+                        onFailure: (failure) => Effect.annotateLogs(Effect.logInfo('row retired: document matches no declared schema', Cause.fail(failure)), { table: table.name, ...pickKey(row) }).pipe(Effect.as(Result.fail(row))),
                         onSuccess: (upgraded) => Effect.map(decodeRow(upgraded), (decoded) => Result.succeed({ row: decoded, upgraded: true })),
                     }),
                 ),

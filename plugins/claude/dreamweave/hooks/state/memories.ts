@@ -2,7 +2,7 @@ import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
 import type { FsStat } from 'claude-code';
-import { Array, ByteSize, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Match, Option, Path, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, ByteSize, Config, Cause, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Match, Option, Path, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -119,7 +119,7 @@ const make = Effect.gen(function* () {
             }),
         });
     }).pipe(
-        Effect.tapError((error) => Effect.logWarning('memory directory unresolved', error)),
+        Effect.tapError((error) => Effect.logWarning('memory directory unresolved', Cause.fail(error))),
         Effect.orElseSucceed(Option.none),
     );
     const listSnapshot = (folder: string) =>
@@ -202,7 +202,7 @@ const make = Effect.gen(function* () {
                     Effect.map((rows) => Result.succeed<IndexOutcome>({ failed: exited.failed, rows })),
                     Effect.orElseSucceed(() => Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: ['index.py printed no rows', ...Option.toArray(Array.findFirst([exited.stderr, exited.stdout], (output) => Option.liftPredicate(output.trim(), String.isNonEmpty)))].join(': ') })] })),
                 );
-            }).pipe(Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] }))))),
+            }).pipe(Effect.catch((error) => Effect.logWarning('index.py failed', Cause.fail(error)).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] }))))),
         ]);
         const outcome = Result.merge(ran);
         yield* Result.isSuccess(ran)
@@ -308,7 +308,7 @@ const make = Effect.gen(function* () {
             ).pipe(Effect.asVoid),
         getSkills: (names: readonly string[]) =>
             store.get(SKILL_CACHE_KEY, SkillCache).pipe(
-                Effect.tapError((error) => Effect.logWarning('skill cache unread', error)),
+                Effect.tapError((error) => Effect.logWarning('skill cache unread', Cause.fail(error))),
                 Effect.orElseSucceed(Option.none),
                 Effect.map((cached) => {
                     const wanted = new Set(names);

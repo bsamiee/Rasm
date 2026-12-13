@@ -130,7 +130,7 @@ impl Write for RotatingFile {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn locked(path: &Utf8Path) -> io::Result<File> {
-    let lock = opened(&Utf8PathBuf::from(format!("{path}.lock")))?;
+    let lock = OpenOptions::new().create(true).write(true).truncate(false).open(format!("{path}.lock"))?;
     lock.lock().map(|()| lock)
 }
 

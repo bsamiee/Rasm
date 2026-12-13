@@ -1,14 +1,15 @@
 #![feature(default_field_values)]
 
-use core::error::Error;
 use std::sync::Arc;
 
 use clap::Parser;
 use rasm_mcp::{Hub, McpError, Routers, Server, Settings};
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::service::ServerInitializeError;
 use rmcp::{ServiceExt as _, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use tokio::task::JoinError;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,17 +36,29 @@ impl Upstream {
     fn echo(&self, Parameters(Echo { text }): Parameters<Echo>) -> String { format!("{}:{text}", self.tag) }
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, thiserror::Error)]
+enum Failure {
+    #[error(transparent)]
+    Route(#[from] McpError),
+    #[error(transparent)]
+    Initialize(#[from] Box<ServerInitializeError>),
+    #[error(transparent)]
+    Join(#[from] JoinError),
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> Result<(), Failure> {
     let Arguments { tag } = Arguments::parse();
     let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Upstream>| {
         routers.tools(Upstream::tool_router())?;
         Ok::<_, McpError>(Upstream { tag })
     })
     .await?;
-    Box::pin(hub.connection().serve(rmcp::transport::stdio())).await?.waiting().await?;
+    Box::pin(hub.connection().serve(rmcp::transport::stdio())).await.map_err(Box::new)?.waiting().await?;
     hub.drain().await;
     Ok(())
 }

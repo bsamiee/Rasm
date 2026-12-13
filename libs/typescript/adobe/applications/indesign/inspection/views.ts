@@ -196,10 +196,10 @@ const Application = Schema.TaggedStruct('Application', {
 } satisfies Properties<indesign.Application, 'current'>);
 const Readings = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Result(Schema.Json, Schema.Defect()) }));
 const View = Schema.Union([Application, Document, Page, Spread, MasterSpread, Layer, Link, Story, Text, Font, ParagraphStyle, CharacterStyle, ObjectStyle, TableStyle, CellStyle, Swatch, Color, Tint, Gradient, MixedInk, MixedInkGroup, preflight.PreflightProcess]).pipe(Schema.toTaggedUnion('_tag'));
-const Inspection = Schema.Union([
-    Schema.TaggedStruct('Object', { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) }),
-    Schema.TaggedStruct('Items', { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) }),
-]).pipe(Schema.toTaggedUnion('_tag'));
+const Inspection = Schema.TaggedUnion({
+    Object: { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) },
+    Items: { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) },
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

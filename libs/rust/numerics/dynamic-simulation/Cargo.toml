@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Dynamic simulation: ODE and DAE solves with sensitivities, lumped networks, and FMI co-simulation"
 
+[package.metadata.cargo-shear]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

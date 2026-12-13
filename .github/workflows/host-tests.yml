@@ -59,7 +59,7 @@ jobs:
             - name: Report Xcode and provision Metal
               uses: $/.github/actions/apple-toolchain
             - name: Setup Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@204b1d22b174b99c00645c02805a20de49ddcdb3 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@b5524441f44cda2f8d074046da193a2ad2456040 # main
               with:
                   install: skip
                   dev-shell: ${{ inputs.suite }}

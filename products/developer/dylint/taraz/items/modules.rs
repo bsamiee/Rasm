@@ -338,13 +338,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let mut known = ids.into_iter().collect::<FxHashSet<_>>();
             let rooted = local(&root.name).map(path::absolute).transpose().inspect_err(|error| failed(error)).ok()?;
             let metadata = MetadataCommand::new().no_deps().exec().inspect_err(|error| failed(error)).ok()?;
-            let package = metadata
-                .packages
-                .iter()
-                .find(|package| package.targets.iter().any(|target| rooted.as_deref() == Some(target.src_path.as_std_path())))
-                .ok_or_else(|| format!("no package of the workspace at `{}` names this crate root as a target", metadata.workspace_root))
-                .inspect_err(|error| failed(error))
-                .ok()?;
+            let package = metadata.packages.iter().find(|package| package.targets.iter().any(|target| rooted.as_deref() == Some(target.src_path.as_std_path()))).or_else(|| {
+                failed(&format_args!("no package of the workspace at `{}` names this crate root as a target", metadata.workspace_root));
+                None
+            })?;
             let targets = package.targets.iter().map(|target| identity(target.src_path.as_std_path(), true)).collect::<io::Result<Vec<_>>>().inspect_err(|error| failed(error)).ok()?;
             let siblings = targets
                 .iter()

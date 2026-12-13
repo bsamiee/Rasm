@@ -10,6 +10,8 @@ Use `Stream.runFold` when the result depends on reaching the end of the stream. 
 
 Limit continuous streams before collecting them. A finite `Stream.take` caps the number of stored elements. Event subscriptions can finish after one event with `{ once: true }`, while closing a queue lets a queue-backed stream finish. `Stream.timeout` ends a stream after inactivity. `Effect.timeout` supplies an elapsed-time limit when the collecting fiber can be interrupted, and `Effect.race` needs a successful peer to interrupt the collection.
 
+`Schedule.spaced`, `fixed`, `windowed`, `exponential` and `fibonacci` control the delay between events. Each keeps scheduling events until some other operation stops it.
+
 ## [02]-[REFUSED]
 
 ```ts

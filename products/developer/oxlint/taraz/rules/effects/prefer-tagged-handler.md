@@ -6,6 +6,8 @@
 
 `Effect.catchTag` removes the handled case from the failure channel. Use `Effect.catchReason` for a reason inside an outer error. Keep a separate fallback when the original handler recovered from other errors too. A compound predicate can carry an additional condition that the tag alone cannot express.
 
+Use `Effect.catchTag(['Busy', 'Unavailable'], retry)` when either tag selects the same handler. Preserve predicates that also check a field or compare another binding.
+
 ## [02]-[REFUSED]
 
 ```ts

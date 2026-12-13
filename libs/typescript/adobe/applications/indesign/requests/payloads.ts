@@ -224,7 +224,7 @@ class Inspect extends Schema.Opaque<Inspect>()(
         slice,
     }),
 ) {
-    static readonly Result = Inspection.mapMembers(([object, items]) => [Schema.make<typeof object>(describeObjects(object.ast)), items] as const);
+    static readonly Result = Schema.Union([Schema.make<typeof Inspection.cases.Object>(describeObjects(Inspection.cases.Object.ast)), Inspection.cases.Items]);
 }
 class Change extends Schema.Opaque<Change>()(Schema.Struct({ target: Specifier.FromString, values: Value.Fields })) {
     static readonly Result = Written;

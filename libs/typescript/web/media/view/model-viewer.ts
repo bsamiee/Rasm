@@ -1,5 +1,5 @@
 import { Messages } from '@rasm/web-ui/messages';
-import { Effect, Function, Option, Schema, Stream, Struct } from 'effect';
+import { Cause, Effect, Function, Option, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
@@ -31,7 +31,7 @@ const Viewing = Mount.makeStream('ModelViewing', {}, (node: HTMLElement) =>
                 Stream.fromEffect(
                     define.pipe(
                         Effect.as(Component.noop),
-                        Effect.catch((error) => Effect.logWarning(error).pipe(Effect.as(Message.FailedLoad()))),
+                        Effect.catch((error) => error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.FailedLoad()))),
                     ),
                 ),
             ),

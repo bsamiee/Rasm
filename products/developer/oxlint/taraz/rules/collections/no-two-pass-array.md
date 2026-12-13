@@ -12,6 +12,8 @@ Consecutive native `filter` and `map` calls materialize a second array. Use a la
 
 Spreading a dynamic number of arguments into `Math.min` or `Math.max` can exceed the engine's argument limit. Effect's numeric reducers preserve NaN, signed zero, and the native empty identities for numeric inputs.
 
+Keep native traversal when either callback needs the array argument or an explicit receiver.
+
 ## [02]-[REFUSED]
 
 ```ts

@@ -65,7 +65,8 @@ fn all_14_si_quantity_kinds_and_aliases_decode_to_typed_quantities(#[case] kind_
     let val = model.get(&path("n")?)?.attributes.get("test::q").ok_or(Failure::Missing(Missing::Quantity))?;
     let quantity = match **val {
         Value::Quantity(value) => Ok(value),
-        _ => Err(Failure::Missing(Missing::ValueQuantity)),
+        Value::Boolean(_) | Value::Integer(_) | Value::Real(_) | Value::String(_) | Value::DateTime(_) | Value::Array(_) | Value::Object(_) | Value::Reference(_) | Value::Blob(_) =>
+            Err(Failure::Missing(Missing::ValueQuantity)),
     }?;
     assert_eq!(QuantityKind::from(quantity), expected);
     assert_abs_diff_eq!(f64::from(quantity), numeric, epsilon = 1.0e-12);

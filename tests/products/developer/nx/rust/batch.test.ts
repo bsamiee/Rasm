@@ -60,6 +60,7 @@ describe('cargo batch', () => {
         const printed = [...written.mock.calls.map(([chunk]) => String(chunk)), ...logged.mock.calls.map(([text]) => String(text)), ...Record.values(results).map(({ terminalOutput }) => terminalOutput)].join('');
 
         expect(printed.split('cannot find function').length - 1).toBe(1);
+        expect(logged.mock.calls.filter(([line]) => String(line).includes('cannot find function')).map((args) => args.length)).toStrictEqual(projects.length === 1 ? [1] : []);
     });
 
     test('compiles a crate reading the hash of its module files once over a batch of its dependent and a batch of both', async ({ workspace }) => {

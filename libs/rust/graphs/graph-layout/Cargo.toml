@@ -7,6 +7,9 @@ edition.workspace = true
 publish           = false
 description       = "Graph layout: layered and force-directed layouts with routed edges, GraphML, and DOT export"
 
+[package.metadata.cargo-shear]
+ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
+
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [lib]

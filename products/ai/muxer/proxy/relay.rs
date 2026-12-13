@@ -10,7 +10,6 @@ use std::sync::nonpoison::Mutex;
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use futures::stream::FuturesUnordered;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
-use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::{HubService, McpError, Progress, ToolError, fail, refuse, uses_legacy_lifecycle};
 use rmcp::handler::client::progress::ProgressDispatcher;
@@ -27,7 +26,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{self, Instant};
 
-use super::{Caller, Cause, IdleTimeout, ProxyError, Server, State, Uplink};
+use super::{Caller, IdleTimeout, Outage, ProxyError, Server, State};
 use crate::command::{Command, Launch};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -53,7 +52,7 @@ impl Relay {
             let flow = match taken {
                 Some(taken) => ControlFlow::Break(Ok(taken)),
                 None => match &self.state.borrow().server {
-                    Server::Down { cause } => ControlFlow::Break(Err(ErrorData::from(ToolError(ProxyError::Down { cause: cause.clone() })))),
+                    Server::Down { cause } => ControlFlow::Break(Err(ErrorData::from(ToolError(ProxyError::Unavailable { outage: Outage::Down, cause: cause.clone() })))),
                     Server::Stopped => ControlFlow::Break(Err(ErrorData::from(McpError::Stopping))),
                     Server::Idle { .. } => {
                         self.demand.notify_one();
@@ -63,7 +62,10 @@ impl Relay {
                 },
             };
             let flow = match flow {
-                ControlFlow::Continue(()) => state.changed().await.map_or_else(|watch::error::RecvError { .. }| ControlFlow::Break(Err(ErrorData::from(McpError::Stopping))), ControlFlow::Continue),
+                ControlFlow::Continue(()) => match state.changed().await {
+                    Ok(()) => ControlFlow::Continue(()),
+                    Err(watch::error::RecvError { .. }) => ControlFlow::Break(Err(McpError::Stopping.into())),
+                },
                 reached @ ControlFlow::Break(_) => reached,
             };
             Some((flow, (state, take)))
@@ -117,10 +119,69 @@ impl Relay {
             });
         });
         let progress = Progress::default();
+        let send = async |request| {
+            const SILENCE: Duration = Duration::from_secs(30);
+            let stated = context.client_info().zip(context.client_capabilities());
+            let meta = stated.map(|(client, capabilities)| RequestMetaObject::with_client_context(uplink.info.protocol_version.clone(), client, capabilities));
+            let options = meta.into_iter().fold(PeerRequestOptions::no_options(), PeerRequestOptions::with_meta);
+            let opened = uplink.peer.send_cancellable_request(request, options).await;
+            let outage = if opened.is_ok() { Outage::Dropped } else { Outage::Down };
+            let received = try bikeshed Result<ServerResult, ServiceError> {
+                let mut handle = opened?;
+                let updates = self.progress.subscribe(handle.progress_token.clone()).await.map(|update| (update.progress, update.total, update.message));
+                let silent = stream::once(time::sleep(SILENCE)).map(|()| (0.0, None, None));
+                let reported = stream::select(updates, silent).for_each(async |(value, total, message)| progress.report(value, total, message));
+                tokio::select! {
+                    biased;
+                    unending = reported.then(|()| pending()) => unending,
+                    received = &mut handle.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
+                    () = context.ct.cancelled() => handle.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),
+                }?
+            };
+            match received {
+                Ok(mut answer) => {
+                    self.state.send_if_modified(|held| {
+                        held.heard = Instant::now();
+                        mem::take(&mut held.failures) > 0
+                    });
+                    match (uplink.info.protocol_version.has_initialize(), &mut answer) {
+                        (
+                            true,
+                            ServerResult::CallToolResult(CallToolResult { result_type, .. })
+                            | ServerResult::CompleteResult(CompleteResult { result_type, .. })
+                            | ServerResult::GetPromptResult(GetPromptResult { result_type, .. })
+                            | ServerResult::GetSkillResult(GetSkillResult { result_type, .. })
+                            | ServerResult::ListPromptsResult(ListPromptsResult { result_type, .. })
+                            | ServerResult::ListResourceTemplatesResult(ListResourceTemplatesResult { result_type, .. })
+                            | ServerResult::ListResourcesResult(ListResourcesResult { result_type, .. })
+                            | ServerResult::ListSkillsResult(ListSkillsResult { result_type, .. })
+                            | ServerResult::ListToolsResult(ListToolsResult { result_type, .. })
+                            | ServerResult::ReadResourceResult(ReadResourceResult { result_type, .. }),
+                        ) => _ = result_type.get_or_insert(ResultType::COMPLETE),
+                        _ => (),
+                    }
+                    Ok(answer)
+                }
+                Err(ServiceError::McpError(refused)) => {
+                    self.hear();
+                    Err(refused)
+                }
+                Err(ServiceError::TransportClosed) => {
+                    let mut state = self.state.subscribe();
+                    let left = state.wait_for(|held| held.serving().is_none_or(|serving| serving.start != uplink.start)).await;
+                    Err(match left.as_deref().map(|held| &held.server) {
+                        Ok(Server::Down { cause } | Server::Idle { cause: Some(cause) }) => ToolError(ProxyError::Unavailable { outage, cause: cause.clone() }).into(),
+                        Ok(Server::Idle { cause: None } | Server::Starting | Server::Up { .. }) => ToolError(ProxyError::Lost).into(),
+                        Ok(Server::Stopped) | Err(watch::error::RecvError { .. }) => McpError::Stopping.into(),
+                    })
+                }
+                Err(error) => Err(refuse(error)),
+            }
+        };
         let rounds = stream::unfold((incoming, PACING.build()), async |(mut request, mut pacing)| {
             let pause = pacing.next()?;
             let round = try bikeshed Result<ControlFlow<ServerResult>, ErrorData> {
-                match self.send(&uplink, request.clone(), &context, &progress).await? {
+                match send(request.clone()).await? {
                     ServerResult::InputRequiredResult(required) if uses_legacy_lifecycle(&context) => match &mut request {
                         ClientRequest::CallToolRequest(CallToolRequest { params: CallToolRequestParams { input_responses, request_state, .. }, .. })
                         | ClientRequest::GetPromptRequest(GetPromptRequest { params: GetPromptRequestParams { input_responses, request_state, .. }, .. })
@@ -151,67 +212,6 @@ impl Relay {
         });
         let exceeded = || refuse(ServiceError::InputRequiredRoundsExceeded { max_rounds: DEFAULT_MRTR_MAX_ROUNDS });
         progress.relay(&context, pin!(rounds.try_filter_map(|flow| ready(Ok(flow.break_value())))).try_next().map(|answered| answered?.ok_or_else(exceeded))).await
-    }
-
-    async fn send(&self, uplink: &Uplink, request: ClientRequest, context: &RequestContext<RoleServer>, progress: &Progress) -> Result<ServerResult, ErrorData> {
-        const SILENCE: Duration = Duration::from_secs(30);
-        let stated = context.client_info().zip(context.client_capabilities());
-        let meta = stated.map(|(client, capabilities)| RequestMetaObject::with_client_context(uplink.info.protocol_version.clone(), client, capabilities));
-        let options = meta.into_iter().fold(PeerRequestOptions::no_options(), PeerRequestOptions::with_meta);
-        let opened = uplink.peer.send_cancellable_request(request, options).await;
-        let down = match &opened {
-            Ok(_) => |cause: NEVec<Cause>| ProxyError::Dropped { cause },
-            Err(_) => |cause: NEVec<Cause>| ProxyError::Down { cause },
-        };
-        let received = try bikeshed Result<ServerResult, ServiceError> {
-            let mut handle = opened?;
-            let updates = self.progress.subscribe(handle.progress_token.clone()).await.map(|update| (update.progress, update.total, update.message));
-            let silent = stream::once(time::sleep(SILENCE)).map(|()| (0.0, None, None));
-            let reported = stream::select(updates, silent).for_each(async |(value, total, message)| progress.report(value, total, message));
-            tokio::select! {
-                biased;
-                unending = reported.then(|()| pending()) => unending,
-                received = &mut handle.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
-                () = context.ct.cancelled() => handle.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),
-            }?
-        };
-        match received {
-            Ok(mut answer) => {
-                self.state.send_if_modified(|held| {
-                    held.heard = Instant::now();
-                    mem::take(&mut held.failures) > 0
-                });
-                if uplink.info.protocol_version.has_initialize()
-                    && let ServerResult::CallToolResult(CallToolResult { result_type, .. })
-                    | ServerResult::CompleteResult(CompleteResult { result_type, .. })
-                    | ServerResult::GetPromptResult(GetPromptResult { result_type, .. })
-                    | ServerResult::GetSkillResult(GetSkillResult { result_type, .. })
-                    | ServerResult::ListPromptsResult(ListPromptsResult { result_type, .. })
-                    | ServerResult::ListResourceTemplatesResult(ListResourceTemplatesResult { result_type, .. })
-                    | ServerResult::ListResourcesResult(ListResourcesResult { result_type, .. })
-                    | ServerResult::ListSkillsResult(ListSkillsResult { result_type, .. })
-                    | ServerResult::ListToolsResult(ListToolsResult { result_type, .. })
-                    | ServerResult::ReadResourceResult(ReadResourceResult { result_type, .. }) = &mut answer
-                {
-                    result_type.get_or_insert(ResultType::COMPLETE);
-                }
-                Ok(answer)
-            }
-            Err(ServiceError::McpError(refused)) => {
-                self.hear();
-                Err(refused)
-            }
-            Err(ServiceError::TransportClosed) => {
-                let mut state = self.state.subscribe();
-                let left = state.wait_for(|held| held.serving().is_none_or(|serving| serving.start != uplink.start)).await;
-                Err(match left.as_deref().map(|held| &held.server) {
-                    Ok(Server::Down { cause } | Server::Idle { cause: Some(cause) }) => ToolError(down(cause.clone())).into(),
-                    Ok(Server::Idle { cause: None } | Server::Starting | Server::Up { .. }) => ToolError(ProxyError::Lost).into(),
-                    Ok(Server::Stopped) | Err(watch::error::RecvError { .. }) => McpError::Stopping.into(),
-                })
-            }
-            Err(error) => Err(refuse(error)),
-        }
     }
 }
 

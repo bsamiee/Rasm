@@ -2,7 +2,7 @@ use core::future::{pending, ready};
 use core::num::NonZero;
 use core::time::Duration;
 use std::error::Report;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, stream};
@@ -310,16 +310,16 @@ pub(super) async fn everything() -> Result<(Arc<Hub<Router<Everything>>>, Everyt
         );
     let completions = CompletionRouter::default()
         .prompt("test_prompt_with_arguments".to_owned(), move |_: Everything, argument: ArgumentInfo, _: Option<CompletionContext>| matching(["testing", "tested", "other"], &argument));
-    let mut built = None;
+    let built = OnceLock::new();
     let registered = async |routers: Routers<Everything>| {
         routers.tools(Everything::tool_router())?;
         routers.prompts(Everything::prompt_router());
         routers.resources(resources)?;
         routers.completions(completions)?;
         let app = Everything { routers, entered: Arc::new(Semaphore::new(0)), cancelled: Arc::new(Semaphore::new(0)), kept: Arc::new(Semaphore::new(0)), watched: watch::Sender::new(0) };
-        built = Some(app.clone());
+        _ = built.get_or_init(|| app.clone());
         Ok(app)
     };
     let hub = Hub::new(async |notifier| Router::new(Implementation::new("everything", "1.0.0"), settings, notifier, registered).await).await?;
-    built.map(|app| (hub, app)).ok_or(McpError::Stopping)
+    built.into_inner().map(|app| (hub, app)).ok_or(McpError::Stopping)
 }

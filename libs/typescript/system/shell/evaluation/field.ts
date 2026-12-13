@@ -4,7 +4,7 @@ import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type SegmentInput = { readonly _tag: 'Unknown'; readonly origin: Origin } | { readonly _tag: 'Text'; readonly text: string; readonly glob: boolean; readonly secret: boolean };
+type SegmentInput = Data.TaggedEnum<{ Unknown: { origin: Origin }; Text: { text: string; glob: boolean; secret: boolean } }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -151,7 +151,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const globbed = Option.isSome(glob) && (!paths || options.glob) && (/[*?]/u.test(active) || (zsh && active.includes('(')) || (bracket !== -1 && active.lastIndexOf(']') > bracket + 1));
         const pieces = segments.map(
             Match.type<SegmentInput>().pipe(
-                Match.when({ _tag: 'Unknown' }, ({ origin }) => Piece.Unknown({ origin })),
+                Match.tag('Unknown', ({ origin }) => Piece.Unknown({ origin })),
                 Match.when({ secret: true }, ({ text }) => Piece.Secret({ text: Redacted.make(text) })),
                 Match.when({ glob: true }, ({ text }) => (globbed ? Piece.Wild({ text }) : Piece.Text({ text }))),
                 Match.orElse(({ text }) => Piece.Text({ text })),

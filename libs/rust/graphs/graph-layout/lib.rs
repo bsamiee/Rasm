@@ -6,8 +6,9 @@ use core::{fmt, iter};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 
-use dugong::graphlib::GraphError;
-use itertools::{Either, Itertools as _};
+use dugong_graphlib::GraphError;
+use either::Either;
+use itertools::Itertools as _;
 use kurbo::{BezPath, DEFAULT_ACCURACY, Ellipse, Line, ParamCurve as _, PathEl, Point, QuadBez, Rect, Shape as _, Size, Vec2};
 use manatee::Anchor;
 use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeSet, NonEmptyIterator as _};

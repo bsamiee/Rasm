@@ -42,7 +42,7 @@ class Frame extends Schema.Opaque<Frame>()(
         tables: RecognizedTable.pipe(Schema.Array, Schema.optionalKey),
         at: Schema.optionalKey(Schema.DateTimeUtcFromString),
         changed: Schema.optionalKey(Element.Frame),
-        markers: Schema.Union([Schema.TaggedStruct('step', { index: Schema.Int, at: Schema.DateTimeUtcFromString }), Schema.TaggedStruct('event', Event.InstanceEvent.fields)]).pipe(Schema.Array, Schema.optionalKey),
+        markers: Schema.TaggedUnion({ step: { index: Schema.Int, at: Schema.DateTimeUtcFromString }, event: Event.InstanceEvent.fields }).pipe(Schema.Array, Schema.optionalKey),
     }),
 ) {}
 const LongestSide = Schema.Int.check(Schema.isGreaterThan(0));
