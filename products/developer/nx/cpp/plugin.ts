@@ -12,11 +12,10 @@ import { CMakeLists } from '#/cmake-lists';
 
 const SOURCES = ['default', '^default'] as const;
 const HOST = [{ env: 'CMAKE_SYSTEM_ENVIRONMENT_ID' }, { runtime: 'cmake --version' }] as const;
-const METAL_HOST = 'metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['outputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)), hostPackages: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) })) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['outputPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)), hostPackages: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.optionalKey) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -191,12 +190,12 @@ const plugin = Plugin({
                                                 ),
                                                 appRuntimeTests: member.appRuntimeTests || buildable.some(({ type, appRuntime }) => type === 'EXECUTABLE' && appRuntime),
                                                 runnable: buildable.some(({ type }) => type === 'EXECUTABLE'),
-                                                hostedTests: programs.some(Struct.get('hosted')),
+                                                testHost: Option.getOrUndefined(Array.findFirst(programs, ({ host }) => Option.fromUndefinedOr(host))),
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
                                                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
                                                 executables: Array.dedupe(benchmarks.flatMap(Struct.get('artifacts')).map(({ path }) => reply.built(path))),
-                                                hostedBenchmarks: benchmarks.some(Struct.get('hosted')),
+                                                benchmarkHost: Option.getOrUndefined(Array.findFirst(benchmarks, ({ host }) => Option.fromUndefinedOr(host))),
                                                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                                                 hasAbstractTargets: own.length > buildable.length,
                                                 artifacts: Array.dedupe([...member.artifacts, ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.map(({ path }) => reply.built(path)), ...generatedArtifacts])]),
@@ -260,11 +259,13 @@ const plugin = Plugin({
                         const linted = contained.filter(({ member, configuration }) => configuration.tidy.length > 0 && configuration.tidy.every(({ fixesDir }) => fixesDir === undefined) && configuration.tidy.some(({ language }) => member.languages.includes(language)));
                         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
                         const tested = runnable.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
-                        const hosted = tested.some(({ member }) => member.hostedTests);
+                        const testHost = Option.getOrUndefined(Array.findFirst(tested, ({ member }) => Option.fromUndefinedOr(member.testHost)));
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
                         const installing = runnable.filter(({ member, configuration }) => member.install && installRoots.get(configuration)?.has(member.root) === true);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
-                        const cachedTests = !hosted && !tested.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests));
+                        const benchmarkHost = Option.getOrUndefined(Array.findFirst(benchmarking, ({ member }) => Option.fromUndefinedOr(member.benchmarkHost)));
+                        const runner = testHost ?? benchmarkHost;
+                        const cachedTests = testHost === undefined && !tested.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests));
                         const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable }));
                         const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
                         const manifests = Array.dedupeWith(
@@ -351,7 +352,7 @@ const plugin = Plugin({
                             ]),
                             ...emit(tested, (held) => [
                                 {
-                                    verb: hosted ? 'test-host' : 'test',
+                                    verb: testHost === undefined ? 'test' : 'test-host',
                                     target: {
                                         executor: cmake,
                                         parallelism: false,
@@ -359,7 +360,7 @@ const plugin = Plugin({
                                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
                                         dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...emit(covered, () => [{ projects: covered, target: buildTarget }])],
                                         inputs: [...taskInputs(held), ...testEnvironment, ...emit(covered, () => [{ input: 'default', projects: covered }])],
-                                        metadata: describe(`Runs ${hosted ? `${METAL_HOST} host ` : ''}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
+                                        metadata: describe(`Runs ${testHost === undefined ? '' : `${testHost} host `}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
                                     },
                                 },
                             ]),
@@ -453,8 +454,8 @@ const plugin = Plugin({
                         const cached = configuring ? Array.dedupe(readings.flatMap(Struct.get('cachePatterns'))) : [];
                         const project = {
                             name,
-                            ...(benchmarking.length > 0 && { tags: [benchmarking.some(({ member }) => member.hostedBenchmarks) ? 'bench:host' : 'bench:headless'] }),
-                            ...((platforms !== undefined || hosted) && { metadata: { ...(platforms !== undefined && { platforms }), ...(hosted && { host: METAL_HOST }) } }),
+                            ...(benchmarking.length > 0 && { tags: [benchmarkHost === undefined ? 'bench:headless' : 'bench:host'] }),
+                            ...((platforms !== undefined || runner !== undefined) && { metadata: { ...(platforms !== undefined && { platforms }), ...(runner !== undefined && { host: runner }) } }),
                             ...(versioned && { release: {} }),
                             ...((configuring || manifests.length > 0) && {
                                 clean: {

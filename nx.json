@@ -42,7 +42,7 @@
             "plugin": "@rasm/nx-cpp",
             "options": {
                 "outputPath": ".artifacts/cmake/projects/{projectName}",
-                "hostPackages": ["rhino_sdk_cpp"]
+                "hostPackages": { "rhino_sdk_cpp": "rhino" }
             }
         },
         "@rasm/nx-dotnet",
