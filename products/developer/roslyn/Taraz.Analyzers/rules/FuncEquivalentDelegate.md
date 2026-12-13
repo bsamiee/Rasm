@@ -15,7 +15,7 @@ Delegate restates a `Func` or `Action`, use the generic delegate.
 
 ## [02]-[REFUSES]
 
-A custom delegate adds a name when the target framework's `Func` or `Action` expresses its full signature. Delegate attributes, constraints, repeated parameter types, and event handler contracts keep their declarations.
+Use the target framework's `Func` or `Action` when it expresses the full signature. Attributes, constraints, repeated parameter types, and event handler contracts need custom delegates.
 
 ## [03]-[MESSAGE]
 

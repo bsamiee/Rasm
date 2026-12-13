@@ -29,7 +29,7 @@ internal sealed class Desktop : IDisposable {
     private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
     private static readonly string s_hostFamily = string.Create(CultureInfo.InvariantCulture, $"{s_sdkBuild.Major}.0");
     private static readonly string[] s_plugIns = ["Arches", "Darkroom"];
-    private readonly DirectoryInfo _scratch = Directory.CreateTempSubdirectory("rasm-darkroom-");
+    private readonly DirectoryInfo _scratch = Directory.CreateTempSubdirectory("darkroom-");
 
     public Desktop() {
         try {
@@ -290,8 +290,9 @@ internal sealed class Desktop : IDisposable {
     // --- [PROCESSES]
 
     private static ProcessStartInfo Isolated(string executable, string[] arguments, string home) {
+        string scratch = Parent(home);
         ProcessStartInfo start = StartInfo("/usr/bin/sandbox-exec", [
-            "-p", Profile, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={Parent(home)}",
+            "-p", Profile, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={scratch}",
             executable, .. arguments,
         ], home);
         toSeq(start.Environment.Keys.Where(static name => name switch {
@@ -302,7 +303,7 @@ internal sealed class Desktop : IDisposable {
         })).Strict().Iter(name => start.Environment.Remove(name));
         start.Environment["HOME"] = home;
         start.Environment["CFFIXED_USER_HOME"] = home;
-        start.Environment["TMPDIR"] = Directory.CreateDirectory(Path.Combine(home, "tmp")).FullName;
+        start.Environment["TMPDIR"] = scratch;
         return start;
     }
 

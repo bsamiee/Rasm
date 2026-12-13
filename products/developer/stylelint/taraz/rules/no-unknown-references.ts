@@ -1,4 +1,4 @@
-import { type ComponentValue, isFunctionNode, isSimpleBlockNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
 import type { MediaFeature } from '@csstools/media-query-list-parser';
 import { Array, Function, Graph, Match, Number, Option, Result } from 'effect';
@@ -94,17 +94,7 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                     .flatMap((edge) => graph.pipe(Graph.getEdge(edge), Option.map(({ data }) => data), Option.getOrElse(Array.empty))),
             );
         });
-        const mismatch = (syntax: string, value: readonly ComponentValue[]): boolean =>
-            syntax !== '*' &&
-            Value.significant(value).length > 0 &&
-            value.every((node) => !isSimpleBlockNode(node) && (!isFunctionNode(node) || Option.isSome(Value.color(node)))) &&
-            Option.exists(lexer, (grammar) =>
-                Result.try(() => {
-                    const text = stringify([[...value]]);
-                    const { error } = grammar.match(syntax, text);
-                    return error?.name === 'SyntaxMatchError' && 'rawMessage' in error && error.rawMessage === 'Mismatch' && grammar.matchProperty('all', text).error !== null;
-                }).pipe(Result.getOrElse(() => false)),
-            );
+        const mismatch = (syntax: string, value: readonly ComponentValue[]): boolean => Value.significant(value).length > 0 && Option.exists(lexer, (grammar) => Value.mismatches(grammar, syntax, value) && grammar.matchProperty('all', stringify([[...value]])).error !== null);
 
         const media = (node: AtRule | Declaration, feature: MediaFeature): readonly Finding[] => {
             const name = feature.getName();

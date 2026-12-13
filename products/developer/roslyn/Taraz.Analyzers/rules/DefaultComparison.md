@@ -15,7 +15,7 @@ Type parameter `default` read as absence, return `Option`.
 
 ## [02]-[REFUSES]
 
-A comparison against a proven `default` value can confuse a valid struct value with absence. Numeric and reference-constrained comparisons retain their contracts.
+Comparisons against a proven `default` can treat a valid struct value as absent. Numeric and reference constraints keep their existing comparisons.
 
 ## [03]-[MESSAGE]
 

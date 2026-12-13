@@ -593,7 +593,7 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
                 IInvocationOperation { Arguments: [var only] } call when Among(call.TargetMethod, converted) => Enumerated(only.Value),
                 IInvocationOperation { Arguments: [var format, var shown] } call when Among(call.TargetMethod, formats)
                     && format.Value.ConstantValue is { HasValue: true, Value: "{0}" or "{0:G}" or "{0:g}" or "{0:F}" or "{0:f}" } => Enumerated(shown.Value),
-                IInterpolatedStringOperation { Parts: [IInterpolationOperation { Expression: var shown, Format: null or { ConstantValue: { HasValue: true, Value: "G" or "g" or "F" or "f" } } }] } => Enumerated(shown),
+                IInterpolatedStringOperation { Parts: [IInterpolationOperation { Expression: var shown, FormatString: null or { ConstantValue: { HasValue: true, Value: "G" or "g" or "F" or "f" } } }] } => Enumerated(shown),
                 _ => null,
             };
         ITypeSymbol? Named(IOperation value, CancellationToken token)

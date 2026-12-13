@@ -4,7 +4,7 @@ import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionN
 import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, isTokenWhitespace, type TokenIdent, tokenize, TokenType } from '@csstools/css-tokenizer';
 import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Filter, Option, Predicate, pipe, Record } from 'effect';
+import { Array, Data, Filter, Option, Predicate, pipe, Record, Result } from 'effect';
 import { type AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 
@@ -208,6 +208,10 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     static matches(result: PostcssResult, type: string, nodes: readonly ComponentValue[]): boolean {
         return Option.exists(Value.lexer(result), (lexer) => lexer.matchType(type, stringify([[...nodes]])).error === null);
+    }
+
+    static mismatches(lexer: Lexer, syntax: string, nodes: readonly ComponentValue[]): boolean {
+        return syntax !== '*' && nodes.every((node) => !isSimpleBlockNode(node) && (!isFunctionNode(node) || Option.isSome(Value.color(node)))) && Result.try(() => lexer.match(syntax, stringify([[...nodes]])).error).pipe(Result.exists((error) => error?.name === 'SyntaxMatchError' && 'rawMessage' in error && error.rawMessage === 'Mismatch'));
     }
 
     // --- [POSITIONS]
