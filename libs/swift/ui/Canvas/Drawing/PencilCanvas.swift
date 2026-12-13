@@ -214,16 +214,12 @@ private struct InkRaster: Equatable, Sendable {
 
     private func image(for drawing: PKDrawing, in region: CGRect) async -> CGImage? {
         let edge = Self.tilePixels
-        switch CGColorSpace(name: CGColorSpace.sRGB) {
-        case let colorSpace?:
-            let format = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            switch unsafe CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: format) {
-            case let context?:
-                await drawing.draw(in: context, frame: CGRect(x: 0, y: 0, width: edge, height: edge), from: region, darkUserInterfaceStyle: isDark)
-                return context.makeImage()
-            case nil: return nil
-            }
-        default: return nil
+        let format = CGBitmapInfo(alpha: .premultipliedFirst, byteOrder: .order32Little)
+        switch unsafe CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB), bitmapInfo: format) {
+        case let context?:
+            await drawing.draw(in: context, frame: CGRect(x: 0, y: 0, width: edge, height: edge), from: region, darkUserInterfaceStyle: isDark)
+            return context.makeImage()
+        case nil: return nil
         }
     }
 }
