@@ -8,7 +8,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ServerConfig } from '@rasm/mcp/client/server-config.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { Server, toolkitLayer } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Array, Cause, ConfigProvider, Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Path, Queue, Schedule, Schema, Stdio, Stream } from 'effect';
 import { McpClient, McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServer } from 'effect/http';
@@ -41,7 +41,7 @@ const Reserved = Toolkit.make(
 
 const jobs = Effect.fnUntraced(function* () {
     const [ended, started, done, waiting, finalized] = yield* Effect.all([Queue.unbounded<string>(), Deferred.make<void>(), Deferred.make<string>(), Deferred.make<void>(), Deferred.make<void>()]);
-    const registrations = toolkitLayer(Jobs).pipe(
+    const registrations = Layer.effectDiscard(ToolCall.register(Jobs)).pipe(
         Layer.provide(
             Jobs.toLayer({
                 work: Effect.fnUntraced(function* () {
@@ -289,7 +289,7 @@ describe('server declarations and configuration', () => {
     it.live(
         'excludes tools declaring server-owned fields while admitting an ordinary tool',
         Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.connected(toolkitLayer(Reserved).pipe(Layer.provide(Reserved.toLayer({ input_reserved: () => Effect.succeed('not admitted'), output_reserved: () => Effect.succeed({ notices: [] }), admitted: ({ value }) => Effect.succeed(value) }))));
+            const { client } = yield* Fixtures.connected(Layer.effectDiscard(ToolCall.register(Reserved)).pipe(Layer.provide(Reserved.toLayer({ input_reserved: () => Effect.succeed('not admitted'), output_reserved: () => Effect.succeed({ notices: [] }), admitted: ({ value }) => Effect.succeed(value) }))));
             const tools = yield* Fixtures.names(client);
             assert.deepStrictEqual([tools.includes('input_reserved'), tools.includes('output_reserved'), tools.includes('admitted')], [false, false, true]);
             const normal = yield* client.callTool({ name: 'admitted', arguments: { value: 'normal' } });

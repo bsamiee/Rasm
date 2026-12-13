@@ -1,6 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
-import { toolkitLayer } from '@rasm/mcp/server';
 import { Array, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Struct } from 'effect';
 import { McpProtocol, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
@@ -99,7 +98,7 @@ describe('keep-alive progress', () => {
         'advances idle progress after one minute and offsets the next report under a numeric token',
         Effect.fnUntraced(function* () {
             const [started, resume] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const registrations = toolkitLayer(ProgressTool).pipe(
+            const registrations = Layer.effectDiscard(ToolCall.register(ProgressTool)).pipe(
                 Layer.provide(
                     ProgressTool.toLayer({
                         calculation: () => ToolCall.use(({ progress }) => progress({ progress: 3, total: 10 }).pipe(Effect.andThen(Deferred.succeed(started, undefined)), Effect.andThen(Deferred.await(resume)), Effect.andThen(progress({ progress: 5, total: 10 })), Effect.as('complete'))),

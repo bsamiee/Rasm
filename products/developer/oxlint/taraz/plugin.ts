@@ -17,6 +17,7 @@ import { noLocalArrayMutation } from '#/rules/control-flow/no-local-array-mutati
 import { preferIfStatement } from '#/rules/control-flow/prefer-if-statement';
 import { preferUndefinedOr } from '#/rules/control-flow/prefer-undefined-or';
 import { noDroppedTracerLogger } from '#/rules/effects/no-dropped-tracer-logger';
+import { noEagerAcquire } from '#/rules/effects/no-eager-acquire';
 import { noFieldInLogMessage } from '#/rules/effects/no-field-in-log-message';
 import { noFoldOverRunCollect } from '#/rules/effects/no-fold-over-run-collect';
 import { noIgnoredExitCode } from '#/rules/effects/no-ignored-exit-code';
@@ -26,6 +27,7 @@ import { noPipedUninterruptibleFork } from '#/rules/effects/no-piped-uninterrupt
 import { noPromiseInCallback } from '#/rules/effects/no-promise-in-callback';
 import { noRunOutsideProgram } from '#/rules/effects/no-run-outside-program';
 import { noUntracedTrailingStep } from '#/rules/effects/no-untraced-trailing-step';
+import { requireAbortSignal } from '#/rules/effects/require-abort-signal';
 import { maxNestedCallbacks } from '#/rules/functions/max-nested-callbacks';
 import { maxParams } from '#/rules/functions/max-params';
 import { noForwardedMember } from '#/rules/modules/no-forwarded-member';
@@ -64,6 +66,7 @@ const plugin = {
         ...preferIfStatement,
         ...preferUndefinedOr,
         ...noDroppedTracerLogger,
+        ...noEagerAcquire,
         ...noFieldInLogMessage,
         ...noFoldOverRunCollect,
         ...noIgnoredExitCode,
@@ -73,6 +76,7 @@ const plugin = {
         ...noPromiseInCallback,
         ...noRunOutsideProgram,
         ...noUntracedTrailingStep,
+        ...requireAbortSignal,
         ...maxNestedCallbacks,
         ...maxParams,
         ...noForwardedMember,

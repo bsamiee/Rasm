@@ -16,8 +16,10 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.Nes
     private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, SuppressionAnalysisContext context) =>
         Site(diagnostic, context.CancellationToken) is { } site && context.GetSemanticModel(site.SyntaxTree) is var model && Generated.For(context.Compilation) is var generated
         && site.AncestorsAndSelf().Select(node => model.GetDeclaredSymbol(node, context.CancellationToken)).FirstOrDefault(static symbol => symbol is not null) switch {
-            INamedTypeSymbol { ContainingType: { } owner } when rule.Equals(Descriptors.NestedUnionCase) =>
-                generated.RegularUnion(owner) || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc)),
+            INamedTypeSymbol { ContainingType: { } owner } nested when rule.Equals(Descriptors.NestedUnionCase) =>
+                (Derives(nested, owner) && (owner.IsClosed || generated.RegularUnion(owner)
+                    || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)))
+                || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc) && Among(nested, generated.Cases(owner))),
             { IsStatic: true, ContainingType: { } owner } member when rule.Equals(Descriptors.GeneratedStatic) =>
                 (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null
                 || (member is IMethodSymbol method

@@ -11,14 +11,14 @@ import { layerHttpServices, make } from '@effect/platform-node/NodeHttpServer';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, type PlatformError, Record, Schema, Stream, String, Struct } from 'effect';
-import { McpClient, type McpProtocol, McpSchema, type McpServer } from 'effect/ai';
+import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
 import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus, Mime } from 'effect/http';
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import { UserDirectories } from 'effect/persistence';
 import { type RpcMessage, RpcSerialization } from 'effect/rpc';
 import { HandleStore } from '#/handle-store.node';
-import { httpLayer, Server, stdioLayer } from '#/server';
+import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -156,7 +156,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                         const serverManifest = { ...manifest, name: scheme };
                         const appLayer = Layer.provide(app, Layer.succeed(Cli)(paths));
                         yield* Option.match(listen, {
-                            onNone: () => HttpRouter.toHttpEffect(stdioLayer(serverManifest, { ...transport, instructions, state: paths.state }, appLayer).pipe(Layer.provide(HandleStore.layer))),
+                            onNone: () => Server.prepare(serverManifest, { ...transport, instructions, state: paths.state }, appLayer).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provide([McpServer.McpServer.layer, HandleStore.layer]), HttpRouter.toHttpEffect),
                             onSome: (hostPort) => serveHttp(serverManifest, { ...transport, instructions, state: paths.state, hosts, address: hostPort }, { app: appLayer, descriptors, gracefulShutdownTimeout }),
                         });
                         return yield* ending;
@@ -214,12 +214,15 @@ const withHomeFallback = <A>(effect: Effect.Effect<A, PlatformError.PlatformErro
     );
 const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
 const serveHttp = Effect.fnUntraced(function* <E, R>(
-    manifest: Parameters<typeof httpLayer>[0],
-    settings: Omit<Parameters<typeof httpLayer>[1], 'draining'>,
+    manifest: Parameters<typeof Server.routes>[0],
+    settings: Omit<Parameters<typeof Server.routes>[1], 'draining'>,
     { app, descriptors, gracefulShutdownTimeout }: { readonly app: Layer.Layer<never, E, R>; readonly descriptors: Option.Option<readonly number[]>; readonly gracefulShutdownTimeout: Option.Option<Duration.Duration> },
 ) {
     const [httpServices, draining] = yield* Effect.all([Layer.build(layerHttpServices), Deferred.make<void>()]);
-    const building = HttpRouter.toHttpEffect(httpLayer(manifest, { ...settings, draining }, app).pipe(Layer.provide(HandleStore.layer))).pipe(
+    const building = Server.routes(manifest, { ...settings, draining }, app).pipe(
+        Layer.unwrap,
+        Layer.provide([McpServer.McpServer.layer, HandleStore.layer]),
+        HttpRouter.toHttpEffect,
         Effect.provideContext(httpServices),
         Effect.catchCause((cause) => {
             const message = Cause.pretty(cause);

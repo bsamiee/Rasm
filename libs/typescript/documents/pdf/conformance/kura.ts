@@ -11,7 +11,7 @@ type Run<O extends Options> = (input: Uint8Array, level: Option.Option<Standard 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REJECTIONS = {
+const REJECTIONS = new Map(Record.collect({
     Malformed: ['PARSE_ERROR', 'NESTING_TOO_DEEP'],
     Missing: ['ICC_PROFILE_MISSING'],
     Unavailable: ['CONVERT_TIMEOUT'],
@@ -33,7 +33,7 @@ const REJECTIONS = {
         'EMBED_SOURCE_UNSUPPORTED_LEVEL',
         'NOT_PDFA',
     ],
-} as const satisfies Partial<Record<PdfError['reason']['_tag'], readonly string[]>>;
+} as const satisfies Partial<Record<PdfError['reason']['_tag'], readonly string[]>>, (tag, codes) => codes.map((code: string) => [code, tag] as const)).flat());
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,20 +49,6 @@ const decodeRejected = Schema.decodeUnknownOption(Rejected);
 const decodeStandard = Schema.decodeUnknownOption(Standard);
 const decodeChecked = Schema.decodeUnknownEffect(Checked);
 const decodeConverted = Schema.decodeUnknownEffect(Converted);
-
-const reason = ({ errorCode, suggestedLevel }: typeof Rejected.Type, password: Options['password']): PdfError['reason'] =>
-    Match.value(
-        Record.findFirst(REJECTIONS, (codes: readonly string[]) => codes.includes(errorCode)).pipe(
-            Option.map(([tag]) => tag),
-            Option.getOrElse(() => 'Engine' as const),
-        ),
-    ).pipe(
-        Match.withReturnType<PdfError['reason']>(),
-        Match.when('PasswordRequired', () => ({ _tag: password === undefined ? 'PasswordRequired' : 'PasswordRejected' })),
-        Match.when('Nonconforming', (_tag) => ({ _tag, engine: 'kura', ...Record.getSomes({ suggested: Option.flatMap(Option.fromNullishOr(suggestedLevel), decodeStandard) }) })),
-        Match.whenOr('Unsupported', 'Engine', (_tag) => ({ _tag, engine: 'kura' })),
-        Match.orElse((_tag) => ({ _tag })),
-    );
 
 const wasm = Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js').then(({ default: create }) => create()), catch: PdfError.from({ _tag: 'Unavailable' }, 'kura-pdf-wasm') }).pipe(
     Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
@@ -99,7 +85,20 @@ class Kura extends Context.Service<Kura>()('@rasm/pdf/conformance/kura', {
                     );
                     return yield* Option.match(decodeRejected(raw), {
                         onNone: () => accept(raw).pipe(Effect.mapError(PdfError.from({ _tag: 'Engine', engine: 'kura' }, subject))),
-                        onSome: (rejected) => Effect.fail(PdfError.of(reason(rejected, options.password), subject, rejected)),
+                        onSome: (rejected) =>
+                            Effect.fail(
+                                PdfError.of(
+                                    Match.value(REJECTIONS.get(rejected.errorCode) ?? 'Engine').pipe(
+                                        Match.withReturnType<PdfError['reason']>(),
+                                        Match.when('PasswordRequired', () => ({ _tag: options.password === undefined ? 'PasswordRequired' : 'PasswordRejected' })),
+                                        Match.when('Nonconforming', (_tag) => ({ _tag, engine: 'kura', ...Record.getSomes({ suggested: Option.flatMap(Option.fromNullishOr(rejected.suggestedLevel), decodeStandard) }) })),
+                                        Match.whenOr('Unsupported', 'Engine', (_tag) => ({ _tag, engine: 'kura' })),
+                                        Match.orElse((_tag) => ({ _tag })),
+                                    ),
+                                    subject,
+                                    rejected,
+                                ),
+                            ),
                     });
                 }, Effect.scoped);
             const convert = settle(decodeConverted);

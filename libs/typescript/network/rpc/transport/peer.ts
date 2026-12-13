@@ -273,29 +273,36 @@ const Peer = {
             peer === undefined
                 ? Effect.succeed(Url.modifyUrlParams(url, (existing) => existing.pipe(UrlParams.remove(REQUESTS), UrlParams.appendAll(advertised))).href)
                 : Effect.map(peer, (identity) => Url.modifyUrlParams(url, (existing) => existing.pipe(UrlParams.setAll(identity), UrlParams.remove(REQUESTS), UrlParams.appendAll(advertised))).href);
-        const delay = Schedule.isSchedule(redial) ? Option.none() : Option.some(Duration.fromInputUnsafe(redial));
-        const refusal = Schedule.toStep(Schedule.isSchedule(redial) ? redial : Schedule.spaced(redial));
-        const label = Option.match(delay, { onNone: () => 'per schedule', onSome: (duration) => `in ${Duration.format(duration)}` });
+        const { refusal, label } = Match.value(redial).pipe(
+            Match.when(Schedule.isSchedule, (schedule) => ({ refusal: Schedule.toStep(schedule), label: 'per schedule' })),
+            Match.orElse((input) => {
+                const duration = Duration.fromInputUnsafe(input);
+                return { refusal: Schedule.toStep(Schedule.spaced(duration)), label: `in ${Duration.format(duration)}` };
+            }),
+        );
         const run = Effect.fnUntraced(
             function* <A, X, Y>(handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
                 const superseded = yield* Ref.make(false);
                 const schedule = Schedule.fromStep(
-                    Effect.map(
-                        Ref.make(Option.none<Effect.Success<typeof refusal>>()),
-                        (current) => (now: number, input: Exit.Exit<boolean, X | Socket.SocketError>) =>
-                            input.pipe(
-                                Exit.findErrorOption,
-                                Option.filter(Socket.isSocketError),
-                                Option.filter(({ reason }) => reason._tag === 'SocketOpenError'),
-                                Option.match({
-                                    onNone: () => Effect.as(Ref.set(current, Option.none()), [undefined, Duration.zero] satisfies [unknown, Duration.Duration]),
-                                    onSome: (open) =>
-                                        Ref.get(current).pipe(
-                                            Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.tap(refusal, (step) => Ref.set(current, Option.some(step))) })),
-                                            Effect.flatMap((step) => step(now, open)),
-                                        ),
-                                }),
-                            ),
+                    Option.none<Effect.Success<typeof refusal>>().pipe(
+                        Ref.make,
+                        Effect.map(
+                            (current) => (now: number, input: Exit.Exit<boolean, X | Socket.SocketError>) =>
+                                input.pipe(
+                                    Exit.findErrorOption,
+                                    Option.filter(Socket.isSocketError),
+                                    Option.filter(({ reason }) => reason._tag === 'SocketOpenError'),
+                                    Option.match({
+                                        onNone: () => Effect.as(Ref.set(current, Option.none()), [undefined, Duration.zero] satisfies [unknown, Duration.Duration]),
+                                        onSome: (open) =>
+                                            current.pipe(
+                                                Ref.get,
+                                                Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.tap(refusal, (step) => Ref.set(current, Option.some(step))) })),
+                                                Effect.flatMap((step) => step(now, open)),
+                                            ),
+                                    }),
+                                ),
+                        ),
                     ),
                 );
                 const isSuperseded = (exit: Exit.Exit<boolean, X | Socket.SocketError>) => Exit.isSuccess(exit) && exit.value;

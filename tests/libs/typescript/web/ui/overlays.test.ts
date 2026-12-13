@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertValidHtml } from '@rasm/testing/web/html';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay, overlayLayer } from '@rasm/web-ui/overlay/host';
+import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Function, Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Html, HtmlServer } from 'effect/ui/html';
@@ -20,7 +20,7 @@ const DialogFixture = Html.component({ name: 'DialogFixture', props: Dialog.prop
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const runtime = overlayLayer.pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
+const runtime = Layer.merge(Layer.effectContext(Overlay.make), Toaster.layer).pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
 
 describe('dismissible surfaces', () => {
     it.effect(

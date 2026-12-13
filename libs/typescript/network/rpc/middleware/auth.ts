@@ -37,10 +37,7 @@ const Auth = <I, S, const Name extends string>(tag: Context.Key<I, S>, id: Name)
                 }),
             ),
 
-        client: <R = never>(
-            token: string | Effect.Effect<string, RpcError, R>,
-            options?: { readonly scheme?: string | undefined; readonly header?: undefined } | { readonly header: string; readonly scheme?: undefined },
-        ): RpcMiddleware.RpcMiddlewareClient<RpcError, never, R> => {
+        client: <R = never>(token: string | Effect.Effect<string, RpcError, R>, options?: { readonly scheme?: string | undefined; readonly header?: undefined } | { readonly header: string; readonly scheme?: undefined }): RpcMiddleware.RpcMiddlewareClient<RpcError, never, R> => {
             const { header, format } = options?.header === undefined ? { header: 'authorization', format: (value: string) => `${options?.scheme ?? 'Bearer'} ${value}` } : { header: options.header, format: Function.identity<string> };
             const resolveToken = Predicate.isString(token) ? Effect.succeed(format(token)) : Effect.map(token, format);
             return ({ next, request }) => Effect.flatMap(resolveToken, (value) => next({ ...request, headers: Headers.set(request.headers, header, value) }));

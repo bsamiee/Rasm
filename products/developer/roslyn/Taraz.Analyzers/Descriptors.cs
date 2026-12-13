@@ -220,12 +220,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor ClosedCatchAll = new(
         "TRZ1101",
-        "Catch-all arm or type test over smart enum or union, call generated `Switch`",
+        "Catch-all arm or conditional dispatch over a smart enum or union, call generated `Switch`",
         "{0} over `{1}` hides unhandled cases, call generated `{2}`",
         Categories.Thinktecture,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Switches over Thinktecture unions or smart enums with an arm naming a case hold no catch-all arm, and `is` or `as` tests choosing a value over union cases call generated `Switch`, or `SwitchPartially` where they test one case of a type generating partial overloads.",
+        "A switch naming a Thinktecture case or a conditional dispatch selecting different cases of the same bound value can use generated `Switch` to make coverage explicit.",
         Link());
 
     internal static readonly DiagnosticDescriptor ThrowingFactory = new(
@@ -731,7 +731,7 @@ internal static class Descriptors {
     internal static readonly SuppressionDescriptor NestedUnionCase = new(
         "TRZS1034",
         "CA1034",
-        "Thinktecture union cases nest inside the union they close over, and callers name each case through its union.");
+        "A case nested in its union or assembly-owned abstract hierarchy is part of that type's public contract.");
 
     internal static readonly SuppressionDescriptor GeneratedStatic = new(
         "TRZS1000",

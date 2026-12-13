@@ -230,15 +230,17 @@ describe('browser telemetry SDK', () => {
             const enabled = vi.fn<Instrumentation['enable']>();
             yield* BrowserTelemetry.use((telemetry) => telemetry.enable).pipe(
                 Effect.provide(
-                    Layer.effectContext(BrowserTelemetry.install({
-                        resource: { serviceName: 'invalid' },
-                        baseUrl: 'file:///tmp/unwanted',
-                        logs: { url: 'mailto:collector@example.test' },
-                        metrics: false,
-                        traces: false,
-                        sinks,
-                        extraInstrumentations: [{ instrumentationName: 'invalid', enable: enabled, disable: vi.fn<Instrumentation['disable']>(), isEnabled: () => false }],
-                    })),
+                    Layer.effectContext(
+                        BrowserTelemetry.install({
+                            resource: { serviceName: 'invalid' },
+                            baseUrl: 'file:///tmp/unwanted',
+                            logs: { url: 'mailto:collector@example.test' },
+                            metrics: false,
+                            traces: false,
+                            sinks,
+                            extraInstrumentations: [{ instrumentationName: 'invalid', enable: enabled, disable: vi.fn<Instrumentation['disable']>(), isEnabled: () => false }],
+                        }),
+                    ),
                 ),
             );
 
@@ -286,19 +288,21 @@ describe('browser telemetry SDK', () => {
                     return telemetry;
                 }).pipe(
                     Effect.provide(
-                        Layer.effectContext(BrowserTelemetry.install({
-                            resource: { serviceName: 'browser' },
-                            enabled: false,
-                            setGlobals: false,
-                            session: false,
-                            document: false,
-                            instrumentations: false,
-                            logs: { processors: [processor] },
-                            traces: false,
-                            metrics: false,
-                            extraInstrumentations: [instrumentation],
-                            sinks: [],
-                        })),
+                        Layer.effectContext(
+                            BrowserTelemetry.install({
+                                resource: { serviceName: 'browser' },
+                                enabled: false,
+                                setGlobals: false,
+                                session: false,
+                                document: false,
+                                instrumentations: false,
+                                logs: { processors: [processor] },
+                                traces: false,
+                                metrics: false,
+                                extraInstrumentations: [instrumentation],
+                                sinks: [],
+                            }),
+                        ),
                     ),
                 ),
             );

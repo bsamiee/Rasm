@@ -113,7 +113,7 @@ class Bounds extends Schema.Opaque<Bounds>()(Schema.Struct(Struct.Record(['minX'
 const Location = Schema.TaggedUnion({ Point: { value: Schema.Finite, linked: Schema.OptionFromOptionalKey(Schema.Finite) }, Range: Struct.Record(['min', 'nominal', 'max'], Schema.Finite) });
 class AxisValue extends Schema.Opaque<AxisValue>()(Schema.Struct({ values: Schema.Record(Schema.String, Location), nameId: Schema.Int, ordering: Schema.Int, ...Struct.Record(['elidable', 'olderSibling'], Schema.Boolean) })) {}
 class Stat extends Schema.Opaque<Stat>()(Schema.Struct({ values: Schema.Array(AxisValue), fallbackNameId: Schema.OptionFromOptionalKey(Schema.Int) })) {}
-class Languages extends Schema.Opaque<Languages>()(Schema.Struct(Struct.Record(Record.keys(LANGUAGES), Schema.Array(Schema.String)))) {}
+
 class NamedInstance extends Schema.Opaque<NamedInstance>()(Schema.Struct({ subfamilyNameId: Schema.Int, postscriptNameId: Schema.OptionFromOptionalKey(Schema.Int), coordinates: Schema.Array(Schema.Finite) })) {}
 class Bytes extends Schema.Opaque<Bytes>()(Schema.Struct({ data: Schema.Uint8Array })) {}
 class NameRecord extends Schema.Opaque<NameRecord>()(Schema.Struct({ ...Struct.Record(['platformId', 'encodingId', 'languageId', 'nameId'], Schema.Int), data: Schema.Uint8Array })) {}
@@ -229,12 +229,12 @@ class Tables extends Data.Class<{
     readonly carets: ReadonlyMap<number, readonly number[]>;
     readonly stat: Stat;
     readonly outlines: Option.Option<typeof Outlines.Type>;
-    readonly languages: Languages;
+    readonly languages: typeof Tables.Languages.Type;
 }> {
     static readonly Outlines = Outlines;
     static readonly Embedding = Embedding;
     static readonly AxisValue = AxisValue;
-    static readonly Languages = Languages;
+    static readonly Languages = Schema.Struct(Struct.Record(Record.keys(LANGUAGES), Schema.Array(Schema.String)));
     static readonly NamedInstance = NamedInstance;
     static readonly NameRecord = NameRecord;
     static readonly members = (data: Uint8Array, subject: string) => {

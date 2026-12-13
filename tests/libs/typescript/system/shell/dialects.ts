@@ -42,8 +42,10 @@ const rehydrate = (payload: DialectPayload): Dialect =>
         variables: new Map(Array.from(payload.variables, ([key, value]) => [key, Option.fromUndefinedOr(value)])),
     });
 
-const probe = (shell: Shell['Service'], oracle: Oracle['Service']) => (program: string, given: Readonly<Record<string, string>> = {}, source?: string) =>
-    oracle.located(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...oracle.environment, ...given }, timeout: '2 minutes', ...(source === undefined ? {} : { source }) })));
+const probe =
+    (shell: Shell['Service'], oracle: Oracle['Service']) =>
+    (program: string, given: Readonly<Record<string, string>> = {}, source?: string) =>
+        oracle.located(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...oracle.environment, ...given }, timeout: '2 minutes', ...(source === undefined ? {} : { source }) })));
 
 const host = Layer.mergeAll(Layer.effect(Shell, Shell.make({ processor })), Layer.effect(Oracle, Oracle.make)).pipe(Layer.provideMerge(layer));
 

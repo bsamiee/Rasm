@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Server, toolkitLayer } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import { Server } from '@rasm/mcp/server';
 import { Context, Deferred, Effect, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { Fixtures } from '#/fixtures';
@@ -19,7 +20,7 @@ const TestTools = Toolkit.make(
 
 const fixture = Effect.fnUntraced(function* (limit: number) {
     const [events, entered, finish, processed] = yield* Effect.all([Queue.unbounded<Notice>(), Deferred.make<void>(), Deferred.make<void>(), Queue.unbounded<string>()]);
-    const tools = toolkitLayer(TestTools).pipe(
+    const tools = Layer.effectDiscard(ToolCall.register(TestTools)).pipe(
         Layer.provide(
             TestTools.toLayer({
                 select: ({ value }) => Server.Handle.use(({ set }) => set(Selection, value)).pipe(Effect.as(value)),

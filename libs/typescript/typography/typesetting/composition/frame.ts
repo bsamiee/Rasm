@@ -44,8 +44,13 @@ class Position extends Schema.Opaque<Position>()(Schema.Struct({ paragraph: Sche
 const Reason = Schema.TaggedUnion({ Widow: {}, Orphan: {}, Kept: {}, Overfull: {} });
 const FirstBaseline = Schema.TaggedUnion({ Ascent: {}, CapHeight: {}, XHeight: {}, EmBox: {}, Leading: {}, Fixed: { offset: Schema.Finite } });
 const Vertical = Schema.TaggedUnion({ Top: {}, Center: {}, Bottom: {}, Justified: { limit: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(0))) } });
-class Setting extends Schema.Opaque<Setting>()(
-    Schema.Struct({
+
+class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Frame')({
+    columns: Schema.NonEmptyArray(Schema.Struct({ box: Box, lines: Schema.Array(Schema.Struct({ paragraph: Schema.Natural, index: Schema.Natural, line: Line, baseline: Schema.Finite })) })),
+    overflow: Schema.OptionFromOptionalKey(Position),
+    verdicts: Schema.Array(Schema.Struct({ ...Position.fields, reason: Reason, moved: Schema.Boolean })),
+}) {
+    static readonly Setting = Schema.Struct({
         box: Box,
         columns: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
         gap: Box.Extent,
@@ -55,16 +60,8 @@ class Setting extends Schema.Opaque<Setting>()(
         grid: Schema.OptionFromOptionalKey(Schema.Struct({ increment: Schema.Finite.check(Schema.isGreaterThan(0)), start: Schema.Finite })).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
         vertical: Vertical.pipe(Schema.withConstructorDefault(Effect.succeed(Vertical.cases.Top.make({})))),
         exclusions: Schema.Array(Region).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
-    }),
-) {}
-
-class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Frame')({
-    columns: Schema.NonEmptyArray(Schema.Struct({ box: Box, lines: Schema.Array(Schema.Struct({ paragraph: Schema.Natural, index: Schema.Natural, line: Line, baseline: Schema.Finite })) })),
-    overflow: Schema.OptionFromOptionalKey(Position),
-    verdicts: Schema.Array(Schema.Struct({ ...Position.fields, reason: Reason, moved: Schema.Boolean })),
-}) {
-    static readonly Setting = Setting;
-    static readonly of = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, thread: Array.NonEmptyReadonlyArray<Setting>) => {
+    });
+    static readonly of = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, thread: Array.NonEmptyReadonlyArray<typeof Frame.Setting.Type>) => {
         const direction = Array.headNonEmpty(paragraphs).bidi.base();
         const styleOf = ({ paragraph }: Slot) => Array.getUnsafe(paragraphs, paragraph).style;
         const forced = (slot: Slot) => slot.index === 0 && STARTS[styleOf(slot).keep.start].column;
@@ -290,7 +287,7 @@ const penalty = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, { paragraph
             : Option.none();
     return index < kept ? Option.some(Reason.cases.Kept.make({})) : within;
 };
-const columnOf = ({ box, columns, gap }: Setting) => Math.max(0, (box.width + gap) / columns - gap);
+const columnOf = ({ box, columns, gap }: typeof Frame.Setting.Type) => Math.max(0, (box.width + gap) / columns - gap);
 const quantum = (total: number, increment: number) => Math.floor(total / increment + ROUNDING) * increment;
 const bisect = (low: number, high: number, holds: (probe: number) => boolean): readonly [number, number] => {
     const middle = (low + high) / 2;

@@ -3,7 +3,7 @@ import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Upstream } from '@rasm/mcp/client/upstream';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Resource } from '@rasm/mcp/resource';
-import { httpLayer, Server, serverLayer, toolkitLayer } from '@rasm/mcp/server';
+import { Server } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -11,7 +11,7 @@ import { Host } from 'effect/net';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Settings = Omit<Parameters<typeof serverLayer>[0], 'implementation'>;
+type Settings = Omit<Parameters<typeof Server.make>[0], 'implementation'>;
 type ProxyOptions = Pick<Parameters<typeof Upstream.fromHttp<string, Error, never>>[0], 'presence' | 'filters' | 'prefix' | 'onCall'>;
 
 interface Message {
@@ -93,7 +93,7 @@ const app = ({ calls, watched, versions }: Probe['Service']) => {
             name,
             ToolCall.use(({ add }) => Effect.forEach(blocks, add, { discard: true })),
         );
-    return toolkitLayer(Served).pipe(
+    return Layer.effectDiscard(ToolCall.register(Served)).pipe(
         Layer.provide(
             Served.toLayer({
                 test_simple_text: () => called('test_simple_text', Effect.succeed(TEXT)),
@@ -176,7 +176,7 @@ const upstream = (protocol: McpProtocol.ProtocolAdapter, { token, rejected, avai
 
 const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Settings> = {}) {
     const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
-    return { probe, layer: httpLayer({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices]), Layer.orDie) };
+    return { probe, layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.unwrap, Layer.provide([McpServer.McpServer.layer, layerAead, layerSecureRandom, HttpServer.layerServices]), Layer.orDie) };
 });
 const messages = (response: Response) =>
     Effect.promise(() => response.text()).pipe(
@@ -200,7 +200,15 @@ const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done:
 const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>, settings: Partial<Settings> = {}) {
     const [probe, scheme, served] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Deferred.make<Server['Service']>()]);
     const combined = Layer.mergeAll(app(probe), beside, Layer.effectDiscard(Server.use((server) => Deferred.succeed(served, server))));
-    const client = yield* McpTest.makeClient(Layer.provide(combined, serverLayer({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(Layer.provide([layerAead, layerSecureRandom, layer]), Layer.orDie)), { protocols: [McpProtocol.v2025_11_25] });
+    const client = yield* McpTest.makeClient(
+        Server.make({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(
+            Effect.flatMap((server) => server.install(combined)),
+            Layer.effectDiscard,
+            Layer.provide([layerAead, layerSecureRandom, layer]),
+            Layer.orDie,
+        ),
+        { protocols: [McpProtocol.v2025_11_25] },
+    );
     return { probe, client, server: yield* Deferred.await(served) };
 });
 

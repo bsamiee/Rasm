@@ -72,7 +72,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
-    static readonly serve = <R, E, F = never, P = never>({
+    static readonly serve = Effect.fnUntraced(function* <R, E, F = never, P = never>({
         layer,
         connect,
         commands = {},
@@ -82,8 +82,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
         readonly connect?: (manifest: UxpPlugin['Service']) => Effect.Effect<never, P, HostServices | UxpPlugin | NoInfer<R>>;
         readonly commands?: Record.ReadonlyRecord<string, Effect.Effect<void, F, HostServices | UxpPlugin | NoInfer<R>>>;
         readonly panels?: Record.ReadonlyRecord<string, (root: HTMLElement, fork: <V, X>(work: Effect.Effect<V, X, HostServices | UxpPlugin | NoInfer<R>>) => void) => Effect.Effect<void, F, Scope.Scope | HostServices | UxpPlugin | NoInfer<R>>>;
-    }) =>
-        Effect.gen(function* () {
+    }) {
             type Services = HostServices | UxpPlugin | R;
             const [manifest, hostEntrypoints, hostServices] = yield* Effect.all([UxpPlugin.make, decodeEntrypoints(entrypoints), Effect.context<HostServices>()]);
             const startup = Layer.effectDiscard(
@@ -128,7 +127,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
             ]).pipe(Scope.provide(runtime.scope));
             yield* Effect.sync(() => hostEntrypoints.setup.call(entrypoints, { plugin: { create: () => runtime.runPromise(Effect.void) }, commands: commandHandlers, panels: panelHandlers } satisfies Pick<Parameters<typeof entrypoints.setup>[0], 'plugin' | 'commands' | 'panels'>));
             return yield* Effect.never;
-        }).pipe(Effect.scoped, logFailure, Effect.provide(host));
+        }, Effect.scoped, logFailure, Effect.provide(host));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

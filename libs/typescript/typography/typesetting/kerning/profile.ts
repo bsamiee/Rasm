@@ -40,7 +40,7 @@ class Profile extends Data.Class<{ readonly left: ReadonlyMap<number, number>; r
                 }),
             Struct.get('band'),
         );
-        return new Profile({ ...Record.map(SIDES, ({ extreme }, side) => new Map([...inked.entries()].map(([band, crossings]) => [band, extreme.combineAll(crossings.map(Struct.get(side)))] as const))), advance: (shaped.advance() / shaped.size) * scale, bandsPerEm });
+        return new Profile({ ...Record.map(SIDES, ({ extreme }, side) => new Map(inked.entries().map(([band, crossings]) => [band, extreme.combineAll(crossings.values().map(Struct.get(side)))] as const))), advance: (shaped.advance() / shaped.size) * scale, bandsPerEm });
     };
     static readonly measureGaps = (left: Profile, right: Profile, { following, rise }: { readonly following: Side; readonly rise: number }): ReadonlyMap<number, number> => {
         const { lifted, raised } = Record.map(FOLLOWING_RISE[following], Number.multiply(rise));

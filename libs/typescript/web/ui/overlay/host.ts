@@ -2,7 +2,7 @@ import { Array, Context, Deferred, Effect, Exit, flow, Function, Layer, Number, 
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, type Component, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
-import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, Toaster, ToasterRelay } from 'effect/ui/kit';
+import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, ToasterRelay } from 'effect/ui/kit';
 import { BoundedCache } from '#/cache';
 import { Field } from '#/form/field';
 import { Messages } from '#/messages';
@@ -172,6 +172,32 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
     static readonly stack = Atom.make<readonly LayerEntry[]>([]).pipe(Atom.keepAlive);
     static readonly atom = UiAtom.share(Overlay.stack, { name: 'Overlay' });
 
+    static readonly make = Effect.gen(function* () {
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const counter = yield* Ref.make(0);
+        const mutate = (change: (layers: readonly LayerEntry[]) => readonly LayerEntry[]) => Effect.sync(() => registry.update(Overlay.stack, change));
+        const complete = (id: number, outcome: Option.Option<unknown>) =>
+            Effect.sync(() => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id)).pipe(
+                Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: ({ done }) => Deferred.succeed(done, outcome).pipe(Effect.asVoid) })),
+            );
+        const resolve = Outcome.match({ Answered: ({ id, value }) => complete(id, Option.some(value)), Dismissed: ({ id }) => complete(id, Option.none()), Closed: ({ id }) => mutate(Array.filter((held) => held.id !== id)) });
+        const open = Effect.fnUntraced(function* <A, P, E>({ kind, result, content, props, resolve: answer }: Spec<A, P, E>) {
+            const id = yield* Ref.getAndUpdate(counter, Number.increment);
+            const done = yield* Deferred.make<Option.Option<unknown>>();
+            const entry: LayerEntry = { id, kind, open: true, done, draw: (h) => content(h, { key: String(id), props, onEmit: (event) => Option.map(answer(event), (value) => Outcome.Answered({ id, value })).pipe(Option.getOrUndefined) }) };
+            yield* Effect.acquireRelease(mutate(Array.append(entry)), (_, exit) => (Exit.isFailure(exit) ? mutate(Array.filter((held) => held.id !== id)) : mutate(Array.map((held) => (held.id === id ? { ...held, open: false } : held)))));
+            return yield* Deferred.await(done).pipe(Effect.flatMap(flow(Option.map(Schema.decodeUnknownEffect(result)), Effect.transposeOption)), Effect.orDie);
+        }, Effect.scoped);
+        const context = Context.make(Overlay, { open, resolve });
+        const provide = Effect.provideContext(context);
+        return context.pipe(
+            Context.add(Complete, ({ outcome }) => resolve(outcome)),
+            Context.add(Confirm, flow(Confirm.open, provide)),
+            Context.add(Prompt, flow(Prompt.open, provide)),
+            Context.add(Choose, flow(Choose.open, provide)),
+        );
+    });
+
     static readonly #toast = (h: Html.H<(typeof Outcome)['Type']>, t: Component.Headless.Parts<typeof ToastProvider>, close: string) => (toast: Component.Headless.Parts<typeof ToastProvider>['toasts'][number]) =>
         t
             .root({ element: h.div.key(toast.id).attrs({ 'data-overlay-toast': '', 'data-surface': 'elevated' }), toast })
@@ -195,6 +221,25 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
                         h.reads.layers.map((e) => Overlay.#surface(h, e)),
                     ),
             }),
+    });
+
+    static readonly page = Effect.fnUntraced(function* ({ tag, mode, styles, document }: { readonly tag: `${string}-${string}`; readonly mode: ShadowRootMode; readonly styles: readonly string[]; readonly document?: Document | undefined }) {
+        yield* Layer.build(BrowserHost.defineElement(tag, Overlay.Host, { props: {}, shadow: { mode, styles }, document }));
+        yield* Option.fromNullishOr(document ?? globalThis.document).pipe(
+            Option.match({
+                onNone: () => Effect.void,
+                onSome: (doc) =>
+                    Effect.acquireRelease(
+                        Effect.sync(() => {
+                            const el = doc.createElement(tag);
+                            el.style.setProperty('all', 'initial', 'important');
+                            doc.documentElement.append(el);
+                            return el;
+                        }),
+                        (el) => Effect.sync(() => el.remove()),
+                    ),
+            }),
+        );
     });
 
     static readonly #surface = (h: Html.H<(typeof Outcome)['Type']>, { id, open, kind, draw }: LayerEntry) => {
@@ -254,56 +299,6 @@ const overlayCommand =
     (args: Args): Effect.Effect<Out, never, Overlay> =>
         Overlay.use((overlay) => overlay.open(spec(args))).pipe(Effect.map(finish));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const implement = <A, B>(open: (args: A) => Effect.Effect<B, never, Overlay>) => Effect.map(Effect.context<Overlay>(), (context) => flow(open, Effect.provideContext(context)));
-
-const overlayService = Layer.effect(
-    Overlay,
-    Effect.gen(function* () {
-        const registry = yield* AtomRegistry.AtomRegistry;
-        const counter = yield* Ref.make(0);
-        const mutate = (fn: (layers: readonly LayerEntry[]) => readonly LayerEntry[]) => Effect.sync(() => registry.update(Overlay.stack, fn));
-        const complete = (id: number, outcome: Option.Option<unknown>) => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id).pipe(Option.match({ onNone: () => Effect.void, onSome: ({ done }) => Deferred.succeed(done, outcome).pipe(Effect.asVoid) }));
-        return Overlay.of({
-            open: Effect.fnUntraced(function* <A, P, E>({ kind, result, content, props, resolve }: Spec<A, P, E>) {
-                const id = yield* Ref.getAndUpdate(counter, Number.increment);
-                const done = yield* Deferred.make<Option.Option<unknown>>();
-                const entry: LayerEntry = { id, kind, open: true, done, draw: (h) => content(h, { key: String(id), props, onEmit: (e) => Option.match(resolve(e), { onNone: () => undefined, onSome: (value) => Outcome.Answered({ id, value }) }) }) };
-                yield* Effect.acquireRelease(mutate(Array.append(entry)), (_void, exit) => (Exit.isFailure(exit) ? mutate(Array.filter((held) => held.id !== id)) : mutate(Array.map((held) => (held.id === id ? { ...held, open: false } : held)))));
-                return yield* Deferred.await(done).pipe(Effect.flatMap(flow(Option.map(Schema.decodeUnknownEffect(result)), Effect.transposeOption)), Effect.orDie);
-            }, Effect.scoped),
-            resolve: Outcome.match({ Answered: ({ id, value }) => complete(id, Option.some(value)), Dismissed: ({ id }) => complete(id, Option.none()), Closed: ({ id }) => mutate(Array.filter((held) => held.id !== id)) }),
-        });
-    }),
-);
-
-const overlayLayer = Layer.mergeAll(Complete.toLayer(implement(({ outcome }: { readonly outcome: (typeof Outcome)['Type'] }) => Overlay.use((overlay) => overlay.resolve(outcome)))), Confirm.toLayer(implement(Confirm.open)), Prompt.toLayer(implement(Prompt.open)), Choose.toLayer(implement(Choose.open))).pipe(
-    Layer.provideMerge(overlayService),
-    Layer.provideMerge(Toaster.layer),
-);
-
-const overlayPage = ({ tag, mode, styles, document }: { readonly tag: `${string}-${string}`; readonly mode: ShadowRootMode; readonly styles: readonly string[]; readonly document?: Document | undefined }) =>
-    Layer.mergeAll(
-        BrowserHost.defineElement(tag, Overlay.Host, { props: {}, shadow: { mode, styles }, document }),
-        Option.fromNullishOr(document ?? globalThis.document).pipe(
-            Option.match({
-                onNone: () => Effect.void,
-                onSome: (doc) =>
-                    Effect.acquireRelease(
-                        Effect.sync(() => {
-                            const el = doc.createElement(tag);
-                            el.style.setProperty('all', 'initial', 'important');
-                            doc.documentElement.append(el);
-                            return el;
-                        }),
-                        (el) => Effect.sync(() => el.remove()),
-                    ).pipe(Effect.asVoid),
-            }),
-            Layer.effectDiscard,
-        ),
-    );
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Overlay, overlayLayer, overlayPage };
+export { Overlay };

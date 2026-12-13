@@ -11,7 +11,7 @@ import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { Dialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay, overlayLayer } from '@rasm/web-ui/overlay/host';
+import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Chunk, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
@@ -643,7 +643,7 @@ describe('overlays and forms', () => {
                 yield* assertValidHtml(HtmlServer.document(DOCUMENT_SHELL, rendered));
             },
             Effect.scoped,
-            Effect.provide(overlayLayer.pipe(Layer.provideMerge(AtomRegistry.layer))),
+            Effect.provide(Layer.merge(Layer.effectContext(Overlay.make), Toaster.layer).pipe(Layer.provideMerge(AtomRegistry.layer))),
         ),
     );
 
@@ -661,7 +661,7 @@ describe('overlays and forms', () => {
                 assert.include(overlaySsr.adopted, '/OverlaySurface');
             },
             Effect.scoped,
-            Effect.provide(overlayLayer.pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()))),
+            Effect.provide(Layer.merge(Layer.effectContext(Overlay.make), Toaster.layer).pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()))),
         ),
     );
 });

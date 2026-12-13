@@ -47,34 +47,32 @@ internal static class Marks {
             points: static (held, points) => Points(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, points, held.Lead),
             field: static (held, field) => Field(held.Canvas, held.Pass, held.Layout, held.Key, field, held.Lead));
 
-    private static void Points(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Figure.Points points, Option<SKColorF> lead) {
-        if (points is not { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }) {
-            lead.Iter(color => Sprites(canvas, pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen)));
-            return;
-        }
-        Seq<SKPaint> paints = Edged(pass, layout, context, points, key.Frame, key.Pen);
-        canvas.DrawPicture(pass.Cache.Dots.GetOrAdd((key, paints), () => {
-            SKPoint[] at = [.. points.At.Map(key.Frame.Point)];
-            using SKPictureRecorder recorder = new();
-            SKCanvas recording = recorder.BeginRecording(Reach(at, key.Pen.Stroke));
-            paints.Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint));
-            return recorder.EndRecording();
-        }));
-    }
+    private static void Points(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Figure.Points points, Option<SKColorF> lead) =>
+        (points is { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }
+            ? Some(pass.Cache.Dots.GetOrAdd((key, Edged(pass, layout, context, points, key.Frame, key.Pen)), () => {
+                SKPoint[] at = [.. points.At.Map(key.Frame.Point)];
+                using SKPictureRecorder recorder = new();
+                SKCanvas recording = recorder.BeginRecording(Reach(at, key.Pen.Stroke));
+                Edged(pass, layout, context, points, key.Frame, key.Pen).Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint));
+                return recorder.EndRecording();
+            }))
+            : lead.Bind(color => Sprites(pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen))))
+        .Iter(picture => canvas.DrawPicture(picture));
 
     private static void Traced(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Option<SKColorF> lead) {
         (RoleStyle style, PaintCache cache, Figure figure, PlotFrame frame, Pen pen) = (layout.Style, pass.Cache, key.Figure, key.Frame, key.Pen);
-        if (!style.Fills.IsEmpty) {
-            Outline.Traced interior = cache.Interiors.GetOrAdd(key, () => Outline.Of(path => figure.Interior(path, frame, pen)));
-            Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, interior.Path.Bounds, index) { Blend = style.Cascaded.Blend }, fill, interior)).Somes().Strict();
+        Seq<Material> materials = style.Fills;
+        (materials.IsEmpty ? None : Some(cache.Interiors.GetOrAdd(key, () => Outline.Of(path => figure.Interior(path, frame, pen))))).Iter(interior => {
+            SKRect bounds = interior.Path.Bounds;
             using SKAutoCanvasRestore covered = new(canvas);
-            fills.Iter(fill => fill(canvas));
-        }
+            materials.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, bounds, index) { Blend = style.Cascaded.Blend }, fill, interior)).Somes().Iter(fill => fill(canvas));
+        });
         Outline.Traced edge = cache.Contours.GetOrAdd(key, () => Outline.Of(path => figure.Edges(path, frame, pen)));
         Edged(pass, layout, context, figure, frame, pen).Iter(paint => canvas.DrawPath(edge.Path, paint));
         Seq<(Marker Marker, SKPoint At, float Degrees)> placements = figure.Markers(edge.Path);
         lead.Iter(color => toSeq(placements.GroupBy(static placed => placed.Marker)).Iter(group =>
-            Sprites(canvas, pass, layout, key, color, Some(group.Key), toSeq(group).Map(static placed => (placed.At, placed.Degrees, Diameter: placed.Marker.Size, Value: Option<float>.None, Opacity: 1f)))));
+            Sprites(pass, layout, key, color, Some(group.Key), toSeq(group).Map(static placed => (placed.At, placed.Degrees, Diameter: placed.Marker.Size, Value: Option<float>.None, Opacity: 1f)))
+                .Iter(picture => canvas.DrawPicture(picture))));
     }
 
     private static Seq<SKPaint> Edged(Painter.Pass pass, LayoutNode layout, Context context, Figure figure, PlotFrame frame, Pen pen) {
@@ -95,7 +93,7 @@ internal static class Marks {
                    select (value - extent.From) / extent.Span,
             Opacity: points.Opacity.Bind(opacity => opacity.At(index)).IfNone(1f)));
 
-    private static void Sprites(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
+    private static Option<SKPicture> Sprites(Painter.Pass pass, LayoutNode layout, MarkKey key, SKColorF color, Option<Marker> marker,
         Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
         float scale = key.Pen.Density;
         float diameter = placed.Map(static sprite => sprite.Diameter).Max(0f);
@@ -106,7 +104,7 @@ internal static class Marks {
                 canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
                 return unit;
             })));
-        sheet.Iter(image => canvas.DrawPicture(pass.Cache.Atlases.GetOrAdd((key, marker, color), () => {
+        return sheet.Map(image => pass.Cache.Atlases.GetOrAdd((key, marker, color), () => {
             using SKPictureRecorder recorder = new();
             recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter)).DrawAtlas(image,
                 [.. placed.Map(_ => SKRect.Create(image.Width, image.Height))],
@@ -118,7 +116,7 @@ internal static class Marks {
                                                    select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity))],
                 SKBlendMode.Modulate, new SKSamplingOptions(SKFilterMode.Linear), paint: null);
             return recorder.EndRecording();
-        })));
+        }));
     }
 
     private static SKRect Reach(IEnumerable<SKPoint> points, float radius) {
@@ -141,14 +139,17 @@ internal static class Marks {
     private static SKPaint FieldPaint(SKImage ramp, Figure.Field field, PlotFrame frame) {
         using SKImage owned = ramp;
         using SKShader colors = owned.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear));
-        if (!frame.Plane.Separable) return new SKPaint { IsAntialias = true, Shader = colors };
-        float[] fractions = Fractions(field);
-        Half[] cells = new Half[fractions.Length];
-        TensorPrimitives.ConvertToHalf(fractions, cells);
-        using SKImage values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.AsSpan()));
-        using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest), frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
-        using SKShader shader = Looked(raw, colors, s_coverage);
-        return new SKPaint { IsAntialias = true, Shader = shader };
+        using SKShader? shader = frame.Plane.Separable ? Sampled() : null;
+        return new SKPaint { IsAntialias = true, Shader = shader ?? colors };
+
+        SKShader Sampled() {
+            float[] fractions = Fractions(field);
+            Half[] cells = new Half[fractions.Length];
+            TensorPrimitives.ConvertToHalf(fractions, cells);
+            using SKImage values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.AsSpan()));
+            using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest), frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
+            return Looked(raw, colors, s_coverage);
+        }
     }
 
     internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling) =>

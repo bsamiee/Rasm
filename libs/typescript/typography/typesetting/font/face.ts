@@ -31,21 +31,8 @@ const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Source extends Schema.Opaque<Source>()(Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)) })) {}
-class Synthesis extends Schema.Opaque<Synthesis>()(
-    Schema.Struct({
-        bold: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
-        slant: Schema.OptionFromOptionalKey(CharacterStyle.fields.slope.schema.cases.Oblique.fields.angle.schema).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    }),
-) {}
-class Instance extends Schema.Opaque<Instance>()(
-    Schema.Struct({
-        coordinates: Schema.Array(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-        variations: Schema.Record(Tag, Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
-        size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0))).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    }),
-) {}
-class Identity extends Data.Class<{ readonly digest: string; readonly selection: Source['postscriptName']; readonly instance: Instance; readonly data: Uint8Array }> {
+
+class Identity extends Data.Class<{ readonly digest: string; readonly selection: (typeof Face.Source.Type)['postscriptName']; readonly instance: typeof Face.Instance.Type; readonly data: Uint8Array }> {
     [Equal.symbol](that: Equal.Equal) {
         return that instanceof Identity && this.pipe(Struct.pick(IDENTITY), Equal.equals(Struct.pick(that, IDENTITY)));
     }
@@ -73,9 +60,16 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     sfnt: omitFontData(Schema.Struct({ data: Schema.Uint8Array, index: Schema.Int })),
     font: omitFontData(Schema.instanceOf(Font)),
 }) {
-    static readonly Source = Source;
-    static readonly Instance = Instance;
-    static readonly Synthesis = Synthesis;
+    static readonly Source = Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
+    static readonly Instance = Schema.Struct({
+        coordinates: Schema.Array(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
+        variations: Schema.Record(Tag, Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
+        size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0))).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    });
+    static readonly Synthesis = Schema.Struct({
+        bold: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
+        slant: Schema.OptionFromOptionalKey(CharacterStyle.fields.slope.schema.cases.Oblique.fields.angle.schema).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    });
     static readonly #aspects: Record.ReadonlyRecord<Aspect, (face: Face) => number> = {
         'ex-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.xHeight, face.height(0x78)]), () => 0.5),
         'cap-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.capHeight, face.height(0x48)]), () => face.metrics.extents.horizontal.ascender),
@@ -84,7 +78,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
         'ic-height': (face) => Option.getOrElse(face.glyph(0x6c_34).pipe(Option.map((glyph) => face.em(Math.abs(face.font.glyphVAdvance(glyph))))), () => 1),
     };
     static readonly layer = (capacity: number) => Layer.effect(Faces, Effect.all({ digest: Digest.Digest, faces: Cache.makeWith(Face.#read, { capacity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }) }));
-    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName }: Source, instance: Instance = Instance.make({})) {
+    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName }: typeof Face.Source.Type, instance: typeof Face.Instance.Type = Face.Instance.make({})) {
         const { digest, faces } = yield* Faces;
         return yield* Cache.get(faces, new Identity({ digest: yield* digest.digestHex(Digest.sha256, data), selection: postscriptName, instance, data }));
     });
@@ -220,7 +214,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
     name() {
         return Option.getOrElse(Option.firstSomeOf([this.postscriptName, this.fullName, this.family]), () => 'unnamed face');
     }
-    instance(variations: Record.ReadonlyRecord<string, number>, synthesis: Synthesis = Synthesis.make({})) {
+    instance(variations: Record.ReadonlyRecord<string, number>, synthesis: typeof Face.Synthesis.Type = Face.Synthesis.make({})) {
         const font = new Font(this.font.face);
         const strength = synthesis.bold ? 1 / 24 : 0;
         font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, Option.getOrElse(Record.get(variations, tag), Function.constant(value)))));

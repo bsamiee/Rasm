@@ -78,10 +78,7 @@ const setup = Effect.fnUntraced(function* () {
         (opened) => Effect.sync(() => opened.cleanup()),
     );
     const context = yield* Layer.build(
-        Layer.effect(Overlay, Overlay.make({ size: Stage, focused: Function.constNull })).pipe(
-            Layer.provideMerge(Layer.effect(KeyMap, KeyMap.make({ keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid } }))),
-            Layer.provideMerge([AtomRegistry.layer, TestOpenTuiEvents.layer]),
-        ),
+        Layer.effect(Overlay, Overlay.make({ size: Stage, focused: Function.constNull })).pipe(Layer.provideMerge(Layer.effect(KeyMap, KeyMap.make({ keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid } }))), Layer.provideMerge([AtomRegistry.layer, TestOpenTuiEvents.layer])),
     );
     return {
         overlay: Context.get(context, Overlay),

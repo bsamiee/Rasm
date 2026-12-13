@@ -10,7 +10,7 @@ const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentI
 const decodeModalState = Schema.decodeUnknownOption(
     Schema.Struct({
         level: Schema.Int,
-        kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, _value: Schema.String })),
+        kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))),
         title: Schema.optionalKey(Schema.String),
     }),
 );
@@ -22,7 +22,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
         const entered = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, string>>({});
         const track = (name: string, descriptor: unknown) =>
             decodeModalState(descriptor).pipe(
-                Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(kind?._value ?? title), (operation) => ({ level, operation }))),
+                Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(kind?.value ?? title), (operation) => ({ level, operation }))),
                 Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ level, operation }) => entered.pipe(SubscriptionRef.update(level > 0 ? Record.set(name, operation) : Record.remove(name)), Effect.as(Result.failVoid)) }),
             );
         const handlers: Record.ReadonlyRecord<string, typeof toEvent> = {

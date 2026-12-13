@@ -1,6 +1,6 @@
 # [TRZ1101]
 
-Catch-all arm or type test over smart enum or union, call generated `Switch`.
+Catch-all arm or conditional dispatch over a smart enum or union, call generated `Switch`.
 
 ## [01]-[RULE]
 
@@ -15,7 +15,7 @@ Catch-all arm or type test over smart enum or union, call generated `Switch`.
 
 ## [02]-[REFUSES]
 
-Switches over Thinktecture unions or smart enums with an arm naming a case hold no catch-all arm, and `is` or `as` tests choosing a value over union cases call generated `Switch`, or `SwitchPartially` where they test one case of a type generating partial overloads.
+A switch that names a case of a Thinktecture smart enum or union uses its generated `Switch` in place of a catch-all arm. A chain of `is` or `as` tests dispatching different cases of the same bound value also uses `Switch`. A single case predicate or payload projection can use a pattern directly.
 
 ## [03]-[MESSAGE]
 

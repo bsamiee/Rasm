@@ -60,19 +60,7 @@ const FeatureString = Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]+$/u
     }),
 );
 const optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
-class Run extends Schema.Opaque<Run>()(
-    Schema.Struct({
-        text: Schema.String,
-        item: optional(Span),
-        features: Schema.Array(FeatureString).pipe(initial(Effect.succeed([]))),
-        kerns: Schema.Array(Schema.Struct({ index: Schema.Natural, length: Schema.Int.check(Schema.isGreaterThan(0)), kerning: Schema.Finite, stated: Schema.Finite.pipe(initial(Effect.succeed(0))), baselineShift: Schema.Finite })).pipe(initial(Effect.succeed([]))),
-        script: optional(ScriptRun.fields.code),
-        direction: CharacterStyle.fields.direction,
-        vertical: Schema.Boolean.pipe(initial(Effect.succeed(false))),
-        clusterLevel: Schema.Literals(Struct.keys(Struct.omit(ClusterLevel, ['DEFAULT']))).pipe(initial(Effect.succeed('MONOTONE_CHARACTERS'))),
-        flags: Schema.UniqueArray(Schema.Literals(Struct.keys(Struct.omit(BufferFlag, ['DEFAULT', 'DEFINED'])))).pipe(initial(Effect.succeed([]))),
-    }),
-) {}
+
 class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbol }>('ShapedText')({
     text: Schema.String,
     span: Span,
@@ -90,8 +78,18 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     ),
     missing: Schema.Array(Schema.String),
 }) {
-    static readonly Run = Run;
-    static readonly of = (face: Pick<Face, 'font' | 'layout' | 'metrics'>, run: Run, style = UNSTYLED) => {
+    static readonly Run = Schema.Struct({
+        text: Schema.String,
+        item: optional(Span),
+        features: Schema.Array(FeatureString).pipe(initial(Effect.succeed([]))),
+        kerns: Schema.Array(Schema.Struct({ index: Schema.Natural, length: Schema.Int.check(Schema.isGreaterThan(0)), kerning: Schema.Finite, stated: Schema.Finite.pipe(initial(Effect.succeed(0))), baselineShift: Schema.Finite })).pipe(initial(Effect.succeed([]))),
+        script: optional(ScriptRun.fields.code),
+        direction: CharacterStyle.fields.direction,
+        vertical: Schema.Boolean.pipe(initial(Effect.succeed(false))),
+        clusterLevel: Schema.Literals(Struct.keys(Struct.omit(ClusterLevel, ['DEFAULT']))).pipe(initial(Effect.succeed('MONOTONE_CHARACTERS'))),
+        flags: Schema.UniqueArray(Schema.Literals(Struct.keys(Struct.omit(BufferFlag, ['DEFAULT', 'DEFINED'])))).pipe(initial(Effect.succeed([]))),
+    });
+    static readonly of = (face: Pick<Face, 'font' | 'layout' | 'metrics'>, run: typeof ShapedText.Run.Type, style = UNSTYLED) => {
         const { text, span, kerns, directed, scripts, characters, glyphs } = position(face, run, style);
         const marks = CLASSIFIED(face.font.face) ? Option.none() : Option.some(new Set(characters.filter(({ codepoint }) => GeneralCategory.forChar(codepoint) === GeneralCategory.NonspacingMark && !IGNORABLE.contains(codepoint)).map(Struct.get('cluster'))));
         const shaped = glyphs.map(({ placed, extents, mask, ...glyph }) => ({
@@ -146,7 +144,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             missing: Array.dedupe(missing.flat()),
         });
     };
-    static readonly measureKerning = (face: Pick<Face, 'font' | 'layout' | 'metrics'>, run: Run, style = UNSTYLED) => {
+    static readonly measureKerning = (face: Pick<Face, 'font' | 'layout' | 'metrics'>, run: typeof ShapedText.Run.Type, style = UNSTYLED) => {
         const { kerned, unkerned } = Record.map({ kerned: run, unkerned: { ...run, features: [...run.features, ...UNKERNED] } }, (given) => position(face, given, style).glyphs);
         const edges = (span: Span) => {
             const within = ({ cluster }: (typeof kerned)[number]) => span.contains(cluster);
@@ -198,8 +196,8 @@ const spaced = ({ glyphs, span, direction }: Pick<ShapedText, 'glyphs' | 'span' 
     });
 };
 const positionShift = (glyphs: ReturnType<typeof position>['glyphs'], from: number, to: number) => Number.sumAll(glyphs.slice(from, to).map(({ placed }) => placed.xAdvance)) + Array.getUnsafe(glyphs, to).placed.xOffset - Array.getUnsafe(glyphs, from).placed.xOffset;
-const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'metrics'>, run: Run, style: CharacterStyle) => {
-    const formatted: Run = Option.match(style.numberingSystem, {
+const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'metrics'>, run: typeof ShapedText.Run.Type, style: CharacterStyle) => {
+    const formatted = Option.match(style.numberingSystem, {
         onNone: () => run,
         onSome: () => {
             const { text, offset } = style.formatDigits(run.text);

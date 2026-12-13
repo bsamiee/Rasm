@@ -54,10 +54,14 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const holds = (scope: unknown) => {
         const held = registry.get(stack);
         const top = Array.findLastIndex(held, ({ blocks }) => blocks);
-        return Option.isOption(scope) && Option.match(scope, {
-            onNone: () => Option.isNone(top),
-            onSome: (id) => held.some(({ scope: layer }, index) => index >= Option.getOrElse(top, () => 0) && id === layer),
-        });
+        const boundary = Option.getOrElse(top, () => 0);
+        return (
+            Option.isOption(scope) &&
+            Option.match(scope, {
+                onNone: () => Option.isNone(top),
+                onSome: (id) => held.some(({ scope: layer }, index) => index >= boundary && id === layer),
+            })
+        );
     };
     const publish = () =>
         registry.set(KeyMap.hints, {
@@ -92,9 +96,8 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                 }
             }),
             keymap.intercept('key:after', ({ handled, focused, consume }) => {
-                const stop = !handled && focused === null && !holds(Option.none()) ? Option.some(consume) : Option.none();
-                if (Option.isSome(stop)) {
-                    stop.value({ preventDefault: true, stopPropagation: true });
+                if (!handled && focused === null && !holds(Option.none())) {
+                    consume({ preventDefault: true, stopPropagation: true });
                 }
             }),
             keymap.on('state', publish),
@@ -104,7 +107,11 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     );
     publish();
     return {
-        register: ({ scope, priority, rows }: {
+        register: ({
+            scope,
+            priority,
+            rows,
+        }: {
             readonly scope: Option.Option<number>;
             readonly priority: (typeof PRIORITY)[number];
             readonly rows: readonly {

@@ -1,7 +1,8 @@
 import type { Host } from '@rasm/darwin/host';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { type Server, toolkitLayer } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import type { Server } from '@rasm/mcp/server';
 import { Context, Effect, Layer, Option } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -51,7 +52,10 @@ const AutomationTools = {
         Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | McpServer.McpServer
     > => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
-        return Layer.merge(seams.render === undefined ? Layer.provide(toolkitLayer(tools, options), tools.toLayer(handlers)) : Layer.provide(toolkitLayer(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
+        return Layer.merge(
+            seams.render === undefined ? Layer.effectDiscard(ToolCall.register(tools, options)).pipe(Layer.provide(tools.toLayer(handlers))) : Layer.effectDiscard(ToolCall.register(rendering, options)).pipe(Layer.provide(rendering.toLayer(handlers))),
+            Notices.layer,
+        ).pipe(
             Layer.provide(Target.layer),
             Layer.provide(
                 Layer.succeedContext(

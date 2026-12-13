@@ -100,15 +100,41 @@ const CASES: Record.ReadonlyRecord<
         valid: [`list.filter((each) => other.indexOf(each) === -1);`, `list.filter((each, index) => index === 0);`],
         invalid: [{ code: `list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1]] }],
     },
+    'no-growing-array-in-reduce': {
+        valid: [
+            `import { Array } from 'effect'; Array.reduce(rows, { current: [], previous: [] }, (state, row) => ({ current: [row], previous: [...state.current, row] }));`,
+            `import { Array } from 'effect'; Array.reduce(rows, { recent: [] }, ({ recent }, row) => ({ recent: [...recent, row].slice(-4) }));`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, ({ kept }, row) => ({ kept: [...kept, row], ...override }));`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, ({ kept }, row) => ({ kept: [...kept] }));`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, ({ kept }, row) => { kept.length = 0; return { kept: [...kept, row] }; });`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, (state, row) => ({ kept: ask((state) => [...state.kept, row]) }));`,
+            `const Array = { reduce }; Array.reduce(rows, { kept: [] }, ({ kept }, row) => ({ kept: [...kept, row] }));`,
+        ],
+        invalid: [
+            {
+                code: `import { Array, Effect, Option } from 'effect';\nArray.reduce(rows, { kept: [] }, (state, row) => ({ ...state, kept: [...state.kept, row] }));\nArray.reduce({ kept: [] }, ({ kept: earlier }, row) => ({ kept: [row, ...earlier] }))(rows);\nEffect.reduce(rows, () => ({ kept: [] }), ({ kept }, row) => Option.match(read(row), { onNone: () => Effect.succeed({ kept }), onSome: (value) => Effect.map(expand(value), (one) => { return { kept: [...kept, one] }; }) }));`,
+                errors: [
+                    ['growing', 2],
+                    ['growing', 3],
+                    ['growing', 4],
+                ],
+            },
+        ],
+    },
     'no-two-pass-array': {
         valid: [
             `import { Array } from 'effect'; const a = Array.take(Array.sort(list, order), 2); const b = list.toSorted()[index];`,
             `import { Array, pipe } from 'effect'; const a = Array.getSomes(xs); const b = pipe(xs, Array.filter(keep), Array.getSomes); const c = Array.filterMap(xs, read);`,
+            `import { Array } from 'effect'; Array.getSomes(Iterator.from(rows).map(read));`,
+            `const list = [3, 1]; const first = list.sort()[0]; save(list, first);`,
+            `const cache = { toSorted: render }; cache.toSorted()[0];`,
+            `new Map([...rows].map((row, index, list) => [index, list.length - row]));`,
+            `function setup(Map) { return new Map([...keys].map((key) => [key, key])); }`,
             `import { Record } from 'effect'; const a = Record.getSomes(record);`,
         ],
         invalid: [
             {
-                code: `import { Array, pipe } from 'effect';\nArray.head(Array.sort(list, order));\npipe(list, Array.sortBy(order), Array.last);\nlist.toSorted(order)[0];\nlist.toSorted(order).at(-1);`,
+                code: `import { Array, pipe } from 'effect';\nArray.head(Array.sort(list, order));\npipe(list, Array.sortBy(order), Array.last);\n[a, b].toSorted(order)[0];\n[a, b].toSorted(order).at(-1);`,
                 errors: [
                     ['sorted', 2],
                     ['sorted', 3],
@@ -117,13 +143,20 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             {
-                code: `import { Array, flow, pipe } from 'effect';\nArray.getSomes(xs.map(read));\nArray.getSomes(Array.map(xs, read));\npipe(xs, Array.map(read), Array.getSomes);\nxs.pipe(Array.map(read), Array.getSomes);\nflow(Array.map(read), Array.getSomes);`,
+                code: `import { Array, flow, pipe } from 'effect';\nArray.getSomes([a, b].map(read));\nArray.getSomes(Array.map(xs, read));\npipe(xs, Array.map(read), Array.getSomes);\nxs.pipe(Array.map(read), Array.getSomes);\nflow(Array.map(read), Array.getSomes);`,
                 errors: [
                     ['twoPass', 2],
                     ['twoPass', 3],
                     ['twoPass', 4],
                     ['twoPass', 5],
                     ['twoPass', 6],
+                ],
+            },
+            {
+                code: `import { Array } from 'effect';\nconst roots = new Set(['a', 'b']);\nnew Map([...roots].map((root) => [root, root] as const));\nnew Set([...roots].map((root, index) => root + index));`,
+                errors: [
+                    ['iterator', 3],
+                    ['iterator', 4],
                 ],
             },
         ],
@@ -341,6 +374,25 @@ const CASES: Record.ReadonlyRecord<
         valid: [`import { Logger } from 'effect'; Logger.layer([Logger.consoleJson]);`, `import { Logger } from 'effect'; import { NodeSdk } from '@effect/opentelemetry'; NodeSdk.layer(f); Logger.layer([Logger.consoleJson, Logger.tracerLogger]); Logger.layer([a], { mergeWithExisting: true });`],
         invalid: [{ code: `import { Logger } from 'effect';\nimport { NodeSdk } from '@effect/opentelemetry';\nNodeSdk.layer(f);\nLogger.layer([Logger.consoleJson]);`, errors: [['dropped', 4]] }],
     },
+    'no-eager-acquire': {
+        valid: [
+            `import { Effect } from 'effect'; const capture = (host) => Effect.acquireRelease(Effect.succeed(host), detach);`,
+            `import { Effect } from 'effect'; Effect.acquireUseRelease(Effect.sync(() => new Session()), use, close);`,
+            `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(host.client), detach);`,
+            `import { Effect } from 'effect'; const connect = (Effect) => Effect.acquireRelease(Effect.succeed(new Session()), close);`,
+            `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(shared.lookup()), release);`,
+        ],
+        invalid: [
+            {
+                code: `import { Effect } from 'effect';\nEffect.acquireRelease(Effect.succeed(new Worker(url)), terminate);\nconst worker = new Worker(url);\nEffect.acquireUseRelease(Effect.sync(() => worker), dispatch, terminate);`,
+                errors: [['eager', 2], ['eager', 4]],
+            },
+            {
+                code: `import { acquireDisposable, succeed } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = succeed(fd(path));\nacquireDisposable(alreadyOpen);`,
+                errors: [['eager', 3]],
+            },
+        ],
+    },
     'no-field-in-log-message': {
         valid: [`import { Effect } from 'effect'; Effect.logInfo('started', cause);`],
         invalid: [{ code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] }],
@@ -445,6 +497,32 @@ const CASES: Record.ReadonlyRecord<
     'no-untraced-trailing-step': {
         valid: [`import { Effect } from 'effect'; Effect.fn('a')(function* () {}, Effect.scoped);`],
         invalid: [{ code: `import { Effect, Stream } from 'effect';\nEffect.fn('a')(function* () {}, Stream.unwrap);`, errors: [['untraced', 2]] }],
+    },
+    'require-abort-signal': {
+        valid: [
+            `import { Effect } from 'effect'; Effect.tryPromise({ try: async (signal) => (await fetch(new Request('https://example.test', { signal }))).json(), catch: wrap });`,
+            `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', { signal: AbortSignal.any([external, signal]) })).pipe(Effect.timeout('2 seconds'));`,
+            `import { Effect } from 'effect'; Effect.promise(() => fetch(request));`,
+            `import { Effect } from 'effect'; Effect.promise(() => fetch(request, { signal: external }));`,
+            `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', configured(signal))).pipe(Effect.timeout('2 seconds'));`,
+            `import { Effect } from 'effect'; const make = (fetch) => Effect.promise(() => fetch('https://example.test'));`,
+            `import { Effect } from 'effect'; Effect.promise(() => deferredContainer.fetch('https://example.test'));`,
+            `import { Effect } from 'effect'; Effect.promise(() => watchSdk()).pipe(Effect.timeout('2 seconds'));`,
+        ],
+        invalid: [
+            {
+                code: `import { Effect, pipe } from 'effect';\nEffect.tryPromise(() => globalThis.fetch('https://example.test'));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test'); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));`,
+                errors: [['dropped', 2], ['timeout', 3], ['timeout', 4], ['defaulted', 5]],
+            },
+            {
+                code: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nimport { setTimeout as wait } from 'node:timers/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nEffect.timeoutOption('2 seconds')(Effect.promise(() => wait(50)));\nconst load = (url: string) => Effect.promise(() => fetch(url));`,
+                errors: [['dropped', 4], ['timeout', 5], ['dropped', 6]],
+            },
+            {
+                code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { signal, ...known, signal: undefined }));\nEffect.promise(() => fetch(new Request('https://example.test')));`,
+                errors: [['dropped', 2], ['dropped', 3]],
+            },
+        ],
     },
     'error-class-name': {
         valid: [`import { Schema } from 'effect'; class ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}`],

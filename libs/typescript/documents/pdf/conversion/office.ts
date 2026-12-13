@@ -3,11 +3,6 @@ import { HttpClient, type HttpClientError, HttpClientRequest } from 'effect/http
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Source = { readonly name: string; readonly bytes: Uint8Array<ArrayBuffer> };
-type Options = { readonly tagged?: true; readonly conformance?: typeof Conformance.Type } | { readonly tagged: false; readonly conformance?: never };
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Conformance = Schema.TaggedUnion({
@@ -36,7 +31,7 @@ class Office extends Context.Service<Office>()('@rasm/pdf/conversion/office', {
         const http = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
         return {
             convert: Effect.fn('Office.convert')(
-                function* ({ bytes, name }: Source, { tagged, conformance }: Options = {}) {
+                function* ({ bytes, name }: { readonly name: string; readonly bytes: Uint8Array<ArrayBuffer> }, { tagged, conformance }: { readonly tagged?: true; readonly conformance?: typeof Conformance.Type } | { readonly tagged: false; readonly conformance?: never } = {}) {
                     const response = yield* http.execute(
                         HttpClientRequest.post(service).pipe(
                             HttpClientRequest.appendUrl('/forms/libreoffice/convert'),

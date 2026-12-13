@@ -131,7 +131,11 @@ class BrowserTelemetry extends Context.Service<
         const exporters = yield* Effect.gen(function* () {
             const page = yield* Effect.fromOption(Option.liftPredicate(globalThis, Predicate.hasProperty('document'))).pipe(Effect.map(Struct.get('document')));
             const configs = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
-            const base = yield* Option.fromUndefinedOr(options.baseUrl).pipe(Option.map((url) => parseUrl(url, page.baseURI, 'baseUrl')), Effect.transposeOption, Effect.map(Option.flatten));
+            const base = yield* Option.fromUndefinedOr(options.baseUrl).pipe(
+                Option.map((url) => parseUrl(url, page.baseURI, 'baseUrl')),
+                Effect.transposeOption,
+                Effect.map(Option.flatten),
+            );
             const endpoints = yield* Effect.all(
                 Record.map(configs, (config, signal) =>
                     Match.value(config).pipe(
@@ -365,7 +369,7 @@ class BrowserTelemetry extends Context.Service<
             yield* Effect.addFinalizer(() => stop(Lifecycle.Closed()));
             yield* options.enabled === false ? Effect.void : service.enable;
             yield* Stream.fromEventListener(page, 'visibilitychange', { bufferSize: 1 }).pipe(
-                Stream.runForEach(() => page.visibilityState === 'hidden' ? service.flush : Effect.void),
+                Stream.runForEach(() => (page.visibilityState === 'hidden' ? service.flush : Effect.void)),
                 Effect.forkScoped({ startImmediately: true }),
             );
             return Layer.mergeAll(

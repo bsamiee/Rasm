@@ -99,7 +99,9 @@ Effect.gen(function* () {
             }),
         ).pipe(
             Layer.provide(
-                Layer.merge(Layer.effect(Declarations, Declarations.make), Layer.effect(Applications, Applications.make)).pipe(
+                Declarations.make.pipe(
+                    Layer.effect(Declarations),
+                    Layer.merge(Layer.effect(Applications, Applications.make)),
                     Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make(ProductRegistry.fromInstallations))),
                     Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]),
                 ),

@@ -119,13 +119,17 @@ const make = Effect.fnUntraced(function* ({ size, focused }: { readonly size: (t
         registry.update(Overlay.stack, change);
         keymap.scopes(registry.get(Overlay.stack).map(({ id, kind }) => ({ scope: id, blocks: Kind.guards.Modal(kind) })));
     };
-    const entry = (id: number) => Effect.sync(() => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id));
+    const pending = (id: number) => Effect.sync(() => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id));
     const finish = (id: number, value: unknown) =>
-        entry(id).pipe(Effect.flatMap((current) => current.pipe(
-            Option.map(({ done }) => Deferred.succeed(done, value)),
-            Effect.transposeOption,
-            Effect.asVoid,
-        )));
+        pending(id).pipe(
+            Effect.flatMap((current) =>
+                current.pipe(
+                    Option.map(({ done }) => Deferred.succeed(done, value)),
+                    Effect.transposeOption,
+                    Effect.asVoid,
+                ),
+            ),
+        );
     registry.set(Overlay.viewport, Option.some(size));
     yield* Effect.acquireRelease(
         Effect.sync(() =>
@@ -183,20 +187,24 @@ const make = Effect.fnUntraced(function* ({ size, focused }: { readonly size: (t
         }, Effect.scoped),
         settle: finish,
         close: (id: number) =>
-            entry(id).pipe(Effect.flatMap((current) => current.pipe(
-                Option.flatMap(({ close }) => close),
-                Option.match({
-                    onNone: () => Effect.succeed(false),
-                    onSome: (request) =>
-                        Effect.flatMap(
-                            request(),
-                            Option.match({
-                                onNone: () => Effect.succeed(false),
-                                onSome: (value) => Effect.as(finish(id, value), true),
-                            }),
-                        ),
-                }),
-            ))),
+            pending(id).pipe(
+                Effect.flatMap((current) =>
+                    current.pipe(
+                        Option.flatMap(({ close }) => close),
+                        Option.match({
+                            onNone: () => Effect.succeed(false),
+                            onSome: (request) =>
+                                Effect.flatMap(
+                                    request(),
+                                    Option.match({
+                                        onNone: () => Effect.succeed(false),
+                                        onSome: (value) => Effect.as(finish(id, value), true),
+                                    }),
+                                ),
+                        }),
+                    ),
+                ),
+            ),
     };
 });
 
@@ -312,91 +320,98 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
 
     // --- [COMPOSITION]
 
-    static readonly Host = Component.provide(OpenTui.component({
-        name: 'Overlay',
-        model: Schema.Struct({ sizes: Schema.Record(Schema.String, Size) }),
-        message: Message,
-        reads: { theme: Theme.shared, layers: Overlay.shared.layers, viewport: Overlay.shared.viewport, insets: Overlay.#insets },
-    }).make({
-        init: () => ({ sizes: {} }),
-        update: ($, message) =>
-            Message.match(message, {
-                Settled: ({ id, value }) => $.run(Settle.make({ outcome: Outcome.cases.Answered.make({ id, value }) })),
-                Dismissed: ({ id }) => $.run(Settle.make({ outcome: Outcome.cases.Dismissed.make({ id }) })),
-                Measured: ({ id, size }) => $.evolve({ sizes: Record.filter(Record.set($.model.sizes, String(id), size), (_, key) => $.reads.layers.some((held) => String(held.id) === key)) }),
-            }),
-        view: (h, model) => {
-            const { theme, layers, viewport, insets } = h.reads;
-            const first = Array.findFirstIndex(layers, ({ kind }) => Kind.guards.Modal(kind));
-            const edge = theme.space('inset');
-            return h.box.style({ position: 'absolute', top: 0, left: 0, ...Option.getOrUndefined(viewport) }).children(
-                Option.match(viewport, {
-                    onNone: () => [],
-                    onSome: (bounds) => {
-                        const area = { x: insets.left, y: insets.top, width: Math.max(0, bounds.width - insets.left - insets.right), height: Math.max(0, bounds.height - insets.top - insets.bottom) };
-                        return layers.map((entry, index) => {
-                            const ground = Theme.elevation(index + 1);
-                            const frame = h.box
-                                .style({
-                                    ...UndefinedOr.match(entry.frame, { onUndefined: () => ({}), onDefined: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) }),
-                                    ...theme.bounds(area),
-                                    flexDirection: 'column',
-                                })
-                                .children(entry.draw(h, ground));
-                            const placed = h.box
-                                .key(String(entry.id))
-                                .onMount(Overlay.measure().pipe(Mount.map(({ width, height }) => Message.Measured({ id: entry.id, size: { width, height } }))))
-                                .style({
-                                    position: 'absolute',
-                                    ...Overlay.#place({ placement: entry.placement, viewport: bounds, area, size: Option.getOrElse(Record.get(model.sizes, String(entry.id)), () => ({ width: 0, height: 0 })), edge }),
-                                })
-                                .children(frame);
-                            const backdrop = (paint: boolean) =>
-                                h.box
+    static readonly Host = Component.provide(
+        OpenTui.component({
+            name: 'Overlay',
+            model: Schema.Struct({ sizes: Schema.Record(Schema.String, Size) }),
+            message: Message,
+            reads: { theme: Theme.shared, layers: Overlay.shared.layers, viewport: Overlay.shared.viewport, insets: Overlay.#insets },
+        }).make({
+            init: () => ({ sizes: {} }),
+            update: ($, message) =>
+                Message.match(message, {
+                    Settled: ({ id, value }) => $.run(Settle.make({ outcome: Outcome.cases.Answered.make({ id, value }) })),
+                    Dismissed: ({ id }) => $.run(Settle.make({ outcome: Outcome.cases.Dismissed.make({ id }) })),
+                    Measured: ({ id, size }) => $.evolve({ sizes: Record.filter(Record.set($.model.sizes, String(id), size), (_, key) => $.reads.layers.some((held) => String(held.id) === key)) }),
+                }),
+            view: (h, model) => {
+                const { theme, layers, viewport, insets } = h.reads;
+                const first = Array.findFirstIndex(layers, ({ kind }) => Kind.guards.Modal(kind));
+                const edge = theme.space('inset');
+                return h.box.style({ position: 'absolute', top: 0, left: 0, ...Option.getOrUndefined(viewport) }).children(
+                    Option.match(viewport, {
+                        onNone: () => [],
+                        onSome: (bounds) => {
+                            const area = { x: insets.left, y: insets.top, width: Math.max(0, bounds.width - insets.left - insets.right), height: Math.max(0, bounds.height - insets.top - insets.bottom) };
+                            return layers.map((entry, index) => {
+                                const ground = Theme.elevation(index + 1);
+                                const frame = h.box
+                                    .style({
+                                        ...UndefinedOr.match(entry.frame, { onUndefined: () => ({}), onDefined: (spec) => ({ ...theme.frame({ ...spec, ground, focused: Kind.guards.Modal(entry.kind) }), ...theme.inset('inset') }) }),
+                                        ...theme.bounds(area),
+                                        flexDirection: 'column',
+                                    })
+                                    .children(entry.draw(h, ground));
+                                const placed = h.box
+                                    .key(String(entry.id))
+                                    .onMount(Overlay.measure().pipe(Mount.map(({ width, height }) => Message.Measured({ id: entry.id, size: { width, height } }))))
                                     .style({
                                         position: 'absolute',
-                                        top: 0,
-                                        left: 0,
-                                        ...bounds,
-                                        ...(paint ? (Option.contains(first, index) ? theme.scrim() : Option.none()).pipe(Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) })) : {}),
+                                        ...Overlay.#place({ placement: entry.placement, viewport: bounds, area, size: Option.getOrElse(Record.get(model.sizes, String(entry.id)), () => ({ width: 0, height: 0 })), edge }),
                                     })
-                                    .on('mousedown', () => Message.Dismissed({ id: entry.id }), { preventDefault: true });
-                            return Kind.match(entry.kind, {
-                                Modal: () =>
+                                    .children(frame);
+                                const backdrop = (paint: boolean) =>
                                     h.box
-                                        .key(String(entry.id))
-                                        .onMount(Overlay.#trap({ id: entry.id }))
                                         .style({
                                             position: 'absolute',
                                             top: 0,
                                             left: 0,
                                             ...bounds,
-                                            flexDirection: 'column',
-                                            paddingLeft: edge.x + insets.left,
-                                            paddingRight: edge.x + insets.right,
-                                            paddingTop: edge.y + insets.top,
-                                            paddingBottom: edge.y + insets.bottom,
-                                            ...flow(entry.placement),
+                                            ...(paint ? (Option.contains(first, index) ? theme.scrim() : Option.none()).pipe(Option.match({ onNone: () => ({}), onSome: (backgroundColor) => ({ backgroundColor }) })) : {}),
                                         })
-                                        .children(backdrop(true), Placement.match(entry.placement, { Center: () => frame, Edge: () => frame, Anchored: () => placed })),
-                                Popover: () =>
-                                    h.box
-                                        .key(String(entry.id))
-                                        .style({ position: 'absolute', top: 0, left: 0, ...bounds })
-                                        .children(backdrop(false), placed),
-                                Notification: () => placed,
+                                        .on('mousedown', () => Message.Dismissed({ id: entry.id }), { preventDefault: true });
+                                return Kind.match(entry.kind, {
+                                    Modal: () =>
+                                        h.box
+                                            .key(String(entry.id))
+                                            .onMount(Overlay.#trap({ id: entry.id }))
+                                            .style({
+                                                position: 'absolute',
+                                                top: 0,
+                                                left: 0,
+                                                ...bounds,
+                                                flexDirection: 'column',
+                                                paddingLeft: edge.x + insets.left,
+                                                paddingRight: edge.x + insets.right,
+                                                paddingTop: edge.y + insets.top,
+                                                paddingBottom: edge.y + insets.bottom,
+                                                ...flow(entry.placement),
+                                            })
+                                            .children(backdrop(true), Placement.match(entry.placement, { Center: () => frame, Edge: () => frame, Anchored: () => placed })),
+                                    Popover: () =>
+                                        h.box
+                                            .key(String(entry.id))
+                                            .style({ position: 'absolute', top: 0, left: 0, ...bounds })
+                                            .children(backdrop(false), placed),
+                                    Notification: () => placed,
+                                });
                             });
-                        });
-                    },
-                }),
-            );
-        },
-    }), Settle.toLayer(Overlay.useSync((overlay) => ({ outcome }) =>
-        Outcome.match(outcome, {
-            Answered: ({ id, value }) => overlay.settle(id, value),
-            Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)),
+                        },
+                    }),
+                );
+            },
         }),
-    )));
+        Settle.toLayer(
+            Overlay.useSync(
+                (overlay) =>
+                    ({ outcome }) =>
+                        Outcome.match(outcome, {
+                            Answered: ({ id, value }) => overlay.settle(id, value),
+                            Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)),
+                        }),
+            ),
+        ),
+    );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

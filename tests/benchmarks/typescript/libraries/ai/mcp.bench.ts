@@ -1,6 +1,7 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
-import { Server, serverLayer, toolkitLayer } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import { Server } from '@rasm/mcp/server';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Duration, Effect, Layer, Schema, Struct } from 'effect';
@@ -25,10 +26,13 @@ describe('@rasm/mcp', () => {
             const draw = random.fork('layout');
             const layout = { elements: Array.makeBy(32, (index) => ({ id: `element-${index}`, role: 'AXButton', label: `Action ${index}`, frame: [draw.float(0, 1200), draw.float(0, 800), draw.float(20, 120), draw.float(20, 40)] as const })) };
             const placed = { elements: layout.elements.map(({ frame: [x, y, width, height], ...element }) => ({ ...element, frame: [x + 1, y, width, height] })) };
+            const handlers = Placed.toLayer({ place: ({ elements }) => Effect.succeed({ elements: elements.map(({ frame: [x, y, width, height], ...element }) => ({ ...element, frame: [x + 1, y, width, height] as const })) }) });
             const client = yield* McpTest.makeClient(
-                toolkitLayer(Placed).pipe(
-                    Layer.provide(Placed.toLayer({ place: ({ elements }) => Effect.succeed({ elements: elements.map(({ frame: [x, y, width, height], ...element }) => ({ ...element, frame: [x + 1, y, width, height] as const })) }) })),
-                    Layer.provide(serverLayer({ retention: Duration.hours(1), limit: 64, within: Duration.minutes(1), implementation: { name: yield* Server.scheme('bench'), version: '1.0.0' } }).pipe(Layer.provide([layerAead, layerSecureRandom, layer]), Layer.orDie)),
+                Server.make({ retention: Duration.hours(1), limit: 64, within: Duration.minutes(1), implementation: { name: yield* Server.scheme('bench'), version: '1.0.0' } }).pipe(
+                    Effect.flatMap((server) => server.install(Layer.effectDiscard(ToolCall.register(Placed)).pipe(Layer.provide(handlers)))),
+                    Layer.effectDiscard,
+                    Layer.provide([layerAead, layerSecureRandom, layer]),
+                    Layer.orDie,
                 ),
                 { protocols: Server.protocols },
             );

@@ -12,18 +12,19 @@ namespace Taraz.Analyzers.Code;
 public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.ClosedCatchAll) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         Generated generated = Generated.For(compilation);
-        ImmutableArray<ISymbol> overloads = Declared(compilation, "P:Thinktecture.UnionAttributeBase.SwitchMethods", "F:Thinktecture.SwitchMapMethodsGeneration.DefaultWithPartialOverloads");
+        bool HasSwitch(INamedTypeSymbol owner) =>
+            generated.Closed(owner) is not null && owner.GetMembers("Switch").OfType<IMethodSymbol>().Any(static method => !method.IsStatic);
         INamedTypeSymbol? Owned(ITypeSymbol type) =>
             type switch {
                 INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type)).FirstOrDefault(static owner => owner is not null),
                 INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => Owned(nullable.TypeArguments[0]),
-                INamedTypeSymbol named when generated.Closed(named) is not null => named,
+                INamedTypeSymbol named when HasSwitch(named) => named,
                 _ => null,
             };
         INamedTypeSymbol? Subject(IOperation value) =>
             Stripped(value) switch {
                 IPropertyReferenceOperation { Instance.Type: INamedTypeSymbol owner, Property.Type.SpecialType: SpecialType.System_Object }
-                    when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } && Derives(union, adHoc) => owner,
+                    when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } && Derives(union, adHoc) && HasSwitch(owner) => owner,
                 { Type: { } type } => Owned(type),
                 _ => null,
             };
@@ -33,12 +34,9 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.ClosedCa
                 IFieldSymbol { IsStatic: true, Type: var item } => Same(item, owner),
                 _ => false,
             };
-        bool Partial(INamedTypeSymbol owner) =>
-            overloads is [{ Name: var option }, IFieldSymbol { ConstantValue: { } chosen }] && generated.Closed(owner) is { NamedArguments: var named }
-            && named.Any(held => string.Equals(held.Key, option, StringComparison.Ordinal) && chosen.Equals(held.Value.Value));
         (INamedTypeSymbol Owner, Func<IOperation, bool> Names)? Union(IOperation subject) =>
             Stripped(subject) switch {
-                IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) =>
+                IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && HasSwitch(owner) =>
                     (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
                 _ when Subject(subject) is { } owner => (owner, test => Case(owner, test switch {
                     IPatternOperation pattern => pattern.NarrowedType,
@@ -47,12 +45,21 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.ClosedCa
                 })),
                 _ => null,
             };
-        IEnumerable<(IOperation Site, SyntaxNode Value, INamedTypeSymbol Owner, IOperation Top, ImmutableArray<ITypeSymbol> Cases)> Tested(IOperation operation) =>
-            Typed(operation) is ( { } value, var narrowed) && Subject(value) is { } owner
-            && narrowed.Where(held => Case(owner, held)).ToImmutableArray() is { IsEmpty: false } cases
-            && Chooser(operation) is { } chooser
-                ? [(operation, Stripped(value).Syntax, owner, Top(chooser), cases)]
-                : [];
+        (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation) =>
+            (operation switch {
+                IConditionalOperation { Type: not null, Condition: var condition } => Test(Stripped(condition)),
+                ICoalesceOperation { Value: var value } when Stripped(value) is IConversionOperation { IsTryCast: true } cast => cast,
+                _ => null,
+            }) is { } test
+            && (test switch {
+                IIsPatternOperation { Value: var value, Pattern.NarrowedType: var narrowed } => (value, narrowed),
+                IIsTypeOperation { ValueOperand: var value, TypeOperand: var narrowed } => (value, narrowed),
+                IConversionOperation { Operand: var value, Type: { } narrowed } => (value, narrowed),
+                _ => default,
+            }) is ( { } tested, { } held)
+            && Subject(tested) is { } owner && Case(owner, held)
+                ? (test, Stripped(tested), owner, held)
+                : null;
         return [
             new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Switch], (operation, _) =>
                 Dispatch(operation) is ( { } subject, var arms) && Union(subject) is ( { } owner, var names)
@@ -60,46 +67,36 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.ClosedCa
                     ? arms.Where(static arm => CatchAllArmAnalyzer.CatchesAll(arm.Test, arm.Guard))
                         .Select(arm => Diagnostic.Create(Descriptors.ClosedCatchAll, arm.Arm.Syntax.GetLocation(), "Catch-all arm", owner.Name, "Switch"))
                     : []),
-            new Rule.Operations<IOperation>([OperationKind.IsPattern, OperationKind.IsType, OperationKind.Conversion], (operation, _) =>
-                from tested in Tested(operation)
-                let peers = tested.Top.DescendantsAndSelf().SelectMany(Tested)
-                    .Where(peer => peer.Top == tested.Top && Same(peer.Owner, tested.Owner) && peer.Value.IsEquivalentTo(tested.Value)).ToImmutableArray()
-                where peers[0].Site == operation
-                select Diagnostic.Create(Descriptors.ClosedCatchAll, operation.Syntax.GetLocation(), operation is IConversionOperation ? "`as` test" : "`is` test", tested.Owner.Name,
-                    peers.SelectMany(static peer => peer.Cases).Distinct(SymbolEqualityComparer.Default).Count() is 1 && Partial(tested.Owner) ? "SwitchPartially" : "Switch")),
+            new Rule.Operations<IOperation>([OperationKind.Conditional, OperationKind.Coalesce], (operation, _) =>
+                Choice(operation) is (var test, var value, var owner, var held)
+                && !(Consumer(operation) is { } enclosing && Fallback(enclosing) == operation
+                    && Choice(enclosing) is (_, var before, var earlier, _) && Same(earlier, owner) && Reads(before, value))
+                && Chain(Fallback(operation), Fallback).Select(Choice)
+                    .TakeWhile(next => next is (_, var other, var target, _) && Same(target, owner) && Reads(other, value))
+                    .Any(next => next is (_, _, _, var named) && !Same(named, held))
+                    ? [Diagnostic.Create(Descriptors.ClosedCatchAll, test.Syntax.GetLocation(), "Conditional dispatch", owner.Name, "Switch")]
+                    : []),
         ];
 
-        static (IOperation Value, ImmutableArray<ITypeSymbol> Narrowed)? Typed(IOperation operation) =>
+        static IOperation? Test(IOperation operation) =>
             operation switch {
-                IIsPatternOperation { Value: var value, Pattern: var pattern } => (value, Leaves(pattern)),
-                IIsTypeOperation { ValueOperand: var value, TypeOperand: var type } => (value, [type]),
-                IConversionOperation { IsTryCast: true, Operand: var value, Type: { } type } => (value, [type]),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null, LeftOperand: var first } => Test(Stripped(first)),
+                IIsPatternOperation { Pattern: IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation }
+                    or IIsTypeOperation { IsNegated: false } => operation,
                 _ => null,
             };
 
-        static ImmutableArray<ITypeSymbol> Leaves(IPatternOperation pattern) =>
-            pattern switch {
-                IBinaryPatternOperation both => [.. Leaves(both.LeftPattern), .. Leaves(both.RightPattern)],
-                INegatedPatternOperation negated => Leaves(negated.Pattern),
-                _ => [pattern.NarrowedType],
+        static IOperation? Fallback(IOperation operation) =>
+            operation switch {
+                IConditionalOperation { Type: not null, WhenFalse: { } fallback } => Stripped(fallback),
+                ICoalesceOperation { WhenNull: var fallback } => Stripped(fallback),
+                _ => null,
             };
 
-        static IOperation? Chooser(IOperation test) =>
-            Chain(test, static held => held.Parent is IAnonymousFunctionOperation or ILocalFunctionOperation ? null : held.Parent)
-                .FirstOrDefault(static held => held.Parent switch {
-                    IConditionalOperation { Type: not null } choice => choice.Condition == held,
-                    ISwitchExpressionArmOperation arm => arm.Guard == held,
-                    ICoalesceOperation coalesce => coalesce.Value == held,
-                    _ => false,
-                })?.Parent;
-
-        static IOperation Top(IOperation chooser) =>
-            Chain(chooser, static held => held switch {
-                ISwitchExpressionArmOperation arm => arm.Parent,
-                { Parent: IConditionalOperation { Type: not null } outer } when outer.WhenFalse == held => outer,
-                { Parent: ICoalesceOperation outer } when outer.WhenNull == held => outer,
-                _ => null,
-            }).Last();
+        static bool Reads(IOperation left, IOperation right) =>
+            Same(Variable(left), Variable(right))
+            || (left is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
+                && right is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance });
     }
 }
 
