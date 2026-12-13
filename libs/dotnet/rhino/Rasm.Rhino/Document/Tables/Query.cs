@@ -61,7 +61,9 @@ public abstract partial record ObjectTarget {
 
     // --- [RESOLUTION]
 
-    /// <remarks>Definition objects sit in a native iterator apart from normal, locked, and hidden objects, so each query reads both iterators.</remarks>
+    /// <summary>Every object of the given types, reading block definition objects from their own native iterator beside normal, locked, and hidden objects.</summary>
+    /// <param name="table">Object table read.</param>
+    /// <param name="types">Object types selected.</param>
     internal static Seq<RhinoObject> All(ObjectTable table, ObjectType types) {
         IEnumerable<RhinoObject> Members(bool definition) => table.GetObjectList(new ObjectEnumeratorSettings {
             ObjectTypeFilter = types, ReferenceObjects = true, IncludeLights = types.HasFlag(ObjectType.Light),
