@@ -23,7 +23,7 @@ Runner setup follows the toolchain each job uses.
 - Apple toolchain setup selects Xcode, checks the SDK, and verifies Metal for jobs that request it
 - Swift CI and native release jobs require the complete project graph, and a missing analyzer or unreadable report stops the job
 - Windows toolchain setup uses Node, pnpm, MSVC and the Windows SDK, then selects `ci-rust` or `ci-dotnet`
-- Windows setup installs the frozen pnpm workspace and adds `node_modules/.bin` to PATH. The .NET variant builds the MSBuild graph analyzer
+- Windows setup installs the frozen pnpm workspace and adds `node_modules/.bin` to PATH
 - Top-level `permissions: {}` leaves grants to jobs. Cache authentication and cloud identity use job-scoped OIDC where configured
 
 ## [03]-[CACHES]

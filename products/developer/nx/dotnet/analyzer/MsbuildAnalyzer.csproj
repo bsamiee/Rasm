@@ -43,26 +43,4 @@
     <ItemGroup Label="Runtime Diagnostics">
         <PackageReference Include="Microsoft.Extensions.DependencyModel" ExcludeAssets="runtime" />
     </ItemGroup>
-
-    <ItemGroup Label="Source Checksums"> <!-- Compile holds only sources here, before targets add generated files -->
-        <SourceChecksum Include="$(MSBuildProjectFile);@(Compile);$([MSBuild]::ValueOrDefault('$(NuGetLockFilePath)', 'packages.lock.json'))" />
-    </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="PublishSourceChecksums" AfterTargets="ComputeFilesToPublish">
-        <GetFileHash Files="@(SourceChecksum)" Algorithm="SHA256">
-            <Output TaskParameter="Items" ItemName="_SourceChecksum" />
-        </GetFileHash>
-        <ItemGroup>
-            <_SourceChecksum>
-                <Listed>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(FullPath)'))</Listed>
-            </_SourceChecksum>
-        </ItemGroup>
-        <WriteLinesToFile File="$(IntermediateOutputPath)$(AssemblyName).sha256" Lines="@(_SourceChecksum->'%(FileHash)  %(Listed)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <ResolvedFileToPublish Include="$(IntermediateOutputPath)$(AssemblyName).sha256" RelativePath="$(AssemblyName).sha256" CopyToPublishDirectory="PreserveNewest" />
-            <FileWrites Include="$(IntermediateOutputPath)$(AssemblyName).sha256" />
-        </ItemGroup>
-    </Target>
 </Project>

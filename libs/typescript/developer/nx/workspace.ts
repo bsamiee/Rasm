@@ -5,7 +5,7 @@ import { env } from 'node:process';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJson, PluginCache } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Boolean, Combiner, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Combiner, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -164,10 +164,6 @@ const NxWorkspace = {
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
         ),
     list: (at: string) => FileSystem.FileSystem.use((fs) => fs.readDirectory(at)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>()))),
-    refuseStale: <E, R>({ artifact, rebuild, files, recorded, digest }: { readonly artifact: string; readonly rebuild: string; readonly files: readonly string[]; readonly recorded: Record.ReadonlyRecord<string, string>; readonly digest: (file: string) => Effect.Effect<string | null, E, R> }) =>
-        Effect.filter(files, (file) => Effect.match(digest(file), { onFailure: Function.constTrue, onSuccess: (current) => current !== recorded[file] }), { concurrency: 'unbounded' }).pipe(
-            Effect.flatMap(Array.match({ onEmpty: () => Effect.void, onNonEmpty: (changed) => Effect.fail(NxError.of({ _tag: 'Stale', changed, rebuild }, artifact)) })),
-        ),
     freshOnDisk,
     memory: <K, V>(store: Map<K, V>): Map<K, V> => (freshOnDisk() ? new Map<K, V>() : store),
     cache: <A, Encoded>({ workspaceRoot, name, schema }: { readonly workspaceRoot: string; readonly name: string; readonly schema: Schema.Codec<A, Encoded> }) => {

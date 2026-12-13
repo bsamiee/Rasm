@@ -21,11 +21,7 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}",
-                    {
-                        "fileset": "{workspaceRoot}/products/developer/nx/dotnet/analyzer/dist/*",
-                        "includeIgnored": true
-                    }
+                    "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}"
                 ]
             }
         }

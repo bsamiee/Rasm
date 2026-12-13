@@ -14,7 +14,6 @@
         "analyzer/dist/*.dll",
         "analyzer/dist/*.deps.json",
         "analyzer/dist/*.runtimeconfig.json",
-        "analyzer/dist/*.sha256",
         "executors.json",
         "executors/*/schema.json"
     ],
@@ -64,5 +63,18 @@
     "engines": {
         "node": ">=27.0.0-0"
     },
-    "executors": "./executors.json"
+    "executors": "./executors.json",
+    "nx": {
+        "targets": {
+            "pack": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": ["MsbuildAnalyzer"],
+                        "target": "build"
+                    }
+                ]
+            }
+        }
+    }
 }

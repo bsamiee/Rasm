@@ -1,6 +1,5 @@
-import { dirname, format, join, parse, posix, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
-import { fileURLToPath } from 'node:url';
 import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { isCI, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -52,14 +51,6 @@ const Report = Schema.fromJsonString(
     }),
 );
 
-const ChecksumRow = Schema.TemplateLiteralParser([Schema.String.check(Schema.isPattern(/^[\dA-F]{64}$/u)), '  ', Schema.String]);
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-const ANALYZER = fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll'));
-const SOURCE = format({ dir: dirname(dirname(ANALYZER)), name: parse(ANALYZER).name, ext: '.csproj' });
-const CHECKSUM = format({ dir: dirname(ANALYZER), name: parse(ANALYZER).name, ext: '.sha256' });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatExternalName = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
@@ -76,25 +67,24 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { options, workspaceRoot } = context;
-        const [fs, { default: which }, { run }, { hash }, { CommandLine }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('node:crypto')), Effect.promise(() => import('effect/process'))], {
+        const [fs, { default: which }, { run }, { CommandLine }, { Analyzer }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('effect/process')), Effect.promise(() => import('#/analyzer'))], {
             concurrency: 'unbounded',
         });
-        const publish = CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE)]);
-        const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
+        const [dotnet, packaged, editable] = yield* Effect.all(
             [
                 Effect.tryPromise({
                     try: () => which('dotnet', { nothrow: true }),
                     catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate dotnet on PATH'),
                 }),
-                fs.exists(ANALYZER),
-                fs.exists(SOURCE),
+                fs.exists(Analyzer.packaged),
+                fs.exists(Analyzer.project),
             ],
             { concurrency: 'unbounded' },
         );
         const results = yield* Result.fromNullishOr(dotnet, () => 'dotnet absent').pipe(
             Result.filterOrFail(
-                () => hasAnalyzer,
-                () => `${context.relativize(ANALYZER)} absent, ${publish} builds it`,
+                () => editable || packaged,
+                () => `${context.relativize(Analyzer.packaged)} absent`,
             ),
             Result.match({
                 onFailure: (reason) => {
@@ -110,38 +100,22 @@ const plugin = Plugin({
                                   ),
                               )
                             : Effect.void
-                    ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(ANALYZER))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
+                    ).pipe(Effect.as(Record.fromIterableWith(context.configFiles, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(Analyzer.packaged))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
                 },
                 onSuccess: Effect.fnUntraced(function* (host) {
-                    const sourceDir = dirname(SOURCE);
-                    const folder = context.relativize(sourceDir);
-                    const sources = yield* editable
-                        ? Effect.gen(function* () {
-                              const at = (file: string) => context.relativize(resolve(sourceDir, file));
-                              const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
-                              const recorded = Record.fromEntries(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [at(normalizePath(path)), digest] as const)));
-                              const files = Array.dedupe([
-                                  context.relativize(SOURCE),
-                                  ...Record.keys(recorded),
-                                  ...compiled
-                                      .map(normalizePath)
-                                      .filter((file) => !file.startsWith('obj/') && !file.startsWith('bin/'))
-                                      .map(at),
-                              ]);
-                              yield* NxWorkspace.refuseStale({ artifact: context.relativize(ANALYZER), rebuild: publish, files, recorded, digest: (file) => Effect.map(fs.readFile(resolve(workspaceRoot, file)), (bytes) => hash('sha256', bytes).toUpperCase()) });
-                              return files;
-                          })
-                        : Effect.succeed(Array.empty<string>());
+                    const folder = context.relativize(dirname(Analyzer.project));
+                    const contained = editable && NxWorkspace.isContained(folder);
+                    const [analyzer, outside] = yield* Effect.all([Analyzer(workspaceRoot), editable && !contained ? fs.glob(Analyzer.sources, { root: dirname(Analyzer.project) }) : Effect.succeed(Array.empty<string>())], { concurrency: 'unbounded' });
                     const realHost = yield* Effect.orElseSucceed(fs.realPath(host), () => host);
                     const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
-                    const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
+                    const argv = ['dotnet', analyzer, workspaceRoot] as const;
                     const { stdout } = yield* run(argv, {
                         cwd: workspaceRoot,
                         env: ENVIRONMENT,
                         stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
                         within: limit,
                     }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
-                    const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(ANALYZER)} report unreadable, ${publish} builds it: ${error.message}`)));
+                    const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(analyzer)} report unreadable: ${error.message}`)));
                     const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
                     const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed]).map(escapeGlob))).flat());
                     const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));
@@ -175,11 +149,19 @@ const plugin = Plugin({
                     const unreleased = Graph.mutate(references, (mutable) => {
                         Graph.filterEdges(mutable, ({ released }) => !released);
                     });
-                    const analyzer = context.relativize(dirname(ANALYZER));
-                    const replay = NxWorkspace.isContained(analyzer) ? [{ fileset: NxWorkspace.fileset(analyzer, '*.{dll,json}'), includeIgnored: true }, NxWorkspace.fileset(posix.dirname(analyzer), '**/*.cs')] : [];
+                    const dist = context.relativize(dirname(Analyzer.packaged));
+                    const replay = [...(contained ? [NxWorkspace.fileset(folder, Analyzer.sources)] : []), ...(!editable && NxWorkspace.isContained(dist) ? [{ fileset: NxWorkspace.fileset(dist, '*.{dll,json}'), includeIgnored: true }] : [])];
                     const absent = probed.filter((at) => !tracked.has(at));
                     const stamps = {
-                        installed: Array.dedupe([ANALYZER, CHECKSUM, host, realHost, ...(NxWorkspace.isContained(folder) ? [] : sources.map((at) => resolve(workspaceRoot, at)))]),
+                        installed: Array.dedupe([
+                            ...(editable ? [] : [analyzer]),
+                            host,
+                            realHost,
+                            ...outside
+                                .map(normalizePath)
+                                .filter((file) => !file.startsWith('obj/') && !file.startsWith('bin/'))
+                                .map((file) => resolve(dirname(Analyzer.project), file)),
+                        ]),
                         executables: ['dotnet'],
                         environment: Array.dedupe(['DOTNET_ROOT', 'NX_DOTNET_REQUIRE_PROJECT_GRAPH', ...report.variables]),
                     };
@@ -188,7 +170,7 @@ const plugin = Plugin({
                         sources: Array.dedupe([
                             ...NxWorkspace.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), '{*.props,*.targets,global.json,nuget.config,NuGet.config,NuGet.Config}')),
                             ...[...files, ...absent.filter((at) => atRoot === '.' || at === atRoot || at.startsWith(`${atRoot}/`) || NxWorkspace.ancestors(posix.join(atRoot, 'project.json')).includes(posix.dirname(at)))].map(escapeGlob),
-                            ...(editable && NxWorkspace.isContained(folder) ? [posix.join(escapeGlob(folder), '**/*.cs')] : []),
+                            ...(contained ? [posix.join(escapeGlob(folder), Analyzer.sources)] : []),
                         ]),
                     });
                     return {
@@ -200,7 +182,7 @@ const plugin = Plugin({
                             const root = posix.dirname(file);
                             const solution = posix.basename(file);
                             const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
-                            const move = ['dotnet', normalizePath(relative(join(workspaceRoot, root), ANALYZER)), 'upgrade', solution] as const;
+                            const move = ['dotnet', normalizePath(relative(join(workspaceRoot, root), analyzer)), 'upgrade', solution] as const;
                             return {
                                 projects: {
                                     [root]: {

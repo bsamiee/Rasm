@@ -10,7 +10,6 @@ const SEVERITY = {
     Refused: 'Error',
     Unsupported: 'Error',
     Unavailable: 'Warn',
-    Stale: 'Warn',
     Ambiguous: 'Error',
 } as const satisfies Record<NxError['reason']['_tag'], LogLevel.Severity>;
 
@@ -23,7 +22,6 @@ class NxError extends ReasonError.tagged<NxError>()('NxError', {
     Refused: { detail: Schema.String.pipe(Schema.optionalKey), findings: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey) },
     Unsupported: { expected: Schema.String, actual: Schema.String },
     Unavailable: {},
-    Stale: { changed: Schema.NonEmptyArray(Schema.String), rebuild: Schema.String },
     Ambiguous: { candidates: Schema.NonEmptyArray(Schema.String) },
 }) {
     // --- [REPORTING]

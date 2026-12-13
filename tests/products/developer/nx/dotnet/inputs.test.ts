@@ -104,21 +104,18 @@ describe('task hashes', () => {
 
 describe('analyzer binary', () => {
     test.for([
-        { edited: `${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`, text: 'rebuilt' },
         { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n' },
         { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' },
         { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n' },
     ])('hashes $edited into the plugin suite test target', async ({ edited, text }, { workspace, report }) => {
         const before = await workspace
             .write({
-                '.gitignore': 'dist/\n',
                 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
                 ...stated(PLUGIN, 'pack'),
                 ...stated(SUITE, 'test'),
                 [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,
                 [`${PLUGIN}/analyzer/Program.cs`]: 'return 0;\n',
                 [`${PLUGIN}/analyzer/packages.lock.json`]: '{ "version": 2 }\n',
-                [`${PLUGIN}/analyzer/dist/MsbuildAnalyzer.dll`]: 'built',
                 ...report({ [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: {} }),
             })
             .graph(plugin);

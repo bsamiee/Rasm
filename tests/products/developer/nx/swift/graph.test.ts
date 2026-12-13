@@ -1,11 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
-import { hashFile } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-swift';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, Option, Record, Schema } from 'effect';
+import { Option, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
@@ -46,7 +45,6 @@ const APPS = {
 const PACKAGED = (target: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`;
 const CONTAINERS = String.raw`apps/Other/Other\.xcodeproj/project\.xcproj, apps/Viewer/Viewer\.xcodeproj/project\.xcproj`;
-const REBUILD = "nix run '.#setup' -- nx-swift";
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,17 +53,6 @@ const Stored = Schema.fromJsonString(Schema.Struct({ entries: Schema.Record(Sche
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const configured = (graph: ProjectGraph) => ['One.xcconfig', 'Two.xcconfig'].filter((at) => graph.nodes['Proj-Package']?.data.targets?.['build']?.inputs?.includes(`{workspaceRoot}/${at}`));
-
-const built = (root: string, place: (folder: string, files: Readonly<Record<string, string>>) => void) => {
-    place(join(root, 'core'), {
-        'Package.swift': `${Fixture.TOOLS}let package = Package(name: "Analyzer", targets: [.executableTarget(name: "analyzer"), .testTarget(name: "AnalyzerTests")])\n`,
-        'Package.resolved': '{ "pins": [], "version": 3 }\n',
-        'Sources/analyzer/main.swift': 'print("analyzer")\n',
-        'Tests/AnalyzerTests/AnalyzerTests.swift': 'import Testing\n',
-        [BINARY]: `#!/bin/sh\ntouch analyzed\nprintf '%s' '{"containers":[],"failures":{}}'\n`,
-    });
-    place(join(root, 'core'), { [`${BINARY}.hash`]: Formatter.formatJson({ sources: ['core/{Package.swift,Package.resolved,Sources/**/*}'], files: Record.fromIterableWith(['core/Package.swift', 'core/Package.resolved', 'core/Sources/analyzer/main.swift'], (at) => [at, hashFile(join(root, at))]) }) });
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -234,38 +221,17 @@ describe('Xcode containers the analyzer cannot read', () => {
 });
 
 describe('an analyzer built inside the workspace', () => {
-    test('infers a SwiftPM-only workspace even if the unused Xcode analyzer is stale', async ({ workspace, core }) => {
+    test('infers a SwiftPM-only workspace without building or running the Xcode analyzer', async ({ workspace, swift, core }) => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
-        built(workspace.root, core);
-        core(join(workspace.root, 'core'), { 'Sources/analyzer/main.swift': 'print("edited")\n' });
+        core(join(workspace.root, 'core'), {
+            'Package.swift': `${Fixture.TOOLS}let package = Package(name: "Analyzer", targets: [.executableTarget(name: "analyzer")])\n`,
+            'Package.resolved': '{ "pins": [], "version": 3 }\n',
+            'Sources/analyzer/main.swift': 'print("analyzer")\n',
+        });
 
         const graph = await workspace.graph(plugin);
 
-        expect([graph.nodes['Proj']?.data.root, existsSync(join(workspace.root, 'analyzed'))]).toStrictEqual(['proj', false]);
-    });
-
-    test('reads the containers through it after an edit to a file outside its stamped sources, a test edit included', async ({ workspace, core }) => {
-        workspace.write(APPS);
-        built(workspace.root, core);
-        core(join(workspace.root, 'core'), { 'Tests/AnalyzerTests/AnalyzerTests.swift': 'import Testing\n\n@Test func added() {}\n' });
-
-        await workspace.graph(plugin);
-
-        expect(existsSync(join(workspace.root, 'analyzed'))).toBe(true);
-    });
-
-    test.for([
-        { case: 'source it was built from changes', files: { 'Sources/analyzer/main.swift': 'print("edited")\n' }, removed: [], named: 'core/Sources/analyzer/main.swift' },
-        { case: 'source joins its sources', files: { 'Sources/analyzer/Added.swift': 'let added = 1\n' }, removed: [], named: 'core/Sources/analyzer/Added.swift' },
-        { case: 'its stamp is absent', files: {}, removed: [`${BINARY}.hash`], named: `core/${BINARY}.hash` },
-    ])('refuses the graph, naming the file and the command that rebuilds the analyzer, where $case', async ({ files, removed, named }, { workspace, core }) => {
-        workspace.write(APPS);
-        built(workspace.root, core);
-        core(join(workspace.root, 'core'), files);
-        removed.forEach((at) => rmSync(join(workspace.root, 'core', at)));
-
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(new RegExp(`^${RegExp.escape(`nx-swift-analyzer: stale (changed ${named}, rebuild ${REBUILD})`)}$`, 'u')));
-        expect(existsSync(join(workspace.root, 'analyzed'))).toBe(false);
+        expect([graph.nodes['Proj']?.data.root, swift.calls().filter((call) => call.startsWith('build ')), existsSync(join(workspace.root, 'analyzed'))]).toStrictEqual(['proj', [], false]);
     });
 });
 
@@ -281,14 +247,14 @@ describe('hosts lacking a tool the plugin reads', () => {
     });
 
     test.for([
-        { case: 'is absent', files: {}, ran: false, reason: `nx-swift-analyzer absent, ${REBUILD} builds and stamps it` },
+        { case: 'is absent', files: {}, ran: false, reason: 'nx-swift-analyzer absent' },
         {
             case: 'reports in a form the plugin does not read',
             files: { [BINARY]: `#!/bin/sh\ntouch analyzed\nprintf '%s' '{"containers":[{"configurations":[],"inputs":[],"path":"apps/Other/Other.xcodeproj","projects":[],"schemes":[]}],"failures":{}}'\n` },
             ran: true,
-            reason: `nx-swift-analyzer report unreadable, ${REBUILD} builds and stamps it: Missing key`,
+            reason: 'nx-swift-analyzer report unreadable: Missing key',
         },
-    ])('keeps the Swift targets of each project, compiles nothing, and warns once naming the command where the analyzer $case', async ({ files, ran, reason }, { workspace, swift, warned, core }) => {
+    ])('keeps the Swift targets of each project, compiles nothing, and warns once where the analyzer $case', async ({ files, ran, reason }, { workspace, swift, warned, core }) => {
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         workspace.write(APPS);
         core(`${workspace.root}-core`, files);

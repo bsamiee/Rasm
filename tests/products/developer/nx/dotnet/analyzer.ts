@@ -14,7 +14,7 @@ const test = it
     .extend('analyzer', ({ workspace }) => {
         const folder = join(workspace.root, '.stub', 'dotnet');
         const report = '.stub/report.json';
-        Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\nexec /bin/cat ${report}` });
+        Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\n[ "$1" = build ] && exec /bin/echo ${folder}/MsbuildAnalyzer.dll\nexec /bin/cat ${report}` });
         return { folder, report };
     })
     .extend('report', ({ analyzer }) => (stated: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({

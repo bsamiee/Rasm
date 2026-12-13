@@ -94,7 +94,7 @@ Rasm/
 
 [Flake](flake.nix) composes locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
-From the checkout root, prepare workspace dependencies, analyzers, hooks, and editor binaries, then enter the default environment.
+From the checkout root, prepare workspace dependencies, hooks, and editor binaries, then enter the default environment.
 
 ```sh
 nix run .#setup

@@ -74,5 +74,18 @@
         "node": ">=27.0.0-0"
     },
     "executors": "./executors.json",
-    "generators": "./generators.json"
+    "generators": "./generators.json",
+    "nx": {
+        "targets": {
+            "pack": {
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": ["NxSwift"],
+                        "target": "build"
+                    }
+                ]
+            }
+        }
+    }
 }

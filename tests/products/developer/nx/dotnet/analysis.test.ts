@@ -117,7 +117,7 @@ describe('analyzer process', () => {
 
     test('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
-        Workspace.replacePath(scratch('dotnet-hanging-'), { dotnet: 'exec /bin/sleep 20' });
+        Workspace.replacePath(scratch('dotnet-hanging-'), { dotnet: '[ "$1" = build ] && exec /bin/echo MsbuildAnalyzer.dll\nexec /bin/sleep 20' });
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
 
@@ -125,9 +125,9 @@ describe('analyzer process', () => {
         await expect(graph).rejects.toHaveProperty(['errors', 0, 'errors', 0, 0], null);
     });
 
-    test('refuses a report it cannot decode, naming the command that builds the analyzer', async ({ workspace, scratch }) => {
-        Workspace.replacePath(scratch('dotnet-garbled-'), { dotnet: 'echo Unhandled exception. System.IO.FileNotFoundException' });
+    test('refuses a report it cannot decode, naming the analyzer', async ({ workspace, scratch }) => {
+        Workspace.replacePath(scratch('dotnet-garbled-'), { dotnet: '[ "$1" = build ] && exec /bin/echo MsbuildAnalyzer.dll\necho Unhandled exception. System.IO.FileNotFoundException' });
 
-        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll report unreadable, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it: /u));
+        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll report unreadable: /u));
     });
 });
