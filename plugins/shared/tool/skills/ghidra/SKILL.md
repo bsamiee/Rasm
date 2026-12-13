@@ -146,8 +146,11 @@ echo stop | nc -U "$GHIDRA_PROJECT_DIR/<name>.sock"
 
 - Requests: `<program>` is a project path (`<file>` or `/<folder>/<file>`), `<script>` any script on `-scriptPath`, tab-split cells keep spaces
 - Requests: Run one at a time, a script edited between requests rebuilds before its next run
-- Requests: A malformed line or one past the size limit replies `failed 0.000000000s <cause>`, `stop` replies nothing
-- Socket: Intake and reply each allow five seconds, a request line holds at most 64 KiB
+- Requests: A failed or cancelled request rolls back its edits, the next request saves none of them
+- Requests: A malformed, oversized, or late line replies `failed 0.000000000s <cause>`, `stop` replies nothing
+- Requests: An empty cell between tabs passes an empty argument
+- Socket: Intake and reply each allow five seconds, so an idle connection delays the next request at most that long
+- Socket: A request line holds at most 64 KiB
 - Socket: `nc` exits 1 with no reply when no `Serve.java` runs on the project
 - Socket: Paths over 102 bytes on macOS fail `Serve.java` with `Unix domain path too long`, import under a shorter `<name>`
 
@@ -182,7 +185,7 @@ Types and prototypes absent from `mac_osx.gdt`, from C headers:
 
 ```bash
 clang -dM -E -x c /dev/null -target <triple> -fno-blocks -o <macros>
-<run> -postScript Headers.java <report> <header>... -I<dir>... -imacros <macros>
+<run> -postScript Headers.java <report> <header>... -I<dir>... -imacros<macros>
 ```
 
 `Headers.java`:
@@ -190,7 +193,7 @@ clang -dM -E -x c /dev/null -target <triple> -fno-blocks -o <macros>
 - Defines: CParser rejects the `^` block pointers `__BLOCKS__` enables, `-fno-blocks` keeps the macro out of `<macros>`
 - Include: CoreFoundation and C library headers parse under `-I` framework `Headers`, `usr/include`, and clang's `include`
 - Include: `__has_include` and `::` conditions are rewritten in headers a literal `#include` reaches, a macro-named `#include` skips the rewrite
-- Include: Headers a rewritten header quote-includes from its own folder, and headers quote-including it, are copied beside it
+- Include: Rewritten copies of every reached header precede the `-I` folders on the search path, so `#include_next` finds the next folder's copy
 - Prototypes: Definitions apply to functions of their name, on Mach-O with a leading underscore too, and follow a thunk to the thunked function
 
 Types removed by path:
@@ -230,9 +233,12 @@ Types removed by path:
 <run> -readOnly -postScript Emu.java <out> <plan>
 ```
 
-- Entry: Seed matching one function or an address, `keep` runs on memory the previous run left
+- Memory: `keep` runs on memory the previous run left
 - Steps: Plan `steps` caps each run at 100000 instructions and stub calls by default, a run's `steps` replaces it
 - Steps: Every step pays Ghidra's p-code interpreter, so a run raises its `steps` only after an `exhausted` stop
+- Values: Addresses in `entry`, `memory`, and `reads` are `0x<hex>` or a seed matching one function
+- Values: Reading stops at the first malformed value, checks of ids, steps, and stub names report every fault
+- Registers: Runs start from the program's register context at the entry, `registers` values replace it
 - Steps: The budget suspends between p-code ops, so instructions with no p-code ops run past it
 - Stubs: Thunks and pointer slots of an external function run the plan's Sleigh for its name or zero the return register, then return
 - Stubs: Sleigh writes registers and memory (`x0 = *[ram]:8 0x<hex>:8;`), a heap is a cell the stub advances
@@ -262,37 +268,48 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 - Decompile: `[TYPES]` holds Ghidra's built-in typedefs, then every composite, enum, and typedef the blocks name
 - CallSites: `// --- [<target>]` over `// <name> @ <address> callers=<count> calls=<count>`
 - CallSites: Rows `<address> <caller>: [$<selector> ]<arguments>` sorted by caller entry then address
+- CallSites: A line break of the decompiled text reads as one space in `<arguments>`
 - CallSites: Stub call arguments open with the receiver, `$?` marks a stub with no selector string resolved
 - CallSites: `[FAILED]` rows `// <address> <caller>: <cause>` per caller the decompiler failed on and per call holding no argument list
 - Rtti: `[TYPEINFO]` rows `<address> class|si|vmi <type> [<base>@<offset>/<flags>...]`, types in Itanium encoding `c++filt _ZTS<type>` reads
 - Rtti: `<flags>` is `virtual`, `public`, both joined by `,`, or `-`
 - Rtti: `[VTABLES]` rows `<vtable> <typeinfo> <type> offset=<offset-to-top> slots=<count>`
 - Rtti: `[SLOTS]` rows `<vtable> <slot> <target> function|import|code <name>`, `[USERS]` rows `<vtable> <from> <function>|-`
-- Rtti: `[FAILED]` rows `// <address> class|si|vmi|vtable|slot: <message>` per unreadable read
+- Rtti: `[FAILED]` rows `// <address> class|si|vmi|vtable: <message>` per unreadable typeinfo or vtable
 - Emu: `[LAYOUT]` rows `sentinel|traps|stack <address>`, `[STUBS]` rows `<address> <name> requested|fallback[ slot=<address>...]`
 - Emu: `[RUNS]` rows `<id> <stop> steps=<count> pc=<address>[: <cause>] <register>=0x<hex>...`, `[CALLS]` rows `<id> <step> <name> from <address>`
 - Emu: `[READS]` rows `<id> <address> <hex>`, `[USEROPS]` rows `<id> <name> count=<count>`
 - Emu: `[EXECUTED]` and `[UNINITIALIZED]` rows `<id> [<first>, <last>]` per range executed or read outside the image and the run's writes
-- Apply: `[NAMED]`, `[LABELED]`, `[TYPED]`, `[REMOVED]`, and `[RENAMED]` rows `<address> <result>`, `[REJECTED]` rows `<address> <step>: <cause>`
-- Headers: `[PARSED]` and `[FAILED]` per header, `[PREPROCESSOR]` and `[PARSER]` messages, `[APPLIED]` and `[REJECTED]` per function
-- Stubs: `[RENAMED]` rows `<address> <old> -> <new>`, `[UNCHANGED]`, `[UNRESOLVED]`, and `[REJECTED]` rows `<address> <name>[: <message>]`
+- Apply: `[NAMED]`, `[LABELED]`, `[TYPED]`, `[REMOVED]`, and `[RENAMED]` rows `<address> <result>`, `[REJECTED]` rows `// <address> <step>: <cause>`
+- Headers: `[PARSED]` and `[FAILED]` per header, `[PREPROCESSOR]` and `[PARSER]` messages, `[APPLIED]` per function
+- Headers: `[REJECTED]` rows `` // <address> <name>: wants `<prototype>`, keeps `<prototype>` ``
+- Stubs: `[RENAMED]` rows `<address> <old> -> <new>`, `[UNCHANGED]` and `[UNRESOLVED]` rows `<address> <name>`
+- Stubs: `[REJECTED]` rows `// <address> <name>: <cause>`
 - Stubs: Renamed stubs take the `__objc_msgSend_stubs` convention where the program declares it, `unknown` elsewhere, and `ID` as `self` and return
+- Stubs: Programs without the `ID` type get names alone
 - Drop: `[REMOVED]`, `[KEPT]`, and `[ABSENT]` rows per path, `[KEPT]` naming a type the manager refused to remove
 
 ## [08]-[EXTEND]
 
-Each new postscript is one `headless.Script` file at the bundle root composing a named package that holds its logic, arguments through `Usage` or `Selection.parse`, lines through `Report.write`:
+Each new postscript writing a file is one `headless.ReportScript` at the bundle root, its `sections` composing a named package that holds the logic, its `form` stating the operands:
 - Layout: `-postScript <Script>.java` resolves at a `-scriptPath` root alone, so entry scripts stay unpackaged and logic goes in a package
 - Layout: Package classes compile on the plain classpath of Ghidra's jars too, where JMH and JFR method timing reach them
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
 - Build: Bundles compile without `--enable-preview`, so a preview language feature or API fails the file and every file referencing it
 - Profiles: JFR method timing aborts on a bundle class, as the OSGi loader resolves no `jdk.jfr.tracing`, and JFR sampling reaches it
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
-- Script: `body` returns the run's log line, and `Script.MONITOR` binds the run's task monitor for every package member
+- Script: `headless.Script` is the base of a postscript without a file, `body` returning its log line and `value` refusing with the usage
+- Script: `Script.MONITOR` binds the run's task monitor for every package member
 - Carriers: `Result` holds expected failures as `Fault` cases, `attempt` converts named exceptions, `zip` and `all` collect every fault
+- Carriers: `Result.partition` splits results once into values and faults for a report
 - Libraries: Guava, Gson, commons-lang3, and commons-io are on the script classpath
-- Serve: `end(true)` commits the headless transaction, so each request's `withTransaction` owns its commit
+- Serve: `end(true)` commits the headless transaction, so each request's `withTransaction` owns its commit and its rollback
+- Serve: An aborted inner transaction aborts every transaction around it, so row edits of `Apply.java` open none of their own
 - Emulation: A write over decoded bytes drops every cached decode, as self-modifying code can rewrite any block
 - Headers: CParser takes `f` and `d` float suffixes alone and no unnamed array parameter, so `Frontend` drops `L` and `f16` and reads `*[]` as `**`
 - Headers: `DefineTable.getParams` stops a `__VA_ARGS__` read at a nested call's `)`, so `MacroTable` returns every argument after a `,` or the start
-- Headers: `MacroTable` tokens split on `(`, `)`, and `,`, which holds for the `,` and end delimiters `DefineTable` passes
+- Headers: `DefineTable.getParams` toggles on every quote, so `MacroTable` masks string and character literals before it counts parentheses
+- Headers: `CParserUtils.parseSignature` takes the name after the last space, so `Edits` writes `*` as `* ` in a prototype
+- Stubs: `Objective-C Message Analyzer` names a stub `<selector>` in namespace `objc_stub`
+- Stubs: `MessageStubs` keeps the linker's `_objc_msgSend$<selector>`, which one seed regex selects
+- Rtti: libc++ on Apple arm64 sets bit 63 of a typeinfo's name pointer for a non-unique name, so `Itanium` clears it there alone

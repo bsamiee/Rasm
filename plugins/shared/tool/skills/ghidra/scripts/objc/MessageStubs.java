@@ -22,7 +22,7 @@ import ghidra.program.model.symbol.SourceType;
 import ghidra.util.exception.UsrException;
 
 import headless.Fault;
-import headless.Outcome;
+import headless.ReportScript.Outcome;
 import headless.Result;
 
 import util.CollectionUtils;
@@ -31,13 +31,6 @@ import util.CollectionUtils;
 
 public final class MessageStubs {
     private MessageStubs() {}
-
-    public enum Status {
-        RENAMED,
-        UNCHANGED,
-        UNRESOLVED,
-        REJECTED
-    }
 
     // --- [RECOGNITION]
 
@@ -58,64 +51,59 @@ public final class MessageStubs {
                 .filter(Objects::nonNull)
                 .filter(StringDataInstance::isString)
                 .map(Data::getValue)
-                .flatMap(value -> value instanceof String text ? Stream.of(text) : Stream.empty())
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
                 .findFirst();
     }
 
     // --- [NAMING]
 
-    public static Outcome<Status> rename(Function stub) {
-        String row = stub.getEntryPoint() + " " + stub.getName(true);
-        DataTypeManager types = stub.getProgram().getDataTypeManager();
-        String convention =
-                types.getCallingConvention(ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS) == null
-                        ? CompilerSpec.CALLING_CONVENTION_unknown
-                        : ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS;
-        return switch (selector(stub)
-                .map(selector -> Objc1Constants.OBJC_MSG_SEND + "$" + selector)
-                .orElse(null)) {
-            case null -> new Outcome<>(Status.UNRESOLVED, row);
-            case String name
-            when name.equals(stub.getName())
-                    && convention.equals(stub.getCallingConventionName()) ->
-                    new Outcome<>(Status.UNCHANGED, row);
-            case String name ->
-                    switch (Result.ofNullable(
-                                    types.getDataType(Objc2Constants.CATEGORY_PATH, "ID"),
-                                    () -> new Fault.Invalid(
-                                            "Objective-C type",
-                                            "ID",
-                                            "is absent from the program's data types"))
-                            .flatMap(id -> retype(stub, name, convention, id))) {
-                        case Result.Success(var renamed) ->
-                                new Outcome<>(Status.RENAMED, row + " -> " + renamed);
-                        case Result.Failure(var faults) ->
-                                new Outcome<>(
-                                        Status.REJECTED,
-                                        row
-                                                + ": "
-                                                + faults.stream()
-                                                        .map(Fault::text)
-                                                        .collect(Collectors.joining("; ")));
-                    };
-        };
+    public enum Status {
+        RENAMED,
+        UNCHANGED,
+        UNRESOLVED
     }
 
-    private static Result<String> retype(
-            Function stub, String name, String convention, DataType id) {
+    public static Result<Outcome<Status>> rename(Function stub) {
+        String old = stub.getName(true);
+        String row = stub.getEntryPoint() + " " + old;
+        return selector(stub)
+                .map(selector -> rename(stub, Objc1Constants.OBJC_MSG_SEND + "$" + selector))
+                .orElseGet(() -> new Result.Success<>(Status.UNRESOLVED))
+                .map(status ->
+                        new Outcome<>(
+                                status,
+                                status == Status.RENAMED ? row + " -> " + stub.getName(true) : row))
+                .mapFaults(fault -> new Fault.AtAddress(stub.getEntryPoint(), old, fault));
+    }
+
+    private static Result<Status> rename(Function stub, String name) {
         Program program = stub.getProgram();
+        DataTypeManager types = program.getDataTypeManager();
+        DataType id = types.getDataType(Objc2Constants.CATEGORY_PATH, "ID");
+        String convention =
+                types.getCallingConvention(ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS)
+                                == null
+                        ? CompilerSpec.CALLING_CONVENTION_unknown
+                        : ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS;
+        boolean typed = id == null || convention.equals(stub.getCallingConventionName());
         return Result.attempt(
                 () -> {
-                    stub.updateFunction(
-                            convention,
-                            new ReturnParameterImpl(id, program),
-                            List.of(new ParameterImpl("self", id, program)),
-                            FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS,
-                            true,
-                            SourceType.ANALYSIS);
-                    stub.setVarArgs(true);
+                    if (typed && name.equals(stub.getName())) {
+                        return Status.UNCHANGED;
+                    }
+                    if (id != null) {
+                        stub.updateFunction(
+                                convention,
+                                new ReturnParameterImpl(id, program),
+                                List.of(new ParameterImpl("self", id, program)),
+                                FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS,
+                                true,
+                                SourceType.ANALYSIS);
+                        stub.setVarArgs(true);
+                    }
                     stub.setName(name, SourceType.ANALYSIS);
-                    return stub.getName(true);
+                    return Status.RENAMED;
                 },
                 UsrException.class);
     }

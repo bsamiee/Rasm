@@ -1,70 +1,80 @@
 import module java.base;
 
 import annotation.Edits;
-import annotation.Local;
 import annotation.Row;
 
-import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.Maps;
 
 import decompiler.Decompilation;
-import decompiler.Limits;
 
 import ghidra.program.model.listing.Function;
-import ghidra.program.model.pcode.HighSymbol;
+import ghidra.program.model.pcode.LocalSymbolMap;
 
-import headless.Outcome;
-import headless.Report;
+import headless.ReportScript;
 import headless.Result;
-import headless.Script;
-import headless.Usage;
 
 import org.apache.commons.lang3.stream.Streams;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Apply extends Script {
+public class Apply extends ReportScript {
+    private record Target(Function function, Row.Procedure row) {}
+
     @Override
-    protected String body() throws Exception {
-        var usage = new Usage(getScriptName(), "report", Row.form());
-        Usage.Operands operands = usage.split(getScriptArgs());
-        List<Row> rows =
-                usage.value(
-                        Usage.nonEmpty(operands.rest(), "rows file")
-                                .flatMap(files ->
-                                        Result.all(
-                                                files.stream()
-                                                        .flatMap(file ->
-                                                                Row.read(Path.of(file), currentProgram)))));
+    protected String form() {
+        return "<out> " + Row.form();
+    }
+
+    @Override
+    protected List<Section> sections(List<String> operands) throws Exception {
+        Stream<Result<List<Row>>> files =
+                nonEmpty(operands, "rows file").stream()
+                        .map(file -> Row.read(Path.of(file), currentProgram));
+        List<Row> rows = value(Result.all(files)).stream().flatMap(List::stream).toList();
         var edits = new Edits(currentProgram);
-        List<Outcome<Edits.Status>> named = rows.stream().flatMap(edits::name).toList();
-        List<Row.Procedure> procedures = Streams.instancesOf(Row.Procedure.class, rows).toList();
-        List<Outcome<Edits.Status>> typed = procedures.stream().flatMap(edits::type).toList();
-        List<Outcome<Edits.Status>> removed = procedures.stream().flatMap(edits::remove).toList();
-        List<Row.Procedure> renaming =
-                procedures.stream()
-                        .filter(row -> row.locals().stream().anyMatch(Local.Rename.class::isInstance))
-                        .filter(row -> getFunctionAt(row.address()) != null)
+        Result.Parts<Outcome<Edits.Status>> named =
+                Result.partition(rows.stream().map(edits::name));
+        List<Target> targets =
+                Streams.instancesOf(Row.Procedure.class, rows)
+                        .flatMap(row ->
+                                Stream.ofNullable(getFunctionAt(row.address()))
+                                        .map(function -> new Target(function, row)))
                         .toList();
-        Result<ImmutableMap<Function, Result<Map<String, HighSymbol>>>> decompiled =
+        Result.Parts<Outcome<Edits.Status>> typed =
+                Result.partition(
+                        targets.stream()
+                                .flatMap(target -> edits.type(target.function(), target.row())));
+        ImmutableListMultimap<Function, Row.Rename> renames =
+                targets.stream()
+                        .collect(
+                                ImmutableListMultimap.flatteningToImmutableListMultimap(
+                                        Target::function,
+                                        target -> target.row().locals(Row.Rename.class)));
+        Result.Parts<LocalSymbolMap> decompiled =
                 Decompilation.run(
                         currentProgram,
-                        renaming.stream().map(row -> getFunctionAt(row.address())).distinct().toList(),
-                        Limits.STORED,
-                        results -> results.getHighFunction().getLocalSymbolMap().getNameToSymbolMap());
-        List<Outcome<Edits.Status>> renamed =
-                renaming.stream()
-                        .flatMap(row ->
-                                edits.rename(
-                                        row,
-                                        decompiled.flatMap(all -> all.get(getFunctionAt(row.address())))))
-                        .toList();
-        var report =
-                new Report(
-                        currentProgram,
-                        Report.Section.byStatus(
-                                Edits.Status.class,
-                                Stream.of(named, typed, removed, renamed).flatMap(List::stream).toList()),
-                        operands.rest());
-        return report.write(operands.out());
+                        Maps.toMap(renames.keySet(), _ -> "renamed"),
+                        Decompilation.Limits.STORED,
+                        results -> results.getHighFunction().getLocalSymbolMap());
+        Result.Parts<Outcome<Edits.Status>> renamed =
+                Result.partition(
+                        decompiled.values().stream()
+                                .flatMap(symbols ->
+                                        renames
+                                                .get(symbols.getHighFunction().getFunction())
+                                                .stream()
+                                                .map(rename -> edits.rename(symbols, rename))));
+        List<Outcome<Edits.Status>> edited =
+                Stream.of(named, typed, renamed).flatMap(stage -> stage.values().stream()).toList();
+        Section rejected =
+                Section.faults(
+                        "REJECTED",
+                        named.faults(),
+                        typed.faults(),
+                        decompiled.faults(),
+                        renamed.faults());
+        return Stream.concat(Section.byStatus(Edits.Status.class, edited), Stream.of(rejected))
+                .toList();
     }
 }

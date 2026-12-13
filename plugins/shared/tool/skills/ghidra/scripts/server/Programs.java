@@ -17,6 +17,9 @@ import org.apache.commons.lang3.Strings;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Programs implements AutoCloseable {
+    private static final DefaultDomainFileFilter PROGRAMS =
+            new DefaultDomainFileFilter(Program.class, true);
+
     private final Project project;
     private final Object consumer;
     private final Program current;
@@ -29,32 +32,33 @@ public final class Programs implements AutoCloseable {
         opened.put(current.getDomainFile().getPathname(), current);
     }
 
-    // --- [OPENING]
-
     public Result<Program> open(String name) {
         String path = Strings.CS.prependIfMissing(name, DomainFolder.SEPARATOR);
-        if (opened.get(path) instanceof Program cached) {
-            return new Result.Success<>(cached);
-        }
-        Result<Program> loaded =
-                Result.ofNullable(
-                                project.getProjectData()
-                                        .getFile(path, new DefaultDomainFileFilter(Program.class, true)),
-                                () -> new Fault.Invalid("Program", path, "is absent from the project"))
-                        .flatMap(file ->
-                                Result.<Program>attempt(
-                                                () -> (Program) file.getDomainObject(
-                                                        consumer, true, false, Script.MONITOR.get()),
-                                                IOException.class,
-                                                UsrException.class)
-                                        .mapFaults(fault -> new Fault.Within("Program", path, fault)));
-        if (loaded instanceof Result.Success(var program)) {
-            opened.put(path, program);
-        }
-        return loaded;
+        return opened.get(path) instanceof Program cached
+                ? new Result.Success<>(cached)
+                : load(path).mapFaults(fault -> new Fault.Within("Program", path, fault));
     }
 
-    // --- [RELEASE]
+    private Result<Program> load(String path) {
+        return Result.ofNullable(
+                        project.getProjectData().getFile(path, PROGRAMS),
+                        new Fault.Refused("is absent from the project"))
+                .flatMap(file ->
+                        Result.attempt(
+                                () -> {
+                                    var program =
+                                            (Program)
+                                                    file.getDomainObject(
+                                                            consumer,
+                                                            true,
+                                                            false,
+                                                            Script.MONITOR.get());
+                                    opened.put(path, program);
+                                    return program;
+                                },
+                                IOException.class,
+                                UsrException.class));
+    }
 
     @Override
     public void close() {

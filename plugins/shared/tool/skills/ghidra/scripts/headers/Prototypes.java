@@ -26,51 +26,51 @@ import util.CollectionUtils;
 public final class Prototypes {
     private Prototypes() {}
 
-    // --- [APPLICATION]
-
-    public static List<Result<String>> apply(Program program, List<FunctionDefinition> definitions) {
+    public static Result.Parts<String> apply(
+            Program program, List<FunctionDefinition> definitions) {
         definitions.stream()
                 .map(DataType::getCategoryPath)
                 .distinct()
                 .map(program.getDataTypeManager()::getCategory)
                 .filter(Objects::nonNull)
-                .forEach(category ->
+                .map(category ->
                         new ApplyFunctionDataTypesCmd(
-                                        category, null, SourceType.USER_DEFINED, true, false)
-                                .applyTo(program, Script.MONITOR.get()));
-        boolean underscored = MachoLoader.MACH_O_NAME.equals(program.getExecutableFormat());
-        return definitions.stream()
-                .flatMap(definition -> compare(program, definition, underscored))
-                .toList();
+                                category, null, SourceType.USER_DEFINED, true, false))
+                .forEach(command -> command.applyTo(program, Script.MONITOR.get()));
+        return Result.partition(
+                definitions.stream()
+                        .flatMap(definition ->
+                                functions(program, definition.getName())
+                                        .map(function -> compare(definition, function))));
     }
 
-    private static Stream<Result<String>> compare(
-            Program program, FunctionDefinition definition, boolean underscored) {
-        String name = definition.getName();
-        return Stream.concat(Stream.of(name), underscored ? Stream.of("_" + name) : Stream.empty())
+    private static Stream<Function> functions(Program program, String name) {
+        List<String> names =
+                MachoLoader.MACH_O_NAME.equals(program.getExecutableFormat())
+                        ? List.of(name, "_" + name)
+                        : List.of(name);
+        return names.stream()
                 .map(program.getSymbolTable()::getSymbols)
                 .flatMap(CollectionUtils::asStream)
                 .map(Symbol::getObject)
-                .flatMap(object ->
-                        object instanceof Function function ? Stream.of(function) : Stream.empty())
+                .filter(Function.class::isInstance)
+                .map(Function.class::cast)
                 .map(Functions::target)
                 .distinct()
-                .sorted(Functions.BY_ENTRY)
-                .map(function ->
-                        Result.cond(
-                                definition.isEquivalentSignature(
-                                        new FunctionDefinitionDataType(
-                                                CategoryPath.ROOT, name, function.getSignature(true))),
-                                () -> "%s %s"
-                                        .formatted(
-                                                function.getEntryPoint(),
-                                                function.getPrototypeString(true, false)),
-                                () -> new Fault.AtAddress(
-                                        function.getEntryPoint(),
-                                        definition.getPrototypeString(),
-                                        new Fault.Invalid(
-                                                "Function",
-                                                function.getPrototypeString(true, false),
-                                                "keeps its prototype"))));
+                .sorted(Functions.BY_ENTRY);
+    }
+
+    private static Result<String> compare(FunctionDefinition wanted, Function function) {
+        String present = function.getPrototypeString(true, false);
+        var signature =
+                new FunctionDefinitionDataType(
+                        CategoryPath.ROOT, wanted.getName(), function.getSignature(true));
+        return Result.cond(
+                wanted.isEquivalentSignature(signature),
+                () -> function.getEntryPoint() + " " + present,
+                new Fault.AtAddress(
+                        function.getEntryPoint(),
+                        function.getName(true),
+                        new Fault.Mismatch(wanted.getPrototypeString(), present)));
     }
 }

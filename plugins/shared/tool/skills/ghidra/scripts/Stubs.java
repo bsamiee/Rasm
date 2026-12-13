@@ -2,27 +2,25 @@ import module java.base;
 
 import callgraph.Functions;
 
-import headless.Report;
-import headless.Script;
-import headless.Usage;
+import headless.ReportScript;
+import headless.Result;
 
 import objc.MessageStubs;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Stubs extends Script {
+public class Stubs extends ReportScript {
     @Override
-    protected String body() throws IOException {
-        Path out = new Usage(getScriptName(), "out", "").only(getScriptArgs());
-        var report =
-                new Report(
-                        currentProgram,
-                        Report.Section.byStatus(
-                                MessageStubs.Status.class,
-                                Functions.internal(currentProgram)
-                                        .filter(MessageStubs::isStub)
-                                        .map(MessageStubs::rename)
-                                        .toList()));
-        return report.write(out);
+    protected List<Section> sections(List<String> operands) {
+        none(operands);
+        Result.Parts<Outcome<MessageStubs.Status>> renamed =
+                Result.partition(
+                        Functions.internal(currentProgram)
+                                .filter(MessageStubs::isStub)
+                                .map(MessageStubs::rename));
+        return Stream.concat(
+                        Section.byStatus(MessageStubs.Status.class, renamed.values()),
+                        Stream.of(Section.faults("REJECTED", renamed.faults())))
+                .toList();
     }
 }

@@ -4,6 +4,7 @@ import module java.base;
 
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
+import com.google.common.collect.Streams;
 
 import ghidra.app.util.bin.BinaryReader;
 import ghidra.app.util.bin.MemoryByteProvider;
@@ -25,14 +26,10 @@ import util.CollectionUtils;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Itanium {
-    private static final Pattern TYPEINFO_SYMBOL = Pattern.compile("^_*ZTI");
-
     private final Program program;
     private final BinaryReader image;
     private final int pointer;
     private final AddressSetView code;
-
-    private record Header(TypeInfo type, Address from) {}
 
     public Itanium(Program program) {
         this.program = program;
@@ -49,16 +46,14 @@ public final class Itanium {
     private <T> Result<T> decode(
             Address address, String subject, BinaryReader.ReaderFunction<T> parse) {
         return Result.<T>attempt(
-                        () -> parse.get(image.clone(address.getOffset())),
-                        IOException.class,
-                        UncheckedIOException.class)
+                        () -> parse.get(image.clone(address.getOffset())), IOException.class)
                 .mapFaults(fault -> new Fault.AtAddress(address, subject, fault));
     }
 
-    private Address target(BinaryReader reader) throws IOException {
+    private Address address(long offset) {
         return program.getAddressFactory()
                 .getDefaultAddressSpace()
-                .getTruncatedAddress(reader.readNextValue(pointer) & Long.MAX_VALUE, true);
+                .getTruncatedAddress(offset, true);
     }
 
     private Stream<Address> referrers(Address address) {
@@ -67,62 +62,79 @@ public final class Itanium {
                 .filter(Address::isMemoryAddress);
     }
 
+    private Optional<Symbol> symbol(Address address) {
+        return Optional.ofNullable(program.getSymbolTable().getPrimarySymbol(address));
+    }
+
     // --- [TYPEINFO]
 
-    public List<Result<TypeInfo>> typeinfos() {
-        return Arrays.stream(TypeInfo.Kind.values())
-                .flatMap(kind ->
-                        CollectionUtils.asStream(
-                                        program.getSymbolTable().getSymbolIterator("*__cxxabiv1*", true))
-                                .filter(kind::names)
-                                .flatMap(this::anchors)
-                                .flatMap(this::referrers)
-                                .filter(from -> !code.contains(from))
-                                .distinct()
-                                .map(from -> typeinfo(from, kind)))
-                .toList();
+    private static final Pattern TYPEINFO_SYMBOL = Pattern.compile("^_*ZTI");
+    private static final long NON_UNIQUE = Long.MIN_VALUE;
+
+    private record Candidate(Address address, TypeInfo.Kind kind) {}
+
+    public Result.Parts<TypeInfo> typeinfos() {
+        return Result.partition(
+                Arrays.stream(TypeInfo.Kind.values())
+                        .flatMap(this::candidates)
+                        .distinct()
+                        .sorted(Comparator.comparing(Candidate::address))
+                        .map(this::typeinfo));
     }
 
-    private Stream<Address> anchors(Symbol symbol) {
-        Address vtable = symbol.getAddress();
-        return vtable.isMemoryAddress()
-                ? Stream.of(vtable, vtable.add(2L * pointer))
-                : Stream.of(vtable);
+    private Stream<Candidate> candidates(TypeInfo.Kind kind) {
+        return CollectionUtils.asStream(
+                        program.getSymbolTable().getSymbolIterator("*__cxxabiv1*", true))
+                .filter(kind::names)
+                .map(Symbol::getAddress)
+                .flatMap(vtable ->
+                        vtable.isMemoryAddress()
+                                ? Stream.of(vtable, vtable.add(2L * pointer))
+                                : Stream.of(vtable))
+                .flatMap(this::referrers)
+                .filter(from -> !code.contains(from))
+                .map(from -> new Candidate(from, kind));
     }
 
-    private Result<TypeInfo> typeinfo(Address address, TypeInfo.Kind kind) {
+    private Result<TypeInfo> typeinfo(Candidate candidate) {
+        Address address = candidate.address();
+        TypeInfo.Kind kind = candidate.kind();
         return decode(
                 address,
                 kind.label(),
                 reader -> {
                     reader.setPointerIndex(address.getOffset() + pointer);
-                    String name = reader.readAsciiString(target(reader).getOffset());
+                    Address text = address(reader.readNextValue(pointer) & ~NON_UNIQUE);
+                    String name = reader.readAsciiString(text.getOffset());
                     List<TypeInfo.Base> bases =
                             switch (kind) {
                                 case CLASS -> List.of();
                                 case SI ->
                                         List.of(
                                                 new TypeInfo.Base(
-                                                        target(reader), 0, EnumSet.of(TypeInfo.Flag.PUBLIC)));
-                                case VMI -> {
-                                    reader.setPointerIndex(
-                                            reader.getPointerIndex() + BinaryReader.SIZEOF_INT);
-                                    long count = reader.readNextUnsignedInt();
-                                    yield IOStream.adapt(Stream.generate(() -> reader).limit(count))
-                                            .map(entry ->
-                                                    TypeInfo.Base.decode(
-                                                            target(entry), entry.readNextValue(pointer)))
-                                            .unwrap()
-                                            .toList();
-                                }
+                                                        address(reader.readNextValue(pointer)),
+                                                        0,
+                                                        Set.of(TypeInfo.Flag.PUBLIC)));
+                                case VMI -> bases(reader);
                             };
-                    return new TypeInfo(
-                            address,
-                            address.getNewAddress(reader.getPointerIndex() - 1),
-                            kind,
-                            name,
-                            bases);
+                    Address end = address.getNewAddress(reader.getPointerIndex() - 1);
+                    return new TypeInfo(address, end, kind, name, bases);
                 });
+    }
+
+    private List<TypeInfo.Base> bases(BinaryReader reader) throws IOException {
+        reader.setPointerIndex(reader.getPointerIndex() + BinaryReader.SIZEOF_INT);
+        long count = reader.readNextUnsignedInt();
+        long first = reader.getPointerIndex();
+        long size = 2L * pointer;
+        reader.setPointerIndex(first + count * size);
+        return IOStream.adapt(LongStream.range(0, count).mapToObj(index -> first + index * size))
+                .map(at ->
+                        TypeInfo.Base.decode(
+                                address(reader.readValue(at, pointer)),
+                                reader.readValue(at + pointer, pointer)))
+                .unwrap()
+                .toList();
     }
 
     public Function<Address, String> names(List<TypeInfo> types) {
@@ -131,15 +143,46 @@ public final class Itanium {
                 Optional.ofNullable(indexed.get(address))
                         .map(TypeInfo::name)
                         .or(() ->
-                                Optional.ofNullable(program.getSymbolTable().getPrimarySymbol(address))
+                                symbol(address)
                                         .map(Symbol::getName)
-                                        .map(name -> TYPEINFO_SYMBOL.matcher(name).replaceFirst("")))
+                                        .map(name ->
+                                                TYPEINFO_SYMBOL.matcher(name).replaceFirst("")))
                         .orElseGet(address::toString);
     }
 
     // --- [VTABLES]
 
-    public List<Result<Vtable>> vtables(List<TypeInfo> types) {
+    public enum Target {
+        FUNCTION,
+        IMPORT,
+        CODE
+    }
+
+    public record Slot(Address address, Target target, Optional<String> name) {}
+
+    public record Vtable(Address address, TypeInfo type, long offset, List<Slot> slots) {
+        public String row() {
+            return "%s %s %s offset=%s slots=%s"
+                    .formatted(address, type.address(), type.name(), offset, slots.size());
+        }
+
+        public Stream<String> rows() {
+            return Streams.mapWithIndex(
+                    slots.stream(),
+                    (slot, index) ->
+                            "%s %s %s %s %s"
+                                    .formatted(
+                                            address,
+                                            index,
+                                            slot.address(),
+                                            slot.target().name().toLowerCase(Locale.ROOT),
+                                            slot.name().orElse("-")));
+        }
+    }
+
+    private record Header(TypeInfo type, Address from) {}
+
+    public Result.Parts<Vtable> vtables(List<TypeInfo> types) {
         AddressSet occupied =
                 types.stream()
                         .collect(
@@ -149,69 +192,64 @@ public final class Itanium {
         List<Header> headers =
                 types.stream()
                         .flatMap(type ->
-                                referrers(type.address())
-                                        .filter(from -> !occupied.contains(from))
-                                        .map(from -> new Header(type, from)))
+                                referrers(type.address()).map(from -> new Header(type, from)))
+                        .filter(header -> !occupied.contains(header.from()))
+                        .sorted(Comparator.comparing(Header::from))
                         .toList();
         AddressSet ends =
                 headers.stream()
                         .map(Header::from)
                         .collect(
                                 () -> new AddressSet(occupied),
-                                (set, from) -> set.add(from.subtract(pointer), from.add(pointer - 1L)),
+                                (set, from) ->
+                                        set.add(from.subtract(pointer), from.add(pointer - 1L)),
                                 AddressSet::add);
-        return headers.stream().flatMap(header -> vtable(header, ends)).toList();
+        Result.Parts<Vtable> read =
+                Result.partition(headers.stream().map(header -> vtable(header, ends)));
+        List<Vtable> vtables =
+                read.values().stream().filter(vtable -> vtable.offset() <= 0).toList();
+        return new Result.Parts<>(vtables, read.faults());
     }
 
-    private Stream<Result<Vtable>> vtable(Header header, AddressSetView ends) {
+    private Result<Vtable> vtable(Header header, AddressSetView ends) {
         Address vtable = header.from().subtract(pointer);
-        return switch (decode(vtable, "vtable", reader -> reader.readNextValue(pointer))) {
-            case Result.Success(var offset) when offset > 0 -> Stream.empty();
-            case Result.Success(var offset) ->
-                    Stream.of(
-                            slots(header.from(), ends)
-                                    .map(rows -> new Vtable(vtable, header.type(), offset, rows)));
-            case Result.Failure(var faults) -> Stream.of(new Result.Failure<>(faults));
-        };
-    }
-
-    private Result<List<String>> slots(Address from, AddressSetView ends) {
-        return Result.all(
-                Stream.ofNullable(program.getMemory().getBlock(from))
+        Stream<Address> entries =
+                Stream.ofNullable(program.getMemory().getBlock(header.from()))
                         .flatMap(block ->
                                 Stream.iterate(
-                                        from.add(pointer),
-                                        at -> block.contains(at) && !ends.contains(at),
-                                        at -> at.add(pointer)))
-                        .map(at -> decode(at, "slot", this::target).map(this::slot))
-                        .gather(
-                                Gatherer.<Result<Optional<String>>, Result<String>>ofSequential(
-                                        (_, slot, sink) ->
-                                                switch (slot) {
-                                                    case Result.Success(var found) when found.isPresent() ->
-                                                            sink.push(new Result.Success<>(found.get()));
-                                                    case Result.Success<Optional<String>> _ -> false;
-                                                    case Result.Failure(var faults) -> {
-                                                        sink.push(new Result.Failure<>(faults));
-                                                        yield false;
-                                                    }
-                                                })));
+                                        header.from().add(pointer),
+                                        at ->
+                                                block.contains(at.add(pointer - 1L))
+                                                        && !ends.contains(at),
+                                        at -> at.add(pointer)));
+        return decode(
+                vtable,
+                "vtable",
+                reader -> {
+                    long offset = reader.readNextValue(pointer);
+                    List<Slot> slots =
+                            IOStream.adapt(entries)
+                                    .map(at ->
+                                            slot(
+                                                    address(
+                                                            reader.readValue(
+                                                                    at.getOffset(), pointer))))
+                                    .unwrap()
+                                    .takeWhile(Optional::isPresent)
+                                    .flatMap(Optional::stream)
+                                    .toList();
+                    return new Vtable(vtable, header.type(), offset, slots);
+                });
     }
 
-    private Optional<String> slot(Address target) {
+    private Optional<Slot> slot(Address target) {
         Optional<MemoryBlock> block = Optional.ofNullable(program.getMemory().getBlock(target));
         return Optional.ofNullable(program.getFunctionManager().getFunctionAt(target))
-                .map(_ -> "function")
-                .or(() -> block.filter(MemoryBlock::isExternalBlock).map(_ -> "import"))
-                .or(() -> block.filter(MemoryBlock::isExecute).map(_ -> "code"))
+                .map(_ -> Target.FUNCTION)
+                .or(() -> block.filter(MemoryBlock::isExternalBlock).map(_ -> Target.IMPORT))
+                .or(() -> block.filter(MemoryBlock::isExecute).map(_ -> Target.CODE))
                 .map(kind ->
-                        "%s %s %s"
-                                .formatted(
-                                        target,
-                                        kind,
-                                        Optional.ofNullable(program.getSymbolTable().getPrimarySymbol(target))
-                                                .map(symbol -> symbol.getName(true))
-                                                .orElse("-")));
+                        new Slot(target, kind, symbol(target).map(name -> name.getName(true))));
     }
 
     // --- [USERS]
@@ -219,14 +257,12 @@ public final class Itanium {
     public Stream<String> users(Vtable vtable) {
         return referrers(vtable.address().add(2L * pointer))
                 .sorted()
-                .map(from ->
-                        "%s %s %s"
-                                .formatted(
-                                        vtable.address(),
-                                        from,
-                                        Optional.ofNullable(
-                                                        program.getFunctionManager().getFunctionContaining(from))
-                                                .map(function -> function.getName(true))
-                                                .orElse("-")));
+                .map(from -> "%s %s %s".formatted(vtable.address(), from, container(from)));
+    }
+
+    private String container(Address address) {
+        return Optional.ofNullable(program.getFunctionManager().getFunctionContaining(address))
+                .map(function -> function.getName(true))
+                .orElse("-");
     }
 }

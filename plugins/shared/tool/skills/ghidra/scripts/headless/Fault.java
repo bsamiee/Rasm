@@ -4,12 +4,18 @@ import module java.base;
 
 import ghidra.program.model.address.Address;
 
+import org.apache.commons.lang3.StringUtils;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed interface Fault {
     record Refused(String reason) implements Fault {}
 
     record Invalid(String noun, Object value, String reason) implements Fault {}
+
+    record Exceeded(String noun, long bound, String unit) implements Fault {}
+
+    record Mismatch(String wanted, String present) implements Fault {}
 
     record Thrown(Throwable cause) implements Fault {}
 
@@ -19,17 +25,18 @@ public sealed interface Fault {
 
     record AtAddress(Address address, String subject, Fault fault) implements Fault {}
 
-    // --- [TEXT]
-
     default String text() {
         return switch (this) {
             case Refused(var reason) -> reason;
-            case Invalid(var noun, var value, var reason) -> "%s `%s` %s".formatted(noun, value, reason);
+            case Invalid(var noun, var value, var reason) ->
+                    "%s `%s` %s".formatted(noun, value, reason);
+            case Exceeded(var noun, var bound, var unit) ->
+                    "%s exceeds %s %s".formatted(noun, bound, unit);
+            case Mismatch(var wanted, var present) ->
+                    "wants `%s`, keeps `%s`".formatted(wanted, present);
             case Thrown(var cause) ->
-                    Objects.requireNonNullElseGet(cause.getMessage(), cause::toString)
+                    StringUtils.stripToEmpty(cause.getMessage())
                             .lines()
-                            .map(String::strip)
-                            .filter(Predicate.not(String::isEmpty))
                             .findFirst()
                             .orElseGet(cause::toString);
             case Within(var noun, var value, var fault) ->

@@ -16,58 +16,57 @@ import util.CollectionUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record Stub(Address address, String name, List<Address> slots) {
+public record Stub(Address address, String name, Optional<String> effect, List<Address> slots) {
     private static final long STRIDE = 0x10L;
 
     private record Pointed(Function external, List<Address> slots) {}
 
-    // --- [DISCOVERY]
-
-    public static List<Stub> of(Program program, Layout layout) {
+    public static List<Stub> of(Program program, Layout layout, Map<String, String> effects) {
         Stream<Stub> thunks =
                 Functions.internal(program)
                         .filter(Function::isThunk)
-                        .flatMap(thunk ->
-                                switch (Functions.thunked(thunk)) {
-                                    case Function external when external.isExternal() ->
-                                            Stream.of(new Stub(thunk.getEntryPoint(), external.getName(), List.of()));
-                                    case Function _ -> Stream.<Stub>empty();
-                                });
+                        .filter(thunk -> Functions.thunked(thunk).isExternal())
+                        .map(thunk -> stub(thunk.getEntryPoint(), thunk, List.of(), effects));
         Stream<Pointed> pointed =
                 CollectionUtils.asStream(program.getFunctionManager().getExternalFunctions())
-                        .map(external ->
-                                new Pointed(
-                                        external,
-                                        CollectionUtils.asStream(
-                                                        program.getReferenceManager()
-                                                                .getReferencesTo(external.getEntryPoint()))
-                                                .map(Reference::getFromAddress)
-                                                .map(program.getListing()::getDataAt)
-                                                .filter(Objects::nonNull)
-                                                .filter(Data::isPointer)
-                                                .map(Data::getAddress)
-                                                .toList()))
+                        .map(external -> new Pointed(external, slots(external)))
                         .filter(external -> !external.slots().isEmpty());
-        return Stream.concat(
-                        thunks,
-                        Streams.mapWithIndex(
-                                pointed,
-                                (external, index) ->
-                                        new Stub(
-                                                layout.traps().add(index * STRIDE),
-                                                external.external().getName(),
-                                                external.slots())))
+        Stream<Stub> traps =
+                Streams.mapWithIndex(
+                        pointed,
+                        (each, index) ->
+                                stub(
+                                        layout.traps().add(index * STRIDE),
+                                        each.external(),
+                                        each.slots(),
+                                        effects));
+        return Stream.concat(thunks, traps).toList();
+    }
+
+    private static Stub stub(
+            Address address, Function function, List<Address> slots, Map<String, String> effects) {
+        String name = Functions.thunked(function).getName();
+        return new Stub(address, name, Optional.ofNullable(effects.get(name)), slots);
+    }
+
+    private static List<Address> slots(Function external) {
+        Program program = external.getProgram();
+        return CollectionUtils.asStream(
+                        program.getReferenceManager().getReferencesTo(external.getEntryPoint()))
+                .map(Reference::getFromAddress)
+                .map(program.getListing()::getDataAt)
+                .filter(Objects::nonNull)
+                .filter(Data::isPointer)
+                .map(Data::getAddress)
                 .toList();
     }
 
-    // --- [ROWS]
-
-    public String row(Map<String, String> effects) {
+    public String row() {
         return Stream.concat(
                         Stream.of(
                                 address.toString(),
                                 name,
-                                effects.containsKey(name) ? "requested" : "fallback"),
+                                effect.isPresent() ? "requested" : "fallback"),
                         slots.stream().map(slot -> "slot=" + slot))
                 .collect(Collectors.joining(" "));
     }

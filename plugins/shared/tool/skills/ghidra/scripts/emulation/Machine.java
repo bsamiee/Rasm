@@ -2,9 +2,11 @@ package emulation;
 
 import module java.base;
 
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 
 import ghidra.pcode.emu.BytesPcodeThread;
+import ghidra.pcode.emu.EmulatorUtilities;
 import ghidra.pcode.emu.PcodeEmulator;
 import ghidra.pcode.emu.PcodeThread;
 import ghidra.pcode.emu.SleighInstructionDecoder;
@@ -15,6 +17,7 @@ import ghidra.pcode.exec.SuspendedPcodeExecutionException;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.lang.InstructionBlock;
 import ghidra.program.model.lang.Language;
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.Program;
 
@@ -26,29 +29,24 @@ public final class Machine extends PcodeEmulator {
     private final Program program;
     private final Layout layout;
     private final Convention convention;
+    private final Recorder.InstructionCache cache;
     private final Recorder recorder;
 
-    public Machine(
-            Program program,
-            Layout layout,
-            Convention convention,
-            List<Stub> stubs,
-            Map<String, String> effects) {
-        var recorder = new Recorder(program, Maps.uniqueIndex(stubs, Stub::address), convention);
+    public Machine(Program program, Layout layout, Convention convention, List<Stub> stubs) {
+        var cache = new Recorder.InstructionCache();
+        var recorder =
+                new Recorder(program, Maps.uniqueIndex(stubs, Stub::address), convention, cache);
         this.program = program;
         this.layout = layout;
         this.convention = convention;
+        this.cache = cache;
         this.recorder = recorder;
         super(program.getLanguage(), recorder);
+        int pointer = program.getDefaultPointerSize();
         stubs.forEach(stub -> {
-            inject(stub.address(), convention.stub(Optional.ofNullable(effects.get(stub.name()))));
-            stub.slots()
-                    .forEach(slot ->
-                            getSharedState()
-                                    .setBigInteger(
-                                            slot,
-                                            program.getDefaultPointerSize(),
-                                            stub.address().getOffsetAsBigInteger()));
+            inject(stub.address(), convention.stub(stub.effect()));
+            BigInteger target = stub.address().getOffsetAsBigInteger();
+            stub.slots().forEach(slot -> getSharedState().setBigInteger(slot, pointer, target));
         });
         addBreakpoint(layout.sentinel(), "1:1");
     }
@@ -61,16 +59,16 @@ public final class Machine extends PcodeEmulator {
             @Override
             protected SleighInstructionDecoder createInstructionDecoder(
                     PcodeExecutorState<byte[]> sharedState) {
-                return new CachingDecoder(
-                        Machine.this.getLanguage(), sharedState, recorder.cache());
+                return new CachingDecoder(Machine.this.getLanguage(), sharedState, cache);
             }
         };
     }
 
     private static final class CachingDecoder extends SleighInstructionDecoder {
-        private final InstructionCache cache;
+        private final Recorder.InstructionCache cache;
 
-        CachingDecoder(Language language, PcodeExecutorState<?> state, InstructionCache cache) {
+        CachingDecoder(
+                Language language, PcodeExecutorState<?> state, Recorder.InstructionCache cache) {
             super(language, state);
             this.cache = cache;
         }
@@ -93,33 +91,29 @@ public final class Machine extends PcodeEmulator {
 
     // --- [RUNS]
 
-    public Trace run(Launch launch) {
-        Address entry = launch.target().entry();
-        PcodeThread<byte[]> thread = newThread(launch.id());
+    public Trace run(Plan.Run run, long budget) {
+        PcodeThread<byte[]> thread = newThread(run.id());
+        EmulatorUtilities.initializeRegisters(thread, program, run.entry());
         thread.getExecutor().executeSleigh(convention.enter(layout));
-        launch.state()
-                .registers()
+        run.registers()
                 .forEach((register, value) ->
                         thread.getState().setRegisterValue(new RegisterValue(register, value)));
-        launch.state().memory().forEach(getSharedState()::setConcrete);
-        thread.overrideCounter(entry);
-        thread.overrideContext(program.getProgramContext().getDisassemblyContext(entry));
-        recorder.begin(launch.target().steps());
+        run.memory().forEach(getSharedState()::setConcrete);
+        recorder.begin(budget);
         Trace.Stop stop = execute(thread);
-        return new Trace(
-                launch.id(),
-                stop,
-                recorder.steps(),
-                thread.getCounter(),
+        List<Register> inspected =
+                run.results().isEmpty() ? List.of(convention.result()) : run.results();
+        ImmutableMap<Register, BigInteger> results =
                 Maps.toMap(
-                        launch.probe().results(),
-                        register -> thread.getState().inspectRegisterValue(register).getUnsignedValue()),
-                Maps.toMap(
-                        launch.probe().reads().keySet(),
-                        address ->
-                                getSharedState()
-                                        .inspectConcrete(address, launch.probe().reads().get(address))),
-                recorder.run());
+                        inspected,
+                        register ->
+                                thread.getState()
+                                        .inspectRegisterValue(register)
+                                        .getUnsignedValue());
+        ImmutableMap<Address, byte[]> reads =
+                ImmutableMap.copyOf(
+                        Maps.transformEntries(run.reads(), getSharedState()::inspectConcrete));
+        return new Trace(run.id(), stop, thread.getCounter(), results, reads, recorder.activity());
     }
 
     private Trace.Stop execute(PcodeThread<byte[]> thread) {

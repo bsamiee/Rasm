@@ -20,6 +20,7 @@ import ghidra.program.model.listing.Program;
 import ghidra.program.model.listing.Variable;
 import ghidra.program.model.pcode.HighFunctionDBUtil;
 import ghidra.program.model.pcode.HighSymbol;
+import ghidra.program.model.pcode.LocalSymbolMap;
 import ghidra.program.model.symbol.Namespace;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
@@ -30,7 +31,7 @@ import ghidra.util.exception.InvalidInputException;
 import ghidra.util.exception.UsrException;
 
 import headless.Fault;
-import headless.Outcome;
+import headless.ReportScript.Outcome;
 import headless.Result;
 import headless.Script;
 
@@ -51,58 +52,44 @@ public final class Edits {
         LABELED,
         TYPED,
         REMOVED,
-        RENAMED,
-        REJECTED;
+        RENAMED;
 
-        private final String step = name().toLowerCase(Locale.ROOT);
-
-        Stream<Outcome<Status>> of(Address address, Result<String> result) {
-            return switch (result) {
-                case Result.Success(var text) -> Stream.of(new Outcome<>(this, address + " " + text));
-                case Result.Failure(var faults) ->
-                        faults.stream()
-                                .map(fault ->
-                                        new Outcome<>(
-                                                REJECTED, new Fault.AtAddress(address, step, fault).text()));
-            };
+        private Result<Outcome<Status>> of(Address address, Result<String> result) {
+            return result.<Outcome<Status>>map(text -> new Outcome<>(this, address + " " + text))
+                    .mapFaults(fault ->
+                            new Fault.AtAddress(address, name().toLowerCase(Locale.ROOT), fault));
         }
     }
 
     // --- [NAMES]
 
-    public Stream<Outcome<Status>> name(Row row) {
-        Result<Namespace> namespace =
-                Result.attempt(
-                        () -> {
-                            Namespace created =
-                                    NamespaceUtils.createNamespaceHierarchy(
-                                            row.namespace().orElse(null),
-                                            null,
-                                            program,
-                                            SourceType.USER_DEFINED);
-                            return created.getSymbol().getSymbolType().equals(SymbolType.NAMESPACE)
-                                    ? NamespaceUtils.convertNamespaceToClass(created)
-                                    : created;
-                        },
-                        UsrException.class);
+    public Result<Outcome<Status>> name(Row row) {
         return switch (row) {
             case Row.Label label ->
                     Status.LABELED.of(
                             label.address(),
-                            namespace.flatMap(parent ->
-                                    Result.attempt(() -> label(label, parent), UsrException.class)));
+                            Result.attempt(() -> place(label), UsrException.class));
             case Row.Procedure procedure ->
                     Status.NAMED.of(
                             procedure.address(),
-                            namespace.flatMap(parent ->
-                                    Result.attempt(() -> function(procedure, parent), UsrException.class)));
+                            Result.attempt(() -> place(procedure), UsrException.class));
         };
     }
 
-    private String label(Row.Label row, Namespace namespace) throws InvalidInputException {
+    private Namespace namespace(Row row) throws UsrException {
+        Namespace created =
+                NamespaceUtils.createNamespaceHierarchy(
+                        row.namespace().orElse(null), null, program, SourceType.USER_DEFINED);
+        return created.getSymbol().getSymbolType().equals(SymbolType.NAMESPACE)
+                ? NamespaceUtils.convertNamespaceToClass(created)
+                : created;
+    }
+
+    private String place(Row.Label row) throws UsrException {
         Symbol label =
                 program.getSymbolTable()
-                        .createLabel(row.address(), row.name(), namespace, SourceType.USER_DEFINED);
+                        .createLabel(
+                                row.address(), row.name(), namespace(row), SourceType.USER_DEFINED);
         label.setPrimary();
         row.comment()
                 .ifPresent(text ->
@@ -110,115 +97,103 @@ public final class Edits {
         return label.getName(true);
     }
 
-    private String function(Row.Procedure row, Namespace namespace) throws UsrException {
+    private String place(Row.Procedure row) throws UsrException {
+        var api = new FlatProgramAPI(program, Script.MONITOR.get());
         Function function =
-                Optional.ofNullable(program.getFunctionManager().getFunctionAt(row.address()))
-                        .or(() ->
-                                Optional.ofNullable(
-                                        new FlatProgramAPI(program, Script.MONITOR.get())
-                                                .createFunction(row.address(), null)))
+                Optional.ofNullable(api.getFunctionAt(row.address()))
+                        .or(() -> Optional.ofNullable(api.createFunction(row.address(), null)))
                         .orElseThrow(() ->
-                                new InvalidInputException("No function starts or disassembles here"));
-        if (row.namespace().isPresent()) {
-            function.setParentNamespace(namespace);
-        }
-        if (row.name().orElse(null) instanceof String name) {
-            function.setName(name, SourceType.USER_DEFINED);
-        }
+                                new InvalidInputException(
+                                        "No function starts or disassembles here"));
+        Symbol symbol = function.getSymbol();
+        symbol.setNameAndNamespace(
+                row.name().orElseGet(symbol::getName),
+                row.namespace().isPresent() ? namespace(row) : function.getParentNamespace(),
+                row.name().isPresent() ? SourceType.USER_DEFINED : symbol.getSource());
         row.comment().ifPresent(function::setComment);
         return function.getName(true);
     }
 
-    // --- [PROTOTYPES]
+    // --- [SIGNATURES]
 
-    public Stream<Outcome<Status>> type(Row.Procedure row) {
-        return Stream.ofNullable(program.getFunctionManager().getFunctionAt(row.address()))
-                .flatMap(function ->
-                        row.prototype().stream()
-                                .flatMap(prototype ->
-                                        Status.TYPED.of(row.address(), typed(function, prototype))));
+    public Stream<Result<Outcome<Status>>> type(Function function, Row.Procedure row) {
+        Address address = row.address();
+        return Stream.concat(
+                row.prototype().stream()
+                        .map(prototype -> Status.TYPED.of(address, typed(function, prototype))),
+                row.locals(Row.Removal.class)
+                        .flatMap(removal -> removed(function, removal))
+                        .map(result -> Status.REMOVED.of(address, result)));
     }
 
     private Result<String> typed(Function function, String prototype) {
+        String spaced = prototype.replace("*", "* ");
         return Result.<FunctionDefinitionDataType>attempt(
-                        () -> CParserUtils.parseSignature(
-                                null, program, prototype.replace("*", "* "), false),
+                        () -> CParserUtils.parseSignature(null, program, spaced, false),
                         ParseException.class,
                         TokenMgrError.class)
-                .flatMap(definition ->
-                        Result.ofNullable(
-                                definition,
-                                () -> new Fault.Refused("holds no function name")))
+                .flatMap(parsed ->
+                        Result.ofNullable(parsed, new Fault.Refused("holds no function name")))
                 .mapFaults(fault -> new Fault.Within("Prototype", prototype, fault))
-                .flatMap(definition -> {
-                    var command =
-                            new ApplyFunctionSignatureCmd(
-                                    function.getEntryPoint(),
-                                    definition,
-                                    SourceType.USER_DEFINED,
-                                    false,
-                                    false,
-                                    DataTypeConflictHandler.DEFAULT_HANDLER,
-                                    FunctionRenameOption.NO_CHANGE);
-                    return Result.cond(
-                            command.applyTo(program, Script.MONITOR.get()),
-                            () -> function.getPrototypeString(true, false),
-                            () -> new Fault.Refused(command.getStatusMsg()));
-                });
+                .flatMap(definition -> apply(function, definition));
+    }
+
+    private Result<String> apply(Function function, FunctionDefinitionDataType definition) {
+        var command =
+                new ApplyFunctionSignatureCmd(
+                        function.getEntryPoint(),
+                        definition,
+                        SourceType.USER_DEFINED,
+                        false,
+                        false,
+                        DataTypeConflictHandler.DEFAULT_HANDLER,
+                        FunctionRenameOption.NO_CHANGE);
+        return command.applyTo(program, Script.MONITOR.get())
+                ? new Result.Success<>(function.getPrototypeString(true, false))
+                : new Result.Failure<>(new Fault.Refused(command.getStatusMsg()));
+    }
+
+    private static Stream<Result<String>> removed(Function function, Row.Removal removal) {
+        List<Variable> matched =
+                List.of(
+                        function.getLocalVariables(
+                                variable -> removal.matcher().test(variable.getName())));
+        List<String> names = matched.stream().map(Variable::getName).toList();
+        matched.forEach(function::removeVariable);
+        return names.isEmpty()
+                ? Stream.of(
+                        new Result.Failure<>(
+                                new Fault.Invalid(
+                                        "Local", removal.local(), "matches no stored local")))
+                : names.stream().map(Result.Success::new);
     }
 
     // --- [LOCALS]
 
-    public Stream<Outcome<Status>> remove(Row.Procedure row) {
-        return Stream.ofNullable(program.getFunctionManager().getFunctionAt(row.address()))
-                .flatMap(function ->
-                        row.removals()
-                                .flatMap(removal -> removed(function, removal))
-                                .flatMap(result -> Status.REMOVED.of(row.address(), result)));
-    }
-
-    private static Stream<Result<String>> removed(Function function, Local.Removal removal) {
-        List<Variable> matched =
-                List.of(
-                        function.getLocalVariables(variable ->
-                                removal.matcher().test(variable.getName())));
-        matched.forEach(function::removeVariable);
-        return matched.isEmpty()
-                ? Stream.of(
-                        new Result.Failure<>(
-                                new Fault.Invalid("Local", removal.local(), "matches no stored local")))
-                : matched.stream().<Result<String>>map(variable -> new Result.Success<>(variable.getName()));
-    }
-
-    public Stream<Outcome<Status>> rename(Row.Procedure row, Result<Map<String, HighSymbol>> symbols) {
-        return row.renames()
-                .flatMap(rename ->
-                        Status.RENAMED.of(
-                                row.address(),
-                                symbols.flatMap(found ->
-                                                Result.ofNullable(
-                                                        found.get(rename.local()),
-                                                        () -> new Fault.Invalid(
-                                                                "Local",
-                                                                rename.local(),
-                                                                "matches no decompiled local")))
-                                        .flatMap(symbol -> retype(symbol, rename))));
-    }
-
-    private Result<String> retype(HighSymbol symbol, Local.Rename rename) {
+    public Result<Outcome<Status>> rename(LocalSymbolMap symbols, Row.Rename rename) {
+        Result<HighSymbol> symbol =
+                Result.ofNullable(
+                        symbols.getNameToSymbolMap().get(rename.local()),
+                        new Fault.Invalid("Local", rename.local(), "matches no decompiled local"));
         Result<Optional<DataType>> type =
-                rename.type()
-                        .map(text ->
-                                Result.attempt(() -> parser.parse(text), UsrException.class)
-                                        .map(Optional::of))
-                        .orElseGet(() -> new Result.Success<>(Optional.empty()));
-        return type.flatMap(found ->
-                Result.attempt(
-                        () -> {
-                            HighFunctionDBUtil.updateDBVariable(
-                                    symbol, rename.name(), found.orElse(null), SourceType.USER_DEFINED);
-                            return rename.text();
-                        },
-                        UsrException.class));
+                Result.traverse(
+                        rename.type(),
+                        text -> Result.attempt(() -> parser.parse(text), UsrException.class));
+        Result<String> renamed =
+                symbol.zip(type, (found, parsed) -> update(found, parsed, rename))
+                        .flatMap(updated -> updated);
+        Address entry = symbols.getHighFunction().getFunction().getEntryPoint();
+        return Status.RENAMED.of(entry, renamed);
+    }
+
+    private static Result<String> update(
+            HighSymbol symbol, Optional<DataType> type, Row.Rename rename) {
+        return Result.attempt(
+                () -> {
+                    HighFunctionDBUtil.updateDBVariable(
+                            symbol, rename.name(), type.orElse(null), SourceType.USER_DEFINED);
+                    return rename.text();
+                },
+                UsrException.class);
     }
 }

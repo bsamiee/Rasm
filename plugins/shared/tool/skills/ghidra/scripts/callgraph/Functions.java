@@ -3,11 +3,15 @@ package callgraph;
 import module java.base;
 
 import com.google.common.collect.ImmutableSetMultimap;
+import com.google.common.collect.Streams;
+import com.google.common.graph.Traverser;
 
+import ghidra.program.model.data.StringDataInstance;
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.Reference;
+import ghidra.program.util.DefinedDataIterator;
 
 import headless.Script;
 
@@ -37,6 +41,10 @@ public final class Functions {
         return !function.isExternal() && !isForwarder(function);
     }
 
+    public static List<String> names(Stream<Function> functions) {
+        return functions.sorted(BY_ENTRY).map(function -> function.getName(true)).toList();
+    }
+
     // --- [TARGETS]
 
     public static Function thunked(Function function) {
@@ -61,21 +69,19 @@ public final class Functions {
 
     // --- [NEIGHBORS]
 
+    public static Stream<Function> calling(Function function) {
+        return function.getCallingFunctions(Script.MONITOR.get()).stream();
+    }
+
+    private static List<Function> forwarders(Function function) {
+        return Stream.concat(thunks(function), calling(function).filter(Functions::isForwarder))
+                .toList();
+    }
+
     public static Stream<Function> callers(Function function) {
-        Set<Function> seen = new HashSet<>();
-        return Stream.iterate(
-                        List.of(function),
-                        Predicate.not(List::isEmpty),
-                        level ->
-                                level.stream()
-                                        .filter(each -> each.equals(function) || isForwarder(each))
-                                        .flatMap(each -> Stream.concat(Stream.of(each), thunks(each)))
-                                        .filter(seen::add)
-                                        .flatMap(each ->
-                                                each.getCallingFunctions(Script.MONITOR.get()).stream())
-                                        .toList())
-                .skip(1)
-                .flatMap(List::stream)
+        return Streams.stream(
+                        Traverser.<Function>forGraph(Functions::forwarders).breadthFirst(function))
+                .flatMap(Functions::calling)
                 .filter(Predicate.not(Functions::isForwarder))
                 .distinct();
     }
@@ -93,16 +99,21 @@ public final class Functions {
                                 caller -> caller, Functions::callees));
     }
 
-    // --- [REFERRERS]
+    // --- [STRINGS]
+
+    public static Stream<Data> strings(Program program) {
+        return CollectionUtils.asStream(
+                DefinedDataIterator.byDataInstance(program, StringDataInstance::isString));
+    }
 
     public static Stream<Function> referrers(Data data) {
         Program program = data.getProgram();
-        return Stream.concat(
-                        Stream.of(data),
-                        CollectionUtils.asStream(data.getReferenceIteratorTo())
-                                .map(Reference::getFromAddress)
-                                .map(program.getListing()::getDataContaining)
-                                .filter(Objects::nonNull))
+        Stream<Data> structs =
+                CollectionUtils.asStream(data.getReferenceIteratorTo())
+                        .map(Reference::getFromAddress)
+                        .map(program.getListing()::getDataContaining)
+                        .filter(Objects::nonNull);
+        return Stream.concat(Stream.of(data), structs)
                 .map(Data::getReferenceIteratorTo)
                 .flatMap(CollectionUtils::asStream)
                 .map(Reference::getFromAddress)

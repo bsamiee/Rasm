@@ -8,18 +8,15 @@ import ghidra.util.NumericUtilities;
 
 import headless.Fault;
 
-import util.CollectionUtils;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public record Trace(
         String id,
         Trace.Stop stop,
-        long steps,
         Address counter,
         Map<Register, BigInteger> results,
         Map<Address, byte[]> reads,
-        Recorder.Run activity) {
+        Recorder.Activity activity) {
     public sealed interface Stop {
         record Returned() implements Stop {}
 
@@ -44,7 +41,9 @@ public record Trace(
             case RUNS -> Stream.of(run());
             case CALLS ->
                     activity.calls().stream()
-                            .map(call -> "%s %s %s from %s".formatted(id, call.step(), call.stub(), call.from()));
+                            .map(call ->
+                                    "%s %s %s from %s"
+                                            .formatted(id, call.step(), call.stub(), call.from()));
             case READS ->
                     reads.entrySet().stream()
                             .map(read ->
@@ -52,19 +51,20 @@ public record Trace(
                                             .formatted(
                                                     id,
                                                     read.getKey(),
-                                                    NumericUtilities.convertBytesToString(read.getValue())));
-            case EXECUTED -> CollectionUtils.asStream(activity.executed()).map(range -> id + " " + range);
-            case UNINITIALIZED ->
-                    CollectionUtils.asStream(activity.uninitialized()).map(range -> id + " " + range);
+                                                    NumericUtilities.convertBytesToString(
+                                                            read.getValue())));
+            case EXECUTED -> activity.executed().stream().map(range -> id + " " + range);
+            case UNINITIALIZED -> activity.uninitialized().stream().map(range -> id + " " + range);
             case USEROPS ->
                     activity.userops().entrySet().stream()
                             .map(userop ->
-                                    "%s %s count=%s".formatted(id, userop.getElement(), userop.getCount()));
+                                    "%s %s count=%s"
+                                            .formatted(id, userop.getElement(), userop.getCount()));
         };
     }
 
     private String run() {
-        String where = "steps=%s pc=%s".formatted(steps, counter);
+        String where = "steps=%s pc=%s".formatted(activity.steps(), counter);
         String outcome =
                 switch (stop) {
                     case Stop.Returned _ -> "returned " + where;
@@ -74,7 +74,11 @@ public record Trace(
         return Stream.concat(
                         Stream.of(id, outcome),
                         results.entrySet().stream()
-                                .map(result -> "%s=%#x".formatted(result.getKey().getName(), result.getValue())))
+                                .map(result ->
+                                        "%s=%#x"
+                                                .formatted(
+                                                        result.getKey().getName(),
+                                                        result.getValue())))
                 .collect(Collectors.joining(" "));
     }
 }

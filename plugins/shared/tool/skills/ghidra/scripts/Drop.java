@@ -3,14 +3,11 @@ import module java.base;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeManager;
 
-import headless.Outcome;
-import headless.Report;
-import headless.Script;
-import headless.Usage;
+import headless.ReportScript;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Drop extends Script {
+public class Drop extends ReportScript {
     enum Removal {
         REMOVED,
         KEPT,
@@ -18,24 +15,24 @@ public class Drop extends Script {
     }
 
     @Override
-    protected String body() throws IOException {
-        var usage = new Usage(getScriptName(), "report", "<path>...");
-        Usage.Operands operands = usage.split(getScriptArgs());
-        List<String> paths = usage.value(Usage.nonEmpty(operands.rest(), "data type path"));
-        DataTypeManager types = currentProgram.getDataTypeManager();
-        List<Outcome<Removal>> removals = paths.stream().map(path -> drop(types, path)).toList();
-        return new Report(currentProgram, Report.Section.byStatus(Removal.class, removals), paths)
-                .write(operands.out());
+    protected String form() {
+        return "<out> <path>...";
     }
 
-    // --- [REMOVALS]
+    @Override
+    protected List<Section> sections(List<String> operands) {
+        DataTypeManager types = currentProgram.getDataTypeManager();
+        List<Outcome<Removal>> removals =
+                nonEmpty(operands, "data type path").stream()
+                        .map(path -> new Outcome<>(drop(types, path), path))
+                        .toList();
+        return Section.byStatus(Removal.class, removals).toList();
+    }
 
-    private static Outcome<Removal> drop(DataTypeManager types, String path) {
-        return new Outcome<>(
-                switch (types.getDataType(path)) {
-                    case null -> Removal.ABSENT;
-                    case DataType type -> types.remove(type) ? Removal.REMOVED : Removal.KEPT;
-                },
-                path);
+    private static Removal drop(DataTypeManager types, String path) {
+        return switch (types.getDataType(path)) {
+            case null -> Removal.ABSENT;
+            case DataType type -> types.remove(type) ? Removal.REMOVED : Removal.KEPT;
+        };
     }
 }

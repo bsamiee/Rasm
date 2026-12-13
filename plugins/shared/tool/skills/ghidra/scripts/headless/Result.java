@@ -2,7 +2,12 @@ package headless;
 
 import module java.base;
 
+import com.google.common.collect.ImmutableListMultimap;
+import com.google.common.collect.Iterables;
+import com.google.common.collect.Maps;
+
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.commons.lang3.function.TriFunction;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -20,29 +25,20 @@ public sealed interface Result<T> {
         }
     }
 
-    @FunctionalInterface
-    interface Combine3<A, B, C, R> {
-        R apply(A a, B b, C c);
-    }
-
-    @FunctionalInterface
-    interface Combine4<A, B, C, D, R> {
-        R apply(A a, B b, C c, D d);
-    }
+    record Parts<T>(List<T> values, List<Fault> faults) {}
 
     // --- [CONSTRUCTORS]
 
-    static <T> Result<T> ofNullable(T value, Supplier<? extends Fault> absent) {
-        return value == null ? new Failure<>(absent.get()) : new Success<>(value);
+    static <T> Result<T> of(Optional<T> value, Fault absent) {
+        return value.<Result<T>>map(Success::new).orElseGet(() -> new Failure<>(absent));
     }
 
-    static <T> Result<T> of(Optional<? extends T> value, Supplier<? extends Fault> absent) {
-        return ofNullable(value.orElse(null), absent);
+    static <T> Result<T> ofNullable(T value, Fault absent) {
+        return of(Optional.ofNullable(value), absent);
     }
 
-    static <T> Result<T> cond(
-            boolean test, Supplier<? extends T> value, Supplier<? extends Fault> fault) {
-        return test ? new Success<>(value.get()) : new Failure<>(fault.get());
+    static <T> Result<T> cond(boolean test, Supplier<? extends T> value, Fault fault) {
+        return test ? new Success<>(value.get()) : new Failure<>(fault);
     }
 
     @SafeVarargs
@@ -57,33 +53,40 @@ public sealed interface Result<T> {
         }
     }
 
-    static <T> Result<List<T>> all(Stream<? extends Result<T>> results) {
+    // --- [COLLECTIONS]
+
+    static <T> Parts<T> partition(Stream<Result<T>> results) {
         return results.collect(
                 Collectors.teeing(
                         Collectors.flatMapping(Result::values, Collectors.toUnmodifiableList()),
                         Collectors.flatMapping(Result::faults, Collectors.toUnmodifiableList()),
-                        (values, faults) ->
-                                faults.isEmpty() ? new Success<>(values) : new Failure<>(faults)));
+                        Parts::new));
     }
 
-    static <A, B, C, R> Result<R> zip(
-            Result<A> a,
-            Result<B> b,
-            Result<C> c,
-            Combine3<? super A, ? super B, ? super C, ? extends R> combine) {
-        return a.<B, Function<C, R>>zip(b, (x, y) -> z -> combine.apply(x, y, z))
-                .zip(c, Function::apply);
+    static <T> Result<List<T>> all(Stream<Result<T>> results) {
+        Parts<T> parts = partition(results);
+        return parts.faults().isEmpty()
+                ? new Success<>(parts.values())
+                : new Failure<>(parts.faults());
     }
 
-    static <A, B, C, D, R> Result<R> zip(
-            Result<A> a,
-            Result<B> b,
-            Result<C> c,
-            Result<D> d,
-            Combine4<? super A, ? super B, ? super C, ? super D, ? extends R> combine) {
-        return Result.<A, B, C, Function<D, R>>zip(
-                        a, b, c, (x, y, z) -> w -> combine.apply(x, y, z, w))
-                .zip(d, Function::apply);
+    static <T, K, V> Result<Map<K, V>> keyed(
+            String noun, Stream<T> items, Function<T, K> key, Function<T, V> value) {
+        ImmutableListMultimap<K, V> grouped =
+                items.collect(ImmutableListMultimap.toImmutableListMultimap(key, value));
+        List<Fault> repeated =
+                grouped.asMap().entrySet().stream()
+                        .filter(entry -> entry.getValue().size() > 1)
+                        .<Fault>map(entry -> new Fault.Invalid(noun, entry.getKey(), "repeats"))
+                        .toList();
+        return repeated.isEmpty()
+                ? new Success<>(Maps.transformValues(grouped.asMap(), Iterables::getOnlyElement))
+                : new Failure<>(repeated);
+    }
+
+    static <A, B> Result<Optional<B>> traverse(Optional<A> value, Function<A, Result<B>> mapper) {
+        return value.map(each -> mapper.apply(each).<Optional<B>>map(Optional::of))
+                .orElseGet(() -> new Success<>(Optional.empty()));
     }
 
     // --- [COMBINATORS]
@@ -115,16 +118,22 @@ public sealed interface Result<T> {
         };
     }
 
+    static <A, B, C, R> Result<R> zip(
+            Result<A> a, Result<B> b, Result<C> c, TriFunction<A, B, C, R> combine) {
+        return a.<B, Function<C, R>>zip(b, (x, y) -> z -> combine.apply(x, y, z))
+                .zip(c, Function::apply);
+    }
+
     // --- [PROJECTIONS]
 
-    default Stream<T> values() {
+    private Stream<T> values() {
         return switch (this) {
             case Success(var value) -> Stream.of(value);
             case Failure<T> _ -> Stream.empty();
         };
     }
 
-    default Stream<Fault> faults() {
+    private Stream<Fault> faults() {
         return switch (this) {
             case Success<T> _ -> Stream.empty();
             case Failure(var faults) -> faults.stream();

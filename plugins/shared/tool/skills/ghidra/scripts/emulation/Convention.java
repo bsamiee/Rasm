@@ -2,13 +2,13 @@ package emulation;
 
 import module java.base;
 
-import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.lang.CompilerSpec;
 import ghidra.program.model.lang.PrototypeModel;
 import ghidra.program.model.lang.Register;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.pcode.PcodeOp;
+import ghidra.program.model.pcode.Varnode;
 
 import headless.Fault;
 import headless.Result;
@@ -17,99 +17,68 @@ import util.CollectionUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record Convention(Convention.ReturnSlot slot, String stack, int pop, Register result) {
-    public sealed interface ReturnSlot {
-        record InRegister(Register register) implements ReturnSlot {}
-
-        record OnStack(AddressSpace space, int size) implements ReturnSlot {}
-    }
-
-    // --- [DERIVATION]
-
+public record Convention(
+        String target, int size, int pushed, String stack, int pop, Register result) {
     public static Result<Convention> of(Program program) {
         CompilerSpec spec = program.getCompilerSpec();
         PrototypeModel model = spec.getDefaultCallingConvention();
-        Register result =
-                model.getStorageLocations(
-                                program,
-                                new DataType[] {program.getDataTypeManager().getPointer(null)},
-                                false,
-                                false)[0]
-                        .getRegister();
-        return Result.of(
+        DataType[] returned = {program.getDataTypeManager().getPointer(null)};
+        Result<Register> result =
+                Result.ofNullable(
+                        model.getStorageLocations(program, returned, false, false)[0].getRegister(),
+                        refusal(program, "returns pointers in no register"));
+        Result<PcodeOp> link =
+                Result.of(
                         CollectionUtils.asStream(program.getListing().getInstructions(true))
                                 .filter(instruction -> instruction.getFlowType().isCall())
                                 .flatMap(instruction ->
                                         Arrays.stream(instruction.getPcode())
-                                                .gather(Gatherers.windowSliding(2))
-                                                .filter(pair -> pair.getLast().getOpcode() == PcodeOp.CALL)
-                                                .map(List::getFirst))
-                                .<ReturnSlot>mapMulti((op, slots) -> {
-                                    if (op.getOpcode() == PcodeOp.STORE) {
-                                        slots.accept(
-                                                new ReturnSlot.OnStack(
-                                                        spec.getStackBaseSpace(), op.getInput(2).getSize()));
-                                    } else if (op.getOutput() != null && op.getOutput().isRegister()) {
-                                        slots.accept(
-                                                new ReturnSlot.InRegister(program.getRegister(op.getOutput())));
-                                    }
-                                })
+                                                .gather(Gatherers.windowSliding(2)))
+                                .filter(pair -> pair.getLast().getOpcode() == PcodeOp.CALL)
+                                .map(List::getFirst)
+                                .filter(op ->
+                                        op.getOpcode() == PcodeOp.STORE
+                                                || op.getOutput() instanceof Varnode output
+                                                        && output.isRegister())
                                 .findFirst(),
-                        () -> new Fault.Invalid(
-                                "Program", program.getName(), "holds no call storing its return address"))
-                .map(slot ->
-                        new Convention(
-                                slot,
-                                spec.getStackPointer().getName(),
-                                model.getExtrapop() == PrototypeModel.UNKNOWN_EXTRAPOP
-                                        ? model.getStackshift()
-                                        : model.getExtrapop(),
-                                result));
+                        refusal(program, "holds no call storing its return address"));
+        return link.zip(result, (op, register) -> of(program, op, register));
     }
 
-    // --- [SLOT]
-
-    String target() {
-        return switch (slot) {
-            case ReturnSlot.InRegister(var register) -> register.getName();
-            case ReturnSlot.OnStack(var space, var size) ->
-                    "*[%s]:%s %s".formatted(space.getName(), size, stack);
-        };
+    private static Convention of(Program program, PcodeOp link, Register result) {
+        CompilerSpec spec = program.getCompilerSpec();
+        PrototypeModel model = spec.getDefaultCallingConvention();
+        String stack = spec.getStackPointer().getName();
+        boolean pushes = link.getOpcode() == PcodeOp.STORE;
+        Varnode address = pushes ? link.getInput(2) : link.getOutput();
+        int size = address.getSize();
+        return new Convention(
+                pushes
+                        ? "*[%s]:%s %s".formatted(spec.getStackBaseSpace().getName(), size, stack)
+                        : program.getRegister(address).getName(),
+                size,
+                pushes ? size : 0,
+                stack,
+                model.getExtrapop() == PrototypeModel.UNKNOWN_EXTRAPOP
+                        ? model.getStackshift()
+                        : model.getExtrapop(),
+                result);
     }
 
-    private int size() {
-        return switch (slot) {
-            case ReturnSlot.InRegister(var register) -> register.getMinimumByteSize();
-            case ReturnSlot.OnStack(var _, var size) -> size;
-        };
-    }
-
-    private int push() {
-        return switch (slot) {
-            case ReturnSlot.InRegister _ -> 0;
-            case ReturnSlot.OnStack(var _, var size) -> size;
-        };
+    private static Fault refusal(Program program, String reason) {
+        return new Fault.Invalid("Program", program.getName(), reason);
     }
 
     // --- [SLEIGH]
 
     public String stub(Optional<String> effect) {
+        String body = effect.orElseGet(() -> result.getName() + " = 0;");
         return "%s\nlocal target:%s = %s;\n%s = %s + %s;\nreturn [target];"
-                .formatted(
-                        effect.orElseGet(() -> result.getName() + " = 0;"),
-                        size(),
-                        target(),
-                        stack,
-                        stack,
-                        pop);
+                .formatted(body, size, target, stack, stack, pop);
     }
 
     public String enter(Layout layout) {
-        return "%s = %#x;\n%s = %#x;"
-                .formatted(
-                        stack,
-                        layout.top().getOffset() - push(),
-                        target(),
-                        layout.sentinel().getOffset());
+        long top = layout.top().getOffset() - pushed;
+        return "%s = %#x;\n%s = %#x;".formatted(stack, top, target, layout.sentinel().getOffset());
     }
 }

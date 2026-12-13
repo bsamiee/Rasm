@@ -4,13 +4,9 @@ import callgraph.Functions;
 
 import com.google.common.collect.ImmutableSetMultimap;
 
-import ghidra.program.model.data.StringDataInstance;
 import ghidra.program.model.listing.Function;
-import ghidra.program.util.DefinedDataIterator;
 
-import headless.Report;
-import headless.Script;
-import headless.Usage;
+import headless.ReportScript;
 
 import org.apache.commons.io.FilenameUtils;
 
@@ -18,76 +14,80 @@ import util.CollectionUtils;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Catalog extends Script {
+public class Catalog extends ReportScript {
     @Override
-    protected String body() throws IOException {
-        Path out = new Usage(getScriptName(), "out", "").only(getScriptArgs());
+    protected List<Section> sections(List<String> operands) {
+        none(operands);
         List<Function> functions =
                 Functions.internal(currentProgram).filter(Functions::isDecompilable).toList();
         ImmutableSetMultimap<Function, Function> calls = Functions.calls(functions);
         ImmutableSetMultimap<Function, Function> callers = calls.inverse();
         Stream<Row> strings =
-                CollectionUtils.asStream(
-                                DefinedDataIterator.byDataInstance(
-                                        currentProgram, StringDataInstance::isString))
+                Functions.strings(currentProgram)
                         .map(data ->
                                 Row.named(
-                                        data.getAddress() + " " + data.getDefaultValueRepresentation(),
+                                        data.getAddress()
+                                                + " "
+                                                + data.getDefaultValueRepresentation(),
                                         "functions",
                                         Functions.referrers(data)));
         Stream<Row> imports =
                 CollectionUtils.asStream(currentProgram.getFunctionManager().getExternalFunctions())
                         .map(function ->
                                 Row.named(
-                                        FilenameUtils.getName(
-                                                        function.getExternalLocation().getLibraryName())
-                                                + " "
-                                                + function.getPrototypeString(false, false),
+                                        prototype(function),
                                         "callers",
                                         callers.get(function).stream()));
         Stream<Row> sized =
                 functions.stream()
                         .map(function ->
-                                new Row(
-                                        function.getBody().getNumAddresses(),
-                                        "%s %s size=%s callers=%s callees=%s source=%s"
-                                                .formatted(
-                                                        function.getEntryPoint(),
-                                                        function.getName(true),
-                                                        function.getBody().getNumAddresses(),
-                                                        callers.get(function).size(),
-                                                        calls.get(function).size(),
-                                                        function.getSymbol().getSource())));
-        var report =
-                new Report(
-                        currentProgram,
-                        List.of(
-                                Row.section("STRINGS", strings),
-                                Row.section("IMPORTS", imports),
-                                Row.section("FUNCTIONS", sized)));
-        return report.write(out);
+                                Row.sized(
+                                        function,
+                                        callers.get(function).size(),
+                                        calls.get(function).size()));
+        return List.of(
+                Row.section("STRINGS", strings),
+                Row.section("IMPORTS", imports),
+                Row.section("FUNCTIONS", sized));
     }
 
     // --- [ROWS]
+
+    private static String prototype(Function external) {
+        return FilenameUtils.getName(external.getExternalLocation().getLibraryName())
+                + " "
+                + external.getPrototypeString(false, false);
+    }
 
     private record Row(long rank, String text) {
         static final Comparator<Row> ORDER =
                 Comparator.comparingLong(Row::rank).reversed().thenComparing(Row::text);
 
         static Row named(String subject, String label, Stream<Function> functions) {
-            List<String> names =
-                    functions
-                            .sorted(Functions.BY_ENTRY)
-                            .map(function -> function.getName(true))
-                            .toList();
+            List<String> names = Functions.names(functions);
+            String counted = "%s %s=%s".formatted(subject, label, names.size());
             return new Row(
                     names.size(),
-                    Stream.concat(Stream.of(subject, label + "=" + names.size()), names.stream())
+                    Stream.concat(Stream.of(counted), names.stream())
                             .collect(Collectors.joining(" ")));
         }
 
-        static Report.Section section(String name, Stream<Row> rows) {
-            return Report.Section.rows(name, rows.sorted(ORDER).map(Row::text).toList());
+        static Row sized(Function function, int callers, int callees) {
+            long size = function.getBody().getNumAddresses();
+            return new Row(
+                    size,
+                    "%s %s size=%s callers=%s callees=%s source=%s"
+                            .formatted(
+                                    function.getEntryPoint(),
+                                    function.getName(true),
+                                    size,
+                                    callers,
+                                    callees,
+                                    function.getSymbol().getSource()));
+        }
+
+        static Section section(String name, Stream<Row> rows) {
+            return new Section(name, rows.sorted(ORDER).map(Row::text).toList());
         }
     }
 }

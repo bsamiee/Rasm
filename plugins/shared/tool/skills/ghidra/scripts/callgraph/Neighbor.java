@@ -23,8 +23,6 @@ public record Neighbor(Function function, Neighbor.Role role) {
         }
     }
 
-    // --- [DIRECTIONS]
-
     public enum Direction {
         CALLEE,
         CALLER;
@@ -40,34 +38,41 @@ public record Neighbor(Function function, Neighbor.Role role) {
     // --- [NEIGHBORHOODS]
 
     public static List<Neighbor> around(List<Function> seeds, int callees, int callers) {
-        Set<Function> seen = new HashSet<>(seeds);
-        return Streams.concat(
-                        seeds.stream().map(seed -> new Neighbor(seed, new Role.Seed())),
-                        expand(seeds, Direction.CALLEE, callees, seen),
-                        expand(seeds, Direction.CALLER, callers, seen))
-                .toList();
+        List<Neighbor> origin =
+                seeds.stream().map(seed -> new Neighbor(seed, new Role.Seed())).toList();
+        List<Neighbor> called = expand(origin, seeds, Direction.CALLEE, callees);
+        return expand(called, seeds, Direction.CALLER, callers);
     }
 
-    private static Stream<Neighbor> expand(
-            List<Function> seeds, Direction direction, int depth, Set<Function> seen) {
-        return Streams.mapWithIndex(
-                        Stream.iterate(
-                                        seeds,
-                                        Predicate.not(List::isEmpty),
-                                        frontier ->
-                                                frontier.stream()
-                                                        .flatMap(direction::of)
-                                                        .filter(seen::add)
-                                                        .filter(Functions::isDecompilable)
-                                                        .sorted(Functions.BY_ENTRY)
-                                                        .toList())
-                                .limit(depth + 1L),
-                        (frontier, level) ->
-                                frontier.stream()
-                                        .map(each ->
-                                                new Neighbor(each, new Role.Reached(direction, level)))
-                                        .toList())
-                .skip(1)
-                .flatMap(List::stream);
+    private static List<Neighbor> expand(
+            List<Neighbor> claimed, List<Function> seeds, Direction direction, int depth) {
+        Set<Function> seen =
+                claimed.stream()
+                        .map(Neighbor::function)
+                        .collect(Collectors.toCollection(HashSet::new));
+        Stream<List<Function>> levels =
+                Stream.iterate(
+                        seeds,
+                        Predicate.not(List::isEmpty),
+                        level ->
+                                level.stream()
+                                        .flatMap(direction::of)
+                                        .filter(seen::add)
+                                        .filter(Functions::isDecompilable)
+                                        .sorted(Functions.BY_ENTRY)
+                                        .toList());
+        Stream<Neighbor> reached =
+                Streams.mapWithIndex(
+                                levels.limit(depth + 1L),
+                                (level, index) -> reached(level, direction, index))
+                        .skip(1)
+                        .flatMap(List::stream);
+        return Stream.concat(claimed.stream(), reached).toList();
+    }
+
+    private static List<Neighbor> reached(List<Function> level, Direction direction, long depth) {
+        return level.stream()
+                .map(function -> new Neighbor(function, new Role.Reached(direction, depth)))
+                .toList();
     }
 }

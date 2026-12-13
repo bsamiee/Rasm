@@ -2,9 +2,11 @@ import module java.base;
 
 import callgraph.Functions;
 import callgraph.Selection;
+import callgraph.Selection.Setting;
 
 import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Multimaps;
 
@@ -14,82 +16,58 @@ import decompiler.Decompilation;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
 
-import headless.Fault;
-import headless.Report;
+import headless.ReportScript;
 import headless.Result;
-import headless.Script;
-import headless.Setting;
 
 import objc.MessageStubs;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class CallSites extends Script {
+public class CallSites extends ReportScript {
+    private static final Set<Setting> SETTINGS = EnumSet.of(Setting.TIMEOUT, Setting.PAYLOAD);
+
     @Override
-    protected String body() throws Exception {
-        Selection selection =
-                Selection.parse(
-                        getScriptName(),
-                        EnumSet.of(Setting.TIMEOUT, Setting.PAYLOAD),
-                        currentProgram,
-                        getScriptArgs());
+    protected String form() {
+        return "<out> " + Selection.form(SETTINGS);
+    }
+
+    @Override
+    protected List<Section> sections(List<String> operands) throws Exception {
+        Selection selection = value(Selection.parse(SETTINGS, currentProgram, operands));
         List<Function> targets =
                 selection.seeds().stream().map(Functions::thunked).distinct().toList();
         ImmutableListMultimap<Address, Call.Callee> callees =
                 Multimaps.index(
                         targets.stream().flatMap(CallSites::callees).iterator(),
                         callee -> callee.function().getEntryPoint());
-        ImmutableMap<Function, List<Function>> callers =
-                Maps.toMap(targets, target -> Functions.callers(target).toList());
-        Result<ImmutableMap<Function, Result<List<Result<Call>>>>> decompiled =
+        ImmutableSetMultimap<Function, Function> callers =
+                targets.stream()
+                        .collect(
+                                ImmutableSetMultimap.flatteningToImmutableSetMultimap(
+                                        target -> target, Functions::callers));
+        Result.Parts<List<Result<Call>>> decompiled =
                 Decompilation.run(
                         currentProgram,
-                        callers.values().stream().flatMap(List::stream).distinct().toList(),
+                        Maps.toMap(
+                                ImmutableSet.copyOf(callers.values()),
+                                caller -> caller.getName(true)),
                         selection.limits(),
                         results -> Call.read(results, callees));
-        List<Result<Call>> results =
-                decompiled.values()
-                        .flatMap(all -> all.entrySet().stream())
-                        .flatMap(entry ->
-                                switch (entry.getValue()) {
-                                    case Result.Success(var found) -> found.stream();
-                                    case Result.Failure(var faults) ->
-                                            Stream.of(
-                                                    new Result.Failure<Call>(faults)
-                                                            .mapFaults(fault ->
-                                                                    new Fault.AtAddress(
-                                                                            entry.getKey().getEntryPoint(),
-                                                                            entry.getKey().getName(true),
-                                                                            fault)));
-                                })
-                        .toList();
+        Result.Parts<Call> read =
+                Result.partition(decompiled.values().stream().flatMap(List::stream));
+        Comparator<Call> order =
+                Comparator.comparing(Call::caller, Functions.BY_ENTRY).thenComparing(Call::address);
         ImmutableListMultimap<Function, Call> calls =
                 Multimaps.index(
-                        results.stream()
-                                .flatMap(Result::values)
-                                .sorted(
-                                        Comparator.comparing(Call::caller, Functions.BY_ENTRY)
-                                                .thenComparing(Call::address))
-                                .iterator(),
+                        read.values().stream().sorted(order).iterator(),
                         call -> call.callee().target());
-        var report =
-                new Report(
-                        currentProgram,
-                        List.of(
-                                new Report.Section(
-                                        "CALLS",
-                                        calls.size(),
-                                        targets.stream()
-                                                .flatMap(target ->
-                                                        rows(target, callers.get(target), calls.get(target)))
-                                                .toList()),
-                                Report.Section.faults(
-                                        "FAILED",
-                                        Stream.concat(
-                                                decompiled.faults(),
-                                                results.stream().flatMap(Result::faults)))),
-                        selection.arguments());
-        return report.write(selection.out());
+        List<String> rows =
+                targets.stream()
+                        .flatMap(target -> rows(target, callers.get(target), calls.get(target)))
+                        .toList();
+        return List.of(
+                new Section("CALLS", calls.size(), rows),
+                Section.faults("FAILED", decompiled.faults(), read.faults()));
     }
 
     // --- [CALLEES]
@@ -99,22 +77,21 @@ public class CallSites extends Script {
         return Stream.concat(
                 direct.stream().map(function -> new Call.Callee.Direct(function, target)),
                 direct.stream()
-                        .flatMap(function ->
-                                function.getCallingFunctions(Script.MONITOR.get()).stream())
+                        .flatMap(Functions::calling)
                         .filter(MessageStubs::isStub)
                         .distinct()
-                        .map(stub -> new Call.Callee.Stub(stub, target, MessageStubs.selector(stub))));
+                        .map(stub ->
+                                new Call.Callee.Stub(stub, target, MessageStubs.selector(stub))));
     }
 
     // --- [ROWS]
 
-    private static Stream<String> rows(Function target, List<Function> callers, List<Call> calls) {
+    private static Stream<String> rows(Function target, Set<Function> callers, List<Call> calls) {
         String name = target.getName(true);
+        String counts =
+                "// %s @ %s callers=%s calls=%s"
+                        .formatted(name, target.getEntryPoint(), callers.size(), calls.size());
         return Stream.concat(
-                Stream.of(
-                        Report.subdivider(name),
-                        "// %s @ %s callers=%s calls=%s"
-                                .formatted(name, target.getEntryPoint(), callers.size(), calls.size())),
-                calls.stream().map(Call::row));
+                Stream.of(Section.subdivider(name), counts), calls.stream().map(Call::row));
     }
 }

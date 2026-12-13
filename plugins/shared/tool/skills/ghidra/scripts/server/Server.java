@@ -11,158 +11,150 @@ import headless.Result;
 import headless.Script;
 
 import org.apache.commons.io.IOUtils;
-import org.apache.commons.io.function.Uncheck;
 import org.apache.commons.io.input.BoundedInputStream;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public record Server(Path socket, Function<Message.Run, Reply> handler, Consumer<String> log) {
-    private static final int REQUEST_BYTES = 64 * 1024;
+public final class Server {
     private static final int BACKLOG = 32;
-    private static final Duration TRANSFER = Duration.ofSeconds(5);
+    private static final int REQUEST_BYTES = 64 * 1024;
+    private static final int TRANSFER_SECONDS = 5;
 
-    sealed interface Event {
-        record Received(SocketChannel channel, Result<Message> message) implements Event {}
+    private final Path socket;
+    private final Function<Run, Result<Optional<String>>> handler;
+    private final Consumer<String> log;
+
+    public Server(
+            Path socket, Function<Run, Result<Optional<String>>> handler, Consumer<String> log) {
+        this.socket = socket;
+        this.handler = handler;
+        this.log = log;
     }
 
-    sealed interface Ending {
-        record Stopped() implements Ending {}
+    // --- [PROTOCOL]
+
+    private sealed interface Request {}
+
+    private record Stop() implements Request {}
+
+    public record Run(String program, String script, List<String> arguments) implements Request {}
+
+    private static Result<Request> parse(String line) {
+        List<String> cells = List.of(line.split("\t", -1));
+        if (cells.equals(List.of("stop"))) {
+            return new Result.Success<>(new Stop());
+        }
+        return Result.cond(
+                cells.size() > 1,
+                () -> new Run(cells.getFirst(), cells.get(1), cells.subList(2, cells.size())),
+                new Fault.Invalid(
+                        "Request",
+                        line,
+                        "matches no form <program> <script> <argument>... | stop"));
     }
 
-    record Closed(IOException cause) implements Event, Ending {}
-
-    record Cancelled() implements Event, Ending {}
+    private static String reply(Result<Optional<String>> outcome, Duration elapsed) {
+        String seconds = BigDecimal.valueOf(elapsed.toNanos(), 9).toPlainString() + "s";
+        return switch (outcome) {
+            case Result.Success(var saved) ->
+                    saved.map(program -> "ok %s saved %s\n".formatted(seconds, program))
+                            .orElseGet(() -> "ok %s\n".formatted(seconds));
+            case Result.Failure(var faults)
+                    when faults.stream()
+                            .anyMatch(
+                                    fault -> fault instanceof Fault.Thrown(CancelledException _)) ->
+                    "cancelled %s\n".formatted(seconds);
+            case Result.Failure(var faults) ->
+                    faults.stream()
+                            .map(Fault::text)
+                            .collect(
+                                    Collectors.joining(
+                                            "; ", "failed %s ".formatted(seconds), "\n"));
+        };
+    }
 
     // --- [LISTENING]
 
     public void listen() throws IOException, CancelledException {
         TaskMonitor monitor = Script.MONITOR.get();
         Files.deleteIfExists(socket);
-        BlockingQueue<Event> events = new LinkedBlockingQueue<>();
-        CancelledListener cancelled = () -> events.add(new Cancelled());
+        var server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        CancelledListener cancelled = () -> IOUtils.closeQuietly(server);
         monitor.addCancelledListener(cancelled);
-        try (ExecutorService transfers = Executors.newVirtualThreadPerTaskExecutor();
-                ServerSocketChannel server =
-                        ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+        try (server;
+                ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor()) {
+            monitor.checkCancelled();
             server.bind(UnixDomainSocketAddress.of(socket), BACKLOG);
             log.accept(
                     "Listening on %s, process %s".formatted(socket, ProcessHandle.current().pid()));
-            transfers.execute(() -> accept(server, transfers, events));
-            monitor.checkCancelled();
-            Ending ending =
-                    Stream.generate(() -> next(events))
-                            .map(event -> serve(event, transfers))
-                            .flatMap(Optional::stream)
-                            .findFirst()
-                            .orElseThrow();
-            switch (ending) {
-                case Ending.Stopped _ -> {}
-                case Closed(var cause) -> throw cause;
-                case Cancelled _ -> throw new CancelledException();
+            while (server.isOpen()) {
+                serve(server, timer);
             }
+            monitor.checkCancelled();
+        } catch (ClosedChannelException closed) {
+            monitor.checkCancelled();
+            throw closed;
         } finally {
             monitor.removeCancelledListener(cancelled);
             Files.deleteIfExists(socket);
         }
     }
 
-    private static Event next(BlockingQueue<Event> events) {
-        try {
-            return events.take();
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-            return new Cancelled();
+    private void serve(ServerSocketChannel server, ScheduledExecutorService timer)
+            throws IOException {
+        try (SocketChannel channel = server.accept()) {
+            Result<Request> request =
+                    timed(timer, "Request", channel::shutdownInput, () -> read(channel))
+                            .flatMap(Function.identity());
+            switch (request) {
+                case Result.Success(Stop _) -> server.close();
+                case Result.Success(Run run) -> {
+                    long start = System.nanoTime();
+                    Result<Optional<String>> outcome = handler.apply(run);
+                    Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+                    write(timer, channel, reply(outcome, elapsed));
+                }
+                case Result.Failure(var faults) ->
+                        write(timer, channel, reply(new Result.Failure<>(faults), Duration.ZERO));
+            }
         }
     }
 
-    // --- [INTAKE]
+    // --- [TRANSFERS]
 
-    private void accept(
-            ServerSocketChannel server, ExecutorService transfers, BlockingQueue<Event> events) {
-        try {
-            Stream.generate(() -> Uncheck.get(server::accept))
-                    .forEach(channel ->
-                            CompletableFuture.supplyAsync(() -> read(channel), transfers)
-                                    .orTimeout(TRANSFER.toMillis(), TimeUnit.MILLISECONDS)
-                                    .handle((message, failure) ->
-                                            new Event.Received(
-                                                    channel,
-                                                    failure == null
-                                                            ? message
-                                                            : new Result.Failure<>(new Fault.Thrown(failure))))
-                                    .thenAccept(events::add));
-        } catch (UncheckedIOException exception) {
-            events.add(new Closed(exception.getCause()));
-        }
+    private static <T> Result<T> timed(
+            ScheduledExecutorService timer, String noun, Callable<?> expire, Callable<T> transfer) {
+        ScheduledFuture<?> expiry = timer.schedule(expire, TRANSFER_SECONDS, TimeUnit.SECONDS);
+        Result<T> result = Result.attempt(transfer, IOException.class);
+        return expiry.cancel(false)
+                ? result
+                : new Result.Failure<>(new Fault.Exceeded(noun, TRANSFER_SECONDS, "seconds"));
     }
 
-    private static Result<Message> read(SocketChannel channel) {
-        return Result.<Result<Message>>attempt(
-                        () -> {
-                            try (BoundedInputStream input =
-                                            BoundedInputStream.builder()
-                                                    .setInputStream(Channels.newInputStream(channel))
-                                                    .setMaxCount(REQUEST_BYTES + 1L)
-                                                    .setPropagateClose(false)
-                                                    .get();
-                                    var reader =
-                                            new BufferedReader(
-                                                    new InputStreamReader(
-                                                            input, StandardCharsets.UTF_8.newDecoder()))) {
-                                return switch (reader.readLine()) {
-                                    case null ->
-                                            new Result.Failure<>(
-                                                    new Fault.Refused("request closed before a line"));
-                                    case String _ when input.getCount() > REQUEST_BYTES ->
-                                            new Result.Failure<>(
-                                                    new Fault.Refused(
-                                                            "request exceeds %s bytes".formatted(REQUEST_BYTES)));
-                                    case String line -> Message.parse(line);
-                                };
-                            }
-                        },
-                        IOException.class)
-                .flatMap(Function.identity());
-    }
-
-    // --- [REPLIES]
-
-    private Optional<Ending> serve(Event event, ExecutorService transfers) {
-        return switch (event) {
-            case Event.Received(var channel, Result.Success(Message.Stop _)) -> {
-                close(channel);
-                yield Optional.of(new Ending.Stopped());
-            }
-            case Event.Received(var channel, Result.Success(Message.Run run)) -> {
-                reply(channel, handler.apply(run), transfers);
-                yield Optional.empty();
-            }
-            case Event.Received(var channel, Result.Failure(var faults)) -> {
-                reply(channel, new Reply.Failed(Duration.ZERO, faults), transfers);
-                yield Optional.empty();
-            }
-            case Closed closed -> Optional.of(closed);
-            case Cancelled cancelled -> Optional.of(cancelled);
+    private static Result<Request> read(SocketChannel channel) throws IOException {
+        BoundedInputStream input =
+                BoundedInputStream.builder()
+                        .setInputStream(Channels.newInputStream(channel))
+                        .setMaxCount(REQUEST_BYTES + 1L)
+                        .get();
+        var decoded = new InputStreamReader(input, StandardCharsets.UTF_8.newDecoder());
+        return switch (new BufferedReader(decoded).readLine()) {
+            case null -> new Result.Failure<>(new Fault.Refused("request closed before a line"));
+            case String _ when input.getCount() > REQUEST_BYTES ->
+                    new Result.Failure<>(new Fault.Exceeded("Request", REQUEST_BYTES, "bytes"));
+            case String line -> parse(line);
         };
     }
 
-    private void reply(SocketChannel channel, Reply reply, ExecutorService transfers) {
-        byte[] bytes = reply.text().getBytes(StandardCharsets.UTF_8);
-        try {
-            CompletableFuture.runAsync(
-                            () -> Uncheck.accept(Channels.newOutputStream(channel)::write, bytes),
-                            transfers)
-                    .orTimeout(TRANSFER.toMillis(), TimeUnit.MILLISECONDS)
-                    .join();
-        } catch (CompletionException exception) {
-            log.accept("Request reply failed, " + exception.getCause());
-        } finally {
-            close(channel);
+    private void write(ScheduledExecutorService timer, SocketChannel channel, String reply) {
+        Callable<Boolean> transfer =
+                () -> {
+                    Channels.newOutputStream(channel).write(reply.getBytes(StandardCharsets.UTF_8));
+                    return true;
+                };
+        if (timed(timer, "Reply", channel::shutdownOutput, transfer)
+                instanceof Result.Failure(var faults)) {
+            faults.stream().map(fault -> "Request reply failed, " + fault.text()).forEach(log);
         }
-    }
-
-    private void close(SocketChannel channel) {
-        IOUtils.closeQuietly(
-                channel, exception -> log.accept("Request connection did not close, " + exception));
     }
 }
