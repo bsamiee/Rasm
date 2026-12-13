@@ -266,8 +266,12 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         );
     };
     const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(mupdf.Rect.transform(UNIT, placed))));
-    const record = (visible: Option.Option<Box>, mark: (bounds: Box) => Mark) => MutableRef.update(drawn, (held) => ({ ...held, marks: Array.isReadonlyArrayEmpty(held.masks) ? Option.match(visible, { onNone: () => held.marks, onSome: (bounds) => Chunk.append(held.marks, mark(bounds)) }) : held.marks }));
-    const clipTo = (visible: Option.Option<Box>) => MutableRef.update(drawn, (held) => ({ ...held, clips: Array.append(held.clips, visible) }));
+    const record = (visible: Option.Option<Box>, mark: (bounds: Box) => Mark): void => {
+        MutableRef.update(drawn, (held) => ({ ...held, marks: Array.isReadonlyArrayEmpty(held.masks) ? Option.match(visible, { onNone: () => held.marks, onSome: (bounds) => Chunk.append(held.marks, mark(bounds)) }) : held.marks }));
+    };
+    const clipTo = (visible: Option.Option<Box>): void => {
+        MutableRef.update(drawn, (held) => ({ ...held, clips: Array.append(held.clips, visible) }));
+    };
     const sample = ({ image, colorSpace, ctm, alpha }: { readonly image: Image; readonly colorSpace: Option.Option<typeof Space.Type>; readonly ctm: Matrix; readonly alpha: number }) =>
         record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image, facts: picture(image, colorSpace), resolution: { x: (image.getWidth() * POINTS_PER_INCH) / Math.hypot(ctm[0], ctm[1]), y: (image.getHeight() * POINTS_PER_INCH) / Math.hypot(ctm[2], ctm[3]) } }));
     const device = yield* Document.acquire(
@@ -285,18 +289,24 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                 clipText: (text, ctm) => clipTo(region(text.getBounds(null, ctm))),
                 clipStrokeText: (text, state, ctm) => clipTo(region(text.getBounds(state, ctm))),
                 clipImageMask: (_image, ctm) => clipTo(placement(ctm)),
-                popClip: () => MutableRef.update(drawn, (held) => ({ ...held, clips: Array.dropRight(held.clips, 1) })),
+                popClip: () => {
+                    MutableRef.update(drawn, (held) => ({ ...held, clips: Array.dropRight(held.clips, 1) }));
+                },
                 beginMask: (area) => {
                     record(region(area), (bounds) => Mark.Mask({ bounds }));
                     MutableRef.update(drawn, (held) => ({ ...held, masks: Array.append(held.masks, area) }));
                 },
-                endMask: () => MutableRef.update(drawn, (held) => ({ ...held, masks: Array.dropRight(held.masks, 1), clips: Array.append(held.clips, Array.last(held.clips).pipe(Option.flatten)) })),
+                endMask: () => {
+                    MutableRef.update(drawn, (held) => ({ ...held, masks: Array.dropRight(held.masks, 1), clips: Array.append(held.clips, Array.last(held.clips).pipe(Option.flatten)) }));
+                },
                 beginGroup: (area, _colorSpace, isolated, knockout, blend, alpha) => record(region(area), (bounds) => Mark.Group({ bounds, isolated, knockout, blend, alpha })),
                 beginTile: (area) => {
                     MutableRef.update(drawn, (held) => ({ ...held, tiles: Array.append(held.tiles, area) }));
                     return 0;
                 },
-                endTile: () => MutableRef.update(drawn, (held) => ({ ...held, tiles: Array.dropRight(held.tiles, 1) })),
+                endTile: () => {
+                    MutableRef.update(drawn, (held) => ({ ...held, tiles: Array.dropRight(held.tiles, 1) }));
+                },
             }),
         `${subject} contents`,
     );

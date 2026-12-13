@@ -88,16 +88,15 @@ const read = (at: string) =>
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Option.none<string>())),
     );
 
-const decode =
-    <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
-        const decodeValue = Schema.decodeUnknownEffect(schema);
-        const undecodable = NxError.from({ _tag: 'Undecodable', files: [file] }, file);
-        return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> =>
-            Result.match(parse(input), {
-                onFailure: (error) => Effect.fail(undecodable(error)),
-                onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(undecodable)),
-            });
-    };
+const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
+    const decodeValue = Schema.decodeUnknownEffect(schema);
+    const undecodable = NxError.from({ _tag: 'Undecodable', files: [file] }, file);
+    return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> =>
+        Result.match(parse(input), {
+            onFailure: (error) => Effect.fail(undecodable(error)),
+            onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(undecodable)),
+        });
+};
 
 const dataDirectory = (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments);
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from '@effect/vitest';
 import { HarnessError } from '@rasm/claude-harness/errors';
 import { mount } from '@rasm/claude-harness/mount';
 import type { Args, EngineInterface, EventName, EventResult, Frozen, ModelCompleteInput, On, TurnStepChunk, TurnStepResult } from 'claude-code';
-import { Channel, Effect, Function, Layer, MutableRef, Number, Option, Predicate, Record, Schema, Stream } from 'effect';
+import { Channel, Chunk, Effect, Function, Layer, MutableRef, Number, Option, Predicate, Record, Schema, Stream } from 'effect';
 import { HarnessFixture } from '#/fixture';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,32 +75,32 @@ describe('mounted lifecycle', () => {
     it.effect('starts lazily, shares one runtime, keeps it through clear/resume and disposes on unload', () =>
         Effect.gen(function* () {
             const h = yield* mounted(driver());
-            const events: string[] = [];
+            const events = MutableRef.make(Chunk.empty<string>());
             const layer = Layer.effectDiscard(
                 Effect.acquireRelease(
                     Effect.sync(() => {
-                        events.push('open');
+                        MutableRef.update(events, Chunk.append('open'));
                     }),
                     () =>
                         Effect.sync(() => {
-                            events.push('close');
+                            MutableRef.update(events, Chunk.append('close'));
                         }),
                 ),
             );
             mount(h.on, { layer, hooks: { 'prompt.submit': (e, next) => next({ ...e, text: e.text.toUpperCase() }) } });
 
-            expect(events).toStrictEqual([]);
-            expect([yield* Effect.promise(() => Promise.all([h.prompt('red'), h.prompt('blue')])), events]).toStrictEqual([[{ text: 'RED' }, { text: 'BLUE' }], ['open']]);
+            expect(Chunk.toReadonlyArray(events.current)).toStrictEqual([]);
+            expect([yield* Effect.promise(() => Promise.all([h.prompt('red'), h.prompt('blue')])), Chunk.toReadonlyArray(events.current)]).toStrictEqual([[{ text: 'RED' }, { text: 'BLUE' }], ['open']]);
 
             yield* Effect.promise(() => h.end('clear'));
             yield* Effect.promise(() => h.end('resume'));
 
             expect(yield* Effect.promise(() => h.prompt('green'))).toStrictEqual({ text: 'GREEN' });
-            expect(events).toStrictEqual(['open']);
+            expect(Chunk.toReadonlyArray(events.current)).toStrictEqual(['open']);
 
             yield* Effect.promise(() => h.end('unload'));
 
-            expect(events).toStrictEqual(['open', 'close']);
+            expect(Chunk.toReadonlyArray(events.current)).toStrictEqual(['open', 'close']);
         }),
     );
 
@@ -121,33 +121,33 @@ describe('mounted lifecycle', () => {
     it.effect('skips own model callbacks but rewrites an externally dispatched completion', () =>
         Effect.gen(function* () {
             const h = yield* mounted(driver());
-            const requests: string[] = [];
-            const observed: string[] = [];
+            const requests = MutableRef.make(Chunk.empty<string>());
+            const observed = MutableRef.make(Chunk.empty<string>());
             mount(h.on, {
                 hooks: {
                     'model.complete': (e, next) =>
                         Effect.sync(() => {
-                            observed.push(e.prompt);
+                            MutableRef.update(observed, Chunk.append(e.prompt));
                         }).pipe(Effect.andThen(next({ ...e, prompt: 'changed' }))),
                 },
             });
             const complete = (e: Frozen<ModelCompleteInput>) => {
-                requests.push(e.prompt);
+                MutableRef.update(requests, Chunk.append(e.prompt));
                 return Promise.resolve({ value: HarnessFixture.answer(e.prompt) });
             };
             const input = { model: 'sample-model', prompt: 'original' };
             yield* Effect.promise(() => h.invoke('model.complete', input, { core: complete, plugin: 'sample' }));
             yield* Effect.promise(() => h.invoke('model.complete', input, { core: complete }));
 
-            expect(observed).toStrictEqual(['original']);
-            expect(requests).toStrictEqual(['original', 'changed']);
+            expect(Chunk.toReadonlyArray(observed.current)).toStrictEqual(['original']);
+            expect(Chunk.toReadonlyArray(requests.current)).toStrictEqual(['original', 'changed']);
         }),
     );
 
     it.effect('recovers a hook error before next executes, but cannot substitute a fallback after next', () =>
         Effect.gen(function* () {
             const h = yield* mounted(driver());
-            const forwarded: string[] = [];
+            const forwarded = MutableRef.make(Chunk.empty<string>());
             mount(h.on, {
                 hooks: {
                     'prompt.submit': {
@@ -157,7 +157,7 @@ describe('mounted lifecycle', () => {
                 },
             });
             const core = (e: Frozen<Args<'prompt.submit'>>) => {
-                forwarded.push(e.text);
+                MutableRef.update(forwarded, Chunk.append(e.text));
                 return Promise.resolve({ text: e.text });
             };
 
@@ -166,7 +166,7 @@ describe('mounted lifecycle', () => {
             const after = yield* Effect.result(Effect.tryPromise({ try: () => h.invoke('prompt.submit', promptInput('after'), { core }), catch: (cause): HarnessError => (Schema.is(HarnessError)(cause) ? cause : HarnessError.of({ _tag: 'Failed', event: 'fixture.unexpected' }, 'fixture', cause)) }));
 
             expect(after).toMatchObject({ _tag: 'Failure', failure: { reason: { _tag: 'Failed', event: 'fixture.after' } } });
-            expect(forwarded).toStrictEqual(['after']);
+            expect(Chunk.toReadonlyArray(forwarded.current)).toStrictEqual(['after']);
         }),
     );
 
@@ -191,18 +191,18 @@ describe('mounted lifecycle', () => {
 describe('mounted declarations', () => {
     it.effect('registers command aliases, runs the declared handler and disposes its host registration', () =>
         Effect.gen(function* () {
-            const registrations: unknown[] = [];
-            const disposed: string[] = [];
+            const registrations = MutableRef.make(Chunk.empty<unknown>());
+            const disposed = MutableRef.make(Chunk.empty<string>());
             const h = yield* mounted(
                 driver(
                     HarnessFixture.host({
                         command: {
                             register: (spec) => {
-                                registrations.push(spec);
+                                MutableRef.update(registrations, Chunk.append(spec));
                                 return Promise.resolve({
                                     command: 'tint',
                                     dispose: () => {
-                                        disposed.push(spec.name);
+                                        MutableRef.update(disposed, Chunk.append(spec.name));
                                         return Promise.resolve();
                                     },
                                 });
@@ -216,29 +216,29 @@ describe('mounted declarations', () => {
             const actual = yield* Effect.promise(() => h.invoke('command.run', input, { core: () => ({ text: 'core' }) }));
 
             expect(actual).toStrictEqual({ text: 'Tint: cyan', isTextDisplayOnly: true });
-            expect(registrations).toStrictEqual([{ name: 'tint', description: 'Choose a tint', aliases: ['tone'] }]);
+            expect(Chunk.toReadonlyArray(registrations.current)).toStrictEqual([{ name: 'tint', description: 'Choose a tint', aliases: ['tone'] }]);
 
             yield* Effect.promise(() => h.end());
 
-            expect(disposed).toStrictEqual(['tint']);
+            expect(Chunk.toReadonlyArray(disposed.current)).toStrictEqual(['tint']);
         }),
     );
 
     it.effect('validates declared tool arguments before its handler and disposes its registration', () =>
         Effect.gen(function* () {
-            const registered: unknown[] = [];
-            const handled: number[] = [];
-            const disposed: string[] = [];
+            const registered = MutableRef.make(Chunk.empty<unknown>());
+            const handled = MutableRef.make(Chunk.empty<number>());
+            const disposed = MutableRef.make(Chunk.empty<string>());
             const h = yield* mounted(
                 driver(
                     HarnessFixture.host({
                         tool: {
                             register: (spec) => {
-                                registered.push(spec);
+                                MutableRef.update(registered, Chunk.append(spec));
                                 return Promise.resolve({
                                     tool: 'mcp__sample__double',
                                     dispose: () => {
-                                        disposed.push(spec.name);
+                                        MutableRef.update(disposed, Chunk.append(spec.name));
                                         return Promise.resolve();
                                     },
                                 });
@@ -254,7 +254,7 @@ describe('mounted declarations', () => {
                         input: Schema.Struct({ count: Schema.Int }),
                         run: ({ count }) =>
                             Effect.sync(() => {
-                                handled.push(count);
+                                MutableRef.update(handled, Chunk.append(count));
                                 return { result: { doubled: count * 2 } };
                             }),
                     },
@@ -270,17 +270,17 @@ describe('mounted declarations', () => {
 
             expect(refusal.deny).toContain('double');
             expect(yield* Effect.promise(() => h.invoke('tool.run', { ...valid, tool: 'mcp__sample__other' }, { core: toolCore }))).toStrictEqual({ result: { marker: 'unexpected' } });
-            expect({ handled, registered }).toMatchObject({ handled: [13], registered: [{ name: 'double', description: 'Double a count', inputSchema: { type: 'object', required: ['count'], properties: { count: { type: 'integer' } } } }] });
+            expect({ handled: Chunk.toReadonlyArray(handled.current), registered: Chunk.toReadonlyArray(registered.current) }).toMatchObject({ handled: [13], registered: [{ name: 'double', description: 'Double a count', inputSchema: { type: 'object', required: ['count'], properties: { count: { type: 'integer' } } } }] });
 
             yield* Effect.promise(() => h.end());
 
-            expect(disposed).toStrictEqual(['double']);
+            expect(Chunk.toReadonlyArray(disposed.current)).toStrictEqual(['double']);
         }),
     );
 
     it.effect('withholds a private declared agent from other origins and registers then disposes it exactly once', () =>
         Effect.gen(function* () {
-            const disposed: string[] = [];
+            const disposed = MutableRef.make(Chunk.empty<string>());
             const h = yield* mounted(
                 driver(
                     HarnessFixture.host({
@@ -289,7 +289,7 @@ describe('mounted declarations', () => {
                                 Promise.resolve({
                                     agent: 'sample:colors',
                                     dispose: () => {
-                                        disposed.push(spec.name);
+                                        MutableRef.update(disposed, Chunk.append(spec.name));
                                         return Promise.resolve();
                                     },
                                 }),
@@ -305,7 +305,7 @@ describe('mounted declarations', () => {
 
             yield* Effect.promise(() => h.end());
 
-            expect(disposed).toStrictEqual(['colors']);
+            expect(Chunk.toReadonlyArray(disposed.current)).toStrictEqual(['colors']);
         }),
     );
 

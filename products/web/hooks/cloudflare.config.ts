@@ -7,4 +7,5 @@ export default cloudflareConfig(hosting, {
     compatibilityDate: '2026-11-27',
     entrypoint: './server/main.ts',
     observability: { enabled: true, traces: { enabled: true } },
+    workersDev: true,
 });

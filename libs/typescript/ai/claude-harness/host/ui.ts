@@ -93,7 +93,8 @@ class Answered extends Schema.Opaque<Answered>()(
         annotations: Schema.optional(Schema.Record(Schema.String, Schema.Struct({ notes: Schema.optional(Schema.String), unanswered: Schema.optional(Schema.String) }))),
     }),
 ) {}
-const Quoted = Schema.fromJsonString(Schema.String);
+const decodeQuoted = Schema.decodeOption(Schema.fromJsonString(Schema.String));
+const decodeAnswered = Schema.decodeUnknownOption(Answered);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -133,27 +134,6 @@ const lowerElement = <R>(table: Partial<Record.ReadonlyRecord<ElementName, { mak
               ),
           });
 };
-const parseAnswer = <L extends string>({ options, multiSelect }: Question<L>, text: string, notes: Option.Option<string>): Answer<L> => {
-    const labels = Record.fromIterableWith(options, ({ label }): readonly [string, L] => [label, label]);
-    const parts = Array.filter(multiSelect === true ? [...text.matchAll(PARTS)].map(([part]) => part) : [text], Predicate.isTruthy);
-    const [picked, typed] = Array.partition(parts, (part) =>
-        Option.match(Record.get(labels, part), {
-            onSome: Result.succeed,
-            onNone: () => {
-                const value = multiSelect === true ? Option.getOrElse(Schema.decodeOption(Quoted)(part), () => part) : part;
-                return Result.fromOption(Record.get(labels, value), () => value);
-            },
-        }),
-    );
-    return Array.match(picked, {
-        onNonEmpty: (matched) => Answer.Picked({ labels: matched, other: Option.map(Option.liftPredicate(typed, Array.isReadonlyArrayNonEmpty), Array.join(', ')), notes }),
-        onEmpty: () =>
-            Array.match(typed, {
-                onNonEmpty: (other) => Answer.Other({ text: Array.join(other, ', '), notes }),
-                onEmpty: () => Option.match(notes, { onSome: (noted) => Answer.Noted({ notes: noted }), onNone: () => Answer.Declined() }),
-            }),
-    });
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -192,11 +172,33 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
         const ask = Effect.fnUntraced(function* <const L extends string>(question: Question<L>) {
             const input = { questions: [{ ...question, multiSelect: question.multiSelect ?? false, options: question.options.map((choice) => ({ description: '', ...choice })) }] };
             const called = yield* HostCall.engine('agent.call', 'AskUserQuestion', (signal) => $.agent.call({ tool: 'AskUserQuestion', input }, { signal }));
-            const reply = Option.map(Schema.decodeUnknownOption(Answered)(called.result), ({ answers, annotations }) => ({ text: answers[question.question], ...annotations?.[question.question] }));
+            const reply = Option.map(decodeAnswered(called.result), ({ answers, annotations }) => ({ text: answers[question.question], ...annotations?.[question.question] }));
             return yield* Match.value({ ...called, said: Option.getOrUndefined(reply) }).pipe(
                 Match.whenOr({ deny: Match.string }, { said: { unanswered: Match.string } }, () => Effect.succeed(Answer.Declined<L>())),
                 Match.when({ isError: true }, ({ text, result }) => HarnessError.of({ _tag: 'Refused', event: 'agent.call', detail: text ?? Formatter.format(result) }, 'AskUserQuestion', result)),
-                Match.when({ said: { text: Match.string } }, ({ said: { text, notes } }) => Effect.succeed(parseAnswer(question, text, Option.filter(Option.fromUndefinedOr(notes), Predicate.isTruthy)))),
+                Match.when({ said: { text: Match.string } }, ({ said: { text, notes: annotation } }) => {
+                    const { options, multiSelect } = question;
+                    const notes = Option.filter(Option.fromUndefinedOr(annotation), Predicate.isTruthy);
+                    const labels = Record.fromIterableWith(options, ({ label }): readonly [string, L] => [label, label]);
+                    const parts = Array.filter(multiSelect === true ? [...text.matchAll(PARTS)].map(([part]) => part) : [text], Predicate.isTruthy);
+                    const [picked, typed] = Array.partition(parts, (part) =>
+                        Option.match(Record.get(labels, part), {
+                            onSome: Result.succeed,
+                            onNone: () => {
+                                const value = multiSelect === true ? Option.getOrElse(decodeQuoted(part), () => part) : part;
+                                return Result.fromOption(Record.get(labels, value), () => value);
+                            },
+                        }),
+                    );
+                    return Effect.succeed(Array.match(picked, {
+                        onNonEmpty: (matched) => Answer.Picked({ labels: matched, other: Option.map(Option.liftPredicate(typed, Array.isReadonlyArrayNonEmpty), Array.join(', ')), notes }),
+                        onEmpty: () =>
+                            Array.match(typed, {
+                                onNonEmpty: (other) => Answer.Other({ text: Array.join(other, ', '), notes }),
+                                onEmpty: () => Option.match(notes, { onSome: (noted) => Answer.Noted({ notes: noted }), onNone: () => Answer.Declined() }),
+                            }),
+                    }));
+                }),
                 Match.when({ said: { notes: Match.string } }, ({ said: { notes } }) => Effect.succeed(notes === '' ? Answer.Declined<L>() : Answer.Noted<L>({ notes }))),
                 Match.orElse(({ result }) => HarnessError.of({ _tag: 'InvalidReply', detail: 'no answer' }, question.question, result)),
             );
@@ -321,7 +323,7 @@ function makeUi<S, R>($: EngineInterface, options: UiOptions<S, R>) {
                     Effect.transposeOption,
                 );
                 const own = (e.component !== 'Placed' && e.component !== 'Backdrop') || e.props.plugin === plugin;
-                const active = Option.filter(Option.all([render, yield* Ref.get(latest)]), () => own);
+                const active = own ? Option.all([render, yield* Ref.get(latest)]) : Option.none();
                 const announcePane = e.component === 'Pane' ? PubSub.publish(drawn, e.requestId) : Effect.void;
                 return yield* Option.match(active, {
                     onNone: () => HostCall.engine('ui.render', e.requestId, () => next(e)),

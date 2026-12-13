@@ -3,7 +3,7 @@ import { Nodes } from '#/ast/nodes';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Member = { readonly module: string; readonly name: string };
+type Member = { readonly module: string; readonly name: string; readonly source: string };
 type Selector = Readonly<Record<string, readonly string[] | RegExp>>;
 type Guard = { readonly node: ESTree.CallExpression; readonly member: Member; readonly subject: ESTree.Node; readonly field: string };
 
@@ -39,12 +39,12 @@ const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Member>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const read = (module: string, node: ESTree.Node): readonly [ESTree.Node, Member] => {
+const read = (source: string, module: string, node: ESTree.Node): readonly [ESTree.Node, Member] => {
     const { parent } = node;
     const isOwner = (parent?.type === 'TSQualifiedName' && parent.left === node) || (parent?.type === 'MemberExpression' && parent.object === node);
     const name = isOwner ? Nodes.key(parent) : undefined;
-    const direct = isOwner && name !== undefined ? ([parent, { module, name }] as const) : ([node, { module, name: '' }] as const);
-    return isOwner && name !== undefined && module === '' && MODULE.test(name) ? read(name, parent) : direct;
+    const direct = isOwner && name !== undefined ? ([parent, { module, name, source }] as const) : ([node, { module, name: '', source }] as const);
+    return isOwner && name !== undefined && module === '' && MODULE.test(name) ? read(source, name, parent) : direct;
 };
 
 const index = ({ ast, getDeclaredVariables }: SourceCode): ReadonlyMap<ESTree.Node, Member> =>
@@ -67,8 +67,8 @@ const index = ({ ast, getDeclaredVariables }: SourceCode): ReadonlyMap<ESTree.No
                             return definition === undefined || specifier?.importKind === 'type'
                                 ? []
                                 : references.map(({ identifier }): readonly [ESTree.Node, Member] => {
-                                      const direct: readonly [ESTree.Node, Member] = name === undefined ? read(module, identifier) : [identifier, { module: owner, name }];
-                                      return name !== undefined && module === '' && MODULE.test(name) ? read(name, identifier) : direct;
+                                      const direct: readonly [ESTree.Node, Member] = name === undefined ? read(source, module, identifier) : [identifier, { module: owner, name, source }];
+                                      return name !== undefined && module === '' && MODULE.test(name) ? read(source, name, identifier) : direct;
                                   });
                         });
                     }),

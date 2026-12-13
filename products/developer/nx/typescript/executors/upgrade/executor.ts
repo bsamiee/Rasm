@@ -174,9 +174,8 @@ const upgrade = executor(
                             const next = SemVer.format(version);
                             const before = `${pin.registry}@${current}`;
                             const after = `${pin.registry}@${next}`;
-                            return rows.flatMap((row) =>
+                            return rows.flatMap<(typeof rows)[number] & { readonly value: string; readonly context: Parameters<typeof CST.setScalarValue>[2]; readonly renamed?: { readonly from: string; readonly to: string } }>((row) =>
                                 Match.value(row.kind).pipe(
-                                    Match.withReturnType<readonly ((typeof rows)[number] & { readonly value: string; readonly context: Parameters<typeof CST.setScalarValue>[2]; readonly renamed?: { readonly from: string; readonly to: string } })[]>(),
                                     Match.when('catalog', () =>
                                         pin.kind === 'catalog' && row.name === pin.name && row.token !== pin.token
                                             ? scalar(row.token).pipe(

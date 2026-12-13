@@ -279,7 +279,13 @@ if (import.meta.main && parentPort !== null) {
                         id,
                         ok: true,
                         value: Struct.omit(answered, ['loaded']),
-                        loaded: Array.dedupe([...(answered.loaded ?? []), ...Array.filterMap(edges(), Filter.fromPredicateOption(([url]) => Option.liftThrowable(fileURLToPath)(url)))]),
+                        loaded: Array.dedupe([
+                            ...(answered.loaded ?? []),
+                            ...Array.filterMap(
+                                edges(),
+                                Filter.fromPredicateOption(([url]) => Option.liftThrowable(fileURLToPath)(url)),
+                            ),
+                        ]),
                     } satisfies WorkerResponse,
                     [],
                 );

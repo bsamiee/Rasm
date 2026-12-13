@@ -87,7 +87,10 @@ const suites = {
                     oracle: (expansions, name) =>
                         Effect.forEach(
                             expansions,
-                            ({ output }) => Effect.filterOrFail(Effect.succeed(output.trim()), (actual) => actual === version, (actual) => NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, name)),
+                            ({ output }) => {
+                                const actual = output.trim();
+                                return actual === version ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'version', expected: version, actual }, name));
+                            },
                             { discard: true },
                         ),
                 },
@@ -192,17 +195,12 @@ const suites = {
                                 const base = Array.headNonEmpty(counted);
                                 return Effect.forEach(
                                     counted,
-                                    ({ copies, projects, repeats }) =>
-                                        Effect.succeed(projects).pipe(
-                                            Effect.filterOrFail(
-                                                () => !repeats,
-                                                () => NxError.of({ _tag: 'Mismatch', field: `batches at copies ${copies}`, expected: 'each project once per batch', actual: 'a repeated project' }, name),
-                                            ),
-                                            Effect.filterOrFail(
-                                                (count) => base.projects > 0 && count * base.copies === base.projects * copies,
-                                                (count) => NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${count}` }, name),
-                                            ),
-                                        ),
+                                    Effect.fnUntraced(function* ({ copies, projects, repeats }) {
+                                        yield* repeats ? Effect.fail(NxError.of({ _tag: 'Mismatch', field: `batches at copies ${copies}`, expected: 'each project once per batch', actual: 'a repeated project' }, name)) : Effect.void;
+                                        yield* base.projects > 0 && projects * base.copies === base.projects * copies
+                                            ? Effect.void
+                                            : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${projects}` }, name));
+                                    }),
                                     { discard: true },
                                 );
                             }),

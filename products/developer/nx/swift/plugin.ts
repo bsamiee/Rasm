@@ -1,7 +1,7 @@
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { env, platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
-import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { hashFile, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { type CleanContribution, Plugin, type TargetRow } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
@@ -57,7 +57,7 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
-const PackageFiles = Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodePackageFiles = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ files: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) })));
 
 class AnalyzerScheme extends Schema.Opaque<AnalyzerScheme>()(
     Schema.Struct({
@@ -93,10 +93,13 @@ class AnalyzerReport extends Schema.Opaque<AnalyzerReport>()(
 
 const AnalyzerReportJson = Schema.fromJsonString(AnalyzerReport);
 
-const BuildFilesMetadata = Schema.Struct({
-    technologies: Schema.Array(Schema.String),
-    buildFiles: Schema.Array(Schema.String),
-});
+const decodeBuildFiles = Schema.decodeUnknownOption(
+    Schema.Struct({
+        technologies: Schema.Array(Schema.String),
+        buildFiles: Schema.Array(Schema.String),
+    }),
+);
+const encodeMetalFiles = Schema.encodeEffect(Metal.files);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -235,36 +238,35 @@ const plugin = Plugin({
                                     try: () => import('nx/src/utils/command-line-utils').then(({ parseFiles }) => parseFiles({ base, head })).then(Struct.get('files')),
                                     catch: (cause) => new Cause.UnknownError(cause, 'Failed to determine changed Metal inputs'),
                                 }));
-                      env[Metal.scope.env] = yield* Schema.encodeEffect(Metal.files)(selected === null ? null : Array.dedupe(selected.map((file) => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, file)))).toSorted());
+                      env[Metal.scope.env] = yield* encodeMetalFiles(selected === null ? null : Array.dedupe(selected.map((file) => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, file)))).toSorted());
                   })
                 : Effect.void,
     },
     dependencies: ({ projects }) => {
         const consumers = Record.collect(projects, (name, data) =>
-            Schema.decodeUnknownOption(BuildFilesMetadata)(data.metadata).pipe(
+            decodeBuildFiles(data.metadata).pipe(
                 Option.filter(({ technologies, buildFiles }) => technologies.includes('xcode') && buildFiles.length > 0),
                 Option.map(({ buildFiles }) => buildFiles.map((at) => ({ source: name, at }))),
                 Option.getOrElse(Array.empty<{ readonly source: string; readonly at: string }>),
             ),
         ).flat();
         return Array.match(consumers, {
-            onEmpty: () => Promise.resolve(Array.empty<RawProjectGraphDependency>()),
-            onNonEmpty: (list) =>
-                import('@nx/devkit').then(({ getOutputsForTargetAndConfiguration }) => {
-                    const outputs = Record.collect(projects, (name, data) =>
-                        Record.collect(
-                            Record.filter(data.targets ?? {}, ({ outputs: targetOutputs }) => targetOutputs !== undefined),
-                            (target, { configurations = {} }) =>
-                                [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
-                                    .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
-                                    .filter((output) => !output.startsWith('!'))
-                                    .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
-                        ).flat(),
-                    ).flat();
-                    return list.flatMap(({ source, at }) =>
-                        Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || NxWorkspace.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
-                    );
-                }),
+            onEmpty: Array.empty<RawProjectGraphDependency>,
+            onNonEmpty: (list) => {
+                const outputs = Record.collect(projects, (name, data) =>
+                    Record.collect(
+                        Record.filter(data.targets ?? {}, ({ outputs: targetOutputs }) => targetOutputs !== undefined),
+                        (target, { configurations = {} }) =>
+                            [{}, ...Record.keys(configurations).map((configuration) => ({ configuration }))]
+                                .flatMap((selected) => getOutputsForTargetAndConfiguration({ project: name, target, ...selected }, {}, { name, type: 'lib', data }))
+                                .filter((output) => !output.startsWith('!'))
+                                .map((output) => ({ name, output, covering: Glob.make(`${output}{,/**}`, { dot: true }) })),
+                    ).flat(),
+                ).flat();
+                return list.flatMap(({ source, at }) =>
+                    Array.dedupe(outputs.filter(({ name, output, covering }) => name !== source && (Glob.match(covering, at) || NxWorkspace.ancestorsOrSelf(output).includes(at))).map(Struct.get('name'))).map((target): RawProjectGraphDependency => ({ source, target, type: DependencyType.implicit })),
+                );
+            },
         });
     },
     nodes: (_missed, context) =>
@@ -362,7 +364,7 @@ const plugin = Plugin({
                                         .filter(NxWorkspace.isContained);
                                     const files = yield* Effect.forEach(packageManifest, (at) =>
                                         fs.readFileString(join(workspaceRoot, at)).pipe(
-                                            Effect.flatMap(Schema.decodeEffect(PackageFiles)),
+                                            Effect.flatMap(decodePackageFiles),
                                             Effect.map(({ files: entries }) => entries.map((entry) => posix.join(posix.dirname(at), entry))),
                                         ),
                                     );

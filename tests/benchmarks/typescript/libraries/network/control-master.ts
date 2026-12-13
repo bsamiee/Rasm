@@ -152,7 +152,7 @@ const ControlMaster = {
                 }),
         ).pipe(
             Effect.as({
-                uploaded: (path: string) => Bytes.concat(Array.fromIterable(uploads.get(path) ?? []).sort(([left], [right]) => Order.BigInt(left, right)).map(([, bytes]) => bytes)),
+                uploaded: (path: string) => Bytes.concat(Array.sortWith(uploads.get(path) ?? [], ([offset]) => offset, Order.BigInt).map(([, bytes]) => bytes)),
             }),
         );
     },

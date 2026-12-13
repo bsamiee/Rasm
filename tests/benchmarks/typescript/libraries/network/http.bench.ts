@@ -31,10 +31,9 @@ const SCHEMES = {
 describe('@rasm/http', () => {
     it.for(Record.toEntries(SCHEMES))('%s RFC 9421 signature with content digest', ([algorithm, keys], { bench, random }) =>
         Effect.gen(function* () {
-            const context = yield* Layer.build(layer);
-            const run = Effect.runPromiseWith(context);
+            const run = Effect.runPromiseWith(yield* Effect.context<Layer.Success<typeof layer>>());
             const scheme = MessageSignature.make({ algorithm, label: 'sig1', components: COMPONENTS });
-            const { signing, verifying } = yield* keys(scheme).pipe(Effect.provide(context));
+            const { signing, verifying } = yield* keys(scheme);
             const rows = yield* Effect.forEach(BODY_SIZES, (size) =>
                 Effect.gen(function* () {
                     const request = HttpClientRequest.post('https://api.example.com/v1/artifacts').pipe(HttpClientRequest.bodyUint8Array(random.fork(`body-${size}`).bytes(size), 'application/octet-stream'));
@@ -63,7 +62,7 @@ describe('@rasm/http', () => {
                 }),
             );
             yield* Effect.promise(() => Oracle.scale(bench, rows));
-        }).pipe(Effect.scoped, Effect.runPromise),
+        }).pipe(Effect.provide(layer), Effect.scoped, Effect.runPromise),
     );
 
     it('SSE chunk splitting across event boundaries', async ({ bench, random }) => {

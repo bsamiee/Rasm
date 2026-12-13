@@ -6,7 +6,7 @@ import { makeUi } from '@rasm/claude-harness/host/ui';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { StoreCondition, StoreSetResult, ThemeSetArgs } from 'claude-code';
-import { Array, Clock, Duration, Effect, Fiber, FiberDiagnostics, HashSet, MutableRef, Option, Ref, Schedule, Schema, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Clock, Duration, Chunk, Effect, Fiber, FiberDiagnostics, HashSet, MutableRef, Option, Ref, Schedule, Schema, SubscriptionRef, UndefinedOr } from 'effect';
 import { TestClock } from 'effect/testing';
 import { HarnessFixture } from '#/fixture';
 
@@ -21,7 +21,7 @@ describe('Store', () => {
         Effect.gen(function* () {
             const backing = HarnessFixture.store({ total: { value: 7, version: 1 } });
             const original = backing.noun.set;
-            const attempts: number[] = [];
+            const attempts = MutableRef.make(Chunk.empty<number>());
             const competing = new Map([[1, (key: string) => backing.put(key, 19)]]);
             function set(key: string, value: unknown): Promise<void>;
             function set(key: string, value: unknown, options: StoreCondition): Promise<StoreSetResult>;
@@ -29,8 +29,8 @@ describe('Store', () => {
                 return UndefinedOr.match(options, {
                     onUndefined: () => original(key, value),
                     onDefined: (condition) => {
-                        attempts.push(condition.ifVersion);
-                        competing.get(attempts.length)?.(key);
+                        MutableRef.update(attempts, Chunk.append(condition.ifVersion));
+                        competing.get(Chunk.size(attempts.current))?.(key);
                         return original(key, value, condition);
                     },
                 });
@@ -46,7 +46,7 @@ describe('Store', () => {
 
             expect(yield* Fiber.join(update)).toStrictEqual(Option.some(24));
             expect(yield* store.get('total', Schema.Int)).toStrictEqual(Option.some(24));
-            expect(attempts).toStrictEqual([1, 2]);
+            expect(Chunk.toReadonlyArray(attempts.current)).toStrictEqual([1, 2]);
         }),
     );
 
@@ -117,12 +117,12 @@ describe('Model', () => {
         { text: 'The selected value is:\n```json\n{"colors":[{"name":"blue"}]}\n```\nDone.', applied: false },
     ])('decodes plain and unapplied fenced JSON: $text', ({ text, applied }) =>
         Effect.gen(function* () {
-            const requests: unknown[] = [];
+            const requests = MutableRef.make(Chunk.empty<unknown>());
             const model = makeModel(
                 HarnessFixture.host({
                     model: {
                         complete: (request) => {
-                            requests.push(request.schema);
+                            MutableRef.update(requests, Chunk.append(request.schema));
                             return Promise.resolve(HarnessFixture.answer(text, applied));
                         },
                     },
@@ -131,10 +131,10 @@ describe('Model', () => {
             const reply = yield* model.completeJson({ model: 'sample-model', prompt: 'Choose a color.', schema: shape });
 
             expect(reply).toMatchObject({ _tag: 'Answered', value: { colors: [{ name: 'blue' }] }, model: Option.some('sample-model'), isSchemaApplied: Option.some(applied) });
-            expect(requests).toHaveLength(1);
-            expect(requests[0]).toMatchObject({ type: 'object', properties: { colors: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } } } } } });
-            expect(requests[0]).not.toHaveProperty('properties.colors.items.properties.name.minLength');
-            expect(requests[0]).not.toHaveProperty('properties.colors.items.properties.name.maxLength');
+            expect(Chunk.toReadonlyArray(requests.current)).toHaveLength(1);
+            expect(Chunk.toReadonlyArray(requests.current)[0]).toMatchObject({ type: 'object', properties: { colors: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' } } } } } });
+            expect(Chunk.toReadonlyArray(requests.current)[0]).not.toHaveProperty('properties.colors.items.properties.name.minLength');
+            expect(Chunk.toReadonlyArray(requests.current)[0]).not.toHaveProperty('properties.colors.items.properties.name.maxLength');
         }),
     );
 
@@ -179,11 +179,11 @@ describe(Ui, () => {
 
     it.effect('restores nested previews in LIFO order and finally restores the baseline', () =>
         Effect.gen(function* () {
-            const events: ThemeSetArgs[] = [];
+            const events = MutableRef.make(Chunk.empty<ThemeSetArgs>());
             const ui = yield* uiFor({
                 theme: {
                     set: (attributes) => {
-                        events.push(attributes);
+                        MutableRef.update(events, Chunk.append(attributes));
                         return Promise.resolve({ isDrawn: true, requestId: 'theme' });
                     },
                 },
@@ -194,11 +194,11 @@ describe(Ui, () => {
                     yield* ui.theme.preview({ backdrop: { scene: 'outer' } });
                     yield* Effect.scoped(ui.theme.preview({ backdrop: { scene: 'inner' } }));
 
-                    expect(events).toStrictEqual(['base', 'outer', 'inner', 'outer'].map((scene) => ({ backdrop: { scene } })));
+                    expect(Chunk.toReadonlyArray(events.current)).toStrictEqual(['base', 'outer', 'inner', 'outer'].map((scene) => ({ backdrop: { scene } })));
                 }),
             );
 
-            expect(events).toStrictEqual(['base', 'outer', 'inner', 'outer', 'base'].map((scene) => ({ backdrop: { scene } })));
+            expect(Chunk.toReadonlyArray(events.current)).toStrictEqual(['base', 'outer', 'inner', 'outer', 'base'].map((scene) => ({ backdrop: { scene } })));
         }),
     );
 
@@ -214,19 +214,19 @@ describe(Ui, () => {
 
     it.effect('recomputes decorations against a concurrently edited draft and stops when accepted', () =>
         Effect.gen(function* () {
-            const paints: unknown[] = [];
+            const paints = MutableRef.make(Chunk.empty<unknown>());
             const ui = yield* uiFor({
                 prompt: {
                     read: () => Promise.resolve({ text: 'red', cursor: 3 }),
                     paint: (request) => {
-                        paints.push(request);
+                        MutableRef.update(paints, Chunk.append(request));
                         return Promise.resolve(request.text === 'red' ? { text: 'orange', cursor: 6, isPainted: false } : { text: 'orange', cursor: 6, isPainted: true });
                     },
                 },
             });
 
             expect(yield* ui.draft.paint((box) => [{ start: 0, end: box.text.length, bold: true }])).toStrictEqual({ text: 'orange', cursor: 6, isPainted: true });
-            expect(paints).toStrictEqual([
+            expect(Chunk.toReadonlyArray(paints.current)).toStrictEqual([
                 { text: 'red', decorations: [{ start: 0, end: 3, bold: true }] },
                 { text: 'orange', decorations: [{ start: 0, end: 6, bold: true }] },
             ]);
@@ -243,19 +243,19 @@ describe(Ui, () => {
 
     it.effect('bounds draft repaint attempts when every response races a new text revision', () =>
         Effect.gen(function* () {
-            const requested: string[] = [];
+            const requested = MutableRef.make(Chunk.empty<string>());
             const ui = yield* uiFor({
                 prompt: {
                     read: () => Promise.resolve({ text: 'revision-0', cursor: 0 }),
                     paint: (request) => {
-                        requested.push(request.text ?? '');
-                        return Promise.resolve({ text: `revision-${requested.length}`, cursor: 0, isPainted: false });
+                        MutableRef.update(requested, Chunk.append(request.text ?? ''));
+                        return Promise.resolve({ text: `revision-${Chunk.size(requested.current)}`, cursor: 0, isPainted: false });
                     },
                 },
             });
 
             expect(yield* ui.draft.paint(() => [])).toStrictEqual({ text: 'revision-9', cursor: 0, isPainted: false });
-            expect(requested).toStrictEqual(Array.makeBy(9, (i) => `revision-${i}`));
+            expect(Chunk.toReadonlyArray(requested.current)).toStrictEqual(Array.makeBy(9, (i) => `revision-${i}`));
         }),
     );
 });
@@ -293,21 +293,21 @@ describe(Engine, () => {
 
     it.effect('routes messages to a draft, a running transcript, or an idle named agent according to the turn state', () =>
         Effect.gen(function* () {
-            const events: unknown[] = [];
+            const events = MutableRef.make(Chunk.empty<unknown>());
             const host = HarnessFixture.host({
                 prompt: {
                     submit: (args) => {
-                        events.push({ submit: args });
+                        MutableRef.update(events, Chunk.append({ submit: args }));
                         return Promise.resolve({ text: args.text });
                     },
                 },
                 session: {
                     append: (args) => {
-                        events.push({ append: args });
+                        MutableRef.update(events, Chunk.append({ append: args }));
                         return Promise.resolve({ message: args.message, uuid: 'row-12' });
                     },
                     send: (args) => {
-                        events.push({ send: args });
+                        MutableRef.update(events, Chunk.append({ send: args }));
                         return Promise.resolve({ isDelivered: true });
                     },
                 },
@@ -321,7 +321,7 @@ describe(Engine, () => {
             yield* service.deliver(Engine.Delivery.Message({ text: 'main running', agent: main }));
             yield* service.deliver(Engine.Delivery.Message({ text: 'agent running', agent }));
 
-            expect(events).toStrictEqual([
+            expect(Chunk.toReadonlyArray(events.current)).toStrictEqual([
                 { submit: { text: 'draft' } },
                 { send: { to: { agentId: 'color-worker' }, text: 'idle' } },
                 { append: { message: { type: 'user', content: [{ type: 'text', text: 'main running' }] } } },
@@ -332,18 +332,18 @@ describe(Engine, () => {
 
     it.effect('only invalidates changed bands and clears removed rows including on disposal', () =>
         Effect.gen(function* () {
-            const events: unknown[] = [];
+            const events = MutableRef.make(Chunk.empty<unknown>());
             const host = HarnessFixture.host({
                 ui: {
                     invalidate: (name) => {
-                        events.push({ invalidated: name });
+                        MutableRef.update(events, Chunk.append({ invalidated: name }));
                     },
                     notify: (text, options) => {
-                        events.push({ notify: text, key: options?.key });
+                        MutableRef.update(events, Chunk.append({ notify: text, key: options?.key }));
                         return Promise.resolve({ isSent: true, channel: 'client' });
                     },
                     cancelNotify: (key) => {
-                        events.push({ canceled: key });
+                        MutableRef.update(events, Chunk.append({ canceled: key }));
                         return Promise.resolve({ isSent: true });
                     },
                 },
@@ -353,23 +353,23 @@ describe(Engine, () => {
                     const { service, band } = yield* HarnessFixture.engine(host);
                     yield* service.deliver(Engine.Delivery.Band({ group: 'colors', rows: { red: 'Red', blue: 'Blue' } }));
 
-                    expect(events).toStrictEqual([{ invalidated: 'ui.render' }, { notify: 'Red', key: 'red' }, { notify: 'Blue', key: 'blue' }]);
+                    expect(Chunk.toReadonlyArray(events.current)).toStrictEqual([{ invalidated: 'ui.render' }, { notify: 'Red', key: 'red' }, { notify: 'Blue', key: 'blue' }]);
 
                     yield* service.deliver(Engine.Delivery.Band({ group: 'colors', rows: { red: 'Red', blue: 'Blue' } }));
 
-                    expect(events).toHaveLength(3);
+                    expect(Chunk.toReadonlyArray(events.current)).toHaveLength(3);
 
                     yield* service.deliver(Engine.Delivery.Band({ group: 'colors', rows: { red: 'Ruby', blue: 'Blue' } }));
 
-                    expect([events.slice(3), yield* Ref.get(band)]).toStrictEqual([[{ invalidated: 'ui.render' }], { colors: { red: 'Ruby', blue: 'Blue' } }]);
+                    expect([Chunk.toReadonlyArray(events.current).slice(3), yield* Ref.get(band)]).toStrictEqual([[{ invalidated: 'ui.render' }], { colors: { red: 'Ruby', blue: 'Blue' } }]);
 
                     yield* service.deliver(Engine.Delivery.Band({ group: 'colors', rows: { red: 'Ruby', green: 'Green' } }));
 
-                    expect([events.slice(4), yield* Ref.get(band)]).toStrictEqual([[{ invalidated: 'ui.render' }, { notify: 'Green', key: 'green' }, { canceled: 'blue' }], { colors: { red: 'Ruby', green: 'Green' } }]);
+                    expect([Chunk.toReadonlyArray(events.current).slice(4), yield* Ref.get(band)]).toStrictEqual([[{ invalidated: 'ui.render' }, { notify: 'Green', key: 'green' }, { canceled: 'blue' }], { colors: { red: 'Ruby', green: 'Green' } }]);
                 }),
             );
 
-            expect(events.slice(7)).toStrictEqual([{ invalidated: 'ui.render' }, { canceled: 'red' }, { canceled: 'green' }]);
+            expect(Chunk.toReadonlyArray(events.current).slice(7)).toStrictEqual([{ invalidated: 'ui.render' }, { canceled: 'red' }, { canceled: 'green' }]);
         }),
     );
 });

@@ -78,7 +78,6 @@ type HookEventName =
     | 'classic.Notification'
     | 'classic.StopFailure'
     | 'classic.PostCompact';
-type HostNext<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>;
 type Proceed<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>) & Pick<Next<N>, Meta>;
 type HookHandler<N extends NonStreamingEvent, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
 type HookSpec<N extends NonStreamingEvent, R> = {
@@ -87,8 +86,7 @@ type HookSpec<N extends NonStreamingEvent, R> = {
     readonly run: HookHandler<N, R>;
 };
 type Hooks<R, E extends NonStreamingEvent = HookEventName> = { readonly [N in E]?: HookHandler<N, R> | HookSpec<N, R> | undefined };
-type TurnStepNext = ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Meta> & { readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult> };
-type TurnStepHandler<R> = (e: Frozen<Args<'turn.step'>>, next: TurnStepNext) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
+type TurnStepHandler<R> = (e: Frozen<Args<'turn.step'>>, next: ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Meta> & { readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult> }) => Channel.Channel<Chunk<'turn.step'>, Failure, EventResult<'turn.step'>, unknown, unknown, unknown, R>;
 type TurnStepSpec<R> = { readonly match?: Matcher<Args<'turn.step'>>; readonly run: TurnStepHandler<R> };
 type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
 interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
@@ -141,6 +139,7 @@ type MountState<R, S> = Pick<Mod<R, S>, 'band' | 'render'> & {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const isHarnessError = Schema.is(HarnessError);
 const encodeJson = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Json));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -151,28 +150,6 @@ const runHook = <A, E, R, X>(runtime: ManagedRuntime.ManagedRuntime<R, X>, effec
         throw error;
     });
 const attachNextMeta = <F extends object>(fn: F, next: Pick<Next<never>, Meta>) => Object.defineProperty(Object.assign(fn, { budget: next.budget, signal: next.signal, origin: next.origin }), 'budget', { get: () => next.budget });
-const dedupeStopBlock =
-    <E extends { readonly stop_hook_active: boolean; readonly agent_id?: string }, A extends { readonly block?: string }, P extends (input: E) => Effect.Effect<A, HarnessError>, R>(hook: (e: E, next: P) => Effect.Effect<A, Failure, R>, getHost: () => Option.Option<Promise<Pick<Host<never, never>, 'blocked'>>>) =>
-    (e: E, next: P): Effect.Effect<A, Failure, R> =>
-        e.stop_hook_active
-            ? next(e)
-            : Effect.gen(function* () {
-                  const result = yield* hook(e, next);
-                  const { block } = result;
-                  const fresh =
-                      block === undefined ||
-                      (yield* getHost().pipe(
-                          Option.match({
-                              onNone: () => Effect.succeed(true),
-                              onSome: (host) =>
-                                  Effect.flatMap(
-                                      Effect.promise(() => host),
-                                      ({ blocked }) => Ref.modify(blocked, (held) => [!HashSet.has(held, [e.agent_id, block]), HashSet.add(held, [e.agent_id, block])] as const),
-                                  ),
-                          }),
-                      ));
-                  return fresh ? result : yield* next(e);
-              });
 const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarations: Record.ReadonlyRecord<string, A>, full: string) =>
     Option.flatMap(
         Record.findFirst(named, (name) => name === full),
@@ -265,7 +242,7 @@ function serveEntry<R, S, N extends NonStreamingEvent>(
     }: {
         readonly state: MountState<R, S>;
         readonly e: Frozen<Args<N>>;
-        readonly next: HostNext<N>;
+        readonly next: ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>;
         readonly entry: HookSpec<N, R | Provided>;
     },
 ) {
@@ -282,7 +259,7 @@ function serveEntry<R, S, N extends NonStreamingEvent>(
     return runHook(
         startRuntime($, state).runtime,
         entry.run(e, initial).pipe(
-            Effect.mapError((failure) => (Schema.is(HarnessError)(failure) ? failure : HarnessError.of({ _tag: 'Failed', event: next.event }, next.event, failure))),
+            Effect.mapError((failure) => (isHarnessError(failure) ? failure : HarnessError.of({ _tag: 'Failed', event: next.event }, next.event, failure))),
             Predicate.isFunction(onError) ? Effect.catch((error) => (MutableRef.get(called) ? Effect.fail(error) : Effect.logWarning(`${next.event} hook failed`, error).pipe(Effect.as(onError(e, error))))) : Function.identity,
         ),
         next.signal,
@@ -295,17 +272,21 @@ function recoverHook<E, R>($: EngineInterface, { e, next, refuse }: { readonly e
     return Predicate.isFunction(refuse) && !next.called ? Promise.resolve(refuse(e, HarnessError.of({ _tag: 'Failed', event: next.event }, next.error.message ?? next.error.kind, next.error))) : next(e);
 }
 
-function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+function mount<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>>(on: On, mod: Mod<A, S, T>): void;
+function mount<A = never, B = never, S = never, T extends ToolsFor<A | B> = ToolsFor<A | B>, T2 extends ToolsFor<A | B> = ToolsFor<A | B>>(
     on: On,
-    {
-        options,
-        mod,
-        mods,
-    }: {
-        readonly options: PluginOptions | undefined;
-        readonly mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L };
-        readonly mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[];
-    },
+    mod: Omit<Mod<NoInfer<A> | NoInfer<B>, S, T>, 'layer'> & { readonly layer?: Layer.Layer<A, Failure, Provided> },
+    second: Omit<Mod<NoInfer<A> | NoInfer<B>, never, T2>, 'options' | 'band' | 'render' | 'layer'> & { readonly layer?: Layer.Layer<B, Failure, Provided> },
+): void;
+function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+    on: On,
+    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
+    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'options' | 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
+): void;
+function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
+    on: On,
+    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
+    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'options' | 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
 ): void {
     type Env = Layer.Success<L | L2> | Provided;
     const all = Array.prepend(mods, mod);
@@ -332,7 +313,7 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
         );
     const updateTurns = (change: (agent: Option.Option<string>) => (held: HashSet.HashSet<Option.Option<string>>) => HashSet.HashSet<Option.Option<string>>, agentId: string | undefined) => withHost(({ turns }) => SubscriptionRef.update(turns, change(Option.fromUndefinedOr(agentId))));
     const state: MountState<Layer.Success<L | L2>, S> = {
-        options,
+        options: mod.options,
         layer: Layer.mergeAll(...Array.map(all, (item): L | L2 | Layer.Layer<never> => item.layer ?? Layer.empty)),
         tools: Record.map(Record.fromEntries(all.flatMap((item) => Record.toEntries(item.tools ?? {}))), ({ input, run, ...spec }): CompiledTool<Env> => {
             const decode = Schema.decodeUnknownEffect(input);
@@ -347,7 +328,28 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
         observedTheme: MutableRef.make<ThemeObservation>([0, Option.none()]),
         ...Struct.pick(mod, ['band', 'render']),
     };
-    const onceBlocked = <N extends 'classic.Stop' | 'classic.SubagentStop'>(entry: HookSpec<N, Env>): HookSpec<N, Env> => ({ ...entry, run: dedupeStopBlock(entry.run, () => live.pipe(MutableRef.get, Option.map(Struct.get('host')))) });
+    const onceBlocked = <N extends 'classic.Stop' | 'classic.SubagentStop'>(entry: HookSpec<N, Env>): HookSpec<N, Env> => ({
+        ...entry,
+        run: (e, next) => e.stop_hook_active
+? next(e)
+: Effect.gen(function* () {
+      const result = yield* entry.run(e, next);
+      const { block } = result;
+      const fresh =
+          block === undefined ||
+          (yield* live.pipe(MutableRef.get, Option.map(Struct.get('host'))).pipe(
+              Option.match({
+                  onNone: () => Effect.succeed(true),
+                  onSome: (host) =>
+                      Effect.flatMap(
+                          Effect.promise(() => host),
+                          ({ blocked }) => Ref.modify(blocked, (held) => [!HashSet.has(held, [e.agent_id, block]), HashSet.add(held, [e.agent_id, block])] as const),
+                      ),
+              }),
+          ));
+      return fresh ? result : yield* next(e);
+  }),
+    });
     const registrations: { readonly [N in HookEventName]: (entry: HookSpec<N, Env>) => void } = {
         'session.start': (entry) => {
             on('session.start', entry.match ?? {}, ($, e, next) => serveEntry($, { state, e, next, entry })).catch(($, e, next) => recoverHook($, { e, next, refuse: entry.onError }));
@@ -562,35 +564,36 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
                 // @effect-diagnostics-next-line asyncFunction:off
                 on('turn.step', match, async function* ($, e, next) {
                     const failed = (stage: string) => (cause: unknown) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} ${stage} failed`));
-                    const reply = ({ answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) =>
-                        Channel.unwrap(
-                            Effect.gen(function* () {
-                                const random = yield* SecureRandom.SecureRandom;
-                                const prepared = yield* Effect.forEach(toolUses, ({ name, input }) => Effect.map(random.uuidV7(), (id) => ({ id: `toolu_${id.replaceAll('-', '')}`, name, json: Option.getOrElse(encodeJson(input ?? {}), () => '{}') })));
-                                const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
-                                const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
-                                return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
-                                    *[Symbol.iterator]() {
-                                        yield* text;
-                                        yield* prepared.flatMap(
-                                            ({ id, name, json }, at) =>
-                                                [
-                                                    { kind: 'tool', index: text.length + at, id, name },
-                                                    { kind: 'input', index: text.length + at, json },
-                                                ] as const,
-                                        );
-                                        yield { kind: 'stop', stopReason, usage: null } as const;
-                                        return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
-                                    },
-                                });
-                            }),
-                        ).pipe(Channel.provide(SecureRandom.layerWebCrypto));
                     const { runtime } = startRuntime($, state);
                     const pulled = run(
                         e,
                         Object.assign(
                             attachNextMeta((input: Frozen<Args<'turn.step'>>) => Channel.fromAsyncIterable(next(input), failed('next')), next),
-                            { reply },
+                            {
+                                reply: ({ answer, toolUses }: Pick<TurnStepResult, 'answer' | 'toolUses'>) =>
+                                    Channel.unwrap(
+                                        Effect.gen(function* () {
+                                            const random = yield* SecureRandom.SecureRandom;
+                                            const prepared = yield* Effect.forEach(toolUses, ({ name, input }) => Effect.map(random.uuidV7(), (id) => ({ id: `toolu_${id.replaceAll('-', '')}`, name, json: Option.getOrElse(encodeJson(input ?? {}), () => '{}') })));
+                                            const text = answer === '' ? [] : [{ kind: 'text', index: 0, text: answer } as const];
+                                            const stopReason = Array.isReadonlyArrayNonEmpty(toolUses) ? 'tool_use' : 'end_turn';
+                                            return Channel.fromIterable<Chunk<'turn.step'>, TurnStepResult>({
+                                                *[Symbol.iterator]() {
+                                                    yield* text;
+                                                    yield* prepared.flatMap(
+                                                        ({ id, name, json }, at) =>
+                                                            [
+                                                                { kind: 'tool', index: text.length + at, id, name },
+                                                                { kind: 'input', index: text.length + at, json },
+                                                            ] as const,
+                                                    );
+                                                    yield { kind: 'stop', stopReason, usage: null } as const;
+                                                    return { turnId: e.turnId, index: e.index, answer, toolUses, stopReason, usage: null };
+                                                },
+                                            });
+                                        }),
+                                    ).pipe(Channel.provide(SecureRandom.layerWebCrypto)),
+                            },
                         ),
                     ).pipe(Channel.mapError(failed('hook')));
                     const opened = runtime.runPromise(
@@ -668,7 +671,7 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
                             run: Effect.fnUntraced(function* (input, onward) {
                                 const { plugin } = yield* Engine;
                                 return yield* Option.match(
-                                    Option.orElse(findDeclared(plugin.commands, state.commands, input.command), () => Record.findFirst(state.commands, ({ spec }) => spec.aliases?.includes(input.command) === true)),
+                                    findDeclared(plugin.commands, state.commands, input.command).pipe(Option.orElse(() => Record.findFirst(state.commands, ({ spec }) => spec.aliases?.includes(input.command) === true))),
                                     {
                                         onNone: () => onward(input),
                                         onSome: ([key, command]) =>
@@ -716,24 +719,6 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
     ].forEach((register) => register());
 }
 
-function mount<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>>(on: On, mod: Mod<A, S, T>): void;
-function mount<A = never, B = never, S = never, T extends ToolsFor<A | B> = ToolsFor<A | B>, T2 extends ToolsFor<A | B> = ToolsFor<A | B>>(
-    on: On,
-    mod: Omit<Mod<NoInfer<A> | NoInfer<B>, S, T>, 'layer'> & { readonly layer?: Layer.Layer<A, Failure, Provided> },
-    second: Omit<Mod<NoInfer<A> | NoInfer<B>, never, T2>, 'options' | 'band' | 'render' | 'layer'> & { readonly layer?: Layer.Layer<B, Failure, Provided> },
-): void;
-function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
-    on: On,
-    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'options' | 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
-): void;
-function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput = Layer.Layer<never>, S = never>(
-    on: On,
-    mod: Omit<Mod<Layer.Success<L | L2>, S>, 'layer'> & { readonly layer?: L },
-    ...mods: readonly (Omit<Mod<Layer.Success<L | L2>, never>, 'options' | 'band' | 'render' | 'layer'> & { readonly layer?: L2 })[]
-): void {
-    mountWith(on, { options: mod.options, mod, mods });
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

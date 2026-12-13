@@ -49,7 +49,7 @@ class AvroFormat {
     }
 
     static codec<A, RD, RE>(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema: Schema.Codec<A, unknown, RD, RE> }): ReturnType<typeof ConfluentCodec.codec<A, RD, RE, AvroOptions>>;
-    static codec(input: AvroSchemaInput, options?: AvroOptions): ReturnType<typeof ConfluentCodec.codec<unknown, never, never, AvroOptions>>;
+    static codec(input: AvroSchemaInput, options?: AvroOptions & { readonly domainSchema?: never }): ReturnType<typeof ConfluentCodec.codec<unknown, never, never, AvroOptions>>;
     static codec(input: AvroSchemaInput, options: AvroOptions & { readonly domainSchema?: Schema.Top } = {}) {
         return toSchemaInfo(input, options).pipe(
             Effect.fromResult,

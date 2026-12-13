@@ -11,8 +11,10 @@ const elements = (array: PDFObject): readonly PDFObject[] =>
 
 const pairs = (container: PDFObject): readonly (readonly [string | number, PDFObject])[] => {
     const held = MutableRef.make(Chunk.empty<readonly [string | number, PDFObject]>());
-    container.forEach((value, key) => MutableRef.update(held, Chunk.append([key, value] as const)));
-    return Chunk.toReadonlyArray(MutableRef.get(held));
+    container.forEach((value, key) => {
+        MutableRef.update(held, Chunk.append([key, value] as const));
+    });
+    return held.pipe(MutableRef.get, Chunk.toReadonlyArray);
 };
 
 const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredicate(value, (held) => !held.isNull());
@@ -21,13 +23,7 @@ const numberTree = (node: PDFObject, seen: HashSet.HashSet<number> = HashSet.emp
     const visited = node.isIndirect() ? HashSet.add(seen, node.asIndirect()) : seen;
     return node.isDictionary()
         ? [
-              ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, ...rest]) =>
-                  Array.head(rest).pipe(
-                      Option.filter(() => key.isInteger()),
-                      Option.map((value) => [key.asNumber(), value] as const),
-                      Option.toArray,
-                  ),
-              ),
+              ...Array.chunksOf(elements(node.get('Nums')), 2).flatMap(([key, value]) => key.isInteger() && value !== undefined ? [[key.asNumber(), value] as const] : []),
               ...elements(node.get('Kids'))
                   .filter((kid) => !(kid.isIndirect() && HashSet.has(visited, kid.asIndirect())))
                   .flatMap((kid) => numberTree(kid, visited)),

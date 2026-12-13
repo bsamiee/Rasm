@@ -1,4 +1,4 @@
-import { Array, Equal, Number, Option } from 'effect';
+import { Array, Equal, Function, Number, Option } from 'effect';
 import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantile, quantileSorted, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -78,7 +78,19 @@ class Sample {
                 const sigma = Math.sqrt(Number.max(0, ((n1 * n2) / 12) * (total + 1 - tieSum / (total * (total - 1)))));
                 const z = sigma > 0 ? Number.max(0, mu - u - 0.5) / sigma : 0;
                 const exact = tieSum === 0 && n1 * n2 <= 400;
-                const pValue = exact ? exactPValue(u, [n1, n2]) : Number.clamp(sigma > 0 && z > 0 ? 1 - errorFunction(z / Math.SQRT2) : 1, { minimum: 0, maximum: 1 });
+                const pValue = exact
+                    ? Function.pipe(Math.round(u), (limit) => {
+                          const large = Number.max(n1, n2);
+                          const { counts, ways } = Array.reduce(Array.makeBy(Number.min(n1, n2), Number.increment), { counts: Array.makeBy(limit + 1, (k): number => (k === 0 ? 1 : 0)), ways: 1 }, (state, i) => {
+                              const numerator = state.counts.map((c, k) => c - (state.counts[k - large - i] ?? 0));
+                              return {
+                                  counts: Array.makeBy(limit + 1, (k) => Number.sumAll(Array.makeBy(Math.floor(k / i) + 1, (m) => numerator[k - m * i] ?? 0))),
+                                  ways: (state.ways * (total - i + 1)) / i,
+                              };
+                          });
+                          return Number.clamp((2 * Number.sumAll(counts)) / ways, { minimum: 0, maximum: 1 });
+                      })
+                    : Number.clamp(sigma > 0 && z > 0 ? 1 - errorFunction(z / Math.SQRT2) : 1, { minimum: 0, maximum: 1 });
                 return { u, u1, z, pValue, exact, baselineMedian, candidateMedian, deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian), shift: mu === u1 ? 0 : Math.sign(mu - u1) };
             },
         });
@@ -86,23 +98,6 @@ class Sample {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const exactPValue = (u: number, sizes: readonly [number, number]): number => {
-    const limit = Math.round(u);
-    const large = Number.max(...sizes);
-    const total = Number.sumAll(sizes);
-    const steps = Array.makeBy(Number.min(...sizes), Number.increment);
-    const counts = Array.reduce(
-        steps,
-        Array.makeBy(limit + 1, (k): number => (k === 0 ? 1 : 0)),
-        (acc, i) => {
-            const numerator = acc.map((c, k) => c - (k >= large + i ? (acc[k - large - i] ?? 0) : 0));
-            return Array.makeBy(limit + 1, (k) => Number.sumAll(Array.makeBy(Math.floor(k / i) + 1, (m) => numerator[k - m * i] ?? 0)));
-        },
-    );
-    const ways = Array.reduce(steps, 1, (acc, step) => (acc * (total - step + 1)) / step);
-    return Number.clamp((2 * Number.sumAll(counts)) / ways, { minimum: 0, maximum: 1 });
-};
 
 const randomIndex = (seed: number, length: number): number => {
     const mixed = Math.imul((seed ^ (seed >>> 16)) >>> 0, 0x7f_eb_35_2d);

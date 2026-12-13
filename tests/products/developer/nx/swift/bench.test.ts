@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
+import { run } from '@rasm/nx-swift/executors/run/executor';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { refused } from '@rasm/testing/nx/refused';
@@ -70,19 +71,29 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const benchTarget = suite?.targets?.['bench'];
         const benchInputs = new Set((benchTarget?.inputs ?? []).filter(Predicate.isString));
         const options = (project: string, configuration?: string) => Workspace.targetOptions(bench.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
-        const runs = (target: string) => (suite?.targets?.[target]?.options as { readonly runs?: readonly (readonly string[])[] } | undefined)?.runs?.flat() ?? [];
-        const [gated, update, smoke, stacks, smoothness] = await Promise.all([options('CoreBenchmarks'), options('CoreBenchmarks', 'update'), options('CoreBenchmarks', 'smoke'), options('CoreBenchmarks', 'stacks'), options('SmoothnessHost')]);
+        const [build, check, gated, update, smoke, stacks, smoothness] = await Promise.all([
+            Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build' }),
+            Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'check' }),
+            options('CoreBenchmarks'),
+            options('CoreBenchmarks', 'update'),
+            options('CoreBenchmarks', 'smoke'),
+            options('CoreBenchmarks', 'stacks'),
+            options('SmoothnessHost'),
+        ]);
+        const buildArgs = build.runs.flat();
+        const checkArgs = check.runs.flat();
+        const host: unknown = suite?.metadata?.['host'];
 
         expect({
             suites: ['CoreBenchmarks', 'SmoothnessHost'].filter((name) => name in graph.nodes),
             packageTargets: ['check', 'install', 'pack', 'bench'].filter((name) => name in (packaged?.targets ?? {})),
             suiteTargets: Record.keys(suite?.targets ?? {}).toSorted(),
             companionTargets: Record.keys(graph.nodes['SmoothnessHost']?.data.targets ?? {}).toSorted(),
-            releaseBuild: ['--configuration', 'release', '--product', 'CoreBenchmarks'].every((flag) => runs('build').includes(flag)) && !runs('build').includes('--traits'),
-            countedCheck: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => runs('check').includes(flag)) && runs('check').some((flag) => flag.endsWith('.build-AllocationCounting')),
+            releaseBuild: ['--configuration', 'release', '--product', 'CoreBenchmarks'].every((flag) => buildArgs.includes(flag)) && !buildArgs.includes('--traits'),
+            countedCheck: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => checkArgs.includes(flag)) && checkArgs.some((flag) => flag.endsWith('.build-AllocationCounting')),
             suiteRoot: suite?.root,
             tags: suite?.tags,
-            host: suite?.metadata?.['host'],
+            host,
             executor: benchTarget?.executor,
             cache: benchTarget?.cache,
             parallelism: benchTarget?.parallelism,

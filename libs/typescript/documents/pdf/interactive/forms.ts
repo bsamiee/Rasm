@@ -42,7 +42,6 @@ const FieldSpec = Data.taggedEnum<FieldSpec>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeKind = Schema.decodeUnknownOption(Kind);
 const decodeField = Schema.decodeUnknownEffect(Field);
 
 const absent = (name: string) => new Cause.NoSuchElementError(`field ${name} absent from the form`);
@@ -80,7 +79,7 @@ const KINDS = {
     button: { tag: 'Button', read: () => ({}) },
 } as const satisfies Record<string, { readonly tag: (typeof Field.Type)['_tag']; read(lead: PDFWidget, widgets: Array.NonEmptyReadonlyArray<PDFWidget>): object }>;
 
-const Kind = Schema.Literals(Struct.keys(KINDS));
+const decodeKind = Schema.decodeUnknownOption(Schema.Literals(Struct.keys(KINDS)));
 
 const collect = Effect.fnUntraced(function* (document: PDFDocument) {
     const { PDFWidget: flag } = yield* Document.mupdf;

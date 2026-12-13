@@ -68,26 +68,28 @@ const singleExecutable = (entry: string, name: string): Plugin => {
             return Stream.fromIterable(Array.sortWith(Record.values(bundle), Struct.get('fileName'), Order.String).flatMap((file) => (file.type === 'asset' ? [Zip.file(file.fileName, file.source)] : []))).pipe(
                 Stream.pipeThroughChannel(Zip.encode()),
                 Stream.mkUint8Array,
-                Effect.flatMap((archive) => Effect.sync(() => {
-                    [
-                        { fileName: files.archive, source: archive },
-                        {
-                            fileName: files.config,
-                            source: Formatter.formatJson({
-                                main: files.bundle,
-                                mainFormat: 'module',
-                                output: files.executable,
-                                useVfs: true,
-                                useCodeCache: true,
-                                vfsArchive: files.archive,
-                                execArgv: ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
-                                execArgvExtension: 'none',
-                            }),
-                        },
-                    ].forEach((file) => {
-                        this.emitFile({ type: 'asset', ...file });
-                    });
-                })),
+                Effect.flatMap((archive) =>
+                    Effect.sync(() => {
+                        [
+                            { fileName: files.archive, source: archive },
+                            {
+                                fileName: files.config,
+                                source: Formatter.formatJson({
+                                    main: files.bundle,
+                                    mainFormat: 'module',
+                                    output: files.executable,
+                                    useVfs: true,
+                                    useCodeCache: true,
+                                    vfsArchive: files.archive,
+                                    execArgv: ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+                                    execArgvExtension: 'none',
+                                }),
+                            },
+                        ].forEach((file) => {
+                            this.emitFile({ type: 'asset', ...file });
+                        });
+                    }),
+                ),
                 Effect.runPromise,
             );
         },

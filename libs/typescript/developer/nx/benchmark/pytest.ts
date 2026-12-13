@@ -1,4 +1,4 @@
-import { Array, Effect, Predicate, Record, Result, Schema } from 'effect';
+import { Array, Effect, Filter, Predicate, Record, Result, Schema } from 'effect';
 import { Suite } from '#/benchmark/suite';
 import { NxWorkspace } from '#/workspace';
 
@@ -17,7 +17,7 @@ const PytestBenchmarkJson = Schema.fromJsonString(
     }),
 );
 
-const isFiniteMetric = Schema.is(Schema.Finite);
+const finiteMetric = Filter.fromPredicate(Schema.is(Schema.Finite));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const Pytest = {
                         name: fullname ?? name,
                         metrics: {
                             ...Record.filterMap(extra_info, (value, metric) =>
-                                Result.map(Result.liftPredicate(value, isFiniteMetric), (numeric) => {
+                                Result.map(finiteMetric(value), (numeric) => {
                                     const polarity = Suite.inferPolarity(metric);
                                     return { samples: Array.make(numeric), polarity, budget: numeric === 0 && polarity === 'lower' ? ('zero-tolerance' as const) : ('ceiling' as const) };
                                 }),

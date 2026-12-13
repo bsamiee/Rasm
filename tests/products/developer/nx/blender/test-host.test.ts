@@ -21,6 +21,7 @@ vi.mock(import('node:process'), async (actual) => ({
 
 const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
 const SETTINGS = { outputPath: '.artifacts/blender/{projectName}', testSupport: 'tests/support/python/blender_host', artifactsPath: '.artifacts/blender', suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } } };
+const BENCH_VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', ru_maxrss_bytes: 1_048_576, phys_footprint_bytes: 2_097_152, instructions: 500_000, pcore_ratio: 0.99 };
 
 const MANIFEST = (id: string, version: string, extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 
@@ -50,7 +51,7 @@ const setupSuite = async (workspace: Workspace) => {
     await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
 };
 
-const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = 0.99) =>
+const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio) =>
     [
         'xml=""; artifacts=""; bench=""; mode=""; gpu=""; cycles="0"; disabled="0"',
         'args="$*"',
@@ -65,7 +66,7 @@ const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = 0
         '  *) shift ;;',
         'esac; done',
         'mkdir -p "$artifacts"',
-        `printf '{"ru_maxrss_bytes":1048576,"phys_footprint_bytes":2097152,"instructions":500000,"pcore_ratio":${pCoreRatio}}' > "$artifacts/session-exit.json"`,
+        `printf '%s' '${Formatter.formatJson({ ...BENCH_VERDICT, pcore_ratio: pCoreRatio })}' > "$artifacts/session-exit.json"`,
         String.raw`printf '{"cycles_log":[{"render_time_no_sync_s":0.42,"avg_time_per_sample_s":0.01,"peak_bytes":134742016}]}' > "$artifacts/metrics.json"`,
         'printf \'<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_bench_alpha"/></testsuite>\' > "$xml"',
         `[ "$disabled" = "0" ] && [ -n "$bench" ] && printf '{"benchmarks":[{"name":"test_bench_alpha","stats":{"data":[${samples.join(',')}]},"extra_info":{"digest":"deadbeef"}}]}' > "$bench"`,
@@ -206,7 +207,7 @@ describe('@rasm/nx-blender:test-host', () => {
             benchmarkText: Formatter.formatJson({
                 benchmarks: [{ name: 'test_mesh_eval', stats: { data: [0.01, 0.011, 0.012] }, extra_info: { digest: 'abc123', allocs: 0 } }],
             }),
-            verdictText: Formatter.formatJson({ ru_maxrss_bytes: 10_000_000, phys_footprint_bytes: 12_000_000, instructions: 800_000, pcore_ratio: 0.92, energy_nj: 42_000 }),
+            verdictText: Formatter.formatJson({ ...BENCH_VERDICT, pcore_ratio: 0.92, energy_nj: 42_000 }),
             metricsText: Formatter.formatJson({ cycles_log: [{ render_time_no_sync_s: 1.25, avg_time_per_sample_s: 0.02, peak_bytes: 268_959_744 }] }),
             suiteName: 'darkroom',
             subject: 'benchmark.json',
@@ -217,6 +218,7 @@ describe('@rasm/nx-blender:test-host', () => {
             ecosystem: suite.ecosystem,
             gpu: suite.host?.gpu,
             pCoreRatio: suite.host?.pCoreRatio,
+            runtimeFlags: suite.host?.runtimeFlags,
             wall: suite.benchmarks[0]?.metrics['wall_ns']?.samples,
             allocBudget: suite.benchmarks[0]?.metrics['allocs']?.budget,
             digest: suite.benchmarks[0]?.digest,
@@ -228,6 +230,7 @@ describe('@rasm/nx-blender:test-host', () => {
             ecosystem: 'blender',
             gpu: 'metal',
             pCoreRatio: 0.92,
+            runtimeFlags: [`blender_version=${BENCH_VERDICT.blender_version}`, `blender_build_hash=${BENCH_VERDICT.blender_build_hash}`],
             wall: [10_000_000, 11_000_000, 12_000_000],
             allocBudget: 'zero-tolerance',
             digest: 'abc123',
@@ -277,7 +280,7 @@ describe('@rasm/nx-blender:test-host', () => {
             created,
             baselineExists,
             packageSelected: args?.includes('--package rasm-bench-darkroom'),
-            benchmarkSamples: args?.includes('--benchmark-save-data'),
+            benchmarkSamples: args?.includes('--benchmark-json '),
             benchmarkDiscovery: args?.includes('-o python_files=bench_*.py'),
             updated,
             invoked: [mode, gpu, cycles, disabled],
@@ -309,7 +312,7 @@ describe('@rasm/nx-blender:test-host', () => {
 
         const loosened = await decodeBlenderBenchmark({
             benchmarkText: Formatter.formatJson({ benchmarks: [{ name: 'test_bench_alpha', stats: { data: slow }, extra_info: { digest: 'deadbeef' } }] }),
-            verdictText: '{"ru_maxrss_bytes":1048576,"phys_footprint_bytes":2097152,"instructions":500000,"pcore_ratio":0.99}',
+            verdictText: Formatter.formatJson(BENCH_VERDICT),
             metricsText: '{"cycles_log":[{"render_time_no_sync_s":0.42,"avg_time_per_sample_s":0.01,"peak_bytes":134742016}]}',
             suiteName: 'rasm-bench-darkroom',
             subject: 'benchmark.json',

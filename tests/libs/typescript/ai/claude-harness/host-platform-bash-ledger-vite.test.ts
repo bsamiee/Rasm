@@ -9,7 +9,7 @@ import { Ledger } from '@rasm/claude-harness/session/ledger';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import type { Child, ChildOpenArgs, EngineInterface, FsBytes, FsReadBytesOptions, FsReadOptions, FsReadTextOptions, StoreCondition, StoreDeleteResult, StoreSetResult, HookStream, HttpResponse, HttpStreamChunk, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Cause, Clock, ConfigProvider, Effect, Fiber, FileSystem, HashMap, MutableRef, Number, Option, Path, Scheduler, Schema, Stream, SubscriptionRef } from 'effect';
+import { Cause, Clock, ConfigProvider, Chunk, Effect, Fiber, FileSystem, HashMap, MutableRef, Number, Option, Path, Scheduler, Schema, Stream, SubscriptionRef } from 'effect';
 import { HttpClient } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
@@ -99,14 +99,14 @@ describe('Platform file adapter', () => {
         Effect.gen(function* () {
             const expected = `${'a'.repeat(LIMIT - 1)}界!`;
             const bytes = new TextEncoder().encode(expected);
-            const reads: FsReadOptions[] = [];
+            const reads = MutableRef.make(Chunk.empty<FsReadOptions>());
             function read(path: string): Promise<string>;
             function read(path: string, options: FsReadBytesOptions): Promise<FsBytes>;
             function read(path: string, options: FsReadTextOptions): Promise<string>;
             function read(path: string, options: FsReadOptions): Promise<string | FsBytes>;
             function read(_path: string, options?: FsReadOptions): Promise<string | FsBytes> {
                 const byteOptions = Option.liftPredicate(options, (value): value is FsReadBytesOptions => value?.as === 'bytes').pipe(Option.getOrThrowWith(() => new Error('non-chunked read')));
-                reads.push(byteOptions);
+                MutableRef.update(reads, Chunk.append(byteOptions));
                 const offset = byteOptions.offset ?? 0;
                 return Promise.resolve({ base64: bytes.subarray(offset, offset + (byteOptions.length ?? bytes.length)).toBase64() });
             }
@@ -121,7 +121,7 @@ describe('Platform file adapter', () => {
             const fs = yield* FileSystem.FileSystem.pipe(Effect.provide(platform));
 
             expect(yield* fs.readFileString('/fixture/sample.txt')).toBe(expected);
-            expect(reads).toStrictEqual([
+            expect(Chunk.toReadonlyArray(reads.current)).toStrictEqual([
                 { as: 'bytes', offset: 0, length: LIMIT },
                 { as: 'bytes', offset: LIMIT, length: LIMIT },
             ]);
@@ -130,7 +130,7 @@ describe('Platform file adapter', () => {
 
     it.effect('submits a zero-version precondition for an exclusive write and maps its refusal to AlreadyExists', () =>
         Effect.gen(function* () {
-            const attempts: unknown[] = [];
+            const attempts = MutableRef.make(Chunk.empty<unknown>());
             const fs = yield* FileSystem.FileSystem.pipe(
                 Effect.provide(
                     makePlatform(
@@ -138,7 +138,7 @@ describe('Platform file adapter', () => {
                             fs: {
                                 write: fileWriter(
                                     (path, content, options) => {
-                                        attempts.push({ path, content, options });
+                                        MutableRef.update(attempts, Chunk.append({ path, content, options }));
                                     },
                                     { isSet: false, version: 12 },
                                 ),
@@ -150,18 +150,18 @@ describe('Platform file adapter', () => {
             const failure = yield* Effect.flip(fs.writeFileString('/fixture/color.txt', 'blue', { flag: 'wx' }));
 
             expect(failure.reason._tag).toBe('AlreadyExists');
-            expect(attempts).toStrictEqual([{ path: '/fixture/color.txt', content: 'blue', options: { ifVersion: 0 } }]);
+            expect(Chunk.toReadonlyArray(attempts.current)).toStrictEqual([{ path: '/fixture/color.txt', content: 'blue', options: { ifVersion: 0 } }]);
         }),
     );
 
     it.effect('removes a nested directory in postorder while treating a linked directory as a leaf', () =>
         Effect.gen(function* () {
-            const listed: string[] = [];
-            const removed: string[] = [];
+            const listed = MutableRef.make(Chunk.empty<string>());
+            const removed = MutableRef.make(Chunk.empty<string>());
             function remove(path: string): Promise<void>;
             function remove(path: string, options: StoreCondition): Promise<StoreDeleteResult>;
             function remove(path: string, options?: StoreCondition): Promise<void | StoreDeleteResult> {
-                removed.push(path);
+                MutableRef.update(removed, Chunk.append(path));
                 return Promise.resolve(options === undefined ? undefined : { isDeleted: true, version: 0 });
             }
             const fs = yield* FileSystem.FileSystem.pipe(
@@ -171,7 +171,7 @@ describe('Platform file adapter', () => {
                             fs: {
                                 stat: () => Promise.resolve({ kind: 'dir', size: 0, mtimeMs: 1, isLink: false }),
                                 list: (folder = '') => {
-                                    listed.push(folder);
+                                    MutableRef.update(listed, Chunk.append(folder));
                                     return Promise.resolve(
                                         folder === '/fixture/tree'
                                             ? [
@@ -189,10 +189,10 @@ describe('Platform file adapter', () => {
             );
             yield* fs.remove('/fixture/tree', { recursive: true });
 
-            expect(new Set(listed)).toStrictEqual(new Set(['/fixture/tree', '/fixture/tree/nested']));
-            expect([...removed].sort()).toStrictEqual(['/fixture/tree', '/fixture/tree/link', '/fixture/tree/nested', '/fixture/tree/nested/leaf']);
-            expect(removed.indexOf('/fixture/tree/nested/leaf')).toBeLessThan(removed.indexOf('/fixture/tree/nested'));
-            expect(removed.at(-1)).toBe('/fixture/tree');
+            expect(new Set(listed.current)).toStrictEqual(new Set(['/fixture/tree', '/fixture/tree/nested']));
+            expect(Chunk.toReadonlyArray(removed.current).toSorted()).toStrictEqual(['/fixture/tree', '/fixture/tree/link', '/fixture/tree/nested', '/fixture/tree/nested/leaf']);
+            expect(removed.current.pipe(Chunk.toReadonlyArray).indexOf('/fixture/tree/nested/leaf')).toBeLessThan(removed.current.pipe(Chunk.toReadonlyArray).indexOf('/fixture/tree/nested'));
+            expect(Chunk.toReadonlyArray(removed.current).at(-1)).toBe('/fixture/tree');
         }),
     );
 });
@@ -203,9 +203,9 @@ describe('Platform process adapter', () => {
         { extendEnv: true, expected: { argv: ['env', '-u', 'OLD', '--', 'paint', 'swatch'], env: { COLOR: 'blue' } } },
     ])('preserves environment semantics with extendEnv=$extendEnv and transfers bytes in bounded pieces', ({ extendEnv, expected }) =>
         Effect.gen(function* () {
-            const opened: ChildOpenArgs[] = [];
-            const transmitted: Uint8Array[] = [];
-            const events: string[] = [];
+            const opened = MutableRef.make(Chunk.empty<ChildOpenArgs>());
+            const transmitted = MutableRef.make(Chunk.empty<Uint8Array>());
+            const events = MutableRef.make(Chunk.empty<string>());
             const input = new Uint8Array(LIMIT + 17).fill(11);
             input.set([91, 92, 93], LIMIT - 1);
             const ended = Promise.withResolvers<void>();
@@ -213,22 +213,22 @@ describe('Platform process adapter', () => {
                 HarnessFixture.host({
                     process: {
                         open: (args) => {
-                            opened.push(args);
+                            MutableRef.update(opened, Chunk.append(args));
                             return Promise.resolve({ token: CHILD, pid: 17 });
                         },
                         send: (args) => {
                             const binary = Option.liftPredicate(args, (value): value is Extract<typeof args, { readonly base64: string }> => 'base64' in value).pipe(Option.getOrThrowWith(() => new Error('expected binary stdin')));
-                            transmitted.push(Uint8Array.fromBase64(binary.base64));
+                            MutableRef.update(transmitted, Chunk.append(Uint8Array.fromBase64(binary.base64)));
                             return Promise.resolve();
                         },
                         end: () => {
-                            events.push('end');
+                            MutableRef.update(events, Chunk.append('end'));
                             ended.resolve();
                             return Promise.resolve();
                         },
                         read: () => ended.promise.then(() => ({ exit: { code: 4, signal: null } })),
                         close: () => {
-                            events.push('close');
+                            MutableRef.update(events, Chunk.append('close'));
                             return Promise.resolve();
                         },
                     },
@@ -243,10 +243,10 @@ describe('Platform process adapter', () => {
                 }).pipe(Effect.provide(platform)),
             );
 
-            expect(opened).toStrictEqual([expected]);
-            expect(transmitted.map((piece) => piece.byteLength)).toStrictEqual([LIMIT, 17]);
-            expect(Buffer.concat(transmitted)).toStrictEqual(Buffer.from(input));
-            expect(events).toStrictEqual(['end', 'close']);
+            expect(Chunk.toReadonlyArray(opened.current)).toStrictEqual([expected]);
+            expect(Chunk.toReadonlyArray(transmitted.current).map((piece) => piece.byteLength)).toStrictEqual([LIMIT, 17]);
+            expect(Buffer.concat(Chunk.toReadonlyArray(transmitted.current))).toStrictEqual(Buffer.from(input));
+            expect(Chunk.toReadonlyArray(events.current)).toStrictEqual(['end', 'close']);
         }),
     );
 });
@@ -257,12 +257,12 @@ describe('Platform HTTP adapter', () => {
         { status: 204, parts: [], body: '' },
     ] satisfies readonly { readonly status: number; readonly parts: readonly HttpStreamChunk[]; readonly body: string }[])('converts stream data with status $status', ({ status, parts, body }) =>
         Effect.gen(function* () {
-            const requests: string[] = [];
+            const requests = MutableRef.make(Chunk.empty<string>());
             const disposed = MutableRef.make(false);
             const host = HarnessFixture.host({
                 http: {
                     stream: (url) => {
-                        requests.push(url);
+                        MutableRef.update(requests, Chunk.append(url));
                         const result: HttpResponse = { status, ok: status >= 200 && status < 300, headers: { 'x-color': 'blue' }, text: '' };
                         return Object.assign(
                             (async function* (): AsyncGenerator<HttpStreamChunk, HttpResponse> {
@@ -285,7 +285,7 @@ describe('Platform HTTP adapter', () => {
             expect(response.status).toBe(status);
             expect(response.headers['x-color']).toBe('blue');
             expect(yield* response.text).toBe(body);
-            expect(requests).toStrictEqual(['https://fixture.invalid/color']);
+            expect(Chunk.toReadonlyArray(requests.current)).toStrictEqual(['https://fixture.invalid/color']);
             expect(MutableRef.get(disposed)).toBe(true);
         }),
     );
@@ -306,12 +306,12 @@ describe('Platform scheduler', () => {
 describe('Bash session', () => {
     it.effect.each(['echo blue; echo green', 'echo blue | cat', 'COLOR=blue echo green', 'echo blue &'])('rejects a non-simple command without opening a child: %s', (source) =>
         Effect.gen(function* () {
-            const opened: ChildOpenArgs[] = [];
+            const opened = MutableRef.make(Chunk.empty<ChildOpenArgs>());
             const reads = MutableRef.make(0);
             const host = HarnessFixture.host({
                 process: {
                     open: (args) => {
-                        opened.push(args);
+                        MutableRef.update(opened, Chunk.append(args));
                         return Promise.resolve({ token: CHILD, pid: 7 });
                     },
                     read: () => Promise.resolve(MutableRef.updateAndGet(reads, Number.increment) === 1 ? { stream: 'stdout', text: 'HOME=/fixture\0SHELL=/bin/sh\0' } : { exit: { code: 0, signal: null } }),
@@ -331,14 +331,14 @@ describe('Bash session', () => {
             });
             yield* run.pipe(Effect.provide(makePlatform(host)));
 
-            expect(opened.map(({ argv }) => argv)).toStrictEqual([['env', '-0']]);
+            expect(Chunk.toReadonlyArray(opened.current).map(({ argv }) => argv)).toStrictEqual([['env', '-0']]);
         }),
     );
 
     it.effect('sources only the newest shell snapshot before the launched file and numbered hooks', () =>
         Effect.gen(function* () {
-            const writes: { readonly path: string; readonly text: string }[] = [];
-            const dialectSources: (string | undefined)[] = [];
+            const writes = MutableRef.make(Chunk.empty<{ readonly path: string; readonly text: string }>());
+            const dialectSources = MutableRef.make(Chunk.empty<(string | undefined)>());
             const reads = MutableRef.make(0);
             const home = '/fixture/.claude';
             const files = new Map<string, number>([
@@ -364,7 +364,7 @@ describe('Bash session', () => {
                     write: fileWriter(
                         (file, data) => {
                             assert(typeof data === 'string');
-                            writes.push({ path: file, text: data });
+                            MutableRef.update(writes, Chunk.append({ path: file, text: data }));
                         },
                         { isSet: true, version: 1 },
                     ),
@@ -379,7 +379,7 @@ describe('Bash session', () => {
                         ...shell,
                         dialect: ({ source }) =>
                             Effect.sync(() => {
-                                dialectSources.push(source);
+                                MutableRef.update(dialectSources, Chunk.append(source));
                                 return Dialect.posix('/bin/sh', {});
                             }),
                     }),
@@ -391,9 +391,9 @@ describe('Bash session', () => {
 
                 yield* context.environment;
 
-                expect(writes).toHaveLength(1);
-                expect(writes[0]?.text).toBe(['. /fixture/.claude/shell-snapshots/snapshot-sh-last', '. /fixture/launch.sh', '. /fixture/.claude/session-env/sample-session/3-hook-2.sh', '. /fixture/.claude/session-env/sample-session/3-hook-10.sh'].join('\n'));
-                expect(dialectSources).toStrictEqual([writes[0]?.path]);
+                expect(Chunk.toReadonlyArray(writes.current)).toHaveLength(1);
+                expect(Chunk.toReadonlyArray(writes.current)[0]?.text).toBe(['. /fixture/.claude/shell-snapshots/snapshot-sh-last', '. /fixture/launch.sh', '. /fixture/.claude/session-env/sample-session/3-hook-2.sh', '. /fixture/.claude/session-env/sample-session/3-hook-10.sh'].join('\n'));
+                expect(Chunk.toReadonlyArray(dialectSources.current)).toStrictEqual([Chunk.toReadonlyArray(writes.current)[0]?.path]);
             }).pipe(Effect.provide(makePlatform(host)));
         }),
     );

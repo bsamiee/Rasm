@@ -83,15 +83,18 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     static readonly merge = (rounds: Array.NonEmptyReadonlyArray<Suite>): Effect.Effect<Suite, NxError> => {
         const first = Array.headNonEmpty(rounds);
         const grouped = Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'));
-        const divergent = Record.keys(Record.filter(grouped, (entries) => {
-            const head = Array.headNonEmpty(entries);
-            const required = Record.toEntries(head.metrics);
-            return entries.length !== rounds.length || entries.some(({ digest, metrics }) =>
-                digest !== head.digest ||
-                Record.keys(metrics).length !== required.length ||
-                required.some(([metric, { unit, budget, polarity }]) => !Option.exists(Record.get(metrics, metric), (held) => held.unit === unit && held.budget === budget && held.polarity === polarity)),
-            );
-        }));
+        const divergent = Record.keys(
+            Record.filter(grouped, (entries) => {
+                const head = Array.headNonEmpty(entries);
+                const required = Record.toEntries(head.metrics);
+                return (
+                    entries.length !== rounds.length ||
+                    entries.some(
+                        ({ digest, metrics }) => digest !== head.digest || Record.keys(metrics).length !== required.length || required.some(([metric, { unit, budget, polarity }]) => !Option.exists(Record.get(metrics, metric), (held) => held.unit === unit && held.budget === budget && held.polarity === polarity)),
+                    )
+                );
+            }),
+        );
         return Array.match(divergent, {
             onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'benchmark coverage, digest, or metric metadata changed between rounds', findings }, first.suite)),
             onEmpty: () =>
@@ -136,8 +139,8 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
                 baseline,
                 candidate: candSeries,
                 ...Option.all({
-                    base: baseScale.pipe(Option.orElse(() => baseline.unit === undefined ? candScale : Option.none())),
-                    cand: candScale.pipe(Option.orElse(() => candSeries.unit === undefined ? baseScale : Option.none())),
+                    base: baseScale.pipe(Option.orElse(() => (baseline.unit === undefined ? candScale : Option.none()))),
+                    cand: candScale.pipe(Option.orElse(() => (candSeries.unit === undefined ? baseScale : Option.none()))),
                 }).pipe(
                     Option.match({
                         onNone: () => ({ isTimed: false, unit: baseline.unit ?? candSeries.unit, baseSample: sampleOf(baseline), candSample: sampleOf(candSeries), baseRounds: roundsOf(baseline), candRounds: roundsOf(candSeries) }),
