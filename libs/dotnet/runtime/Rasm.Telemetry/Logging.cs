@@ -194,13 +194,13 @@ internal sealed class LogSettingsFactory(IConfiguration settings, string program
 }
 
 internal sealed class PlatformAtomicFileTarget : AtomicFileTarget {
-    protected override Stream CreateFileStream(string filePath, int bufferSize) {
-        if (OperatingSystem.IsMacOS() && !File.Exists(filePath)) {
-            Optional(Path.GetDirectoryName(filePath)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir)));
-            using FileStream created = new(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-        }
-        return base.CreateFileStream(filePath, bufferSize);
-    }
+    protected override Stream CreateFileStream(string filePath, int bufferSize) =>
+        when(OperatingSystem.IsMacOS() && !File.Exists(filePath), Created(filePath)).As().Map(_ => base.CreateFileStream(filePath, bufferSize)).Run();
+
+    private static IO<Unit> Created(string filePath) =>
+        (from folder in IO.lift(() => Optional(Path.GetDirectoryName(filePath)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir))))
+         from created in use(() => new FileStream(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+         select unit).Bracket();
 }
 
 internal sealed class LogFilterReloader : IOptionsChangeTokenSource<LoggerFilterOptions>, IDisposable {
