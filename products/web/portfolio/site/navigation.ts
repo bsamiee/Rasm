@@ -100,9 +100,8 @@ const Mounted = Mount.makeStream('SiteNavigation', { args: { entryIds: Schema.Ar
                         history.scrollRestoration = 'manual';
                         landing.querySelector<HTMLElement>('.chapter-title')?.focus({ preventScroll: true });
                         landing.scrollIntoView();
-                        return;
                     }
-                    if (event.info !== silent && event.hashChange) {
+                    if (landing === undefined && event.info !== silent && event.hashChange) {
                         navigation.addEventListener('currententrychange', ({ from }) => land(root, read(new URL(from.url ?? location.href).hash)), { once: true, signal });
                     }
                 },

@@ -20,7 +20,7 @@ const { assets, generatedPaths, guardStorage, references, UploadAttempt } = Tabl
 
 class Release extends Schema.Opaque<Release>()(Schema.Struct({ assetId: assets.schema.fields.id, action: Schema.Literals(['discard', 'delete']) })) {}
 const AssetRead = Schema.Struct({ id: assets.schema.fields.id, width: Schema.OptionFromNullOr(Schema.Int) });
-const AssetObject = Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String });
+class AssetObject extends Schema.Opaque<AssetObject>()(Schema.Struct({ mime: Schema.String, name: Schema.OptionFromNullOr(Schema.String), published: Schema.BooleanFromBit, objectKey: Schema.String })) {}
 const Released = Schema.Struct({ objects: Schema.fromJsonString(UploadAttempt.fields.objects) });
 const ReleasedKeys = Schema.String.pipe(Schema.Array, Schema.fromJsonString);
 const Declared = Schema.Struct({ key: Schema.NullOr(Schema.String), attempt: Schema.NullOr(Schema.String) });
@@ -243,11 +243,8 @@ const read = HttpApiBuilder.handler(
     'assets',
     'read',
     Effect.fn('read')(function* ({ params }) {
-        const [storage, { objectKey, mime, name, published }] = yield* Effect.all([ObjectStorage, readAsset(params)]);
-        if (!published) {
-            yield* Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make());
-        }
-        return yield* storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: PUBLISHED_CACHE_CONTROL }) }, { disposition: 'inline' });
+        const { objectKey, mime, name, published } = yield* Effect.filterOrElse(readAsset(params), Struct.get('published'), (unpublished: AssetObject) => Effect.catchTag(Identity.requireAllowed, ['Unauthorized', 'Forbidden'], () => HttpApiError.NotFound.make()).pipe(Effect.as(unpublished)));
+        return yield* ObjectStorage.use((storage) => storage.serve({ key: objectKey, mime, ...Record.getSomes({ filename: name }), ...(published && { cacheControl: PUBLISHED_CACHE_CONTROL }) }, { disposition: 'inline' }));
     }),
 );
 const Assets = HttpApiBuilder.group(Api, 'assets', (handlers) =>
