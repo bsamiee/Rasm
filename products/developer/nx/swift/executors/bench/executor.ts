@@ -153,12 +153,7 @@ const runBenchmark = Effect.fnUntraced(function* ({ argv, cwd, subcommand }: { r
         },
         { concurrency: 'unbounded' },
     );
-    yield* Match.value(classifyExit({ subcommand, reason: outcome.reason, stdout: outcome.stdout, stderr: outcome.stderr })).pipe(
-        Match.when('passed', () => Effect.void),
-        Match.when('improved', () => Console.log(`benchmark check passed with threshold improvement (${subject})`)),
-        Match.when('failed', () => Effect.fail(ExitError.of({ subject, ...outcome }))),
-        Match.exhaustive,
-    );
+    yield* { passed: Effect.void, improved: Console.log(`benchmark check passed with threshold improvement (${subject})`), failed: Effect.fail(ExitError.of({ subject, ...outcome })) }[classifyExit({ subcommand, ...outcome })];
 }, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
