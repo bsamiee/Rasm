@@ -25,6 +25,7 @@ from rasm.blender.commands.operators import called, Setting
 from rasm.blender.data import Declarations, Identity, Registration, Snapshot
 from rasm.blender.render import CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
 from rasm.blender_host.archive import read_manifest
+from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.records import Outcome
 from rasm.testing import settled
 
@@ -47,6 +48,7 @@ class CallOp(Protocol):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
+_RENDERS = pytest.StashKey[dict[str, tuple[CyclesMetrics, ...]]]()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -235,18 +237,25 @@ def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ())
 
 
 @contextmanager
-def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_module: ModuleType | None = None) -> Generator[PreviewSampler]:
-    """Opens a production preview sampler, releasing its runtime scenes on teardown."""
+def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_module: ModuleType | None = None, preview: PreviewScene | None = None) -> Generator[PreviewSampler]:
+    """Opens a sampler over `preview`, a production preview scene such as an extension's staged render, or a fresh one of `render_module`, releasing its runtime scenes on teardown."""
     render = import_module("rasm.blender.render") if render_module is None else render_module
-    preview = render.PreviewScene()
-    sampler = PreviewSampler(identity=identity, scene=scene, preview=preview, render_module=render)
+    preview = render.PreviewScene() if preview is None else preview
     try:
-        yield sampler
+        yield PreviewSampler(identity=identity, scene=scene, preview=preview, render_module=render)
     finally:
         record_pre_teardown_peak()
         held = tuple(block for block, _ in preview.scene.held(identity))
         if held:
             bpy.data.batch_remove(ids=held)
+
+
+def _measured_renders(item: pytest.Item, renders: tuple[CyclesMetrics, ...], /) -> tuple[CyclesMetrics, ...]:
+    match getattr(item, "funcargs", {}).get("benchmark"):
+        case object(stats=object(iterations=int(iterations), stats=object(data=[_, *_] as rounds))):
+            return renders[-len(rounds) * iterations :]
+        case _:
+            return renders
 
 
 def _reset_scene() -> None:
@@ -303,9 +312,26 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     items[:] = [item for item, keep in kept.items() if keep]
 
 
-def pytest_sessionstart() -> None:
-    """Resets the session-scoped pre-teardown peak accumulator."""
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Resets the session-scoped pre-teardown peak accumulator and the render rows of each node."""
     _PEAK.snapshot = PeakTelemetry()
+    session.config.stash[_RENDERS] = {}
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Keeps the Cycles renders a case's captured output reports, its measured rounds alone when pytest-benchmark ran it."""
+    report = yield
+    if report.when == "call" and (renders := (*parse_cycles_log(report.capstderr), *parse_cycles_log(report.capstdout))):
+        item.config.stash[_RENDERS][item.nodeid] = _measured_renders(item, renders)
+    return report
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Writes each node's render rows to `metrics.json` under `--blender-artifacts`."""
+    match session.config.getoption("--blender-artifacts"):
+        case str(folder) if folder:
+            Path(folder, "metrics.json").write_bytes(msgspec.json.format(msgspec.json.encode({"render": session.config.stash.get(_RENDERS, {})}), indent=2) + b"\n")
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -534,7 +560,9 @@ __all__ = [
     "pytest_collection_modifyitems",
     "pytest_configure",
     "pytest_pycollect_makeitem",
+    "pytest_runtest_makereport",
     "pytest_runtest_teardown",
+    "pytest_sessionfinish",
     "pytest_sessionstart",
     "record_pre_teardown_peak",
     "registered",

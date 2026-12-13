@@ -21,7 +21,6 @@ import msgspec
 import psutil
 
 from rasm.blender_host.archive import InstalledOrigins
-from rasm.blender_host.bench.cycles_log import parse_cycles_log
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -227,6 +226,8 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         profile = BlenderProfile.create(Path(temporary), extra_env=extra_env)
         artifacts = options.artifacts.resolve() if options.artifacts is not None else (profile.root / "artifacts")
         artifacts.mkdir(parents=True, exist_ok=True)
+        for stale in ("session-exit.json", "metrics.json"):
+            (artifacts / stale).unlink(missing_ok=True)
         copied_archive: Path | None = None
 
         try:
@@ -265,8 +266,6 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
             blender_log = artifacts / "blender.log"
             process_status = _run_process(command, profile.root, profile.environment, blender_log, timeout=options.timeout, echo=echo)
             verdict = catch(verdict_path.read_bytes, exception=OSError)().map(lambda raw: msgspec.json.decode(raw, type=SessionVerdict)).to_option().to_optional()
-            metrics = {"cycles_log": parse_cycles_log(blender_log.read_text(encoding="utf-8", errors="replace")) if options.debug_cycles else ()}
-            (artifacts / "metrics.json").write_bytes(msgspec.json.format(msgspec.json.encode(metrics), indent=2) + b"\n")
         finally:
             profile_faults = collect_profile_faults(profile.root, artifacts)
 
