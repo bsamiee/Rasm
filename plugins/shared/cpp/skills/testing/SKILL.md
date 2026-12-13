@@ -29,7 +29,9 @@ catch_discover_tests(item_tests
 - Configure runner-wide defaults through `Catch::Session` in a custom `main`
 - CTest launches the executable once per discovered case. Catch2 iterates generated rows within that process
 - Use `TEST_PREFIX` to distinguish matching case names from different executables
-- Select host-dependent cases with `ctest -L` and use `SKIP_IS_FAILURE` for required cases
+- Select host-dependent cases with `ctest -L`
+- `catch_discover_tests` reports a Catch2 `SKIP` as a CTest skip, and its `SKIP_IS_FAILURE` fails one where the host must hold every capability
+- Executables outside Catch2 exit with `SKIP_RETURN_CODE` on an unsupported device, which a `cmake -P` driver returns by `cmake_language(EXIT <code>)`
 - Serialize cases requiring exclusive access to a host or device with CTest's `RESOURCE_LOCK`
 
 | [INDEX] | [COMMAND]                                                                 | [PURPOSE]                   |
@@ -114,9 +116,10 @@ Use `cpp:build` for fuzzer instrumentation and linking.
 
 ## [05]-[METAL_ORACLES]
 
-Load the production shader library, specialize its function constants, and dispatch through the production pipeline configuration. Use `cpp:metal` for validation and synchronization.
+Load the production shader library, specialize its function constants, and dispatch through the production pipeline configuration. Use `cpp:metal` for GPU families, validation, and synchronization.
 
-- Require the GPU capabilities under test, successful pipeline and resource creation, and completed GPU work before comparing output
+- Open the device `cpp:metal` selects, `SKIP` an unsupported error naming device, capability, and family, and `REQUIRE` success otherwise
+- Require successful pipeline and resource creation and completed GPU work before comparing output
 - Initialize output to distinguishable sentinel values and verify all elements and untouched padding
 - Test nonzero offsets and unequal strides
 - Test grid sizes below, at, and above `threadExecutionWidth` and the encoded threadgroup extent, including partial groups where supported

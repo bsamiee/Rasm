@@ -124,6 +124,7 @@ auto catching(Refuse refuse, Work work) noexcept -> decltype(std::expected<void,
 - `traverse` decodes again once `each` accepts every row, as decoders are pure, and `ranges::to` reserves from the sized `rows`
 - `catching` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
+- Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
 - Steps return values, or `optional<T&>` in `and_then`, as `transform(&Row::width)` yields a reference `expected` and Apple clang's `optional` refuse
 - Defects stop at `__builtin_verbose_trap("<category>", "<reason>")`, named in a debugger's stack, where `std::unreachable()` returns a wrong answer

@@ -1,6 +1,6 @@
 ---
 name: metal
-description: "Use when writing, reviewing, or debugging Metal shaders and host code, including shared layouts, SIMD-group work, GPU synchronization, residency, pipeline compilation, tensors, framework interop, validation, and GPU captures"
+description: "Use when writing, reviewing, or debugging Metal shaders and host code, including device selection, GPU families, shared layouts, SIMD-group work, GPU synchronization, residency, pipeline compilation, tensors, framework interop, validation, and GPU captures"
 ---
 
 # [METAL]
@@ -13,9 +13,43 @@ description: "Use when writing, reviewing, or debugging Metal shaders and host c
 
 Use `cpp:interoperability` for host language bindings and `cpp:testing` for GPU test oracles.
 
-## [01]-[STRUCTURES_AND_CAPABILITY]
+## [01]-[DEVICES_AND_FAMILIES]
 
-Require `[device supportsFamily:MTLGPUFamilyMetal4]` before creating an `MTL4CommandQueue`. Query feature-specific support as well. Declare shared structures in one C-compatible header, compile its layout assertions on both sides, and import or generate host bindings from it.
+Rank the default device and each device `MTLCopyAllDevices()` lists by the GPU families they report, as a virtual machine lists none:
+
+```objcpp
+auto family_rank(id<MTLDevice> _Nullable device) -> std::ptrdiff_t {
+    return std::ranges::count_if(ranked_families, [device](MTLGPUFamily family) { return [device supportsFamily:family]; });
+}
+
+auto select_device() -> id<MTLDevice> _Nullable {
+    NSArray<id<MTLDevice>>* const listed = MTLCopyAllDevices();
+    const id<MTLDevice> fallback = MTLCreateSystemDefaultDevice();
+    const auto candidates = std::views::indices(listed.count + 1U)
+                          | std::views::transform([listed, fallback](NSUInteger at) -> id<MTLDevice> { return at == 0U ? fallback : listed[at - 1U]; });
+    return std::ranges::max(candidates, {}, family_rank);
+}
+```
+
+- `ranked_families` lists `MTLGPUFamilyApple1` through the newest Apple family, then `MTLGPUFamilyMetal3` and `MTLGPUFamilyMetal4`
+- `ranges::max` returns the leftmost of equal ranks, so the default device wins a tie, and nil means no Metal device
+- Ranks and gates read Apple and Metal families, as the macOS 27 SDK deprecates `MTLGPUFamilyMac2` and the `MTLGPUFamilyCommon` cases
+
+Gate each kernel on the family its functions need through `supportsFamily:`, as Apple's Metal Feature Set Tables assign them, and never on a device name, as paravirtual GPUs of virtual machines can report families below Apple7 and no Metal3:
+
+| [INDEX] | [CAPABILITY]                                                              | [FAMILY]             |
+| :-----: | :------------------------------------------------------------------------ | :------------------- |
+|  [01]   | SIMD-group permute (`simd_broadcast`, `simd_shuffle`, `simd_is_first`)    | `MTLGPUFamilyApple6` |
+|  [02]   | SIMD-group reduction (`simd_sum`, `simd_prefix_*`)                        | `MTLGPUFamilyApple7` |
+|  [03]   | SIMD-group matrix (`simdgroup_float8x8`, `simdgroup_multiply_accumulate`) | `MTLGPUFamilyApple7` |
+|  [04]   | `MTL4CommandQueue` and its encoders                                       | `MTLGPUFamilyMetal4` |
+
+- Kernels keep the SIMD-group functions their algorithm needs, and hosts refuse a device below its family as unsupported in place of a fallback kernel
+- Capabilities with a query of their own gate through it (`supportsRaytracing`, `supportsMetal4FX:`, `oidn::isMetalDeviceSupported(device)`)
+
+## [02]-[SHARED_STRUCTURES]
+
+Declare shared structures in one C-compatible header, compile its layout assertions on both sides, and import or generate host bindings from it.
 
 ```c
 #pragma once
@@ -64,7 +98,7 @@ Metal scalar and vector layouts map to these host types:
 - Native Swift structs can reuse a nested struct's tail padding. Import the C declaration to preserve its layout
 - `Vector4` can misalign a C# field that expects `float4`
 
-## [02]-[SHADING_LANGUAGE]
+## [03]-[SHADING_LANGUAGE]
 
 Shading code is functional and expression-oriented, with transforms in value-returning helpers and entry points performing resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
 
@@ -160,7 +194,7 @@ On GPUs supporting framebuffer fetch, read a render attachment at the current fr
 [[fragment]] auto composite(const half4 base [[color(0)]], const half4 overlay [[color(1)]]) -> half4 { return overlay + base * (1.0h - overlay.a); }
 ```
 
-## [03]-[COMPILATION_AND_ANALYSIS]
+## [04]-[COMPILATION_AND_ANALYSIS]
 
 Compile and analyze under the same language, target, include, and math flags. Run a separate syntax check because `--analyze` suppresses compiler warnings.
 
@@ -200,7 +234,7 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 - Choose `metal::fast::` per call when its input domain, special values, and error meet the numerical contract
 - Use `precise::atan2` when either operand can be zero. Use `sinpi`, `cospi`, or `tanpi` for angles expressed in half turns
 
-## [04]-[COMMAND_QUEUES]
+## [05]-[COMMAND_QUEUES]
 
 | [INDEX] | [WORK]                                                          | [QUEUE]            |
 | :-----: | :-------------------------------------------------------------- | :----------------- |
@@ -211,7 +245,7 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 - Retain resources and keep their allocations resident until `MTL4CommandQueue` work completes
 - Encode barriers or fences for conflicting accesses within an `MTL4CommandQueue`
 
-## [05]-[VALIDATION]
+## [06]-[VALIDATION]
 
 Run shader tests under both validation layers, then without them:
 
@@ -226,7 +260,7 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR
 - Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
 - `MTL_HUD_ENABLED=1` displays runtime GPU metrics during interactive profiling
 
-## [06]-[CAPTURES_AND_LOGGING]
+## [07]-[CAPTURES_AND_LOGGING]
 
 Launch with `MTL_CAPTURE_ENABLED=1` for a headless capture. To capture from code, create the device before checking `supportsDestination:`. Start capture with an `MTLCaptureDescriptor` targeting a `.gputrace` URL, submit and wait for the captured work, then call `stopCapture`. To capture an existing process, choose a boundary with `gpucapture boundaries --pid "$pid"`.
 
