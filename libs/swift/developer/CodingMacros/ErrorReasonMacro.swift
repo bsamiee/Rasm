@@ -62,9 +62,9 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
             }
         }
         let members: [DeclSyntax] = [
-            "\(analysis.access) var caseName: Swift::String { \(SwitchExprSyntax(subject: ExprSyntax("self"), cases: labels)) }",
-            "\(analysis.access) var wireCase: (label: Swift::String, words: Swift::String, values: [Swift::String]) { \(SwitchExprSyntax(subject: ExprSyntax("self"), cases: wire)) }",
-            "\(analysis.access) var underlyingErrors: [any Swift::Error] { \(SwitchExprSyntax(subject: ExprSyntax("self"), cases: underlying)) }"
+            "\(analysis.access) var caseName: Swift::String { \(switchExpression(ExprSyntax("self"), cases: labels)) }",
+            "\(analysis.access) var wireCase: (label: Swift::String, words: Swift::String, values: [Swift::String]) { \(switchExpression(ExprSyntax("self"), cases: wire)) }",
+            "\(analysis.access) var underlyingErrors: [any Swift::Error] { \(switchExpression(ExprSyntax("self"), cases: underlying)) }"
         ]
 
         let requested = Set(protocols.compactMap(nominalName))

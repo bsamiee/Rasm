@@ -27,7 +27,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     (.package(url: "https://github.com/pointfreeco/swift-identified-collections", from: "1.1.1"), ["IdentifiedCollections"]),
     (
         .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
-        ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"]
+        ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"]
     ), (.package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0"), ["Tagged"]),
 
     // --- [SYSTEM]
@@ -232,7 +232,7 @@ let unexported: [Target] = [
         linkerSettings: linkerSettings),
     .macro(
         name: "CodingMacros",
-        dependencies: ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
+        dependencies: ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
         path: "libs/swift/developer/CodingMacros", swiftSettings: moduleSettings, linkerSettings: linkerSettings),
     library("TestingSupport", "tests/support/swift/TestingSupport", ["TestSupport", "SnapshotTesting"], swift: swiftSettings)
 ]

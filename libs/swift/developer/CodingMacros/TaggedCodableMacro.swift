@@ -208,7 +208,7 @@ extension TaggedUnion {
         }
         let body = CodeBlockItemListSyntax {
             methodSetup
-            SwitchExprSyntax(subject: ExprSyntax("self"), cases: cases)
+            switchExpression(ExprSyntax("self"), cases: cases)
         }
         return "\(annotated.access) func encode(to encoder: any Swift::Encoder) throws(Swift::EncodingError) { \(body) }"
     }
@@ -235,8 +235,8 @@ extension TaggedUnion {
         let body = CodeBlockItemListSyntax {
             DeclSyntax("let \(fields) = try Swift::DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: Encoding::StringCodingKey.self) }")
             DeclSyntax("let \(tag) = try \(fields).decodeField(forKey: \(key), as: Swift::String.self)")
-            SwitchExprSyntax(
-                subject: DeclReferenceExprSyntax(baseName: tag),
+            switchExpression(
+                DeclReferenceExprSyntax(baseName: tag),
                 cases: SwitchCaseListSyntax {
                     cases
                     refusal

@@ -1,3 +1,4 @@
+internal import SwiftBasicFormat
 internal import SwiftSyntax
 internal import SwiftSyntaxBuilder
 
@@ -54,6 +55,8 @@ func enumCasePattern(_ name: TokenSyntax, binding patterns: [PatternSyntax]) -> 
     let member = ExpressionPatternSyntax(expression: enumCaseExpression(name, arguments: arguments))
     return patterns.isEmpty ? PatternSyntax(member) : PatternSyntax(ValueBindingPatternSyntax(bindingSpecifier: .keyword(.let), pattern: member))
 }
+
+func switchExpression(_ subject: some ExprSyntaxProtocol, cases: SwitchCaseListSyntax) -> SwitchExprSyntax { SwitchExprSyntax(subject: subject, cases: cases).formatted().cast(SwitchExprSyntax.self) }
 
 func switchCase<Pattern: PatternSyntaxProtocol>(_ pattern: Pattern, @CodeBlockItemListBuilder body: () -> CodeBlockItemListSyntax) -> SwitchCaseSyntax {
     SwitchCaseSyntax(label: .case(SwitchCaseLabelSyntax(caseItems: [SwitchCaseItemSyntax(pattern: pattern)])), statements: body())
