@@ -1300,7 +1300,6 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-blender-host" },
     { name = "rasm-extension" },
-    { name = "rasm-rendering" },
     { name = "rasm-testing", extra = ["arrays"] },
 ]
 
@@ -1312,7 +1311,6 @@ requires-dist = [
     { name = "pytest" },
     { name = "rasm-blender-host" },
     { name = "rasm-extension" },
-    { name = "rasm-rendering" },
     { name = "rasm-testing", extras = ["arrays"] },
 ]
 
