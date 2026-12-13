@@ -44,7 +44,10 @@ const bench = executor(
                     () => NxError.of({ _tag: 'Missing', expected: 'Vitest benchmark task result' }, suiteName),
                 ).pipe(
                     Effect.map(Struct.get('result')),
-                    Effect.filterOrFail(({ success }) => success, ({ terminalOutput }) => NxError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)),
+                    Effect.filterOrFail(
+                        ({ success }) => success,
+                        ({ terminalOutput }) => NxError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name),
+                    ),
                 );
                 const captured = yield* Option.match(artifactDirectory, {
                     onNone: () => Effect.succeed({ benchmarks, ...(host !== undefined && { host }) }),
