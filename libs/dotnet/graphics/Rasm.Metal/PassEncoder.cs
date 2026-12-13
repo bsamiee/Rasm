@@ -879,7 +879,13 @@ internal sealed class CommandScope {
         }
     }
 
-    /// <remarks>Binds each texture and resident resource by its own call, as the SDK marshals bulk texture and residency arguments as NSArray handles that violate Metal's C-array ABI.</remarks>
+    /// <summary>Encodes each piece of a dispatch, binding every texture and resident resource by its own call, as the SDK marshals bulk texture and residency arguments as NSArray handles that violate Metal's C-array ABI.</summary>
+    /// <param name="name">Pass name that labels the encoder.</param>
+    /// <param name="pipeline">Compute pipeline every piece dispatches.</param>
+    /// <param name="pieces">Bound arguments, grid, threadgroup size, and work units of each dispatch.</param>
+    /// <param name="textures">Destination and input images, bound in that order.</param>
+    /// <param name="handles">Argument-buffer offsets of images the pass makes resident.</param>
+    /// <param name="bindBuffers">Binds the pass's buffers on each encoder.</param>
     private Fin<Unit> EncodePieces(
         string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
         (Seq<MPSImage> Destinations, Seq<MPSImage> Inputs) textures, Seq<(int Offset, MPSImage Image)> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
