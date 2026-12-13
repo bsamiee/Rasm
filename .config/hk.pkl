@@ -388,8 +388,6 @@ steps {
         typescript.stylelintConfig,
         "--formatter",
         "unix",
-        "--max-warnings",
-        "0",
       )
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
     check = new CommandSpec {

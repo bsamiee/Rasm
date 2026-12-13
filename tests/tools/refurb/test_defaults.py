@@ -8,11 +8,11 @@ from textwrap import dedent
 import pytest
 lazy from refurb.error import Error
 
-from rasm.refurb.defaults import ErrorRestatedDefaultError
+from rasm.refurb.defaults import ErrorRestatedDefault
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorRestatedDefaultError,)
+RULES = (ErrorRestatedDefault,)
 CASES = frozendict(
     declared=dedent("""\
         import textwrap
@@ -172,7 +172,10 @@ def test_omitting_a_reported_keyword_leaves_the_call_result_and_output_unchanged
         exec(CASES[case], namespace)
     calls = {(keyword.value.lineno, keyword.value.col_offset): (call, keyword) for call in ast.walk(ast.parse(CASES[case])) if isinstance(call, ast.Call) for keyword in call.keywords}
     assert findings[case], f"{case} reports no keyword to omit"
-    for error in findings[case]:
-        call, dropped = calls[error.line, error.column]
-        kept, omitted = ast.unparse(call), ast.unparse(ast.Call(call.func, call.args, [keyword for keyword in call.keywords if keyword is not dropped]))
-        assert _ran(omitted, namespace) == _ran(kept, namespace), f"{kept} against {omitted}"
+    assert [
+        f"{kept} against {omitted}"
+        for error in findings[case]
+        for call, dropped in (calls[error.line, error.column],)
+        for kept, omitted in ((ast.unparse(call), ast.unparse(ast.Call(call.func, call.args, [keyword for keyword in call.keywords if keyword is not dropped]))),)
+        if _ran(omitted, namespace) != _ran(kept, namespace)
+    ] == []

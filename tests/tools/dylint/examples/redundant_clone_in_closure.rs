@@ -1,3 +1,5 @@
+#![cfg_attr(dylint_lib = "rasm_lints", allow(statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+
 use core::cell::Cell;
 use core::hint::black_box;
 use core::num::ParseIntError;

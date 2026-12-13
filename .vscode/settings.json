@@ -171,5 +171,17 @@
     "js/ts.experimental.useTsgo": true,
     "js/ts.server.goMemLimit": "1280MiB",
     "js/ts.tsdk.path": "./node_modules/@typescript/native",
-    "js/ts.tsserver.automaticTypeAcquisition.enabled": false
+    "js/ts.tsserver.automaticTypeAcquisition.enabled": false,
+
+    // --- [YAML] ------------------------------------------------------------------------
+
+    "yaml.schemas": {
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/bash_rule.json": ["tools/ast-grep/{rules,utils}/bash/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/cpp_rule.json": ["tools/ast-grep/rules/cpp/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/java_rule.json": ["tools/ast-grep/rules/java/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/json_rule.json": ["tools/ast-grep/rules/json/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/project.json": ["sgconfig.yml"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/rule.json": ["tools/ast-grep/{rules,utils}/{csharp,python,swift}/**"],
+        "https://raw.githubusercontent.com/ast-grep/ast-grep/0.51.3/schemas/yaml_rule.json": ["tools/ast-grep/{rules,utils}/yaml/**"]
+    }
 }

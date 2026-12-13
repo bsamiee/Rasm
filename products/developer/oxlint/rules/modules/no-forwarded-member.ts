@@ -12,11 +12,13 @@ const root = (node: ESTree.Node): ESTree.Node => (node.type === 'MemberExpressio
 const noForwardedMember = defineRule({
     meta: {
         type: 'suggestion',
-        fixable: 'code',
+        docs: { description: 'Report an exported member that forwards a value its owner or importer already holds', recommended: 'recommended' },
+        hasSuggestions: true,
         messages: {
             imported: 'Readers import `{{value}}` from the module declaring it, remove member `{{key}}`',
             forwarded: 'Readers take `{{value}}` from its owner, remove member `{{key}}`',
             local: '`{{value}}` is read by member `{{key}}` alone, declare its value there',
+            inline: 'Move the value of `{{value}}` into member `{{key}}`',
         },
     },
     create: (context) => {
@@ -40,7 +42,7 @@ const noForwardedMember = defineRule({
                             ...(isOwned && value.type === 'Identifier' && definition.type === 'ImportBinding' ? [{ node, messageId: 'imported', data }] : []),
                             ...(declarator === undefined
                                 ? []
-                                : [{ node, messageId: 'local', data, fix: (fixer: Fixer) => (moved === undefined ? null : [fixer.remove(moved), node.type === 'Property' && node.shorthand ? fixer.insertTextAfter(node, `: ${lifted}`) : fixer.replaceText(value, lifted)]) }]),
+                                : [{ node, messageId: 'local', data, suggest: moved === undefined ? [] : [{ messageId: 'inline', data, fix: (fixer: Fixer) => [fixer.remove(moved), node.type === 'Property' && node.shorthand ? fixer.insertTextAfter(node, `: ${lifted}`) : fixer.replaceText(value, lifted)] }] }]),
                         ];
                     })
                     .forEach((finding) => context.report(finding)),

@@ -15,7 +15,7 @@ type ExecutorOptions = Schema.Decoder<object> & { readonly fields: object };
 class Run extends Schema.Opaque<Run>()(
     Schema.Struct({
         dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
-        __unparsed__: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
     }),
 ) {}
 
@@ -25,7 +25,7 @@ class Command extends Schema.Opaque<Command>()(
         cwd: Schema.optionalKey(Schema.String),
         env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
         forwardAllArgs: Schema.optionalKey(Schema.Boolean),
-        when: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey),
+        when: Schema.String.pipe(Schema.NonEmptyArray, Schema.optionalKey),
     }),
 ) {
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));

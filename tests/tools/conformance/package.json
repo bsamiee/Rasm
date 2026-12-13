@@ -9,9 +9,13 @@
     "devDependencies": {
         "@nx/conformance": "catalog:",
         "@nx/devkit": "catalog:",
-        "@rasm/conformance": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "implicitDependencies": [
+            "@rasm/conformance"
+        ]
     }
 }

@@ -1,10 +1,10 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
-import { isTokenNode } from '@csstools/css-parser-algorithms';
+import { isFunctionNode, isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenIdent, isTokenString } from '@csstools/css-tokenizer';
 import { parseFromTokens } from '@csstools/custom-function-parser';
-import { parseCustomMedia } from '@csstools/media-query-list-parser';
+import { type MediaFeature, parseCustomMedia } from '@csstools/media-query-list-parser';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
-import { Array, Chunk, Filter, Function, Match, Option, Record, Result, UndefinedOr } from 'effect';
+import { Array, Chunk, Filter, Match, Option, Record, Result, UndefinedOr } from 'effect';
 import { AtRule, type ChildNode, type Container, Declaration, type Node, type Root, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Values } from '#/ast/values';
@@ -15,6 +15,8 @@ const CONTAINER_PROP = /^container(?:-type)?$/iu;
 const SHADOW_HINT = /:(?:host(?:-context)?|:slotted)/iu;
 const WHITESPACE = /\s+/gu;
 const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
+const MEDIA_PRELUDE = /^(?:custom-media|import|media)$/iu;
+const MEDIA_FUNCTION = /media\(/iu;
 const parser = selectorParser();
 
 const layerCache = new WeakMap<Node, Option.Option<LayerName>>();
@@ -22,6 +24,7 @@ const selectorAstCache = new WeakMap<Rule, Option.Option<selectorParser.Root>>()
 const resolvedSelectorCache = new WeakMap<Rule, Option.Option<selectorParser.Root>>();
 const canonicalSelectorCache = new WeakMap<Rule, string>();
 const byCanonicalCache = new WeakMap<Root, ReadonlyMap<string, readonly Rule[]>>();
+const mediaCache = new WeakMap<Root, readonly { readonly node: AtRule | Declaration; readonly offset: number; readonly feature: MediaFeature }[]>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,6 +48,13 @@ const layerOf = (node: Node): Option.Option<LayerName> =>
             onUndefined: Option.none,
             onDefined: (parent) => (isLayerAtRule(parent) ? UndefinedOr.match(atRuleLayerNames(parent)[0], { onUndefined: Option.none, onDefined: (own) => layerOf(parent).pipe(Option.match({ onNone: () => own, onSome: (prefix) => prefix.concat(own) }), Option.some) }) : layerOf(parent)),
         }),
+    );
+
+const layerSteps = (atRule: AtRule, name: LayerName): Array.NonEmptyReadonlyArray<string> =>
+    Array.scan(
+        name.segments(),
+        Option.match(layerOf(atRule), { onNone: () => '', onSome: (parent) => parent.name() }),
+        (path, segment) => (path.length === 0 ? segment : `${path}.${segment}`),
     );
 
 const propertyName = (atRule: AtRule): Option.Option<string> => Array.findFirst(Values.parseParams(atRule), (item) => (isTokenNode(item) && isTokenIdent(item.value) && item.value[4].value.startsWith('--') ? Option.some(item.value[4].value) : Option.none()));
@@ -126,8 +136,39 @@ const buildIndex = (sheet: Root) => {
 
     const hasScrollStateContainer = declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && decl.value.toLowerCase().includes('scroll-state') && Values.parseDecl(decl).some((item) => isTokenNode(item) && isTokenIdent(item.value) && item.value[4].value.toLowerCase() === 'scroll-state'));
     const hasShadowScope = rules.some((rule) => SHADOW_HINT.test(rule.selector) && selectorPseudos(rule).some((pseudo) => SHADOW_PSEUDOS.has(pseudo.value.toLowerCase())));
+    const layerOrder = atRules.filter((atRule) => isLayerAtRule(atRule) && atRule.nodes === undefined).flatMap((atRule) => atRuleLayerNames(atRule).map((name) => layerSteps(atRule, name)));
 
-    return { declarations, rules, atRules, containers, customProperties, typedProperties, customMedia, functions, hasScrollStateContainer, hasShadowScope, rulesByCanonicalSelector: () => byCanonicalCache.getOrInsertComputed(sheet, () => new Map(Record.toEntries(Array.groupBy(rules, canonicalSelector)))) };
+    return {
+        declarations,
+        rules,
+        atRules,
+        containers,
+        customProperties,
+        typedProperties,
+        customMedia,
+        functions,
+        hasScrollStateContainer,
+        hasShadowScope,
+        declaredLayers: new Set(layerOrder.flatMap((steps) => steps.slice(1))),
+        layerScopes: new Set(layerOrder.flatMap((steps) => steps.slice(0, -1))),
+        rulesByCanonicalSelector: () => byCanonicalCache.getOrInsertComputed(sheet, () => new Map(Record.toEntries(Array.groupBy(rules, canonicalSelector)))),
+        mediaFeatures: () =>
+            mediaCache.getOrInsertComputed(sheet, () => [
+                ...atRules
+                    .filter((atRule) => MEDIA_PRELUDE.test(atRule.name))
+                    .flatMap((atRule) =>
+                        Values.parseParams(atRule)
+                            .filter(isSimpleBlockNode)
+                            .flatMap((block) => Values.mediaFeatures(Values.mediaQueries(block)))
+                            .map((feature) => ({ node: atRule, offset: Values.atRuleParamOffset(atRule), feature })),
+                    ),
+                ...declarations
+                    .filter((decl) => MEDIA_FUNCTION.test(decl.value))
+                    .flatMap((decl) =>
+                        Values.collect(Values.parseDecl(decl), (node) => (isFunctionNode(node) && node.getName().toLowerCase() === 'media' ? { emit: Values.mediaFeatures(Values.mediaQueries(node)), recurse: false } : {})).map((feature) => ({ node: decl, offset: Values.declarationOffset(decl), feature })),
+                    ),
+            ]),
+    };
 };
 
 const indexCache = new WeakMap<Root, ReturnType<typeof buildIndex>>();
@@ -142,21 +183,23 @@ const summarizeRefs = (entries: readonly ReturnType<typeof buildIndex>[]) => ({
     typedProperties: new Map(Iterator.from(entries).flatMap((entry) => entry.typedProperties)),
     functions: new Map(Iterator.from(entries).flatMap((entry) => entry.functions)),
     hasScrollStateContainer: entries.some((entry) => entry.hasScrollStateContainer),
+    declaredLayers: new Set(Iterator.from(entries).flatMap((entry) => entry.declaredLayers)),
+    layerScopes: new Set(Iterator.from(entries).flatMap((entry) => entry.layerScopes)),
 });
 
-const refSetCache = new WeakMap<readonly Root[], ReturnType<typeof summarizeRefs> & { readonly files: ReadonlySet<string> }>();
+const refSetCache = new WeakMap<readonly Root[], ReturnType<typeof summarizeRefs>>();
 
 const buildResolved = (root: Root, referenceRoots: readonly Root[]) => {
     const own = index(root);
-    const selfFile = root.source?.input.file;
-    const cached = refSetCache.getOrInsertComputed(referenceRoots, (roots) => ({ files: new Set(Array.filterMap(roots, (ref) => Result.fromNullishOr(ref.source?.input.file, Function.constVoid))), ...summarizeRefs(roots.map(index)) }));
-    const refs = selfFile !== undefined && cached.files.has(selfFile) ? summarizeRefs(referenceRoots.filter((ref) => ref !== root && ref.source?.input.file !== selfFile).map(index)) : cached;
+    const refs = refSetCache.getOrInsertComputed(referenceRoots, (roots) => summarizeRefs(roots.map(index)));
     return {
         hasCustomProperty: (name: string): boolean => own.customProperties.has(name) || refs.customProperties.has(name),
         hasCustomMedia: (name: string): boolean => own.customMedia.has(name) || refs.customMedia.has(name),
         getTypedProperty: (name: string) => Option.fromNullishOr(own.typedProperties.get(name)).pipe(Option.orElse(() => Option.fromNullishOr(refs.typedProperties.get(name)))),
         getFunction: (name: string) => Option.fromNullishOr(own.functions.get(name)).pipe(Option.orElse(() => Option.fromNullishOr(refs.functions.get(name)))),
         hasScrollStateContainer: own.hasScrollStateContainer || refs.hasScrollStateContainer,
+        unorderedLayer: (steps: Array.NonEmptyReadonlyArray<string>): Option.Option<string> =>
+            Array.findFirst(Array.zip(steps, steps.slice(1)), ([scope, layer]) => (own.layerScopes.has(scope) || refs.layerScopes.has(scope)) && !own.declaredLayers.has(layer) && !refs.declaredLayers.has(layer)).pipe(Option.map(([, layer]) => layer)),
     };
 };
 
@@ -169,6 +212,7 @@ const Sheet = {
     ruleDeclarations,
     isLayerAtRule,
     atRuleLayerNames,
+    layerSteps,
     layerOf,
     isWithinLayer: (node: Node, topLayers: ReadonlySet<string>): boolean =>
         layerOf(node).pipe(

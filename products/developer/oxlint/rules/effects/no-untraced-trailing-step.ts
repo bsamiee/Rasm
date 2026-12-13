@@ -6,6 +6,7 @@ import { Members } from '#/ast/members';
 const noUntracedTrailingStep = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a trailing `Effect.fn` step returning no effect, which drops its span', recommended: 'recommended' },
         messages: {
             untraced: '`{{step}}` returns no effect, so `Effect.fn` drops its span, compose `flow(Effect.fn(name)(body), {{step}})`',
         },

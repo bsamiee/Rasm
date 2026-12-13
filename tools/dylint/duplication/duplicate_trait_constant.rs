@@ -1,7 +1,6 @@
 use core::cell::LazyCell;
 use core::iter;
 use core::ops::ControlFlow;
-use std::rc::Rc;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::peel_blocks;
@@ -79,15 +78,12 @@ impl<'tcx> Visitor<'tcx> for Declaration<'tcx> {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Pass<'tcx> {
-    bodies: Rc<Bodies<'tcx>>,
+    bodies: Bodies<'tcx>,
 }
 
-impl<'tcx> Pass<'tcx> {
-    pub(crate) const fn new(_: TyCtxt<'tcx>, bodies: Rc<Bodies<'tcx>>) -> Self { Self { bodies } }
-}
-
-lint!(Pass<'_>; DUPLICATE_TRAIT_CONSTANT: "trait constants that every impl sets to the same value");
+lint!(default Pass<'_>; DUPLICATE_TRAIT_CONSTANT: "trait constants that every impl sets to the same value");
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

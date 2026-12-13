@@ -1,7 +1,20 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: pythonlang
 severity: error
 utils:
+    parameter:
+        any:
+            - kind: identifier
+              pattern: $Q
+            - kind: typed_parameter, list_splat_pattern, dictionary_splat_pattern
+              has:
+                  nthChild: { position: 1, ofRule: { not: { kind: comment } } }
+                  any:
+                      - kind: identifier
+                        pattern: $Q
+                      - kind: list_splat_pattern, dictionary_splat_pattern
+                        has: { kind: identifier, pattern: $Q }
+            - kind: default_parameter, typed_default_parameter
+              has: { field: name, pattern: $Q }
     target:
         inside:
             kind: assignment
@@ -41,7 +54,7 @@ utils:
                   kind: function_definition
                   stopBy: { kind: 'function_definition, lambda' }
                   all:
-                      - has: { field: parameters, has: { matches: { python-parameter: { name: { pattern: $Q } } } } }
+                      - has: { field: parameters, has: { matches: parameter } }
                       - not: { has: { field: body, has: { stopBy: end, matches: read } } }
     discarded:
         any:

@@ -19,7 +19,7 @@ use rustc_expand::module::{DirOwnership, ModError, default_submod_path};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId, LocalModId};
 use rustc_hir::intravisit::{self, FnKind, Visitor};
-use rustc_hir::{Block, Body, BodyId, Expr, ExprKind, FnDecl, HirId, ImplItem, Item, ItemKind, LocalSource, Node, Pat, PatExprKind, PatKind, StmtKind, TraitItem};
+use rustc_hir::{Body, BodyId, Expr, ExprKind, FnDecl, HirId, Item, ItemKind, LocalSource, Node, Pat, PatExprKind, PatKind, StmtKind};
 use rustc_lexer::TokenKind;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::hir::nested_filter;
@@ -42,7 +42,7 @@ pub(crate) struct Pass {
 
 lint!(default Pass;
     ORPHAN_MODULE: "source files and `mod.rs` folders in a module's folder that no module of the package declares and no Cargo target names",
-    SINGLE_READER: "crate-private free items with one reader outside macro output, reading no item hidden from it, with no signature type of their module, read in no other module's enum branch",
+    SINGLE_READER: "crate-private free items and inherent methods with one reader outside macro output, reading no item hidden from it, with no signature type of their module, read in no other module's enum branch",
     FORWARDING_FUNCTION: "functions and inherent methods whose body calls another function with each parameter once, in any order, and returns its result unchanged"
 );
 
@@ -74,7 +74,11 @@ impl Pass {
         let tcx = cx.tcx;
         if let Some(target) = target
             .and_then(DefId::as_local)
-            .filter(|&target| matches!(tcx.def_kind(target), DefKind::Fn | DefKind::Const | DefKind::Static { nested: false, .. }) && tcx.def_kind(tcx.local_parent(target)) == DefKind::Mod)
+            .filter(|&target| match tcx.def_kind(target) {
+                DefKind::Fn | DefKind::Const | DefKind::Static { nested: false, .. } => tcx.def_kind(tcx.local_parent(target)) == DefKind::Mod,
+                DefKind::AssocFn => tcx.inherent_impl_of_assoc(target.to_def_id()).is_some(),
+                _ => false,
+            })
             .filter(|target| !self.pinned.contains(target))
         {
             let owner = tcx.hir_enclosing_body_owner(node);
@@ -172,14 +176,18 @@ fn movable(cx: &LateContext<'_>, target: LocalDefId, module: LocalModId) -> bool
     let tcx = cx.tcx;
     let home = tcx.parent_module_from_def_id(target);
     let held = match tcx.def_kind(target) {
-        DefKind::Fn => Either::Left(signature(tcx, target.to_def_id()).inputs_and_output.iter()),
+        DefKind::Fn | DefKind::AssocFn => Either::Left(signature(tcx, target.to_def_id()).inputs_and_output.iter()),
         _ => Either::Right(iter::once(tcx.type_of(target).instantiate_identity().skip_normalization())),
     };
     let operation =
         held.flat_map(Ty::walk).filter_map(GenericArg::as_type).any(|ty| ty.ty_adt_def().and_then(|adt| adt.did().as_local()).is_some_and(|adt| tcx.parent_module_from_def_id(adt) == home));
     let mut reach = Reach { tcx, typeck: tcx.typeck(target), module: module.to_def_id(), hidden: false };
     !operation && {
-        reach.visit_item(tcx.hir_expect_item(target));
+        match tcx.hir_node_by_def_id(target) {
+            Node::Item(item) => reach.visit_item(item),
+            Node::ImplItem(item) => reach.visit_impl_item(item),
+            _ => (),
+        }
         !reach.hidden
     }
 }
@@ -319,25 +327,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        const LEVELS: usize = 3;
         const RAW_IDENTIFIER_PREFIX: &str = "r#";
         struct Walk<'tcx> {
             tcx: TyCtxt<'tcx>,
             seen: FxHashSet<BytePos>,
             modules: FxHashMap<BytePos, bool>,
-            owners: Vec<(LocalDefId, usize)>,
-            depth: usize,
-            enclosing: FxHashMap<LocalDefId, usize>,
-            deepest: FxHashMap<LocalDefId, usize>,
-        }
-        impl Walk<'_> {
-            fn owned<F>(&mut self, owner: LocalDefId, walk: F)
-            where F: FnOnce(&mut Self) {
-                self.enclosing.insert(owner, self.depth);
-                self.owners.push((owner, self.depth));
-                walk(self);
-                self.owners.pop();
-            }
         }
         impl<'tcx> Visitor<'tcx> for Walk<'tcx> {
             type NestedFilter = nested_filter::All;
@@ -347,39 +341,19 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             fn visit_ident(&mut self, ident: Ident) { self.seen.insert(ident.span.lo()); }
 
             fn visit_item(&mut self, i: &'tcx Item<'tcx>) {
-                let outer = self.depth;
-                let filed = match i.kind {
+                self.modules.extend(match i.kind {
                     ItemKind::Mod(_, module)
                         if !module.spans.inner_span.is_dummy()
                             && let file = self.tcx.sess.source_map().lookup_source_file(module.spans.inner_span.lo())
                             && !file.contains(i.span.lo()) =>
-                        Some(file),
+                        Some((file.start_pos, find_attr!(self.tcx, i.hir_id(), Path(..)))),
                     _ => None,
-                };
-                self.modules.extend(filed.as_ref().map(|file| (file.start_pos, find_attr!(self.tcx, i.hir_id(), Path(..)))));
-                let braced = matches!(i.kind, ItemKind::Impl(_) | ItemKind::Trait { .. } | ItemKind::Mod(..)) && !i.span.from_expansion();
-                self.depth = filed.map_or_else(|| outer + usize::from(braced), |_| 0);
-                self.owned(i.owner_id.def_id, |walk| intravisit::walk_item(walk, i));
-                self.depth = outer;
-            }
-
-            fn visit_impl_item(&mut self, ii: &'tcx ImplItem<'tcx>) { self.owned(ii.owner_id.def_id, |walk| intravisit::walk_impl_item(walk, ii)); }
-
-            fn visit_trait_item(&mut self, ti: &'tcx TraitItem<'tcx>) { self.owned(ti.owner_id.def_id, |walk| intravisit::walk_trait_item(walk, ti)); }
-
-            fn visit_block(&mut self, b: &'tcx Block<'tcx>) {
-                let braced = usize::from(!b.span.from_expansion());
-                self.depth += braced;
-                self.owners
-                    .iter()
-                    .map(|&(owner, start)| (owner, self.depth - start))
-                    .for_each(|(owner, relative)| _ = self.deepest.entry(owner).and_modify(|deepest| *deepest = (*deepest).max(relative)).or_insert(relative));
-                intravisit::walk_block(self, b);
-                self.depth -= braced;
+                });
+                intravisit::walk_item(self, i);
             }
         }
         let tcx = cx.tcx;
-        let mut walk = Walk { tcx, seen: FxHashSet::default(), modules: FxHashMap::default(), owners: Vec::new(), depth: 0, enclosing: FxHashMap::default(), deepest: FxHashMap::default() };
+        let mut walk = Walk { tcx, seen: FxHashSet::default(), modules: FxHashMap::default() };
         tcx.hir_walk_toplevel_module(&mut walk);
         let map = tcx.sess.source_map();
         let root = map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo());
@@ -470,33 +444,28 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
         }
         Self::orphans(cx, folders, known.into_iter().map(|(path, _, _)| path));
-        for (&target, sites) in &self.sites {
-            let outside = || sites.iter().filter(move |&&(caller, _)| caller != target);
-            if let Ok(caller) = outside().map(|&(caller, _)| caller).all_equal_value()
-                && !entry(cx, caller)
-                && !self.pinned.contains(&target)
-                && !tcx.def_span(target).from_expansion()
-                && !exported(cx, target)
-                && !entry(cx, target)
-                && !find_attr!(tcx, target, Used { .. })
-                && let name = tcx.item_name(target)
-                && !unseen.contains(&name)
-                && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos))
-                && walk.enclosing.get(&caller).is_some_and(|&enclosing| walk.deepest.get(&target).copied().unwrap_or_default() + enclosing <= LEVELS)
-                && let module = tcx.parent_module_from_def_id(caller)
-                && (module == tcx.parent_module_from_def_id(target) || movable(cx, target, module))
-            {
+        self.sites
+            .iter()
+            .filter_map(|(&target, sites)| {
+                let outside = || sites.iter().filter(move |&&(caller, _)| caller != target);
+                let caller = outside().map(|&(caller, _)| caller).all_equal_value().ok()?;
+                let (name, module) = (tcx.item_name(target), tcx.parent_module_from_def_id(caller));
+                (!entry(cx, caller)
+                    && !self.pinned.contains(&target)
+                    && !tcx.def_span(target).from_expansion()
+                    && !exported(cx, target)
+                    && !entry(cx, target)
+                    && !find_attr!(tcx, target, Used { .. })
+                    && !unseen.contains(&name)
+                    && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos))
+                    && (module == tcx.parent_module_from_def_id(target) || movable(cx, target, module)))
+                .then(|| (target, caller, name, outside().map(|&(_, site)| site).collect::<Vec<_>>()))
+            })
+            .for_each(|(target, caller, name, read)| {
                 let caller_name = tcx.item_name(caller);
-                let generic = |item: LocalDefId| tcx.generics_of(item).requires_monomorphization(tcx);
-                let form = match tcx.def_kind(target) {
-                    DefKind::Fn if sites.iter().any(|&(reader, _)| reader == target) || generic(target) && !generic(caller) || tcx.is_const_fn(target.to_def_id()) => "a nested `fn`",
-                    DefKind::Fn => "a closure",
-                    _ => "a nested item",
-                };
-                let (message, read, help) =
-                    (format!("`{name}` has one reader, `{caller_name}`"), outside().map(|&(_, site)| site).collect::<Vec<_>>(), format!("move `{name}` into `{caller_name}` as {form}"));
-                span_lint_hir_and_then(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), message, |diag| _ = diag.span_note(read, "read here").help(help));
-            }
-        }
+                span_lint_hir_and_then(cx, SINGLE_READER, tcx.local_def_id_to_hir_id(target), tcx.def_span(target), format!("`{name}` has one reader, `{caller_name}`"), |diag| {
+                    diag.span_note(read, "read here").help(format!("rebuild `{caller_name}` to perform `{name}`'s steps in its chain and delete `{name}`"));
+                });
+            });
     }
 }

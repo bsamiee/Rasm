@@ -1,6 +1,5 @@
-use std::rc::Rc;
-
 use clippy_utils::diagnostics::span_lint_hir_and_then;
+use clippy_utils::paths::PathNS;
 use clippy_utils::ty::get_iterator_item_ty;
 use clippy_utils::{fn_def_id, get_parent_expr, sym};
 use itertools::Itertools as _;
@@ -13,7 +12,7 @@ use rustc_middle::ty::{self, AdtDef, TyCtxt};
 
 use super::{collects_vec, iterator_method};
 use crate::duplication::Bodies;
-use crate::{derived_impl, expanded_externally, exported};
+use crate::{Gate, derived_impl, expanded_externally, exported, path};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +25,9 @@ enum Anonymous {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass<'tcx> {
-    bodies: Rc<Bodies<'tcx>>,
+    bodies: Bodies<'tcx>,
+    formatter: Gate,
+    generator: Gate,
     implemented: Vec<(LocalDefId, LocalDefId)>,
     mentions: FxIndexMap<LocalDefId, Option<HirId>>,
 }
@@ -38,7 +39,15 @@ lint! {
 }
 
 impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(_: TyCtxt<'tcx>, bodies: Rc<Bodies<'tcx>>) -> Self { Self { bodies, implemented: Vec::new(), mentions: FxIndexMap::default() } }
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, stable: bool) -> Self {
+        Self {
+            bodies: Bodies::default(),
+            formatter: Gate::item(tcx, stable, path(tcx, PathNS::Value, "core::fmt::from_fn")),
+            generator: Gate::new(stable, (!tcx.features().gen_blocks()).then_some(sym::gen_blocks)),
+            implemented: Vec::new(),
+            mentions: FxIndexMap::default(),
+        }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -135,6 +144,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             })
             .flatten()?;
             match anonymous {
+                Anonymous::Generator if !self.generator.open() => false,
+                Anonymous::Formatter if !self.formatter.open() => false,
                 Anonymous::Generator =>
                     consumed(site)
                         && owned.iter().all(|&(_, implementation)| tcx.associated_items(implementation.to_def_id()).in_definition_order().all(|item| !item.is_fn() || item.name() == sym::next)),
@@ -154,8 +165,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         for (structure, site, owned, anonymous) in candidates {
             let (name, traits) = (tcx.item_name(structure), owned.iter().map(|&(implemented, _)| implemented).unique().map(|implemented| tcx.item_name(implemented)).format("`, `"));
             let (lint, help) = match anonymous {
-                Anonymous::Formatter => (MANUAL_FMT_FROM_FN, format!("replace `{name}` with `fmt::from_fn(move |formatter| ..)` at its construction site")),
-                Anonymous::Generator => (MANUAL_GEN_BLOCK, format!("replace `{name}` with a `gen move {{ .. }}` block at its construction site under `#![feature(gen_blocks)]`")),
+                Anonymous::Formatter => (MANUAL_FMT_FROM_FN, format!("replace `{name}` with `fmt::from_fn(move |formatter| ..)` at its construction site{}", self.formatter)),
+                Anonymous::Generator => (MANUAL_GEN_BLOCK, format!("replace `{name}` with a `gen move {{ .. }}` block at its construction site{}", self.generator)),
             };
             span_lint_hir_and_then(
                 cx,

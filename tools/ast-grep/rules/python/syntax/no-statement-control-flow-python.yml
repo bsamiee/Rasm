@@ -1,0 +1,24 @@
+language: pythonlang
+severity: error
+utils:
+    script-guard:
+        kind: if_statement
+        has: { field: condition, regex: '^(__name__[\t-\r ]*==[\t-\r ]*["'']__main__["'']|(typing\.)?TYPE_CHECKING)$' }
+    host-procedure:
+        kind: function_definition
+        all:
+            - has: { field: return_type, regex: '^None$' }
+            - inside:
+                  kind: decorated_definition
+                  has: { kind: decorator, has: { any: [{ regex: '^(typing(_extensions)?\.)?override$' }, { kind: attribute, has: { field: attribute, regex: '^register$' } }] } }
+rule:
+    kind: if_statement, for_statement, while_statement, try_statement
+    pattern: $STATEMENT
+    not:
+        any:
+            - matches: script-guard
+            - inside: { stopBy: end, matches: script-guard }
+            - inside: { stopBy: { kind: 'function_definition, lambda' }, kind: function_definition, matches: host-procedure }
+transform:
+    HEAD: { replace: { source: $STATEMENT, replace: '(?s):?[\t-\r ]*\n.*$', by: '' } }
+message: '`$HEAD` states control flow as a statement, rebuild it as a comprehension or generator over its inputs, one `match` over the facts it tests, or `catch(...)` around the call that raises'

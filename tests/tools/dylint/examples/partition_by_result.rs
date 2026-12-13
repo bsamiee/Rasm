@@ -1,4 +1,4 @@
-#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, single_impl_trait, single_reader, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, single_impl_trait, single_reader, type_alias, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::hint::black_box;
 use core::num::{ParseIntError, TryFromIntError};

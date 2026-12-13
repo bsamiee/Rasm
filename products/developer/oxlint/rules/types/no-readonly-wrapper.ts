@@ -5,6 +5,7 @@ import { defineRule, type ESTree } from '@oxlint/plugins';
 const noReadonlyWrapper = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report `Readonly<{ … }>` in place of `readonly` members', recommended: 'recommended' },
         fixable: 'code',
         messages: {
             wrapped: 'Write `readonly` on each member in place of `Readonly<{ … }>`',

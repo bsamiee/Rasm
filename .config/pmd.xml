@@ -19,7 +19,7 @@
 
     <rule ref="category/java/codestyle.xml">
         <exclude name="AtLeastOneConstructor" /> <!-- Ghidra can instantiate scripts with Java's default constructor -->
-        <exclude name="CommentDefaultAccessModifier" /> <!-- CLAUDE.md excludes comments marking package access -->
+        <exclude name="CommentDefaultAccessModifier" /> <!-- PMD asks for a comment on every package-private member, text no reader needs -->
         <!-- Java recognizes effectively final locals and parameters without `final` -->
         <exclude name="LocalVariableCouldBeFinal" />
         <exclude name="LocalVariableDeclarationShouldBeAtStartOfBlock" /> <!-- Declare locals at first use in dependency order -->
@@ -36,13 +36,47 @@
     <!-- [DESIGN] -->
 
     <rule ref="category/java/design.xml">
-        <!-- CLAUDE.md keeps related logic together when type, import, or method counts encourage single-caller helper extraction -->
+        <!-- Size, count, coupling, and complexity metrics push single-caller method extraction -->
+        <exclude name="CognitiveComplexity" />
         <exclude name="CouplingBetweenObjects" />
+        <exclude name="CyclomaticComplexity" />
         <exclude name="ExcessiveImports" />
+        <exclude name="ExcessiveParameterList" />
+        <exclude name="ExcessivePublicCount" />
+        <exclude name="GodClass" />
+        <exclude name="NcssCount" />
+        <exclude name="NPathComplexity" />
+        <exclude name="SwitchDensity" />
+        <exclude name="TooManyFields" />
+        <exclude name="TooManyMethods" />
         <exclude name="LawOfDemeter" /> <!-- Ghidra exposes program state through accessor chains -->
         <exclude name="LoosePackageCoupling" /> <!-- PMD reports a configuration error when the package list is empty -->
         <exclude name="SignatureDeclareThrowsException" /> <!-- `GhidraScript.run` declares `throws Exception` -->
-        <exclude name="TooManyMethods" />
+    </rule>
+    <rule name="ForwardingMethod" language="java" message="`${methodName}` forwards its parameters unchanged to another method, widen that method to the visibility of `${methodName}`, call it directly, and delete `${methodName}`" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>Call the target method at each call site in place of a private or static method whose one statement passes its parameters through in order</description>
+        <priority>1</priority>
+        <properties>
+            <property name="xpath">
+                <value>
+<![CDATA[
+//MethodDeclaration[pmd-java:modifiers() = ('private', 'static')][not(pmd-java:modifiers() = 'synchronized')][not(@Name = 'main')][
+    not(ModifierList/Annotation[not(pmd-java:typeIs('java.lang.Deprecated') or pmd-java:typeIs('java.lang.SafeVarargs') or pmd-java:typeIs('java.lang.SuppressWarnings'))])
+][FormalParameters/@Size > 0][Block/@Size = 1][
+    let $name := @Name,
+        $parameters := FormalParameters/FormalParameter/VariableId/@Name,
+        $call := Block/(ReturnStatement | ExpressionStatement)/(MethodCall | ConstructorCall[not(AnonymousClassDeclaration)]),
+        $receiver := $call[self::MethodCall]/*[1][not(self::TypeArguments or self::ArgumentList)]
+    return exists($call)
+        and (every $argument in $call/ArgumentList/* satisfies $argument[self::VariableAccess])
+        and string-join($call/ArgumentList/*/@Name, ',') = string-join($parameters[not(. = $receiver[self::VariableAccess]/@Name)], ',')
+        and not($receiver/descendant-or-self::MethodCall or $receiver//VariableAccess[@Name = $parameters])
+        and not($call[self::MethodCall][@MethodName = $name][not($receiver) or $receiver[self::ThisExpression or self::SuperExpression]])
+]
+]]>
+                </value>
+            </property>
+        </properties>
     </rule>
 
     <!-- [ERROR_PRONE] -->
@@ -128,6 +162,30 @@
     <!-- [PERFORMANCE] -->
 
     <rule ref="category/java/performance.xml" />
+    <rule name="EagerStreamQuery" language="java" message="Stream evaluated or sorted before an element query, use `anyMatch` with `Objects.equals` for membership, existence predicates, or terminal `findFirst`, `min`, or `max` selection" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
+        <description>Query the stream itself: `anyMatch` or `noneMatch` in place of a `count` compared with zero or one or a collected `isEmpty`, `contains`, `getFirst`, or `get(0)`, and `min` or `max` in place of `sorted` before `findFirst`, `findAny`, or `limit(1)`</description>
+        <priority>1</priority>
+        <properties>
+            <property name="xpath">
+                <value>
+<![CDATA[
+//InfixExpression[@Operator = ('==', '!=', '<', '<=', '>', '>=')][
+    let $counted := *[self::MethodCall][@MethodName = 'count'][*[1][pmd-java:typeIs('java.util.stream.BaseStream')]],
+        $bound := *[self::NumericLiteral]/@ValueAsLong
+    return ((*[1] intersect $counted) and (($bound = 0 and @Operator = ('>', '!=', '==', '<=')) or ($bound = 1 and @Operator = ('>=', '<'))))
+        or ((*[2] intersect $counted) and (($bound = 0 and @Operator = ('<', '!=', '==', '>=')) or ($bound = 1 and @Operator = ('<=', '>'))))
+]
+| //MethodCall[
+    ((@MethodName = ('isEmpty', 'getFirst', 'contains') or (@MethodName = 'get' and ArgumentList/NumericLiteral[@ValueAsLong = 0]))
+        and *[1][self::MethodCall][@MethodName = ('toList', 'collect')][pmd-java:typeIs('java.util.Collection')][*[1][pmd-java:typeIs('java.util.stream.BaseStream')]])
+    or ((@MethodName = ('findFirst', 'findAny') or (@MethodName = 'limit' and ArgumentList/NumericLiteral[@ValueAsLong = 1]))
+        and *[1][self::MethodCall][@MethodName = 'sorted'][pmd-java:typeIs('java.util.stream.BaseStream')])
+]
+]]>
+                </value>
+            </property>
+        </properties>
+    </rule>
     <rule name="RecompiledConstantRegex" language="java" message="Constant regular expression recompiles on each evaluation, reuse a static final Pattern" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
         <description>Use a `static final Pattern` for repeated matching and replacement</description>
         <priority>1</priority>

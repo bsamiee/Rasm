@@ -14,15 +14,16 @@
 
     <ItemGroup Label="Analyzers">
         <GlobalPackageReference Include="ErrorProne.NET.CoreAnalyzers"                    Version="0.9.0-beta.4" />                        <!-- Roslyn analyzers for correctness and performance defects -->
-        <GlobalPackageReference Include="Meziantou.Analyzer"                              Version="3.0.346" />                             <!-- Roslyn analyzers enforcing C# design, usage, security, and performance rules -->
-        <GlobalPackageReference Include="Microsoft.VisualStudio.Threading.Analyzers"      Version="18.12.1" />                             <!-- Roslyn analyzers flagging async deadlocks and threading hazards -->
-        <GlobalPackageReference Include="Rasm.Analyzers"                                  Version="0.1.1" />                               <!-- Roslyn analyzers and code fixes over LanguageExt, Thinktecture, RhinoCommon, and Eto, with the plug-in shell generator of Rasm.Rhino -->
+        <GlobalPackageReference Include="Meziantou.Analyzer"                              Version="3.0.354" />                             <!-- Roslyn analyzers enforcing C# design, usage, security, and performance rules -->
+        <GlobalPackageReference Include="Microsoft.VisualStudio.Threading.Analyzers"      Version="18.13.4" />                             <!-- Roslyn analyzers flagging async deadlocks and threading hazards -->
+        <GlobalPackageReference Include="Rasm.Analyzers"                                  Version="0.1.1" Condition="'$(IsRoslynComponent)' != 'true'" /> <!-- Roslyn analyzers, suppressors, and code fixes over LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, and Eto, with the plug-in shell generator of Rasm.Rhino -->
         <GlobalPackageReference Include="Roslynator.Analyzers"                            Version="5.0.1" />                               <!-- C# code quality analyzers, refactorings, and code fixes -->
     </ItemGroup>
 
     <ItemGroup Label="Analyzer Authoring">
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers"                        Version="5.12.0" />                              <!-- Correctness analyzers for code using Roslyn APIs -->
         <PackageVersion Include="Microsoft.CodeAnalysis.AnalyzerUtilities"                Version="5.6.0" />                               <!-- Cached type lookups and dataflow analyses over the control flow graph -->
+        <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers"               Version="5.6.0" />                               <!-- Reports symbols listed in BannedSymbols files with the replacement each row names -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Common;Microsoft.CodeAnalysis.CSharp;Microsoft.CodeAnalysis.CSharp.Workspaces;Microsoft.CodeAnalysis.Workspaces.Common" Version="5.12.0" /> <!-- Roslyn syntax, semantic, and C# compiler APIs with the workspace, solution, and project model for analysis and refactoring -->
         <PackageVersion Include="Roslynator.CodeAnalysis.Analyzers"                       Version="5.0.1" />                               <!-- Roslynator analyzers for code using Roslyn APIs -->
     </ItemGroup>

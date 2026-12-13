@@ -1,5 +1,5 @@
 #![feature(allocator_ext, btreemap_alloc)]
-#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::hint::black_box;
 use std::alloc::System;

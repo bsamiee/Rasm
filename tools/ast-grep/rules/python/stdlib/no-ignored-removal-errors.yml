@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
-language: pythonlang
-severity: error
-rule:
-    kind: call
-    all:
-        - has: { field: arguments, has: { kind: keyword_argument, all: [{ has: { field: name, pattern: ignore_errors } }, { has: { field: value, kind: 'true' } }] } }
-        - has: { field: function, pattern: $CALL, matches: { python-member-use: { module: { regex: '^shutil$' }, name: { regex: '^rmtree$' } } } }
-message: '`$CALL` with `ignore_errors=True` discards every removal failure, call `catch(shutil.rmtree, exception=OSError)` and recover `FileNotFoundError` alone'

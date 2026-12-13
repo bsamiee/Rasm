@@ -75,17 +75,14 @@ impl Shape<'_> {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+#[derive(Default)]
 pub(crate) struct Pass<'tcx> {
-    bodies: Rc<Bodies<'tcx>>,
+    bodies: Bodies<'tcx>,
     matches: FxIndexMap<(DefId, DefId), Conversion>,
     copies: FxIndexMap<(DefId, DefId), Conversion>,
 }
 
-impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(_: TyCtxt<'tcx>, bodies: Rc<Bodies<'tcx>>) -> Self { Self { bodies, matches: FxIndexMap::default(), copies: FxIndexMap::default() } }
-}
-
-lint!(Pass<'_>; DUPLICATE_TYPE: "local types and variants that repeat another type's fields or variants, and variants that repeat each other's fields");
+lint!(default Pass<'_>; DUPLICATE_TYPE: "local types and variants that repeat another type's fields or variants, and variants that repeat each other's fields");
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

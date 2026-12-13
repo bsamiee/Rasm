@@ -1,6 +1,6 @@
+import { resolveRule } from '@nx/conformance/resolve-rule';
 import type { TargetConfiguration } from '@nx/devkit';
-import rule from '@rasm/conformance/targets/rule';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -11,7 +11,9 @@ const run = (target: Omit<TargetConfiguration, 'executor' | 'options'> = {}): Ta
 
 const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' }] });
 
-const checked = reported(rule, undefined);
+const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/targets/rule.ts' });
+assert(resolved !== null, String(unresolved));
+const checked = reported(resolved.ruleModule, undefined);
 
 const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean' }, test: run(), build: run() } };
 
@@ -77,10 +79,8 @@ describe('targets', () => {
         expect(violations).toHaveLength(expected.length);
     });
 
-    it('reports dependsOn entries naming no existing target while accepting workspace-known optional self-globs and dependency targets', async () => {
+    it('reports projects-form dependsOn entries naming no existing target while accepting self and dependency entries Nx skips when the target is absent', async () => {
         const expected = [
-            { sourceProject: 'lib', message: 'lib:test dependsOn "install" names no target, name an existing one or drop it' },
-            { sourceProject: 'lib', message: 'lib:test dependsOn "missing--*" names no target, name an existing one or drop it' },
             { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":["app"],"target":"pack"} names no target, name an existing one or drop it' },
             { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":["app"],"target":"build--*"} names no target, name an existing one or drop it' },
             { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":"*","target":"install"} names no target, name an existing one or drop it' },

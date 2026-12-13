@@ -56,10 +56,21 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             .to(Color.gamuts.sRGB.space)
             .toCss({ format: 'rgba_number' });
 
-    static readonly adaptiveCss = ({ light, ...schemes }: Schemes): string => print([...browser(light), ...Record.collect(schemes, (scheme, theme) => media('prefers-color-scheme', scheme, browser(theme))).flat()]);
+    static readonly adaptiveCss = (schemes: Schemes): string =>
+        print([
+            ...rule(
+                [
+                    { type: 'TypeSelector', name: 'svg' },
+                    { type: 'PseudoClassSelector', name: 'root', children: null },
+                ],
+                [{ property: 'color-scheme', value: Struct.keys(Schemes.fields).join(' ') }],
+            ),
+            ...rules(schemes, painted),
+            ...media('color-gamut', 'p3', rules(schemes, wide)),
+        ]);
 
     toCss(): string {
-        return print(rules(this, painted));
+        return print(rules({ light: this, dark: this }, painted));
     }
 
     tone(role: keyof Pick<Part, 'fill' | 'stroke'>, part?: string): Color {
@@ -102,24 +113,34 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : Theme.paint(value));
 
-const rule = (selector: CssNodePlain, part: Part, serialize: Serialize): readonly CssNodePlain[] =>
-    Array.match(
-        Struct.keys(Part.fields).flatMap((key) => Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value: Option.flatMap(Option.fromUndefinedOr(part[key]), serialize) }))),
-        {
-            onEmpty: () => [],
-            onNonEmpty: (declarations) => [
-                {
-                    type: 'Rule',
-                    prelude: { type: 'SelectorList', children: [{ type: 'Selector', children: [selector] }] },
-                    block: { type: 'Block', children: declarations.map(({ property, value }) => ({ type: 'Declaration', important: false, property, value: { type: 'Raw', value } })) },
-                },
-            ],
-        },
-    );
+const wide: Serialize = (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss()));
 
-const rules = (theme: Theme, serialize: Serialize): readonly CssNodePlain[] => [
-    ...rule({ type: 'TypeSelector', name: 'svg' }, { color: theme.color }, serialize),
-    ...Array.sortWith(Record.toEntries(theme.parts), ([name]) => name, Order.String).flatMap(([name, part]) => rule({ type: 'ClassSelector', name }, part, serialize)),
+const shade = (serialize: Serialize, light: Color | undefined, dark: Color | undefined): Option.Option<string> =>
+    dark === undefined || light?.equals(dark) === true
+        ? Option.flatMap(Option.fromUndefinedOr(light ?? dark), serialize)
+        : Option.as(
+              Option.firstSomeOf([light, dark].flatMap((side) => (side === undefined ? [] : [serialize(side)]))),
+              `light-dark(${[light, dark].map((side) => (side === undefined ? 'currentColor' : Option.getOrElse(serialize(side), () => Theme.paint(side)))).join(', ')})`,
+          );
+
+const rule = (selector: readonly CssNodePlain[], declarations: readonly { readonly property: string; readonly value: string }[]): readonly CssNodePlain[] =>
+    Array.match(declarations, {
+        onEmpty: () => [],
+        onNonEmpty: (declared) => [
+            {
+                type: 'Rule',
+                prelude: { type: 'SelectorList', children: [{ type: 'Selector', children: [...selector] }] },
+                block: { type: 'Block', children: declared.map(({ property, value }) => ({ type: 'Declaration', important: false, property, value: { type: 'Raw', value } })) },
+            },
+        ],
+    });
+
+const paints = (light: Part, dark: Part, serialize: Serialize) =>
+    [...Struct.keys(PAINTS).map((key) => [key, shade(serialize, light[key], dark[key])] as const), ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const)].flatMap(([key, value]) => Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })));
+
+const rules = ({ light, dark }: Schemes, serialize: Serialize): readonly CssNodePlain[] => [
+    ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),
+    ...Array.sort(Array.union(Record.keys(light.parts), Record.keys(dark.parts)), Order.String).flatMap((name) => rule([{ type: 'ClassSelector', name }], paints(light.parts[name] ?? {}, dark.parts[name] ?? {}, serialize))),
 ];
 
 const media = (name: string, value: string, children: readonly CssNodePlain[]): readonly AtrulePlain[] =>
@@ -134,15 +155,6 @@ const media = (name: string, value: string, children: readonly CssNodePlain[]): 
             },
         ],
     });
-
-const browser = (theme: Theme): readonly CssNodePlain[] => [
-    ...rules(theme, painted),
-    ...media(
-        'color-gamut',
-        'p3',
-        rules(theme, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss()))),
-    ),
-];
 
 const print = (children: readonly CssNodePlain[]): string => generate(fromPlainObject({ type: 'StyleSheet', children: [...children] }));
 

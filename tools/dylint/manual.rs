@@ -61,7 +61,6 @@ fn repeatable<'tcx>(cx: &LateContext<'tcx>, value: &'tcx Expr<'tcx>) -> bool {
 pub(crate) mod manual_anonymous_impl;
 pub(crate) mod manual_bool_toggle;
 pub(crate) mod manual_default_field_values;
-pub(crate) mod manual_deref_pattern;
 pub(crate) mod manual_drop_guard;
 pub(crate) mod manual_from_utf8_lossy_owned;
 pub(crate) mod manual_partition;

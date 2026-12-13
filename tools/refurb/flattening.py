@@ -16,7 +16,7 @@ _CHAIN = fullname(chain)
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorChainFlatteningError(RasmError):
+class ErrorChainFlattening(RasmError):
     """Iterables unpacked into `itertools.chain` arguments, which reads the outer iterable eagerly, and on Python 3.15 iterables flattened through `chain` or a nested comprehension, where comprehension unpacking states the flattening.
 
     Bad:
@@ -46,15 +46,15 @@ def check(node: CallExpr | GeneratorExpr | DictionaryComprehension, errors: list
     unpacking = settings.get_python_version() >= (3, 15)
     match node:
         case CallExpr(callee=RefExpr(fullname=name), arg_kinds=[ArgKind.ARG_STAR]) if name == _CHAIN and not unpacking:
-            errors.append(ErrorChainFlatteningError.from_node(node, "Call `chain.from_iterable(<rows>)`, which reads the outer iterable lazily"))
+            errors.append(ErrorChainFlattening.from_node(node, "Call `chain.from_iterable(<rows>)`, which reads the outer iterable lazily"))
         case _ if not unpacking:
             pass
         case CallExpr(callee=MemberExpr(name="from_iterable", expr=RefExpr(fullname=name))) | CallExpr(callee=RefExpr(fullname=name), arg_kinds=[ArgKind.ARG_STAR]) if name == _CHAIN:
-            errors.append(ErrorChainFlatteningError.from_node(node, "Flatten through comprehension unpacking `[*row for row in rows]`"))
+            errors.append(ErrorChainFlattening.from_node(node, "Flatten through comprehension unpacking `[*row for row in rows]`"))
         case GeneratorExpr(left_expr=NameExpr(name=item), indices=[NameExpr(name=row), NameExpr(name=inner)], sequences=[_, NameExpr(name=source)], condlists=[[], []], is_async=[False, False]) if (
             item == inner and source == row
         ):
-            errors.append(ErrorChainFlatteningError.from_node(node, "Flatten through comprehension unpacking `[*row for row in rows]`"))
+            errors.append(ErrorChainFlattening.from_node(node, "Flatten through comprehension unpacking `[*row for row in rows]`"))
         case DictionaryComprehension(
             key=NameExpr(name=key),
             value=NameExpr(name=value),
@@ -63,11 +63,11 @@ def check(node: CallExpr | GeneratorExpr | DictionaryComprehension, errors: list
             condlists=[[], []],
             is_async=[False, False],
         ) if (key, value) == (inner_key, inner_value) and source == row:
-            errors.append(ErrorChainFlatteningError.from_node(node, "Merge through dictionary unpacking `{**row for row in rows}`"))
+            errors.append(ErrorChainFlattening.from_node(node, "Merge through dictionary unpacking `{**row for row in rows}`"))
         case _:
             pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorChainFlatteningError", "check")
+__all__ = ("ErrorChainFlattening", "check")

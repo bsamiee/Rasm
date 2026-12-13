@@ -1,8 +1,25 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 id: python-assigned-name
 language: pythonlang
 arguments: [value]
 utils:
+    import-binding:
+        any:
+            - kind: import_statement
+              has:
+                  any:
+                      - kind: dotted_name
+                        has: { nthChild: 1, kind: identifier, pattern: $NAME }
+                      - kind: aliased_import
+                        has: { field: alias, pattern: $NAME }
+            - kind: import_from_statement
+              has:
+                  any:
+                      - kind: wildcard_import
+                      - kind: dotted_name
+                        pattern: $NAME
+                        not: { inside: { kind: import_from_statement, field: module_name } }
+                      - kind: aliased_import
+                        has: { field: alias, pattern: $NAME }
     assignment:
         any:
             - kind: assignment
@@ -13,7 +30,7 @@ utils:
         kind: &binding 'identifier, typed_parameter, list_splat_pattern, dictionary_splat_pattern, default_parameter, typed_default_parameter, assignment, augmented_assignment, for_statement, for_in_clause, named_expression, as_pattern, function_definition, class_definition, type_alias_statement, delete_statement, import_statement, import_from_statement'
         any:
             - matches: { python-binding: { name: { pattern: $NAME } } }
-            - matches: { python-import-binding: { name: { pattern: $NAME } } }
+            - matches: import-binding
     conflicting-binding:
         all:
             - matches: binding

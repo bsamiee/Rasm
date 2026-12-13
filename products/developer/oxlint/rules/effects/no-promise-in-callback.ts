@@ -12,6 +12,7 @@ const SETTLERS = new Set(['catch', 'finally', 'then']);
 const noPromiseInCallback = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a promise settled by hand into an effect callback', recommended: 'recommended' },
         messages: {
             settled: 'A promise is settled into the callback by hand, return it from `Effect.tryPromise`, or feed `Stream.fromAsyncIterable` or `Queue.into`',
         },

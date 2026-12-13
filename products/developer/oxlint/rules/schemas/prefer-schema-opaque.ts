@@ -21,6 +21,7 @@ const types = (name: ESTree.Node | undefined): readonly ESTree.Node[] => {
 const preferSchemaOpaque = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a schema whose type is spelled apart from it', recommended: 'recommended' },
         messages: {
             paired: '`{{name}}` names a schema while its type is spelled apart, declare one class with `Schema.Opaque` that is both',
         },

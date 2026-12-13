@@ -1,10 +1,14 @@
 """Structlog log fields lost to event text, positional arguments, or a discarded logger."""
 
-from collections import deque
+from collections.abc import Collection
 from inspect import getmembers, isfunction, signature
+from itertools import accumulate, chain
+from operator import and_
 from types import MappingProxyType
 from typing import get_protocol_members
 
+from expression import Nothing, Some
+from expression.collections import seq
 from mypy.nodes import ArgKind, CallExpr, Expression, ExpressionStmt, FUNC_NO_INFO, FuncDef, get_func_def, ListExpr, MemberExpr, OpExpr, RefExpr, StarExpr, TupleExpr, Var
 from mypy.types import CallableType, find_unpack_in_list, get_proper_type, TupleType, Type, TypeVarTupleType, UnpackType
 import structlog
@@ -28,7 +32,7 @@ _EVENTS = MappingProxyType({
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorLostLogFieldError(RasmError):
+class ErrorLostLogField(RasmError):
     """Structlog value in event text, a positional argument, or a discarded bound logger in place of a keyword field.
 
     Bad:
@@ -65,40 +69,52 @@ def check(node: CallExpr | ExpressionStmt, errors: list[Error]) -> None:
     """Reports each structlog call that loses a log field."""
 
     def logger(expression: Expression) -> bool:
-        while isinstance(expression, CallExpr):
-            match expression.callee:
-                case RefExpr(fullname=name) if name in _FACTORIES:
-                    return True
-                case RefExpr(node=Var(type=CallableType() as signature, is_final=True)) if (factory := get_func_def(signature)) is not None and factory.fullname in _FACTORIES:
-                    return True
-                case MemberExpr(name=name, expr=receiver) if name in _BINDERS:
-                    expression = receiver
-                case _:
-                    break
-        return _typed(expression, *_LOGGERS)
+        *_, root = (
+            expression,
+            *seq.unfold(
+                expression,
+                lambda bound: Some((bound.callee.expr, bound.callee.expr)) if isinstance(bound, CallExpr) and isinstance(bound.callee, MemberExpr) and bound.callee.name in _BINDERS else Nothing,
+            ),
+        )
+        match root:
+            case CallExpr(callee=RefExpr(fullname=name)) if name in _FACTORIES:
+                return True
+            case CallExpr(callee=RefExpr(node=Var(type=CallableType() as signature, is_final=True))) if (factory := get_func_def(signature)) is not None and factory.fullname in _FACTORIES:
+                return True
+            case _:
+                return _typed(root, *_LOGGERS)
 
-    match node:
-        case CallExpr(callee=callee) | ExpressionStmt(expr=CallExpr(callee=callee)):
-            pass
-        case _:
-            return
-    match callee:
-        case MemberExpr(name=method, expr=receiver) if method in (_BINDERS if isinstance(node, ExpressionStmt) else _EVENTS) and logger(receiver):
-            pass
-        case RefExpr(node=Var(type=CallableType(is_bound=True) as signature, is_final=True)):
-            function = get_func_def(signature)
-            if not (isinstance(function, FuncDef) and function.info is not FUNC_NO_INFO and any(base.fullname in _LOGGERS for base in function.info.mro)):
-                return
-            method = function.name
-        case _:
-            return
-    if isinstance(node, ExpressionStmt):
-        if method in _BINDERS:
-            errors.append(ErrorLostLogFieldError.from_node(node, f"Statement discards the bound logger `{method}` returns, assign it and log through it"))
-        return
-    if method not in _EVENTS:
-        return
-    position = _EVENTS[method]
+    def resolved(callee: Expression, names: Collection[str]) -> str | None:
+        match callee:
+            case MemberExpr(name=method, expr=receiver) if method in names and logger(receiver):
+                return method
+            case RefExpr(node=Var(type=CallableType(is_bound=True) as signature, is_final=True)) if (
+                isinstance(function := get_func_def(signature), FuncDef) and function.info is not FUNC_NO_INFO and any(base.fullname in _LOGGERS for base in function.info.mro)
+            ):
+                return function.name
+            case _:
+                return None
+
+    def spread(argument: Expression, kind: ArgKind) -> tuple[tuple[Expression, int, bool], ...]:
+        """Positional slots an argument fills: each item of a literal spread, the length of a typed tuple spread, exact while no variadic part or untyped spread precedes it."""
+        found = get_mypy_type(argument) if kind is ArgKind.ARG_STAR and not isinstance(argument, TupleExpr | ListExpr) else None
+        match argument, kind, get_proper_type(found) if isinstance(found, Type) else None:
+            case TupleExpr(items=items) | ListExpr(items=items), ArgKind.ARG_STAR, _:
+                return tuple(chain.from_iterable(spread(item.expr, ArgKind.ARG_STAR) if isinstance(item, StarExpr) else spread(item, ArgKind.ARG_POS) for item in items))
+            case _, ArgKind.ARG_STAR, TupleType() as proper:
+                return (
+                    (
+                        argument,
+                        proper.length() - sum(1 - (item.type.min_len if isinstance(item.type, TypeVarTupleType) else 0) for item in proper.items if isinstance(item, UnpackType)),
+                        find_unpack_in_list(proper.items) is None,
+                    ),
+                )
+            case _, ArgKind.ARG_STAR, _:
+                return ((argument, 0, False),)
+            case _, ArgKind.ARG_POS, _:
+                return ((argument, 1, True),)
+            case _:
+                return ()
 
     def formatted(event: Expression) -> bool:
         match event:
@@ -109,40 +125,32 @@ def check(node: CallExpr | ExpressionStmt, errors: list[Error]) -> None:
             case _:
                 return False
 
-    minimum = 0
-    positioned: int | None = 0
-    event: Expression | None = None
-    keyword: Expression | None = None
-    pending = deque(zip(node.args, node.arg_kinds, node.arg_names))
-    while pending:
-        argument, kind, argument_name = pending.popleft()
-        found = get_mypy_type(argument) if kind is ArgKind.ARG_STAR and not isinstance(argument, TupleExpr | ListExpr) else None
-        match argument, kind, argument_name, get_proper_type(found) if isinstance(found, Type) else None:
-            case TupleExpr(items=items) | ListExpr(items=items), ArgKind.ARG_STAR, _, _:
-                pending.extendleft((item.expr, ArgKind.ARG_STAR, None) if isinstance(item, StarExpr) else (item, ArgKind.ARG_POS, None) for item in reversed(items))
-                continue
-            case _, ArgKind.ARG_STAR, _, TupleType() as proper:
-                count = proper.length() - sum(1 - (item.type.min_len if isinstance(item.type, TypeVarTupleType) else 0) for item in proper.items if isinstance(item, UnpackType))
-                positioned = positioned if find_unpack_in_list(proper.items) is None else None
-            case _, ArgKind.ARG_STAR, _, _:
-                count, positioned = 0, None
-            case _, ArgKind.ARG_POS, _, _:
-                count = 1
-            case _, ArgKind.ARG_NAMED, "event", _:
-                keyword = argument
-                continue
-            case _:
-                continue
-        if positioned is not None and positioned <= position < positioned + count:
-            event = argument
-        minimum += count
-        positioned = positioned + count if positioned is not None else None
-    if (event := event if event is not None else keyword) is not None and formatted(event):
-        errors.append(ErrorLostLogFieldError.from_node(event, f"`{method}` formats values into event text, pass each value as a keyword argument"))
-    if minimum > position + 1:
-        errors.append(ErrorLostLogFieldError.from_node(callee, f"`{method}` takes positional event arguments, pass each value as a keyword argument"))
+    match node:
+        case ExpressionStmt(expr=CallExpr(callee=callee)) if (method := resolved(callee, _BINDERS)) in _BINDERS:
+            errors.append(ErrorLostLogField.from_node(node, f"Statement discards the bound logger `{method}` returns, assign it and log through it"))
+        case CallExpr(callee=callee) if (method := resolved(callee, _EVENTS)) in _EVENTS:
+            position = _EVENTS[method]
+            slots = tuple(chain.from_iterable(map(spread, node.args, node.arg_kinds)))
+            event = next(
+                (
+                    argument
+                    for (argument, count, _), start, exact in zip(slots, accumulate((count for _, count, _ in slots), initial=0), accumulate((exact for _, _, exact in slots), and_))
+                    if exact and start <= position < start + count
+                ),
+                next((argument for argument, kind, name in zip(node.args, node.arg_kinds, node.arg_names) if kind is ArgKind.ARG_NAMED and name == "event"), None),
+            )
+            errors.extend((
+                *((ErrorLostLogField.from_node(event, f"`{method}` formats values into event text, pass each value as a keyword argument"),) if event is not None and formatted(event) else ()),
+                *(
+                    (ErrorLostLogField.from_node(callee, f"`{method}` takes positional event arguments, pass each value as a keyword argument"),)
+                    if sum(count for _, count, _ in slots) > position + 1
+                    else ()
+                ),
+            ))
+        case _:
+            pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorLostLogFieldError", "check")
+__all__ = ("ErrorLostLogField", "check")

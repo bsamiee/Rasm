@@ -5,7 +5,6 @@ import plugins from '#/plugin';
 
 const recommended: Config = {
     plugins: [...plugins],
-    languageOptions: { syntax: { atRules: { function: { prelude: "<function-token> [ <function-parameter> [ ',' <function-parameter> ]* ]? ','? ) [ returns <css-type> ]?" } } } },
     rules: {
         'declaration-property-value-no-unknown': [true, { ignoreProperties: { '/.*/': [String.raw`/--[a-z0-9_-]+\(/i`] } }],
         'no-unknown-custom-media': null,

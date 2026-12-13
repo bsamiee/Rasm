@@ -10,20 +10,20 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{Ty, TyCtxt};
 
-use crate::{Access, Place, ReportedRenderings, access, associated_trait, constructed, expanded_externally, is_text, paths, place, record_rendering};
+use crate::{Access, Place, Renderings, access, associated_trait, constructed, expanded_externally, is_text, paths, place};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
     identifiers: FxHashSet<DefId>,
     format_args: FormatArgsStorage,
-    renderings: ReportedRenderings,
+    renderings: Renderings,
 }
 
 lint!(Pass; STRINGIFIED_UUID: "text fields of local structs set from a `Uuid` rendered to text");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: ReportedRenderings) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: Renderings) -> Self {
         Self { identifiers: paths(tcx, PathNS::Type, &["uuid::Uuid", "uuid::fmt::Hyphenated", "uuid::fmt::Simple", "uuid::fmt::Urn", "uuid::fmt::Braced"]), format_args, renderings }
     }
 }
@@ -68,7 +68,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
         for (field, (span, origin)) in built.chain(assigned).filter_map(|(field, value)| Some((field, rendered(value)?))) {
             span_lint_hir_and_then(cx, STRINGIFIED_UUID, expr.hir_id, span, format!("field `{field}` holds a `Uuid` rendered to text"), |diag| {
-                record_rendering(cx, &self.renderings, origin);
+                self.renderings.record(cx, origin);
                 diag.help(format!("declare `{field}` as `newtype_uuid::TypedUuid<K>` for an entity identifier, or as `uuid::Uuid`"));
             });
         }

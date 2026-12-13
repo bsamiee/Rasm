@@ -11,11 +11,12 @@ dotnet_diagnostic.CS9236.severity = error
 
 # --- [SEVERITY]
 
-dotnet_diagnostic.CA1000.severity = none # CLAUDE.md keeps static factories on their generic types
 dotnet_diagnostic.CA1021.severity = error
-dotnet_diagnostic.CA1034.severity = none # Thinktecture nests union cases in their declaring type
 dotnet_diagnostic.CA1045.severity = error
 dotnet_diagnostic.CA1062.severity = none # Non-nullable reference types declare the caller's nullability contract
+dotnet_diagnostic.CA1502.severity = none # Cyclomatic complexity scores push method extraction and type splits
+dotnet_diagnostic.CA1505.severity = none # Maintainability index scores push method extraction and type splits
+dotnet_diagnostic.CA1506.severity = none # Class coupling scores push method extraction and type splits
 dotnet_diagnostic.CA1516.severity = error
 dotnet_diagnostic.CA1517.severity = none # Counts foreach over a Span parameter as a read whatever the loop variable's ref kind, so a foreach (ref T x in span) writer gets a ReadOnlySpan fix that fails to compile
 dotnet_diagnostic.CA1715.severity = none # LanguageExt names type parameters `A` and `RT`
@@ -100,8 +101,8 @@ dotnet_diagnostic.MA0041.severity = none # `CA1822` supersedes the deprecated ru
 dotnet_diagnostic.MA0043.severity = none # `CA1507` owns the rule
 dotnet_diagnostic.MA0045.severity = none # Roslyn and Rhino require synchronous callbacks. `MA0042` checks blocking calls in async methods
 dotnet_diagnostic.MA0047.severity = none # `CA1050` owns the rule
-dotnet_diagnostic.MA0048.severity = none # CLAUDE.md groups related types in one file
-dotnet_diagnostic.MA0051.severity = none # CLAUDE.md keeps related logic together when length limits encourage helper extraction
+dotnet_diagnostic.MA0048.severity = none # One file holds a closed hierarchy and its cases
+dotnet_diagnostic.MA0051.severity = none # Length limits push one-caller method extraction
 dotnet_diagnostic.MA0057.severity = none # `CA1710` owns the rule
 dotnet_diagnostic.MA0058.severity = none # `CA1710` owns the rule
 dotnet_diagnostic.MA0059.severity = none # `CA1710` owns the rule
@@ -114,9 +115,9 @@ dotnet_diagnostic.MA0082.severity = none # `CA2242` owns the rule
 dotnet_diagnostic.MA0095.severity = none # `CA1067` owns the rule
 dotnet_diagnostic.MA0097.severity = none # `CA1036` owns the rule
 dotnet_diagnostic.MA0104.severity = none # Keep domain type names that coincide with .NET library types
-dotnet_diagnostic.MA0109.severity = none # CLAUDE.md excludes speculative `Span<T>` and `Memory<T>` overloads
+dotnet_diagnostic.MA0109.severity = none # Span overloads beside collection overloads restate one operation
 dotnet_diagnostic.MA0112.severity = none # `CA1860` owns the rule
-dotnet_diagnostic.MA0127.severity = none # `dotnet:coding` uses string constants in property patterns
+dotnet_diagnostic.MA0127.severity = none # String constants compare by ordinal through the type
 dotnet_diagnostic.MA0131.severity = none # `CA2264` owns the rule
 dotnet_diagnostic.MA0136.severity = none # `.editorconfig` fixes raw string line endings at `lf`
 dotnet_diagnostic.MA0168.severity = none # HyperJet passes non-`readonly` `Vector3D<T>` values with `in`
@@ -142,10 +143,6 @@ dotnet_diagnostic.MSTEST0015.severity = error
 dotnet_diagnostic.MSTEST0020.severity = error
 dotnet_diagnostic.MSTEST0021.severity = error
 
-# --- [RASM_ANALYZERS] -------------------------------------------------------------------
-
-RASM3110.types = T:MathNet.Numerics.RootFinding.Bisection|T:MathNet.Numerics.RootFinding.Brent|T:MathNet.Numerics.RootFinding.Broyden|T:MathNet.Numerics.RootFinding.NewtonRaphson|T:MathNet.Numerics.RootFinding.RobustNewtonRaphson|T:MathNet.Numerics.RootFinding.Secant|T:Rhino.PersistentSettings|T:Rhino.Collections.ArchivableDictionary
-
 # --- [ROSLYNATOR_ANALYZERS] -------------------------------------------------------------
 
 # --- [SEVERITY]
@@ -167,7 +164,7 @@ dotnet_diagnostic.RCS1162.severity = error
 dotnet_diagnostic.RCS1174.severity = error
 dotnet_diagnostic.RCS1198.severity = error
 dotnet_diagnostic.RCS1208.severity = error
-dotnet_diagnostic.RCS1238.severity = none # CLAUDE.md favors conditional expressions over `if` statements
+dotnet_diagnostic.RCS1238.severity = none # Nested ?: chains are the expression form for multi-way choices
 dotnet_diagnostic.RCS1241.severity = none # Non-generic `IComparable` adds a member to the public API
 dotnet_diagnostic.RCS1248.severity = error
 dotnet_diagnostic.RCS1252.severity = error

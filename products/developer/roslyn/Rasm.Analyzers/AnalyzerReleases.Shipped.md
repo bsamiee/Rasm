@@ -45,7 +45,7 @@ RASM2102 | RhinoCommon | Error | RedrawOwnerAnalyzer
 RASM2103 | RhinoCommon | Error | NarrowedDuplicateAnalyzer
 RASM2104 | RhinoCommon | Error | PropertyWriteAnalyzer
 RASM2105 | RhinoCommon | Error | PropertyWriteAnalyzer
-RASM2201 | Eto | Error | CachedFontAnalyzer
+RASM2201 | Eto | Error | CachedInstanceAnalyzer
 RASM2202 | Eto | Error | ContainerDisposeAnalyzer
 RASM2203 | Eto | Error | RetainedTransferAnalyzer
 RASM2204 | Eto | Error | NativeCallbackAnalyzer

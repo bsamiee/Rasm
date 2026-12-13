@@ -553,9 +553,11 @@ ignore                    = [
 
     # --- [COUNTS]
 
-    "complex-structure",                                                                                                                                                                         # Complexity scores push one-caller helper extraction, ast-grep `no-fourth-nesting-level-python` bounds nesting
-    "too-many-branches",                                                                                                                                                                         # Branch counts push one-caller helper extraction, ast-grep `no-fourth-nesting-level-python` bounds nesting
+    "complex-structure",                                                                                                                                                                         # Complexity scores push one-caller helper extraction, an ast-grep rule bounds nesting
+    "too-many-boolean-expressions",                                                                                                                                                              # Boolean counts push one-caller predicate helpers
+    "too-many-branches",                                                                                                                                                                         # Branch counts push one-caller helper extraction, an ast-grep rule bounds nesting
     "too-many-locals",                                                                                                                                                                           # Local counts push one-caller helper extraction
+    "too-many-nested-blocks",                                                                                                                                                                    # Nesting has an ast-grep rule with a rebuild message
     "too-many-parameters",                                                                                                                                                                       # Parameter counts push one-caller parameter records and wrappers
     "too-many-positional-parameters",                                                                                                                                                            # Positional counts do not establish a domain record or keyword contract
     "too-many-public-methods",                                                                                                                                                                   # Member counts push one-caller helper extraction
@@ -619,6 +621,7 @@ ignore                    = [
 
     "batched-without-explicit-strict",                                                                                                                                                           # `strict=True` asserts lengths the code constructs
     "compare-with-tuple",                                                                                                                                                                        # PLR1714 reports the form as a set membership PLR6201 accepts
+    "exception-class-without-error-suffix",                                                                                                                                                      # Reads base names, so refurb Error records, which are no exceptions, take a suffix
     "float-equality-comparison",                                                                                                                                                                 # Authored controls compare against exact identity values (`0.0`, `1.0`)
     "function-uses-loop-variable",                                                                                                                                                               # Reports closures `Result` and `Option` combinators call before the loop advances
     "missing-copyright-notice",                                                                                                                                                                  # Files hold no license header

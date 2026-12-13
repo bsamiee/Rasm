@@ -1,4 +1,4 @@
-#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, single_reader, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, single_reader, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::cell::{Cell, Ref, RefCell};
 use core::hint::black_box;

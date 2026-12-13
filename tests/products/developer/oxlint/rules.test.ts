@@ -10,8 +10,8 @@ import { describe, expect, it } from 'vitest';
 const CASES: Record.ReadonlyRecord<
     string,
     {
-        readonly valid: readonly (string | { readonly code: string; readonly options?: readonly Record.ReadonlyRecord<string, boolean>[] })[];
-        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly options?: readonly Record.ReadonlyRecord<string, boolean>[]; readonly output?: string }[];
+        readonly valid: readonly string[];
+        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly output?: string }[];
     }
 > = {
     'no-aliased-binding': {
@@ -46,25 +46,22 @@ const CASES: Record.ReadonlyRecord<
     'no-single-use-declaration': {
         valid: [
             `const LIMIT = 3; export const a = LIMIT; export const b = LIMIT;`,
-            `const list = <A>(a: A) => [a]; export const b = list(1);`,
             `const pattern = /x/u; export const test = (text: string) => pattern.test(text);`,
             `interface Tree { readonly next: Tree } export const a = 1;`,
             `interface OfValue extends Lambda { readonly Out: this['In'] } export const a = f<OfValue>();`,
             `function get(key: string): string; function get(key: unknown) { return key; } export const a = get('x');`,
             `const LIMIT = 3; export const a = (n: number) => n > LIMIT;`,
-            `type Box<A> = { readonly value: A }; export const a = (b: Box<number>) => b;`,
-            `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`,
-            { code: `type Box<A> = { readonly value: A }; export const a = (x: Box<number>, y: Box<string>) => [x, y];`, options: [{ strict: true }] },
-            { code: `type Tree<A> = { readonly value: A; readonly next: readonly Tree<A>[] }; export const a = (t: Tree<number>) => t;`, options: [{ strict: true }] },
-            { code: `export type Box<A> = { readonly value: A }; export const a = (b: Box<number>) => b;`, options: [{ strict: true }] },
-            { code: `const KEYS = ['a', 'b'] as const; export const has = (k: string) => KEYS.includes(k);`, options: [{ strict: true }] },
-            { code: `const TAGS = new Set(['a', 'b']); export const has = (k: string) => TAGS.has(k);`, options: [{ strict: true }] },
-            { code: `import { Schema } from 'effect'; const Mode = Schema.Literals(['a', 'b']); export const make = <A>(x: A) => Schema.Struct({ mode: Mode, x });`, options: [{ strict: true }] },
-            { code: `import { Schema } from 'effect'; const Leaf = Schema.Struct({ x: Schema.Number }); export const Root = Schema.Struct({ leaf: Leaf });`, options: [{ strict: true }] },
-            { code: `import { Schema } from 'effect'; const HUES = ['a', 'b'] as const satisfies readonly string[]; export const Hue = Schema.Literals(HUES);`, options: [{ strict: true }] },
-            { code: `const KEYS = ['a', 'b'] as const; export type Key = (typeof KEYS)[number];`, options: [{ strict: true }] },
-            { code: `const TABLE = [['a', 1], ['b', 2]] as const; it.each(TABLE)('%s', (k, v) => expect(k).toBeTruthy());`, options: [{ strict: true }] },
-            { code: `const ROWS = [{ input: 'a' }] as const; test.for(ROWS)('case', ({ input }) => expect(input).toBe('a'));`, options: [{ strict: true }] },
+            `type Box<A> = { readonly value: A }; export const a = (x: Box<number>, y: Box<string>) => [x, y];`,
+            `type Tree<A> = { readonly value: A; readonly next: readonly Tree<A>[] }; export const a = (t: Tree<number>) => t;`,
+            `export type Box<A> = { readonly value: A }; export const a = (b: Box<number>) => b;`,
+            `const KEYS = ['a', 'b'] as const; export const has = (k: string) => KEYS.includes(k);`,
+            `const TAGS = new Set(['a', 'b']); export const has = (k: string) => TAGS.has(k);`,
+            `import { Schema } from 'effect'; const Mode = Schema.Literals(['a', 'b']); export const make = <A>(x: A) => Schema.Struct({ mode: Mode, x });`,
+            `import { Schema } from 'effect'; const Leaf = Schema.Struct({ x: Schema.Number }); export const Root = Schema.Struct({ leaf: Leaf });`,
+            `import { Schema } from 'effect'; const HUES = ['a', 'b'] as const satisfies readonly string[]; export const Hue = Schema.Literals(HUES);`,
+            `const KEYS = ['a', 'b'] as const; export type Key = (typeof KEYS)[number];`,
+            `const TABLE = [['a', 1], ['b', 2]] as const; it.each(TABLE)('%s', (k, v) => expect(k).toBeTruthy());`,
+            `const ROWS = [{ input: 'a' }] as const; test.for(ROWS)('case', ({ input }) => expect(input).toBe('a'));`,
         ],
         invalid: [
             {
@@ -77,12 +74,12 @@ const CASES: Record.ReadonlyRecord<
             },
             {
                 code: `type Box<A> = { readonly value: A };\nexport const a = (b: Box<number>) => b;`,
-                options: [{ strict: true }],
                 errors: [['singleUse', 1]],
             },
+            { code: `const list = <A>(a: A) => [a]; export const b = list(1);`, errors: [['singleUse', 1]] },
+            { code: `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`, errors: [['singleUse', 1]] },
             {
                 code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
-                options: [{ strict: true }],
                 errors: [
                     ['singleUse', 2],
                     ['singleUse', 3],
@@ -159,6 +156,7 @@ const CASES: Record.ReadonlyRecord<
             `element.addEventListener('keydown', ({ key }) => { if (key === 'Escape') { hide(); } });`,
             `const onKeyUp = (event: KeyboardEvent): void => { if (event.key === 'Alt') { event.preventDefault(); } }; addEventListener('keyup', onKeyUp); removeEventListener('keyup', onKeyUp);`,
             `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`,
+            `export const Api = {\nwrite: (key: string): void => {\nif (key !== '') { store(key); }\n},\n};`,
         ],
         invalid: [
             {
@@ -167,14 +165,14 @@ const CASES: Record.ReadonlyRecord<
                     ['binding', 1],
                     ['loop', 2],
                     ['loop', 3],
-                    ['value', 4],
+                    ['host', 4],
                 ],
             },
             {
                 code: `export const f = (x: number) => {\nif (x > 1) { return 1; }\nreturn 2;\n};\nelement.addEventListener('click', () => {\nif (busy) { return; }\nrun();\n});`,
                 errors: [
                     ['value', 2],
-                    ['value', 6],
+                    ['host', 6],
                 ],
             },
             {
@@ -182,11 +180,9 @@ const CASES: Record.ReadonlyRecord<
                 errors: [
                     ['effect', 3],
                     ['effect', 4],
-                    ['effect', 7],
                 ],
             },
             { code: `items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
-            { code: `export const Api = {\nwrite: (key: string): void => {\nif (key !== '') { store(key); }\n},\n};`, errors: [['value', 3]] },
         ],
     },
     'no-local-array-mutation': {
@@ -230,10 +226,9 @@ const CASES: Record.ReadonlyRecord<
                     ['when', 3],
                     ['when', 4],
                 ],
-                output: `import { Effect } from 'effect';\nfunction* f() {\n    yield* (a > 1 ? fail : Effect.void);\n    yield* (b ? fail : Effect.void);\n}`,
             },
             { code: `import { Effect } from 'effect';\nconst a = Effect.succeed(value).pipe(Effect.filterOrFail(isValid, () => invalid));`, errors: [['filter', 2]] },
-            { code: `import { Option } from 'effect';\nconst a = Option.liftPredicate(value, () => ready);`, errors: [['ignored', 2]], output: `import { Option } from 'effect';\nconst a = (ready ? Option.some(value) : Option.none());` },
+            { code: `import { Option } from 'effect';\nconst a = Option.liftPredicate(value, () => ready);`, errors: [['ignored', 2]] },
         ],
     },
     'prefer-if-statement': {
@@ -264,7 +259,7 @@ const CASES: Record.ReadonlyRecord<
     },
     'max-params': {
         valid: [`const f = (a: A, b: B, c: C) => a; host((a, b, c, d) => a); class X extends Y { override f(a: A, b: B, c: C, d: D) {} }`],
-        invalid: [{ code: `const f = (a: A, b: B, c: C, d: D) => a;`, errors: [['excess', 1]] }],
+        invalid: [{ code: `const f = (a: A, b: B, c: C, d: D) => a;`, errors: [['caller', 1]] }],
     },
     'single-export': {
         valid: [`export type A = string; export const b = 1;`, `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {} export class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`],
@@ -293,7 +288,6 @@ const CASES: Record.ReadonlyRecord<
                     ['imported', 5],
                     ['forwarded', 6],
                 ],
-                output: `import { b, Owner } from 'x';\n\nconst X = {\n    a: () => 1,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
             },
         ],
     },
@@ -508,8 +502,8 @@ const tester = new RuleTester({ languageOptions: { sourceType: 'module', parserO
 Record.toEntries(
     Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({
         rule,
-        valid: valid.map((entry) => (typeof entry === 'string' ? entry : { code: entry.code, ...(entry.options === undefined ? {} : { options: [...entry.options] }) })),
-        invalid: invalid.map(({ code, errors, options, output = null }) => ({ code, output, ...(options === undefined ? {} : { options: [...options] }), errors: errors.map(([messageId, line]) => ({ messageId, line })) })),
+        valid: [...valid],
+        invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line]) => ({ messageId, line })) })),
     })),
 ).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
 
@@ -521,12 +515,11 @@ describe('configs', () => {
         expect(['rasm/no-local-array-mutation', 'rasm/no-map-then-get-somes'].map((name) => recommended.rules[name])).toStrictEqual([undefined, undefined]);
     });
 
-    it('enables strict-only rules and strict single-use mode in strict', () => {
+    it('enables strict-only rules in strict', () => {
         expect(strict.extends).toContain(recommended);
         expect(strict.rules).toStrictEqual({
             'rasm/no-local-array-mutation': 'error',
             'rasm/no-map-then-get-somes': 'error',
-            'rasm/no-single-use-declaration': ['error', { strict: true }],
         });
     });
 });

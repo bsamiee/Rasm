@@ -57,9 +57,9 @@ async fn main() {
         Ok(mut bytes) => bytes.push(1),
         Err(poisoned) => poisoned.into_inner().push(1),
     }
-    for limit in TABLE.iter() {
+    TABLE.iter().for_each(|limit| {
         HITS.fetch_add(*limit, Ordering::Relaxed);
-    }
+    });
     HITS.fetch_add(Options::parse_from(["fixture"]).port, Ordering::Relaxed);
     core::hint::black_box(GREETING);
 }

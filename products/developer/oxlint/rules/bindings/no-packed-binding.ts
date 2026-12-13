@@ -6,6 +6,7 @@ import { Nodes } from '#/ast/nodes';
 const noPackedBinding = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Report an array literal destructured only to bind its elements at once', recommended: 'recommended' },
         fixable: 'code',
         messages: {
             packed: 'The array only groups {{count}} separate values to bind them at once, bind each with its own `const`',

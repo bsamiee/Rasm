@@ -1,5 +1,15 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const children = (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] =>
+    (sourceCode.visitorKeys[node.type] ?? [])
+        .flatMap((key): readonly unknown[] => {
+            const value: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
+            return Array.isArray(value) ? value : [value];
+        })
+        .filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string');
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Nodes = {
@@ -17,9 +27,9 @@ const Nodes = {
     unwrap: (node: ESTree.Node): ESTree.Node => (node.type === 'TSAsExpression' || node.type === 'TSSatisfiesExpression' || node.type === 'TSNonNullExpression' ? Nodes.unwrap(node.expression) : node),
     key: (node: ESTree.Node | null | undefined): string | undefined => {
         const qualified = node?.type === 'TSQualifiedName' ? node.right.name : undefined;
-        const ownerKey = node?.type === 'Property' || node?.type === 'PropertyDefinition' ? node.key : undefined;
+        const ownerKey = node?.type === 'Property' || node?.type === 'PropertyDefinition' || node?.type === 'MethodDefinition' ? node.key : undefined;
         const propNode = node?.type === 'MemberExpression' ? node.property : ownerKey;
-        const computed = node?.type === 'MemberExpression' || node?.type === 'Property' || node?.type === 'PropertyDefinition' ? node.computed : true;
+        const computed = node?.type === 'MemberExpression' || node?.type === 'Property' || node?.type === 'PropertyDefinition' || node?.type === 'MethodDefinition' ? node.computed : true;
         const identName = propNode?.type === 'Identifier' && !computed ? propNode.name : undefined;
         const memberKey = propNode?.type === 'Literal' ? `${propNode.value}` : identName;
         return qualified ?? memberKey;
@@ -35,14 +45,13 @@ const Nodes = {
         return body?.type === 'BlockStatement' ? blockReturn : body;
     },
     has: (sourceCode: SourceCode, node: ESTree.Node, { matches, enters = () => true }: { readonly matches: (held: ESTree.Node) => boolean; readonly enters?: (child: ESTree.Node) => boolean }): boolean =>
-        matches(node) ||
-        (sourceCode.visitorKeys[node.type] ?? [])
-            .flatMap((key): readonly unknown[] => {
-                const value: unknown = Object.getOwnPropertyDescriptor(node, key)?.value;
-                return Array.isArray(value) ? value : [value];
-            })
-            .filter((value): value is ESTree.Node => typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string')
-            .some((child) => enters(child) && Nodes.has(sourceCode, child, { matches, enters })),
+        matches(node) || children(sourceCode, node).some((child) => enters(child) && Nodes.has(sourceCode, child, { matches, enters })),
+    all: (sourceCode: SourceCode, node: ESTree.Node, { matches, enters = () => true }: { readonly matches: (held: ESTree.Node) => boolean; readonly enters?: (child: ESTree.Node) => boolean }): readonly ESTree.Node[] => [
+        ...[node].filter(matches),
+        ...children(sourceCode, node)
+            .filter(enters)
+            .flatMap((child) => Nodes.all(sourceCode, child, { matches, enters })),
+    ],
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { Members } from '#/ast/members';
 const noFieldInLogMessage = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report structured data passed inside a log message', recommended: 'recommended' },
         messages: {
             field: 'Structured data inside a log message cannot be queried, attach it with `Effect.annotateLogs` and log text or a `Cause`',
         },

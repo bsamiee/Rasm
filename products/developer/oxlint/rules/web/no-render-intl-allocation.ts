@@ -29,6 +29,7 @@ const isModuleMapCache = (sourceCode: SourceCode, call: ESTree.CallExpression, a
 const noRenderIntlAllocation = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report an `Intl` formatter constructed on every render', recommended: 'recommended' },
         messages: {
             allocated: '`{{name}}` constructs an `Intl` formatter inside `{{callback}}` on every run, cache or memoize it outside render',
         },

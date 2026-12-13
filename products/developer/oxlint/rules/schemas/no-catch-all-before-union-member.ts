@@ -6,6 +6,7 @@ import { Members } from '#/ast/members';
 const noCatchAllBeforeUnionMember = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a schema accepting every value listed before other union members', recommended: 'recommended' },
         messages: {
             shadowed: '`{{name}}` accepts every value, so later members never decode, list it last',
         },

@@ -16,6 +16,8 @@ type Finding = Data.TaggedEnum<{
     Distinction: { readonly mode: keyof typeof ROOM; readonly role: keyof Roles; readonly backdrop: readonly (keyof Roles)[]; readonly distance: number; readonly minimum: number };
 }>;
 
+type Toned = { readonly [Mode in keyof typeof ROOM]: Color };
+
 type Options = Partial<Pick<ColorScheme, 'contrast' | 'distinction' | 'viewing'>> & {
     readonly seeds?: Partial<typeof Seeds.Encoded> | undefined;
     readonly variant?: typeof ColorScheme.fields.variant.Encoded | undefined;
@@ -335,19 +337,16 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         });
     }
 
-    toCss({ layer, selector = ':root', declarations = 'registered' }: { readonly layer?: string | undefined; readonly selector?: string | undefined; readonly declarations?: keyof typeof BASE_EMITTERS | undefined } = {}): Result.Result<string, ColorError> {
+    toCss({ layer, selector = ':root', declarations = 'registered' }: { readonly layer?: string | undefined; readonly selector?: string | undefined; readonly declarations?: keyof typeof PRELUDES | undefined } = {}): Result.Result<string, ColorError> {
         return Result.map(
             Result.all({
                 validSelector: validCss(selector, SAFE_SELECTOR, 'selector'),
                 validLayer: UndefinedOr.match(layer, { onUndefined: () => Result.succeed(undefined), onDefined: (name) => validCss(name, LAYER_NAME, 'layer') }),
                 cascaded: cascade(this),
             }),
-            ({ validSelector, validLayer, cascaded }) => {
-                const [base, ...overrides] = cascaded.blocks;
-                const { prelude, inline } = BASE_EMITTERS[declarations](base.values);
-                const rootDecls = [...inline, ...Array.map(cascaded.names, (name) => `--color-${name}: light-dark(${MODES.map((mode) => `var(--color-${name}-${mode})`).join(', ')});`), `color-scheme: ${MODES.join(' ')};`];
-                const rules = [cssBlock(validSelector, rootDecls), ...overrides.flatMap(({ queries, values }) => (values.size === 0 ? [] : [cssBlock(`@media ${[...queries].join(' and ')}`, [cssBlock(validSelector, formatDecls(values))])]))];
-                return [...prelude, ...UndefinedOr.match(validLayer, { onUndefined: () => rules, onDefined: (params) => [cssBlock(`@layer ${params}`, rules)] })].join('\n');
+            ({ validSelector, validLayer, cascaded: [base, ...overrides] }) => {
+                const rules = [cssBlock(validSelector, [...adaptive(base.values), `color-scheme: ${MODES.join(' ')};`]), ...overrides.flatMap(({ queries, values }) => (values.size === 0 ? [] : [cssBlock(`@media ${[...queries].join(' and ')}`, [cssBlock(validSelector, adaptive(values))])]))];
+                return [...PRELUDES[declarations](base.values), ...UndefinedOr.match(validLayer, { onUndefined: () => rules, onDefined: (params) => [cssBlock(`@layer ${params}`, rules)] })].join('\n');
             },
         );
     }
@@ -372,13 +371,13 @@ const validCss = (value: string, pattern: RegExp, subject: string): Result.Resul
         () => ColorError.of({ _tag: 'Domain' }, subject),
     );
 
-const formatDecls = (values: ReadonlyMap<string, Color>): readonly string[] => Array.map([...values], ([prop, color]) => `${prop}: ${color.toCss()};`);
+const adaptive = (values: ReadonlyMap<string, Toned>): readonly string[] => Array.map([...values], ([prop, toned]) => `${prop}: light-dark(${MODES.map((mode) => toned[mode].toCss()).join(', ')});`);
 
 const cssBlock = (header: string, lines: readonly string[]): string => `${header} {\n${lines.map((line) => line.replaceAll(LINE_START, '  ')).join('\n')}\n}`;
 
-const BASE_EMITTERS = {
-    registered: (values: ReadonlyMap<string, Color>) => ({ prelude: Array.map([...values], ([prop, color]) => cssBlock(`@property ${prop}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${color.toCss()};`])), inline: Array.empty<string>() }),
-    inline: (values: ReadonlyMap<string, Color>) => ({ prelude: Array.empty<string>(), inline: formatDecls(values) }),
+const PRELUDES = {
+    registered: (values: ReadonlyMap<string, Toned>) => Array.map([...values], ([prop, { dark }]) => cssBlock(`@property ${prop}`, ["syntax: '<color>';", 'inherits: true;', `initial-value: ${dark.toCss()};`])),
+    inline: () => Array.empty<string>(),
 } as const;
 
 const verifyScheme = Function.memoize((scheme: ColorScheme): readonly Finding[] => {
@@ -505,13 +504,14 @@ const cascade = Function.memoize((scheme: ColorScheme) =>
         Result.map((variants) => {
             const lengths = Record.map(Struct.pick(scheme.light, ROLES.series), (_, role) => Number.ReducerMin.combineAll(variants.flatMap(({ variant }) => MODES.map((mode) => variant[mode][role].length))));
             const alignedRoles = (roles: Roles) => tokens({ ...roles, ...Record.map(lengths, (length, role) => Array.take(roles[role], length)) });
-            const [, blocks] = Array.mapAccum(variants, Array.empty<{ readonly queries: ReadonlySet<string>; readonly values: ReadonlyMap<string, Color> }>(), (earlier, { queries, variant }) => {
+            const [, blocks] = Array.mapAccum(variants, Array.empty<{ readonly queries: ReadonlySet<string>; readonly values: ReadonlyMap<string, Toned> }>(), (earlier, { queries, variant }) => {
                 const prior = new Map(earlier.filter((block) => block.queries.isSubsetOf(queries)).flatMap(({ values }) => [...values]));
-                const emitted = MODES.flatMap((mode) => alignedRoles(variant[mode]).map(({ name, color }) => [`--color-${name}-${mode}`, color.to(spaces.OKLCH).round()] as const)).filter(([prop, color]) => prior.get(prop)?.equals(color) !== true);
+                const sides = Record.map(ROOM, (_, mode) => alignedRoles(variant[mode]));
+                const emitted = sides.light.map(({ name }, index) => [`--color-${name}`, Record.map(sides, (side) => Array.getUnsafe(side, index).color.to(spaces.OKLCH).round())] as const).filter(([prop, toned]) => !MODES.every((mode) => prior.get(prop)?.[mode].equals(toned[mode]) === true));
                 const block = { queries, values: new Map(emitted) };
                 return [Array.append(earlier, block), block] as const;
             });
-            return { names: alignedRoles(scheme.light).map(({ name }) => name), blocks };
+            return blocks;
         }),
     ),
 );

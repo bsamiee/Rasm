@@ -70,6 +70,8 @@ const isDecl =
     (decl: Declaration): boolean =>
         decl.prop === prop && decl.value === value;
 
+const lightDark = (scheme: ColorScheme, role: 'canvas' | 'foreground' | 'shadowKey' | 'shadowAmbient'): string => `light-dark(${[scheme.light[role], scheme.dark[role]].map((color) => color.to(spaces.OKLCH).round().toCss()).join(', ')})`;
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('@rasm/color palettes, scales, schemes, and terminal quantization', () => {
@@ -271,15 +273,15 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
         const css = Result.getOrThrow(scheme.toCss({ layer: 'tokens' }));
         const ast = parse(css);
         const atRules: readonly AtRule[] = ast.nodes.filter((node): node is AtRule => node.type === 'atrule');
-        assert.isTrue(atRules.some(isAtRuleNamed('property', '--color-canvas-light')));
+        assert.isTrue(atRules.some(isAtRuleNamed('property', '--color-canvas')));
         const layerRule = Option.getOrThrow(Array.findFirst(atRules, isAtRuleNamed('layer', 'tokens')));
         const decls = Option.getOrThrow(Option.fromUndefinedOr(layerRule.nodes))
             .filter((node) => node.type === 'rule')
             .flatMap((node) => node.nodes.filter((child): child is Declaration => child.type === 'decl'));
         assert.isTrue(decls.some(isDecl('color-scheme', 'light dark')));
-        assert.isTrue(decls.some(isDecl('--color-foreground', 'light-dark(var(--color-foreground-light), var(--color-foreground-dark))')));
-        assert.isTrue(decls.some(isDecl('--color-shadow-key', 'light-dark(var(--color-shadow-key-light), var(--color-shadow-key-dark))')));
-        assert.isTrue(decls.some(isDecl('--color-shadow-ambient', 'light-dark(var(--color-shadow-ambient-light), var(--color-shadow-ambient-dark))')));
+        assert.isTrue(decls.some(isDecl('--color-foreground', lightDark(scheme, 'foreground'))));
+        assert.isTrue(decls.some(isDecl('--color-shadow-key', lightDark(scheme, 'shadowKey'))));
+        assert.isTrue(decls.some(isDecl('--color-shadow-ambient', lightDark(scheme, 'shadowAmbient'))));
 
         [scheme.light, scheme.dark].forEach(({ shadow, shadowKey, shadowAmbient }) => {
             assert.isAbove(alphaOf(shadowAmbient), 0);
@@ -298,9 +300,8 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
         const rootRules: readonly Rule[] = ast.nodes.filter((node): node is Rule => node.type === 'rule');
         assert.isTrue(rootRules.some((rule) => rule.selector === selector));
         const decls = rootRules.flatMap((rule) => rule.nodes.filter((child): child is Declaration => child.type === 'decl'));
-        assert.isTrue(decls.some((decl) => decl.prop === '--color-canvas-light'));
-        assert.isTrue(decls.some((decl) => decl.prop === '--color-canvas-dark'));
-        assert.isTrue(decls.some(isDecl('--color-foreground', 'light-dark(var(--color-foreground-light), var(--color-foreground-dark))')));
+        assert.isTrue(decls.some(isDecl('--color-canvas', lightDark(ColorScheme.default, 'canvas'))));
+        assert.isTrue(decls.some(isDecl('--color-foreground', lightDark(ColorScheme.default, 'foreground'))));
         const mediaSelectors = atRules
             .filter((rule) => rule.name === 'media')
             .flatMap((rule) =>
@@ -327,7 +328,7 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
         assert.closeTo(((((lightCanvasHue - 288 + 180) % 360) + 360) % 360) - 180, 0, 5, 'tonal ground keeps surface seed hue');
         assert.closeTo(((((lightAccentHue - 155 + 180) % 360) + 360) % 360) - 180, 0, 15, 'independent accent keeps its own hue');
         const css = Result.getOrThrow(decoupled.toCss({ layer: 'tokens' }));
-        assert.include(css, '--color-accent-light');
+        assert.include(css, '--color-accent: light-dark(');
 
         const fromCss = Result.getOrThrow(ColorScheme.derive({ seeds: { accent: 'oklch(0.68 0.18 288)' }, variant: { _tag: 'Tonal', accent: 'oklch(0.62 0.17 155)' } }));
         assert.deepStrictEqual(fromCss.verify(), []);

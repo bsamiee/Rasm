@@ -2,23 +2,33 @@ use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::res::MaybeResPath as _;
 use clippy_utils::source::snippet_with_context;
 use clippy_utils::sugg::Sugg;
+use clippy_utils::sym;
 use itertools::Itertools as _;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprField, ExprKind, StructTailExpr};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty;
+use rustc_middle::ty::{self, TyCtxt};
 
-use crate::{expanded_externally, suggest};
+use crate::{Gate, expanded_externally, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
+pub(crate) struct Pass {
+    gate: Gate,
+}
+
+lint!(Pass; MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
+
+impl Pass {
+    pub(crate) fn new(tcx: TyCtxt<'_>, stable: bool) -> Self { Self { gate: Gate::new(stable, (!tcx.features().type_changing_struct_update()).then_some(sym::type_changing_struct_update)) } }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let ExprKind::Struct(path, fields, StructTailExpr::None) = expr.kind
+        if self.gate.open()
+            && let ExprKind::Struct(path, fields, StructTailExpr::None) = expr.kind
             && let typeck = cx.typeck_results()
             && let ty::Adt(owner, arguments) = typeck.expr_ty(expr).kind()
             && owner.is_struct()
@@ -60,7 +70,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         expr.hir_id,
                         diag,
                         expr.span,
-                        format!("write the changed fields and `..{base}` under `#![feature(type_changing_struct_update)]`"),
+                        format!("write the changed fields and `..{base}`{}", self.gate),
                         format!("{named} {{ {written} }}"),
                         applicability,
                     );

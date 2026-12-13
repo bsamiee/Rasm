@@ -6,6 +6,7 @@ import { Nodes } from '#/ast/nodes';
 const noAssertedRowType = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report SQL row types asserted with a type argument', recommended: 'recommended' },
         messages: {
             asserted: 'The row type is never checked against the query, decode rows with `SqlSchema.findAll`, `findOne`, `findOneOption`, or `findNonEmpty`',
         },

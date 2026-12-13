@@ -1,4 +1,4 @@
-#![cfg_attr(dylint_lib = "rasm_lints", allow(single_impl_trait, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(single_impl_trait, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::cell::Cell;
 use core::hint::black_box;

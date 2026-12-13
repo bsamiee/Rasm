@@ -1,5 +1,6 @@
 """RASM103: structlog values lost to event text, positional arguments, or a discarded bound logger."""
 
+from functools import reduce
 from sys import getrecursionlimit
 from textwrap import dedent
 
@@ -9,7 +10,7 @@ import structlog
 lazy from refurb.error import Error
 
 from rasm.refurb import fullname
-from rasm.refurb.events import check, ErrorLostLogFieldError
+from rasm.refurb.events import check, ErrorLostLogField
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -19,7 +20,7 @@ LOGGER = dedent("""\
 
     logger: FilteringBoundLogger = structlog.get_logger()
 """)
-RULES = (ErrorLostLogFieldError,)
+RULES = (ErrorLostLogField,)
 CASES = frozendict(
     direct=LOGGER
     + dedent("""\
@@ -93,9 +94,7 @@ def test_a_logger_bound_past_the_recursion_limit_reports_its_formatted_event() -
     """A logger bound twice Python's recursion limit deep is still recognized, and its formatted event reports as formatted text."""
     factory = NameExpr(structlog.get_logger.__name__)
     factory.fullname = fullname(structlog.get_logger)
-    receiver = CallExpr(factory, [], [], [])
-    for _ in range(getrecursionlimit() * 2):
-        receiver = CallExpr(MemberExpr(receiver, "bind"), [], [], [])
+    receiver = reduce(lambda receiver, _: CallExpr(MemberExpr(receiver, "bind"), [], [], []), range(getrecursionlimit() * 2), CallExpr(factory, [], [], []))
     errors: list[Error] = []
     check(CallExpr(MemberExpr(receiver, "info"), [OpExpr("+", StrExpr("Queue sent "), NameExpr("issued"))], [ArgKind.ARG_POS], []), errors)
-    assert [(type(error), error.msg.split("`")[1], "formats" in error.msg) for error in errors] == [(ErrorLostLogFieldError, "info", True)]
+    assert [(type(error), error.msg.split("`")[1], "formats" in error.msg) for error in errors] == [(ErrorLostLogField, "info", True)]

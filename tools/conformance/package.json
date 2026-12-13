@@ -4,12 +4,6 @@
     "description": "Nx conformance rules over project graph and workspace files that other checkers leave unchecked",
     "type": "module",
     "exports": {
-        "./boundaries/rule": "./boundaries/rule.ts",
-        "./targets/rule": "./targets/rule.ts",
-        "./tasks/rule": "./tasks/rule.ts",
-        "./tests-layout/rule": "./tests-layout/rule.ts",
-        "./typescript/rule": "./typescript/rule.ts",
-        "./workspace/rule": "./workspace/rule.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

@@ -1,6 +1,6 @@
 """Keyword arguments restating the literal default a same-module function or a `msgspec.Struct` field declares."""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from functools import cache
 
 import msgspec
@@ -18,7 +18,6 @@ from mypy.nodes import (
     MemberExpr,
     MypyFile,
     NameExpr,
-    Node,
     OverloadedFuncDef,
     RefExpr,
     StrExpr,
@@ -33,11 +32,9 @@ from mypy.types import CallableType, FunctionLike, get_proper_type, Instance, Ty
 
 from refurb.checks.common import extract_typeinfo, get_mypy_type, is_bool_literal, is_equivalent, is_none_literal, stringify
 from refurb.error import Error
-from refurb.settings import Settings
-from refurb.visitor import RefurbVisitor
 
 from ._findings import fullname, RasmError
-from ._loops import Traverser
+from ._loops import Collected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -47,7 +44,7 @@ _FIELD = fullname(msgspec.field)
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorRestatedDefaultError(RasmError):
+class ErrorRestatedDefault(RasmError):
     """Keyword argument restating a literal default its callee declares in place of an omitted argument.
 
     Bad:
@@ -76,55 +73,24 @@ class ErrorRestatedDefaultError(RasmError):
     categories = ("function",)
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
-class _Walk(RefurbVisitor, Traverser):
-    """Undecorated functions of one module, its keyword calls, and the times each variable is bound."""
-
-    def __init__(self) -> None:
-        """Registers the reader on every construct that declares, calls, or binds."""
-        super().__init__(defaultdict(list, {kind: [self.record] for kind in (FuncDef, Decorator, CallExpr, AssignmentStmt)}), Settings())
-        self.functions: set[FuncDef] = set()
-        self.calls: list[CallExpr] = []
-        self.assigned: Counter[Var] = Counter()
-
-    def record(self, node: Node, _errors: list[Error]) -> None:
-        """Holds the function one construct declares undecorated, the call it makes by keyword, or the variables it binds."""
-        match node:
-            case (FuncDef(is_decorated=False) as function) | Decorator(decorators=[], func=function):
-                self.functions.add(function)
-            case CallExpr(arg_names=names) if any(names):
-                self.calls.append(node)
-            case AssignmentStmt(lvalues=targets):
-                self.assigned.update(target.node for target in targets if isinstance(target, NameExpr) and isinstance(target.node, Var))
-            case _:
-                pass
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _declared(assigned: Counter[Var], callee: Expression, /) -> SymbolNode | None:
     """Declaration a call reaches: its referenced symbol, the member of the receiver type refurb's `get_mypy_type` resolves, or the function a callable variable holds where it is final or bound once, since refurb types a rebound variable by its first binding."""
-    match callee:
-        case IndexExpr(analyzed=TypeApplication(expr=constructor)):
+    unresolved = isinstance(callee, MemberExpr) and callee.node is None
+    found = get_mypy_type(callee.expr) if unresolved else None
+    proper = get_proper_type(found) if isinstance(found, Type) else found
+    owner = proper.type_object() if isinstance(proper, FunctionLike) and proper.is_type_obj() else extract_typeinfo(proper)
+    symbol = (None if owner is None or (member := owner.get(callee.name)) is None else member.node) if unresolved else callee.node if isinstance(callee, RefExpr) else None
+    match callee, symbol:
+        case IndexExpr(analyzed=TypeApplication(expr=constructor)), _:
             return _declared(assigned, constructor)
-        case MemberExpr(expr=receiver, name=name, node=None):
-            found = get_mypy_type(receiver)
-            proper = get_proper_type(found) if isinstance(found, Type) else found
-            owner = proper.type_object() if isinstance(proper, FunctionLike) and proper.is_type_obj() else extract_typeinfo(proper)
-            symbol = None if owner is None or (member := owner.get(name)) is None else member.node
-        case RefExpr(node=symbol):
-            pass
-        case _:
-            return None
-    match symbol:
-        case Decorator(func=function) | OverloadedFuncDef(impl=Decorator(func=function) | (FuncDef() as function)):
+        case _, Decorator(func=function) | OverloadedFuncDef(impl=Decorator(func=function) | (FuncDef() as function)):
             return function
-        case Var() if (symbol.is_final or assigned[symbol] == 1) and isinstance(signature := get_mypy_type(callee), CallableType):
+        case _, Var() as variable if (variable.is_final or assigned[variable] == 1) and isinstance(signature := get_mypy_type(callee), CallableType):
             return signature.type_object() if signature.is_type_obj() else get_func_def(signature)
-        case TypeAlias(target=target, python_3_12_type_alias=False) if isinstance(named := get_proper_type(target), Instance):
+        case _, TypeAlias(target=target, python_3_12_type_alias=False) if isinstance(named := get_proper_type(target), Instance):
             return named.type
         case _:
             return symbol
@@ -156,12 +122,18 @@ def _defaults(declared: FuncDef | TypeInfo, /) -> dict[str, Expression]:
 
 def check(node: MypyFile, errors: list[Error]) -> None:
     """Reports each keyword argument restating the literal default a final or same-module function or a `msgspec.Struct` field declares."""
-    walk = _Walk()
-    walk.accept(node)
+    nodes = Collected(node, (FuncDef, Decorator, CallExpr, AssignmentStmt)).nodes
+    functions = frozenset(
+        function
+        for found in nodes
+        for function in ((found,) if isinstance(found, FuncDef) and not found.is_decorated else (found.func,) if isinstance(found, Decorator) and not found.decorators else ())
+    )
+    assigned = Counter(target.node for found in nodes if isinstance(found, AssignmentStmt) for target in found.lvalues if isinstance(target, NameExpr) and isinstance(target.node, Var))
     errors.extend(
-        ErrorRestatedDefaultError.from_node(value, f"`{name}={stringify(value)}` restates the default `{declared.name}` declares, omit `{name}`")
-        for call in walk.calls
-        if isinstance(declared := _declared(walk.assigned, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in walk.functions)
+        ErrorRestatedDefault.from_node(value, f"`{name}={stringify(value)}` restates the default `{declared.name}` declares, omit `{name}`")
+        for call in nodes
+        if isinstance(call, CallExpr) and any(call.arg_names)
+        if isinstance(declared := _declared(assigned, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in functions)
         for name, value in zip(call.arg_names, call.args)
         if name is not None
         and (is_bool_literal(value) or is_none_literal(value) or isinstance(value.expr if isinstance(value, UnaryExpr) and value.op == "-" else value, IntExpr | FloatExpr | StrExpr | BytesExpr))
@@ -171,4 +143,4 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorRestatedDefaultError", "check")
+__all__ = ("ErrorRestatedDefault", "check")

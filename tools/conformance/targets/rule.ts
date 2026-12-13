@@ -1,5 +1,5 @@
 import { createConformanceRule } from '@nx/conformance';
-import { escapeGlob, type ExecutorContext, joinPathFragments, parseJson, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
+import { type ExecutorContext, joinPathFragments, parseJson, readNxJson, readProjectsConfigurationFromProjectGraph, readTargetOptions } from '@nx/devkit';
 import { createTaskId, expandDependencyConfigSyntaxSugar, normalizeDependencyConfigDefinition } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Ajv } from 'ajv';
@@ -96,9 +96,8 @@ const rule = createConformanceRule({
             ...dependsOnEntries
                 .filter(
                     ({ name, stated }) =>
-                        !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some(
-                            (selected) => selected.dependencies === true || (stated.projects === undefined && escapeGlob(stated.target) !== stated.target) || selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {})),
-                        ),
+                        stated.projects !== undefined &&
+                        !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))),
                 )
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets

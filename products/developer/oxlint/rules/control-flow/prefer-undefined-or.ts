@@ -7,6 +7,7 @@ import { Pipes } from '#/ast/pipes';
 const preferUndefinedOr = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Report an `Option` built from an optional value only to be matched once', recommended: 'recommended' },
         messages: { wrapped: 'The `Option` lives for one match, call `UndefinedOr.match({{value}}, { onUndefined, onDefined })`' },
     },
     create: (context) => {

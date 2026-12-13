@@ -13,24 +13,24 @@ use rustc_middle::ty::{AdtDef, TyCtxt};
 use rustc_span::Span;
 
 use super::has_temporary_drop;
-use crate::{ReportedRenderings, associated_trait, expanded_externally, impl_owner, suggest};
+use crate::{Renderings, associated_trait, expanded_externally, impl_owner, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
     format_args: FormatArgsStorage,
-    reported: ReportedRenderings,
+    renderings: Renderings,
     pending: LocalDefIdMap<Vec<(HirId, Span)>>,
 }
 
 lint! {
     Pass;
-    pub(crate) DISPLAY_FORMAT: "`format!` wrapping one non-text `Display` value without formatting options",
+    DISPLAY_FORMAT: "`format!` wrapping one non-text `Display` value without formatting options",
     LITERAL_WRITE: "writing a literal through `Formatter::write_fmt` in place of `Formatter::write_str`",
 }
 
 impl Pass {
-    pub(crate) const fn new(_: TyCtxt<'_>, format_args: FormatArgsStorage, reported: ReportedRenderings) -> Self { Self { format_args, reported, pending: LocalDefIdMap::default() } }
+    pub(crate) const fn new(_: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: Renderings) -> Self { Self { format_args, renderings, pending: LocalDefIdMap::default() } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -61,8 +61,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
         };
 
-        if self.reported.is_some()
-            && let Some(parent) = first_node_in_macro(cx, expr)
+        if let Some(parent) = first_node_in_macro(cx, expr)
             && let Some(call) = matching_root_macro_call(cx, expr.span, sym::format_macro)
             && parent != call.expn
             && !expanded_externally(cx, call.span)
@@ -110,17 +109,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) {
-        if self.reported.is_none() {
-            return;
-        }
         let owner = cx.tcx.hir_body_owner_def_id(body.id());
-        if cx.tcx.typeck_root_def_id_local(owner) != owner {
-            return;
-        }
-        let reported = self.reported.as_ref().and_then(|reported| reported.borrow_mut().remove(&owner)).unwrap_or_default();
-        for (source, span) in self.pending.remove(&owner).into_iter().flatten().filter(|(source, _)| !reported.contains(source)) {
-            span_lint_hir_and_then(cx, DISPLAY_FORMAT, source, span, "`format!` wraps one `Display` value without formatting options", |diag| {
-                diag.help("call the `ToString::to_string` trait method on the formatted value");
+        if cx.tcx.typeck_root_def_id_local(owner) == owner {
+            let reported = self.renderings.take(owner);
+            self.pending.remove(&owner).into_iter().flatten().filter(|(source, _)| !reported.contains(source)).for_each(|(source, span)| {
+                span_lint_hir_and_then(cx, DISPLAY_FORMAT, source, span, "`format!` wraps one `Display` value without formatting options", |diag| {
+                    diag.help("call the `ToString::to_string` trait method on the formatted value");
+                });
             });
         }
     }

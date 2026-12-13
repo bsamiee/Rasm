@@ -7,6 +7,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Sources">
+        <Compile Include="../**/*.Fixes.cs;../CodeFixes.cs" />
+    </ItemGroup>
+
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
     </ItemGroup>

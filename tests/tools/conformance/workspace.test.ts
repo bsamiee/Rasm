@@ -1,15 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { resolveRule } from '@nx/conformance/resolve-rule';
-import rule from '@rasm/conformance/workspace/rule';
 import { Record } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
-const checked = reported(rule, undefined);
+const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/workspace/rule.ts' });
+assert(resolved !== null, String(unresolved));
+const checked = reported(resolved.ruleModule, undefined);
 
 const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^@/]+$/u, ''), version } }]);
 
@@ -64,7 +65,7 @@ describe('workspace', () => {
     it('honors custom allowedTags ruleOptions over defaults', async () => {
         const expected = [{ sourceProject: 'lib', message: 'carries unapproved tag release, use an allowed tag or project metadata instead' }];
 
-        const violations = await reported(rule, { allowedTags: ['custom-tag'] })({
+        const violations = await reported(resolved.ruleModule, { allowedTags: ['custom-tag'] })({
             files: { 'nx.json': { release: { projects: ['tag:custom-tag'] } } },
             projects: { lib: { tags: ['custom-tag', 'release'] } },
         });

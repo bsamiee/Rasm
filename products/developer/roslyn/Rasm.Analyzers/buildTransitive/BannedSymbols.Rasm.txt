@@ -1,0 +1,52 @@
+P:System.DateTime.Now;Ambient clock read, read `GetLocalNow()` from a `TimeProvider` argument
+P:System.DateTime.UtcNow;Ambient clock read, read `GetUtcNow()` from a `TimeProvider` argument
+P:System.DateTime.Today;Ambient clock read, read `GetLocalNow().Date` from a `TimeProvider` argument
+P:System.DateTimeOffset.Now;Ambient clock read, read `GetLocalNow()` from a `TimeProvider` argument
+P:System.DateTimeOffset.UtcNow;Ambient clock read, read `GetUtcNow()` from a `TimeProvider` argument
+P:System.Environment.TickCount;Ambient clock read, read `GetTimestamp()` from a `TimeProvider` argument
+P:System.Environment.TickCount64;Ambient clock read, read `GetTimestamp()` from a `TimeProvider` argument
+T:System.Diagnostics.Stopwatch;Ambient clock read, read `GetTimestamp()` and `GetElapsedTime(start)` from a `TimeProvider` argument
+P:System.TimeProvider.TimestampFrequency;Ambient clock read, call `GetElapsedTime(start)` on the `TimeProvider` in place of the timestamp ratio
+P:NodaTime.SystemClock.Instance;Ambient clock read, read time from a `TimeProvider` argument
+M:System.Threading.Thread.Sleep(System.Int32);Ambient clock read, await `Task.Delay(delay, timeProvider)`
+M:System.Threading.Thread.Sleep(System.TimeSpan);Ambient clock read, await `Task.Delay(delay, timeProvider)`
+M:System.Linq.Expressions.Expression.Call(System.Linq.Expressions.Expression,System.String,System.Type[],System.Linq.Expressions.Expression[]);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.Call(System.Type,System.String,System.Type[],System.Linq.Expressions.Expression[]);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.Field(System.Linq.Expressions.Expression,System.String);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.Field(System.Linq.Expressions.Expression,System.Type,System.String);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.Property(System.Linq.Expressions.Expression,System.String);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.Property(System.Linq.Expressions.Expression,System.String,System.Linq.Expressions.Expression[]);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.Property(System.Linq.Expressions.Expression,System.Type,System.String);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Linq.Expressions.Expression.PropertyOrField(System.Linq.Expressions.Expression,System.String);Member bound by name string, name it through an expression lambda or a `MethodInfo`, `PropertyInfo`, or `FieldInfo` overload
+M:System.Delegate.CreateDelegate(System.Type,System.Object,System.String);Member bound by name string, convert a method group or call `CreateDelegate(Type, MethodInfo)`
+M:System.Delegate.CreateDelegate(System.Type,System.Object,System.String,System.Boolean);Member bound by name string, convert a method group or call `CreateDelegate(Type, MethodInfo)`
+M:System.Delegate.CreateDelegate(System.Type,System.Object,System.String,System.Boolean,System.Boolean);Member bound by name string, convert a method group or call `CreateDelegate(Type, MethodInfo)`
+M:System.Delegate.CreateDelegate(System.Type,System.Type,System.String);Member bound by name string, convert a method group or call `CreateDelegate(Type, MethodInfo)`
+M:System.Delegate.CreateDelegate(System.Type,System.Type,System.String,System.Boolean);Member bound by name string, convert a method group or call `CreateDelegate(Type, MethodInfo)`
+M:System.Delegate.CreateDelegate(System.Type,System.Type,System.String,System.Boolean,System.Boolean);Member bound by name string, convert a method group or call `CreateDelegate(Type, MethodInfo)`
+M:System.Activator.CreateInstance(System.String,System.String);Type bound by name string, call a declared factory or public constructor
+M:System.Activator.CreateInstance(System.String,System.String,System.Boolean,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo,System.Object[]);Type bound by name string, call a declared factory or public constructor
+M:System.Activator.CreateInstance(System.String,System.String,System.Object[]);Type bound by name string, call a declared factory or public constructor
+M:System.Activator.CreateInstanceFrom(System.String,System.String);Type bound by name string, call a declared factory or public constructor
+M:System.Activator.CreateInstanceFrom(System.String,System.String,System.Boolean,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo,System.Object[]);Type bound by name string, call a declared factory or public constructor
+M:System.Activator.CreateInstanceFrom(System.String,System.String,System.Object[]);Type bound by name string, call a declared factory or public constructor
+M:System.AppDomain.CreateInstance(System.String,System.String);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstance(System.String,System.String,System.Boolean,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstance(System.String,System.String,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceAndUnwrap(System.String,System.String);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceAndUnwrap(System.String,System.String,System.Boolean,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceAndUnwrap(System.String,System.String,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceFrom(System.String,System.String);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceFrom(System.String,System.String,System.Boolean,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceFrom(System.String,System.String,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceFromAndUnwrap(System.String,System.String);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceFromAndUnwrap(System.String,System.String,System.Boolean,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object[],System.Globalization.CultureInfo,System.Object[]);Type bound by name string, construct through `new`
+M:System.AppDomain.CreateInstanceFromAndUnwrap(System.String,System.String,System.Object[]);Type bound by name string, construct through `new`
+M:System.Type.InvokeMember(System.String,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object,System.Object[]);Member bound by name string, call it directly
+M:System.Type.InvokeMember(System.String,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object,System.Object[],System.Globalization.CultureInfo);Member bound by name string, call it directly
+M:System.Type.InvokeMember(System.String,System.Reflection.BindingFlags,System.Reflection.Binder,System.Object,System.Object[],System.Reflection.ParameterModifier[],System.Globalization.CultureInfo,System.String[]);Member bound by name string, call it directly
+M:System.IO.Path.GetInvalidFileNameChars;Platform-dependent name set holding NUL and `/` alone on macOS and Linux, declare one `SearchValues<char>` over the portable reserved set
+M:System.IO.Path.GetInvalidPathChars;Platform-dependent name set holding NUL alone on macOS and Linux, declare one `SearchValues<char>` over the portable reserved set
+M:Rhino.Display.DisplayBitmap.Update(System.Drawing.Bitmap);Flips images vertically while its constructor does not, create `new DisplayBitmap(bitmap)` per change and dispose the old one
+M:AppKit.NSWorkspace.Notifications.ObserveDisplayOptionsDidChange(System.EventHandler{Foundation.NSNotificationEventArgs});Registers on `NSNotificationCenter.DefaultCenter` while AppKit posts to the workspace center, call `NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, handler)`
+M:AppKit.NSWorkspace.Notifications.ObserveDisplayOptionsDidChange(Foundation.NSObject,System.EventHandler{Foundation.NSNotificationEventArgs});Registers on `NSNotificationCenter.DefaultCenter` while AppKit posts to the workspace center, call `NSWorkspace.SharedWorkspace.NotificationCenter.AddObserver(NSWorkspace.DisplayOptionsDidChangeNotification, handler)`

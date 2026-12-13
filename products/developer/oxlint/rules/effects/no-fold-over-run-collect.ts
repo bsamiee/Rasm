@@ -8,6 +8,7 @@ import { Pipes } from '#/ast/pipes';
 const noFoldOverRunCollect = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a collected stream copied or folded in place of a stream fold', recommended: 'recommended' },
         messages: {
             copied: '`Stream.runCollect` already returns an array, use it without the copy',
             folded: 'Every element is held to compute one value, fold the stream with `Stream.mkString`, `runCount`, `runHead`, `runLast`, or `runFold`',

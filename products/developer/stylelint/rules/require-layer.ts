@@ -1,6 +1,7 @@
 import { Array, Option, Record, Schema } from 'effect';
-import { AtRule, type Rule } from 'postcss';
+import { AtRule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
+import { Values } from '#/ast/values';
 import { defineRule } from '#/define';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,42 +14,24 @@ const requireLayer = defineRule({
     name: 'rasm/require-layer',
     messages: {
         unlayered: (selector: string) => `Expected rule "${selector}" to be nested inside a named @layer`,
-        disallowedLayer: (layer: string, selector: string) => `Unexpected @layer "${layer}" for rule "${selector}" outside allowed layers`,
+        unordered: (layer: string) => `Layer "${layer}" is missing from the @layer order statement, so it lands last and outranks every declared layer; name a declared layer`,
         fragmentedLayer: (layer: string) => `Unexpected duplicate @layer "${layer}" block in the same stylesheet; consolidate into one block`,
     },
     meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/@layer' },
     primary: Schema.Literal(true),
-    secondary: {
-        allowedLayers: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        noFragmentedLayers: Schema.optionalKey(Schema.Boolean),
-    },
-    prepare: (_primary, secondary) => ({
-        allowedLayers: Option.fromNullishOr(secondary.allowedLayers).pipe(Option.map((names) => new Set(names.map((name) => name.toLowerCase())))),
-        noFragmentedLayers: secondary.noFragmentedLayers ?? false,
-    }),
-    check: ({ root, config }) => {
+    secondary: { noFragmentedLayers: Schema.optionalKey(Schema.Boolean) },
+    prepare: (_primary, secondary) => ({ noFragmentedLayers: secondary.noFragmentedLayers ?? false }),
+    check: ({ root, result, config }) => {
         const sheet = Sheet.index(root);
-        const ruleFindings = sheet.rules
-            .filter((rule) => rule.parent?.type !== 'rule' && !Sheet.ancestors(rule).some((ancestor) => ancestor instanceof AtRule && KEYFRAMES_AT_RULE.test(ancestor.name)))
-            .flatMap((rule): readonly { readonly node: Rule; readonly message: 'unlayered' | 'disallowedLayer'; readonly args: readonly string[] }[] =>
-                Option.match(Sheet.layerOf(rule), {
-                    onNone: () => [{ node: rule, message: 'unlayered', args: [rule.selector] }],
-                    onSome: (layer) => {
-                        const prefixes = Array.scan(layer.segments(), '', (acc, seg) => (acc.length === 0 ? seg : `${acc}.${seg}`).toLowerCase()).slice(1);
-                        return Option.exists(config.allowedLayers, (allowed) => !prefixes.some((name) => allowed.has(name))) ? [{ node: rule, message: 'disallowedLayer', args: [layer.name(), rule.selector] }] : [];
-                    },
-                }),
-            );
-
-        const layerBlocks = config.noFragmentedLayers
-            ? sheet.atRules.flatMap((atRule) => {
-                  const own = Sheet.isLayerAtRule(atRule) && atRule.nodes !== undefined ? Sheet.atRuleLayerNames(atRule)[0] : undefined;
-                  const resolved = own === undefined ? undefined : Option.match(Sheet.layerOf(atRule), { onNone: () => own, onSome: (prefix) => prefix.concat(own) }).name();
-                  return resolved === undefined ? [] : [{ atRule, resolved }];
-              })
-            : [];
-
-        return [...ruleFindings, ...Record.values(Array.groupBy(layerBlocks, ({ resolved }) => resolved.toLowerCase())).flatMap((group) => group.slice(1).map(({ atRule, resolved }) => ({ node: atRule, message: 'fragmentedLayer' as const, args: [resolved] as const })))];
+        const resolved = Sheet.resolve(root, result.stylelint.referenceRoots);
+        const blocks = sheet.atRules.flatMap((atRule) => (Sheet.isLayerAtRule(atRule) && atRule.nodes !== undefined ? Array.fromNullishOr(Sheet.atRuleLayerNames(atRule)[0]).map((name) => ({ atRule, steps: Sheet.layerSteps(atRule, name) })) : []));
+        return [
+            ...sheet.rules.filter((rule) => rule.parent?.type !== 'rule' && Option.isNone(Sheet.layerOf(rule)) && !Sheet.ancestors(rule).some((ancestor) => ancestor instanceof AtRule && KEYFRAMES_AT_RULE.test(ancestor.name))).map((rule) => ({ node: rule, message: 'unlayered' as const, args: [rule.selector] as const })),
+            ...blocks.flatMap(({ atRule, steps }) =>
+                Option.toArray(resolved.unorderedLayer(steps)).map((layer) => ({ node: atRule, message: 'unordered' as const, args: [layer] as const, span: { start: Values.atRuleParamOffset(atRule), end: Values.atRuleParamOffset(atRule) + atRule.params.length } })),
+            ),
+            ...(config.noFragmentedLayers ? Record.values(Array.groupBy(blocks, ({ steps }) => Array.lastNonEmpty(steps))).flatMap((group) => group.slice(1).map(({ atRule, steps }) => ({ node: atRule, message: 'fragmentedLayer' as const, args: [Array.lastNonEmpty(steps)] as const }))) : []),
+        ];
     },
 });
 

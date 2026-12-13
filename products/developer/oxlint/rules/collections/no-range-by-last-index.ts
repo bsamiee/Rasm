@@ -7,6 +7,7 @@ import { Nodes } from '#/ast/nodes';
 const noRangeByLastIndex = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report `Array.range(0, n - 1)`, which yields `[0]` for an empty list', recommended: 'recommended' },
         messages: {
             range: '`Array.range` holds at least one element, so an empty list gives `[0]`, use `Array.makeBy` on a length known to be positive or `globalThis.Array.from({ length })`',
         },

@@ -11,6 +11,7 @@ const root = (node: ESTree.Node | null): ESTree.Node | null => (node?.type === '
 const singleExport = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Report a module exporting more than one name', recommended: 'recommended' },
         messages: { second: 'The module already exports `{{first}}`, make `{{name}}` a member of it, or keep it private' },
     },
     create: (context) => ({

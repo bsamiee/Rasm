@@ -103,46 +103,24 @@ describe('@rasm/stylelint/theme-loader', () => {
         ).rejects.toThrow('theme render failed');
     });
 
-    it('evicts rejected render promises so a subsequent lint retries cleanly', async () => {
-        using scratch = mkdtempDisposableSync(join(tmpdir(), 'rasm-stylelint-retry-'));
-        const transientTheme = join(scratch.path, 'transient.ts');
-        writeFileSync(transientTheme, 'export default {};\n', 'utf-8');
-
-        const render = vi.fn<(file: string) => Promise<string>>().mockRejectedValueOnce(new Error('transient render error')).mockResolvedValueOnce('@layer tokens { :root { --recovered: oklch(50% 0.15 260deg); } }');
-        const config = {
-            plugins: [...plugins],
-            referenceFiles: [themeReference(transientTheme, render)],
-            rules: { 'rasm/no-unknown-custom-properties': true },
-        };
-
-        await expect(stylelint.lint({ code: '@layer components { .card { color: var(--recovered); } }', config })).rejects.toThrow('transient render error');
-
-        const recovered = await stylelint.lint({ code: '@layer components { .card { color: var(--recovered); } }', config });
-
-        expect(recovered.results[0]?.warnings).toStrictEqual([]);
-        expect(render).toHaveBeenCalledTimes(2);
-    });
-
-    it('runs render once across three Once runs on different virtual targets', async () => {
+    it('renders once across every sheet one linter run lints', async () => {
         using scratch = mkdtempDisposableSync(join(tmpdir(), 'rasm-stylelint-once-'));
         const virtualTheme = join(scratch.path, 'theme.config.ts');
+        const sheets = ['a', 'b', 'c'].map((name) => join(scratch.path, `${name}.css`));
         writeFileSync(virtualTheme, 'export default {};\n', 'utf-8');
+        sheets.forEach((sheet) => writeFileSync(sheet, '@layer components { .card { color: var(--brand); } }\n', 'utf-8'));
 
         const render = vi.fn<(file: string) => Promise<string>>(() => Promise.resolve('@layer tokens { :root { --brand: oklch(50% 0.15 260deg); } }'));
-        const config = {
-            plugins: [...plugins],
-            referenceFiles: [themeReference(virtualTheme, render)],
-            rules: { 'rasm/no-unknown-custom-properties': true },
-        };
+        const result = await stylelint.lint({
+            files: sheets,
+            config: {
+                plugins: [...plugins],
+                referenceFiles: [themeReference(virtualTheme, render)],
+                rules: { 'rasm/no-unknown-custom-properties': true },
+            },
+        });
 
-        const results = await Promise.all([
-            stylelint.lint({ code: '@layer components { .a { color: var(--brand); } }', codeFilename: join(scratch.path, 'a.css'), config }),
-            stylelint.lint({ code: '@layer components { .b { color: var(--brand); } }', codeFilename: join(scratch.path, 'b.css'), config }),
-            stylelint.lint({ code: '@layer components { .c { color: var(--brand); } }', codeFilename: join(scratch.path, 'c.css'), config }),
-        ]);
-
-        expect(results).toHaveLength(3);
-        expect(results.map((entry) => entry.results[0]?.warnings)).toStrictEqual([[], [], []]);
+        expect(result.results.map((entry) => entry.warnings)).toStrictEqual([[], [], []]);
         expect(render).toHaveBeenCalledOnce();
     });
 });

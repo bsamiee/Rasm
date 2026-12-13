@@ -1,6 +1,7 @@
 use core::ops::ControlFlow;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
+use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::source::snippet;
 use clippy_utils::visitors::{Descend, for_each_expr_without_closures, is_const_evaluatable};
@@ -17,18 +18,24 @@ use rustc_middle::ty::{self, TyCtxt, TypingEnv};
 use rustc_span::Span;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
-use crate::{associated_trait, expanded_externally, impl_owner};
+use crate::{Gate, associated_trait, expanded_externally, impl_owner, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
-    stable: bool,
+    fields: Gate,
+    derive: Gate,
 }
 
 lint!(Pass; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building each field of a local struct from a constant, directly or through a constructor");
 
 impl Pass {
-    pub(crate) const fn new(_: TyCtxt<'_>, stable: bool) -> Self { Self { stable } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, stable: bool) -> Self {
+        Self {
+            fields: Gate::new(stable, (!tcx.features().default_field_values()).then_some(sym::default_field_values)),
+            derive: Gate::item(tcx, stable, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")),
+        }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -84,7 +91,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Either::Right(field.expr.hir_id)
                 }
             })
-            && (!self.stable || explicit.is_empty() && !cx.tcx.is_const_trait_impl(implementation))
+            && (explicit.is_empty() || self.fields.open())
+            && (!cx.tcx.is_const_trait_impl(implementation) || self.derive.open())
             && explicit.iter().all(|field| is_const_evaluatable(cx.tcx, typeck, field.expr))
             && {
                 let (infcx, param_env) = cx.tcx.infer_ctxt().build_with_typing_env(TypingEnv::non_body_analysis(cx.tcx, definition));
@@ -124,7 +132,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && (delegate.is_some() || !explicit.is_empty())
         {
             let name = cx.tcx.item_name(owner.did());
-            let derive = if cx.tcx.is_const_trait_impl(implementation) { "add `#[derive_const(Default)]` under `#![feature(derive_const)]`" } else { "derive `Default`" };
+            let derive = if cx.tcx.is_const_trait_impl(implementation) { format!("add `#[derive_const(Default)]`{}", self.derive) } else { "derive `Default`".to_owned() };
             let (source, help) = if explicit.is_empty() {
                 ("its type's default", format!("{derive} and delete the impl"))
             } else {
@@ -132,7 +140,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .iter()
                     .map(|field| format!("`{} = {}`", snippet(cx, declaration.fields()[typeck.field_index(field.hir_id).as_usize()].span, ".."), snippet(cx, field.expr.span, "..")))
                     .join(", ");
-                ("a constant", format!("declare {declared} under `#![feature(default_field_values)]`, {derive}, and delete the impl"))
+                ("a constant", format!("declare {declared}{}, {derive}, and delete the impl", self.fields))
             };
             let message = match delegate {
                 Some(callee) => format!("`Default` for `{name}` builds each field from {source} through `{}`", cx.tcx.item_name(callee)),

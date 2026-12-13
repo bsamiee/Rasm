@@ -7,7 +7,11 @@ lint.strict = true
 # --- [FILES] ----------------------------------------------------------------------------
 
 [files]
-yaml = ["*.yaml", "*.yml", ".clang-format", ".clang-tidy", ".clangd"] # A set list replaces ryl's default globs, so it restates them
+markdown = ["**/SKILL.md", "plugins/**/agents/*.md", "plugins/**/commands/*.md"]
+yaml     = ["*.yaml", "*.yml", ".clang-format", ".clang-tidy", ".clangd"] # A set list replaces ryl's default globs, so it restates them
+
+[markdown]
+fenced-blocks = false # Fenced YAML in guides holds excerpts with placeholders
 
 # --- [LINT_RULES] -----------------------------------------------------------------------
 
@@ -29,8 +33,8 @@ quoted-strings = "disable"
 
 document-end   = { present = false } # Documents end at the next `---` or end of file
 document-start = "disable"           # Keep `---` only between documents in multi-document ast-grep catalogs
-key-ordering   = "disable"           # Keys follow domain order from `CLAUDE.md`
-yaml-directive = "disable"           # Value rules keep YAML 1.1 and 1.2 readers in agreement without a `%YAML` directive
+key-ordering   = "disable"           # Alphabetical key order scatters keys a file groups by domain
+yaml-directive = { present = false } # Value rules keep YAML 1.1 and 1.2 readers in agreement, so no file needs a %YAML directive
 
 # --- [PORTABILITY]
 

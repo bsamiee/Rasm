@@ -17,6 +17,7 @@ const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeywo
 const noAliasedBinding = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Report a second name bound to an import, export, destructured key, type, or constant', recommended: 'recommended' },
         messages: { aliased: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself' },
     },
     create: (context) => ({

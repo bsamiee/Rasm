@@ -11,7 +11,7 @@ const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
 testRuleConfig({
     description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { allowedLayers: ['tokens', 'base', 'components'], noFragmentedLayers: true }] }],
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { noFragmentedLayers: true }] }],
     reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { noFragmentedLayers: 'yes' }] }, { config: [true, { extra: true }] }],
 });
 
@@ -56,21 +56,21 @@ testRule({
 });
 
 testRule({
-    description: 'enforces allowedLayers (including dotted sub-layers) and noFragmentedLayers',
-    config: [true, { allowedLayers: ['tokens', 'components.buttons'], noFragmentedLayers: true }],
+    description: 'derives layer order from @layer statements (including dotted sub-layers) and enforces noFragmentedLayers',
+    config: [true, { noFragmentedLayers: true }],
     accept: [
         { description: 'statement declaration plus single block opening', code: '@layer tokens, components.buttons; @layer components.buttons { .a { display: block; } }' },
-        { description: 'nested sub-layer under dotted allowed layer', code: '@layer components.buttons.primary { .btn { display: inline-flex; } }' },
+        { description: 'nested sub-layer under a declared dotted layer', code: '@layer tokens, components.buttons; @layer components.buttons.primary { .btn { display: inline-flex; } }' },
     ],
     reject: [
         {
-            description: 'sibling sub-layer outside dotted allowedLayers',
-            code: '@layer components.cards { .a { display: block; } }',
-            message: `Unexpected @layer "components.cards" for rule ".a" outside allowed layers (${RULE_NAME})`,
+            description: 'sibling sub-layer missing from the order statement',
+            code: '@layer tokens, components.buttons; @layer components.cards { .a { display: block; } }',
+            message: `Layer "components.cards" is missing from the @layer order statement, so it lands last and outranks every declared layer; name a declared layer (${RULE_NAME})`,
             line: 1,
-            column: 27,
+            column: 43,
             endLine: 1,
-            endColumn: 49,
+            endColumn: 59,
         },
         {
             description: 'duplicate @layer block reopening',

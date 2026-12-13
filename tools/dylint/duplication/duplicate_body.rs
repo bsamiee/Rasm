@@ -1,6 +1,5 @@
 use core::ops::ControlFlow;
 use core::{iter, mem};
-use std::rc::Rc;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::res::MaybeQPath as _;
@@ -28,15 +27,12 @@ use crate::{constructed, derived_impl, expanded_externally, impl_owner, is_error
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+#[derive(Default)]
 pub(crate) struct Pass<'tcx> {
-    bodies: Rc<Bodies<'tcx>>,
+    bodies: Bodies<'tcx>,
 }
 
-impl<'tcx> Pass<'tcx> {
-    pub(crate) const fn new(_: TyCtxt<'tcx>, bodies: Rc<Bodies<'tcx>>) -> Self { Self { bodies } }
-}
-
-lint!(Pass<'_>;
+lint!(default Pass<'_>;
     DUPLICATE_BODY: "functions and methods that repeat the body and signature of another function",
     PARAMETERIZABLE_BODY: "functions that repeat another function's body with other literals or constants, or with one other type"
 );

@@ -7,6 +7,7 @@ import { Scopes } from '#/ast/scopes';
 const noUncheckedTypePredicate = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a type predicate over a type parameter the caller chooses and no argument checks', recommended: 'recommended' },
         messages: {
             unchecked: '`{{name}}` is chosen by the caller and never tested, derive the narrowed type from an argument, as `<K extends keyof Table>(key: K, value: unknown): value is Table[K]`',
         },

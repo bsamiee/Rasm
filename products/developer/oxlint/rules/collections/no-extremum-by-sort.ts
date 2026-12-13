@@ -13,6 +13,7 @@ const END = /^(?:0|-1)$/u;
 const noExtremumBySort = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a list sorted only to read one end of it', recommended: 'recommended' },
         messages: {
             sorted: 'The list is sorted to read one end of it, read that end in one pass with `Array.min` or `Array.max` and the same order',
         },

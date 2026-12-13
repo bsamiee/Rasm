@@ -50,7 +50,7 @@ pub(crate) fn assertions(tcx: TyCtxt<'_>) -> FxHashSet<DefId> {
 
 pub(crate) fn cargo_test_target(tcx: TyCtxt<'_>) -> bool { tcx.sess.opts.test && tcx.env_var_os(std::ffi::OsStr::new("CARGO_TARGET_TMPDIR")).is_some() }
 
-fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
+pub(crate) fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> bool {
     let mut drops = TemporaryDrops { cx, found: false };
     ExprUseVisitor::for_clippy(cx, expr.hir_id.owner.def_id, &mut drops).walk_expr(expr).into_ok();
     drops.found
@@ -59,6 +59,5 @@ fn has_temporary_drop<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> b
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub(crate) mod formatting;
-pub(crate) mod matching;
 pub(crate) mod renamed_function_params_in_macro;
 pub(crate) mod restriction_in_macro;

@@ -1,10 +1,39 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: swiftlang
 severity: error
+utils:
+    result-type:
+        kind: user_type
+        regex: '^(Swift(\.|::))?Result<'
+        has: { kind: type_arguments, nthChild: { position: 1, reverse: true } }
+    result-value:
+        any:
+            - kind: call_expression
+              has:
+                  nthChild: 1
+                  any:
+                      - regex: '^(Swift(\.|::))?Result(\.(init|success|failure))?$'
+                      - kind: navigation_expression
+                        all:
+                            - has: { field: suffix, regex: '^\.(init|success|failure)$' }
+                            - has: { field: target, matches: result-type }
+            - kind: constructor_expression
+              has: { field: constructed_type, matches: result-type }
+            - kind: await_expression
+              has: { field: expr, matches: result-value }
+            - kind: try_expression
+              all:
+                  - not: { has: { kind: try_operator, regex: '^try\?$' } }
+                  - has: { field: expr, matches: result-value }
+            - kind: tuple_expression
+              not: { has: { regex: '^,$' } }
+              has: { field: value, matches: result-value }
+            - all:
+                  - kind: simple_identifier
+                  - matches: { swift-typed-use: { type: { matches: result-type } } }
 rule:
     kind: call_expression
     all:
-        - has: { nthChild: 1, kind: navigation_expression, all: [{ has: { field: suffix, regex: '^\.?(mapError|flatMapError)$', pattern: $M } }, { has: { field: target, matches: swift-result-value } }] }
+        - has: { nthChild: 1, kind: navigation_expression, all: [{ has: { field: suffix, regex: '^\.?(mapError|flatMapError)$', pattern: $M } }, { has: { field: target, matches: result-value } }] }
         - has:
               kind: call_suffix
               has:

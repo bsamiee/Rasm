@@ -12,6 +12,7 @@ const EMPTY_ARMS = ['onNone', 'onUndefined', 'onEmpty'];
 const preferIfStatement = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a match or map whose absent arm does nothing around a side effect', recommended: 'recommended' },
         messages: {
             statement: 'The present arm runs a side effect and the absent one does nothing, choose between the effect and `Effect.void` with `Option.match` or a ternary, and in a host callback returning nothing test the value in an `if` statement',
         },

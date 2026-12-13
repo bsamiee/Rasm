@@ -16,6 +16,7 @@ const EFFECT_RUN = /^run/u;
 const pureUiCallback = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report browser reads, effect runs, and component definitions inside UI lifecycle callbacks', recommended: 'recommended' },
         messages: {
             global: '`{{name}}` reads the browser inside `{{callback}}`, which also runs on the server and in tests, move it to `Mount.make`, `HtmlCommand`, or `HtmlSubscription`',
             definition: '`{{name}}` defines a new component on each render and loses its state, declare it at module scope',

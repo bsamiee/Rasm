@@ -1,4 +1,3 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/project.json
 # --- [DISCOVERY] ------------------------------------------------------------------------
 
 ruleDirs: [tools/ast-grep/rules]
@@ -12,10 +11,7 @@ outlineRules:
 
 customLanguages:
     csharplang:
-        libraryPath:
-            aarch64-apple-darwin: .cache/ast-grep/c-sharp.so
-            x86_64-unknown-linux-gnu: .cache/ast-grep/c-sharp.so
-            x86_64-pc-windows-msvc: node_modules/tree-sitter-c-sharp/prebuilds/win32-x64/tree-sitter-c-sharp.node
+        libraryPath: .cache/ast-grep/c-sharp.so
         languageSymbol: tree_sitter_c_sharp
         extensions: [cs]
         expandoChar: µ
@@ -39,10 +35,7 @@ customLanguages:
         expandoChar: µ
         outlineRules: tools/ast-grep/outline/swift.yml
     tsxlang:
-        libraryPath:
-            aarch64-apple-darwin: .cache/ast-grep/tsx.so
-            x86_64-unknown-linux-gnu: .cache/ast-grep/tsx.so
-            x86_64-pc-windows-msvc: node_modules/tree-sitter-typescript/prebuilds/win32-x64/tree-sitter-typescript.node
+        libraryPath: .cache/ast-grep/tsx.so
         languageSymbol: tree_sitter_tsx
         extensions: [ts, tsx, mts, cts, js, jsx, mjs, cjs]
         outlineRules: tools/ast-grep/outline/typescript.yml

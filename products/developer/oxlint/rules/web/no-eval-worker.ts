@@ -6,6 +6,7 @@ import { Nodes } from '#/ast/nodes';
 const noEvalWorker = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a worker built from source text', recommended: 'recommended' },
         messages: {
             evaluated: 'Worker source held in a string is never checked or bundled, pass the worker module as a URL',
         },

@@ -1,4 +1,3 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: swiftlang
 severity: error
 rule:
@@ -9,4 +8,4 @@ rule:
           has: { field: target, regex: '^(Foundation(\.|::))?Process$' }
         - kind: user_type
           regex: '^(Foundation(\.|::))?Process$'
-message: '`Foundation.Process` uses blocking Foundation APIs and manual pipe wiring, use `Subprocess.run` or the `Processes` module instead'
+message: '`Foundation.Process` blocks on Foundation pipes and manual wiring, run the child through swift-subprocess `run`'

@@ -12,6 +12,7 @@ const OUTPUT = new Set(['lines', 'streamLines', 'streamString', 'string']);
 const noIgnoredExitCode = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report process output read without its exit code', recommended: 'recommended' },
         messages: {
             ignored: '`{{name}}` returns output of a failed process as if it succeeded, spawn the command and read `exitCode` beside its output',
         },

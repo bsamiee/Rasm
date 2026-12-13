@@ -1,9 +1,9 @@
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { resolveRule } from '@nx/conformance/resolve-rule';
 import type { ProjectConfiguration, TargetConfiguration } from '@nx/devkit';
-import rule from '@rasm/conformance/tasks/rule';
 import type { Record } from 'effect';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { reported } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,7 +22,9 @@ const aggregate = (name: string): TargetConfiguration => ({ executor: 'nx:noop',
 
 const owned = (inputs: NonNullable<TargetConfiguration['inputs']>): TargetConfiguration => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
-const checked = reported(rule, undefined);
+const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/tasks/rule.ts' });
+assert(resolved !== null, String(unresolved));
+const checked = reported(resolved.ruleModule, undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -11,6 +11,7 @@ const extended = (node: ESTree.Node, heritage: ESTree.Node): boolean => node ===
 const errorClassName = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Require the `Error` suffix on error classes', recommended: 'recommended' },
         messages: {
             suffix: 'Error class `{{name}}` takes the suffix `Error`',
         },

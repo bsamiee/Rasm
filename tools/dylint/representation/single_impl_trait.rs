@@ -1,5 +1,5 @@
 use core::cell::LazyCell;
-use core::{iter, mem};
+use core::mem;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::source::snippet;
@@ -64,42 +64,41 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .map(|(_, bounded)| bounded)
                 .counts()
         });
-        for (declared, single) in singles {
-            let implementor = tcx.type_of(single).instantiate_identity().skip_normalization();
-            let name = tcx.def_path_str(declared);
-            let local = implementor.ty_adt_def().is_some_and(|adt| adt.did().is_local());
-            let mut bounds = if let ty::Param(param) = implementor.kind() {
-                tcx.hir_get_generics(single)
-                    .zip(tcx.generics_of(single).type_param(*param, tcx).def_id.as_local())
-                    .map(|(generics, param)| generics.bounds_for_param(param).flat_map(|predicate| predicate.bounds))
-            } else {
-                None
-            }
-            .into_iter()
-            .flatten();
-            let bound = bounds.next().map(|first| iter::once(first).chain(bounds).map(|bound| snippet(cx, bound.span(), "..")).format(" + "));
-            span_lint_hir_and_then(
-                cx,
-                SINGLE_IMPL_TRAIT,
-                tcx.local_def_id_to_hir_id(declared),
-                tcx.def_span(declared),
-                with_forced_trimmed_paths!(format!("trait `{name}` is implemented only for `{implementor}`")),
-                |diag| {
-                    self.objects
-                        .get(&declared)
-                        .map(|objects| objects.iter().copied().filter(|&object| !expanded_externally(cx, object)).collect::<Vec<_>>())
-                        .filter(|objects| !objects.is_empty())
-                        .into_iter()
-                        .fold(diag, |diag, objects| diag.span_note(objects, with_forced_trimmed_paths!(format!("`dyn {name}` always holds `{implementor}`"))))
-                        .help(match (local, bound) {
-                            (true, _) => with_forced_trimmed_paths!(format!("replace `{name}` with an inherent `impl {implementor}` block")),
-                            (false, Some(bound)) if bounding.get(&declared.to_def_id()).is_some_and(|&sites| sites > 1) =>
-                                format!("replace `{name}` with `trait {name} = {bound};` and its methods with generic functions over it"),
-                            (false, Some(bound)) => format!("replace `{name}` with the `{bound}` bound and retain behavior in generic functions"),
-                            (false, None) => with_forced_trimmed_paths!(format!("replace `{name}` with functions and constants for `{implementor}`")),
-                        });
-                },
-            );
-        }
+        singles
+            .map(|(declared, single)| (declared, tcx.type_of(single).instantiate_identity().skip_normalization(), single))
+            .filter(|(_, implementor, _)| implementor.is_ty_param() || implementor.ty_adt_def().is_some_and(|adt| adt.did().is_local()))
+            .for_each(|(declared, implementor, single)| {
+                let name = tcx.def_path_str(declared);
+                let bound = match implementor.kind() {
+                    ty::Param(param) => tcx
+                        .hir_get_generics(single)
+                        .zip(tcx.generics_of(single).type_param(*param, tcx).def_id.as_local())
+                        .map(|(generics, param)| generics.bounds_for_param(param).flat_map(|predicate| predicate.bounds).map(|bound| snippet(cx, bound.span(), "..")).join(" + "))
+                        .filter(|bound| !bound.is_empty()),
+                    _ => None,
+                };
+                span_lint_hir_and_then(
+                    cx,
+                    SINGLE_IMPL_TRAIT,
+                    tcx.local_def_id_to_hir_id(declared),
+                    tcx.def_span(declared),
+                    with_forced_trimmed_paths!(format!("trait `{name}` is implemented only for `{implementor}`")),
+                    |diag| {
+                        self.objects
+                            .get(&declared)
+                            .map(|objects| objects.iter().copied().filter(|&object| !expanded_externally(cx, object)).collect::<Vec<_>>())
+                            .filter(|objects| !objects.is_empty())
+                            .into_iter()
+                            .fold(diag, |diag, objects| diag.span_note(objects, with_forced_trimmed_paths!(format!("`dyn {name}` always holds `{implementor}`"))))
+                            .help(match bound {
+                                None if implementor.is_ty_param() => format!("replace `{name}` with generic functions over `{implementor}`"),
+                                None => with_forced_trimmed_paths!(format!("replace `{name}` with an inherent `impl {implementor}` block")),
+                                Some(bound) if bounding.get(&declared.to_def_id()).is_some_and(|&sites| sites > 1) =>
+                                    format!("replace `{name}` with the `{bound}` bound at each site and its methods with generic functions over it"),
+                                Some(bound) => format!("replace `{name}` with the `{bound}` bound and retain behavior in generic functions"),
+                            });
+                    },
+                );
+            });
     }
 }

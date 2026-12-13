@@ -24,10 +24,7 @@ use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt}
 
 use super::{text_source, untyped_kind};
 use crate::macros::{assertions, cargo_test_target};
-use crate::{
-    ReportedRenderings, associated_trait, constructed, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, record_rendering, result_parts,
-    signature,
-};
+use crate::{Renderings, associated_trait, constructed, expanded_externally, fn_item_value, impl_owner, in_test, is_error, is_text, parameter, path, paths, pointee, result_parts, signature};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,7 +52,7 @@ enum Rendering {
 
 pub(crate) struct Pass<'tcx> {
     format_args: FormatArgsStorage,
-    reported: ReportedRenderings,
+    renderings: Renderings,
     assertions: FxHashSet<DefId>,
     test_target: bool,
     calls: FxHashMap<DefId, (&'static [usize], ControlFlow<Sink>)>,
@@ -67,7 +64,7 @@ pub(crate) struct Pass<'tcx> {
 lint!(Pass<'_>; STRINGIFIED_ERROR: "errors rendered to text that is stored, returned, or compared, and values rendered to text that is compared, text adapters aside");
 
 impl<'tcx> Pass<'tcx> {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, reported: ReportedRenderings) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, renderings: Renderings) -> Self {
         let calls: [(&[&str], &'static [usize], ControlFlow<Sink>); 4] = [
             (
                 &[
@@ -90,7 +87,7 @@ impl<'tcx> Pass<'tcx> {
         ];
         Self {
             format_args,
-            reported,
+            renderings,
             assertions: assertions(tcx),
             test_target: cargo_test_target(tcx),
             calls: calls.into_iter().flat_map(|(listed, positions, flow)| paths(tcx, PathNS::Value, listed).into_iter().map(move |callee| (callee, (positions, flow)))).collect(),
@@ -384,7 +381,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             };
             span_lint_hir_and_then(cx, STRINGIFIED_ERROR, expr.hir_id, span, message, |diag| {
                 diag.help(help);
-                record_rendering(cx, &self.reported, expr.hir_id);
+                self.renderings.record(cx, expr.hir_id);
             });
         }
     }

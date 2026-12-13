@@ -1,9 +1,0 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
-id: thinktecture-union
-language: csharplang
-arguments: [name]
-rule:
-    kind: record_declaration, class_declaration
-    all:
-        - has: { field: name, matches: name }
-        - matches: { csharp-attributed: { name: { regex: '^Union(Attribute)?$' } } }

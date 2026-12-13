@@ -1,4 +1,4 @@
-#![cfg_attr(dylint_lib = "rasm_lints", allow(discarded_error, forwarding_function, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(discarded_error, forwarding_function, statement_control_flow, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::alloc::{Layout, LayoutError};
 use core::hint::black_box;

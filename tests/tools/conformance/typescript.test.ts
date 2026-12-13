@@ -1,12 +1,18 @@
-import rule from '@rasm/conformance/typescript/rule';
-import { describe, expect, it } from 'vitest';
+import { resolveRule } from '@nx/conformance/resolve-rule';
+import { assert, describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const matching = (pattern: RegExp): unknown => expect.stringMatching(pattern);
 
-const checked = reported(rule, { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' } });
+const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/typescript/rule.ts', options: OPTIONS });
+assert(resolved !== null, String(unresolved));
+const checked = reported(resolved.ruleModule, OPTIONS);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

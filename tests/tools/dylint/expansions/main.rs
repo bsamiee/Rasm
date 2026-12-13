@@ -24,7 +24,7 @@ async fn expected_pin() {
 
 mod assertions_outside_tests;
 pub mod interior_mutable_static;
-mod macro_matching;
+mod pattern_matching;
 
 mod error_assertions {
     use core::error::Error;

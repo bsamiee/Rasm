@@ -10,23 +10,23 @@ from refurb.error import Error, ErrorCode
 from refurb.main import run_refurb
 from refurb.settings import load_settings
 
-from rasm.refurb.readers import ErrorNameReadersError
+from rasm.refurb.readers import ErrorNameReaders
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorNameReadersError,)
+RULES = (ErrorNameReaders,)
 CASES = frozendict(
     nested_readers=dedent("""\
         def _within(value: float) -> float:  # expect: RASM106 `_within` `nested_readers.summed` "one reader"
             return value * 2.0
 
-        def _beyond(value: float) -> float:
+        def _beyond(value: float) -> float:  # expect: RASM106 `_beyond` `nested_readers.counted` "one reader"
             return value * 3.0
 
         def _shared(value: float) -> float:
             return value * 4.0
 
-        def _layered(values: list[float]) -> float:
+        def _layered(values: list[float]) -> float:  # expect: RASM106 `_layered` `nested_readers.layered` "one reader"
             total = 0.0
             for value in values:
                 if value:
@@ -144,7 +144,7 @@ CASES = frozendict(
 def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A name reports by the readers the build graph gives it, each message naming its kind.
 
-    A function one unit reads once, its read nesting and body depth summing to three or less, reports with the unit it moves into, and one past that sum, one read twice in its unit, or one two units read passes.
+    A function one unit reads once reports with the unit to rebuild, whatever the nesting of its read or the depth of its body, and one read twice in its unit or one two units read passes.
     An unread private function reports for deletion.
     A private name another module imports or reads through a module alias reports there, a private module's export no other file reads reports at its `__all__`, and an export read under an import alias or a public module's export passes.
     """
@@ -183,6 +183,6 @@ def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path)
     )
     with chdir(tmp_path):
         settings = load_settings([])
-        found = run_refurb(replace(settings, files=[str(tmp_path)], enable_all=False, disable_all=True, enable={ErrorCode.from_error(ErrorNameReadersError)}))
+        found = run_refurb(replace(settings, files=[str(tmp_path)], enable_all=False, disable_all=True, enable={ErrorCode.from_error(ErrorNameReaders)}))
     errors = [error for error in found if isinstance(error, Error)]
     assert [(error.line, error.msg) for error in errors] == [(7, "`_orphan` has no reader, delete it")]

@@ -26,6 +26,7 @@ const extractMutation = (sourceCode: SourceCode, node: ESTree.CallExpression): r
 const noLocalArrayMutation = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Report in-place mutation of a locally built array', recommended: 'strict' },
         messages: {
             mutation: '`.{{method}}()` mutates a local array in place, build the array with `Array` transforms, `toSorted`/`toReversed`/`toSpliced`, or a fold',
         },

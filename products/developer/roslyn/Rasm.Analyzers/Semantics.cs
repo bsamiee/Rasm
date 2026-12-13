@@ -11,20 +11,6 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Rasm.Analyzers;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-internal static class Categories {
-    internal const string LanguageExt = "LanguageExt";
-
-    internal const string Thinktecture = "Thinktecture";
-
-    internal const string RhinoCommon = "RhinoCommon";
-
-    internal const string Eto = "Eto";
-
-    internal const string CSharp = "CSharp";
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Semantics {
@@ -41,22 +27,26 @@ internal static class Semantics {
         options.GlobalOptions.TryGetValue(key, out string? value) ? [.. value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static held => held.Trim())] : [];
 
     internal static void Report<T>(CompilationStartAnalysisContext context, ImmutableArray<OperationKind> kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> found) where T : IOperation =>
-        context.RegisterOperationAction(
-            analysis => {
-                foreach (Diagnostic diagnostic in found((T)analysis.Operation, analysis)) {
-                    analysis.CancellationToken.ThrowIfCancellationRequested();
-                    analysis.ReportDiagnostic(diagnostic);
-                }
-            },
-            kinds);
+        context.RegisterOperationAction(analysis => found((T)analysis.Operation, analysis).ToList().ForEach(analysis.ReportDiagnostic), kinds);
 
     internal static void Report<T>(CompilationStartAnalysisContext context, ImmutableArray<OperationKind> kinds, DiagnosticDescriptor rule, Func<T, OperationAnalysisContext, bool> found) where T : IOperation =>
         Report<T>(context, kinds, (operation, analysis) => found(operation, analysis) ? [Diagnostic.Create(rule, operation.Syntax.GetLocation(), operation.Syntax)] : []);
 
-    internal static void Complete(CompilationStartAnalysisContext context, Action<CompilationAnalysisContext, ImmutableDictionary<SyntaxTree, SemanticModel>> action) {
-        ConcurrentDictionary<SyntaxTree, SemanticModel> models = [];
-        context.RegisterSemanticModelAction(analysis => models[analysis.SemanticModel.SyntaxTree] = analysis.SemanticModel);
-        context.RegisterCompilationEndAction(end => action(end, models.ToImmutableDictionary()));
+    internal static void Complete(CompilationStartAnalysisContext context, Func<Func<ISymbol, ImmutableArray<IOperation>>, CompilationAnalysisContext, IEnumerable<Diagnostic>> reduce) {
+        ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> bodies = new(SymbolEqualityComparer.Default);
+        context.RegisterOperationBlockAction(block => {
+            ImmutableArray<IOperation> added = [
+                .. block.OperationBlocks.Where(static held => held is not (IAttributeOperation or IParameterInitializerOperation)).Select(static held => held switch {
+                    ISymbolInitializerOperation initializer => initializer.Value,
+                    IMethodBodyBaseOperation { BlockBody: { } body } => body,
+                    IMethodBodyBaseOperation { ExpressionBody: { } body } => Sole(body) ?? body,
+                    IBlockOperation { Syntax: ArrowExpressionClauseSyntax } body => Sole(body) ?? body,
+                    _ => held,
+                }),
+            ];
+            bodies.AddOrUpdate(Member(block.OwningSymbol).OriginalDefinition, added, (_, held) => held.AddRange(added));
+        });
+        context.RegisterCompilationEndAction(end => reduce(symbol => bodies.TryGetValue(symbol.OriginalDefinition, out ImmutableArray<IOperation> held) ? held : [], end).ToList().ForEach(end.ReportDiagnostic));
     }
 
     internal static Location Named(IOperation operation) =>
@@ -94,6 +84,11 @@ internal static class Semantics {
     internal static AttributeData? Marked(ISymbol symbol, INamedTypeSymbol? attribute) => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && Same(data.AttributeClass, attribute));
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
+
+    internal static bool Exposed(ISymbol symbol) =>
+        symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+        || Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol)
+            .All(static held => held.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal || held is IParameterSymbol);
 
     internal static bool Mentions(ITypeSymbol type, ITypeParameterSymbol held) =>
         SymbolEqualityComparer.Default.Equals(type, held)

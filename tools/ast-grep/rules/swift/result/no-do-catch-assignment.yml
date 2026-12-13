@@ -1,4 +1,3 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: swiftlang
 severity: error
 rule:
@@ -25,4 +24,4 @@ rule:
                       - not: { has: { field: value, pattern: $_ } }
                       - not: { has: { kind: computed_property } }
                       - inside: { kind: statements, stopBy: { matches: swift-function-scope } }
-message: 'Uninitialized `$TARGET` assigned inside `do/catch`, bind `$TARGET` directly from a `Result` pipeline or a typed-throws helper combinator'
+message: 'Uninitialized `$TARGET` assigned inside `do/catch`, bind `$TARGET` from `Result(catching:)` and its `map`/`flatMap` chain'

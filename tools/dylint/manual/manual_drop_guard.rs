@@ -5,24 +5,29 @@ use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, HirId, ImplItem, ImplItemKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty;
+use rustc_middle::ty::{self, TyCtxt};
 
-use crate::expanded_externally;
+use crate::{Gate, expanded_externally};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-#[derive(Default)]
 pub(crate) struct Pass {
+    gate: Gate,
     guards: Vec<(HirId, DefId, ty::ParamTy)>,
 }
 
-lint!(default Pass; MANUAL_DROP_GUARD: "one-field structs with a `Drop` impl that calls the generic closure they hold");
+lint!(Pass; MANUAL_DROP_GUARD: "one-field structs with a `Drop` impl that calls the generic closure they hold");
+
+impl Pass {
+    pub(crate) fn new(tcx: TyCtxt<'_>, stable: bool) -> Self { Self { gate: Gate::item(tcx, stable, tcx.get_diagnostic_item(sym::DropGuard)), guards: Vec::new() } }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx ImplItem<'tcx>) {
-        if let ImplItemKind::Fn(_, _) = item.kind
+        if self.gate.open()
+            && let ImplItemKind::Fn(_, _) = item.kind
             && let Some(implementation) = cx.tcx.trait_impl_of_assoc(item.owner_id.to_def_id())
             && cx.tcx.impl_trait_id(implementation).is_lang_item(cx, LangItem::Drop)
             && let &ty::Adt(guard, arguments) = cx.tcx.type_of(implementation).instantiate_identity().skip_normalization().kind()
@@ -54,7 +59,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             self.guards.pop();
             let name = cx.tcx.item_name(guard);
             span_lint_hir_and_then(cx, MANUAL_DROP_GUARD, function, cx.tcx.def_span(guard), format!("`Drop` for `{name}` calls the closure `{closure}` it holds"), |diag| {
-                diag.help(format!("replace `{name}` with `core::mem::DropGuard::new((), |()| ..)` and call `DropGuard::dismiss` where code disarms the guard"));
+                diag.help(format!("replace `{name}` with `core::mem::DropGuard::new((), |()| ..)` and call `DropGuard::dismiss` where code disarms the guard{}", self.gate));
             });
         }
     }

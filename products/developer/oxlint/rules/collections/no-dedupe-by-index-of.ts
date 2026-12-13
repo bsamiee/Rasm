@@ -15,6 +15,7 @@ const isSearch = (node: ESTree.Node) => node.type === 'CallExpression' && node.a
 const noDedupeByIndexOf = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report deduplication by searching the list for each element', recommended: 'recommended' },
         messages: {
             scan: '`filter` searches the list again for each element and never matches `NaN`, use `Array.dedupe`, or `Array.groupBy` to keep repeats',
         },

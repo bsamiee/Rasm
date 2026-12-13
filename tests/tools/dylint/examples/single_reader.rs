@@ -1,4 +1,4 @@
-#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(forwarding_function, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::hint::black_box;
 use std::sync::LazyLock;
@@ -84,7 +84,7 @@ impl Window {
 
     fn clamped(&self) -> usize { self.width.min(self.bound()) }
 
-    fn bound(&self) -> usize { self.width.strict_mul(SHARED) }
+    fn bound(&self) -> usize { self.width.strict_mul(SHARED) } //~ single_reader
 
     fn squared(&self) -> usize { self.width.strict_mul(self.width).strict_add(Self::OFFSET) }
 
@@ -256,9 +256,7 @@ fn counted(text: &str) -> usize { vowels(text) }
 
 fn graded(score: u8) -> u8 { if score > 4 { if score > 7 { 2 } else { 1 } } else { 0 } } //~ single_reader
 
-fn ranked(score: u8) -> u8 { if score > 2 { if score > 5 { if score > 8 { 3 } else { 2 } } else { 1 } } else { 0 } }
-
-fn grade(score: u8) -> u8 { graded(score).strict_add(ranked(score)) }
+fn grade(score: u8) -> u8 { graded(score).strict_add(1) }
 
 fn floored(width: usize) -> usize { if width.is_power_of_two() { width } else { width.next_power_of_two() } } //~ single_reader
 
@@ -267,7 +265,7 @@ fn wrapped(width: usize) -> usize {
     unwrapped(width)
 }
 
-fn lifted(width: usize) -> usize { if width > 2 { width.strict_sub(2) } else { 0 } }
+fn lifted(width: usize) -> usize { if width > 2 { width.strict_sub(2) } else { 0 } } //~ single_reader
 
 fn layered(width: usize) -> usize {
     fn middle(width: usize) -> usize {

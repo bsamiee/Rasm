@@ -12,23 +12,11 @@ const TABLE_RUNNERS = new Set(['each', 'for']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPlainValue = (node: ESTree.Node | null): boolean => {
-    const value = node === null ? node : Nodes.unwrap(node);
-    return (value?.type === 'Literal' && !('regex' in value) && typeof value.value !== 'number') || (value?.type === 'TemplateLiteral' && value.expressions.length === 0);
-};
-
-const isPlainFunction = (node: ESTree.Node | null): boolean => Nodes.returned(node) !== undefined && Nodes.isCallable(node) && (node.typeParameters ?? null) === null;
-
-const isConfigValue = (sourceCode: SourceCode, node: ESTree.VariableDeclarator): boolean => {
-    const value = (node.id.typeAnnotation ?? null) === null && node.init !== null && node.init.type !== 'TSSatisfiesExpression' ? Nodes.unwrap(node.init) : undefined;
-    return value !== undefined && (value.type === 'ArrayExpression' || value.type === 'ObjectExpression' || (value.type === 'NewExpression' && value.callee.type === 'Identifier' && value.callee.name === 'Set') || (value.type === 'CallExpression' && Members.is(sourceCode, value.callee, { Schema: SIMPLE_SCHEMAS })));
-};
-
-const findSingleUse = (sourceCode: SourceCode, node: ESTree.Node, { kind, isStrict, skipHotPath = false }: { readonly kind: 'expression' | 'type' | 'value'; readonly isStrict: boolean; readonly skipHotPath?: boolean }) => {
+const findSingleUse = (sourceCode: SourceCode, node: ESTree.Node, { kind, skipHotPath = false }: { readonly kind: 'expression' | 'steps' | 'type' | 'value'; readonly skipHotPath?: boolean }) => {
     const [variable] = sourceCode.getDeclaredVariables(node);
     const [read, ...rest] = variable === undefined ? [] : Scopes.reads(variable);
     const eligible = variable?.defs.length === 1 && read !== undefined && rest.length === 0 && !Nodes.contains(node, read) && read.parent?.type.startsWith('Export') !== true && !Exports.memberValues(sourceCode).has(read);
-    const isTestTable = eligible && isStrict && Nodes.closest(read, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && TABLE_RUNNERS.has(Nodes.key(ancestor.callee) ?? '') && ancestor.arguments.some((argument) => Nodes.contains(argument, read))) !== undefined;
+    const isTestTable = eligible && Nodes.closest(read, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && TABLE_RUNNERS.has(Nodes.key(ancestor.callee) ?? '') && ancestor.arguments.some((argument) => Nodes.contains(argument, read))) !== undefined;
     const isHotPathSkipped =
         eligible && skipHotPath && (Nodes.closest(read, (ancestor): ancestor is ESTree.TSTypeQuery => ancestor.type === 'TSTypeQuery') !== undefined || Nodes.closest(read, Nodes.isCallable) !== undefined || Nodes.closest(read, (ancestor): ancestor is ESTree.Node => LOOPS.has(ancestor.type)) !== undefined);
     return eligible && !isTestTable && !isHotPathSkipped ? [{ node: variable.identifiers[0] ?? node, name: variable.name, kind }] : [];
@@ -39,26 +27,29 @@ const findSingleUse = (sourceCode: SourceCode, node: ESTree.Node, { kind, isStri
 const noSingleUseDeclaration = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Report a module value, function, or type read once, whose body belongs at its reader', recommended: 'recommended' },
         messages: { singleUse: '`{{name}}` has one reader, write its {{kind}} there' },
-        schema: [{ type: 'object', properties: { strict: { type: 'boolean' } }, additionalProperties: false }],
-        defaultOptions: [{ strict: false }],
     },
     create: (context) => {
         const { sourceCode } = context;
-        const [option] = context.options;
-        const isStrict = typeof option === 'object' && option !== null && 'strict' in option && option['strict'] === true;
-        const emit = (findings: readonly { readonly node: ESTree.Node; readonly name: string; readonly kind: 'expression' | 'type' | 'value' }[]) => findings.forEach(({ node, name, kind }) => context.report({ node, messageId: 'singleUse', data: { name, kind } }));
+        const emit = (findings: readonly { readonly node: ESTree.Node; readonly name: string; readonly kind: 'expression' | 'steps' | 'type' | 'value' }[]) => findings.forEach(({ node, name, kind }) => context.report({ node, messageId: 'singleUse', data: { name, kind } }));
+        const callable = (node: ESTree.Node, held: ESTree.Node | null) => (Nodes.isCallable(held) ? findSingleUse(sourceCode, node, { kind: Nodes.returned(held) === undefined || held.generator ? 'steps' : 'expression' }) : []);
         return {
-            FunctionDeclaration: (node) => emit(isPlainFunction(node) ? findSingleUse(sourceCode, node, { kind: 'expression', isStrict }) : []),
+            FunctionDeclaration: (node) => emit(callable(node, node)),
             'VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"]': (node: ESTree.VariableDeclarator) => {
                 const isTopLevel = node.parent.parent?.type === 'Program';
-                const plainValue = isTopLevel && isPlainValue(node.init);
-                const plainFindings = plainValue ? findSingleUse(sourceCode, node, { kind: 'value', isStrict }) : [];
-                const configFindings = !plainValue && isTopLevel && isStrict && isConfigValue(sourceCode, node) ? findSingleUse(sourceCode, node, { kind: 'value', isStrict, skipHotPath: true }) : [];
-                emit([...(isPlainFunction(node.init) ? findSingleUse(sourceCode, node, { kind: 'expression', isStrict }) : []), ...plainFindings, ...configFindings]);
+                const value = node.init === null ? undefined : Nodes.unwrap(node.init);
+                const isPlain = (value?.type === 'Literal' && !('regex' in value) && typeof value.value !== 'number') || (value?.type === 'TemplateLiteral' && value.expressions.length === 0);
+                const isConfig =
+                    (node.id.typeAnnotation ?? null) === null &&
+                    node.init?.type !== 'TSSatisfiesExpression' &&
+                    (value?.type === 'ArrayExpression' || value?.type === 'ObjectExpression' || (value?.type === 'NewExpression' && value.callee.type === 'Identifier' && value.callee.name === 'Set') || (value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, { Schema: SIMPLE_SCHEMAS })));
+                const plainFindings = isTopLevel && isPlain ? findSingleUse(sourceCode, node, { kind: 'value' }) : [];
+                const configFindings = isTopLevel && !isPlain && isConfig ? findSingleUse(sourceCode, node, { kind: 'value', skipHotPath: true }) : [];
+                emit([...callable(node, node.init), ...plainFindings, ...configFindings]);
             },
-            'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration) => emit(isStrict || (node.typeParameters ?? null) === null ? findSingleUse(sourceCode, node, { kind: 'type', isStrict }) : []),
-            'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => emit((node.typeParameters ?? null) === null && !Nodes.has(sourceCode, node.body, { matches: ({ type }) => type === 'TSThisType' }) ? findSingleUse(sourceCode, node, { kind: 'type', isStrict }) : []),
+            'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration) => emit(findSingleUse(sourceCode, node, { kind: 'type' })),
+            'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration) => emit((node.typeParameters ?? null) === null && !Nodes.has(sourceCode, node.body, { matches: ({ type }) => type === 'TSThisType' }) ? findSingleUse(sourceCode, node, { kind: 'type' }) : []),
         };
     },
 });

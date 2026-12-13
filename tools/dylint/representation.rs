@@ -46,5 +46,6 @@ pub(crate) mod sentinel_default;
 pub(crate) mod single_impl_trait;
 pub(crate) mod stringified_uuid;
 pub(crate) mod stringly_typed_value;
+pub(crate) mod type_alias;
 pub(crate) mod untyped_json_access;
 pub(crate) mod variant_constant_functions;

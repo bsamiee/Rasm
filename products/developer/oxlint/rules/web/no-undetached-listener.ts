@@ -14,6 +14,7 @@ const DETACHERS = new Set(['once', 'signal']);
 const noUndetachedListener = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a listener on a global host that outlives its owner', recommended: 'recommended' },
         messages: {
             attached: 'The listener on `{{target}}` outlives its owner, register it with `{ signal }` or remove it by the same function',
             unmatched: 'A new function never matches the one registered, pass the registered function',

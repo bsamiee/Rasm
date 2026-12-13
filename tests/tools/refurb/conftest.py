@@ -1,6 +1,7 @@
 """Findings of the Rasm rules a test module names over its case table, from one refurb build per module and Python version, against the `# expect:` markers each case source carries."""
 
 from contextlib import chdir
+from functools import reduce
 from dataclasses import replace
 from io import StringIO
 import re
@@ -48,8 +49,11 @@ def findings(request: pytest.FixtureRequest, version: str, tmp_path_factory: pyt
                 settings, files=sorted(str(folder / f"{case}.py") for case in request.module.CASES), enable_all=False, disable_all=True, enable=set(map(ErrorCode.from_error, request.module.RULES))
             )
         )
-    if messages := tuple(error for error in found if isinstance(error, str)):
-        pytest.fail("\n".join(messages), pytrace=False)
+    match tuple(error for error in found if isinstance(error, str)):
+        case (_, *_) as messages:
+            pytest.fail("\n".join(messages), pytrace=False)
+        case _:
+            pass
     return frozendict({case: tuple(error for error in found if isinstance(error, Error) and error.filename == str(folder / f"{case}.py")) for case in request.module.CASES})
 
 
@@ -69,30 +73,36 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
         return all(span in named for span in spans) and all(phrase in _SPAN.sub("", message) for phrase in phrases)
 
     def paired(source: str, found: tuple[Error, ...], /) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        pending = list(found)
-        missing: list[str] = []
-        for line, code, spans, phrases in sorted(
-            (
-                entry
-                for token in generate_tokens(StringIO(source).readline)
-                if token.type == COMMENT and (marker := _MARKER.match(token.string))
-                for entry in (
-                    ((token.start[0], marker["items"], (), ()),)
-                    if _LINE.fullmatch(marker["items"].strip()) is None
-                    else (
-                        (token.start[0], item["code"], tuple(_SPAN.findall(item["parts"])), tuple(_PHRASE.findall(_SPAN.sub("", item["parts"]))))
-                        for item in _ITEM.finditer(marker["items"])
-                        if item["version"] in {None, version}
+        def met(state: tuple[tuple[Error, ...], tuple[str, ...]], entry: tuple[int, str, tuple[str, ...], tuple[str, ...]], /) -> tuple[tuple[Error, ...], tuple[str, ...]]:
+            pending, missing = state
+            line, code, spans, phrases = entry
+            match next((error for error in pending if (error.line, str(ErrorCode.from_error(type(error)))) == (line, code) and said(error.msg, spans, phrases)), None):
+                case None:
+                    return pending, (*missing, "".join((f"{line} {code}", *(f" `{span}`" for span in spans), *(f' "{phrase}"' for phrase in phrases))))
+                case error:
+                    return tuple(held for held in pending if held is not error), missing
+
+        pending, missing = reduce(
+            met,
+            sorted(
+                (
+                    entry
+                    for token in generate_tokens(StringIO(source).readline)
+                    if token.type == COMMENT and (marker := _MARKER.match(token.string))
+                    for entry in (
+                        ((token.start[0], marker["items"], (), ()),)
+                        if _LINE.fullmatch(marker["items"].strip()) is None
+                        else (
+                            (token.start[0], item["code"], tuple(_SPAN.findall(item["parts"])), tuple(_PHRASE.findall(_SPAN.sub("", item["parts"]))))
+                            for item in _ITEM.finditer(marker["items"])
+                            if item["version"] in {None, version}
+                        )
                     )
-                )
+                ),
+                key=lambda entry: (entry[0], entry[1], -len(entry[2]) - len(entry[3])),
             ),
-            key=lambda entry: (entry[0], entry[1], -len(entry[2]) - len(entry[3])),
-        ):
-            met = next((error for error in pending if (error.line, str(ErrorCode.from_error(type(error)))) == (line, code) and said(error.msg, spans, phrases)), None)
-            if met is None:
-                missing.append("".join((f"{line} {code}", *(f" `{span}`" for span in spans), *(f' "{phrase}"' for phrase in phrases))))
-            else:
-                pending.remove(met)
-        return tuple(missing), tuple(f"{error.line} {ErrorCode.from_error(type(error))} {error.msg}" for error in pending)
+            (found, ()),
+        )
+        return missing, tuple(f"{error.line} {ErrorCode.from_error(type(error))} {error.msg}" for error in pending)
 
     return frozendict({case: paired(source, findings[case]) for case, source in request.module.CASES.items()})

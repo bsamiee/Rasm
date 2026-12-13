@@ -1,7 +1,24 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: pythonlang
 severity: error
 utils:
+    text-string:
+        kind: string
+        has: { kind: string_start, regex: '^[rRuU]?["'']' }
+    docstring-or-comment:
+        any:
+            - kind: comment
+            - kind: expression_statement
+              has:
+                  any:
+                      - { kind: string, matches: text-string }
+                      - { kind: concatenated_string, not: { has: { kind: string, not: { matches: text-string } } } }
+    single-statement-block:
+        kind: block
+        not:
+            has:
+                all:
+                    - &body-statement { pattern: $_, not: { matches: docstring-or-comment } }
+                    - follows: { stopBy: end, all: [*body-statement] }
     scope:
         any:
             - &closure { kind: 'lambda, list_comprehension, set_comprehension, dictionary_comprehension, generator_expression, function_definition' }
@@ -25,7 +42,7 @@ utils:
             - inside: { nthChild: { position: 2, ofRule: { not: { kind: comment } } }, inside: { kind: conditional_expression }, stopBy: *scope }
     nested-body:
         any:
-            - has: { kind: block, not: { matches: python-single-statement-block } }
+            - has: { kind: block, not: { matches: single-statement-block } }
             - has: { matches: control, stopBy: *closure }
     level:
         any:

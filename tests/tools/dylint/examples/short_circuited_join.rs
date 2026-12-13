@@ -1,5 +1,5 @@
 #![feature(iterator_try_collect)]
-#![cfg_attr(dylint_lib = "rasm_lints", allow(untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(statement_control_flow, untyped_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::hint::black_box;
 use core::pin::pin;

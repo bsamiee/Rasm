@@ -20,10 +20,10 @@ extern crate rustc_span;
 extern crate rustc_trait_selection;
 extern crate rustc_type_ir;
 
-use core::cell::{LazyCell, RefCell};
+use core::fmt::{self, Display, Formatter};
 use core::{iter, mem};
 use std::env::{self, VarError};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use clippy_utils::consts::ConstEvalCtxt;
 use clippy_utils::macros::{FormatArgsStorage, macro_backtrace};
@@ -36,21 +36,52 @@ use rustc_abi::FieldIdx;
 use rustc_ast::{Crate, FormatArgs};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
+use rustc_data_structures::sync::Lock;
 use rustc_errors::{Applicability, Diag, DiagMessage};
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
 use rustc_hir::{Body, BodyId, Expr, ExprKind, HirId, HirIdMap, HirIdSet, Mutability, Node, Pat, PatExpr, PatKind, UnOp};
-use rustc_lint::{EarlyContext, EarlyLintPass, LateContext, LateLintPass, LintId, LintPass, LintVec};
+use rustc_lint::{EarlyContext, EarlyLintPass, LateContext, LintPass, LintVec};
 use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, DerefAdjustKind};
 use rustc_middle::ty::{self, CallerBoundsIterator as _, FieldDef, FnSig, PolyTraitClause, Ty, TyCtxt, TypeckResults, TypingEnv, Unnormalized, VariantDef};
 use rustc_span::{ExpnKind, FileName, MacroKind, RemapPathScopeComponents, Span, Symbol};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type ReportedRenderings = Option<Rc<RefCell<LocalDefIdMap<HirIdSet>>>>;
-
 // --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+enum Gate {
+    Open,
+    Feature(Symbol),
+    Closed,
+}
+
+impl Gate {
+    const fn new(stable: bool, missing: Option<Symbol>) -> Self {
+        match (missing, stable) {
+            (None, _) => Self::Open,
+            (Some(_), true) => Self::Closed,
+            (Some(feature), false) => Self::Feature(feature),
+        }
+    }
+
+    fn item(tcx: TyCtxt<'_>, stable: bool, item: Option<DefId>) -> Self {
+        item.map_or(Self::Closed, |item| {
+            Self::new(stable, tcx.lookup_stability(item).filter(|stability| stability.is_unstable() && !tcx.features().enabled(stability.feature)).map(|stability| stability.feature))
+        })
+    }
+
+    const fn open(self) -> bool { !matches!(self, Self::Closed) }
+}
+
+impl Display for Gate {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Feature(feature) => write!(formatter, " under `#![feature({feature})]`"),
+            Self::Open | Self::Closed => Ok(()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Place {
@@ -141,6 +172,15 @@ impl Recorded {
     }
 }
 
+#[derive(Clone, Default)]
+struct Renderings(Arc<Lock<LocalDefIdMap<HirIdSet>>>);
+
+impl Renderings {
+    fn record(&self, cx: &LateContext<'_>, source: HirId) { _ = self.0.lock().entry(cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(source))).or_default().insert(source); }
+
+    fn take(&self, owner: LocalDefId) -> HirIdSet { self.0.lock().remove(&owner).unwrap_or_default() }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ORIGINS]
@@ -185,13 +225,6 @@ where
         diag.span_help(span, help);
     } else {
         diag.span_suggestion(span, help, replacement, applicability);
-    }
-}
-
-fn record_rendering(cx: &LateContext<'_>, reported: &ReportedRenderings, source: HirId) {
-    if let Some(reported) = reported {
-        let root = cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(source));
-        reported.borrow_mut().entry(root).or_default().insert(source);
     }
 }
 
@@ -482,46 +515,6 @@ macro_rules! lint {
     };
 }
 
-macro_rules! lints {
-    ($store:ident, $tcx:ident; {$($initialize:tt)*} $($folder:ident::$module:ident $(($($argument:expr),+))?),+ $(,)?) => {
-        dylint_linting::paste::paste! {
-            struct Pass<$([<$module:camel>]),+> {
-                $($module: Option<[<$module:camel>]>),+
-            }
-
-            impl<$([<$module:camel>]),+> LintPass for Pass<$([<$module:camel>]),+> {
-                fn name(&self) -> &'static str { env!("CARGO_PKG_NAME") }
-                fn get_lints(&self) -> LintVec { [$($folder::$module::Pass::lint_vec()),+].concat() }
-            }
-
-            impl<'tcx, $([<$module:camel>]: LateLintPass<'tcx>),+> LateLintPass<'tcx> for Pass<$([<$module:camel>]),+> {
-                ::rustc_lint::late_lint_methods!(lint_methods, [$($module),+]);
-            }
-        }
-
-        $(let $module = $folder::$module::Pass::lint_vec();
-        $store.register_lints(&$module);)+
-        $store.register_late_lint_pass(Box::new(move |$tcx| {
-            $($initialize)*
-            Box::new(Pass {
-                $($module: ::rustc_lint::is_lint_pass_required($tcx.skippable_lints(()), &$module)
-                    .then(|| $folder::$module::Pass::new($tcx $(, $($argument),+)?))),+
-            })
-        }));
-    };
-}
-
-macro_rules! lint_methods {
-    ($passes:tt, [$(fn $name:ident($($parameter:ident: $argument:ty),*);)*]) => {
-        $(fn $name(&mut self, context: &LateContext<'tcx>, $($parameter: $argument),*) {
-            lint_methods!(@call $passes, self, $name, (context, $($parameter),*));
-        })*
-    };
-    (@call [$($pass:ident),+], $owner:ident, $method:ident, $arguments:tt) => {
-        $(if let Some(pass) = &mut $owner.$pass { pass.$method $arguments; })+
-    };
-}
-
 dylint_linting::dylint_library!();
 
 mod concurrency;
@@ -535,97 +528,172 @@ mod manual;
 mod patterns;
 mod representation;
 
-dylint_linting::__maybe_mangle! {
-    pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mut rustc_lint::LintStore) {
-        #[expect(clippy::disallowed_methods, reason = "rustc writes dep-info before a lint pass reads `TyCtxt::env_var_os`, so registration records it, as `dylint_linting` records `DYLINT_TOML`")]
-        let (modules, version) = (
-            env::var("CARGO_PKG_NAME").map(|package| format!("RASM_MODULE_FILES_{}", package.replace('-', "_"))).map(|variable| (env::var(&variable), variable)),
-            env::var("CARGO_PKG_RUST_VERSION"),
-        );
-        match modules {
-            Ok((Ok(files), variable)) => _ = session.env_depinfo.lock().insert((Symbol::intern(&variable), Some(Symbol::intern(&files)))),
-            Ok((Err(VarError::NotPresent), variable)) => _ = session.env_depinfo.lock().insert((Symbol::intern(&variable), None)),
-            Err(VarError::NotPresent) => (),
-            Ok((Err(VarError::NotUnicode(value)), _)) | Err(VarError::NotUnicode(value)) => _ = session.dcx().err(format!("`{}` is not UTF-8, so Cargo cannot track it", value.display())),
-        }
-        let stable = match version {
-            Ok(stated) => {
-                _ = session.env_depinfo.lock().insert((Symbol::intern("CARGO_PKG_RUST_VERSION"), Some(Symbol::intern(&stated))));
-                !stated.is_empty()
-            }
-            Err(VarError::NotPresent | VarError::NotUnicode(_)) => false,
-        };
-        let format_args = FormatArgsStorage::default();
-        let early = format_args.clone();
-        store.register_early_lint_pass(Box::new(move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: early.clone() })));
-        lints! {
-            store, tcx;
-            {
-                let bodies = LazyCell::new(|| Rc::new(duplication::Bodies::default()));
-                let recorded = LazyCell::new(|| Rc::new(Recorded::new(tcx)));
-                let reported = (!tcx.skippable_lints(()).contains(&LintId::of(macros::formatting::DISPLAY_FORMAT))).then(|| Rc::new(RefCell::new(LocalDefIdMap::default())));
-            }
-            concurrency::blocking_call_in_async,
-            concurrency::detached_task,
-            concurrency::short_circuited_join,
-            concurrency::unending_join,
-            duplication::duplicate_body(Rc::clone(&bodies)),
-            duplication::duplicate_trait_constant(Rc::clone(&bodies)),
-            duplication::duplicate_type(Rc::clone(&bodies)),
-            errors::debug_main_error,
-            errors::decode_without_path,
-            errors::discarded_error,
-            errors::discarded_error_source,
-            errors::error_field_without_sources(Rc::clone(&recorded)),
-            errors::manual_error_impl,
-            errors::partition_by_result,
-            errors::redundant_error_conversion,
-            errors::source_in_error_message,
-            errors::stringified_error(format_args.clone(), reported.clone()),
-            errors::untyped_error,
-            expressions::absurd_nonzero_comparison,
-            expressions::assertions_outside_tests,
-            expressions::explicit_iter_chain_zip,
-            expressions::redundant_clone_in_closure,
-            expressions::wrapping_arithmetic,
-            interior_mutability::interior_mutable_static,
-            interior_mutability::needless_cell,
-            items::imports,
-            items::modules,
-            macros::formatting(format_args.clone(), reported.clone()),
-            macros::matching(format_args.clone()),
-            macros::renamed_function_params_in_macro,
-            macros::restriction_in_macro,
-            manual::manual_anonymous_impl(Rc::clone(&bodies)),
-            manual::manual_bool_toggle,
-            manual::manual_default_field_values(stable),
-            manual::manual_deref_pattern,
-            manual::manual_drop_guard,
-            manual::manual_from_utf8_lossy_owned,
-            manual::manual_partition,
-            manual::manual_path_is_empty,
-            manual::manual_retain_back,
-            manual::manual_set_operator,
-            manual::manual_slice_as_array,
-            manual::manual_type_changing_struct_update,
-            manual::manual_upcast,
-            manual::manual_vec_from_fn,
-            patterns::wildcard_workspace_enum_match_arm,
-            representation::empty_string_default,
-            representation::formatted_tracing_value(Rc::clone(&recorded), reported.clone()),
-            representation::manual_reference_impl,
-            representation::manual_serialization,
-            representation::manual_variant_array,
-            representation::needless_reference_field,
-            representation::needless_struct,
-            representation::option_field_pairs,
-            representation::restated_constant,
-            representation::sentinel_default,
-            representation::single_impl_trait,
-            representation::stringified_uuid(format_args.clone(), reported.clone()),
-            representation::stringly_typed_value,
-            representation::untyped_json_access,
-            representation::variant_constant_functions,
-        }
+#[expect(unsafe_code, reason = "dylint-driver loads register_lints by its unmangled symbol")]
+#[unsafe(no_mangle)]
+pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mut rustc_lint::LintStore) {
+    #[expect(clippy::disallowed_methods, reason = "rustc writes dep-info before a lint pass reads `TyCtxt::env_var_os`, so registration records it, as `dylint_linting` records `DYLINT_TOML`")]
+    let (modules, version) = (
+        env::var("CARGO_PKG_NAME")
+            .map(|package| format!("{}_MODULE_FILES_{}", env!("CARGO_CRATE_NAME").to_uppercase(), package.replace('-', "_")))
+            .map(|variable| (env::var(&variable), variable)),
+        env::var("CARGO_PKG_RUST_VERSION"),
+    );
+    match modules {
+        Ok((Ok(files), variable)) => _ = session.env_depinfo.lock().insert((Symbol::intern(&variable), Some(Symbol::intern(&files)))),
+        Ok((Err(VarError::NotPresent), variable)) => _ = session.env_depinfo.lock().insert((Symbol::intern(&variable), None)),
+        Err(VarError::NotPresent) => (),
+        Ok((Err(VarError::NotUnicode(value)), _)) | Err(VarError::NotUnicode(value)) => _ = session.dcx().err(format!("`{}` is not UTF-8, so Cargo cannot track it", value.display())),
     }
+    let stable = match version {
+        Ok(stated) => {
+            _ = session.env_depinfo.lock().insert((Symbol::intern("CARGO_PKG_RUST_VERSION"), Some(Symbol::intern(&stated))));
+            !stated.is_empty()
+        }
+        Err(VarError::NotPresent | VarError::NotUnicode(_)) => false,
+    };
+    let (format_args, renderings) = (FormatArgsStorage::default(), Renderings::default());
+    store.register_early_lint_pass(Box::new({
+        let format_args = format_args.clone();
+        move || Box::new(FormatArgsCollector { format_args: FxHashMap::default(), storage: format_args.clone() })
+    }));
+    store.register_lints(&concurrency::blocking_call_in_async::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::blocking_call_in_async::Pass::new(tcx))));
+    store.register_lints(&concurrency::detached_task::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::detached_task::Pass::new(tcx))));
+    store.register_lints(&concurrency::short_circuited_join::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::short_circuited_join::Pass::new(tcx))));
+    store.register_lints(&concurrency::unending_join::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::unending_join::Pass::new(tcx))));
+    store.register_lints(&duplication::duplicate_body::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(duplication::duplicate_body::Pass::new(tcx))));
+    store.register_lints(&duplication::duplicate_trait_constant::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(duplication::duplicate_trait_constant::Pass::new(tcx))));
+    store.register_lints(&duplication::duplicate_type::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(duplication::duplicate_type::Pass::new(tcx))));
+    store.register_lints(&errors::debug_main_error::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::debug_main_error::Pass::new(tcx, stable))));
+    store.register_lints(&errors::decode_without_path::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::decode_without_path::Pass::new(tcx))));
+    store.register_lints(&errors::discarded_error::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::discarded_error::Pass::new(tcx))));
+    store.register_lints(&errors::discarded_error_source::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::discarded_error_source::Pass::new(tcx))));
+    store.register_lints(&errors::error_field_without_sources::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::error_field_without_sources::Pass::new(tcx, stable))));
+    store.register_lints(&errors::manual_error_impl::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::manual_error_impl::Pass::new(tcx))));
+    store.register_lints(&errors::partition_by_result::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::partition_by_result::Pass::new(tcx))));
+    store.register_lints(&errors::redundant_error_conversion::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::redundant_error_conversion::Pass::new(tcx))));
+    store.register_lints(&errors::source_in_error_message::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::source_in_error_message::Pass::new(tcx))));
+    store.register_lints(&errors::stringified_error::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new({
+        let (format_args, renderings) = (format_args.clone(), renderings.clone());
+        move |tcx: TyCtxt<'_>| Box::new(errors::stringified_error::Pass::new(tcx, format_args.clone(), renderings.clone()))
+    }));
+    store.register_lints(&errors::untyped_error::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::untyped_error::Pass::new(tcx))));
+    store.register_lints(&expressions::absurd_nonzero_comparison::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::absurd_nonzero_comparison::Pass::new(tcx))));
+    store.register_lints(&expressions::assertions_outside_tests::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::assertions_outside_tests::Pass::new(tcx))));
+    store.register_lints(&expressions::explicit_iter_chain_zip::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::explicit_iter_chain_zip::Pass::new(tcx))));
+    store.register_lints(&expressions::nested_logic::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::nested_logic::Pass::new(tcx))));
+    store.register_lints(&expressions::redundant_clone_in_closure::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::redundant_clone_in_closure::Pass::new(tcx))));
+    store.register_lints(&expressions::statement_control_flow::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::statement_control_flow::Pass::new(tcx))));
+    store.register_lints(&expressions::wrapping_arithmetic::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::wrapping_arithmetic::Pass::new(tcx))));
+    store.register_lints(&interior_mutability::interior_mutable_static::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(interior_mutability::interior_mutable_static::Pass::new(tcx))));
+    store.register_lints(&interior_mutability::needless_cell::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(interior_mutability::needless_cell::Pass::new(tcx))));
+    store.register_lints(&items::imports::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(items::imports::Pass::new(tcx))));
+    store.register_lints(&items::modules::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(items::modules::Pass::new(tcx))));
+    store.register_lints(&macros::formatting::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new({
+        let (format_args, renderings) = (format_args.clone(), renderings.clone());
+        move |tcx: TyCtxt<'_>| Box::new(macros::formatting::Pass::new(tcx, format_args.clone(), renderings.clone()))
+    }));
+    store.register_lints(&macros::renamed_function_params_in_macro::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(macros::renamed_function_params_in_macro::Pass::new(tcx))));
+    store.register_lints(&macros::restriction_in_macro::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(macros::restriction_in_macro::Pass::new(tcx))));
+    store.register_lints(&manual::manual_anonymous_impl::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_anonymous_impl::Pass::new(tcx, stable))));
+    store.register_lints(&manual::manual_bool_toggle::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_bool_toggle::Pass::new(tcx))));
+    store.register_lints(&manual::manual_default_field_values::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_default_field_values::Pass::new(tcx, stable))));
+    store.register_lints(&manual::manual_drop_guard::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_drop_guard::Pass::new(tcx, stable))));
+    store.register_lints(&manual::manual_from_utf8_lossy_owned::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_from_utf8_lossy_owned::Pass::new(tcx))));
+    store.register_lints(&manual::manual_partition::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_partition::Pass::new(tcx))));
+    store.register_lints(&manual::manual_path_is_empty::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_path_is_empty::Pass::new(tcx))));
+    store.register_lints(&manual::manual_retain_back::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_retain_back::Pass::new(tcx))));
+    store.register_lints(&manual::manual_set_operator::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_set_operator::Pass::new(tcx))));
+    store.register_lints(&manual::manual_slice_as_array::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_slice_as_array::Pass::new(tcx))));
+    store.register_lints(&manual::manual_type_changing_struct_update::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_type_changing_struct_update::Pass::new(tcx, stable))));
+    store.register_lints(&manual::manual_upcast::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_upcast::Pass::new(tcx))));
+    store.register_lints(&manual::manual_vec_from_fn::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_vec_from_fn::Pass::new(tcx))));
+    store.register_lints(&patterns::manual_deref_pattern::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(patterns::manual_deref_pattern::Pass::new(tcx, stable))));
+    store.register_lints(&patterns::matching::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new({
+        let format_args = format_args.clone();
+        move |tcx: TyCtxt<'_>| Box::new(patterns::matching::Pass::new(tcx, format_args.clone()))
+    }));
+    store.register_lints(&patterns::wildcard_workspace_enum_match_arm::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(patterns::wildcard_workspace_enum_match_arm::Pass::new(tcx))));
+    store.register_lints(&representation::empty_string_default::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::empty_string_default::Pass::new(tcx))));
+    store.register_lints(&representation::formatted_tracing_value::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new({
+        let renderings = renderings.clone();
+        move |tcx: TyCtxt<'_>| Box::new(representation::formatted_tracing_value::Pass::new(tcx, renderings.clone()))
+    }));
+    store.register_lints(&representation::manual_reference_impl::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::manual_reference_impl::Pass::new(tcx))));
+    store.register_lints(&representation::manual_serialization::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::manual_serialization::Pass::new(tcx))));
+    store.register_lints(&representation::manual_variant_array::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::manual_variant_array::Pass::new(tcx))));
+    store.register_lints(&representation::needless_reference_field::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::needless_reference_field::Pass::new(tcx))));
+    store.register_lints(&representation::needless_struct::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::needless_struct::Pass::new(tcx))));
+    store.register_lints(&representation::option_field_pairs::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::option_field_pairs::Pass::new(tcx))));
+    store.register_lints(&representation::restated_constant::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::restated_constant::Pass::new(tcx))));
+    store.register_lints(&representation::sentinel_default::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::sentinel_default::Pass::new(tcx))));
+    store.register_lints(&representation::single_impl_trait::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::single_impl_trait::Pass::new(tcx))));
+    store.register_lints(&representation::stringified_uuid::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(representation::stringified_uuid::Pass::new(tcx, format_args.clone(), renderings.clone()))));
+    store.register_lints(&representation::stringly_typed_value::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::stringly_typed_value::Pass::new(tcx))));
+    store.register_lints(&representation::type_alias::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::type_alias::Pass::new(tcx))));
+    store.register_lints(&representation::untyped_json_access::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::untyped_json_access::Pass::new(tcx))));
+    store.register_lints(&representation::variant_constant_functions::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::variant_constant_functions::Pass::new(tcx))));
 }

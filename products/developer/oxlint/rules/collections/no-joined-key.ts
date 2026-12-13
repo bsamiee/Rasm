@@ -6,6 +6,7 @@ import { Nodes } from '#/ast/nodes';
 const noJoinedKey = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report compound keys built by joining parts with NUL', recommended: 'recommended' },
         messages: {
             joined: 'Parts joined by NUL stand for a compound key, key a `HashMap` by the parts themselves or nest one `Map` in another',
         },

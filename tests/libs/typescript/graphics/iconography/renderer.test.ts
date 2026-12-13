@@ -80,7 +80,9 @@ it.layer(RENDERER_LAYER)('ResvgRenderer', (suite) => {
                 .filter((child) => typeof child === 'string')
                 .join('');
             const cssAst = parse(styleText);
-            assert.isTrue(cssAst.nodes.some((node) => node.type === 'atrule' && node.name === 'media' && node.params.includes('prefers-color-scheme') && node.params.includes('dark')));
+            const declarations = cssAst.nodes.flatMap((node) => (node.type === 'rule' ? node.nodes.flatMap((child) => (child.type === 'decl' ? [`${child.prop}: ${child.value}`] : [])) : []));
+            assert.include(declarations, 'color-scheme: light dark');
+            assert.isTrue(declarations.some((declaration) => declaration.startsWith('color: light-dark(')));
         }),
     );
 

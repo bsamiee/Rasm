@@ -6,6 +6,7 @@ import { Members } from '#/ast/members';
 const noRunOutsideProgram = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a program run where its module can be imported', recommended: 'recommended' },
         messages: {
             outside: '`{{name}}` runs where a module can be imported, call it in the last statement of a module exporting nothing, or under `if (import.meta.main)`',
         },

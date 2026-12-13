@@ -1,5 +1,5 @@
 #![no_std]
-#![cfg_attr(dylint_lib = "rasm_lints", allow(manual_retain_back, manual_vec_from_fn, single_reader, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(manual_retain_back, manual_vec_from_fn, single_reader, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 extern crate std as host;
 

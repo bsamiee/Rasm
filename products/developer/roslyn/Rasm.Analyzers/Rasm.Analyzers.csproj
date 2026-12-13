@@ -3,15 +3,14 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.1</Version>
-        <Description>Roslyn analyzers, code fixes, and source generators that keep C# functional over LanguageExt, Thinktecture, RhinoCommon, and Eto</Description>
-        <PackageTags>roslyn;analyzers;languageext;thinktecture;rhinocommon;eto</PackageTags>
+        <Description>Roslyn analyzers, suppressors, code fixes, and source generators that keep C# functional over LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, and Eto</Description>
+        <PackageTags>roslyn;analyzers;languageext;thinktecture;mapperly;rhinocommon;grasshopper2;eto</PackageTags>
         <IsPackable>true</IsPackable>
         <DevelopmentDependency>true</DevelopmentDependency>
-        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     </PropertyGroup>
 
     <PropertyGroup Label="Code Fixes">
-        <DefaultItemExcludes>$(DefaultItemExcludes);CodeFixes/**</DefaultItemExcludes>
+        <DefaultItemExcludes>$(DefaultItemExcludes);CodeFixes/**;**/*.Fixes.cs;CodeFixes.cs</DefaultItemExcludes>
     </PropertyGroup>
 
     <PropertyGroup Label="Package Files">
@@ -23,6 +22,7 @@
 
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.AnalyzerUtilities" GeneratePathProperty="true" />
+        <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="none" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

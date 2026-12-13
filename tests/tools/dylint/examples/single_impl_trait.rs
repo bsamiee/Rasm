@@ -61,7 +61,6 @@ where F: Fn(u32) -> u32
     fn adjusted(&self, value: u32) -> u32 { self(value).strict_add(1) }
 }
 
-//~v single_impl_trait
 trait Doubled {
     const SCALE: u32;
 

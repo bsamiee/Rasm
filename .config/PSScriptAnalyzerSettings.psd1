@@ -4,12 +4,12 @@
         PSAvoidExclaimOperator                    = @{ Enable = $true }
         PSAvoidSemicolonsAsLineTerminators        = @{ Enable = $true }
         PSAvoidUsingDoubleQuotesForConstantString = @{ Enable = $true }
-        PSPlaceCloseBrace                         = @{ Enable = $true; NewLineAfter = $false }
+        PSPlaceCloseBrace                         = @{ Enable = $true; NewLineAfter = $false; NoEmptyLineBefore = $true }
         PSPlaceOpenBrace                          = @{ Enable = $true }
         PSUseConsistentIndentation                = @{ Enable = $true }
         PSUseConsistentParameterSetName           = @{ Enable = $true }
         PSUseConsistentParametersKind             = @{ Enable = $true }
-        PSUseConsistentWhitespace                 = @{ Enable = $true; IgnoreAssignmentOperatorInsideHashTable = $true }
+        PSUseConsistentWhitespace                 = @{ Enable = $true; CheckParameter = $true; CheckPipeForRedundantWhitespace = $true; IgnoreAssignmentOperatorInsideHashTable = $true }
         PSUseCorrectCasing                        = @{ Enable = $true }
         PSUseSingleValueFromPipelineParameter     = @{ Enable = $true }
     }

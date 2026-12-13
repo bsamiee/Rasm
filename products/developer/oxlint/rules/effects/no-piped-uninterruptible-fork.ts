@@ -12,6 +12,7 @@ const STARTERS = ['forkChild', 'forkDetach', 'forkIn', 'forkScoped', 'runCallbac
 const noPipedUninterruptibleFork = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a fork made uninterruptible after it starts', recommended: 'recommended' },
         messages: {
             late: 'The fiber can be interrupted before its first step makes it uninterruptible, pass `{ uninterruptible: true }` to `{{name}}`',
         },

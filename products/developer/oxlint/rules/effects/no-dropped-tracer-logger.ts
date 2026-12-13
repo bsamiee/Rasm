@@ -8,6 +8,7 @@ import { Pipes } from '#/ast/pipes';
 const noDroppedTracerLogger = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a logger list that replaces the tracer logger of a traced program', recommended: 'recommended' },
         messages: {
             dropped: 'The list replaces every default logger, so spans lose their log events, add `Logger.tracerLogger` or pass `{ mergeWithExisting: true }`',
         },

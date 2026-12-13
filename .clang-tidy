@@ -61,7 +61,9 @@ Checks:
     - -misc-no-recursion
     # A flat expression has no control-flow nesting despite the AST nesting successive conditional arms
     - -readability-avoid-nested-conditional-operator
+    # Size and nesting counts push single-caller helper extraction
     - -readability-function-cognitive-complexity
+    - -readability-function-size
     # Compiler precedence diagnostics cover mixed logical and bitwise operators
     - -readability-math-missing-parentheses
     # Global constructors and stateful function statics are already forbidden
@@ -113,9 +115,6 @@ CheckOptions:
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
-    # SDK macros can expand a single diagnostic call to several nested statements.
-    readability-function-size.IgnoreMacros: true
-    readability-function-size.NestingThreshold: 4
     # clang-format owns enum commas. Counting a separator after an empty {} as its trailing comma removes required syntax.
     readability-trailing-comma.SingleLineCommaPolicy: Ignore
     readability-identifier-length.MinimumVariableNameLength: 2

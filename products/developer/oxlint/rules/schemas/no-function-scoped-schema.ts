@@ -15,6 +15,7 @@ const SUSPENDED = /\b(?:this|yield|await)\b/u;
 const noFunctionScopedSchema = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report a schema compiled on every call though it reads nothing from its function', recommended: 'recommended' },
         messages: {
             rebuilt: '`{{name}}` reads nothing from its function and compiles again on each call, declare it at module scope',
         },

@@ -1,6 +1,11 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: pythonlang
 severity: error
+utils:
+    attribute-iteration:
+        kind: for_in_clause
+        all:
+            - has: { field: right, kind: attribute, has: { field: attribute, regex: '^enum_items(_static(_ui)?)?$' } }
+            - has: { field: left, kind: identifier, pattern: $I }
 rule:
     kind: tuple
     pattern: $ITEM
@@ -10,7 +15,5 @@ rule:
     inside:
         kind: 'generator_expression, list_comprehension, set_comprehension'
         field: body
-        has:
-            kind: for_in_clause
-            matches: { python-attribute-iteration: { target: { kind: identifier, pattern: $I }, attribute: { regex: '^enum_items(_static(_ui)?)?$' } } }
+        has: { kind: for_in_clause, matches: attribute-iteration }
 message: '`$ITEM` drops `$I.value`, and Blender numbers each item by position, build `($I.identifier, $I.name, $I.description, $I.icon, $I.value)`'

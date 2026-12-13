@@ -4,11 +4,11 @@ from textwrap import dedent
 
 import pytest
 
-from rasm.refurb.faults import ErrorMisusedExpressionError
+from rasm.refurb.faults import ErrorMisusedExpression
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorMisusedExpressionError,)
+RULES = (ErrorMisusedExpression,)
 CASES = frozendict(
     error_types=dedent("""\
         from collections.abc import AsyncGenerator

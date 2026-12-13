@@ -22,7 +22,7 @@ const defineRule = <const M extends RuleMessages, P extends Schema.Top & { reado
     const messages = stylelint.utils.ruleMessages(spec.name, spec.messages);
     const decodePrimary = Schema.decodeUnknownOption(spec.primary);
     const decodeSecondary = Schema.decodeUnknownOption(Schema.Struct(spec.secondary));
-    const secondaryKeys = { severity: [() => true], ...Record.map(spec.secondary, () => [() => true]) };
+    const secondaryKeys = Record.map(spec.secondary, () => [() => true]);
 
     const rule: Rule = Object.assign(
         (primary: unknown, secondary: unknown, context: RuleContext) => {

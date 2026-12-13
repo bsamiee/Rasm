@@ -34,10 +34,6 @@ name       = "macro_alias_exported"
 crate-type = ["lib"]
 
 [[example]]
-name = "macro_matching"
-path = "expansions/macro_matching.rs"
-
-[[example]]
 name       = "manual_path_is_empty_no_std"
 crate-type = ["lib"]
 
@@ -56,6 +52,10 @@ crate-type = ["lib"]
 [[example]]
 name = "orphan_module_target"
 path = "examples/orphan_module_target/suite.rs"
+
+[[example]]
+name = "pattern_matching"
+path = "expansions/pattern_matching.rs"
 
 [[example]]
 name       = "reexported_dependency"

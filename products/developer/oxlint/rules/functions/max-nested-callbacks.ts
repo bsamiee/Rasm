@@ -17,6 +17,7 @@ const isSuite = (callee: ESTree.Node): boolean =>
 const maxNestedCallbacks = defineRule({
     meta: {
         type: 'suggestion',
+        docs: { description: 'Bound callback nesting depth', recommended: 'recommended' },
         messages: { nested: 'Callback {{depth}} levels deep, restate the steps as one pipeline or generator, at most {{max}}' },
         schema: [{ type: 'integer', minimum: 1 }],
         defaultOptions: [3],

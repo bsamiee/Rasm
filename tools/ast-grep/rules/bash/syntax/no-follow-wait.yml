@@ -1,4 +1,3 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: bash
 severity: error
 utils:
@@ -33,4 +32,4 @@ rule:
         - has: { matches: reader, follows: { stopBy: end, pattern: $FOLLOWER } }
 labels:
     FOLLOWER: { style: primary }
-message: '`$FOLLOWER` keeps following file changes after its pipeline reader exits, poll finite reads in a loop with an attempt or time limit'
+message: '`$FOLLOWER` keeps following file changes after its pipeline reader exits, start the follower as a `coproc`, read `<&"${<name>[0]}"` under a time limit (`timeout <s> grep -m 1`, `read -t <s>`), and `kill "${<name>_PID}"` when the read returns'

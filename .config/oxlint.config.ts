@@ -1,4 +1,4 @@
-import recommended from '@rasm/oxlint/configs/recommended.config';
+import premierepro from '@adobe/eslint-plugin-premierepro';
 import strict from '@rasm/oxlint/configs/strict.config';
 import { defineConfig } from 'oxlint';
 
@@ -7,7 +7,7 @@ import { defineConfig } from 'oxlint';
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
     jsPlugins: ['@adobe/eslint-plugin-premierepro'],
-    extends: [recommended],
+    extends: [strict],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
 
@@ -16,15 +16,11 @@ export default defineConfig({
     rules: {
         // --- [ADOBE_PREMIEREPRO]
 
-        '@adobe/premierepro/no-action-scope-escape': 'error',
-        '@adobe/premierepro/no-async-in-empty-selection': 'error',
-        '@adobe/premierepro/no-async-in-execute-transaction': 'error',
-        '@adobe/premierepro/no-async-in-locked-access': 'error',
-        '@adobe/premierepro/no-empty-selection-escape': 'error',
-        '@adobe/premierepro/prefer-locked-access-wrapper': 'error',
-        '@adobe/premierepro/prefer-undo-string': 'error',
-        '@adobe/premierepro/require-action-lock-scope': 'error',
-        '@adobe/premierepro/require-execute-transaction': 'error',
+        ...Object.fromEntries(
+            Object.entries(premierepro.rules)
+                .filter(([, { meta }]) => meta.docs?.requiresTypeChecking !== true)
+                .map(([name]) => [`@adobe/premierepro/${name}`, 'error']),
+        ),
 
         // --- [EFFECTTSGO]
 
@@ -46,7 +42,7 @@ export default defineConfig({
         'func-names': ['error', 'as-needed', { generators: 'never' }],
         'id-length': 'off',
         'max-classes-per-file': 'off',
-        'max-depth': ['error', { max: 3 }],
+        'max-depth': 'off',
         'max-lines': 'off',
         'max-lines-per-function': 'off',
         'max-nested-callbacks': 'off',
@@ -176,6 +172,7 @@ export default defineConfig({
         'no-use-before-define': ['error', { functions: false, classes: false, variables: false }],
         'no-warning-comments': ['error', { terms: ['@ts-expect-error', '@ts-ignore', '@ts-nocheck', 'eslint-disable', 'oxlint-disable'] }],
         'one-var': ['error', 'never'],
+        'prefer-promise-reject-errors': 'off',
         'sort-imports': 'off',
         'sort-keys': 'off',
 
@@ -310,8 +307,7 @@ export default defineConfig({
         },
         { files: ['**/*.config.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
         { files: ['**/version-actions.ts'], rules: { 'rasm/single-export': 'off' } },
-        { files: ['**/*.worker.ts'], rules: { 'unicorn/require-post-message-target-origin': 'off' } },
-        { files: ['**/documents/pdf/worker/runner.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off' } },
+        { files: ['**/*.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'rasm/no-reexport': 'off' } },
         { files: ['**/*.test-d.ts'], rules: { 'no-warning-comments': 'off' } },
         {
@@ -381,16 +377,6 @@ export default defineConfig({
         {
             files: ['**/tools/ast-grep/grammars/*.js'],
             rules: { 'no-underscore-dangle': 'off' },
-        },
-        {
-            files: [
-                '**/libs/typescript/{web,graphics/color,data/search,typography/metrics}/**/*.ts',
-                '**/products/{apps/chrome,web,developer/stylelint,developer/oxlint}/**/*.ts',
-                '**/tests/support/typescript/playwright/**/*.ts',
-                '**/tests/libs/typescript/web/**/*.ts',
-                '**/tests/products/{apps/chrome,developer/{oxlint,stylelint}}/**/*.ts',
-            ],
-            rules: strict.rules,
         },
     ],
 });

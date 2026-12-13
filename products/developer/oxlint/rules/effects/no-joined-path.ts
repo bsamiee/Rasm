@@ -24,6 +24,7 @@ const joined = (use: ESTree.Node): readonly ESTree.Node[] => {
 const noJoinedPath = defineRule({
     meta: {
         type: 'problem',
+        docs: { description: 'Report file paths and URLs built from text', recommended: 'recommended' },
         messages: {
             url: 'A file URL built from text leaves reserved characters unescaped, call `pathToFileURL` or `fileURLToPath`, or `toFileUrl` and `fromFileUrl` of `Path.Path`',
             path: 'A path joined with `/` text ignores the host separator, call `join` of `node:path` or `Path.Path`',

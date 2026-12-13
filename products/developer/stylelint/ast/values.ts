@@ -1,16 +1,10 @@
 import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, isTokenNode, parseListOfComponentValues, type SimpleBlockNode, sourceIndices, type TokenNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenColon, isTokenComma, isTokenDelim, isTokenIdent, isTokenSemicolon, tokenize, TokenType } from '@csstools/css-tokenizer';
-import { Array, Chunk, Filter, Option, Predicate, type Record, Result, Schema } from 'effect';
+import { isMediaConditionList, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
+import type { Lexer } from 'css-tree';
+import { Array, Chunk, Filter, Match, Option, Predicate, type Record, Result, Schema } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface CssLexer {
-    readonly matchType: (type: string, value: string) => { readonly error: unknown };
-    readonly matchProperty: (property: string, value: string) => { readonly error: unknown };
-    readonly dump: () => { readonly types?: Record.ReadonlyRecord<string, string> };
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,7 +41,7 @@ const splitComma = (items: readonly ComponentValue[]): readonly (readonly Compon
 
 const args = (fn: FunctionNode): readonly (readonly ComponentValue[])[] => splitComma(fn.value);
 
-const span = (node: ComponentValue): { readonly start: number; readonly end: number } => {
+const span = (node: { tokens: () => CSSToken[] }): { readonly start: number; readonly end: number } => {
     const [start, end] = sourceIndices(node);
     return { start, end: end + 1 };
 };
@@ -101,6 +95,20 @@ const styleQueryReads = (nodes: readonly ComponentValue[], options: { readonly r
         }),
     );
 
+const parenTokens = (fn: FunctionNode): CSSToken[] => [[TokenType.OpenParen, '(', fn.name[3], fn.name[3], undefined], ...fn.value.flatMap((part) => part.tokens()), [TokenType.CloseParen, ')', fn.endToken[2], fn.endToken[3], undefined]];
+
+const collectMediaFeatures: (node: unknown) => readonly MediaFeature[] = Match.type<unknown>().pipe(
+    Match.when(isMediaFeature, (feature) => [feature]),
+    Match.when(isMediaConditionList, (list) => [...collectMediaFeatures(list.leading), ...list.list.flatMap((item) => collectMediaFeatures(item.media))]),
+    Match.when(
+        (item: unknown): item is { readonly media: unknown } => Predicate.isObject(item) && 'media' in item && item['media'] !== undefined,
+        ({ media }) => collectMediaFeatures(media),
+    ),
+    Match.orElse(Array.empty<MediaFeature>),
+);
+
+const mediaFeatures = (queries: readonly MediaQuery[]): readonly MediaFeature[] => queries.flatMap((query) => (isMediaQueryInvalid(query) ? [] : collectMediaFeatures(query)));
+
 const varReads = (nodes: readonly ComponentValue[], options?: { readonly includeGuarded?: boolean }): readonly { readonly name: string; readonly start: number; readonly end: number }[] =>
     collect(nodes, (node) => (isFunctionNode(node) ? (VAR_FN_HANDLERS[node.getName().toLowerCase()]?.(node, { rangeOnly: false, includeGuarded: options?.includeGuarded ?? false }) ?? {}) : {}));
 
@@ -110,7 +118,6 @@ const Values = {
     PatternStringSchema,
     PatternSchema: Schema.Union([PatternStringSchema, Schema.instanceOf(RegExp)]),
     tokenize: (css: string): CSSToken[] => tokenize({ css }),
-    parenTokens: (fn: FunctionNode, innerTokens: readonly CSSToken[] = fn.value.flatMap((part) => part.tokens())): CSSToken[] => [[TokenType.OpenParen, '(', fn.name[3], fn.name[3], undefined], ...innerTokens, [TokenType.CloseParen, ')', fn.endToken[2], fn.endToken[3], undefined]],
     parse,
     parseDecl,
     parseParams: (atRule: AtRule): readonly ComponentValue[] => atRuleParamCache.getOrInsertComputed(atRule, (target) => parse(target.params)),
@@ -123,6 +130,9 @@ const Values = {
             splitByToken(fn.value, isTokenSemicolon),
             Filter.fromPredicateOption((branch) => Array.findFirstIndex(branch, isColon).pipe(Option.map((i) => ({ condition: branch.slice(0, i), value: branch.slice(i + 1) })))),
         ),
+    mediaFeatures,
+    mediaQueries: (node: FunctionNode | SimpleBlockNode): readonly MediaQuery[] =>
+        isFunctionNode(node) ? Option.liftPredicate(parseFromTokens(node.value.flatMap((part) => part.tokens())), (queries) => mediaFeatures(queries).length > 0).pipe(Option.getOrElse(() => parseFromTokens(parenTokens(node)))) : parseFromTokens(node.tokens()),
     varReads,
     styleReads: (nodes: readonly ComponentValue[], options?: { readonly rangeOnly?: boolean; readonly includeGuarded?: boolean }): readonly { readonly name: string; readonly start: number; readonly end: number }[] =>
         collect(nodes, (node) => (isFunctionNode(node) && node.getName().toLowerCase() === 'style' ? { emit: styleQueryReads(node.value, { rangeOnly: options?.rangeOnly ?? false, includeGuarded: options?.includeGuarded ?? false }), recurse: false } : {})),
@@ -138,8 +148,7 @@ const Values = {
         const matchers = patterns.map((pattern): Predicate.Predicate<string> => (pattern instanceof RegExp ? (s) => pattern.test(s) : Option.match(Option.flatMap(parseRegexString(pattern), Result.getSuccess), { onNone: () => (s) => s === pattern, onSome: (re) => (s) => re.test(s) })));
         return matchers.length === 0 ? () => false : (input) => matchers.some((match) => match(input));
     },
-    lexer: (result: PostcssResult): Option.Option<CssLexer> =>
-        Option.liftPredicate(result.stylelint.lexer, (value): value is CssLexer => Predicate.isObject(value) && 'matchType' in value && Predicate.isFunction(value['matchType']) && 'matchProperty' in value && Predicate.isFunction(value['matchProperty']) && 'dump' in value && Predicate.isFunction(value['dump'])),
+    lexer: (result: PostcssResult): Option.Option<Lexer> => Option.liftPredicate(result.stylelint.lexer, (value): value is Lexer => Predicate.isObject(value) && 'matchType' in value && Predicate.isFunction(value['matchType'])),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

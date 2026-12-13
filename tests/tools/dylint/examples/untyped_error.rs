@@ -8,7 +8,9 @@
         empty_string_default,
         forwarding_function,
         single_impl_trait,
+        statement_control_flow,
         stringified_error,
+        type_alias,
         reason = "these lints fire incidentally here and are exercised by their own fixtures"
     )
 )]

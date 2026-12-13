@@ -1,5 +1,5 @@
 #![feature(error_generic_member_access)]
-#![cfg_attr(dylint_lib = "rasm_lints", allow(stringified_error, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(dylint_lib = "rasm_lints", allow(stringified_error, type_alias, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
 use core::error::{Error, Request, request_value};
 use core::fmt;

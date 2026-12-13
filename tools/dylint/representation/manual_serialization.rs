@@ -4,7 +4,7 @@ use clippy_utils::res::MaybeDef as _;
 use clippy_utils::source::snippet;
 use clippy_utils::ty::same_type_modulo_regions;
 use clippy_utils::{expr_or_init, fn_def_id, peel_hir_expr_while, sym};
-use rustc_data_structures::fx::{FxHashMap, FxHashSet};
+use rustc_data_structures::fx::FxHashSet;
 use rustc_errors::Diag;
 use rustc_hir::def_id::DefId;
 use rustc_hir::{Expr, ExprKind, MatchSource};
@@ -12,27 +12,34 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
 
-use crate::{expanded_externally, impl_owner, item_path, paths, result_parts, signature};
+use crate::{expanded_externally, impl_owner, item_path, path, paths, result_parts, signature};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
-    wrappers: FxHashMap<DefId, DefId>,
+    serialize: Option<DefId>,
     serializers: FxHashSet<DefId>,
 }
 
 lint!(Pass; MANUAL_SERIALIZATION: "serialized text passed to a constructor with a counterpart that serializes the value itself");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
-        let direct = paths(tcx, PathNS::Value, &["rmcp::model::ContentBlock::json"]);
-        Self {
-            wrappers: paths(tcx, PathNS::Value, &["rmcp::model::ContentBlock::text"])
-                .into_iter()
-                .filter_map(|wrapper| Some((wrapper, *direct.iter().find(|direct| direct.krate == wrapper.krate)?)))
-                .collect(),
-            serializers: paths(tcx, PathNS::Value, &["serde_json::to_string"]),
-        }
+    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self { Self { serialize: path(tcx, PathNS::Type, "serde::ser::Serialize"), serializers: paths(tcx, PathNS::Value, &["serde_json::to_string"]) } }
+
+    fn counterpart(&self, cx: &LateContext<'_>, wrapper: DefId) -> Option<DefId> {
+        let tcx = cx.tcx;
+        let (serialize, output) = (self.serialize?, signature(tcx, wrapper).output());
+        let owner = tcx.inherent_impl_of_assoc(wrapper).and_then(|_| impl_owner(tcx, wrapper)?.ty_adt_def())?;
+        tcx.inherent_impls(owner.did())
+            .iter()
+            .flat_map(|&implementation| tcx.associated_items(implementation).in_definition_order())
+            .filter(|item| item.is_fn() && item.def_id != wrapper)
+            .map(|item| item.def_id)
+            .find(|&candidate| {
+                let returned = signature(tcx, candidate).output();
+                tcx.predicates_of(candidate).predicates.iter().filter_map(|(clause, _)| clause.as_trait_clause()).any(|bound| bound.def_id() == serialize && bound.self_ty().skip_binder().is_ty_param())
+                    && (same_type_modulo_regions(returned, output) || result_parts(cx, returned).is_some_and(|(ok, _)| same_type_modulo_regions(ok, output)))
+            })
     }
 }
 
@@ -58,24 +65,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     _ => None,
                 }
             });
-            if let ExprKind::Call(_, [operand]) = value.kind
-                && let Some(serializer) = fn_def_id(cx, value).filter(|serializer| serializers.contains(serializer))
-            {
-                Some((serializer, value, operand))
-            } else {
-                None
+            match value.kind {
+                ExprKind::Call(_, [operand]) => fn_def_id(cx, value).filter(|serializer| serializers.contains(serializer)).map(|serializer| (serializer, value, operand)),
+                _ => None,
             }
         }
 
         if let ExprKind::Call(_, arguments) | ExprKind::MethodCall(_, _, arguments, _) = expr.kind
             && !expanded_externally(cx, expr.span)
             && let Some(wrapper) = fn_def_id(cx, expr)
-            && let Some(direct) = self.wrappers.get(&wrapper)
             && let Some((serializer, serialized, value)) = arguments.iter().find_map(|argument| serialized(cx, argument, &self.serializers))
+            && let Some(direct) = self.counterpart(cx, wrapper)
         {
-            let returned = signature(cx.tcx, *direct).output();
+            let returned = signature(cx.tcx, direct).output();
             let retyped = !same_type_modulo_regions(signature(cx.tcx, wrapper).output(), returned);
-            let (wrapper, direct, returned) = with_forced_trimmed_paths!((item_path(cx, wrapper), item_path(cx, *direct), returned.to_string()));
+            let (wrapper, direct, returned) = with_forced_trimmed_paths!((item_path(cx, wrapper), item_path(cx, direct), returned.to_string()));
             let value = snippet(cx, value.span, "..");
             span_lint_hir_and_then(cx, MANUAL_SERIALIZATION, expr.hir_id, expr.span, format!("`{wrapper}` receives text from `{}`", cx.tcx.def_path_str(serializer)), |diag| {
                 retyped

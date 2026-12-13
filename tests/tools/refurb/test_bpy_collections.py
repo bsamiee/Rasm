@@ -1,6 +1,7 @@
 """RASM105: type tests against RNA collection structs, which no `bpy_prop_collection` value matches, typed as Blender's Python 3.13 runs them."""
 
 from collections.abc import Callable
+from functools import reduce
 from sys import getrecursionlimit
 from textwrap import dedent
 
@@ -8,11 +9,11 @@ from mypy.nodes import ARG_POS, Block, CallExpr, ClassDef, Expression, NameExpr,
 import pytest
 lazy from refurb.error import Error
 
-from rasm.refurb.bpy_collections import check, ErrorCollectionTypeTestError
+from rasm.refurb.bpy_collections import check, ErrorCollectionTypeTest
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorCollectionTypeTestError,)
+RULES = (ErrorCollectionTypeTest,)
 CASES = frozendict(
     tested=dedent("""\
         import bpy
@@ -52,17 +53,18 @@ def test_a_type_test_naming_a_collection_struct_reports_where_its_owner_or_the_c
 )
 def test_collection_references_past_the_recursion_limit_each_report(combined: Callable[[Expression, Expression], Expression]) -> None:
     """A type test nesting the struct twice Python's recursion limit deep reports every reference."""
-    declarations = [ClassDef(name, Block([])) for name in ("ObjectModifiers", "bpy_prop_collection", "bpy_struct")]
-    for declaration in declarations:
-        declaration.fullname = f"bpy.types.{declaration.name}"
-    owners = [TypeInfo(SymbolTable(), declaration, "bpy.types") for declaration in declarations]
+
+    def declared(name: str) -> TypeInfo:
+        declaration = ClassDef(name, Block([]))
+        declaration.fullname = f"bpy.types.{name}"
+        return TypeInfo(SymbolTable(), declaration, "bpy.types")
+
+    owners = [declared(name) for name in ("ObjectModifiers", "bpy_prop_collection", "bpy_struct")]
     owners[0].mro = owners
     reference = NameExpr(owners[0].name)
     reference.node = owners[0]
     depth = getrecursionlimit() * 2
-    tested = combined(reference, reference)
-    for _ in range(1, depth):
-        tested = combined(tested, reference)
+    tested = reduce(lambda tested, _: combined(tested, reference), range(1, depth), combined(reference, reference))
     callee = NameExpr("isinstance")
     callee.fullname = "builtins.isinstance"
     errors: list[Error] = []

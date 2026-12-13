@@ -82,10 +82,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
 
     fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) {
         self.captures.remove(&cx.tcx.hir_body_owner_def_id(body.id()));
-        for (node, span, name) in self.locals.remove(&body.id()).into_iter().flat_map(FxIndexMap::into_values) {
+        self.locals.remove(&body.id()).into_iter().flat_map(FxIndexMap::into_values).for_each(|(node, span, name)| {
             span_lint_hir_and_then(cx, NEEDLESS_CELL, node, span, format!("`{name}` uses `Cell` only to access and replace a copyable value"), |diag| {
-                diag.help(format!("bind the value with `let mut {name}`, use reads and assignment, and use `core::mem::replace` or `core::mem::take` for returned old values"));
+                diag.help("thread the value through `fold`/`scan`/`try_fold` in place of the cell");
             });
-        }
+        });
     }
 }

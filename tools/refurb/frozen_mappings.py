@@ -10,7 +10,7 @@ from ._findings import RasmError
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorLiteralMappingProxyError(RasmError):
+class ErrorLiteralMappingProxy(RasmError):
     """Literal mapping wrapped in `types.MappingProxyType` on Python 3.15, where `frozendict` holds it with no backing dictionary.
 
     Bad:
@@ -39,11 +39,11 @@ def check(node: CallExpr, errors: list[Error], settings: Settings) -> None:
         case CallExpr(callee=RefExpr(fullname=name), args=[DictExpr() | DictionaryComprehension()], arg_kinds=[ArgKind.ARG_POS]) if (
             name == "types.MappingProxyType" and settings.get_python_version() >= (3, 15)
         ):
-            errors.append(ErrorLiteralMappingProxyError.from_node(node, "Write `frozendict(<mapping>)`"))
+            errors.append(ErrorLiteralMappingProxy.from_node(node, "Write `frozendict(<mapping>)`"))
         case _:
             pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorLiteralMappingProxyError", "check")
+__all__ = ("ErrorLiteralMappingProxy", "check")

@@ -1,6 +1,5 @@
 """`Result` errors typed as `str`, `Exception`, or `BaseException`, and values iterated while they can hold `Nothing` or `Error`."""
 
-from collections import defaultdict
 from functools import cache
 from itertools import chain, repeat
 
@@ -35,11 +34,9 @@ from mypy.types import AnyType, CallableType, flatten_nested_unions, FunctionLik
 
 from refurb.checks.common import get_mypy_type, stringify
 from refurb.error import Error
-from refurb.settings import Settings
-from refurb.visitor import RefurbVisitor
 
 from ._findings import fullname, RasmError
-from ._loops import Traverser
+from ._loops import Collected
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -49,7 +46,7 @@ _REJECTED = frozenset(map(fullname, (str, Exception, BaseException)))
 # --- [ERRORS] ---------------------------------------------------------------------------
 
 
-class ErrorMisusedExpressionError(RasmError):
+class ErrorMisusedExpression(RasmError):
     """`Result` error typed as `str`, `Exception`, or `BaseException` in place of the package fault, or a value iterated while it can hold `Nothing` or `Error` in place of a read through its members.
 
     Bad:
@@ -73,61 +70,6 @@ class ErrorMisusedExpressionError(RasmError):
 
     code = 101
     categories = ("expression",)
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
-class _Walk(RefurbVisitor, Traverser):
-    """Iterated operands of one module, each with the type refurb resolves for it."""
-
-    def __init__(self) -> None:
-        """Registers the operand reader on every construct that iterates."""
-        super().__init__(defaultdict(list, {kind: [self.record] for kind in (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr)}), Settings())
-        self.operands: dict[Expression, Type] = {}
-
-    def record(self, node: Node, _errors: list[Error]) -> None:
-        """Holds the operands one construct iterates, a call's being each argument its matched signature takes as an iterable."""
-        match node:
-            case StarExpr(expr=sequence):
-                self.operands[sequence] = _typed(sequence)
-            case ForStmt(index=target, expr=sequence, is_async=False):
-                self.operands.update(((sequence, found := _typed(sequence)), *_unpacked(target, _element(found))))
-            case GeneratorExpr(indices=targets, sequences=sequences, is_async=asynchronous) | DictionaryComprehension(indices=targets, sequences=sequences, is_async=asynchronous):
-                self.operands.update(
-                    chain.from_iterable(
-                        ((sequence, found := _typed(sequence)), *_unpacked(target, _element(found))) for target, sequence, waited in zip(targets, sequences, asynchronous) if not waited
-                    )
-                )
-            case AssignmentStmt(lvalues=targets, rvalue=value):
-                self.operands.update(chain.from_iterable(map(_unpacked, targets, repeat(value))))
-            case ComparisonExpr(operators=operators, operands=[_, *rights]):
-                self.operands.update((right, _typed(right)) for operator, right in zip(operators, rights) if operator in {"in", "not in"})
-            case CallExpr(args=arguments, arg_kinds=kinds, arg_names=names, callee=callee) if any(map(_held, actuals := tuple(map(_typed, arguments)))):
-                selected = next(
-                    (
-                        formals
-                        for signature in _called(callee)
-                        for mapped in (map_actuals_to_formals(kinds, names, signature.arg_kinds, signature.arg_names, actuals.__getitem__),)
-                        if sorted(chain.from_iterable(mapped)) == list(range(len(actuals))) and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
-                        for formals in (
-                            {
-                                index: tuple(member for member in map(get_proper_type, flatten_nested_unions([erase_typevars(formal)])) if is_subtype(actuals[index], member))
-                                for indices, formal in zip(mapped, signature.arg_types)
-                                for index in indices
-                            },
-                        )
-                        if all(formals.values())
-                    ),
-                    {},
-                )
-                self.operands.update(
-                    (argument, actual)
-                    for index, (argument, actual, kind) in enumerate(zip(arguments, actuals, kinds))
-                    if kind is ArgKind.ARG_STAR or (index in selected and all(isinstance(member, Instance) and _iterating(member.type) for member in selected[index]))
-                )
-            case _:
-                pass
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -182,17 +124,6 @@ def _element(found: Type, /) -> Type:
             return AnyType(TypeOfAny.special_form)
 
 
-def _called(callee: Expression, /) -> list[CallableType]:
-    """Signatures a callee resolves to: a class's constructor, or a function refurb's `get_mypy_type` resolves, an overload set and a decorated function included."""
-    match callee, get_mypy_type(callee):
-        case _, TypeInfo() as info if isinstance(called := type_object_type(info), FunctionLike):
-            return called.items
-        case (_, Type() as found) | (RefExpr(node=OverloadedFuncDef(type=Type() as found) | Decorator(type=Type() as found)), _) if isinstance(called := get_proper_type(found), FunctionLike):
-            return called.items
-        case _:
-            return []
-
-
 def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[Expression, Type], ...]:
     operand, found = (source, _typed(source)) if isinstance(source, Expression) else (target, source)
     match target, source if isinstance(source, TupleExpr | ListExpr) else get_proper_type(found):
@@ -206,6 +137,61 @@ def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[E
             return ()
 
 
+def _operands(node: Node, /) -> tuple[tuple[Expression, Type], ...]:
+    """Operands one construct iterates, each with its type, a call's being each argument its matched signature takes as an iterable, a class's constructor or the function, overload set, or decorated function the callee resolves to."""
+    match node:
+        case StarExpr(expr=sequence):
+            return ((sequence, _typed(sequence)),)
+        case ForStmt(index=target, expr=sequence, is_async=False):
+            return ((sequence, found := _typed(sequence)), *_unpacked(target, _element(found)))
+        case GeneratorExpr(indices=targets, sequences=sequences, is_async=asynchronous) | DictionaryComprehension(indices=targets, sequences=sequences, is_async=asynchronous):
+            return tuple(
+                chain.from_iterable(((sequence, found := _typed(sequence)), *_unpacked(target, _element(found))) for target, sequence, waited in zip(targets, sequences, asynchronous) if not waited)
+            )
+        case AssignmentStmt(lvalues=targets, rvalue=value):
+            return tuple(chain.from_iterable(map(_unpacked, targets, repeat(value))))
+        case ComparisonExpr(operators=operators, operands=[_, *rights]):
+            return tuple((right, _typed(right)) for operator, right in zip(operators, rights) if operator in {"in", "not in"})
+        case CallExpr(args=arguments, arg_kinds=kinds, arg_names=names, callee=callee) if any(map(_held, actuals := tuple(map(_typed, arguments)))):
+            resolved = get_mypy_type(callee)
+            signatures = next(
+                (
+                    made.items
+                    for made in (
+                        *((type_object_type(resolved),) if isinstance(resolved, TypeInfo) else ()),
+                        *((get_proper_type(resolved),) if isinstance(resolved, Type) else ()),
+                        *((get_proper_type(callee.node.type),) if isinstance(callee, RefExpr) and isinstance(callee.node, OverloadedFuncDef | Decorator) and isinstance(callee.node.type, Type) else ()),
+                    )
+                    if isinstance(made, FunctionLike)
+                ),
+                [],
+            )
+            selected = next(
+                (
+                    formals
+                    for signature in signatures
+                    for mapped in (map_actuals_to_formals(kinds, names, signature.arg_kinds, signature.arg_names, actuals.__getitem__),)
+                    if sorted(chain.from_iterable(mapped)) == list(range(len(actuals))) and all(indices or not kind.is_required() for indices, kind in zip(mapped, signature.arg_kinds))
+                    for formals in (
+                        {
+                            index: tuple(member for member in map(get_proper_type, flatten_nested_unions([erase_typevars(formal)])) if is_subtype(actuals[index], member))
+                            for indices, formal in zip(mapped, signature.arg_types)
+                            for index in indices
+                        },
+                    )
+                    if all(formals.values())
+                ),
+                {},
+            )
+            return tuple(
+                (argument, actual)
+                for index, (argument, actual, kind) in enumerate(zip(arguments, actuals, kinds))
+                if kind is ArgKind.ARG_STAR or (index in selected and all(isinstance(member, Instance) and _iterating(member.type) for member in selected[index]))
+            )
+        case _:
+            return ()
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
@@ -214,11 +200,10 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
     A coroutine declares the result its awaitable returns, a type alias the type it names.
     """
-    walk = _Walk()
-    walk.accept(node)
+    operands = dict(chain.from_iterable(map(_operands, Collected(node, (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr)).nodes)))
     errors.extend((
         *(
-            ErrorMisusedExpressionError.from_node(declaration, f"`{declaration.name}` declares `{untyped.name}` as `Result` error type, declare the package fault type")
+            ErrorMisusedExpression.from_node(declaration, f"`{declaration.name}` declares `{untyped.name}` as `Result` error type, declare the package fault type")
             for _, symbol, _ in node.local_definitions()
             for definition in ((*symbol.node.items, symbol.node.impl) if isinstance(symbol.node, OverloadedFuncDef) else (symbol.node,))
             for declaration in (definition.func if isinstance(definition, Decorator) else definition,)
@@ -226,8 +211,8 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             for untyped in _faults(declaration)
         ),
         *(
-            ErrorMisusedExpressionError.from_node(operand, f"`{stringify(operand)}` can hold `{info.name}`, whose iteration raises `EffectError`, read the value through its members or a pattern")
-            for operand, found in walk.operands.items()
+            ErrorMisusedExpression.from_node(operand, f"`{stringify(operand)}` can hold `{info.name}`, whose iteration raises `EffectError`, read the value through its members or a pattern")
+            for operand, found in operands.items()
             for info in _held(found)[:1]
         ),
     ))
@@ -235,4 +220,4 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("ErrorMisusedExpressionError", "check")
+__all__ = ("ErrorMisusedExpression", "check")

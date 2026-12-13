@@ -1,6 +1,5 @@
 import { resolveRule } from '@nx/conformance/resolve-rule';
 import { DependencyType } from '@nx/devkit';
-import rule from '@rasm/conformance/boundaries/rule';
 import { assert, describe, expect, it } from 'vitest';
 import { reported } from '#/workspace';
 
@@ -13,6 +12,11 @@ const LAYERS = {
     },
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const { data: resolved, error: unresolved } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
+assert(resolved !== null, String(unresolved));
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('boundaries', () => {
@@ -22,11 +26,8 @@ describe('boundaries', () => {
             { sourceProject: 'edge', message: 'A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs" (found "app")' },
             { sourceProject: 'other', file: 'products/apps/other/index.ts', message: 'A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")' },
         ];
-        const { data, error } = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
-        assert(data !== null, String(error));
-
         const violations = await reported(
-            data.ruleModule,
+            resolved.ruleModule,
             LAYERS,
         )({
             projects: {
@@ -56,7 +57,7 @@ describe('boundaries', () => {
             { sourceProject: 'other', file: 'products/apps/other/entry.ts', message: 'A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")' },
         ];
 
-        const violations = await reported(rule, {
+        const violations = await reported(resolved.ruleModule, {
             layers: {
                 'libs/': { dependsOn: ['libs/'] },
                 'products/': { dependsOn: ['libs/', 'products/shared/'], scoped: true },
@@ -83,7 +84,7 @@ describe('boundaries', () => {
         ];
 
         const violations = await reported(
-            rule,
+            resolved.ruleModule,
             LAYERS,
         )({
             projects: {
@@ -112,7 +113,7 @@ describe('boundaries', () => {
             },
         ];
 
-        const violations = await reported(rule, {
+        const violations = await reported(resolved.ruleModule, {
             layers: {
                 libs: { dependsOn: ['libs'] },
                 'libs/swift/ui': { dependsOn: ['libs'], notDependsOn: ['libs/swift/macos/PrivateSPI'] },
@@ -139,7 +140,7 @@ describe('boundaries', () => {
             { sourceProject: 'solo', file: 'libs/solo/entry.ts', message: 'A project tagged with "restricted" can only depend on projects with tags: "allowed" (found "core")' },
         ];
 
-        const violations = await reported(rule, {
+        const violations = await reported(resolved.ruleModule, {
             layers: {
                 libs: { dependsOn: ['libs'] },
                 'libs/leaf': { dependsOn: [] },

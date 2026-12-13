@@ -7,6 +7,7 @@
         empty_string_default,
         forwarding_function,
         single_reader,
+        statement_control_flow,
         untyped_error,
         reason = "these lints fire incidentally here and are exercised by their own fixtures"
     )

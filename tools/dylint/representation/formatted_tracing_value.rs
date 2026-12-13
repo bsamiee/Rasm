@@ -1,5 +1,4 @@
 use core::ops::ControlFlow;
-use std::rc::Rc;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::{macro_backtrace, matching_root_macro_call};
@@ -15,7 +14,7 @@ use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{Ty, TyCtxt};
 
-use crate::{Recorded, ReportedRenderings, associated_trait, is_text, record_rendering, suggest};
+use crate::{Recorded, Renderings, associated_trait, is_text, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,14 +27,14 @@ enum Rendering<'tcx> {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
-    recorded: Rc<Recorded>,
-    renderings: ReportedRenderings,
+    recorded: Recorded,
+    renderings: Renderings,
 }
 
 lint!(Pass; FORMATTED_TRACING_VALUE: "tracing events and spans recording values rendered to text in place of typed fields");
 
 impl Pass {
-    pub(crate) const fn new(_: TyCtxt<'_>, recorded: Rc<Recorded>, renderings: ReportedRenderings) -> Self { Self { recorded, renderings } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, renderings: Renderings) -> Self { Self { recorded: Recorded::new(tcx), renderings } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -73,7 +72,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
         span_lint_hir_and_then(cx, FORMATTED_TRACING_VALUE, expr.hir_id, span, message, |diag| {
             if matches!(rendering, Rendering::Formatted) {
-                record_rendering(cx, &self.renderings, value.hir_id);
+                self.renderings.record(cx, value.hir_id);
             }
             match rendering {
                 Rendering::Interpolated => {
