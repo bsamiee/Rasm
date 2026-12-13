@@ -1,30 +1,25 @@
 # [DUCKDB_BENCHMARKS]
 
-Benchmark specification for DuckDB SQL Rasm owns: the verdict that holds no suite today, the triggers that start one, the profile read in place of a suite, and the form a triggered suite takes.
+Benchmark guide for DuckDB SQL: when SQL earns a suite, the triggers that start one, the profile read in place of a suite, and the form a triggered suite takes. Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseline keys, the ledger, and hosts.
 
 ## [01]-[VERDICT]
 
-Rasm holds no DuckDB benchmark suite, and `tests/benchmarks/` gains no DuckDB case until a trigger in `[02]` fires:
-- Code: no `libs/` or `products/` project imports a DuckDB client, and `@rasm/database` dialects are ClickHouse, PostgreSQL, and SQLite
-- Script: `plugins/shared/github/skills/actions/scripts/runs.py`, a PEP 723 agent script, holds the one body of DuckDB SQL
-- Ceiling: `runs.py` reads at most `_LISTED = 1000` cached run records, and `prune` keeps that many files in `$XDG_CACHE_HOME/github-actions/<repo>`
-- Wall time: GitHub requests dominate a warm-cache `runs.py` run, and the in-process DuckDB phase is a minor share
-- Heredocs: skills `history`, `network`, `storage`, and `google` hold `duckdb` CLI heredocs with `<placeholder>` values an agent fills
-- Clients: Python `duckdb`, `@duckdb/node-api`, `@duckdb/duckdb-wasm`, and `DuckDB.NET.Data.Full` are catalog rows with no consumer, traced in `[05]`
-
-Benchmarks of engine work Rasm neither owns nor configures measure a DuckDB release, which DuckDB's own regression CI gates per pull request. Heredocs stay without benchmarks, as no importable query text exists for a case to load.
+DuckDB SQL earns a suite only when code a case can import runs it, at a size where the engine's time outweighs the caller's I/O:
+- Benchmarks of engine work the caller neither owns nor configures measure a DuckDB release, which DuckDB's own regression CI gates
+- Agent scripts with a capped input, and CLI heredocs with placeholder values, hold no query text a case can load
+- `tests/benchmarks/` gains no DuckDB case until a trigger in `[02]` fires
 
 ## [02]-[TRIGGERS]
 
 Each trigger names its evidence and the suite it starts:
-- `libs/` or `products/` code imports or references a DuckDB client of `[05]` -> host-language suite, one case per query
+- `libs/` or `products/` code imports a DuckDB client -> host-language suite, one case per query
 - `@rasm/database` gains a DuckDB dialect -> engine row beside `sqlite` and `pglite` in `libraries/data/database.bench.ts`
 - Rasm code sets `memory_limit`, `threads`, or `temp_directory`, or reads Parquet over `httpfs` -> spill, thread, and cache-state cases of `[04]`
-- `runs.py` moves into a library or product, or `_LISTED` rises -> cases over its `_TABLES` and `_SECTIONS` queries
-- Warm-cache `runs.py` spends more time in DuckDB than in GitHub requests -> same `runs.py` cases
+- Agent scripts holding DuckDB SQL move into a library or product, or their input cap rises -> cases over its queries
+- Warm-cache script runs spend more time in DuckDB than in its network or file I/O -> same cases
 - Heredoc SQL moves into a script or `.sql` file a caller loads -> cases over that file's queries
 
-Forge's `~/.duckdbrc` (threads, `LOAD spatial`, secrets) decides CLI start cost for every heredoc call, and Forge measures it with `hyperfine`, never a Rasm suite.
+CLI rc files (threads, extension loads, secrets) set start cost for every heredoc call, which the machine configuration measures with `hyperfine`, never a suite.
 
 ## [03]-[DIAGNOSIS]
 
@@ -53,7 +48,7 @@ Profile facts:
 - JSON groups metrics under `query`, `system`, `io`, `storage`, `planner`, `physical_planner`, and `optimizer`, with the plan under `operator`
 - Each operator holds `name`, `timing`, `intermediate_rows`, `intermediate_size_bytes`, and `extra_info` with its join condition
 - `BLOCKWISE_NL_JOIN` or `NESTED_LOOP_JOIN` on a join the caller intends as a lookup marks a non-equi condition to rewrite
-- `regexp_full_match` with a column pattern joins blockwise and compiles per row pair, as `_TABLES["jobs"]` CTE `priced` does
+- `regexp_full_match` with a column pattern joins blockwise and compiles its pattern per row pair
 
 ## [04]-[SUITE_FORM]
 
@@ -70,19 +65,19 @@ Form of a suite once a trigger fires, in the caller's language and its `tests/be
 - Spill: cases set `memory_limit` below the working set and a per-case `temp_directory`
 - Profiling: timed rounds run with profiling off, and one extra `no_output` run records metrics
 
-Metrics of the profiled run reach the ledger as finite `extra_info` values, which `Pytest.decode` gates as `ceiling`, or `zero-tolerance` at `0`:
+Metrics of the profiled run reach the `Suite` as finite `extra_info` values, each a row the gate's metric table gains before the first baseline:
 
-| [INDEX] | [METRIC]                        | [EXTRA_INFO]                      |
-| :-----: | :------------------------------ | :-------------------------------- |
-|  [01]   | `query.total_intermediate_rows` | `intermediate_rows`               |
-|  [02]   | `query.total_rows_scanned`      | `rows_scanned`                    |
-|  [03]   | `system.peak_buffer_memory`     | `peak_buffer_memory_bytes`        |
-|  [04]   | `system.total_bytes_spilled`    | `spilled_bytes`                   |
-|  [05]   | `system.peak_temp_dir_size`     | `peak_temp_dir_bytes`             |
-|  [06]   | `io.total_bytes_read`           | `read_bytes`, `os` cache state    |
-|  [07]   | Host footprint                  | `memory_footprint()` delta, bytes |
+| [INDEX] | [PROFILE_METRIC]                | [EXTRA_INFO]                   | [CLASS] |
+| :-----: | :------------------------------ | :----------------------------- | :------ |
+|  [01]   | `query.total_intermediate_rows` | `intermediate_rows`            | Exact   |
+|  [02]   | `query.total_rows_scanned`      | `rows_scanned`                 | Exact   |
+|  [03]   | `system.peak_buffer_memory`     | `buffer_peak_bytes`            | Sampled |
+|  [04]   | `system.total_bytes_spilled`    | `spilled_bytes`                | Sampled |
+|  [05]   | `system.peak_temp_dir_size`     | `temp_peak_bytes`              | Sampled |
+|  [06]   | `io.total_bytes_read`           | `read_bytes`, `os` cache state | Sampled |
+|  [07]   | Host footprint                  | `footprint_bytes`              | Sampled |
 
-`Pytest.decode` maps `stats.data` to `wall_ns` (`latency`), and `Suite.inferPolarity` reads each name, so names hold no `throughput` or `per second` token. `system.peak_buffer_memory` counts buffer manager allocations alone, so result materialization needs the host footprint.
+`Pytest.decode` maps `stats.data` to `wall_ns`, which gates under `paired` alone. `system.peak_buffer_memory` counts buffer manager allocations alone, so result materialization needs the host footprint.
 
 Case over a caller's query, timed with profiling off and profiled once:
 
@@ -105,7 +100,7 @@ def test_query(benchmark: BenchmarkFixture, database: duckdb.DuckDBPyConnection,
     database.execute("RESET enable_profiling")
     benchmark.extra_info |= {
         "intermediate_rows": profile.query.total_intermediate_rows,
-        "peak_buffer_memory_bytes": profile.system.peak_buffer_memory,
+        "buffer_peak_bytes": profile.system.peak_buffer_memory,
         "spilled_bytes": profile.system.total_bytes_spilled,
         "digest": digest_bytes(repr(rows).encode()),
     }
@@ -127,27 +122,3 @@ Anti-patterns beside the fix:
 |  [08]   | Cold and warm rounds in one series             | Separate cache-state cases                          |
 |  [09]   | CLI process per sample                         | In-process client, new instance per `instance` case |
 |  [10]   | TPC-H or ClickBench timings gating Rasm code   | Rasm's own queries over fixtures of their schema    |
-
-## [05]-[PINS]
-
-Each DuckDB client row traces to a planned consumer that no tree holds today:
-
-| [INDEX] | [ROW]                  | [CATALOG]                    | [PLANNED_CONSUMER]                                                |
-| :-----: | :--------------------- | :--------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `DuckDB.NET.Data.Full` | `Directory.Packages.props`   | `Rasm.Persistence` analytical store provider, appenders and UDFs  |
-|  [02]   | `@duckdb/duckdb-wasm`  | `pnpm-workspace.yaml`        | Browser analytical engine of the `libs/typescript/data` corpus    |
-|  [03]   | `@duckdb/node-api`     | `pnpm-workspace.yaml`        | Node peer of the browser engine, last read by `database.bench.ts` |
-|  [04]   | `duckdb`               | `pyproject.toml` `analytics` | `libs/python/data` query module, in-process SQL and relations     |
-
-Rows hold no benchmark consequence: a consumer's arrival fires the first trigger in `[02]`. Python `duckdb` also serves catalog neighbors whose comments name DuckDB (`adbc-driver-manager`, `opentelemetry-instrumentation-dbapi`), and the `ibis-framework` default backend runs on it.
-
-## [06]-[SOURCES]
-
-Sources read:
-- Rasm `plugins/shared/github/skills/actions/scripts/runs.py` and its lock, `plugins/shared/*/skills/*/` DuckDB heredocs, `docs/functional/DuckDB.md`
-- Rasm `libs/typescript/data/database/dialects/`, `tests/benchmarks/typescript/libraries/data/database.bench.ts`
-- Rasm `libs/typescript/developer/nx/benchmark/{pytest,suite}.ts`, `tests/support/python/testing/bench.py`
-- Rasm `Directory.Packages.props`, `pnpm-workspace.yaml`, `pyproject.toml`, `docs/{DotNet,Python}.md`, and the commits that added each client row
-- Forge `modules/dev/duckdb.nix`
-- Python `duckdb` profiling methods and `duckdb_settings()` at the locked release, DuckDB CLI `duckdb_settings()`
-- `duckdb/duckdb` `.github/workflows/Regression.yml`, which runs `scripts/regression/test_runner.py` over base and pull request builds
