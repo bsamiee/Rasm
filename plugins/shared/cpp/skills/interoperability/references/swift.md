@@ -37,7 +37,7 @@ Keep an explicit module map in SwiftPM so the importer discovers the adjacent AP
 
 ```bash
 xcrun swift-synthesize-interface -module-name Image -I . -Xcc -std=c23 \
-    -module-cache-path "$module_cache" -sdk "$(xcrun --sdk macosx --show-sdk-path)" -target "$swift_target"
+    -module-cache-path "${module_cache}" -sdk "${ xcrun --sdk macosx --show-sdk-path;}" -target "${swift_target}"
 ```
 
 ## [02]-[DECLARATIONS]

@@ -51,7 +51,7 @@ Command contracts come from the tools at their installed version:
 - `GOG_HELP=agent gog --help` prints the automation contract and exit codes, `gog schema <command path> --json` one command's flags and output
 - `gog schema --json` without a path prints every command at once, a size no context holds
 - Exit codes decide the next step: 3 empty, 4 auth, 5 not found, 6 denied, 7 rate limited, 8 retryable
-- GAM syntax sits in `GamCommands.txt` beside its binary, read with `rg '<command>' "$(dirname "$(readlink -f "$(command -v gam)")")/GamCommands.txt"`
+- GAM syntax sits in `GamCommands.txt` beside its binary: `gam=${ readlink -f "${ type -P gam;}";} && rg '<command>' "${gam%/*}/GamCommands.txt"`
 - GAM `ERROR: Invalid argument` -> a word sits out of order, compare the command with its `GamCommands.txt` line
 
 ## [04]-[OUTPUT]
@@ -80,9 +80,10 @@ Edits target stable anchors in place of computed positions:
 Personal OAuth reauth requests each scope the stored token holds, and gog's listener flow ends by itself once the owner approves in the signed-in Chrome:
 
 ```bash
-read -r services scopes < <(gog auth list --json --no-input | jq -r '.accounts[] | select(.email == "<account>") | [.services, .scopes] | map(join(",")) | join(" ")')
-gog auth add <account> --services "$services" --extra-scopes "$scopes" --force-consent --dry-run --json --no-input
-gog auth add <account> --services "$services" --extra-scopes "$scopes" --force-consent --timeout 30m --no-input
+eval "${ gog auth list --json --no-input | jq -r --arg account '<account>' \
+    '.accounts[] | select(.email == $account) | @sh "services=\(.services | join(",")) scopes=\(.scopes | join(","))"';}"
+gog auth add <account> --services "${services}" --extra-scopes "${scopes}" --force-consent --dry-run --json --no-input
+gog auth add <account> --services "${services}" --extra-scopes "${scopes}" --force-consent --timeout 30m --no-input
 ```
 
 - `--dry-run` prints the scopes a consent requests, which equal the stored ones before the consent runs

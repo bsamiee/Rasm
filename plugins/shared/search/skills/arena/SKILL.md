@@ -34,11 +34,11 @@ argument-hint: "[query or channel]"
 
 ```bash
 # Channels matching a query, one row each
-arena search '<query>' --type Channel --per 20 --json \
+arena search '<query>' --type Channel --per <per> --json \
     | jq -r '.data[] | [.id, .slug, .title, .counts.contents] | @tsv'
 
 # Image and link blocks with source and preview URLs
-arena search '<query>' --type Image,Link --per 20 --json \
+arena search '<query>' --type Image,Link --per <per> --json \
     | jq -r '.data[] | [.id, .type, .title, .source.url, .image.medium.src] | @tsv'
 
 # Blocks inside one channel
@@ -60,12 +60,12 @@ arena search '*' --type Image --sort random --seed <n> --json
 arena channel <slug> --json | jq '{id, title, visibility, counts, owner: .owner.slug}'
 
 # Items in owner order, connection IDs kept for moves
-arena channel contents <slug> --sort position_asc --per 100 --page <n> --json \
+arena channel contents <slug> --sort position_asc --per <per> --page <page> --json \
     | jq -r '.data[] | [.id, .type, .title, .connection.id] | @tsv'
 
 # Block image at a viewable size
 curl -fsSL --create-dirs -o '<dir>/<id>.jpg' \
-    "$(arena block <id> --json | jq -r '.image.medium.src')"
+    "${ arena block <id> --json | jq -r '.image.medium.src';}"
 
 # Channels holding a block, own channels excluded
 arena block connections <id> --filter EXCLUDE_OWN --json | jq -r '.data[] | [.id, .slug, .title] | @tsv'
@@ -86,9 +86,9 @@ arena download <slug> '<dir>/<slug>' --type Image --size medium --json \
 One recent page summarizes a large channel before a full read: item total, type breakdown, and contributor count.
 
 ```bash
-# Channel summary from the newest 100 items
-arena channel contents <slug> --sort created_at_desc --per 100 --json \
-    | jq -c '{total: .meta.total_count, types: (.data | group_by(.type) | map({(.[0].type): length}) | add), contributors: (.data | map(.user.slug) | unique | length)}'
+# Channel summary from the newest <per> items
+arena channel contents <slug> --sort created_at_desc --per <per> --json \
+    | jq -c '{total: .meta.total_count, types: reduce .data[].type as $t ({}; .[$t] += 1), contributors: ([.data[].user.slug] | unique | length)}'
 ```
 
 ## [03]-[WRITING]
@@ -116,6 +116,6 @@ One block enters many channels through one `add`, then one `connect` per further
 
 ```bash
 # Block in a first channel, then connected into the rest
-id=$(arena add <channel> '<url>' --title '<title>' --json | jq -r '.id')
-for channel in <channel> <channel>; do arena connect "$id" "$channel" --json; done
+id=${ arena add <channel> '<url>' --title '<title>' --json | jq -r '.id';}
+printf '%s\0' <channel> <channel> | xargs -0 -I '{}' arena connect "${id}" '{}' --json
 ```

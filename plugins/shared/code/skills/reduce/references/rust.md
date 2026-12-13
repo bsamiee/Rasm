@@ -39,11 +39,12 @@ xh -F "https://docs.rs/crate/<crate>/<version>/json" -o <dir>/cargo/doc/<crate_n
 jq -r '.index[.root | tostring].docs // ""' <dir>/cargo/doc/<crate_name>.json
 jq -r '.index as $i | .paths | to_entries[] | select(.value.crate_id == 0 and .value.kind == "module") | ($i[.key] // empty) as $m
     | "\(.value.path | join("::"))\t\($m.inner.module.items | length)\t\($m.docs // "" | split("\n")[0])"' <dir>/cargo/doc/<crate_name>.json
-jq -r '.index as $i | .paths | to_entries[] | select(.value.crate_id == 0) | ($i[.key].inner | objects) as $inner | (.value.path | join("::")) as $path
-    | ([$path, .value.kind, "", ($i[.key].docs // "" | split("\n")[0])],
-       ($inner.trait.items[]? | $i[tostring] | [$path, "member", .name, (.docs // "" | split("\n")[0])]),
+jq -r 'def lead: .docs // "" | split("\n")[0];
+    .index as $i | .paths | to_entries[] | select(.value.crate_id == 0) | ($i[.key].inner | objects) as $inner | (.value.path | join("::")) as $path
+    | ([$path, .value.kind, "", ($i[.key] | lead)],
+       ($inner.trait.items[]? | $i[tostring] | [$path, "member", .name, lead]),
        (($inner.struct // $inner.enum // $inner.union // $inner.primitive).impls[]? | $i[tostring] | select(.inner.impl.trait == null and (.inner.impl.is_synthetic | not))
-        | .inner.impl.items[] | $i[tostring] | select(.visibility == "public") | [$path, "method", .name, (.docs // "" | split("\n")[0])])) | @tsv' \
+        | .inner.impl.items[] | $i[tostring] | select(.visibility == "public") | [$path, "method", .name, lead])) | @tsv' \
     <dir>/cargo/doc/<crate_name>.json > <dir>/inv-<crate_name>.tsv
 jq -r '.external_crates as $e | .paths as $p | .index[] | select(.crate_id == 0 and .inner.use.id != null) | ($p[.inner.use.id | tostring] // empty)
     | select(.crate_id != 0) | $e[.crate_id | tostring].name' <dir>/cargo/doc/<crate_name>.json | sort | uniq -c
@@ -57,7 +58,7 @@ rg '^futures_util::\S+Ext\tmember' <dir>/inv-futures_util.tsv
 jq -r '.index[.root | tostring].docs' <dir>/cargo/doc/{jiff,rust_decimal}.json
 jq -r '.index[.root | tostring].docs' <dir>/cargo/doc/tracing.json
 jq -r '.index[.root | tostring].docs' <dir>/cargo/doc/typed_floats.json | rg '^\| '
-ls "$(rustc --print sysroot)/share/doc/rust/json"
+ls "${ rustc --print sysroot;}/share/doc/rust/json"
 rustc -vV | rg -o '^commit-hash: (\w+)' -r '$1' | diff - <(cat <rustc-src>/git-commit-hash; echo) && rg -n 'pub fn <member>' <rustc-src>/compiler/<rustc_crate>
 cargo rustdoc --locked --target-dir <dir>/cargo -p clippy_utils --lib -- -Zunstable-options --output-format json
 yq -p toml -oy '.workspace.dependencies' Cargo.toml
@@ -68,7 +69,7 @@ Reads hold under conditions below:
 - Facades: `serde`, `futures`, `tracing`, `thiserror`, `derive_more`, `strum`, `nutype`, and `enum-map` hold items of other crates step 5 misses
 - Derives: derive docs sit in the proc-macro crate alone (`derive_more-impl`, `strum_macros`), and `serde_derive` and `thiserror-impl` hold none
 - Proc macros: rustdoc keys a proc-macro crate's `paths` apart from its `index`, step 5 skipping its derives and step 6's command reading them
-- Standard library: steps 3 to 5 read `$(rustc --print sysroot)/share/doc/rust/json/<crate>.json`, `std` re-exporting `core` and `alloc` items
+- Standard library: steps 3 to 5 read `${ rustc --print sysroot;}/share/doc/rust/json/<crate>.json`, `std` re-exporting `core` and `alloc` items
 - Catalog: catalog rows no member declares sit outside `Cargo.lock`, and step 2 reads them from docs.rs JSON
 
 ## [03]-[MAPPING]
@@ -90,7 +91,7 @@ cargo rustdoc --locked --target-dir <dir>/cargo -p <package> --lib -- -Zunstable
 jq -r '.index as $i | .paths as $p
     | [$i | to_entries[] | select(.value.crate_id == 0 and .value.inner.module != null) | ("::" + ($p[.key].path[1:] | join("::"))) as $module
        | .value.inner.module.items[] | $i[tostring] | select((.inner | keys[0]) as $k | ($k | IN("impl", "module") | not) and ($k != "use" or .visibility == "public"))
-       | {file: .span.filename, level: (.visibility | if type == "string" then . elif .restricted.path == $module then "private" else "restricted" end)}]
+       | {file: .span.filename, level: (.visibility | first(strings, (select(.restricted.path == $module) | "private"), "restricted"))}]
     | group_by(.file)[] | "\(.[0].file)\t" + (group_by(.level) | map("\(.[0].level)=\(length)") | join(" "))' <dir>/cargo/doc/<crate_name>.json
 jq -r '[.paths[] | select(.crate_id == 0 and (.kind | IN("function", "struct", "enum", "trait", "type_alias", "constant", "static", "macro")))
     | {name: .path[-1], kind, path: (.path | join("::"))}]
@@ -102,12 +103,12 @@ jq -r '[.index[] | select(.crate_id == 0 and .inner.impl.trait != null and any(.
     | {type: (.inner.impl.for.resolved_path.path // empty), at: "\(.span.filename):\(.span.begin[0])", trait: .inner.impl.trait.path}]
     | group_by(.type)[] | "\(.[0].at)\t\(.[0].type)\t\(map(.trait) | unique | join(" "))"' <dir>/cargo/doc/<crate_name>.json
 cargo metadata --locked --format-version 1 --no-deps | jq -r --arg p <package> '.packages[] | select(any(.dependencies[]; .name == $p)) | .name'
-jq -r --arg c <crate_name> '.paths as $p | (if .index[.root | tostring].name == $c then 0 else (.external_crates | to_entries[] | select(.value.name == $c) | .key | tonumber) end) as $k
+jq -r --arg c <crate_name> '.paths as $p | first((select(.index[.root | tostring].name == $c) | 0), (.external_crates | to_entries[] | select(.value.name == $c) | .key | tonumber)) as $k
     | .index[] | select(.crate_id == 0 and .inner.use.id != null) | ($p[.inner.use.id | tostring] // empty) as $t | select($t.crate_id == $k)
     | "\(.span.filename):\(.span.begin[0])\t\($t.path[-1])\t\(.inner.use.name)"' <dir>/cargo/doc/<dependent_crate_name>.json | sort
 rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format rust --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
+    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 mkdir -p <dir>/clippy && sd 'excessive-nesting-threshold( *)= *(\d+)' 'excessive-nesting-threshold${1}= <threshold - 1>' < <config>/clippy.toml > <dir>/clippy/clippy.toml
 CLIPPY_CONF_DIR=<dir>/clippy cargo clippy --locked -p <package> --no-deps --all-targets --all-features --message-format json -- -D clippy::excessive_nesting |

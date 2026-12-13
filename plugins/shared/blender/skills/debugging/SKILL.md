@@ -36,7 +36,7 @@ Endpoints open through the [template](templates/debug_endpoint.py), installed on
 3. Copy the template to `<scripts>/startup/debug_endpoint.py` to register before extensions import
 
 ```bash
-MACOSX_DEPLOYMENT_TARGET=$(sw_vers -productVersion) uv pip install \
+MACOSX_DEPLOYMENT_TARGET=${ sw_vers -productVersion;} uv pip install \
     --target <scripts>/modules --python-version 3.<minor> --python-platform aarch64-apple-darwin debugpy
 ```
 

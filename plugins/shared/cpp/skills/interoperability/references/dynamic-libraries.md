@@ -8,7 +8,7 @@ For a C-only export surface, generate exact symbol names from the public header 
 
 ```bash
 xcrun -sdk macosx clang -extract-api -x c-header -std=c23 --product-name=Image \
-    -isysroot "$(xcrun --sdk macosx --show-sdk-path)" "$PWD/image.h" -o image-api.json
+    -isysroot "${ xcrun --sdk macosx --show-sdk-path;}" "${PWD}/image.h" -o image-api.json
 jq -r '.symbols[] | select(.kind.identifier == "c.func") | "_" + .names.title' image-api.json | sort -u > image.exports
 xcrun -sdk macosx clang++ -dynamiclib image.o -Wl,-install_name,@rpath/libimage.dylib \
     -Wl,-exported_symbols_list,image.exports -o libimage.dylib

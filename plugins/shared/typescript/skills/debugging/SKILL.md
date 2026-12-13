@@ -60,7 +60,7 @@ Breakpoints bind in `.ts` sources by what each script's emit left:
 
 Unbound breakpoints trace in order:
 1. Run `tail -c 200 <script> | rg -o 'sourceMappingURL=.*'` to confirm a linked or inline map
-2. Run `jq -c '{sourceRoot, sources: .sources[:3]}' <map>` to confirm sources resolve from the map's folder
+2. Run `jq -c --argjson n 3 '{sourceRoot, sources: .sources[:$n]}' <map>` to confirm sources resolve from the map's folder
 3. Read stop frame paths: a relative path is an unresolved source, a stale value an old build
 
 Stacks and lookups outside a session:

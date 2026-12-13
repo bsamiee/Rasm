@@ -30,7 +30,7 @@ C# targets read their compiler, BCL, LanguageExt, Thinktecture, generator output
 8. Catalog: `Directory.Packages.props` listed whole, each package for a job target code does by hand added to its project and read through step 3
 
 ```bash
-dotnet --version && dotnet "$(dirname "$(readlink -f "$(command -v dotnet)")")/sdk/$(dotnet --version)/Roslyn/bincore/csc.dll" -langversion:?
+dotnet --version && d=${ readlink -f "${ type -P dotnet;}";} && dotnet "${d%/*}/sdk/${ dotnet --version;}/Roslyn/bincore/csc.dll" -langversion:?
 jq -r '.project.frameworks[].downloadDependencies[] | select(.name == "Microsoft.NETCore.App.Ref") | .version | ltrimstr("[") | split(",")[0]' <obj>/project.assets.json
 jq -r '.libraries | keys[] | select(test("^(LanguageExt|Thinktecture)"))' <obj>/project.assets.json
 yq -p xml -oy '[.Project.ItemGroup[].PackageVersion[]? | select(."+@Include" == "<Id>") | ."+@Version"][0]' Directory.Packages.props
@@ -51,7 +51,8 @@ get_project_dependencies {"project": "<name>"}
 
 Reads hold under conditions below:
 - Version: assets row where project references its package, catalog pin through `yq` where it references none yet
-- Store: `dotnet nuget locals global-packages --list` prints `<packages>`, folder names lowercase, BCL pack under `microsoft.netcore.app.ref/<version>/ref/<tfm>`
+- Store: `dotnet nuget locals global-packages --list` prints `<packages>`, its folder names lowercase
+- BCL pack: `<packages>/microsoft.netcore.app.ref/<version>/ref/<tfm>`
 - Folders: packages hold one XML file per `lib/<tfm>` or `ref/<tfm>`, and newest folder at or below project framework decides
 - Host: RhinoCommon holds `RhinoCommon.xml`, `Eto.xml`, and `Rhino.UI.dll` with no XML, Grasshopper2 `Grasshopper2.xml` and `GrasshopperIO.xml`
 - Generated: output exists in compilation alone, `get_source_generators` names paths no disk file holds, and `get_generated_code` reads them
@@ -76,7 +77,7 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
     | ([$t] + [($t.members // [])[] | select(.astKind != "parameter" and .astKind != "local_function_statement")])[]
     | ((.signature // "") | sub("^(\\[[^]]*\\]\\s*)+"; "") | sub("^extension(<[^>]*>)?\\([^)]*\\)\\s*"; "")
         | capture("^(?<v>public|internal|protected|private|file)\\b").v // "implied") as $v
-    | [$p, .range.start.line + 1, (if $v == "public" and ($t.isExported | not) then "internal" else $v end), .symbolType, .name] | @tsv' > <dir>/visibility.tsv
+    | [$p, .range.start.line + 1, first((select($v == "public" and ($t.isExported | not)) | "internal"), $v), .symbolType, .name] | @tsv' > <dir>/visibility.tsv
 cut -f1,3 <dir>/visibility.tsv | sort | uniq -c
 ast-grep outline <paths> --items structure --view expanded --json=stream |
     jq -r '.items[] | select(.symbolType != "namespace") | .name, ((.members // [])[] | select(.symbolType | test("class|struct|interface|enum")) | .name)' | sort -u |
@@ -84,12 +85,12 @@ ast-grep outline <paths> --items structure --view expanded --json=stream |
         g[k] = g[k] " " $1; n[k]++ } END { for (k in g) if (n[k] > 1) print g[k] }'
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | (.name | sub("<.*"; "")) as $t
     | (.members // [])[] | select((.signature // "") | test("^(\\[[^]]*\\]\\s*)*(public|internal)\\b[^(=]*\\b(const|static readonly)\\b"))
-    | (.name | split(".") | if length > 1 then .[-2] else $t end) as $o
+    | (.name | split(".") | first(select(length > 1)[-2], $t)) as $o
     | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"'
 fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
 rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format csharp --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
+    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 ast-grep scan --filter <nesting rule> --report-style short <paths>
 ```

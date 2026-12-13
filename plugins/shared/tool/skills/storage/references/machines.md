@@ -19,7 +19,8 @@ ssh <host> 'docker system df -v; docker ps -a --format "{{.Names}} {{.Status}}";
 ssh <host> "lsof -nP +L1 | awk 'NR > 1 && \$10 !~ \"^/memfd:\" && \$7 >= 1048576'" < /dev/null
 ssh <host> 'systemd-run --scope -q -p CPUWeight=idle timeout 900 du -xah -t <threshold> /' < /dev/null
 ssh <host> 'du -sh /nix/store /var/lib/systemd/coredump /var/log; coredumpctl list --no-pager' < /dev/null
-hostinger vps vm metrics <id> --date-from <date>T00:00:00Z --date-to <date>T00:00:00Z | jq -r '.disk_space.usage | to_entries | sort_by(.key) | group_by(.key | tonumber | todate[0:10]) | .[] | "\(.[-1].key | tonumber | todate) \(.[-1].value)"'
+hostinger vps vm metrics <id> --date-from <from>T00:00:00Z --date-to <to>T00:00:00Z | jq -r '.disk_space.usage | to_entries | map(.key |= tonumber)
+    | group_by(.key | strftime("%F"))[] | max_by(.key) | "\(.key | todate) \(.value)"'
 ```
 
 Colima VMs take these reads, `--context` overriding the `DOCKER_HOST` a project environment sets, context `colima` naming profile `default` and `colima-<profile>` each other profile, and `COLIMA_HOME` naming the folder of each set of VMs:

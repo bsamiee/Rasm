@@ -37,14 +37,11 @@ Promises that only optimized code relies on:
 Compiler runs number their passes, so doubling a count until it fails and then halving the range names the pass that exposes a defect. Package builds hide pass output, so compile the module's files directly, with `-wmo` for one numbering over all of them:
 
 ```bash
-passes() { swiftc -O -wmo <files> -o <binary> -Xllvm -sil-opt-pass-count=$1 && <test>; }
-low=0 high=1000
-while passes $high; do low=$high high=$(( high * 2 )); done
-while (( high - low > 1 )); do
-    count=$(( (low + high) / 2 ))
-    if passes $count; then low=$count; else high=$count; fi
-done
-swiftc -O -wmo <files> -o <binary> -Xllvm -sil-opt-pass-count=$high -Xllvm -sil-print-last
+passes() { swiftc -O -wmo <files> -o <binary> -Xllvm -sil-opt-pass-count="$1" && <test>; }
+low=0 high=<count>
+while passes "${high}"; do low=${high} high=$((high * 2)); done
+while ((high - low > 1)); do mid=$(((low + high) / 2)) && passes "${mid}" && low=${mid} || high=${mid}; done
+swiftc -O -wmo <files> -o <binary> -Xllvm -sil-opt-pass-count="${high}" -Xllvm -sil-print-last
 ```
 
 - `-sil-print-last` prints the pass name and its function before and after it, and the difference shows what moved (`LoopInvariantCodeMotion`)

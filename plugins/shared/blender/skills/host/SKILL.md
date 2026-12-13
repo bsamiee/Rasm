@@ -180,7 +180,7 @@ Log reads follow host rules:
 Blender resolves user folders through `BLENDER_USER_CONFIG|SCRIPTS|EXTENSIONS|DATAFILES`, then `BLENDER_USER_RESOURCES`, each naming an existing folder, as a missing one loads the user's own preferences while `bpy.utils.user_resource` answers the missing path. An empty folder is a fresh profile, loading Blender's bundled interpreter alone:
 
 ```bash
-folder=$(mktemp -d) && BLENDER_USER_RESOURCES=$folder TMPDIR=$folder blender --python-use-system-env <arguments>
+folder=${ mktemp -d;} && BLENDER_USER_RESOURCES=${folder} TMPDIR=${folder} blender --python-use-system-env <arguments>
 ```
 
 Project packages reach a run as an extension installed on the user's profile ([07]).

@@ -3,14 +3,16 @@
 Swift targets hold `.swift` files of root `Package.swift` modules, which `xcodebuild` builds through workspace `<workspace>`, and of nested SwiftPM roots. Placeholders: `<Module>` names a target as `Package.swift` prints it, `<package>` its checkout folder, `<paths>` files each pass edits, `<dir>` session scratch folder, `<roots>` folders holding Swift code, `<maps>` folder of the repository's module maps over private frameworks, `<SPI>` module one of them declares, `<config>` the folder holding the repository's checker configuration, `$D` this checkout's Xcode build folder, `$B` its built products, `$MM` module map arguments a built module's symbol graph reads, and `sg <Module> <level>` writes one module's symbol graph at one access level to `<dir>/sg/<Module>/`, with a row per symbol (path, kind, level, first doc line) in `<dir>/sg/<Module>.tsv`:
 
 ```bash
-D=$(dirname "$(rg -l -a -F "$PWD/<workspace><" ~/Library/Developer/Xcode/DerivedData/*/info.plist)") && B="$D/Build/Products/Debug"
-MM=$(fd -e modulemap . "$D/SourcePackages/checkouts" <maps> "$D/Build/Intermediates.noindex/GeneratedModuleMaps" | sed 's/^/-Xcc -fmodule-map-file=/')
-sg() { mkdir -p <dir>/sg/$1 && xcrun swift-symbolgraph-extract -module-name "$1" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -sdk "$(xcrun --show-sdk-path)" \
-    -I "$B" -F "$B" $MM -minimum-access-level "$2" -skip-synthesized-members -output-dir <dir>/sg/$1 &&
-    jq -r '.symbols[] | [(.pathComponents | join(".")), .kind.identifier, .accessLevel, (.docComment.lines[0].text // "")] | @tsv' <dir>/sg/$1/*.symbols.json > <dir>/sg/$1.tsv; }
+D=${ rg -l -a -F "$PWD/<workspace><" ~/Library/Developer/Xcode/DerivedData/*/info.plist;} && D=${D%/*} && B=$D/Build/Products/Debug
+S=${ xcrun --show-sdk-path;} && T=${ uname -m;}-apple-macos${ xcrun --show-sdk-version;}
+MM=${ fd -e modulemap . "$D/SourcePackages/checkouts" <maps> "$D/Build/Intermediates.noindex/GeneratedModuleMaps" | sed 's/^/-Xcc -fmodule-map-file=/';}
+sg() { mkdir -p "<dir>/sg/$1" && xcrun swift-symbolgraph-extract -module-name "$1" -target "$T" -sdk "$S" \
+    -I "$B" -F "$B" $MM -minimum-access-level "$2" -skip-synthesized-members -output-dir "<dir>/sg/$1" &&
+    jq -r '.symbols[] | [(.pathComponents | join(".")), .kind.identifier, .accessLevel, (.docComment.lines[0].text // "")] | @tsv' "<dir>/sg/$1"/*.symbols.json > "<dir>/sg/$1.tsv"; }
+export -f sg && export B MM S T
 ```
 
-Nested SwiftPM roots build apart, and targets of root folder `<root>` run `B=$(swift build --package-path <root> --show-bin-path) MM= sg <Module> <level>`.
+Nested SwiftPM roots build apart, and targets of root folder `<root>` run `B=${ swift build --package-path <root> --show-bin-path;} MM= sg <Module> <level>`.
 
 ## [01]-[SKILLS]
 
@@ -42,27 +44,28 @@ Swift targets read the standard library, each module `swift:coding` lists, SDK, 
 15. Candidates: dependencies, pin products, SDK frameworks, Swift modules, and SPI listed whole, each module doing a target job read deeply and added
 
 ```bash
-xcodebuild -version && swift --version && xcrun --show-sdk-version && jq -r '.pins[] | "\(.identity)\t\(.state.version // .state.revision[0:8])"' Package.resolved
+xcodebuild -version && swift --version && xcrun --show-sdk-version && jq -r --argjson w 8 '.pins[] | "\(.identity)\t\(.state.version // .state.revision[:$w])"' Package.resolved
 fd -d 2 -i '^(agents\.md|llms.*\.txt)$' "$D/SourcePackages/checkouts/<package>"; rg -l --no-ignore '^# ``<Module>``' "$D/SourcePackages/checkouts/<package>" -g '*.md' | xargs rg -n '^#{2,3} '
-for m in Swift _Concurrency _StringProcessing RegexBuilder Synchronization Observation; do sg $m public; done
-for m in OrderedCollections DequeModule; do sg $m public; done
+parallel --halt now,fail=1 sg {} public ::: Swift _Concurrency _StringProcessing RegexBuilder Synchronization Observation
+parallel --halt now,fail=1 sg {} public ::: OrderedCollections DequeModule
 rg -n '\bpublic (\w+ )*(func|var|let|init|subscript|struct|enum|class|protocol|typealias|case)\b' "$D/SourcePackages/checkouts/swift-collections/Sources/<Module>"
 sg AsyncAlgorithms public
-for m in CasePaths CasePathsCore; do sg $m public; done
-for m in System Subprocess; do sg $m public; done
-for m in Configuration ServiceLifecycle UnixSignals; do sg $m public; done
-for m in Logging Tracing Instrumentation OTel OTelSemanticConventions; do sg $m public; done
+parallel --halt now,fail=1 sg {} public ::: CasePaths CasePathsCore
+parallel --halt now,fail=1 sg {} public ::: System Subprocess
+parallel --halt now,fail=1 sg {} public ::: Configuration ServiceLifecycle UnixSignals
+parallel --halt now,fail=1 sg {} public ::: Logging Tracing Instrumentation OTel OTelSemanticConventions
 sg Sparkle public
-B=$(swift build --package-path <root> --show-bin-path) MM= sg ArgumentParser public
-for m in Foundation AppKit Darwin; do sg $m public; done
-xcrun swift-synthesize-interface -module-name <SPI> -sdk "$(xcrun --show-sdk-path)" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -I <maps>
-F=$(rg -oN 'link framework "(\w+)"' -r '$1' <maps>/module.modulemap) && dyld_info -exports "/System/Library/PrivateFrameworks/$F.framework/$F"
-swift package --scratch-path <dir>/spm dump-package > <dir>/package.json && jq -r --arg m '<Module>' '.targets as $t | ($t[] | select(.name == $m) | .dependencies[] | (.byName // .target // .product)[0]) as $d
-    | $t[] | select(.name == $d) | "\(.name)\t\(.path // "Sources/\(.name)")"' <dir>/package.json
+B=${ swift build --package-path <root> --show-bin-path;} MM= sg ArgumentParser public
+parallel --halt now,fail=1 sg {} public ::: Foundation AppKit Darwin
+xcrun swift-synthesize-interface -module-name <SPI> -sdk "$S" -target "$T" -I <maps>
+F=${ rg -oN 'link framework "(\w+)"' -r '$1' <maps>/module.modulemap;} && dyld_info -exports "/System/Library/PrivateFrameworks/$F.framework/$F"
+swift package --scratch-path <dir>/spm dump-package > <dir>/package.json && jq -r --arg m '<Module>' 'INDEX(.targets[]; .name) as $t
+    | $t[$m].dependencies[] | $t[(.byName // .target // .product)[0]] | values | "\(.name)\t\(.path // "Sources/\(.name)")"' <dir>/package.json
 sed -n '/^    dependencies: \[/,/^    \]/p' Package.swift
-for p in $(jq -r '.pins[].identity' Package.resolved); do swift package --package-path "$D/SourcePackages/checkouts/$p" --scratch-path <dir>/spm dump-package |
-    jq -r --arg p "$p" '.products[] | "\($p)\t\(.name)\t\(.targets | join(","))"'; done
-ls "$(xcrun --show-sdk-path)/System/Library/Frameworks" "$(xcrun --show-sdk-path)/usr/lib/swift" "$(xcrun --show-sdk-platform-path)/Developer/Library/Frameworks" <maps>
+Pin.products() { swift package --package-path "$D/SourcePackages/checkouts/$2" --scratch-path <dir>/spm dump-package |
+    jq -r --arg p "$2" '.products[] | "\($p)\t\(.name)\t\(.targets | join(","))"'; }
+mapfile -t -C Pin.products -c 1 pins < <(jq -r '.pins[].identity' Package.resolved)
+ls "$S/System/Library/Frameworks" "$S/usr/lib/swift" "${ xcrun --show-sdk-platform-path;}/Developer/Library/Frameworks" <maps>
 ```
 
 Reads hold under conditions below:
@@ -89,14 +92,15 @@ Maps list what each module of the target declares, at which access level, and wh
 
 ```bash
 sg <Module> private && awk -F'\t' '{ n[$3]++; if ($1 !~ /\./) t[$3]++ } END { for (a in n) print a "\t" n[a] "\ttop " t[a] + 0 }' <dir>/sg/<Module>.tsv
-P=$(jq -r --arg m '<Module>' '.targets[] | select(.name == $m) | .path // "Sources/\($m)"' <dir>/package.json) && awk -F'\t' 'NR == FNR { w[$0]; next } !($1 in w) { print $2 "\t" $3 }' \
+P=${ jq -r --arg m '<Module>' '.targets[] | select(.name == $m) | .path // "Sources/\($m)"' <dir>/package.json;} && awk -F'\t' 'NR == FNR { w[$0]; next } !($1 in w) { print $2 "\t" $3 }' \
     <(rg -ow --no-filename -g '*.swift' -g "!$P/**" '[A-Za-z_]\w*' <roots> | sort -u) <(jq -r --arg r "file://$PWD/" '.symbols[] | select(.accessLevel == "package" and .location != null)
     | [(.pathComponents[-1] | sub("\\(.*"; "")), (.pathComponents | join(".")), "\(.location.uri | ltrimstr($r)):\(.location.position.line + 1)"] | @tsv' <dir>/sg/<Module>/*.symbols.json)
 awk -F'\t' 'NR == FNR { c[$2] = $1; next } c[$1] == 1' <(rg -ow --no-filename -g '*.swift' '[A-Za-z_]\w*' <roots> | sort | uniq -c | awk '{ print $1 "\t" $2 }') \
     <(jq -r '.symbols[] | select(.accessLevel != "public" and (.kind.identifier | test("init|subscript|deinit|op$") | not))
     | [(.pathComponents[-1] | sub("\\(.*"; "")), .accessLevel, (.pathComponents | join("."))] | @tsv' <dir>/sg/<Module>/*.symbols.json) | sort -u
-ast-grep outline $(git ls-files <roots> | rg '\.swift$') --items structure --json=stream | jq -r '.items[] | select(.symbolType == "interface") | .name' | sort -u | while read -r p; do
-    printf '%s\t%s\n' "$(rg -c --no-filename "^\s*(\w+ )*(struct|enum|class|actor|extension) [\w.]+(<[^>]*>)?:[^{]*\b$p\b" -g '*.swift' <roots> | awk '{ s += $1 } END { print s + 0 }')" "$p"; done | sort -n
+mapfile -t files < <(git ls-files <roots> | rg '\.swift$')
+Proto.count() { printf '%s\t%s\n' "${ rg -c --no-filename "^\s*(\w+ )*(struct|enum|class|actor|extension) [\w.]+(<[^>]*>)?:[^{]*\b$2\b" -g '*.swift' <roots> | awk '{ s += $1 } END { print s + 0 }';}" "$2"; }
+mapfile -t -C Proto.count -c 1 protocols < <(ast-grep outline "${files[@]}" --items structure --json=stream | jq -r '.items[] | select(.symbolType == "interface") | .name' | sort -u) | sort -n
 rg -n '^(\w+ )*let \w+|^\s+(@\w+ )*(\w+ )*static let \w+' <paths>
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r 'select(.path | endswith(".swift")) | .items[] | select(.isImport | not) | .name, (.members[]?.name | sub("^.*\\."; ""))' |
     sort -u | awk '{ k = $1; if (k ~ /^(make|create|build|new|run|to|from|get|with)[A-Z]/) sub(/^(make|create|build|new|run|to|from|get|with)/, "", k); k = tolower(k); sub(/(of|for|with|from|s|es)$/, "", k)
@@ -105,7 +109,7 @@ rg -l '@testable import <Module>\b' <roots>
 jq -r --arg m '<Module>' '.targets[] | select(any(.dependencies[]; (.byName // .target // .product)[0] == $m)) | .name' <dir>/package.json
 rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format swift --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
+    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 xcrun swiftc -dump-parse -swift-version 6 <paths> 2>&1 | awk '{ match($0, /^ */); i = RLENGTH; while (n && b[n] >= i) n--; while (m && d[m] >= i) m-- }
     /^ *\((func|constructor|accessor)_decl / { d[++m] = i; match($0, /"[^"]*"|for="[^"]*"/); f[m] = substr($0, RSTART, RLENGTH) }
@@ -172,7 +176,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 [EFFECTS]:
 - Failure: `throws(E)` states one module error, `throws(Never)` none, and a generic `E` lets a higher-order function rethrow its closure's error
 - Isolation: `actor` holds state its updates suspend over, `Mutex` and `Atomic` synchronous state, `async let` and task groups child work
-- Default isolation: modules under `defaultIsolation(MainActor.self)` run declarations on the main actor, and `nonisolated` on a type covers its members
+- Default isolation: `defaultIsolation(MainActor.self)` modules run declarations on the main actor, and `nonisolated` on a type covers its members
 - Ownership: structs and enums copy, classes hold identity alone, `~Copyable` holds a single-owner handle, `sending` moves a value across regions
 
 [TYPES]:
@@ -187,7 +191,8 @@ Host rules apply where the compiler checks code:
 - Observable: synthesized `Codable` of an `@Observable` class writes `_<field>` keys, and its warning on `_$observationRegistrar` fails the build
 - Observable keys: `CodingKeys` of `case _<field> = "<field>"` rows keep synthesis for an `@Observable` class with wire names and no warning
 - Snake case: `.convertToSnakeCase` writes `traceID` as `trace_id` and leaves `[String: V]` keys as written
-- Chains: `-Xfrontend -warn-long-expression-type-checking-scopes <n>` under warnings as errors fails an expression past `<n>` type-check scopes, and flattened chains over `Result` and optionals state closure types
+- Chains: `-Xfrontend -warn-long-expression-type-checking-scopes <n>` under warnings as errors fails an expression past `<n>` type-check scopes
+- Flattened chains over `Result` and optionals state closure types
 - Case paths: `[case:]` subscript on a `Result` with a tuple success type crashes IR generation with no `error:` line, and non-tuple successes pass
 - Isolation: `swiftc -typecheck` passes region isolation and noncopyable move errors that `xcodebuild` reports
 
@@ -213,7 +218,7 @@ Swift code repeats patterns below, each a candidate the map confirms before any 
 Rows hold under conditions below:
 - Row [01] -> `Bool` a wire or host format states stays a field of its boundary type, and decodes into its case once
 - Row [03] -> hand-written coders stay where stored types lack `Codable`, fields derive from host values, or other types decode from their container
-- Row [03] -> wire shapes apart from synthesis (`_tag` fields) take a protocol whose default `encode(to:)` writes them, each reader rebuilt in one pass
+- Row [03] -> wire shapes apart from synthesis (`_tag` fields) take a protocol with a default `encode(to:)`, each reader rebuilt in one pass
 - Row [03] -> key strategies hold where one coder serves every type of a wire, and shared coders keep per-key raw values
 - Row [04] -> classes, actors, `package` structs another module constructs, and structs needing labels or defaults memberwise lacks keep their `init`
 - Row [05] -> protocols stay where another module fills them, generic code constrains on them, or an extension serves every conformer

@@ -70,9 +70,9 @@ dotnet-dump analyze <heap>.dmp -c syncblk -c dumpasync -c 'dumpheap -stat -type 
 SOS bundled with `dotnet-dump` reads native and managed frames. Forge installs it under `lib/dotnet-dump/.store` in the Nix package. A .NET global tool install keeps it under `~/.dotnet/tools/.store`.
 
 ```bash
-plugin=$(fd --hidden --full-path '<rid>/libsosplugin[.]dylib$' '<tool-root>')
-xcrun lldb --batch -c <file>.dmp -o "plugin load $plugin" -o 'clrstack -f' -o 'thread backtrace all'
-xcrun lldb --batch -p <pid> -o "plugin load $plugin" -o clrthreads -o 'clrstack -all' -o detach
+plugin=${ fd --hidden --full-path '<rid>/libsosplugin[.]dylib$' '<tool-root>';}
+xcrun lldb --batch -c <file>.dmp -o "plugin load ${plugin}" -o 'clrstack -f' -o 'thread backtrace all'
+xcrun lldb --batch -p <pid> -o "plugin load ${plugin}" -o clrthreads -o 'clrstack -all' -o detach
 ```
 
 - Run `command -v dotnet-dump` in the Rasm development shell to locate the wrapper. The Nix package root holds its deployed tool files

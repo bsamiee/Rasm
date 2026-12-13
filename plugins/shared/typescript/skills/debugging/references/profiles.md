@@ -28,9 +28,9 @@ CPU profiles rank functions by self time in milliseconds:
 
 ```bash
 node --cpu-prof --cpu-prof-dir=<dir> --cpu-prof-name=cpu.cpuprofile <entry>
-jq -r 'INDEX(.nodes[]; .id) as $nodes | reduce ([.samples, .timeDeltas] | transpose[]) as [$id, $us] ({};
+jq -r --argjson n 10 'INDEX(.nodes[]; .id) as $nodes | reduce ([.samples, .timeDeltas] | transpose[]) as [$id, $us] ({};
     .[$nodes["\($id)"].callFrame | "\(.functionName) \(.url | split("/") | last):\(.lineNumber + 1)"] += $us / 1000)
-    | to_entries | sort_by(-.value) | limit(10; .[]) | "\(.value | round)\t\(.key)"' <dir>/cpu.cpuprofile
+    | to_entries | sort_by(-.value) | limit($n; .[]) | "\(.value | round)\t\(.key)"' <dir>/cpu.cpuprofile
 ```
 
 Growing memory narrows from allocation to retainer:

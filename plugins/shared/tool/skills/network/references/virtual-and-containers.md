@@ -142,10 +142,10 @@ Host-side Linux namespace and bridge commands inspect live container networks wi
 
 ```bash
 # Inspect live sockets, addresses, and routes inside container <id> from host
-PID=$(docker inspect -f '{{.State.Pid}}' <container>)
-sudo -n nsenter -t "$PID" -n ss -tulnp
-sudo -n nsenter -t "$PID" -n ip -j addr show
-sudo -n nsenter -t "$PID" -n ip -j route show
+pid=${ docker inspect -f '{{.State.Pid}}' <container>;}
+sudo -n nsenter -t "${pid}" -n ss -tulnp
+sudo -n nsenter -t "${pid}" -n ip -j addr show
+sudo -n nsenter -t "${pid}" -n ip -j route show
 
 # Named netns, host veth pairs, bridge VLAN tables, and forwarding database
 ip -j netns list

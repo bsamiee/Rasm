@@ -72,7 +72,7 @@ jq -r '.libraries | keys[] | select(startswith("<Id>/"))' <obj>/project.assets.j
 dotnet nuget locals global-packages --list
 ilspycmd --dump-table TypeDef --json <dll> | jq -r '.rows[] | select(.Attributes | test("(^|, )(Public|NestedPublic)")) | .Namespace + "." + .Name'
 ilspycmd -p -o <scratch>/ilspy/<Name>/<Version> <dll> && rg -n '^\s*public ' <scratch>/ilspy/<Name>/<Version> > <scratch>/<Name>.txt
-rg -oI 'name="[TM]:[^"]+' "$(dirname "$(readlink -f "$(command -v dotnet)")")/packs/Microsoft.NETCore.App.Ref/<version>/ref/net<major>.0" --glob '*.xml'
+d=${ readlink -f "${ type -P dotnet;}";} && rg -oI 'name="[TM]:[^"]+' "${d%/*}/packs/Microsoft.NETCore.App.Ref/<version>/ref/net<major>.0" --glob '*.xml'
 rg -w '<Type>' <scratch>/<Name>.txt
 rg -n 'Label=|Version=' Directory.Packages.props
 rg -l -i '<job words>' <packages> --glob '*.xml' | sed -E 's|^<packages>/||' | cut -d/ -f1 | sort | uniq -c | sort -rn
@@ -90,7 +90,7 @@ Owners: `core`, `alloc`, and `std` at the pinned nightly, then `[workspace.depen
 yq -p toml -oy '.workspace.dependencies.<crate>' Cargo.toml
 sed -n '/^\[workspace.dependencies\]/,/^\[workspace.lints/p' Cargo.toml
 cargo doc --locked --no-deps --target-dir <scratch>/cargo -p <crate>@<version> && rg -o 'href="[^"]+\.html">[^<]+' <scratch>/cargo/doc/<crate_name>/all.html > <scratch>/<crate>.txt
-L="$(rustc --print sysroot)/lib/rustlib/src/rust/library" && rg -l -i '<job words>' "$L/core/src" "$L/alloc/src" "$L/std/src" --glob '*.rs'
+L=${ rustc --print sysroot;}/lib/rustlib/src/rust/library && rg -l -i '<job words>' "$L/core/src" "$L/alloc/src" "$L/std/src" --glob '*.rs'
 ```
 
 Trait methods sit on each trait's page or source, as `all.html` lists items alone.
@@ -105,10 +105,10 @@ Owners: Swift's standard library and compiler, Foundation, AppKit, Darwin, other
 - Private framework: exports of the framework a module map links, compared with what its header declares
 
 ```bash
-SDK="$(xcrun --show-sdk-path)"
+SDK=${ xcrun --show-sdk-path;}
 rg -ic '<job words>' "$SDK"/System/Library/Frameworks/*/{Headers,Frameworks/*/Headers,Modules/*.swiftmodule} "$SDK"/usr/lib/swift "$SDK"/usr/include | sed -E 's#.*/([^/]+)\.(framework|swiftmodule)/[^:]*:#\1 #; s#.*/usr/include/([^/:]+)[^:]*:#\1 #' | awk '{ n[$1] += $2 } END { for (k in n) print n[k], k }' | sort -rn
 fd -e swiftinterface arm64e-apple-macos "$SDK/System/Library/Frameworks/<Framework>.framework" "$SDK/usr/lib/swift/<Module>.swiftmodule"
-xcrun swift-synthesize-interface -module-name <Framework> -sdk "$SDK" -target "arm64-apple-macos$(xcrun --show-sdk-version)" -include-submodules > <scratch>/<Framework>.swift
+xcrun swift-synthesize-interface -module-name <Framework> -sdk "$SDK" -target "${ uname -m;}-apple-macos${ xcrun --show-sdk-version;}" -include-submodules > <scratch>/<Framework>.swift
 swift package dump-package | jq -r '.targets[] | select(.type != "test") | .name + " " + (.path // "")'
 rg -n '^\s*(@_exported import|public |open )' <checkouts>/<package>/Sources
 dyld_info -exports /System/Library/PrivateFrameworks/<Framework>.framework/<Framework>
@@ -119,8 +119,8 @@ dyld_info -exports /System/Library/PrivateFrameworks/<Framework>.framework/<Fram
 Owners: libc++ of the pinned LLVM, read through its `std` module, then `vcpkg.json` ports at its `builtin-baseline`, and `vcpkg search` lists ports outside it before any hand-written library:
 
 ```bash
-rg -oIN 'using std::[\w:]+' "$(dirname "$(command -v clang++)")/../share/libc++/v1/std" > <scratch>/std.txt
-rg -l -i '<job words>' "$(dirname "$(command -v clang++)")/../include/c++/v1"
+c=${ type -P clang++;} && rg -oIN 'using std::[\w:]+' "${c%/*}/../share/libc++/v1/std" > <scratch>/std.txt
+rg -l -i '<job words>' "${c%/*}/../include/c++/v1"
 jq '.dependencies, .features' vcpkg.json
 vcpkg search <job words>
 ```

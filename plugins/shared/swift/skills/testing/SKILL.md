@@ -397,7 +397,7 @@ swift test --filter '^<Target>\.<Suite>/<test>'
 swift test --skip-build --filter '<test>' --repeat-until fail --maximum-repetitions 500
 swift test --enable-code-coverage
 jq -r '.data[0].files[] | select(.filename | contains("/Sources/<Target>/")) | .filename as $file
-  | .segments[] | select(.[2] == 0 and .[3] and .[4]) | "\($file):\(.[0]):\(.[1])"' "$(swift test --show-codecov-path)"
+  | .segments[] | select(.[2] == 0 and .[3] and .[4]) | "\($file):\(.[0]):\(.[1])"' "${ swift test --show-codecov-path;}"
 ```
 
 Output phrases name their cause:

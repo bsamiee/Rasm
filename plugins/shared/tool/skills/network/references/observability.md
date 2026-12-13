@@ -33,16 +33,18 @@ Benchmarking rules for `hyperfine` 2.0:
 Compute median, spread, percent delta, Welch's t-statistic, and Welch-Satterthwaite degrees of freedom over `hyperfine` v2 JSON in DuckDB:
 
 ```bash
-# Result 1 vs 2 (for split runs pass read_json(['<before>.json','<after>.json'], filename=true) and join on filename)
-duckdb -json -c "
-WITH r AS (SELECT row_number() OVER () AS idx, u.command, u.summary.time_wall_clock.count::DOUBLE AS n,
-    u.summary.time_wall_clock.mean * 1000 AS mean_ms, u.summary.time_wall_clock.median * 1000 AS median_ms,
-    u.summary.time_wall_clock.stddev * 1000 AS sd_ms FROM read_json('<dir>/http.json'), UNNEST(results) AS t(u))
-SELECT a.command AS base_cmd, b.command AS cand_cmd, round(a.median_ms, 2) AS base_med_ms, round(b.median_ms, 2) AS cand_med_ms,
-  round(100.0 * (b.mean_ms - a.mean_ms) / a.mean_ms, 1) AS mean_delta_pct,
-  round((b.mean_ms - a.mean_ms) / sqrt(pow(a.sd_ms, 2)/a.n + pow(b.sd_ms, 2)/b.n), 2) AS welch_t,
-  round(pow(pow(a.sd_ms, 2)/a.n + pow(b.sd_ms, 2)/b.n, 2) / (pow(pow(a.sd_ms, 2)/a.n, 2)/(a.n - 1) + pow(pow(b.sd_ms, 2)/b.n, 2)/(b.n - 1)), 1) AS welch_df
-FROM r a JOIN r b ON a.idx = 1 AND b.idx = 2;"
+# BASE and CAND index results, and split runs read both files with filename = true and join on filename
+RESULTS=<dir>/http.json BASE=1 CAND=2 duckdb -json <<'SQL'
+WITH r AS (
+    FROM (FROM read_json(getenv('RESULTS')), range(1, len(results) + 1) AS t(idx) SELECT idx, u: results[idx])
+    SELECT idx, u.command, n: u.summary.time_wall_clock.count::DOUBLE, mean_ms: u.summary.time_wall_clock.mean * 1000,
+        median_ms: u.summary.time_wall_clock.median * 1000, se2: pow(u.summary.time_wall_clock.stddev * 1000, 2) / n
+)
+FROM r a JOIN r b ON a.idx = getenv('BASE')::BIGINT AND b.idx = getenv('CAND')::BIGINT
+SELECT base_cmd: a.command, cand_cmd: b.command, base_med_ms: round(a.median_ms, 2), cand_med_ms: round(b.median_ms, 2),
+    mean_delta_pct: round(100 * (b.mean_ms - a.mean_ms) / a.mean_ms, 1), welch_t: round((b.mean_ms - a.mean_ms) / sqrt(a.se2 + b.se2), 2),
+    welch_df: round(pow(a.se2 + b.se2, 2) / (pow(a.se2, 2) / (a.n - 1) + pow(b.se2, 2) / (b.n - 1)), 1);
+SQL
 ```
 
 - `|welch_t| < 2.0` or median shift below baseline `stddev` -> treat difference as noise and rerun with higher `--runs` or quieter network
@@ -87,18 +89,26 @@ fping -J -l -D --timestamp-format=rfc3339 -p 1000 <gateway> 1.1.1.1 2606:4700:47
 /usr/bin/osascript -l JavaScript scripts/wifi.js --watch 5000 >> <wifi>.ndjson
 ```
 
-`monitor --out` files mix `kind="ping"`, `kind="wifi"`, and one closing summary row lacking `kind`; DuckDB reads pass `format='newline_delimited', union_by_name=true` and `-json` (disabling agent table mode). Per-minute (or `1 hour` for evening ISP congestion) `p50`/`p95`/`p99`, loss, step jitter, and gateway-subtracted `wan_excess_p95_ms`:
+`monitor --out` files mix `kind="ping"`, `kind="wifi"`, and one closing summary row lacking `kind`; DuckDB reads pass `format = 'newline_delimited', union_by_name = true` and `-json` (disabling agent table mode). Per-`BUCKET` (`1 minute`, or `1 hour` for evening ISP congestion) `p50`/`p95`/`p99`, loss, step jitter, and gateway-subtracted `wan_excess_p95_ms`:
 
 ```bash
-duckdb -json -c "
-WITH p AS (SELECT time_bucket(INTERVAL '1 minute', timestamp::TIMESTAMPTZ) AS bucket, host, rtt_ms, timeout,
-    abs(rtt_ms - lag(rtt_ms) OVER (PARTITION BY host ORDER BY seq)) AS step_diff
-  FROM read_json('<stream>.ndjson', format='newline_delimited', union_by_name=true) WHERE kind = 'ping'),
-agg AS (SELECT bucket, host, count(*) AS sent, round(100.0 * count(*) FILTER (WHERE timeout) / count(*), 2) AS loss_pct,
-    round(quantile_cont(rtt_ms, 0.50), 2) AS p50_ms, round(quantile_cont(rtt_ms, 0.95), 2) AS p95_ms,
-    round(quantile_cont(rtt_ms, 0.99), 2) AS p99_ms, round(avg(step_diff), 2) AS jitter_ms FROM p GROUP BY 1, 2)
-SELECT *, round(p95_ms - max(p95_ms) FILTER (WHERE host = '<gateway>') OVER (PARTITION BY bucket), 2) AS wan_excess_p95_ms
-FROM agg ORDER BY bucket, host;"
+STREAM=<stream>.ndjson BUCKET='1 minute' GATEWAY=<gateway> duckdb -json <<'SQL'
+WITH p AS (
+    FROM read_json(getenv('STREAM'), format = 'newline_delimited', union_by_name = true)
+    SELECT bucket: time_bucket(getenv('BUCKET')::INTERVAL, timestamp::TIMESTAMPTZ), host, rtt_ms, timeout,
+        step_diff: abs(rtt_ms - lag(rtt_ms) OVER (PARTITION BY host ORDER BY seq))
+    WHERE kind = 'ping'
+),
+agg AS (
+    FROM p
+    SELECT bucket, host, sent: count(), loss_pct: round(100 * count() FILTER (timeout) / count(), 2),
+        p50_ms: round(quantile_cont(rtt_ms, 0.5), 2), p95_ms: round(quantile_cont(rtt_ms, 0.95), 2),
+        p99_ms: round(quantile_cont(rtt_ms, 0.99), 2), jitter_ms: round(avg(step_diff), 2)
+    GROUP BY ALL
+)
+FROM agg SELECT *, wan_excess_p95_ms: round(p95_ms - max(p95_ms) FILTER (host = getenv('GATEWAY')) OVER (PARTITION BY bucket), 2)
+ORDER BY bucket, host;
+SQL
 ```
 
 - Flat `<gateway>` `p95_ms` with rising `wan_excess_p95_ms` during peak hours -> upstream ISP or peering congestion
@@ -107,34 +117,35 @@ FROM agg ORDER BY bucket, host;"
 Attach nearest preceding Wi-Fi radio state (`rssi_dbm`, `mcs_index`, `nss`, `cca_pct`, `channel_util_pct`, `tx_rate_mbps`) to worst ping spikes via `ASOF JOIN` (group `ASOF JOIN` output by `time_bucket(INTERVAL '5 seconds', p.ts)` for bucketed radio floors):
 
 ```bash
-duckdb -json -c "
-WITH raw AS (SELECT * FROM read_json('<stream>.ndjson', format='newline_delimited', union_by_name=true)),
-p AS (SELECT timestamp::TIMESTAMPTZ AS ts, host, rtt_ms, timeout FROM raw WHERE kind = 'ping'),
-w AS (SELECT timestamp::TIMESTAMPTZ AS ts, raw.wifi.rssi_dbm, raw.wifi.mcs_index, raw.wifi.nss, raw.wifi.cca_pct, raw.wifi.channel_util_pct, raw.wifi.tx_rate_mbps FROM raw WHERE kind = 'wifi')
-SELECT p.ts, p.host, p.rtt_ms, p.timeout, w.rssi_dbm, w.mcs_index, w.nss, w.cca_pct, w.channel_util_pct, w.tx_rate_mbps
-FROM p ASOF JOIN w ON p.ts >= w.ts ORDER BY p.timeout DESC, p.rtt_ms DESC NULLS FIRST LIMIT 15;"
+STREAM=<stream>.ndjson TOP=<n> duckdb -json <<'SQL'
+CREATE TABLE stream AS FROM read_json(getenv('STREAM'), format = 'newline_delimited', union_by_name = true);
+FROM (FROM stream SELECT ts: timestamp::TIMESTAMPTZ, host, rtt_ms, timeout WHERE kind = 'ping') p
+ASOF JOIN (FROM stream SELECT ts: timestamp::TIMESTAMPTZ, wifi.* WHERE kind = 'wifi') w ON p.ts >= w.ts
+SELECT p.*, w.rssi_dbm, w.mcs_index, w.nss, w.cca_pct, w.channel_util_pct, w.tx_rate_mbps
+ORDER BY p.timeout DESC, p.rtt_ms DESC NULLS FIRST LIMIT getenv('TOP')::BIGINT;
+SQL
 ```
 
-Stream selective `tshark -T ek` captures directly into DuckDB via `/dev/stdin` for top talkers, retransmits, and ACK/DNS/HTTP `p95` (swap `GROUP BY` to `(layers->>'\$.tcp_stream[0]')::INT` for per-flow retransmit and ACK RTT quantiles; use `references/capture.md` for `pktap` capture creation):
+Stream selective `tshark -T ek` captures directly into DuckDB via `/dev/stdin` for top talkers, retransmits, and ACK/DNS/HTTP `p95` (select `stream: (layers->>'\$.tcp_stream[0]')::INT` in place of `src` and `dst` for per-flow retransmit and ACK RTT quantiles; use `references/capture.md` for `pktap` capture creation):
 
 ```bash
 tshark --log-level warning -n -r <capture>.pcapng -T ek -e frame.len -e ip.src -e ip.dst -e ipv6.src -e ipv6.dst \
   -e tcp.stream -e tcp.analysis.retransmission -e tcp.analysis.ack_rtt -e dns.qry.name -e dns.time -e http.time -e http2.time \
-  | duckdb -json -c "
-WITH pkts AS (SELECT layers FROM read_ndjson('/dev/stdin', columns={layers: 'JSON'}, ignore_errors=true) WHERE layers IS NOT NULL)
-SELECT coalesce(layers->>'\$.ip_src[0]', layers->>'\$.ipv6_src[0]') AS src, coalesce(layers->>'\$.ip_dst[0]', layers->>'\$.ipv6_dst[0]') AS dst,
-  count(*) AS pkts, sum((layers->>'\$.frame_len[0]')::BIGINT) AS bytes,
-  count(*) FILTER (WHERE json_exists(layers, '\$.tcp_analysis_retransmission')) AS retransmits,
-  round(quantile_cont((layers->>'\$.tcp_analysis_ack_rtt[0]')::DOUBLE * 1000, 0.95), 2) AS ack_p95_ms,
-  round(quantile_cont((layers->>'\$.dns_time[0]')::DOUBLE * 1000, 0.95), 2) AS dns_p95_ms,
-  round(quantile_cont(coalesce((layers->>'\$.http_time[0]')::DOUBLE, (layers->>'\$.http2_time[0]')::DOUBLE) * 1000, 0.95), 2) AS http_p95_ms
-FROM pkts GROUP BY 1, 2 ORDER BY bytes DESC LIMIT 10;"
+  | TOP=<n> duckdb -json -c "
+FROM read_ndjson('/dev/stdin', columns = {layers: 'JSON'}, ignore_errors = true)
+SELECT src: coalesce(layers->>'\$.ip_src[0]', layers->>'\$.ipv6_src[0]'), dst: coalesce(layers->>'\$.ip_dst[0]', layers->>'\$.ipv6_dst[0]'),
+  pkts: count(), bytes: sum((layers->>'\$.frame_len[0]')::BIGINT),
+  retransmits: count() FILTER (json_exists(layers, '\$.tcp_analysis_retransmission')),
+  ack_p95_ms: round(quantile_cont((layers->>'\$.tcp_analysis_ack_rtt[0]')::DOUBLE * 1000, 0.95), 2),
+  dns_p95_ms: round(quantile_cont((layers->>'\$.dns_time[0]')::DOUBLE * 1000, 0.95), 2),
+  http_p95_ms: round(quantile_cont(coalesce((layers->>'\$.http_time[0]')::DOUBLE, (layers->>'\$.http2_time[0]')::DOUBLE) * 1000, 0.95), 2)
+WHERE layers IS NOT NULL GROUP BY ALL ORDER BY bytes DESC LIMIT getenv('TOP')::BIGINT;"
 ```
 
-- Index rows -> `tshark -T ek` prefixes every packet with `{"index":{...}}`; filter `WHERE layers IS NOT NULL` with `ignore_errors=true`
-- Optional fields -> `columns={layers: 'JSON'}` prevents DuckDB binder errors when a capture lacks DNS, HTTP, or retransmit frames
+- Index rows -> `tshark -T ek` prefixes every packet with `{"index":{...}}`; filter `WHERE layers IS NOT NULL` with `ignore_errors = true`
+- Optional fields -> `columns = {layers: 'JSON'}` prevents DuckDB binder errors when a capture lacks DNS, HTTP, or retransmit frames
 - Operator precedence -> `->` binds looser than `IS NOT NULL` in DuckDB SQL; test presence with `json_exists(layers, '$.<key>')`
-- Shell quoting -> escape `$` inside double-quoted bash strings (`\$`) or place SQL in a `-f <query>.sql` file
+- Shell quoting -> SQL reading data from `/dev/stdin` takes `-c` with `\$` before each `$`, and every other query takes a quoted heredoc
 
 ## [04]-[BASELINE_DRIFT]
 
@@ -149,10 +160,10 @@ uv run --locked --script <script> lan --active --save <state-dir>/lan-base.json
 uv run --locked --script <script> remote <ssh-host> > <state-dir>/<ssh-host>-base.json
 
 # Alert gates (exit non-zero on new findings, LAN membership drift, or gateway_mac_changed)
-uv run --locked --script <script> diagnose --baseline <state-dir>/diag-base.json | jq -e '(.comparison.new_findings | length == 0)'
+uv run --locked --script <script> diagnose --baseline <state-dir>/diag-base.json | jq -e 'isempty(.comparison.new_findings[])'
 uv run --locked --script <script> lan --no-dns --baseline <state-dir>/lan-base.json \
-  | jq -e '(.diff.added | length == 0) and (.diff.removed | length == 0) and ([.findings[].code] | index("gateway_mac_changed") == null)'
-uv run --locked --script <script> remote <ssh-host> | jq -e '(.findings | length == 0)'
+  | jq -e 'isempty(.diff.added[], .diff.removed[], (.findings[] | select(.code == "gateway_mac_changed")))'
+uv run --locked --script <script> remote <ssh-host> | jq -e 'isempty(.findings[])'
 ```
 
 2. Schedule checks with native timers (macOS `/Library/LaunchDaemons/local.network-drift.plist` or Linux `systemd` service and `.timer`):

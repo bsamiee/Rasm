@@ -102,11 +102,11 @@ Test bundles are no executables, so a debugger launches their runner:
 |  [03]   | Swift Testing by filter | `$HELPER` | `--test-bundle-path $BINARY --filter <regex> $BINARY --testing-library swift-testing` |
 
 ```bash
-AGENT="$(xcode-select -p)/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/xctest"
-HELPER="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
-BUNDLE="$(swift build --show-bin-path)/<Target>.xctest"
+AGENT="${ xcode-select -p;}/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/xctest"
+HELPER="${ xcode-select -p;}/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
+BUNDLE="${ swift build --show-bin-path;}/<Target>.xctest"
 BINARY="$BUNDLE/Contents/MacOS/<Target>"
-PLATFORM="$(xcrun --show-sdk-platform-path)/Developer"
+PLATFORM="${ xcrun --show-sdk-platform-path;}/Developer"
 LIBRARIES="DYLD_FRAMEWORK_PATH=$PLATFORM/Library/Frameworks DYLD_LIBRARY_PATH=$PLATFORM/usr/lib"
 xcrun lldb --no-lldbinit --batch -o "settings set target.env-vars $LIBRARIES" -o 'breakpoint set -n failureBreakpoint' -o run -o 'bt 8' \
     -- "$HELPER" --test-bundle-path "$BINARY" --filter <regex> "$BINARY" --testing-library swift-testing </dev/null
@@ -316,7 +316,7 @@ Isolation violations that still compile (`@preconcurrency` conformance, `assumeI
 Main Thread Checker reports AppKit and UIKit calls that Swift isolation does not cover, and loads into a program with no rebuild:
 
 ```bash
-DYLD_INSERT_LIBRARIES="$(xcode-select -p)/usr/lib/libMainThreadChecker.dylib" <binary>
+DYLD_INSERT_LIBRARIES="${ xcode-select -p;}/usr/lib/libMainThreadChecker.dylib" <binary>
 ```
 
 Each report prints its call and stack, then the program continues and exits with its own status, so a script reads standard error in place of the status.

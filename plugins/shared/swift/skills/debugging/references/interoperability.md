@@ -40,7 +40,7 @@ Imported declarations are trusted, so a value that breaks one fails later or nev
 Interface that Swift sees tells which annotation is wrong:
 
 ```bash
-xcrun swift-synthesize-interface -module-name <module> -I <headers> -sdk "$(xcrun --show-sdk-path)" -target arm64-apple-macosx<version>
+xcrun swift-synthesize-interface -module-name <module> -I <headers> -sdk "${ xcrun --show-sdk-path;}" -target arm64-apple-macosx<version>
 ```
 
 `-cxx-interoperability-mode=default` adds C++ declarations, and one missing from its output was not imported at all.

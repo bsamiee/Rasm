@@ -34,10 +34,11 @@ Python targets read core packages `expression`, `msgspec`, `anyio`, and `numpy` 
 11. Central manifest: dependency groups of each uv root whole, each package fitting target's job added to its project, its API read through step 3
 
 ```bash
-for d in expression msgspec anyio numpy <dist>; do (cd <uv-root> && uv tree --frozen --invert --package "$d" --depth 1 | head -1); done
+uv tree --project <uv-root> --frozen --invert --depth 0 --package expression --package msgspec --package anyio --package numpy --package <dist>
 <python> -c "import sys; from importlib.metadata import metadata; m = metadata(sys.argv[1]); print(m['Version'], *m.get_all('Project-URL') or (), m.json.get('description', ''), sep='\n')" <dist>
-for root in expression msgspec anyio numpy <module>; do <python> -c "import importlib, pkgutil, sys; root = importlib.import_module(sys.argv[1]); print(root.__name__, *(m.name for m in pkgutil.walk_packages(getattr(root, '__path__', ()), f'{root.__name__}.') if not any(p.startswith('_') or p == 'tests' for p in m.name.split('.'))), sep='\n')" "$root" | while read -r m; do printf '### %s\n' "$m"; <python> -m pydoc "$m"; done > "<dir>/inventory-$root.txt"; done; rg -c '^    (class )?\w+\(|^ \|  \w+\(' <dir>/inventory-*.txt
-rg -n '^(class|def) |^    def ' -g '*.pyi' "$(<python> -c 'import msgspec, os; print(os.path.dirname(msgspec.__file__))')"
+Inventory.write() { <python> -c "import importlib, pkgutil, sys; root = importlib.import_module(sys.argv[1]); print(root.__name__, *(m.name for m in pkgutil.walk_packages(getattr(root, '__path__', ()), f'{root.__name__}.') if not any(p.startswith('_') or p == 'tests' for p in m.name.split('.'))), sep='\n')" "$1" | xargs <python> -m pydoc > "<dir>/inventory-$1.txt"; }
+export -f Inventory.write && parallel --halt now,fail=1 Inventory.write ::: expression msgspec anyio numpy <module> && rg -c '^    (class )?\w+\(|^ \|  \w+\(' <dir>/inventory-*.txt
+rg -n '^(class|def) |^    def ' -g '*.pyi' "${ <python> -c 'import msgspec, os; print(os.path.dirname(msgspec.__file__))';}"
 <python> -m inspect <module>:<qualname>
 <python> -c "import sys; print(*sorted(sys.stdlib_module_names), sep='\n')"
 blender --background --factory-startup --python-exit-code 1 --python-expr "import bpy; print(*(f'{n}\t{kind}\t{m.identifier}\t{\" \".join(i.identifier for i in getattr(m, \"enum_items\", ()))}\t{m.description}' for n in dir(bpy.types) for rna in [getattr(getattr(bpy.types, n), 'bl_rna', None)] if rna for kind, members in (('property', rna.properties), ('function', rna.functions)) for m in members), sep='\n')" | rg '\t(property|function)\t' > <dir>/inventory-bpy.tsv
@@ -69,21 +70,22 @@ Maps list what each target file declares and exports and who reads it, one comma
 ```bash
 <python> -c "import ast, sys; [print(p, len(a), ' '.join(sorted(d - a)), sep='\t') for p in sys.argv[1:] for b in [ast.parse(open(p, encoding='utf-8').read()).body] for a in [{n for s in b if isinstance(s, ast.Assign) and ast.unparse(s.targets[0]) == '__all__' for n in ast.literal_eval(s.value)}] for d in [{ast.unparse(getattr(s, 'name', None) or s.target) if isinstance(s, (ast.TypeAlias, ast.AnnAssign)) else s.name for s in b if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.TypeAlias, ast.AnnAssign))} | {ast.unparse(t) for s in b if isinstance(s, ast.Assign) for t in s.targets} - {'__all__'}] for d in [{n for n in d if not n.startswith('_')}]]" <paths>
 comm -13 <(rg -oUIN '^__all__ = \[[^\]]*\]' <package>/__init__.py | rg -o '"\w+"' | tr -d '"' | sort -u) <(rg -oUIN '^__all__ = \[[^\]]*\]' -g '*.py' -g '!__init__.py' <package> | rg -o '"\w+"' | tr -d '"' | sort -u) |
-    while read -r n; do printf '%s\t%s\n' "$(rg -lw -g '*.py' -- "$n" . | wc -l | tr -d ' ')" "$n"; done | sort -n
+    rg -ow --no-heading -g '*.py' -f - . | sort -u | cut -d: -f2 | sort | uniq -c | sort -n
 ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | .items[] | select(.name != "__all__") | "\(.name)\t\($p | split("/") | last)"' | sort -u |
     awk -F'\t' '{ k = tolower($1); sub(/^_+/, "", k); sub(/^(make|run|to|from|new|create|build|get|with|as)_/, "", k); sub(/(_of|_for|_from|s)$/, "", k); gsub(/_/, "", k)
         g[k] = g[k] " " $1 "@" $2; n[k]++ } END { for (k in g) if (n[k] > 1) print n[k] "\t" g[k] }' | sort -rn
-ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | .items[] | select(.name | test("^_?[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"' |
-    while IFS=$'\t' read -r p n; do printf '%s\t%s\t%s\n' "$(rg -cw -- "$n" "$p")" "$p" "$n"; done | sort -n
+Const.uses() { printf '%s\t%s\n' "${ rg -cw -- "${2#*$'\t'}" "${2%%$'\t'*}";}" "$2"; }
+mapfile -t -C Const.uses -c 1 constants < <(ast-grep outline <paths> --items structure --json=stream |
+    jq -r '.path as $p | .items[] | select(.name | test("^_?[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"') | sort -n
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType == "class")
     | [.members[]? | select(.name | contains(".") | not)] as $m | ($m | map(select(.symbolType == "method"))) as $f
     | [($m | map(select(.symbolType == "field" and (.signature | test("ClassVar") | not))) | length), ($f | map(select(.signature | test("^@staticmethod"))) | length), ($f | length), $p, .name] | @tsv'
 ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | [.items[] | select(.symbolType == "class") | .name] as $c | .items[] | select(.symbolType == "function")
-    | (.signature | capture("^(async )?def \\w+(\\[[^]]*\\])?\\(\\*?\\w+: (?<t>\\w+)").t // "") as $t | select($c | index($t)) | "\($p)\t\(.name)\t\($t)"'
+    | (.signature | capture("^(async )?def \\w+(\\[[^]]*\\])?\\(\\*?\\w+: (?<t>\\w+)").t // "") as $t | select(IN($c[]; $t)) | "\($p)\t\(.name)\t\($t)"'
 ruff analyze graph --direction dependents <roots> | jq -r '[.[$ARGS.positional[]][]?] - $ARGS.positional | unique[]' --args <paths>
 rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format python --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select((.firstFile.name | startswith($t)) or (.secondFile.name | startswith($t)))] | sort_by(-(.lines * .similarity))[]
+    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 ruff check --select PLR1702 --config 'lint.pylint.max-nested-blocks=1' --output-format json <paths> |
     jq -r --arg r "$PWD/" '.[] | [(.message | capture("\\((?<n>[0-9]+) > ").n), (.filename | ltrimstr($r)), .location.row] | @tsv' | sort -rn

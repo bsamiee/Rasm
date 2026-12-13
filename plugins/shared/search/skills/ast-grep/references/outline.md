@@ -21,7 +21,8 @@ Modes and views print by resolved value:
 - `exports` keeps imports, `isExported` defaulting true
 - `names` prints one line per `symbolType` in a fixed type order with repeats as `name ×N` and no line numbers, JSON keeps source order
 - `digest` lists member names per `symbolType` with public first, member `signature` is `""` there, member signatures need `expanded`
-- `--pub-members` acts in `digest` and `expanded`, a rule `isPublic` drops false matches and prunes their subtrees, without the flag false members stay dim
+- `--pub-members` acts in `digest` and `expanded`, where a rule `isPublic` drops false matches and prunes their subtrees
+- Without `--pub-members`, members with a false `isPublic` stay dim
 - `ast-grep outline <dir> --view expanded --pub-members` prints a package's public API with every signature
 - `--type` folds case, `-`, and `_`, exits 1 on an unknown type, a skipped container stops pruning and can raise cost
 - `--match <regex>` tests item names and signatures alone, renders item signatures in every view, and saves no member work, member lookups read JSON
@@ -30,7 +31,8 @@ Modes and views print by resolved value:
 - `--color never` erases every mark, select those flags through `--items`, `--pub-members`, or JSON
 - Text prints the name in place of an empty signature, its line number is `range.start`, a decorated definition prints the decorator's line
 - `-l <lang>` walks that language's files plus every file of a host that injects it, and parses each walked file as `<lang>`
-- Injected rows come through a host path or `-l <host>`, `-l <injected>` over a tree holding hosts yields host files misparsed as the injected language
+- Injected rows come through a host path or `-l <host>`
+- `-l <injected>` over a tree holding hosts misparses host files as the injected language
 - `--stdin -l <lang>` outlines piped code with its injections, `--stdin` ignores path arguments
 - Directory runs walk the languages holding extractors plus every host injecting one of them, and omit files without items
 - HTML hosts inject each `<script>` and `<style>` by its `lang` attribute with no config, `.html` joins directory runs
@@ -52,10 +54,12 @@ Modes and views print by resolved value:
 
 Scripts read JSON with these contracts:
 - Records: an empty file or no language gives none, a named file with no items gives `items: []`, the same file beside a directory gives none
-- Empty stdin gives `{"path":"STDIN",…,"items":[]}`, zero records print `nothing found` in text, `[]` under `--json` and `compact`, zero bytes under stream
+- Empty stdin gives `{"path":"STDIN",…,"items":[]}`
+- Zero records print `nothing found` in text, `[]` under `--json` and `compact`, and zero bytes under stream
 - Failures on one file exit 0 with `ERROR:` on stderr alone (missing path, non-UTF-8, oversized), a script tests stderr
 - Files skip only when over 3,000,000 bytes and over 200,000 lines together, `--stdin` bypasses the limit
-- File order varies between runs at default threads, items inside a file stay stable, `-j 1` repeats across runs and keeps argument order for named paths
+- File order varies between runs at default threads, and items inside a file stay stable
+- `-j 1` repeats file order across runs and keeps argument order for named paths
 - Default threads cap at 12
 - Paths print as given (`./a.rs` under `.`), `run` normalizes them (`a.rs`), a join across both normalizes first
 - `range` holds the same shape and values as `run --json`, an enclosing item is an interval join on `byteOffset` that tests lines
@@ -273,7 +277,8 @@ One cursor walk from the root serves items and members:
 - Wrapper kinds (`export_statement`, `decorated_definition`) match before inner declarations in the top-down walk
 - Unmatched nodes are descended, items appear below unmatched blocks, conditionals, and containers at any depth
 - Matched items without member documents prune their subtree, items never nest and need no guard against an ancestor item
-- Items that must not appear inside unmatched blocks take one guard, `inside: {kind: '<root>, ERROR', stopBy: {not: {kind: '<wrappers>'}}}`, one failed token roots a file at `ERROR`
+- One failed token roots a file at `ERROR`
+- Items that must not appear inside unmatched blocks take `inside: {kind: '<root>, ERROR', stopBy: {not: {kind: '<wrappers>'}}}`
 - Matched items with member documents walk their subtree, the first member match on each path prunes that path at any depth
 - Root-kind items claim the whole file, every member at any depth attaches to that row, an item on a root `ERROR` costs every other row
 - Member walks start at the item's children, a header-token arm lists its own item, so its copy for same-kind items needs a strict same-kind ancestor
@@ -281,7 +286,8 @@ One cursor walk from the root serves items and members:
 - Members owning a body match the whole declaration while the body holds no member kind at any depth
 - Members whose body holds one match a header token rare in bodies (parameter list, first modifier) to reach the body, its range the row's
 - Items whose leaf bodies hold member candidate kinds split into a leaf document no member names and an owner document members name
-- Nested owner members name the full owner path, a separator no name segment holds (`.`, Rust `::`), and `$NAME`, callable segments without parameter lists
+- Nested owner members name the full owner path, a separator no name segment holds (`.`, Rust `::`), and `$NAME`
+- Callable segments of an owner path drop their parameter lists
 - Nearest-owner names collide in a file, a nested owner repeating its parent's name runs over the parent's later members
 - Paths come from a `lineage` rewriter over the owner's name token that calls itself once per enclosing owner and writes the separator in its fix
 - Lineage rules end in an always-true arm, a climb missing its owner under a broken tree still printing the separator
@@ -297,13 +303,14 @@ One cursor walk from the root serves items and members:
 
 Signatures take the first tier that fits:
 1. Omitted `signature` fits when the name line is the header, a row matched on a name token prints the token alone
-2. Templates over field captures (`$PREFIX$NAME$TYPES$PARAMS$RETURN`) take an optional prefix from `replace: '^(.)'` with `by: ' $1'`, which an empty transform output never matches
+2. Templates over captures (`$PREFIX$NAME$TYPES$PARAMS$RETURN`) take an optional prefix from `replace: '^(.)'`, `by: ' $1'` skipping empty output
 3. Rewriters on the name token compose the header from optional field captures
 
 Template behavior:
 - Omitted `signature` prints, trimmed, the line of a capture `name` reads once untransformed, literal text around it allowed
 - Omitted `signature` under any other `name` or a capture bound above the matched node prints the first nonempty matched line
-- Transform sources are bound by some arm of `rule` or `utils`, else the load fails `Undefined meta var`, an arm unmatched at runtime yields empty text
+- Transform sources bind in some arm of `rule` or `utils`, else the load fails `Undefined meta var`
+- Transform sources in an arm unmatched at runtime yield empty text
 - Rewriter `fix` reads outer captures, rewriter `transform` reads captures its rule binds
 - Rewriters whose own `rewrite` reads a list capture (`record R($$$P);` under `parameter_list`) confine a kindless rewriter to it
 - Templates render an unbound capture empty with no load error, unlike scan `fix`
@@ -320,7 +327,8 @@ Template behavior:
 - Attribute arguments that compute (a call, lambda, operator, collection) print as `…`, a name, attribute, or literal stays
 - Extras can split a header, fold `<ws>*\n<ws>*` (`<ws>` the grammar's whitespace class) to one space
 - Folds join line breaks inside literals, fold only captures that can span lines and trim the end only where a rewriter leaves whitespace
-- Multi-line `arguments` collapse to `(…)` through a rewriter on `{kind: <kind>, regex: "\n"}`, a shape (`object_type`) to `{…}` only where its members print as member rows, elsewhere the fold joins its lines
+- Multi-line `arguments` collapse to `(…)` through a rewriter on `{kind: <kind>, regex: "\n"}`
+- Shapes (`object_type`) collapse to `{…}` only where their members print as member rows, and elsewhere the fold joins their lines
 - `replace` groups expand in `by`, a missing group leaves its separators
 - Lone declarators match their declaration, a grouped declaration's bindings match per declarator and read that binding's fields
 - Rewriting a grouped declaration per binding costs quadratic work
@@ -364,29 +372,35 @@ Catalogs load as checked in, with no build expanding them:
 - Kinds and fields of a custom language come from `src/node-types.json` of the package or build its `libraryPath` loads
 - Every declaration kind a body accepts, supertypes expanded through `subtypes`, holds a document, expression, statement, and text kinds hold none
 - Every catalog covers items, members, nested owners, visibility, signatures, and parse failures, a failed parse never reading as absence
-- Parse failure documents match an `ERROR` holding at no depth a node their rows need, by kind or by the field or owner test making it a row (Bash `command` by `name`)
+- Parse failure documents match an `ERROR` holding at no depth a node their rows need
+- Row nodes count by kind or by the field or owner test making them rows (Bash `command` by `name`)
 - Tests on node naming (`$_`, `$$_`) swallow a token-only construct's row or print none for a punctuation-only failure
 - Parse failure items also match the named leaf opening any other `ERROR`, the leaf and each ancestor below it first
 - Members take that arm where owner-body failures open on a non-row leaf, failures at the item or closed by zero-width and all-rows arms need none
 - Opening leaves are first named children that are no row kind, `ERROR`, or statement wrapping a row, a later row-free sibling opens nothing
 - Opening leaves test a kind-only climb to the nearest `ERROR`, statement list, or root first, so clean files pay one climb per walked leaf
-- Leaf row documents end their ordered `all:` with `not: {has: {stopBy: end, any: [{kind: ERROR}, {regex: '^$'}]}}` so the walk reaches the failure, a kinded test misses anonymous `MISSING`
+- Leaf row documents end their ordered `all:` with `not: {has: {stopBy: end, any: [{kind: ERROR}, {regex: '^$'}]}}` to reach the failure
+- Kinded tests miss anonymous `MISSING` tokens
 - Failures whose named children are all rows print one, the `ERROR` itself or its first row child giving up its rows
-- `MISSING` tokens closing a row or row container match one regex-first arm, `{regex: '^$', any: [<named kinds>, {pattern: <token>}]}`, less kinds zero-width when valid
-- Recovery inserts any terminal, keywords included, a token the regex-first arm misses under a deletion fuzz marks through the node it closes, `{kind: <nonterminals less row kinds and row containers>, all: [{has: {regex: '^$'}}, {not: {has: {stopBy: end, matches: <row util>}}}]}`
-- Parse failure documents precede their role's row documents, claiming a zero-width token a row arm matches, and take `name: ERROR`, `signature: ''`, and literal false flags
+- `MISSING` tokens closing a row or row container match one regex-first arm, `{regex: '^$', any: [<named kinds>, {pattern: <token>}]}`
+- Regex-first arms leave out kinds that are zero-width when valid
+- Recovery inserts any terminal, keywords included
+- Tokens the regex-first arm misses under a deletion fuzz mark through the node they close, a `<nonterminals less row kinds and row containers>` kind
+- Deletion fuzz arms hold `all: [{has: {regex: '^$'}}, {not: {has: {stopBy: end, matches: <row util>}}}]` beside that kind
+- Parse failure documents precede their role's row documents and claim a zero-width token a row arm matches
+- Parse failure documents take `name: ERROR`, `signature: ''`, and literal false flags
 - Catalogs classify by local syntax with no import resolution or shadowing analysis, a library call shape enters only as a callee test
 - Injected roots run the same documents as native roots, a catalog serving injected roots alone sets literal `isExported: false` on every item
 - Catalogs serving native files as well cannot mark injected rows, those rows enter host exports
 - Literal `isExported: false` saves document compile and no injected parse, a language holding any group parses every site with all documents skipped
 - Sites injected under more than one entry emit one row per entry over one range, repeated entries for one language repeat the row
 - Sites holding a host hole (`def ${name}(): pass`) yield no row
-- Scan rules over catalog root keys (`{field: key, regex: '^["'']?<key>["'']?$'}` under a root `block_mapping` or `flow_mapping`) report keys the loader skips
+- Scan rules report root keys the loader skips through `{field: key, regex: '^["'']?<key>["'']?$'}` under a root `block_mapping` or `flow_mapping`
 
 Kinds a body list accepts, less the kinds a catalog names, print each accepted kind with no document, every one of them holding no declaration, the catalog listing reads each word of a `kind` selector or `selector` value:
 
 ```bash
-jq -r --arg body '<body kinds>' 'INDEX(.[] | select(.named); .type) as $t | def leaf: if $t[.type].subtypes then ($t[.type].subtypes[] | leaf) else .type end; [.[] | select(.type | IN($body | split(", ")[])) | ((.children.types // []) + [.fields[]?.types[]])[] | select(.named) | leaf] | unique[]' <grammar>/src/node-types.json | sort > <accepted>
+jq -r --arg body '<body kinds>' 'INDEX(.[] | select(.named); .type) as $t | def leaf: $t[.type].subtypes as $s | ($s | values | .[] | leaf), (select($s == null) | .type); [.[] | select(.type | IN($body | split(", ")[])) | ((.children.types // []) + [.fields[]?.types[]])[] | select(.named) | leaf] | unique[]' <grammar>/src/node-types.json | sort > <accepted>
 yq -N '.. | select(key == "kind" or key == "selector") | select(tag == "!!str") | match("[A-Za-z_][A-Za-z0-9_]*"; "g").string' <catalog> | sort -u > <named>
 comm -23 <accepted> <named>
 ```

@@ -50,11 +50,8 @@ Linux subnet routers, exit nodes, and high-rate peers gain forwarding throughput
 Linux kernel `6.2+` with Tailscale `1.54+` enables UDP GRO and GSO forwarding across each active IPv4 and IPv6 default-route interface:
 
 ```bash
-NETDEVS=$( (ip -4 -o route get 8.8.8.8; ip -6 -o route get 2001:4860:4860::8888) 2>/dev/null \
-  | awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sort -u)
-for NETDEV in $NETDEVS; do
-  sudo ethtool -K "$NETDEV" rx-udp-gro-forwarding on rx-gro-list off
-done
+mapfile -t devs < <({ ip -j -4 route get 8.8.8.8; ip -j -6 route get 2001:4860:4860::8888; } 2>/dev/null | jq -rn '[inputs[].dev] | unique[]')
+printf '%s\0' "${devs[@]}" | xargs -0 -I '{}' sudo ethtool -K '{}' rx-udp-gro-forwarding on rx-gro-list off
 ```
 
 Persistence order across Linux network managers, read back through `ethtool -k <nic>`:

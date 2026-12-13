@@ -118,7 +118,7 @@ With `--hangdump` or `--crashdump` on, Microsoft.Testing.Platform runs tests in 
 |  [06]   | TRX file                             | `--report-trx`                         | Results, recovered after a crash                        |
 
 ```bash
-tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r '.exception.type, .exception.signal, (.faultingThread as $t | .threads[$t].frames[:12][] | .symbol // "?")'
+tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r --argjson n 12 '.exception.type, .exception.signal, (.faultingThread as $t | .threads[$t].frames[:$n][] | .symbol // "?")'
 ```
 
 - Dump type `Full` writes all of Rhino's memory, so projects take `Mini`

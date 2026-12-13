@@ -176,7 +176,7 @@ Inspect target GPU code with `metal-tt`. Compare the same specialization and arc
 ```bash
 jq -n --arg path "$metallib" --arg function "alias:lib#$kernel" \
   '{libraries: {paths: [{label: "lib", path: $path}]}, pipelines: {compute_pipelines: [{compute_function: $function}]}}' > "$kernel.mtlp-json"
-xcrun metal-tt -arch "$(xcrun metal-arch)" "$kernel.mtlp-json" -o "$kernel.gpu"
+xcrun metal-tt -arch "${ xcrun metal-arch;}" "${kernel}.mtlp-json" -o "${kernel}.gpu"
 xcrun metal-objdump -h -s --section=__compute "$kernel.gpu"
 ```
 

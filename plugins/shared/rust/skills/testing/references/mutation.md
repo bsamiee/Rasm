@@ -65,13 +65,15 @@ Each genre of mutant names the case that catches it:
 Each test's caught mutants come from the logs of one whole-suite run under `fail-fast = false`, where nextest prints a failing test twice, once as it fails and once in its summary. Counting each test once per log gives each test's caught count, a log of a mutant in `timeout.txt` naming tests still running at the kill:
 
 ```bash
-for log in mutants.out/log/*.log; do rg -o '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' "$log" | sort -u; done | sort | uniq -c | sort -n
+rg -o -H '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' mutants.out/log/*.log | sort -u | cut -d: -f2- | sort | uniq -c | sort -n
 ```
 
 Logs naming one test alone give the mutants no other test catches, counted per test:
 
 ```bash
-for log in mutants.out/log/*.log; do rg -o '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' "$log" | sort -u | paste -sd ' ' -; done | rg -v '^$| ' | sort | uniq -c
+rg -o -H '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' mutants.out/log/*.log | jq -Rrn '
+    [inputs | capture("^(?<log>[^:]+):(?<test>.+)$")] | group_by(.log) | map(map(.test) | unique | select(length == 1)[0])
+    | group_by(.)[] | "\(length)\t\(.[0])"'
 ```
 
 - Tests absent from the first count catch nothing, and a test in the second holds a catch no other test makes
