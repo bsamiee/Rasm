@@ -55,14 +55,10 @@ const AttributeValue: Schema.Codec<AttributeValue> = Schema.Union([
 const Modifier = Schema.Literals(['command', 'shift', 'option', 'control', 'function']);
 const isSingleGrapheme = (text: string) => [...GRAPHEMES.segment(text)].length === 1;
 const KeyCode = Schema.Natural.check(Schema.isLessThanOrEqualTo(65_535));
+const KeyName = Schema.Literals(['return', 'enter', 'tab', 'space', 'delete', 'forwardDelete', 'escape', 'clear', 'home', 'end', 'pageUp', 'pageDown', 'left', 'right', 'down', 'up', 'help', 'contextualMenu', 'eisu', 'kana']);
 class Shortcut extends Schema.Opaque<Shortcut>()(
     Schema.Struct({
-        key: Schema.Union([
-            Schema.Literals(['return', 'enter', 'tab', 'space', 'delete', 'forwardDelete', 'escape', 'clear', 'home', 'end', 'pageUp', 'pageDown', 'left', 'right', 'down', 'up', 'help', 'contextualMenu', 'eisu', 'kana']),
-            Schema.TemplateLiteral(['f', Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])]),
-            Schema.String.check(Schema.makeFilter(isSingleGrapheme, { expected: 'one character or a special key name' })),
-            KeyCode,
-        ]),
+        key: Schema.Union([KeyName, Schema.TemplateLiteral(['f', Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])]), Schema.String.check(Schema.makeFilter(isSingleGrapheme, { expected: 'one character or a special key name' })), KeyCode]),
         modifiers: omitDefault.list(Modifier),
     }),
 ) {}
@@ -200,6 +196,7 @@ const Element = Object.assign(Schema.TaggedUnion({ container: { ...container, ch
     AttributeValue,
     Modifier,
     KeyCode,
+    KeyName,
     Shortcut,
     Pointer,
     ReadScope: Schema.TaggedUnion({

@@ -24,15 +24,26 @@ type Contact = Data.TaggedEnum<{ Key: Pick<typeof Action.Step.cases.key.Type, 'k
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const Edges = { down: HashSet.add, up: HashSet.remove };
+const Terminal = {
+    accepted: { ends: false, unanswered: false },
+    change: { ends: false, unanswered: false },
+    value: { ends: false, unanswered: false },
+    scrollLimit: { ends: false, unanswered: false },
+    delivered: { ends: false, unanswered: false },
+    posted: { ends: false, unanswered: false },
+    unanswered: { ends: true, unanswered: true },
+    exit: { ends: true, unanswered: false },
+    unchanged: { ends: false, unanswered: false },
+    skipped: { ends: true, unanswered: false },
+} as const satisfies Record<(typeof Action.StepOutcome.Type)['proof'], { readonly ends: boolean; readonly unanswered: boolean }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Contact = Data.taggedEnum<Contact>();
-const Ends = {
-    key: Schema.is(Element.Shortcut.fields.key.members[0].pick(['return', 'enter', 'escape'])),
+const Unbatchable = {
+    key: Schema.is(Element.KeyName.pick(['return', 'enter', 'escape'])),
     modifier: Schema.is(Element.Modifier.pick(['command', 'control'])),
     text: /[\r\n]/u,
-    proof: Schema.is(Action.StepOutcome.fields.proof.pick(['exit', 'unanswered', 'skipped'])),
 };
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isValue = Schema.is(Element.Value);
@@ -57,8 +68,9 @@ const isBatchable = Action.Step.match({
     hold: Function.constTrue,
     press: Function.constFalse,
     pointer: ({ button, by }) => button === 'none' && by === undefined,
-    key: ({ key, text = '', modifiers }) => !Ends.key(key) && !Ends.text.test(text) && !modifiers.some(Ends.modifier),
+    key: ({ key, text = '', modifiers }) => !Unbatchable.key(key) && !Unbatchable.text.test(text) && !modifiers.some(Unbatchable.modifier),
 });
+const ended = ({ outcomes }: { readonly outcomes: readonly Result.Result<typeof Action.StepOutcome.Type, unknown>[] }) => outcomes.some((outcome) => Result.isFailure(outcome) || Terminal[outcome.success.proof].ends);
 const responding = Instance.State.matchOrElse({ running: ({ status }) => Instance.State.Status.guards.responding(status) }, Function.constFalse);
 const locate = ({ element, containers }: Parameters<typeof InterfaceIndex.open>[1]) => (element._tag === 'control' ? Option.some({ container: Array.lastNonEmpty<{ readonly locator: string }>(containers).locator, control: element.locator }) : Option.none());
 const read = (target: Current) => Effect.flatMap(InterfaceIndex.lastOf(target.live.instance), Option.match({ onNone: () => InterfaceIndex.read(target), onSome: Effect.succeed }));
@@ -81,7 +93,7 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
             const point = yield* View.point(target, { state, within });
             const aim = Match.type<typeof pointing.pointer>().pipe(
                 Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(prepareTarget(at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
-                Match.orElse(([x, y, ...pen]: (typeof Action.PointerInput.Type)['pointer']) =>
+                Match.orElse(([x, y, ...pen]) =>
                     point([x, y]).pipe(
                         Result.map((pixel) => ({ at: [...pixel.at, ...pen] as const, windows: pixel.windows, opening: [] })),
                         Effect.fromResult,
@@ -91,12 +103,12 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
             const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim, { concurrency: 'unbounded' });
             const [first, ...rest] = aims;
             const held = yield* read(target);
-            const canvas = Array.findFirst(InterfaceIndex.list(held), ({ element }) =>
-                Option.all({ locator: InterfaceIndex.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) }).pipe(
-                    Option.filter(({ frame: [[left, top], [width, height]] }) => (Predicate.isNumber(first.at) ? element.ref === first.at : first.at[0] >= left && first.at[0] < left + width && first.at[1] >= top && first.at[1] < top + height)),
-                ),
-            );
-            const pointer = Predicate.isNumber(first.at) ? Option.match(canvas, { onNone: () => first.at, onSome: ({ frame: [[left, top], [width, height]] }) => Tuple.make(left + width / 2, top + height / 2) }) : first.at;
+            const regions = InterfaceIndex.list(held)
+                .values()
+                .flatMap(({ element }) => Option.toArray(Option.all({ ref: Option.some(element.ref), locator: InterfaceIndex.route(held, element.ref), frame: Option.fromUndefinedOr(element._tag === 'control' && element.kind === 'region' ? element.frame : undefined) })));
+            const { at } = first;
+            const canvas = Option.fromUndefinedOr(regions.find(Predicate.isNumber(at) ? ({ ref }) => ref === at : ({ frame: [[left, top], [width, height]] }) => at[0] >= left && at[0] < left + width && at[1] >= top && at[1] < top + height));
+            const pointer = Predicate.isNumber(at) ? Option.match(canvas, { onNone: () => at, onSome: ({ frame: [[left, top], [width, height]] }) => Tuple.make(left + width / 2, top + height / 2) }) : at;
             const path = rest.map(Struct.get('at'));
             const [refs, samples] = Array.partition(path, (each) => (Predicate.isNumber(each) ? Result.succeed(each) : Result.fail(each)));
             const operation = Predicate.isNumber(pointer) || Array.isReadonlyArrayNonEmpty(refs) ? Option.none() : Option.flatMap(canvas, ({ locator }) => Option.liftPredicate({ _tag, locator, input: { ...pointing, pointer, path: samples } }, isPointerOperation));
@@ -105,7 +117,7 @@ const resolve = (target: Current, state: Instance['state'], { index, step }: { r
         press: Effect.fnUntraced(function* (pressed) {
             const { node, held, ref, opening } = yield* prepareTarget(pressed.at);
             const implicit = pressed.action === undefined;
-            const learned = Option.filter(locate(node), () => implicit);
+            const learned = implicit ? locate(node) : Option.none();
             const passed = Option.flatMap(learned, (at) => Option.filter(held.map.route(at), isFrom));
             return [
                 ...opening,
@@ -142,7 +154,14 @@ const Act = {
                             () => HashSet.empty<Contact>(),
                             Effect.fnUntraced(function* (held, each) {
                                 const outcome = yield* resolve(target, state, each).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
-                                const nextHeld = Result.isFailure(outcome) ? HashSet.empty<Contact>() : Array.reduce(outcome.success, held, (current, { step }) => Option.match(edgeContact(step), { onNone: () => current, onSome: ([edge, contact]) => Edges[edge](current, contact) }));
+                                const nextHeld = Result.isFailure(outcome)
+                                    ? HashSet.empty<Contact>()
+                                    : Array.reduce(outcome.success, held, (current, { step }) =>
+                                          Option.match(edgeContact(step), {
+                                              onNone: () => current,
+                                              onSome: ([edge, contact]) => Edges[edge](current, contact),
+                                          }),
+                                      );
                                 return [nextHeld, [{ outcome, held: nextHeld }]] as const;
                             }),
                         ),
@@ -166,25 +185,25 @@ const Act = {
                                 const delivered = yield* Option.match(drawn, { onNone: Function.constTrue, onSome: (answer) => Result.isFailure(answer) && step._tag === 'pointer' })
                                     ? Effect.asSome(server.act({ instance: live.instance, steps: Array.map(group, Struct.get('step')), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }))
                                     : Effect.succeedNone;
-                                const outcomes = Option.match(delivered, { onNone: () => Option.toArray(drawn).map(Result.map((route) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) ? { route } : {}) }))), onSome: Struct.get('outcomes') });
+                                const outcomes = Option.match(delivered, {
+                                    onNone: () => Option.toArray(drawn).map(Result.map((route) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) ? { route } : {}) }))),
+                                    onSome: Struct.get('outcomes'),
+                                });
                                 return {
                                     entries: group,
                                     outcomes,
                                     acted: delivered,
-                                    ended: outcomes.some((outcome) => Result.isFailure(outcome) || Ends.proof(outcome.success.proof)),
                                     recording: Option.all({ source, frames: delivered.pipe(Option.flatMapNullishOr(Struct.get('frames'))) }),
                                 };
                             }),
                         ),
-                        Stream.takeUntil(Struct.get('ended')),
+                        Stream.takeUntil(ended),
                         Stream.runCollect,
                     );
                     const unsent = Array.zipWith(left, Array.isReadonlyArrayEmpty(entries) ? refusals : [], (each, failure) => Result.fail({ ...each, failure }));
                     const next = { state: Array.findLast(sent, ({ acted }) => acted).pipe(Option.match({ onNone: () => state, onSome: Struct.get('state') })), rest: left };
-                    const more = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(unsent) && !sent.some(Struct.get('ended')) ? Option.some(next) : Option.none();
-                    if (Option.isSome(more) && responding(next.state)) {
-                        yield* Effect.ignore(InterfaceIndex.read(target));
-                    }
+                    const more = Array.isReadonlyArrayNonEmpty(left) && Array.isReadonlyArrayEmpty(unsent) && !Option.exists(Array.last(sent), ended) ? Option.some(next) : Option.none();
+                    yield* Option.isSome(more) && responding(next.state) ? Effect.ignore(InterfaceIndex.read(target)) : Effect.void;
                     return [[...sent.map(Result.succeed), ...unsent], more] as const;
                 }),
             ),
@@ -198,9 +217,7 @@ const Act = {
         );
         const acted = Array.getSomes(runs.map(Struct.get('acted')));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
-        if (responding(state) && ran.some(({ outcome }) => Result.isSuccess(outcome))) {
-            yield* Effect.ignore(InterfaceIndex.read(target));
-        }
+        yield* responding(state) && ran.some(({ outcome }) => Result.isSuccess(outcome)) ? Effect.ignore(InterfaceIndex.read(target)) : Effect.void;
         yield* maps.use(live, ({ prove }) => prove(ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome }))))));
         yield* awaitRunning;
         const recorded = runs.flatMap(({ entries, recording }) =>
@@ -214,15 +231,33 @@ const Act = {
         return {
             steps: [...ran.map(({ index, opener, outcome }) => ({ index, opener, outcome })), ...refused.map(({ index, failure }) => ({ index, opener: false, outcome: Result.fail(failure) }))],
             state,
-            ...Array.findLast(acted, ({ diagnosis }) => diagnosis !== undefined).pipe(Option.map(Struct.pick(['diagnosis'])), Option.getOrUndefined),
-            ...Array.findLast(acted, ({ pasteboard, pasteboardChange }) => pasteboard !== undefined || pasteboardChange !== undefined).pipe(Option.map(Struct.pick(['pasteboard', 'pasteboardChange'])), Option.getOrUndefined),
-            ...Array.match(written, { onEmpty: () => ({}), onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }) }),
+            ...Option.match(
+                Array.findLast(acted, ({ diagnosis }) => diagnosis !== undefined),
+                {
+                    onNone: () => ({}),
+                    onSome: Struct.pick(['diagnosis']),
+                },
+            ),
+            ...Option.match(
+                Array.findLast(acted, ({ pasteboard, pasteboardChange }) => pasteboard !== undefined || pasteboardChange !== undefined),
+                {
+                    onNone: () => ({}),
+                    onSome: Struct.pick(['pasteboard', 'pasteboardChange']),
+                },
+            ),
+            ...Array.match(written, {
+                onEmpty: () => ({}),
+                onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }),
+            }),
             released: acted.flatMap(Struct.get('released')),
-            ...Array.match(recorded, { onEmpty: () => ({}), onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken.map(Struct.get('frames'))), (all) => all.flat().map(Struct.omit(['png']))) }) }),
+            ...Array.match(recorded, {
+                onEmpty: () => ({}),
+                onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken.map(Struct.get('frames'))), (all) => all.flat().map(Struct.omit(['png']))) }),
+            }),
             events: Chunk.toReadonlyArray(yield* Ref.get(seen)),
             ...(yield* Target.condition(
                 [live.instance],
-                ran.some(({ outcome }) => Result.isFailure(outcome) || outcome.success.proof === 'unanswered'),
+                ran.some(({ outcome }) => Result.isFailure(outcome) || Terminal[outcome.success.proof].unanswered),
             )),
         } satisfies Tool.Success<typeof Tools.act>;
     }, Effect.scoped),
