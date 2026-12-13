@@ -128,7 +128,7 @@ public sealed class RenderingAndCacheTests {
         Decoding decoding = new(info, shaping, static req => Optional(SKSurface.Create(req)));
         using Decoded decoded = decoding.Decode((encoded, new SKSizeI(16, 12))).ThrowIfFail();
         Assert.False(decoded.Animated);
-        Assert.Equal(16, decoded.At(Duration.Zero).Width);
+        Assert.Equal(Some(16), decoded.At(Duration.Zero).Map(static frame => frame.Width));
 
         using SKData svgData = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='8' fill='currentColor'/></svg>"u8);
         GlyphSource svgGlyph = new("dot", svgData);
