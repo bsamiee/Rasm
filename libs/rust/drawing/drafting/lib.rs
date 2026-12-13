@@ -1,4 +1,4 @@
-#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, float_conversions, map_try_insert)]
+#![feature(array_try_map, cmp_minmax, const_result_trait_fn, const_trait_impl, default_field_values, float_conversions, integer_casts, map_try_insert)]
 
 use core::borrow::Borrow;
 use core::f64::consts::FRAC_1_SQRT_2;
