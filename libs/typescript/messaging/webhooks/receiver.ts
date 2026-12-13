@@ -187,14 +187,15 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                 Option.filter((domain) => abuseProtection?.allowedOrigins === '*' || abuseProtection?.allowedOrigins.includes(domain) === true),
                 Option.map((domain) => (abuseProtection?.allowedOrigins === '*' ? '*' : domain)),
             );
-            if (Option.isNone(methodResponse) && abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(origin))) {
-                return yield* WebhookError.of({ _tag: 'DisallowedOrigin', origin }, 'webhook-request-origin');
-            }
-            yield* Option.fromUndefinedOr(validation['webhook-request-callback']).pipe(
-                Option.filter((callback) => Option.isNone(methodResponse) && preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
-                Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')),
-                Effect.transposeOption,
-            );
+            yield* Option.firstSomeOf([
+                Option.liftPredicate(origin, (sent) => Option.isNone(methodResponse) && abuseProtection !== undefined && Option.isNone(allowedOrigin) && (preflight || abuseProtection.requireOriginHeader || Option.isSome(sent))).pipe(
+                    Option.map((sent) => WebhookError.of({ _tag: 'DisallowedOrigin', origin: sent }, 'webhook-request-origin')),
+                ),
+                Option.fromUndefinedOr(validation['webhook-request-callback']).pipe(
+                    Option.filter((callback) => Option.isNone(methodResponse) && preflight && !Option.exists(Option.fromUndefinedOr(abuseProtection.callbacks), (policy) => Result.isSuccess(Url.fromString(callback).pipe(Result.flatMap((url) => policy.check(url)))))),
+                    Option.map((callback) => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback')),
+                ),
+            ]).pipe(Effect.transposeOption);
             const preflightResponse = Option.isSome(methodResponse)
                 ? methodResponse
                 : yield* Option.filter(allowedOrigin, () => preflight).pipe(
@@ -240,10 +241,13 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
 
     #deliver<A, EAccept, RAccept>(incoming: HttpServerRequest.HttpServerRequest, accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>) {
         return Effect.gen({ self: this }, function* () {
-            const contentType = Headers.get(incoming.headers, 'content-type');
-            if (this.#config.requireContentType && !Option.exists(contentType, (value) => this.endpoint.matchesContentType(value))) {
-                return yield* WebhookError.of({ _tag: 'UnsupportedMediaType', received: contentType, expected: this.endpoint.contentType }, 'content-type');
-            }
+            yield* Headers.get(incoming.headers, 'content-type').pipe(
+                Result.liftPredicate(
+                    (received) => !this.#config.requireContentType || Option.exists(received, (value) => this.endpoint.matchesContentType(value)),
+                    (received) => WebhookError.of({ _tag: 'UnsupportedMediaType', received, expected: this.endpoint.contentType }, 'content-type'),
+                ),
+                Effect.fromResult,
+            );
             const delivery = yield* this.verify(incoming);
             const response = yield* Option.match(this.endpoint.handshakeOf(delivery.event), {
                 onSome: Effect.succeed,

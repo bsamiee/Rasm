@@ -394,10 +394,11 @@ const makeChallenge = (mac: Mac.Mac['Service']) => (endpointKey: Uint8Array) =>
 const readExtractable = (effect: Effect.Effect<Uint8Array, CryptoError.CryptoError>): Effect.Effect<Option.Option<Uint8Array>, CryptoError.CryptoError> => effect.pipe(Effect.asSome, Effect.catchReason('CryptoError', 'NotExtractable', Function.constant(Effect.succeedNone)));
 
 const loadMacKey = Effect.fnUntraced(function* <EKey = never>(label: string, algorithm: Mac.Algorithm, input: Mac.Key | Effect.Effect<Mac.Key, EKey>) {
-    const key = Effect.isEffect(input) ? yield* input : input;
-    if (key.algorithm.name !== algorithm.name) {
-        return yield* new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${key.algorithm.name}` }) });
-    }
+    const key = yield* Effect.filterOrFail(
+        Effect.isEffect(input) ? input : Effect.succeed(input),
+        (held) => held.algorithm.name === algorithm.name,
+        (held) => new CryptoError.CryptoError({ module: 'Mac', method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${algorithm.name} key, received ${held.algorithm.name}` }) }),
+    );
     const [mac, bytes] = yield* Effect.all([Mac.Mac, readExtractable(Mac.toBytes(key))]);
     return Key.Signing({
         label,

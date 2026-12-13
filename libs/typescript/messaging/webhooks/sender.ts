@@ -207,7 +207,10 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
             const validation = yield* Schema.encodeEffect(HttpBinding.ValidationRequest)({ 'webhook-request-origin': requestOrigin, 'webhook-request-rate': rate, 'webhook-request-callback': callback?.href }).pipe(Effect.orDie);
             const response = yield* (yield* this.#client(options?.egress)).pipe(HttpClient.timeout(timeout), HttpClient.filterStatusOk).execute(HttpClientRequest.options(url, { headers: validation }));
             const disallowedRate = WebhookError.from({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate');
-            const allowance = yield* Schema.decodeUnknownEffect(HttpBinding.ValidationResponse)(response.headers).pipe(Effect.mapError(disallowedRate));
+            const allowance = yield* Schema.decodeUnknownEffect(HttpBinding.ValidationResponse)(response.headers).pipe(
+                Effect.mapError(disallowedRate),
+                Effect.filterOrFail((held) => rate === undefined || held['webhook-allowed-rate'] !== undefined, disallowedRate),
+            );
             const answeredOrigin = Option.fromUndefinedOr(allowance['webhook-allowed-origin']);
             const allowedRate = Option.fromUndefinedOr(allowance['webhook-allowed-rate']);
             const allow = Option.fromUndefinedOr(allowance.allow);
@@ -221,9 +224,6 @@ class Sender<S extends Schema.Top = Schema.Top, KeyInput = never, ELoad = never,
                 Option.map((allowed) => (allowed === '*' ? allowed : requestOrigin)),
                 Effect.fromOption(WebhookError.from({ _tag: 'DisallowedOrigin', origin: answeredOrigin }, 'webhook-allowed-origin')),
             );
-            if (Option.isNone(allowedRate) && rate !== undefined) {
-                return yield* disallowedRate();
-            }
             return { allowedOrigin, allowedRate: Option.filter(allowedRate, Predicate.isNumber), allow };
         });
     }
