@@ -2,7 +2,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { installPlaywright, runTest } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -72,7 +72,7 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        const result = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const result = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
 
         expect(result.success).toBe(success);
     });
@@ -116,8 +116,8 @@ describe('projects test joins', () => {
             names: Record.keys(targets)
                 .filter((name) => name !== 'nx-release-publish')
                 .toSorted(),
-            testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile{,--*}'),
-            packDependsOnCompile: targets['capture']?.dependsOn?.includes('^compile{,--*}'),
+            testDependsOnCompile: targets['e2e']?.dependsOn?.includes('^compile'),
+            packDependsOnCompile: targets['capture']?.dependsOn?.includes('^compile'),
         }).toStrictEqual({
             names: ['capture', 'e2e', 'purge'],
             testDependsOnCompile: true,
@@ -125,7 +125,7 @@ describe('projects test joins', () => {
         });
     });
 
-    it('emits test--playwright when sibling vitest.config.* exists or package.json declares vitest', async ({ workspace }) => {
+    it('runs playwright test as a command of one mergeable test whether or not a sibling vitest.config.* or vitest dependency exists', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/with-config/package.json': '{"name":"with-config"}',
@@ -138,27 +138,21 @@ describe('projects test joins', () => {
             })
             .graph(plugin);
 
-        const names = (project: string) =>
-            Record.keys(graph.nodes[project]?.data.targets ?? {})
+        const planned = (project: string) => ({
+            names: Record.keys(graph.nodes[project]?.data.targets ?? {})
                 .filter((name) => name !== 'nx-release-publish')
-                .toSorted();
+                .toSorted(),
+            test: graph.nodes[project]?.data.targets?.['test'],
+        });
+        const merged = (root: string) => ({
+            names: ['clean', 'test'],
+            test: expect.objectContaining({ executor: '@rasm/nx:run', options: { commands: [{ command: ['npx', 'playwright', 'test', '--forbid-only'], cwd: root }] } }),
+        });
 
-        expect({
-            withConfig: names('with-config'),
-            withConfigTest: graph.nodes['with-config']?.data.targets?.['test']?.executor,
-            withConfigPlaywright: graph.nodes['with-config']?.data.targets?.['test--playwright']?.executor,
-            withDep: names('with-dep'),
-            withDepTest: graph.nodes['with-dep']?.data.targets?.['test']?.executor,
-            solo: names('solo'),
-            soloTest: graph.nodes['solo']?.data.targets?.['test']?.executor,
-        }).toStrictEqual({
-            withConfig: ['clean', 'test', 'test--playwright'],
-            withConfigTest: 'nx:noop',
-            withConfigPlaywright: 'nx:run-commands',
-            withDep: ['clean', 'test', 'test--playwright'],
-            withDepTest: 'nx:noop',
-            solo: ['clean', 'test'],
-            soloTest: 'nx:run-commands',
+        expect({ withConfig: planned('with-config'), withDep: planned('with-dep'), solo: planned('solo') }).toStrictEqual({
+            withConfig: merged('apps/with-config'),
+            withDep: merged('apps/with-dep'),
+            solo: merged('apps/solo'),
         });
     });
 });

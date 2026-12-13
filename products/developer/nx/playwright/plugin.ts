@@ -1,4 +1,4 @@
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import { escapeGlob, normalizePath, type TargetConfiguration } from '@nx/devkit';
 import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
@@ -53,7 +53,7 @@ const plugin = Plugin({
     glob: PLAYWRIGHT_CONFIG_GLOB,
     technology: 'playwright',
     options: Options,
-    nodes: (_missed, { options, workspaceRoot, configFiles, exec, targetName, targetGlob, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }) => {
+    nodes: (_missed, { options, workspaceRoot, configFiles, exec, execWords, nxExecutor, targetName, isProject, input, relativize, readJson, resolveOutput, unregistered, platformInput }) => {
         const [registered, unregisteredConfigs] = Array.partition(configFiles, (at) => (isProject(posix.dirname(at)) ? Result.succeed(at) : Result.fail(at)));
         const firstProjectConfig = Array.isReadonlyArrayNonEmpty(registered) ? Array.min(registered, Order.String) : undefined;
         return (file: string) => {
@@ -61,7 +61,6 @@ const plugin = Plugin({
             return isProject(home)
                 ? Effect.gen(function* () {
                       const declaredPackages = Option.match(readJson(posix.join(home, 'package.json'), NxWorkspace.Dependencies), { onNone: Array.empty<string>, onSome: (held) => NxWorkspace.Dependencies.names(held, ['dependencies', 'devDependencies']) });
-                      const hasSiblingVitest = declaredPackages.includes('vitest') || NxWorkspace.hasConfig(join(workspaceRoot, home), 'vitest');
                       const outputTemplate = Option.fromUndefinedOr(options.outputPath).pipe(
                           Option.map((raw) => normalizePath(raw).replace(/^(?:\{workspaceRoot\}\/+|\/+)/u, '')),
                           Option.filter(String.isNonEmpty),
@@ -101,11 +100,11 @@ const plugin = Plugin({
                           input: input(home),
                           loaded: loadedWithScripts,
                           packages,
-                          codegen: targetGlob('codegen'),
+                          codegen: targetName('codegen'),
                       });
                       const sharedDependsOn: NonNullable<TargetConfiguration['dependsOn']> = [
                           ...configInput.dependsOn,
-                          `^${targetGlob('build')}`,
+                          `^${targetName('build')}`,
                           ...Record.collect(Array.groupBy(tasks, Struct.get('target')), (target, rows) => ({ projects: Array.dedupe(rows.map(Struct.get('project'))).toSorted(Order.String), target, waitFor: 'ready' as const })),
                       ];
                       const envInputs = Array.dedupe([...resolved.environment.filter((name) => name !== 'CI'), ...(resolved.hasWebServer ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'no_proxy', 'all_proxy', 'NODE_EXTRA_CA_CERTS'] : [])]).map((name) => ({ env: name }));
@@ -116,11 +115,11 @@ const plugin = Plugin({
                               ? [
                                     {
                                         verb: 'test',
-                                        ...(hasSiblingVitest && { tool: 'playwright' }),
+                                        merge: true,
                                         target: {
-                                            executor: 'nx:run-commands',
+                                            executor: nxExecutor('run'),
                                             options: {
-                                                command: command(tested, ...(resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`])),
+                                                commands: [[...execWords(), ...command(tested, ...(resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`]))]],
                                                 cwd: home,
                                                 ...(resolved.routes.length > 0 && { env: Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) }),
                                             },
@@ -172,7 +171,7 @@ const plugin = Plugin({
                                   }),
                               },
                           },
-                          sources: [...Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, posix.join(home, 'package.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? NxWorkspace.MANIFESTS : [])]).map(escapeGlob), posix.join(escapeGlob(home), 'vitest.config.{js,mjs,ts,cjs,mts,cts}')],
+                          sources: [...Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, posix.join(home, 'package.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? NxWorkspace.MANIFESTS : [])]).map(escapeGlob)],
                           listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
                           installed,
                           environment: resolved.environment,

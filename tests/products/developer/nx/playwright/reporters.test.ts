@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-playwright';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect, vi } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { installPlaywright, runTest } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -32,7 +32,7 @@ describe(clean, () => {
             return existsSync(cache) ? readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length : 0;
         };
 
-        const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
         const written = readdirSync(cache, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length;
         const kept = await cleaned();
         const left = await cleaned('cache');
@@ -53,7 +53,7 @@ describe('declared outputs of test', () => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', reporter) }).graph(plugin, options);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
@@ -64,7 +64,7 @@ describe('declared outputs of test', () => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', "[['html', { open: 'never' }], ['json'], ['junit']]") }).graph(plugin, routed);
         const target = graph.nodes['e2e']?.data.targets?.['test'];
 
-        expect(target).toHaveProperty('options.env', { PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' });
+        expect(target).toHaveProperty(['options', 'commands', 0, 'env'], { PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' });
         expect(target?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/{projectName}/test-results', '{workspaceRoot}/.artifacts/playwright/{projectName}/html']);
     });
 });

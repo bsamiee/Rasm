@@ -92,7 +92,7 @@ describe('test dependencies on webServer tasks', () => {
         expect(waits(graph)).toStrictEqual({ listed: ['api1:serve:ready', 'api2:dev:ready', 'app1:serve:ready'] });
     });
 
-    it('keeps pack--playwright waiting on the reused server after test--playwright, as Nx stops a continuous task no remaining task names', async ({ workspace }) => {
+    it('keeps pack waiting on the reused server after test, as Nx stops a continuous task no remaining task names', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 'apps/e2e/project.json': '{"name":"e2e"}',

@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { installPlaywright } from '#/fixtures';
+import { installPlaywright, runTest } from '#/fixtures';
 
 const { it } = Workspace;
 
@@ -28,7 +28,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
     it('writes images of those projects only into outputs, without depending on or hashing test files, and test leaves them unrun and undeclared', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') }).graph(plugin, routed);
 
-        const tested = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const tested = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
         const before = workspace.files('node_modules', 'tmp');
         const packed = await workspace.run({ graph, project: 'e2e', target: 'pack' });
         const written = workspace.files('node_modules', 'tmp').difference(before);
@@ -54,9 +54,9 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         });
     });
 
-    it('declares outputs apart from test--playwright that hold every file its run writes, leaving the files test--playwright wrote as they were', async ({ workspace }) => {
+    it('declares outputs apart from test that hold every file its run writes, leaving the files test wrote as they were', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media', "[['html', { open: 'never' }]]") }).graph(plugin, routed);
-        const ran = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const ran = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
         const tested = new Map([...workspace.cached({ graph, project: 'e2e', target: 'test' })].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
         const before = workspace.files('node_modules', 'tmp');
 
@@ -95,7 +95,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
                 'apps/e2e/store.media.js': `${drawn('tile')}\ntest.beforeAll(() => require('@playwright/test').expect(require('node:fs').readFileSync('../../${log}', 'utf-8')).toBe(${encodeJson(`${tested}setup\n`)}));`,
             })
             .graph(plugin, routed);
-        const before = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const before = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
         const phases = () => readFileSync(join(workspace.root, log), 'utf-8');
         const afterTest = phases();
         const after = await workspace.run({ graph, project: 'e2e', target: 'pack' });
@@ -114,37 +114,37 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         });
     });
 
-    it('keeps under test--playwright a project inheriting the config outputDir test--playwright routes its results to', async ({ workspace }) => {
+    it('keeps under test a project inheriting the config outputDir test routes its results to', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media').replace('module.exports = {', "module.exports = { outputDir: '../../.artifacts/playwright/e2e/test-results',") }).graph(plugin, routed);
         const targets = graph.nodes['e2e']?.data.targets ?? {};
 
-        expect(targets).toHaveProperty(['test', 'options', 'command'], expect.stringContaining('--project=suite'));
+        expect(targets).toHaveProperty(['test', 'options', 'commands', 0, 'command'], expect.arrayContaining(['--project=suite']));
         expect(targets).toHaveProperty(['pack', 'options', 'command'], expect.not.stringContaining('--project=suite'));
     });
 
-    it('infers no pack--playwright where no file matches the testMatch of the project under outputPath, and runs test--playwright', async ({ workspace }) => {
+    it('infers no pack where no file matches the testMatch of the project under outputPath, and runs test', async ({ workspace }) => {
         const graph = await workspace
             .remove('apps/e2e/store.media.js')
             .write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') })
             .graph(plugin, routed);
 
-        const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
 
         expect(success).toBe(true);
         expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
     });
 
-    it('infers no pack--playwright and runs every project under test--playwright for outputDir outside outputPath', async ({ workspace }) => {
+    it('infers no pack and runs every project under test for outputDir outside outputPath', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media') }).graph(plugin, routed);
 
-        const { success } = await workspace.run({ graph, project: 'e2e', target: 'test' });
+        const { success } = await runTest(workspace, { graph, project: 'e2e', target: 'test' });
 
         expect(success).toBe(true);
         expect(Record.keys(graph.nodes['e2e']?.data.targets ?? {})).not.toContain('pack');
         expect([...workspace.files('node_modules', 'tmp')].filter((file) => file.endsWith('tile.png'))).toHaveLength(1);
     });
 
-    it('infers no test--playwright where every project of config writes under outputPath, and draws images with pack--playwright only', async ({ workspace }) => {
+    it('infers no test where every project of config writes under outputPath, and draws images with pack only', async ({ workspace }) => {
         const graph = await workspace.remove('apps/e2e/smoke.spec.js').write({ 'apps/e2e/playwright.config.js': "module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n" }).graph(plugin, routed);
 
         const { success } = await workspace.run({ graph, project: 'e2e', target: 'pack' });
