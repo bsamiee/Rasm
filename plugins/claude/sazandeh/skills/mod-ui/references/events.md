@@ -64,10 +64,10 @@ Every layer and handler reads the library's services and the platform services b
 - `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
 - `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
 - `Ui` from `@rasm/claude-harness/session/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, `Ui.Answer`, and `Ui.paint`
-- `Ledger` from `@rasm/claude-harness/session/ledger`: `track(e, next(e))` records in `uses`:
+- `Ledger` from `@rasm/claude-harness/session/ledger`, with `Ledger.layer` in the mod's layer: `track(e, next(e))` records in `uses`:
   - Call's tool, agent, Bash command, times, commit, and file changes
   - Programs a Bash command ran, when the mod's layer holds `Bash`
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect platform services over the engine with child `pid`, `stdin`
-- `Bash` from `@rasm/claude-harness/session/bash`: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
+- `Bash` from `@rasm/claude-harness/session/bash`, with `Bash.layer` in the mod's layer: `shell(agent)` answers the agent's shell dialect, folder, an anchored `Path`, and `exec(script)`
 - `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, and its handle holds the program's pid
 - `exec` needs the plugin's `hooks/main.wasm`

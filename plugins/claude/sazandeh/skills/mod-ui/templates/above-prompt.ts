@@ -18,6 +18,7 @@ const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.
 
 function register(on: On) {
     mount(on, {
+        layer: Ledger.layer,
         hooks: {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
         },

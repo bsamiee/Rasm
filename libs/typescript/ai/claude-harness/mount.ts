@@ -10,14 +10,13 @@ import { makePlatform } from '#/host/platform';
 import { makeStore } from '#/host/store';
 import { makeUi } from '#/host/ui';
 import { Engine } from '#/session/engine';
-import { Ledger } from '#/session/ledger';
 import { Model } from '#/session/model';
 import { Store } from '#/session/store';
 import { Ui } from '#/session/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Model | Store | Ui | Ledger;
+type Provided = Layer.Success<ReturnType<typeof makePlatform>> | Engine | Model | Store | Ui;
 type Failure = Error | { readonly _tag: string };
 type Meta = 'budget' | 'signal' | 'origin';
 type NonStreamingEvent = Exclude<EventName, StreamingEventName>;
@@ -225,7 +224,6 @@ function startRuntime<R, S>($: EngineInterface, state: MountState<R, S>): Live<R
                             Layer.effect(Engine, makeEngine($, { turns, band: bandRows, tools: toolSpecs, agents: state.agents, commands: commandSpecs, background, agentCompletions: { waiters, early, inFlightSpawns } })),
                             Layer.succeed(Model)(makeModel($)),
                             Layer.succeed(Store)(makeStore($)),
-                            Ledger.layer,
                             Layer.succeed(Ui)(ui.service),
                         ),
                     ),

@@ -1,4 +1,4 @@
-import { dirname, join, posix, resolve } from 'node:path';
+import { dirname, join, posix, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
@@ -72,9 +72,15 @@ const claudeCodePlugin = Object.assign(
                                         rolldownOptions: {
                                             external: [Mod.module],
                                             output: {
-                                                entryFileNames: ({ isEntry, name }) => posix.join(posix.dirname(Mod.hooks), isEntry ? '[name].js' : `${posix.basename(name)}-[hash].js`),
+                                                entryFileNames: posix.join(posix.dirname(Mod.hooks), '[name].js'),
+                                                chunkFileNames: posix.join(posix.dirname(Mod.hooks), '[name]-[hash].js'),
+                                                codeSplitting: {
+                                                    groups: [
+                                                        { name: (id) => posix.basename(id.split('?', 1)[0] ?? id), test: /\.json(?:\?|$)/u, priority: 1 },
+                                                        { name: 'library', test: new RegExp(`^(?!${RegExp.escape(join(resolve(root), sep))})`, 'u') },
+                                                    ],
+                                                },
                                                 minify: { compress: false, mangle: false, codegen: { removeWhitespace: true } },
-                                                preserveModules: true,
                                                 topLevelVar: false,
                                             },
                                         },
