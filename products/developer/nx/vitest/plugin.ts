@@ -48,7 +48,7 @@ const plugin = Plugin({
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vitest',
     options: Options,
-    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, nxExecutor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput }) {
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, nxExecutor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput, readDeclaredTargets }) {
         const [{ buildPackageJsonPatterns, findProjectForPath }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/evaluate'))], { concurrency: 'unbounded' });
         return (file: string) => {
             const folder = posix.dirname(file);
@@ -133,111 +133,108 @@ const plugin = Plugin({
                                   ).map((files) => [HashSet.fromIterable(files), NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vitest'], loaded: files }).packages] as const),
                               );
                               const sharedJsonCache = new Map();
-                              const evaluatedSuites = yield* Effect.forEach(
-                                  prepared,
-                                  Effect.fnUntraced(function* ({ root, group, setup, loadedConfigFiles, benches, tests }) {
-                                      const attachmentsDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'attachments'));
-                                      const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(
-                                          NxWorkspace.isContained,
+                              const evaluatedSuites = prepared.map(({ root, group, setup, loadedConfigFiles, benches, tests }) => {
+                                  const attachmentsDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'attachments'));
+                                  const written = Array.dedupe([...Array.fromNullishOr(attachmentsDir), ...[...group.flatMap(Struct.get('written')), ...(Record.size(grouped) === 1 ? [...(attachmentsDir === undefined ? [suite.attachmentsDir] : []), ...suite.reports] : [])].map(relativize)]).filter(
+                                      NxWorkspace.isContained,
+                                  );
+                                  const configInput = NxWorkspace.configInputs({
+                                      workspaceRoot,
+                                      root,
+                                      input: input(root),
+                                      loaded: loadedConfigFiles,
+                                      packages: HashMap.getUnsafe(packagesByFiles, HashSet.fromIterable(loadedConfigFiles.filter((at) => existingFiles.has(at)))),
+                                      folders: [root, ...setup.map(posix.dirname)],
+                                      codegen: targetName('codegen'),
+                                      declared: readDeclaredTargets(root),
+                                      jsonCache: sharedJsonCache,
+                                  });
+                                  const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
+                                  const hasSiblingPlaywright = NxWorkspace.hasConfig(join(workspaceRoot, root), 'playwright');
+                                  const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
+                                  const sharedInputs = Array.dedupe([
+                                      ...group
+                                          .map(Struct.get('home'))
+                                          .filter((home) => home !== root && NxWorkspace.isContained(home))
+                                          .map((home) => NxWorkspace.fileset(home, '**/*')),
+                                      ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
+                                      ...configInput.inputs,
+                                      platformInput,
+                                      { env: 'NODE_ENV' },
+                                  ]);
+                                  const hasMatches = ({ positive, exclude }: ReturnType<typeof patterns>) =>
+                                      matched.pipe(
+                                          HashMap.get(exclude),
+                                          Option.exists((found) => positive.some((pattern) => found.has(pattern))),
                                       );
-                                      const configInput = yield* NxWorkspace.configInputs({
-                                          workspaceRoot,
-                                          root,
-                                          input: input(root),
-                                          loaded: loadedConfigFiles,
-                                          packages: HashMap.getUnsafe(packagesByFiles, HashSet.fromIterable(loadedConfigFiles.filter((at) => existingFiles.has(at)))),
-                                          folders: [root, ...setup.map(posix.dirname)],
-                                          codegen: targetName('codegen'),
-                                          jsonCache: sharedJsonCache,
-                                      });
-                                      const providers = Array.dedupe(group.flatMap(Struct.get('providers')));
-                                      const hasSiblingPlaywright = NxWorkspace.hasConfig(join(workspaceRoot, root), 'playwright');
-                                      const testRootInput = 'test' in (nxJsonConfiguration.namedInputs ?? {}) ? 'test' : 'default';
-                                      const sharedInputs = Array.dedupe([
-                                          ...group
-                                              .map(Struct.get('home'))
-                                              .filter((home) => home !== root && NxWorkspace.isContained(home))
-                                              .map((home) => NxWorkspace.fileset(home, '**/*')),
-                                          ...triggers.map((trigger) => posix.join('{workspaceRoot}', trigger)),
-                                          ...configInput.inputs,
-                                          platformInput,
-                                          { env: 'NODE_ENV' },
-                                      ]);
-                                      const hasMatches = ({ positive, exclude }: ReturnType<typeof patterns>) =>
-                                          matched.pipe(
-                                              HashMap.get(exclude),
-                                              Option.exists((found) => positive.some((pattern) => found.has(pattern))),
-                                          );
-                                      const benched = benches.filter(hasMatches);
-                                      const tested = tests.filter(hasMatches);
-                                      const declaredMeta = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectHost), () => readJson(posix.join(root, 'package.json'), PackageHost).pipe(Option.flatMapNullishOr(Struct.get('nx'))));
-                                      const declaredBenchExecutor = Option.flatMapNullishOr(declaredMeta, ({ targets }) => targets?.[targetName('bench')]?.executor).pipe(Option.getOrUndefined);
-                                      const inferBench = benched.length > 0 && (declaredBenchExecutor === undefined || declaredBenchExecutor === executor('bench'));
-                                      const host = Option.flatMapNullishOr(declaredMeta, ({ metadata }) => metadata?.host).pipe(Option.getOrUndefined);
-                                      const declaredTags = Option.flatMapNullishOr(declaredMeta, Struct.get('tags')).pipe(Option.getOrElse(Array.empty<string>));
-                                      const benchmarkProject = Option.firstSomeOf([Array.head(benched).pipe(Option.map(Struct.get('project'))), Option.fromUndefinedOr(declaredBenchExecutor), Array.findFirst(declaredTags, (tag) => tag === 'bench:host' || tag === 'bench:headless')]);
-                                      const testProjects = Array.dedupe(Option.match(benchmarkProject, { onNone: () => tests, onSome: () => tested }).map(Struct.get('project')));
-                                      const testStep = { executor: executor(providers.length > 0 ? 'browser' : 'test'), options: { config: file, projects: testProjects, ...(attachmentsDir !== undefined && { attachmentsDir }) } };
-                                      const benchOutputDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'bench'));
-                                      const benchTag = host !== undefined || declaredTags.includes('bench:host') ? 'bench:host' : 'bench:headless';
-                                      const suiteArtifactsDir = UndefinedOr.map(options.suiteArtifactsPath, (template) => resolveOutput(template, root));
-                                      return {
-                                          root,
-                                          node: {
-                                              ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
-                                              ...(benched.length > 0 && { tags: [benchTag] }),
-                                              targets: [
-                                                  ...(testProjects.length === 0
-                                                      ? []
-                                                      : [
-                                                            {
-                                                                verb: 'test',
-                                                                merge: hasSiblingPlaywright,
-                                                                target: {
-                                                                    ...(hasSiblingPlaywright ? { executor: nxExecutor('run'), options: { commands: [testStep] } } : testStep),
-                                                                    dependsOn: [...configInput.dependsOn],
-                                                                    cache: true,
-                                                                    inputs: Array.dedupe([testRootInput, ...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
-                                                                    outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, NxWorkspace.ancestors(at)))).map((at) => NxWorkspace.fileset(at)),
-                                                                    metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
-                                                                },
+                                  const benched = benches.filter(hasMatches);
+                                  const tested = tests.filter(hasMatches);
+                                  const declaredMeta = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectHost), () => readJson(posix.join(root, 'package.json'), PackageHost).pipe(Option.flatMapNullishOr(Struct.get('nx'))));
+                                  const declaredBenchExecutor = Option.flatMapNullishOr(declaredMeta, ({ targets }) => targets?.[targetName('bench')]?.executor).pipe(Option.getOrUndefined);
+                                  const inferBench = benched.length > 0 && (declaredBenchExecutor === undefined || declaredBenchExecutor === executor('bench'));
+                                  const host = Option.flatMapNullishOr(declaredMeta, ({ metadata }) => metadata?.host).pipe(Option.getOrUndefined);
+                                  const declaredTags = Option.flatMapNullishOr(declaredMeta, Struct.get('tags')).pipe(Option.getOrElse(Array.empty<string>));
+                                  const benchmarkProject = Option.firstSomeOf([Array.head(benched).pipe(Option.map(Struct.get('project'))), Option.fromUndefinedOr(declaredBenchExecutor), Array.findFirst(declaredTags, (tag) => tag === 'bench:host' || tag === 'bench:headless')]);
+                                  const testProjects = Array.dedupe(Option.match(benchmarkProject, { onNone: () => tests, onSome: () => tested }).map(Struct.get('project')));
+                                  const testStep = { executor: executor(providers.length > 0 ? 'browser' : 'test'), options: { config: file, projects: testProjects, ...(attachmentsDir !== undefined && { attachmentsDir }) } };
+                                  const benchOutputDir = UndefinedOr.map(options.outputPath, (template) => posix.join(resolveOutput(template, root), 'bench'));
+                                  const benchTag = host !== undefined || declaredTags.includes('bench:host') ? 'bench:host' : 'bench:headless';
+                                  const suiteArtifactsDir = UndefinedOr.map(options.suiteArtifactsPath, (template) => resolveOutput(template, root));
+                                  return {
+                                      root,
+                                      node: {
+                                          ...(providers.length > 0 && { metadata: { technologies: Array.dedupe(['vitest', ...providers]) } }),
+                                          ...(benched.length > 0 && { tags: [benchTag] }),
+                                          targets: [
+                                              ...(testProjects.length === 0
+                                                  ? []
+                                                  : [
+                                                        {
+                                                            verb: 'test',
+                                                            merge: hasSiblingPlaywright,
+                                                            target: {
+                                                                ...(hasSiblingPlaywright ? { executor: nxExecutor('run'), options: { commands: [testStep] } } : testStep),
+                                                                dependsOn: [...configInput.dependsOn],
+                                                                cache: true,
+                                                                inputs: Array.dedupe([testRootInput, ...sharedInputs, ...benches.flatMap(Struct.get('positive')).map((at) => `!${posix.join('{workspaceRoot}', at)}`)]),
+                                                                outputs: written.filter((at) => Array.isReadonlyArrayEmpty(Array.intersection(written, NxWorkspace.ancestors(at)))).map((at) => NxWorkspace.fileset(at)),
+                                                                metadata: { help: { command: `${exec()} vitest run --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                             },
-                                                        ]),
-                                                  ...(inferBench
-                                                      ? [
-                                                            {
-                                                                verb: 'bench',
-                                                                target: {
-                                                                    executor: executor('bench'),
-                                                                    options: {
-                                                                        config: file,
-                                                                        projects: Array.dedupe(benched.map(Struct.get('project'))),
-                                                                        ...(attachmentsDir !== undefined && { attachmentsDir }),
-                                                                        ...(benchOutputDir !== undefined && { outputDir: benchOutputDir }),
-                                                                        ...NxWorkspace.benchmarkPaths({ root }, { options, resolveOutput }),
-                                                                        ...(suiteArtifactsDir !== undefined && { suiteArtifactsDir }),
-                                                                        ...(host !== undefined && { ecosystem: host }),
-                                                                    },
-                                                                    configurations: {
-                                                                        update: { updateBaseline: true },
-                                                                        smoke: { smoke: true },
-                                                                    },
-                                                                    dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetName('build')}`]),
-                                                                    cache: false,
-                                                                    parallelism: false,
-                                                                    inputs: Array.dedupe(['default', ...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
-                                                                    metadata: { help: { command: `${exec()} vitest bench --help`, example: { args: ['--reporter', 'verbose'] } } },
+                                                        },
+                                                    ]),
+                                              ...(inferBench
+                                                  ? [
+                                                        {
+                                                            verb: 'bench',
+                                                            target: {
+                                                                executor: executor('bench'),
+                                                                options: {
+                                                                    config: file,
+                                                                    projects: Array.dedupe(benched.map(Struct.get('project'))),
+                                                                    ...(attachmentsDir !== undefined && { attachmentsDir }),
+                                                                    ...(benchOutputDir !== undefined && { outputDir: benchOutputDir }),
+                                                                    ...NxWorkspace.benchmarkPaths({ root }, { options, resolveOutput }),
+                                                                    ...(suiteArtifactsDir !== undefined && { suiteArtifactsDir }),
+                                                                    ...(host !== undefined && { ecosystem: host }),
                                                                 },
+                                                                configurations: {
+                                                                    update: { updateBaseline: true },
+                                                                    smoke: { smoke: true },
+                                                                },
+                                                                dependsOn: Array.dedupe([...configInput.dependsOn, `^${targetName('build')}`]),
+                                                                cache: false,
+                                                                parallelism: false,
+                                                                inputs: Array.dedupe(['default', ...sharedInputs, ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
+                                                                metadata: { help: { command: `${exec()} vitest bench --help`, example: { args: ['--reporter', 'verbose'] } } },
                                                             },
-                                                        ]
-                                                      : []),
-                                              ],
-                                          },
-                                          tsconfigs: configInput.tsconfigs,
-                                      };
-                                  }),
-                                  { concurrency: 'unbounded' },
-                              );
+                                                        },
+                                                    ]
+                                                  : []),
+                                          ],
+                                      },
+                                      tsconfigs: configInput.tsconfigs,
+                                  };
+                              });
                               const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
                               return {
                                   projects: Array.findFirst(NxWorkspace.ancestors(file), isProject).pipe(
