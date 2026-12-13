@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
-import { constants, watch } from 'node:fs';
+import { constants, statSync, watch } from 'node:fs';
 import { glob, open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
-import { setInterval } from 'node:timers/promises';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -31,8 +30,6 @@ const report = (context) => (error) => {
     process.stderr.write(`[swarm_notifier] ${context}: ${Error.isError(error) ? error.message : JSON.stringify(error)}\n`);
 };
 
-const missingPath = (error) => error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (process.platform === 'darwin') {
@@ -56,6 +53,7 @@ if (process.platform === 'darwin') {
     const cooldowns = new Map();
     const pending = new Map();
     const rootWatchers = new Map();
+    const guards = new Map();
 
     const serialize = (path, operation) => {
         const next = Promise.resolve(pending.get(path))
@@ -91,7 +89,7 @@ if (process.platform === 'darwin') {
             offsets.set(boardPath, { dev, ino, offset: start + complete });
             return decoder.decode(buffer.subarray(0, complete));
         } catch (error) {
-            if (!missingPath(error)) {
+            if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
                 throw error;
             }
             offsets.delete(boardPath);
@@ -162,7 +160,11 @@ if (process.platform === 'darwin') {
         await Promise.all(files.map((rel) => inspectBoard(join(root, rel), initial)));
     };
 
-    const scanEvent = (root, filename) => {
+    const scanEvent = async (root, watcher, filename) => {
+        await rootWatchers.get(root)?.opened;
+        if (rootWatchers.get(root)?.watcher !== watcher) {
+            return;
+        }
         if (!filename) {
             return scanRoot(root, false);
         }
@@ -179,42 +181,40 @@ if (process.platform === 'darwin') {
         );
     };
 
-    const refreshRoot = async (root, initial) => {
-        try {
-            const info = await stat(root, { bigint: true }).catch((error) => {
-                if (!missingPath(error)) {
-                    throw error;
-                }
-                return null;
-            });
-            const current = rootWatchers.get(root);
-            if (signal.aborted || (info?.isDirectory() && current?.dev === info.dev && current.ino === info.ino)) {
-                return;
-            }
+    const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
+
+    const hold = (held, root, identity, start) => {
+        const current = held.get(root);
+        if (current?.identity !== identity) {
             current?.watcher.close();
-            rootWatchers.delete(root);
-            if (!info?.isDirectory()) {
-                return;
-            }
-            const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
-                scanned.then(() => (rootWatchers.get(root)?.watcher === watcher ? scanEvent(root, filename) : undefined)).catch(report(`failed scanning ${root}`));
-            });
-            watcher.on('error', (error) => {
-                if (rootWatchers.get(root)?.watcher === watcher) {
-                    rootWatchers.delete(root);
-                    watcher.close();
-                    report(`failed watching ${root}`)(error);
-                }
-            });
-            rootWatchers.set(root, { watcher, dev: info.dev, ino: info.ino });
-            const scanned = scanRoot(root, initial);
-            await scanned;
-        } catch (error) {
-            if (!signal.aborted && !missingPath(error)) {
-                report(`failed watching ${root}`)(error);
-            }
+            held.delete(root);
         }
+        if (identity !== null && !held.has(root)) {
+            const { watcher, opened } = start();
+            watcher.on('error', (error) => {
+                if (held.get(root)?.watcher === watcher) {
+                    held.delete(root);
+                }
+                watcher.close();
+                report(`failed watching ${root}`)(error);
+            });
+            held.set(root, { identity, watcher, opened });
+        }
+        return held.get(root)?.opened;
     };
+
+    const refreshRoot = (root, initial) =>
+        Promise.try(() => {
+            const info = statSync(root, { bigint: true, throwIfNoEntry: false });
+            const anchor = nearest(dirname(root));
+            hold(guards, root, signal.aborted ? null : anchor, () => ({ watcher: watch(anchor, { signal }, () => refreshRoot(root, false)) }));
+            return hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
+                const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
+                    scanEvent(root, watcher, filename).catch(report(`failed scanning ${root}`));
+                });
+                return { watcher, opened: scanRoot(root, initial) };
+            });
+        }).catch(report(`failed watching ${root}`));
 
     process.once('SIGTERM', () => controller.abort());
     process.once('SIGINT', () => controller.abort());
@@ -222,14 +222,5 @@ if (process.platform === 'darwin') {
     await Promise.all(roots.map((root) => refreshRoot(root, true)));
     if (!signal.aborted) {
         process.stdout.write(`[swarm_notifier] watching ${roots.join(', ')}\n`);
-    }
-    try {
-        for await (const _ of setInterval(1000, undefined, { signal })) {
-            await Promise.all(roots.map((root) => refreshRoot(root, false)));
-        }
-    } catch (error) {
-        if (error.cause !== signal.reason || !signal.aborted) {
-            throw error;
-        }
     }
 }
