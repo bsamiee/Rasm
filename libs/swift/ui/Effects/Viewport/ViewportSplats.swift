@@ -40,8 +40,7 @@ public struct ViewportSplats: Sendable {
         _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, degree: Harmonics, camera: ViewportCamera, opaquePositions: any MTLTexture,
         supportSigma: Float, minimumPixelVariance: Float, to target: any MTLTexture, into graph: inout PassGraph, crop: Crop? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) {
-        try validateViewportRender(
-            target, inputs: [opaquePositions], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format)
+        try validateViewportRender(target, inputs: [opaquePositions], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format)
         try RenderingError.require(harmonics.count / degree.coefficients >= splats.count, .parameters)
         let count = splats.count
         let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)

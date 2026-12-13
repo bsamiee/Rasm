@@ -83,7 +83,9 @@ public final class ComputeEffectSession: Sendable {
         let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { () throws(RenderingError) in
             let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
             let levels = try (0..<count).map { level throws(RenderingError) in
-                try created(texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1), .texture(width: max(1, width >> level), height: max(1, height >> level)), label: "Effects.Pyramid.\(level)")
+                try created(
+                    texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1),
+                    .texture(width: max(1, width >> level), height: max(1, height >> level)), label: "Effects.Pyramid.\(level)")
             }
             return (texture: texture, levels: levels)
         }

@@ -241,8 +241,7 @@ public enum FinishingPass: Sendable {
     // --- [IMAGE_FILTERS]
 
     public static func guidedFilter(
-        source: any MTLTexture, guide: any MTLTexture, radius: UInt16, edgeTolerance: Float, to output: any MTLTexture, into graph: inout PassGraph,
-        configuration: Configuration = .standard
+        source: any MTLTexture, guide: any MTLTexture, radius: UInt16, edgeTolerance: Float, to output: any MTLTexture, into graph: inout PassGraph, configuration: Configuration = .standard
     ) throws(RenderingError) {
         try validate(output: output, source: [source, guide], in: graph)
         try RenderingError.require(edgeTolerance.isFinite && edgeTolerance > 0 && edgeTolerance * edgeTolerance > 0 && (edgeTolerance * edgeTolerance).isFinite, .parameters)
@@ -321,9 +320,7 @@ public enum FinishingPass: Sendable {
             let second = try allocator.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideB")
             let channelCount = Pass.Argument.value(channels)
             let span = Float((min(max(source.width, source.height), Int(radius)) + factor - 1) / factor)
-            let options = [
-                Pass.Argument.value(SIMD4(span, 0, Float(channels), 0)), .value(SIMD4(span, 1, Float(channels), tolerance * tolerance)), .value(SIMD4(span, 1, Float(channels), 0))
-            ]
+            let options = [Pass.Argument.value(SIMD4(span, 0, Float(channels), 0)), .value(SIMD4(span, 1, Float(channels), tolerance * tolerance)), .value(SIMD4(span, 1, Float(channels), 0))]
             let fits = [options[0], options[1], options[0], options[2]].enumerated().map { index, settings in
                 EffectLibrary.pass("finishing_guided_box", textures: [index.isMultiple(of: 2) ? second : first, index.isMultiple(of: 2) ? first : second], buffers: [settings])
             }

@@ -596,7 +596,7 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
             };
         ITypeSymbol? Named(IOperation value, CancellationToken token)
             => ControlFlow.Trace<ControlFlow.Value, ITypeSymbol?>([ControlFlow.At(value)], current => (Member(current.Operation), Stripped(current.Operation)) switch {
-                ({ } type, _) => ([], [type]),
+                ( { } type, _) => ([], [type]),
                 (null, IInvocationOperation call) when Among(call.TargetMethod, transforms) && Receiver(call) is { } source => ([current.With(source)], []),
                 _ => flow.Sources(current, token) switch {
                     var sources => (sources.Where(static source => source.HasValue).Select(static source => source.Value),

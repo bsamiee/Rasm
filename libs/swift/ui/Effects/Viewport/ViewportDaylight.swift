@@ -103,8 +103,7 @@ public struct ViewportDaylight: Sendable {
             SIMD4(max(0, interval.hours), vertical.x, vertical.y, vertical.z)
         ]
         try graph.encode(
-            viewportComputePass(
-                stage, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
+            viewportComputePass(stage, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
             label: "viewport_sunlight_hours")
     }
 
@@ -122,8 +121,7 @@ public struct ViewportDaylight: Sendable {
         let vertical = try viewportDirection(up)
         let settings = [SIMD4(vertical, contrast), options.uniforms(sequence: firstSample), SIMD4(Float(min(max(1, rays), 64)), 0, 0, 0)]
         try graph.encode(
-            viewportComputePass(
-                stage, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
+            viewportComputePass(stage, to: target, from: surface.textures, uniforms: settings, device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene),
             label: "viewport_sky_exposure")
     }
 

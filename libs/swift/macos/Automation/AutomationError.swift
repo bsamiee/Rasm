@@ -1,5 +1,5 @@
-public import Applications
 internal import ApplicationServices.HIServices
+public import Applications
 public import CasePaths
 internal import CoreGraphics
 public import Desktop

@@ -81,10 +81,10 @@ extension VisualEffect {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private extension EnvironmentValues {
-    @Entry var surfaceEffectColors: Set<Color> = []
+extension EnvironmentValues {
+    @Entry fileprivate var surfaceEffectColors: Set<Color> = []
 
-    var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
+    fileprivate var surfaceEffectContext: EffectContext { EffectContext(resolving: self, authoredColors: surfaceEffectColors) }
 }
 
 private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
@@ -160,21 +160,20 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             appeared = false
             hoverLocation = nil
             updateClock(running: false)
-        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in
-            hoverLocation = isTracking ? hoverLocation : nil
-        }.task(id: wakeup) {
-            switch wakeup {
-            case let wakeup?:
-                switch await Result(catching: { try await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime()))) }) {
-                case .success:
-                    clock.reachBoundary(wakeup)
-                    let elapsed = clock.time(at: CACurrentMediaTime())
-                    waves.removeAll { $0.lifetime?.contains(elapsed) != true }
-                case .failure: ()
+        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }
+            .task(id: wakeup) {
+                switch wakeup {
+                case let wakeup?:
+                    switch await Result(catching: { try await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime()))) }) {
+                    case .success:
+                        clock.reachBoundary(wakeup)
+                        let elapsed = clock.time(at: CACurrentMediaTime())
+                        waves.removeAll { $0.lifetime?.contains(elapsed) != true }
+                    case .failure: ()
+                    }
+                case nil: ()
                 }
-            case nil: ()
             }
-        }
     }
 
     private func normalized(_ location: CGPoint) -> CGPoint { CGPoint(x: location.x / max(surfaceSize.width, 1), y: location.y / max(surfaceSize.height, 1)) }

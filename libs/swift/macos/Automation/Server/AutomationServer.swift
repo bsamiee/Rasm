@@ -291,13 +291,9 @@ public enum AutomationServer: Sendable {
         public var actionPolicy: ActionPolicy
 
         public init(
-            cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }, listeningPortLifetime: Duration = .seconds(2),
-            sessionPolicy: SessionPolicy = defaultSessionPolicy(), actionPolicy: ActionPolicy = ActionPolicy()
-        ) {
-            (self.cachedDefinition, self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy) = (
-                cachedDefinition, listeningPortLifetime, sessionPolicy, actionPolicy
-            )
-        }
+            cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }, listeningPortLifetime: Duration = .seconds(2), sessionPolicy: SessionPolicy = defaultSessionPolicy(),
+            actionPolicy: ActionPolicy = ActionPolicy()
+        ) { (self.cachedDefinition, self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy) = (cachedDefinition, listeningPortLifetime, sessionPolicy, actionPolicy) }
     }
 
     @MainActor public static func main(configuration: Configuration = Configuration()) -> Never {
@@ -315,7 +311,7 @@ public enum AutomationServer: Sendable {
                         try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, configuration: configuration)
                     }.run()
                 }
-            } catch where error.reason == .cancelled { logger.info("canceled") }
+            } catch  where error.reason == .cancelled { logger.info("canceled") }
         }
         AppLifecycle.main(scopes: [AutomationRequest.self], registering: { serving ? [] : $0 }, disclaimingResponsibility: serving, { serving ? [service] : [] })
     }

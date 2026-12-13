@@ -183,6 +183,38 @@ public sealed class BezierTests {
         TransformsTests.Close(new(0.5d, -0.25d, 2.25d), volume.At(new(0.25d, 0.5d, 0.75d)), 1e-12, "mixed-degree interior");
     }
 
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(0.5d)]
+    [InlineData(1d)]
+    [InlineData(-0.00025d)]
+    [InlineData(1.00025d)]
+    public void HighDegreeVolumeReproducesAnAffineMap(double u) {
+        const int Degree = 1100;
+        Seq<Vector3D<double>> controls = toSeq(from w in Enumerable.Range(0, 2)
+            from v in Enumerable.Range(0, 2)
+            from i in Enumerable.Range(0, Degree + 1)
+            select new Vector3D<double>(i / (double)Degree, v + 2d, -w));
+        BezierVolume volume = BezierVolume.Validated(Degree, 1, 1, controls).ThrowIfFail();
+
+        TransformsTests.Close(new(u, 2.25d, -0.75d), volume.At(new(u, 0.25d, 0.75d)), 1e-10, "affine volume reproduction");
+    }
+
+    [Fact]
+    public void HighDegreePatchPreservesTheBlossomOfAnEvenMonomialAcrossZero() {
+        const int Degree = 1100;
+        Matrix<double> power = Matrix<double>.Build.Dense(Degree + 1, 2, (row, column) => row == Degree && column == 1 ? 1d : 0d);
+        HomogeneousGrid grid = HomogeneousGrid.Validated(power, power, power, power).ThrowIfFail();
+        HomogeneousGrid net = new PolynomialPatch(grid, ParameterSpan.Validated(-1d, 1d).ThrowIfFail(), ParameterSpan.Validated(-2d, 3d).ThrowIfFail()).Net;
+        Matrix<double> x = net.X;
+
+        Assert.All(Enumerable.Range(0, Degree + 1), row => {
+            double sign = (row & 1) == 0 ? 1d : -1d;
+            Assert.Equal(-2d * sign, x[row, 0], 1e-12);
+            Assert.Equal(3d * sign, x[row, 1], 1e-12);
+        });
+    }
+
     // --- [ORACLES]
 
     private static Vector3D<double> EvaluateRationalQuadratic(RationalQuadratic arc, double t) {

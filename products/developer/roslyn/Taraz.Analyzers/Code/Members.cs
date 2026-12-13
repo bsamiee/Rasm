@@ -54,7 +54,7 @@ public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.s_trySibling
             }, depthFirst: false, token).Any();
         static bool SameOperand(IOperation first, IOperation second)
             => (Stripped(first), Stripped(second)) switch {
-                ({ ConstantValue: { HasValue: true, Value: var a }, Type: var firstType }, { ConstantValue: { HasValue: true, Value: var b }, Type: var secondType }) =>
+                ( { ConstantValue: { HasValue: true, Value: var a }, Type: var firstType }, { ConstantValue: { HasValue: true, Value: var b }, Type: var secondType }) =>
                     SymbolEqualityComparer.Default.Equals(firstType, secondType) && Equals(a, b),
                 (var a, var b) => Same(Variable(a), Variable(b)),
             };
@@ -165,32 +165,32 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
                 || (origin.Operation is IParameterReferenceOperation sent && observed.Operation is IParameterReferenceOperation read && Same(sent.Parameter, read.Parameter)));
         IInvocationOperation? Encoder(IOperation decoder, CancellationToken token)
             => (from argument in decoder.ChildOperations.OfType<IArgumentOperation>()
-             from observed in ControlFlow.Trace<(ControlFlow.Value Value, IOperation Read), (ControlFlow.Value Value, IOperation Read)>(
-                 [(ControlFlow.At(argument.Value), decoder)], current => current.Value.Operation switch {
-                     IInvocationOperation { Instance: { } source } call when Among(call.TargetMethod, copies) => ([(current.Value.With(source), call)], []),
-                     _ => flow.Sources(current.Value, token) switch {
-                         var sources => (sources.Where(static source => source.HasValue).Select(source => (source.Value, current.Read)),
-                             sources.Any(static source => !source.HasValue) ? [current] : []),
-                     },
-                 }, depthFirst: false, token)
-             from encoded in observed.Value.Operation switch {
-                 IInvocationOperation call when Among(call.TargetMethod, encoders) => [call],
-                 { Type: var type } when Streamed(type)
-                     && Extent(decoder).DescendantsAndSelf().OfType<IInvocationOperation>().ToImmutableArray() is var scope =>
-                     from writer in scope
-                     where Among(writer.TargetMethod, encoders) && flow.Find(writer, token) == flow.Find(observed.Read, token)
-                     from output in writer.Arguments
-                     where Streamed(output.Parameter?.Type) && flow.Precedes(writer, observed.Read, decoder, token)
-                         && Carrier(output.Value, observed.Value, token)
-                         && !scope.Any(reset => reset is { Instance: { } cleared, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: 0L } }] }
-                             && Overridden(reset.TargetMethod).Any(method => Among(method, truncations))
-                             && flow.Find(reset, token) == flow.Find(writer, token)
-                             && flow.Precedes(writer, reset, decoder, token) && flow.Precedes(reset, observed.Read, decoder, token)
-                             && Carrier(cleared, observed.Value, token))
-                     select writer,
-                 _ => [],
-             }
-             select encoded).FirstOrDefault();
+                from observed in ControlFlow.Trace<(ControlFlow.Value Value, IOperation Read), (ControlFlow.Value Value, IOperation Read)>(
+                    [(ControlFlow.At(argument.Value), decoder)], current => current.Value.Operation switch {
+                        IInvocationOperation { Instance: { } source } call when Among(call.TargetMethod, copies) => ([(current.Value.With(source), call)], []),
+                        _ => flow.Sources(current.Value, token) switch {
+                            var sources => (sources.Where(static source => source.HasValue).Select(source => (source.Value, current.Read)),
+                                sources.Any(static source => !source.HasValue) ? [current] : []),
+                        },
+                    }, depthFirst: false, token)
+                from encoded in observed.Value.Operation switch {
+                    IInvocationOperation call when Among(call.TargetMethod, encoders) => [call],
+                    { Type: var type } when Streamed(type)
+                        && Extent(decoder).DescendantsAndSelf().OfType<IInvocationOperation>().ToImmutableArray() is var scope =>
+                        from writer in scope
+                        where Among(writer.TargetMethod, encoders) && flow.Find(writer, token) == flow.Find(observed.Read, token)
+                        from output in writer.Arguments
+                        where Streamed(output.Parameter?.Type) && flow.Precedes(writer, observed.Read, decoder, token)
+                            && Carrier(output.Value, observed.Value, token)
+                            && !scope.Any(reset => reset is { Instance: { } cleared, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: 0L } }] }
+                                && Overridden(reset.TargetMethod).Any(method => Among(method, truncations))
+                                && flow.Find(reset, token) == flow.Find(writer, token)
+                                && flow.Precedes(writer, reset, decoder, token) && flow.Precedes(reset, observed.Read, decoder, token)
+                                && Carrier(cleared, observed.Value, token))
+                        select writer,
+                    _ => [],
+                }
+                select encoded).FirstOrDefault();
         return encoders.IsEmpty || decoders.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.ObjectCreation], (operation, analysis) =>
             Target(operation) is IMethodSymbol decoder && Among(decoder, decoders) && Encoder(operation, analysis.CancellationToken) is { } encoder
                 ? [Diagnostic.Create(Descriptors.s_encodedHandoff, operation.Syntax.GetLocation(), Label(decoder), Label(encoder.TargetMethod))]

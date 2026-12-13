@@ -75,7 +75,8 @@ public struct ViewportSurfaceStyle: Sendable {
         let controls = SIMD4(max(1e-6, interval), Float(max(1, indexEvery)), max(0, lineWidth), min(max(0, fillBands), 1))
         let levels = SIMD4(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound), origin, Float(channel.rawValue))
         try graph.encode(
-            viewportComputePass(stage, to: target, from: [scalar], uniforms: [controls, levels, ink], device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
+            viewportComputePass(
+                stage, to: target, from: [scalar], uniforms: [controls, levels, ink], device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
             label: "viewport_isoline_band")
     }
 

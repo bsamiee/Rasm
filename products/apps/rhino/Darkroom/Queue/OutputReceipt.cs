@@ -64,7 +64,7 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
                IO.lift(() => File.Delete(staged))).As())).As()
            from pruned in paths.Map(Folder).Distinct().TraverseM(static folder => when(
                IO.lift(() => Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()),
-               IO.lift(() => Directory.Delete(folder))).As().Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit))).As()
+               IO.lift(() => Directory.Delete(folder))).As() | @catch(static error => error.HasException<DirectoryNotFoundException>(), IO.pure(unit))).As()
            select unit;
 
     private Fin<Seq<OutputPath>> Paths() => Destinations.Traverse(OutputPath.Of).As();

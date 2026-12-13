@@ -23,16 +23,12 @@ public enum FieldImageEffect: ComputeEffect {
 
     private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, allocator: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try output.validateField(inputs: [mask], device: allocator.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
-        let labels = try (0..<2).map { index throws(RenderingError) in
-            try allocator.makeTexture(width: mask.width, height: mask.height, pixelFormat: .rgba32Float, label: "Distance.Labels.\(index)")
-        }
+        let labels = try (0..<2).map { index throws(RenderingError) in try allocator.makeTexture(width: mask.width, height: mask.height, pixelFormat: .rgba32Float, label: "Distance.Labels.\(index)") }
         let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [labels[0], mask], buffers: [.value(threshold)])
         let extent = max(mask.width, mask.height)
         let exponent = max(0, Int.bitWidth - (extent - 1).leadingZeroBitCount - 1)
         let jumps = stride(from: exponent, through: 0, by: -1).map { 1 << $0 } + [1]
-        let flood = jumps.enumerated().map { index, step in
-            EffectLibrary.pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(Int32(step))])
-        }
+        let flood = jumps.enumerated().map { index, step in EffectLibrary.pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(Int32(step))]) }
         let resolve = EffectLibrary.pass("field_jump_flood_resolve", textures: [output, labels[jumps.count % 2]])
         try EffectLibrary.encode([seed] + flood + [resolve], into: &graph)
     }

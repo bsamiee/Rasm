@@ -48,11 +48,7 @@ public struct ActionPolicy: Sendable {
         public init(
             replyLimit: Duration = .seconds(120), maximumCadence: Duration = .milliseconds(80), textStrokeSpacing: Duration = .milliseconds(1), dragStepPixels: Double = 24,
             dragStepRange: ClosedRange<Int> = 3...12
-        ) {
-            (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPixels, self.dragStepRange) = (
-                replyLimit, maximumCadence, textStrokeSpacing, dragStepPixels, dragStepRange
-            )
-        }
+        ) { (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPixels, self.dragStepRange) = (replyLimit, maximumCadence, textStrokeSpacing, dragStepPixels, dragStepRange) }
     }
 
     public var stepLimit = 256
@@ -750,18 +746,17 @@ extension ActionStep {
             (!(1...longest).contains(schedule.count), .count, .countOutOfRange(schedule.count, allowed: 1...longest)),
             (run > Input.replyLimit, .every, .exceedsReplyDeadline(duration: run, limit: Input.replyLimit)),
             ((schedule.every ?? spacing) < spacing, .every, .intervalShorterThanHoldAndJitter(every: schedule.every ?? spacing, minimum: spacing)),
-            (schedule.every == nil && schedule.jitter > .zero, .jitter, .jitterRequiresInterval(schedule.jitter)),
-            (typed == .text(""), .text, .emptyText),
-            (multi && !held.isDisjoint(with: [.command, .control]), .modifiers, .multiCharacterShortcutModifiers),
-            (multi && edges != everyEdge, .edge, .multiCharacterSingleEdge),
-            (multi && pacing.hold > .zero, .hold, .multiCharacterHold),
-            (typed == .modifiers && held.isEmpty, .modifiers, .emptyHoldModifiers),
+            (schedule.every == nil && schedule.jitter > .zero, .jitter, .jitterRequiresInterval(schedule.jitter)), (typed == .text(""), .text, .emptyText),
+            (multi && !held.isDisjoint(with: [.command, .control]), .modifiers, .multiCharacterShortcutModifiers), (multi && edges != everyEdge, .edge, .multiCharacterSingleEdge),
+            (multi && pacing.hold > .zero, .hold, .multiCharacterHold), (typed == .modifiers && held.isEmpty, .modifiers, .emptyHoldModifiers),
             (path.count > 1 && (reach != nil || schedule.count > 1), .path, .pathIncompatibleWithScrollOrRepeat(pointCount: path.count)),
             (samples.contains { sample in !(-plane...plane).contains(sample.at.x) || !(-plane...plane).contains(sample.at.y) }, .pointer, .coordinatesOutOfRange(limit: Int32.max)),
             (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)),
-            (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton),
-            (penned > 0 && penned < path.count, .path, .incompletePenPath),
-            (samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }, .pointer, .penMetricsOutOfRange)
+            (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton), (penned > 0 && penned < path.count, .path, .incompletePenPath),
+            (
+                samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }, .pointer,
+                .penMetricsOutOfRange
+            )
         ]
         let refused = rules.filter(\.broken)
         return switch refused.first {

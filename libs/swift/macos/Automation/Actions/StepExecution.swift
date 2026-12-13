@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -119,8 +119,7 @@ extension ActionStep {
             return switch delivery.reached {
             case let reached?: try reached.get()
             case nil:
-                let attempts =
-                    delivery.failed.isEmpty ? [StepOutcome.Attempt(route: candidates.first?.kind ?? entry.kind, failure: .init(.refused))] : delivery.failed
+                let attempts = delivery.failed.isEmpty ? [StepOutcome.Attempt(route: candidates.first?.kind ?? entry.kind, failure: .init(.refused))] : delivery.failed
                 throw .init(.undelivered(routes: attempts))
             }
         }
@@ -361,7 +360,8 @@ extension ActionStep {
 
         private func drawn(_ shot: (ref: Int, first: CGImage, second: CGImage)) async throws(AutomationError) -> StepOutcome.Evidence? {
             let image = try await session.still(shot.ref)
-            return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.drew(after: shot.first, shot.second) } ? StepOutcome.Evidence(ref: shot.ref, change: .drawn) : nil
+            return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.drew(after: shot.first, shot.second) }
+                ? StepOutcome.Evidence(ref: shot.ref, change: .drawn) : nil
         }
     }
 }

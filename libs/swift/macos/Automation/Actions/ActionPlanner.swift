@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
@@ -138,8 +138,7 @@ extension ActionStep {
                         case .some: nil
                         case nil: throw .init(.readBack(nil))
                         }
-                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused):
-                        .init(refused, process: ancestor.process, call: .action)
+                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused): .init(refused, process: ancestor.process, call: .action)
                     case let refused: throw .init(refused, process: ancestor.process, call: .action)
                     }
                 }
@@ -184,9 +183,7 @@ extension ActionStep {
                 switch shown {
                 case .bool: target.text.flatMap(Bool.init).map(AttributeValue.Scalar.bool) ?? target
                 case .number: target.number.map(AttributeValue.Scalar.number) ?? target
-                case .date:
-                    try target.text.map { text throws(AutomationError) -> AttributeValue.Scalar in .date(try AutomationError.foundation { try Date(text, strategy: .iso8601) })
-                    } ?? target
+                case .date: try target.text.map { text throws(AutomationError) -> AttributeValue.Scalar in .date(try AutomationError.foundation { try Date(text, strategy: .iso8601) }) } ?? target
                 case .text, .rect, nil: target
                 }
             let settable = try accessible ? element.settable(attribute) : false
@@ -405,8 +402,7 @@ extension ActionStep {
                         case replacement.expected: planned(.proven(.value))
                         case let after: throw .init(.readBack(.text(after)))
                         }
-                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused):
-                        keyed(replacement, .init(refused, process: element.process, call: .action))
+                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused): keyed(replacement, .init(refused, process: element.process, call: .action))
                     case let refused: throw .init(refused, process: element.process, call: .action)
                     }
                 }

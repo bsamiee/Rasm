@@ -143,12 +143,16 @@ extension Input {
                     travelled, traced,
                     max(
                         walked.count,
-                        hold == .zero && travelled > 0 ? min(max(Int((travelled / timing.dragStepPixels).rounded(.up)), timing.dragStepRange.lowerBound), timing.dragStepRange.upperBound) : 0),
-                    pacing, [], .zero
+                        hold == .zero && travelled > 0 ? min(max(Int((travelled / timing.dragStepPixels).rounded(.up)), timing.dragStepRange.lowerBound), timing.dragStepRange.upperBound) : 0), pacing,
+                    [], .zero
                 )
             case .hover: (travelled, traced, walked.count, pacing, [], .zero)
             case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.isEmpty ? [nil] : path.map(\.at), 1, pacing, [], .zero)
-            case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try AutomationError.catching(as: AutomationError.Reason.init) { () throws(KeyboardError) in try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
+            case .key(let key):
+                (
+                    0, [], 0, keyRepeat?.interval ?? .zero,
+                    try AutomationError.catching(as: AutomationError.Reason.init) { () throws(KeyboardError) in try KeyChord(key, modifiers).strokes(on: layout) }, .zero
+                )
             case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), timing.textStrokeSpacing)
             case .modifiers: (0, [], 0, pacing, [], .zero)
             }

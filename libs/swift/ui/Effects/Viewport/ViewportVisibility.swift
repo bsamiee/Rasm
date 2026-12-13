@@ -81,8 +81,7 @@ public struct ViewportVisibility: Sendable {
             SIMD4(direction, max(0, normalBias)), SIMD4(max(1e-6, length), max(1e-6, thickness), min(max(0, fadeFrom), 0.999), Float(min(max(1, steps), 32))),
             SIMD4(Float(bitPattern: sequence), 0, 0, 0)
         ]
-        try graph.encode(
-            viewportComputePass(contact, to: target, from: surface.textures, uniforms: camera.uniforms + controls, device: graph.commandQueue.device), label: "viewport_contact_shadow")
+        try graph.encode(viewportComputePass(contact, to: target, from: surface.textures, uniforms: camera.uniforms + controls, device: graph.commandQueue.device), label: "viewport_contact_shadow")
     }
 
     public func occludedGhost(

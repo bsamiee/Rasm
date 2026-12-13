@@ -11,7 +11,10 @@ const themeReference = (file: string, render: (file: string) => Promise<string>)
         postcssPlugin: `${manifest.namespace}-theme-loader`,
         Once: (ast, { parse, result }) => {
             const from = result.opts.from ?? file;
-            return render(from).then((css) => void ast.append(parse(css, { from })));
+            return render(from).then((css) => {
+                ast.append(parse(css, { from }));
+                return undefined;
+            });
         },
     },
 });

@@ -119,8 +119,7 @@ public enum EffectBudget: Hashable, CaseIterable, Sendable {
     }
 
     func budget(for activity: RenderActivity, motion: MotionPolicy, reducedResourceUsage: Bool = false) -> EffectBudget {
-        EffectBudget.resolve(
-            renderActivity: activity, motionPolicy: motion, thermalState: state.thermal, lowPowerMode: state.lowPower, reducedResourceUsage: reducedResourceUsage)
+        EffectBudget.resolve(renderActivity: activity, motionPolicy: motion, thermalState: state.thermal, lowPowerMode: state.lowPower, reducedResourceUsage: reducedResourceUsage)
     }
 
     private func refresh() { state = (ProcessInfo.processInfo.thermalState, ProcessInfo.processInfo.isLowPowerModeEnabled) }

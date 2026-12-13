@@ -140,8 +140,8 @@ describe('workspace Stylelint configuration', () => {
             .panel { animation: reveal 300ms; }
         }`],
         ['a typed registration with optional descriptors', `@property --progress {
-            syntax: '<number>';
             initial-value: 0;
+            syntax: '<number>';
         }
 
         @layer components {
@@ -198,5 +198,15 @@ describe('workspace Stylelint configuration', () => {
         expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, text }))).toStrictEqual([
             { rule: 'projectwallace/no-unused-custom-properties', text: 'Unexpected unused custom property "--unused" (projectwallace/no-unused-custom-properties)' },
         ]);
+    });
+
+    it.each(['constructor', 'toString'])('reports the unknown option %s even when the key exists on Object.prototype', async (key) => {
+        const result = await stylelint.lint({
+            code: '@layer components { .panel { display: block; } }',
+            config: { extends: [taraz], rules: { 'taraz/grid-minmax': [true, { [key]: true }] } },
+        });
+
+        expect(result.results[0]?.invalidOptionWarnings).toHaveLength(1);
+        expect(result.results[0]?.invalidOptionWarnings[0]?.text).toContain(key);
     });
 });

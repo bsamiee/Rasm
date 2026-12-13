@@ -1,6 +1,6 @@
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Encoding
@@ -165,8 +165,7 @@ extension ActionStep {
                 let tried: [StepOutcome.Attempt] =
                     switch shown {
                     case .success: []
-                    case .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported, .notImplemented:
-                        [refusal(shown, area.element)]
+                    case .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported, .notImplemented: [refusal(shown, area.element)]
                     case let answer: throw refusal(answer, area.element).failure
                     }
                 let moved = try bars.indices.map { axis throws(AutomationError) in
