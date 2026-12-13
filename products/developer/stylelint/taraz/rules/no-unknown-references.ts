@@ -185,14 +185,14 @@ const noUnknownReferences = LintRule.make({
                 .flatMap((node) => references(Value.parsed(node), 'style', Option.getOrUndefined(Sheet.enclosingFunction(node)))),
             ...sheet.mediaFeatures().flatMap(({ node, feature }) => media(node, feature)),
             ...sheet.atRules.filter(Sheet.at('function')).flatMap((node) =>
-                Option.toArray(Sheet.signature(node)).flatMap((definition) => {
-                    return definition.parameters.flatMap((parameter) => {
+                Option.toArray(Sheet.signature(node)).flatMap((definition) =>
+                    definition.parameters.flatMap((parameter) => {
                         const parsed = parseDashedFunctionArguments(parseListOfComponentValues(parameter.defaultValue));
                         const nodes = parsed === false ? [] : (parsed[0] ?? []);
                         const syntax = parameter.getParameterType();
                         return [...references(Value.parsed(node), 'var', node, nodes), ...(mismatch(syntax, nodes) ? [{ node, message: 'functionDefaultType' as const, args: [definition.getName(), parameter.getName(), syntax] as const, span: Value.at(node, Value.span(parameter)) }] : [])];
-                    });
-                }),
+                    }),
+                ),
             ),
         ];
     },

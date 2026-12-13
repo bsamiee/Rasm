@@ -82,7 +82,7 @@ public sealed class LanguageExtCodeFix() : RuleCodeFix(
         => Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()! switch {
             { Parent: FromClauseSyntax clause } when diagnostic.Properties.ContainsKey(nameof(LetClauseSyntax)) => clause,
             var located => located,
-        }, (current, generator) => current.CopyAnnotationsTo<SyntaxNode>(current switch {
+        }, (current, generator) => current.CopyAnnotationsTo(current switch {
             FromClauseSyntax { Expression: InvocationExpressionSyntax step } from => SyntaxFactory.LetClause(
                 SyntaxFactory.Token(from.FromKeyword.LeadingTrivia, SyntaxKind.LetKeyword, from.FromKeyword.TrailingTrivia),
                 from.Identifier,

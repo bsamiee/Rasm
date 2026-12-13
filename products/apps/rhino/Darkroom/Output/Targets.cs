@@ -13,7 +13,6 @@ using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.Render.Settings;
 using Rhino;
-using Rhino.Render;
 
 namespace Darkroom.Output;
 
@@ -107,7 +106,7 @@ internal sealed partial class TargetFile {
                     .Finally(IO.lift(() => File.Delete(scratch)))),
             staged: static (held, path) => SaveWindow(held.Rendering, held.Alpha, path.Path));
 
-    private static IO<Unit> SaveWindow(RenderWindow window, bool alpha, string path)
+    private static IO<Unit> SaveWindow(Rhino.Render.RenderWindow window, bool alpha, string path)
         => IO.lift(() => Fault.Unless(!Path.Exists(path), RhinoReason.Taken, path))
             >> IO.lift(() => window.SaveRenderImageAs(path, alpha))
             >> IO.lift(() => Fault.Unless(new FileInfo(path) is { Exists: true, Length: > 0 }, RhinoReason.Unwritable, path));
