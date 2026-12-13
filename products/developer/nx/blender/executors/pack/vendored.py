@@ -69,12 +69,12 @@ class _Imports(cst.CSTTransformer):
         return cst.FlattenSentinel(starmap(self._import, entries))
 
     def _import(self, alias: cst.ImportAlias, name: str, /) -> cst.BaseSmallStatement:
+        """Rebind one vendored import through `__import__`, as a nonempty `fromlist` returns the named module even where its parent exports a same-named attribute."""
         if (root := name.partition(".")[0]) not in self._roots:
             return cst.Import((alias.with_changes(comma=cst.MaybeSentinel.DEFAULT),))
         if not self._available(name):
             raise ValueError(f"import {name} is outside the vendored portions")
         binding = alias.evaluated_alias
-        # A nonempty fromlist returns the named module even when its parent already exports a same-named attribute
         fromlist = ', fromlist=("__name__",)' if binding is not None else ""
         imported = cst.parse_expression(f"__import__({name!r}, globals(){fromlist}, level={len(self._relative)})")
         return cst.Assign((cst.AssignTarget(cst.Name(binding or root)),), imported)

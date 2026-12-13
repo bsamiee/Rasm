@@ -175,7 +175,8 @@ pub(crate) struct Environment {
     pub(crate) folder: Utf8PathBuf,
     pub(crate) variables: BTreeMap<OsString, OsString>,
     pub(crate) root: Utf8PathBuf,
-    profile: Option<fs_err::tokio::File>,
+    /// Open flakenv GC root, keeping the selected toolchain alive while the session owns this adapter
+    toolchain_lease: Option<fs_err::tokio::File>,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -345,15 +346,14 @@ impl Environment {
             None if folder != caller => find_ancestor(caller, ".git").await?.unwrap_or_else(|| folder.clone()),
             None => folder.clone(),
         };
-        let mut held = Self { folder, variables: env::vars_os().collect(), root, profile: None };
+        let mut held = Self { folder, variables: env::vars_os().collect(), root, toolchain_lease: None };
         match held.find_program("flakenv").await? {
             Ok(program) => {
                 let flakenv = Invocation::new(program.as_str(), ["export", "json"]);
                 let overlay = flakenv.decode(&held.folder, &flakenv.run(&held).await?)?;
                 held.apply_overlay(overlay);
-                // Keep the selected toolchain alive while the session owns this adapter
-                let profile = held.variables.remove(OsStr::new("_FLAKENV_GCROOT"));
-                held.profile = OptionFuture::from(profile.map(fs_err::tokio::File::open)).await.transpose()?;
+                let gcroot = held.variables.remove(OsStr::new("_FLAKENV_GCROOT"));
+                held.toolchain_lease = OptionFuture::from(gcroot.map(fs_err::tokio::File::open)).await.transpose()?;
             }
             Err(source) => {
                 let locked = cfg!(unix) && held.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file());
