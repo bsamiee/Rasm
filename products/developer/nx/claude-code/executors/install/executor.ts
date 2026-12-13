@@ -72,8 +72,7 @@ const install = executor(
                 return registered.some((row) => row.name === catalog.name) ? [`${name}@${catalog.name}`] : [name, '--marketplace', path.resolve(root, Marketplace.source(file))];
             }),
         });
-        const { stdout } = yield* claude(root, 'install', ...selection, ...__unparsed__);
-        const { pluginId, scope } = yield* readInstall(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n')));
+        const { pluginId, scope } = yield* claude(root, 'install', ...selection, ...__unparsed__).pipe(Effect.flatMap(({ stdout }) => readInstall(Array.lastNonEmpty(String.split(stdout.trimEnd(), '\n')))));
         const plugins = yield* claude(root, 'list').pipe(Effect.flatMap(({ stdout }) => readPlugins(stdout)));
         const found = Array.findFirst(plugins, (row) => row.id === pluginId && row.scope === scope && (scope === 'user' || (row.projectPath !== undefined && path.resolve(row.projectPath) === path.resolve(root))));
         const inPlace = Option.flatMapNullishOr(found, Struct.get('readFromFolder'));
