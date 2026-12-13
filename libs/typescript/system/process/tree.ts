@@ -1,31 +1,26 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Record, Result, Schema, String, Struct, flow, pipe } from 'effect';
+import { Array, Data, DateTime, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Record, Result, Schema, String, Struct, flow, pipe } from 'effect';
 import { run } from '#/child/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PS_ROWS = /^[ \t]*(?<pid>\d+)[ \t]+(?<parent>\d+)[ \t]+(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)[ \t](?<command>.*)$/gmu;
+const PS_ROWS = /^[ \t]*(?<pid>\d+)[ \t]+(?<parent>\d+)[ \t](?<command>.*)$/gmu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const LsofFile = Schema.Struct({ pid: Schema.FiniteFromString.check(Schema.isUint32()), parent: Schema.FiniteFromString.check(Schema.isUint32()), a: Schema.Literals(['w', 'u']), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', parent: 'R', path: 'n' }));
 
 class ProcessTree extends Data.Class<{
-    readonly processes: readonly { readonly pid: number; readonly parent: number; readonly cpu: Duration.Duration; readonly command: string }[];
+    readonly processes: readonly { readonly pid: number; readonly parent: number; readonly command: string }[];
 }> {
     // --- [CONSTRUCTION]
 
-    static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,time=,args='], { env: { LC_ALL: 'C' } }).pipe(
+    static readonly read = run(['ps', '-Aww', '-o', 'pid=,ppid=,args='], { env: { LC_ALL: 'C' } }).pipe(
         Effect.map(
             ({ stdout }) =>
                 new ProcessTree({
                     processes: stdout
                         .matchAll(PS_ROWS)
-                        .map(({ groups: { pid = '', parent = '', days = '0', hours = '0', minutes = '', seconds = '', command = '' } = {} }) => ({
-                            pid: Number(pid),
-                            parent: Number(parent),
-                            cpu: Duration.fromInputUnsafe({ days: Number(days), hours: Number(hours), minutes: Number(minutes), seconds: Number(seconds) }),
-                            command,
-                        }))
+                        .map(({ groups: { pid = '', parent = '', command = '' } = {} }) => ({ pid: Number(pid), parent: Number(parent), command }))
                         .toArray(),
                 }),
         ),
@@ -39,10 +34,6 @@ class ProcessTree extends Data.Class<{
     });
 
     // --- [QUERIES]
-
-    get cpu() {
-        return Duration.ReducerSum.combineAll(this.processes.map(Struct.get('cpu')));
-    }
 
     openWrites() {
         return Option.liftPredicate(this.processes, Array.isReadonlyArrayNonEmpty).pipe(
