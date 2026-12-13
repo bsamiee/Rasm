@@ -471,7 +471,7 @@ const plugin = Plugin({
         });
         const packInputs = ['default', upstreamManifest, ...('version' in namedInputs ? ['^version'] : []), ...catalogInputs, { dependentTasksOutputFiles: '**/*' }];
         const generatedAt = (root: string, held: readonly string[]) => held.filter((name) => name in readDeclaredTargets(root) || (name === targetName('typegen') && existsSync(join(workspaceRoot, root, CLOUDFLARE))));
-        const publintPart = (dependsOn: readonly string[]) => ({
+        const publintPart = (dependsOn: string[]) => ({
             tool: 'publint' as const,
             options: { publint: true },
             dependsOn,
