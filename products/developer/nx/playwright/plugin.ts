@@ -171,7 +171,7 @@ const plugin = Plugin({
                                   }),
                               },
                           },
-                          sources: [...Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, posix.join(home, 'package.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? NxWorkspace.MANIFESTS : [])]).map(escapeGlob)],
+                          sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, posix.join(home, 'package.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? NxWorkspace.MANIFESTS : [])]).map(escapeGlob),
                           listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
                           installed,
                           environment: resolved.environment,
