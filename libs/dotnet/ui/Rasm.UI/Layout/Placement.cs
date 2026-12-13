@@ -19,7 +19,9 @@ internal abstract partial record LayoutNode {
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
 
     internal required Seq<Key> Path { get; init; }
-    internal required View View { get; init; }
+    private readonly (Sizing Width, Sizing Height) _sized;
+
+    internal required View View { get; init { field = value; _sized = (Declared(value, PhysicalAxis.Horizontal), Declared(value, PhysicalAxis.Vertical)); } }
     internal required Cascade Cascade { get; init; }
     internal required Cascade Inner { get; init; }
     internal required RoleStyle Style { get; init; }
@@ -74,6 +76,8 @@ internal abstract partial record LayoutNode {
 
     internal Option<PlotFrame> Plotted(SKPoint origin) => View.Plotted.Map(plane => plane.In(Data).Translated(origin));
 
+    internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: _sized.Width, vertical: _sized.Height);
+
     internal RoleStyle Styled(StyleRole role) => Cascade.Resolve(role, Style.States);
 
     internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, Style.States);
@@ -84,6 +88,10 @@ internal abstract partial record LayoutNode {
         Vector3 pivot = new(origin + new Vector2(Frame.Width * (float)View.Align.X, Frame.Height * (float)View.Align.Y), 0f);
         return Matrix4x4.CreateTranslation(-pivot) * turn * Matrix4x4.CreateTranslation(pivot);
     }
+
+    private static Sizing Declared(View node, PhysicalAxis along) =>
+        SuperEnumerable.TraverseBreadthFirst(node, static current => current.Inner.AsEnumerable())
+            .Select(current => along.Map(horizontal: current.Width, vertical: current.Height)).FirstOrDefault(static sizing => sizing.IsSome).IfNone(Sizing.Fit.Content);
 
     internal sealed record Box : LayoutNode;
 

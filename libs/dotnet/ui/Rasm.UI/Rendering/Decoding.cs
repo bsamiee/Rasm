@@ -53,10 +53,7 @@ internal abstract partial record LoadedMedia : IDisposable {
                 lottie.Motion.Render(held.Canvas, held.Bounds);
             });
 
-        static void Painted(SKCanvas canvas, Option<SKPaint> tint, SKPicture art) {
-            if (tint.Case is SKPaint washed) canvas.DrawRect(art.CullRect, washed);
-            else canvas.DrawPicture(art);
-        }
+        static void Painted(SKCanvas canvas, Option<SKPaint> tint, SKPicture art) => tint.Match(Some: washed => canvas.DrawRect(art.CullRect, washed), None: () => canvas.DrawPicture(art));
     }
 
     public void Dispose() => Switch(picture: static picture => picture.Art.Dispose(), smil: static smil => smil.Document.Dispose(), lottie: static lottie => lottie.Motion.Dispose());
@@ -72,7 +69,10 @@ internal abstract partial record LoadedMedia : IDisposable {
             SKSvg loaded = new();
             template.CopyTo(loaded.Settings);
             loaded.Settings.SystemColorProvider = colors;
-            if (loaded.FromSvgDocument(source) is not null) return new Smil(loaded);
+            return loaded.FromSvgDocument(source) is not null ? new Smil(loaded) : Refused(loaded, resource);
+        }
+
+        private static Fin<LoadedMedia> Refused(SKSvg loaded, string resource) {
             loaded.Dispose();
             return Fault.Of(UIReason.Unreadable, resource);
         }
@@ -122,12 +122,13 @@ internal sealed class Decoding {
 
     internal Fin<Decoded> Decode((ImageSource.Encoded Source, SKSizeI Pixels) key) {
         using SKCodec? codec = SKCodec.Create(key.Source.Data);
-        return Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Data.Size)).Bind(read => {
-            SKSizeI wanted = ImageSource.Encoded.Oriented(read.EncodedOrigin, key.Pixels).Shown;
-            SKImageInfo raw = read.Info.WithSize(read.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / read.Info.Width, (float)wanted.Height / read.Info.Height)))).WithAlphaType(SKAlphaType.Premul);
-            (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(read.EncodedOrigin, raw.Size);
-            return _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(UIReason.Refused, shown)).Bind(surface => Frames(read, raw, surface, orientation));
-        });
+        return from read in Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, key.Source.Data.Size))
+               let wanted = ImageSource.Encoded.Oriented(read.EncodedOrigin, key.Pixels).Shown
+               let raw = read.Info.WithSize(read.GetScaledDimensions(float.Min(1f, float.Max((float)wanted.Width / read.Info.Width, (float)wanted.Height / read.Info.Height)))).WithAlphaType(SKAlphaType.Premul)
+               let oriented = ImageSource.Encoded.Oriented(read.EncodedOrigin, raw.Size)
+               from surface in _offscreen(raw.WithSize(oriented.Shown)).ToFin(Fault.Of(UIReason.Refused, oriented.Shown))
+               from decoded in Frames(read, raw, surface, oriented.Matrix)
+               select decoded;
     }
 
     private static Fin<LoadedMedia> Motion(ArtKey.Lottie key) {
@@ -167,35 +168,37 @@ internal sealed class Decoding {
     private static Fin<Decoded> Frames(SKCodec codec, SKImageInfo raw, SKSurface surface, SKMatrix orientation) {
         using SKSurface owned = surface;
         using SKBitmap canvas = new(raw);
+        Seq<(int Index, Option<SKCodecFrameInfo> Timing, bool Dependent, bool Restores)> timeline = toSeq(Range(0, int.Max(1, codec.FrameCount)))
+            .Map(index => codec.GetFrameInfo(index, out SKCodecFrameInfo timing)
+                ? (index, Some(timing), timing.RequiredFrame >= 0, timing.DisposalMethod is SKCodecAnimationDisposalMethod.RestorePrevious)
+                : (index, Option<SKCodecFrameInfo>.None, false, false))
+            .Strict();
+        using SKBitmap restored = timeline.Exists(static frame => frame.Restores) ? new SKBitmap(raw) : new SKBitmap();
         owned.Canvas.SetMatrix(in orientation);
-        return Range(0, int.Max(1, codec.FrameCount)).FoldM(
-            (Frames: Seq<(SKImage Image, Duration Shown)>(), Prior: SKCodecOptions.Default.PriorFrame),
-            (state, index) => {
-                bool animated = codec.GetFrameInfo(index, out SKCodecFrameInfo timing);
-                int based = (animated, timing.RequiredFrame) is (true, >= 0) ? state.Prior : SKCodecOptions.Default.PriorFrame;
-                using SKBitmap? held = (animated, timing.DisposalMethod) is (true, SKCodecAnimationDisposalMethod.RestorePrevious) ? new SKBitmap(raw) : null;
-                SKBitmap destination = held ?? canvas;
-                return (from copied in Fault.Unless(held is null || based < 0 || canvas.CopyTo(held), UIReason.Refused, raw.Size)
-                        from read in codec.GetPixels(raw, destination.GetPixels(), new SKCodecOptions(index, based)) switch {
-                            SKCodecResult.Success or SKCodecResult.IncompleteInput => Fin.Succ(unit),
-                            var result => Fault.Of(UIReason.Unreadable, result),
-                        }
-                        from shown in (animated, codec.EncodedFormat) switch {
-                            (false, _) => Fin.Succ(Duration.Zero),
-                            (true, SKEncodedImageFormat.Heif) when codec.GetFrameInfo(index, out SKCodecFrameInfo settled) => Duration.FromMilliseconds(settled.Duration),
-                            (true, SKEncodedImageFormat.Heif) => Fault.Of(UIReason.Unreadable, index),
-                            (true, _) => Duration.FromMilliseconds(timing.Duration),
-                        }
-                        select shown)
-                    .Map(shown => {
-                        owned.Canvas.DrawBitmap(destination, 0f, 0f, SKSamplingOptions.Default, s_replace);
-                        return (Frames: state.Frames.Add((owned.Snapshot(), shown)), Prior: held is null ? index : state.Prior);
-                    })
-                    .MapFail(error => {
-                        state.Frames.Iter(static frame => frame.Image.Dispose());
-                        return error;
-                    });
-            }).As().Map(static decoded => new Decoded(decoded.Frames));
+        return (from step in timeline.Zip(timeline.Scan(SKCodecOptions.Default.PriorFrame, static (prior, frame) => frame.Restores ? prior : frame.Index))
+                let based = step.First.Dependent ? step.Second : SKCodecOptions.Default.PriorFrame
+                select (step.First.Index, step.First.Timing, Based: based, Into: step.First.Restores ? restored : canvas, Seeded: step.First.Restores && based >= 0))
+            .FoldM(Seq<(SKImage Image, Duration Shown)>(), (frames, frame) =>
+                (from seeded in Fault.Unless(!frame.Seeded || canvas.CopyTo(frame.Into), UIReason.Refused, raw.Size)
+                 from read in codec.GetPixels(raw, frame.Into.GetPixels(), new SKCodecOptions(frame.Index, frame.Based)) switch {
+                     SKCodecResult.Success or SKCodecResult.IncompleteInput => Fin.Succ(unit),
+                     var result => Fault.Of(UIReason.Unreadable, result),
+                 }
+                 from shown in frame.Timing.Map(timing => codec.EncodedFormat switch {
+                     SKEncodedImageFormat.Heif when codec.GetFrameInfo(frame.Index, out SKCodecFrameInfo settled) => Fin.Succ(Duration.FromMilliseconds(settled.Duration)),
+                     SKEncodedImageFormat.Heif => Fault.Of(UIReason.Unreadable, frame.Index),
+                     _ => Duration.FromMilliseconds(timing.Duration),
+                 }).IfNone(Duration.Zero)
+                 select shown)
+                .Map(shown => {
+                    owned.Canvas.DrawBitmap(frame.Into, 0f, 0f, SKSamplingOptions.Default, s_replace);
+                    return frames.Add((Image: owned.Snapshot(), Shown: shown));
+                })
+                .MapFail(error => {
+                    frames.Iter(static held => held.Image.Dispose());
+                    return error;
+                }))
+            .As().Map(static frames => new Decoded(frames));
     }
 
     private static Color Drawn(SKColor color) => Color.FromArgb(color.Alpha, color.Red, color.Green, color.Blue);

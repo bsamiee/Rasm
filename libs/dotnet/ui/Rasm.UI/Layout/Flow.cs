@@ -48,10 +48,6 @@ internal static partial class Layouts {
 
     // --- [QUERIES]
 
-    private static Sizing Sized(View node, PhysicalAxis along) =>
-        SuperEnumerable.TraverseBreadthFirst(node, static current => current.Inner.AsEnumerable())
-            .Select(current => along.Map(horizontal: current.Width, vertical: current.Height)).FirstOrDefault(static sizing => sizing.IsSome).IfNone(Sizing.Fit.Content);
-
     private static Option<Factor> Aspect(View node) =>
         node.Aspect | node.Plotted.Bind(static plane => plane.Aspect)
         | node.SwitchPartially(@default: static _ => None, image: static image => Factor.Validated(image.Source.Info.Width / (float)image.Source.Info.Height).ToOption());
@@ -74,7 +70,7 @@ internal static partial class Layouts {
                     : cascade.Background,
             };
             Seq<LayoutNode> earlier = prior.Map(static held => held.Members + held.Layers).IfNone([]);
-            Seq<LayoutNode> members = node.SwitchPartially(
+            Seq<LayoutNode> members = (from member in node.SwitchPartially(
                 @default: static held => Segments(held.Inner.ToSeq()),
                 flex: static flex => Segments(flex.Children),
                 grid: static grid => Segments(grid.Rows.Flatten()),
@@ -83,21 +79,24 @@ internal static partial class Layouts {
                 layer: static layer => (layer.Modal ? Seq<(Key Segment, View View)>((LayerStack.s_scrim, new View.Box { Role = StyleRole.Scrim })) : []) + Segments([layer.Content]),
                 choice: static choice => Segments(choice.Alternatives),
                 scroll: static scroll => Segments([scroll.Content]).Add((new Key.Handle(), new View.Box { Key = new Key.Handle(), Role = StyleRole.Scrollbar })),
-                plot: static plot => Segments(plot.Children)).Map(member => path.Add(member.Segment) switch {
-                    var at => Built(pass, inner, at, member.View, Held(pass, earlier, at)),
-                }).Strict();
+                plot: static plot => Segments(plot.Children))
+                                       let at = path.Add(member.Segment)
+                                       select Built(pass, inner, at, member.View, Held(pass, earlier, at))).Strict();
             LayoutNode.Box box = new() { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Members = members.Filter(static member => member.View is not View.Layer) };
             LayoutNode built = node.SwitchPartially(
                 (Pass: pass, Box: box with { Children = box.Members }),
                 @default: static (held, _) => held.Box,
                 choice: static (held, _) => held.Box with { Children = held.Box.Members.Take(1) },
-                mark: static (held, mark) => mark.Figure is Figure.Label label ? TextNode(held.Pass, held.Box, new View.Text(label.Spans)) : held.Box,
-                text: static (held, text) => (LayoutNode)TextNode(held.Pass, held.Box, text)) with {
+                mark: static (held, mark) => mark.Figure.SwitchPartially(
+                    held,
+                    @default: static (held, _) => (LayoutNode)held.Box,
+                    label: static (held, label) => TextNode(held.Pass, held.Box, new View.Text(label.Spans))),
+                text: static (held, text) => TextNode(held.Pass, held.Box, text)) with {
                 Layers = members.Filter(static member => member.View is View.Layer),
             };
             float width = (from aspect in Aspect(built.View)
-                           from height in Sized(built.View, PhysicalAxis.Vertical).Definite
-                           select height * (float)aspect).IfNone(() => Boxed(built, PhysicalAxis.Horizontal, float.PositiveInfinity, least: false));
+                           from height in built.Sized(PhysicalAxis.Vertical).Definite
+                           select height * (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(built, PhysicalAxis.Horizontal, float.PositiveInfinity));
             return built with { Intrinsic = new SKSize(width, IntrinsicHeight(built, width)) };
         });
 
@@ -110,43 +109,69 @@ internal static partial class Layouts {
 
     // --- [FITS]
 
-    private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout.View).Map(aspect => width / (float)aspect).IfNone(() => Boxed(layout, PhysicalAxis.Vertical, width, least: false));
+    [SmartEnum]
+    private sealed partial class IntrinsicSize {
+        public static readonly IntrinsicSize MinContent = new(Narrowest, static (child, _) => child.Sized(PhysicalAxis.Horizontal).Floor(Least(child)));
+        public static readonly IntrinsicSize MaxContent = new(Unbroken, static (child, along) => Basis(child, along, float.PositiveInfinity));
 
-    private static float Least(LayoutNode layout) => Sized(layout.View, PhysicalAxis.Horizontal).Definite.IfNone(() => Boxed(layout, PhysicalAxis.Horizontal, float.PositiveInfinity, least: true));
+        [UseDelegateFromConstructor]
+        public partial float Boxed(LayoutNode layout, PhysicalAxis along, float measure);
 
-    private static float Boxed(LayoutNode layout, PhysicalAxis along, float measure, bool least) =>
-        ((2f * layout.Inset) + layout.Switch(
-            (Along: along, Measure: measure, Least: least),
-            box: static (held, box) => box.View.SwitchPartially(
-                (Layout: box, held.Along, held.Measure, held.Least),
-                @default: static (held, _) => Widest(held.Layout.Children, held.Along, held.Least),
-                flex: static (held, flex) => Gap(held.Layout) switch {
-                    var gap when flex.Axis == held.Along && !(held.Least && flex.Wraps) => Summed(held.Layout.Children.Map(child => Reach(child, held.Along, held.Least)), gap),
-                    var gap => Summed((flex.Wraps ? Broken(held.Layout.Children, flex.Axis, held.Measure, 2f * held.Layout.Inset, gap) : [held.Layout.Children]).Map(line => Widest(line, held.Along, held.Least)), gap),
-                },
-                grid: static (held, grid) => held.Least ? 0f : Lattice.Of(held.Layout, grid).Extent(held.Layout, held.Along),
-                lazy: static (held, lazy) => held.Least ? 0f : Lattice.Of(held.Layout, lazy).Extent(held.Layout, held.Along),
-                overlay: static (held, _) => Widest(held.Layout.Children.Head.ToSeq(), held.Along, held.Least),
-                choice: static (held, choice) => Widest(
-                    held.Least ? held.Layout.Members.Last.ToSeq() : (held.Along == choice.Axis ? held.Layout.Members : held.Along.Map(horizontal: held.Layout.Members, vertical: held.Layout.Children)).Take(1),
-                    held.Along, held.Least),
-                scroll: static (held, _) => held.Least ? 0f : Widest(Panes(held.Layout), held.Along),
-                plot: static (held, _) => held.Least ? 0f : Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
-                glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
-                image: static (held, image) => held.Least ? 0f : held.Along.Of(image.Source.Info.Size) / (float)image.Density),
-            text: static (held, text) => held.Least ? text.Typeset.MinContent : MathF.Ceiling(held.Along.Of(text.Typeset.Size))), layout.View.Role.IsSome, along == PhysicalAxis.Horizontal && !least) switch {
-                (var boxed, false, _) => boxed,
-                (var boxed, true, true) => float.Max(float.Min(boxed, layout.Style.Metrics[Metric.Measure]), layout.Style.Metrics[Metric.Extent]),
-                (var boxed, true, false) => float.Max(boxed, layout.Style.Metrics[Metric.Extent]),
-            };
+        [UseDelegateFromConstructor]
+        public partial float Reach(LayoutNode child, PhysicalAxis along);
 
-    private static float Reach(LayoutNode child, PhysicalAxis along, bool least) => least ? Sized(child.View, PhysicalAxis.Horizontal).Floor(Least(child)) : Basis(child, along, float.PositiveInfinity);
+        public float Widest(Seq<LayoutNode> children, PhysicalAxis along) => children.Map(child => Reach(child, along)).Max(0f);
 
-    private static float Widest(Seq<LayoutNode> children, PhysicalAxis along, bool least = false) => children.Map(child => Reach(child, along, least)).Max(0f);
+        private float Flowed(LayoutNode layout, View.Flex flex, PhysicalAxis along, float measure, bool summed) =>
+            Summed(summed
+                ? layout.Children.Map(child => Reach(child, along))
+                : (flex.Wraps ? Broken(layout.Children, flex.Axis, measure, 2f * layout.Inset, Gap(layout)) : [layout.Children]).Map(line => Widest(line, along)), Gap(layout));
+
+        private static float Narrowest(LayoutNode layout, PhysicalAxis along, float measure) =>
+            Floored(layout, (2f * layout.Inset) + layout.Switch(
+                (Along: along, Measure: measure),
+                box: static (held, box) => box.View.SwitchPartially(
+                    (Layout: box, held.Along, held.Measure),
+                    @default: static (held, _) => MinContent.Widest(held.Layout.Children, held.Along),
+                    flex: static (held, flex) => MinContent.Flowed(held.Layout, flex, held.Along, held.Measure, flex.Axis == held.Along && !flex.Wraps),
+                    grid: static (_, _) => 0f,
+                    lazy: static (_, _) => 0f,
+                    overlay: static (held, _) => MinContent.Widest(held.Layout.Children.Head.ToSeq(), held.Along),
+                    choice: static (held, _) => MinContent.Widest(held.Layout.Members.Last.ToSeq(), held.Along),
+                    scroll: static (_, _) => 0f,
+                    plot: static (_, _) => 0f,
+                    glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
+                    image: static (_, _) => 0f),
+                text: static (_, text) => text.Typeset.MinContent));
+
+        private static float Unbroken(LayoutNode layout, PhysicalAxis along, float measure) =>
+            Floored(layout, float.Min((2f * layout.Inset) + layout.Switch(
+                (Along: along, Measure: measure),
+                box: static (held, box) => box.View.SwitchPartially(
+                    (Layout: box, held.Along, held.Measure),
+                    @default: static (held, _) => MaxContent.Widest(held.Layout.Children, held.Along),
+                    flex: static (held, flex) => MaxContent.Flowed(held.Layout, flex, held.Along, held.Measure, flex.Axis == held.Along),
+                    grid: static (held, grid) => Lattice.Of(held.Layout, grid).Extent(held.Layout, held.Along),
+                    lazy: static (held, lazy) => Lattice.Of(held.Layout, lazy).Extent(held.Layout, held.Along),
+                    overlay: static (held, _) => MaxContent.Widest(held.Layout.Children.Head.ToSeq(), held.Along),
+                    choice: static (held, choice) => MaxContent.Widest((held.Along == choice.Axis ? held.Layout.Members : held.Along.Map(horizontal: held.Layout.Members, vertical: held.Layout.Children)).Take(1), held.Along),
+                    scroll: static (held, _) => MaxContent.Widest(Panes(held.Layout), held.Along),
+                    plot: static (held, _) => MaxContent.Widest(held.Layout.Children.Filter(static child => child.View.Pinned.IsNone), held.Along),
+                    glyph: static (held, _) => held.Layout.Style.Metrics[Metric.Icon],
+                    image: static (held, image) => held.Along.Of(image.Source.Info.Size) / (float)image.Density),
+                text: static (held, text) => MathF.Ceiling(held.Along.Of(text.Typeset.Size))),
+                layout.View.Role.IsSome && along == PhysicalAxis.Horizontal ? layout.Style.Metrics[Metric.Measure] : float.PositiveInfinity));
+
+        private static float Floored(LayoutNode layout, float boxed) => layout.View.Role.IsSome ? float.Max(boxed, layout.Style.Metrics[Metric.Extent]) : boxed;
+    }
+
+    private static float IntrinsicHeight(LayoutNode layout, float width) => Aspect(layout.View).Map(aspect => width / (float)aspect).IfNone(() => IntrinsicSize.MaxContent.Boxed(layout, PhysicalAxis.Vertical, width));
+
+    private static float Least(LayoutNode layout) => layout.Sized(PhysicalAxis.Horizontal).Definite.IfNone(() => IntrinsicSize.MinContent.Boxed(layout, PhysicalAxis.Horizontal, float.PositiveInfinity));
 
     private static float Summed(Seq<float> extents, float gap) => TensorPrimitives.Sum<float>([.. extents]) + (gap * float.Max(0, extents.Count - 1));
 
-    private static float Basis(LayoutNode layout, PhysicalAxis along, float space) => Based(Sized(layout.View, along), along.Of(layout.Intrinsic), space);
+    private static float Basis(LayoutNode layout, PhysicalAxis along, float space) => Based(layout.Sized(along), along.Of(layout.Intrinsic), space);
 
     internal static float Based(Sizing sizing, float fit, float space) =>
         sizing.Limits.Clamped(sizing.Switch(
@@ -157,9 +182,9 @@ internal static partial class Layouts {
             percent: static (state, held) => float.IsFinite(state.Space) ? (float)held.Fraction * state.Space : state.Fit));
 
     private static float Cross(LayoutNode layout, PhysicalAxis along, float space) =>
-        Sized(layout.View, along) switch {
+        layout.Sized(along) switch {
             { Stretches: true } sizing => sizing.Limits.Clamped(space),
-            var sizing => sizing.Limits.Clamped(float.Min(Based(sizing, along.Of(layout.Intrinsic), space), space)),
+            var sizing => sizing.Limits.Clamped(float.Min(Basis(layout, along, space), space)),
         };
 
     private static float Gap(LayoutNode layout) => layout.Style.Metrics[Metric.Gap];
@@ -173,15 +198,16 @@ internal static partial class Layouts {
             AvailableSpace available = new(pass, framed, along, along.Of(box.Location), along.Of(box.Size));
             return along.Switch(
                 (Room: available, Layout: Arranged(available)),
-                horizontal: static held => Wrapped(held.Room, held.Layout) switch {
-                    var set => set with { Intrinsic = new SKSize(set.Intrinsic.Width, IntrinsicHeight(set, set.Frame.Width)) },
-                },
-                vertical: static held => held.Layout.Switch(
-                    box: static box => (LayoutNode)box,
-                    text: static text => text.ContentBox switch {
-                        var box => text with { Origin = new SKPoint(box.Left, box.Top + (float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Typeset.Text.Align.Y)) },
-                    }));
+                horizontal: static held => Settled(Wrapped(held.Room, held.Layout)),
+                vertical: static held => held.Layout.Switch(box: static box => box, text: static text => Seated(text)));
         });
+
+    private static LayoutNode Settled(LayoutNode layout) => layout with { Intrinsic = new SKSize(layout.Intrinsic.Width, IntrinsicHeight(layout, layout.Frame.Width)) };
+
+    private static LayoutNode Seated(LayoutNode.Text text) {
+        SKRect box = text.ContentBox;
+        return text with { Origin = new SKPoint(box.Left, box.Top + (float.Max(0f, box.Height - text.Typeset.Size.Height) * (float)text.Typeset.Text.Align.Y)) };
+    }
 
     private static LayoutNode Wrapped(AvailableSpace available, LayoutNode layout) =>
         layout.Switch(
@@ -197,13 +223,13 @@ internal static partial class Layouts {
                         .IfNone(() => Typesetting.Set(available.Pass.Shaping, wrapped.Typeset.Text, wrapped.Inner, wrapped.Typeset.Style, available.Space, available.Pass.Culture)),
                 });
 
-    private static Option<float> Baseline(LayoutNode layout, Baseline baseline) =>
-        toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f), static held => held.Layout.Children.Map(child => (Layout: child, Offset: held.Offset + child.Frame.Top))))
+    private static Option<float> Baseline(LayoutNode layout, Baseline baseline) {
+        Seq<float> lines = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f), static held => held.Layout.Children.Map(child => (Layout: child, Offset: held.Offset + child.Frame.Top))))
             .Choose(held => from text in held.Layout.TextNode
                             from at in text.Typeset.At(baseline)
-                            select held.Offset + text.Origin.Y + at) switch {
-                                var lines => baseline.Line.IsFromEnd ? lines.Last : lines.Head,
-                            };
+                            select held.Offset + text.Origin.Y + at);
+        return baseline.Line.IsFromEnd ? lines.Last : lines.Head;
+    }
 
     private static LayoutNode Moved(LayoutNode layout, PhysicalAxis along, float start) =>
         along.Of(layout.Frame.Location).CompareTo(start) is 0
@@ -225,27 +251,25 @@ internal static partial class Layouts {
         available.Layout.View.SwitchPartially(
             available,
             @default: static (held, _) => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
-            flex: static (held, flex) => Flexed(held, flex) switch {
-                var placed => Shown(held.Layout, Gutter.Shared(held, placed.Map(static item => item.Child), flex.Axis.Cross, index => placed[index].Line)),
-            },
-            grid: static (held, grid) => Lattice.Of(held.Layout, grid) switch {
-                var lattice => Shown(held.Layout, Gutter.Shared(held, Gutter.Shared(held, lattice.Arranged(held), PhysicalAxis.Vertical, index => lattice.Cells[index].Line), PhysicalAxis.Horizontal, index => lattice.Cells[index].Track)),
-            },
+            flex: static (held, flex) => Flexed(held, flex),
+            grid: static (held, grid) => Shown(held.Layout, Lattice.Of(held.Layout, grid).Guttered(held)),
             lazy: static (held, lazy) => Shown(held.Layout, Lattice.Of(held.Layout, lazy).Arranged(held)),
             overlay: static (held, _) => Shown(held.Layout, Overlaid(held)),
             choice: static (held, choice) => Chosen(held, choice),
             scroll: static (held, scroll) => Scrolled(held, scroll),
             plot: static (held, plot) => Gutter.Empty.Plot(held, plot));
 
-    private static Seq<(LayoutNode Child, int Line)> Flexed(AvailableSpace available, View.Flex flex) =>
-        ((flex.Wraps, available.Along == flex.Axis, flex.Axis == PhysicalAxis.Vertical) switch {
+    private static LayoutNode Flexed(AvailableSpace available, View.Flex flex) {
+        Seq<(LayoutNode Child, int Line)> placed = ((flex.Wraps, available.Along == flex.Axis, flex.Axis == PhysicalAxis.Vertical) switch {
             (false, true, _) => Seq<Seq<LayoutNode>>(Along(available, available.Layout.Members)),
             (false, false, _) or (true, false, true) => Seq<Seq<LayoutNode>>(Across(available, available.Layout.Members, flex.Baseline)),
             (true, true, var upright) => Stacked(available.Layout, flex).Map(line => Along(available, upright
                 ? line.Members.Map(child => Aligned(available with { Along = flex.Axis.Cross }, child, line.Start, line.Extent, child.View.Align.Of(flex.Axis.Cross)))
                 : line.Members)),
             (true, false, false) => Stacked(available.Layout, flex).Map(line => Across(available with { Start = line.Start, Space = line.Extent }, line.Members, flex.Baseline)),
-        }).Map(static (line, index) => line.Map(child => (Child: child, Line: index))).Flatten();
+        }).Map(static (line, index) => line.Map(child => (Child: child, Line: index))).Flatten().Strict();
+        return Shown(available.Layout, Gutter.Shared(available, placed.Map(static item => item.Child), flex.Axis.Cross, index => placed[index].Line));
+    }
 
     private static Seq<Seq<LayoutNode>> Broken(Seq<LayoutNode> children, PhysicalAxis along, float extent, float inset, float gap) =>
         children.Fold((Lines: Seq<Seq<LayoutNode>>(), Line: Seq<LayoutNode>(), Width: 0d), (held, child) => Basis(child, along, extent - inset) switch {
@@ -259,7 +283,7 @@ internal static partial class Layouts {
 
     private static Seq<(Seq<LayoutNode> Members, float Start, float Extent)> Stacked(LayoutNode layout, View.Flex flex) {
         Seq<(Seq<LayoutNode> Members, float Extent)> lines = Broken(layout.Members, flex.Axis, flex.Axis.Of(layout.Frame.Size), 2f * layout.Inset, Gap(layout))
-            .Map(line => (Members: line, Extent: Widest(line, flex.Axis.Cross))).Strict();
+            .Map(line => (Members: line, Extent: IntrinsicSize.MaxContent.Widest(line, flex.Axis.Cross))).Strict();
         SKRect box = layout.ContentBox;
         float share = float.Max(0f, flex.Axis.Cross.Of(box.Size) - Summed(lines.Map(static line => line.Extent), Gap(layout))) / int.Max(1, lines.Count);
         return lines.Zip(Started(layout, lines.Map(line => line.Extent + share)))
@@ -269,9 +293,10 @@ internal static partial class Layouts {
     private static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children) {
         float gap = Gap(available.Layout);
         float space = available.Space - (gap * float.Max(0, children.Count - 1));
-        Seq<float> extents = Distribute(children.Map(child => Sized(child.View, available.Along) switch {
-            var sizing => (Sizing: sizing, Basis: Basis(child, available.Along, space), Floor: sizing.Floor(available.Along.Map(horizontal: Least(child), vertical: 0f))),
-        }), space);
+        Seq<float> extents = Distribute(from child in children
+                                        let sizing = child.Sized(available.Along)
+                                        select (Sizing: sizing, Basis: Basis(child, available.Along, space),
+                                            Floor: available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent.Reach(child, available.Along) : sizing.Floor(0f)), space);
         return children.Zip(extents.Zip(extents.Scan(available.Start, (start, extent) => start + extent + gap)))
             .Map(placed => Placed(available.Pass, placed.First, available.Along, placed.Second.Second, placed.Second.First));
     }
@@ -287,9 +312,8 @@ internal static partial class Layouts {
 
     private static LayoutNode Chosen(AvailableSpace available, View.Choice choice) =>
         available.Along == choice.Axis
-            ? (available.Layout.Members.Find(alternative => Sized(alternative.View, available.Along) switch {
-                var sizing => (sizing.Stretches && available.Along == PhysicalAxis.Horizontal ? sizing.Floor(Least(alternative)) : Basis(alternative, available.Along, float.PositiveInfinity)) <= available.Space,
-            }) | available.Layout.Members.Last)
+            ? (available.Layout.Members.Find(alternative => (alternative.Sized(available.Along).Stretches && available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent : IntrinsicSize.MaxContent)
+                .Reach(alternative, available.Along) <= available.Space) | available.Layout.Members.Last)
                 .Map(chosen => available.Layout with { Children = [Filled(available, chosen)] })
                 .IfNone(available.Layout)
             : available.Along.Switch(
@@ -297,14 +321,13 @@ internal static partial class Layouts {
                 horizontal: static held => Shown(held.Layout, held.Layout.Members.Map(member => Filled(held, member))),
                 vertical: static held => held.Layout with { Children = held.Layout.Children.Map(child => Filled(held, child)) });
 
-    private static Seq<LayoutNode> Overlaid(AvailableSpace available) =>
-        available.Layout.Members.Match(
+    private static Seq<LayoutNode> Overlaid(AvailableSpace available) {
+        SKRect box = available.Layout.ContentBox;
+        SKMatrix placed = SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top);
+        return available.Layout.Members.Match(
             Empty: static () => Seq<LayoutNode>(),
-            Tail: (baseNode, above) => available.Layout.ContentBox switch {
-                var box => SKMatrix.CreateScaleTranslation(box.Width, box.Height, box.Left, box.Top) switch {
-                    var placed => Filled(available, baseNode).Cons(Pins(available, box, above, at => placed.MapPoint(at), Layered)),
-                },
-            });
+            Tail: (baseNode, above) => Filled(available, baseNode).Cons(Pins(available, box, above, at => placed.MapPoint(at), Layered)));
+    }
 
     internal static Seq<LayoutNode> Pins(AvailableSpace available, SKRect box, Seq<LayoutNode> members, Func<Vector2, SKPoint> at, Func<AvailableSpace, LayoutNode, LayoutNode> unpinned) =>
         members.Map(member => member.View.Pinned.Match(
@@ -316,9 +339,12 @@ internal static partial class Layouts {
         Option<SKPoint> end = pin.Span.Map(span => at(pin.At + span));
         return toSeq(PhysicalAxis.Items).Fold(member, (held, axis) => end.Match(
             Some: to => Placed(available.Pass, held, axis, float.Min(axis.Of(point), axis.Of(to)), MathF.Abs(axis.Of(to) - axis.Of(point))),
-            None: () => Cross(held, axis, axis.Of(box.Size)) switch {
-                var extent => Placed(available.Pass, held, axis, Sized(held.View, axis).Stretches ? axis.Of(box.Location) : axis.Of(point) - (pin.Align.Of(axis) * extent), extent),
-            }));
+            None: () => Anchored(available.Pass, held, axis, box, axis.Of(point), pin.Align.Of(axis))));
+    }
+
+    private static LayoutNode Anchored(LayoutPass pass, LayoutNode member, PhysicalAxis axis, SKRect box, float at, float align) {
+        float extent = Cross(member, axis, axis.Of(box.Size));
+        return Placed(pass, member, axis, member.Sized(axis).Stretches ? axis.Of(box.Location) : at - (align * extent), extent);
     }
 
     // --- [CORNER]

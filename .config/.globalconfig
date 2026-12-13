@@ -123,6 +123,7 @@ dotnet_diagnostic.RCS1052.severity = error
 dotnet_diagnostic.RCS1078.severity = error
 dotnet_diagnostic.RCS1079.severity = error
 dotnet_diagnostic.RCS1081.severity = error
+dotnet_diagnostic.RCS1130.severity = none # Vendor bitmask enums omit [Flags] (SkiaSharp SKCanvasSaveLayerRecFlags), and CA1027 already flags repo enums of power-of-two members
 dotnet_diagnostic.RCS1162.severity = error
 dotnet_diagnostic.RCS1174.severity = error
 dotnet_diagnostic.RCS1198.severity = error

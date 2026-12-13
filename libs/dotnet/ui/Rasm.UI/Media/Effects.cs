@@ -66,9 +66,10 @@ internal sealed record RuntimeEffect {
 
     private static Fin<RuntimeEffect> Declared(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) {
         Seq<string> stated = colors.Keys.ToSeq() + floats.Keys.ToSeq();
-        RuntimeEffect effect = new(program, toSeq(program.Uniforms).Choose(static name => Uniform.TryGet(name, out Uniform? uniform) ? Some(uniform) : None).Strict(), colors, floats, children);
+        Seq<(string Name, Option<Uniform> Read)> declared = toSeq(program.Uniforms).Map(static name => (Name: name, Read: Uniform.TryGet(name, out Uniform? uniform) ? Some(uniform) : None)).Strict();
+        RuntimeEffect effect = new(program, declared.Choose(static held => held.Read).Strict(), colors, floats, children);
         Seq<string> stray = stated.Filter(name => !program.Uniforms.Contains(name, StringComparer.Ordinal)) + children.Keys.ToSeq().Filter(name => !program.Children.Contains(name, StringComparer.Ordinal));
-        Seq<string> unbound = toSeq(program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !colors.ContainsKey(name) && !floats.ContainsKey(name))
+        Seq<string> unbound = declared.Filter(held => held.Read.IsNone && !colors.ContainsKey(held.Name) && !floats.ContainsKey(held.Name)).Map(static held => held.Name)
             + toSeq(program.Children).Filter(name => !children.ContainsKey(name));
         Fin<Unit> typed = Try.lift(() => {
             using SKRuntimeEffectUniforms probed = new(program);
@@ -83,7 +84,7 @@ internal sealed record RuntimeEffect {
 
     internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) =>
         Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (pair.Key, color))).As().Bind(colors => {
-            using SKRuntimeEffectChildren bound = new(Program);
+            SKRuntimeEffectChildren bound = new(Program);
             try {
                 return Children.AsIterable().ToSeq().TraverseM(pair => pair.Value.Shader(target).Map(made => {
                     using SKShader shader = made;

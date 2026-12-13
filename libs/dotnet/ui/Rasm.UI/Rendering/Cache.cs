@@ -154,7 +154,7 @@ internal sealed class PaintCache : IDisposable {
             return new SKPaint { IsAntialias = true, ColorF = held.Color, MaskFilter = blur };
         });
 
-    internal SKCanvasSaveLayerRecFlags Layer(bool previous) => previous ? (SKCanvasSaveLayerRecFlags)((int)Precision | (int)SKCanvasSaveLayerRecFlags.InitializeWithPrevious) : Precision;
+    internal SKCanvasSaveLayerRecFlags Layer(Option<SKBlender> blend) => Precision | blend.Map(static _ => SKCanvasSaveLayerRecFlags.InitializeWithPrevious).IfNone(SKCanvasSaveLayerRecFlags.None);
 
     // --- [PAINTS]
 
@@ -218,14 +218,17 @@ internal sealed class PaintCache : IDisposable {
 
     internal Fin<Unit> Retain(Scene scene, Seq<LayoutNode> leaving, float scale) {
         HashSet<LayoutNode> left = toHashSet(leaving);
-        if (_retained.Exists(held => ReferenceEquals(held.Scene, scene) && held.Leaving == left && held.Scale.CompareTo(scale) is 0)) return unit;
+        return _retained.Filter(held => ReferenceEquals(held.Scene, scene) && held.Leaving == left && held.Scale.CompareTo(scale) is 0).Map(static _ => Fin.Succ(unit)).IfNone(() => Retained(scene, leaving, left, scale));
+    }
+
+    private Fin<Unit> Retained(Scene scene, Seq<LayoutNode> leaving, HashSet<LayoutNode> left, float scale) {
         Seq<LayoutNode> drawn = (scene.Layout.Cons(scene.Layers) + scene.Fragments.Values.ToSeq() + leaving).Bind(static layout => layout.Preorder).Strict();
         drawn.Iter(layout => Leaves.Find(layout));
         drawn.Choose(static layout => layout.TextNode).Bind(static text => text.Typeset.Lines).Bind(static line => line.Runs).Iter(held => TextBlobs.Find(held.Run));
         _sceneSlots.Add(scene.Outlines).Iter(static slot => slot.Evict());
         Seq<((LayoutNode Layout, GlyphSource Source) Shown, Fin<LoadedMedia> Media)> arts = (
             from layout in drawn
-            from source in ((layout.View is View.Glyph glyph ? Seq(glyph.Art) : [])
+            from source in (layout.View.SwitchPartially(@default: static _ => Seq<GlyphSource>(), glyph: static glyph => Seq(glyph.Art))
                 + layout.Style.Fills.Bind(static fill => fill.Arts)
                 + layout.Style.Filters.Bind(static filter => filter.Arts)
                 + layout.View.Traced.ToSeq().Bind(static figure => figure.Art).Map(static marker => marker.Art)).Distinct()
@@ -237,9 +240,11 @@ internal sealed class PaintCache : IDisposable {
                     source.Tinted ? None : theme.Color(layout.Style.Text, layout.Style).Map(resting => (SKColor)theme.Legible(layout.Style, under, resting, Tone.Border)),
                     toHashMap(toSeq(source.Classes.AsIterable()).Choose(pair => theme.Color(pair.Value, layout.Style).Map(resolved => (pair.Key, (SKColor)resolved)))), theme.Chrome)
             select (Shown: (layout, source), Media: Arts.GetOrAdd(key, () => _media.Load(key)))).Strict();
-        Seq<(Seq<Key> Path, Fin<Decoded> Frames)> images = drawn.Choose(layout => layout.View is View.Image { Source: ImageSource.Encoded encoded } image
-            ? Some(Decoding.Requested(layout, image, encoded, scale) switch { var key => (layout.Path, Decoded.GetOrAdd(key, () => _media.Decode(key))) })
-            : None).Strict();
+        Seq<(Seq<Key> Path, Fin<Decoded> Frames)> images = drawn.Choose(layout =>
+            from image in layout.View.SwitchPartially(@default: static _ => Option<View.Image>.None, image: static image => Some(image))
+            from encoded in image.Source.Switch(still: static _ => Option<ImageSource.Encoded>.None, encoded: static encoded => Some(encoded))
+            let key = Decoding.Requested(layout, image, encoded, scale)
+            select (layout.Path, Frames: Decoded.GetOrAdd(key, () => _media.Decode(key)))).Strict();
         Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule)).Map(layout => Outline.Of(scene.Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
         return (arts.Traverse(static held => held.Media).As(), images.Traverse(static held => held.Frames).As(), outlines.Traverse(static held => held).As()).Apply((loaded, _, _) => {
             HashMap<(LayoutNode Layout, GlyphSource Source), LoadedMedia> art = toHashMap(arts.Map(static held => held.Shown).Zip(loaded));
