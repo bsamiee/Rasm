@@ -110,9 +110,7 @@ const Fixture = {
         const bundles = readdirSync(root, { recursive: true, withFileTypes: true })
             .filter((entry) => entry.isFile() && entry.name === 'registered-launchservices.txt')
             .flatMap((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf-8').split('\n').filter(Boolean).map(resolved));
-        if (bundles.length > 0) {
-            execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', ...Array.dedupe(bundles)]);
-        }
+        execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', ...Array.dedupe(bundles)]);
     },
 } as const;
 

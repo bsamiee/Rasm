@@ -48,15 +48,15 @@ describe('install executor', () => {
     });
 
     it.for([
-        { case: 'later invocation fails after bundle was written', installed: true, failing: true, executable: 'old' },
-        { case: 'every invocation succeeds', installed: true, failing: false, executable: 'new' },
-        { case: 'every invocation succeeds with no bundle installed before', installed: false, failing: false, executable: 'new' },
-    ])('installs the bundle its invocations archive only as a whole, where $case', async ({ installed, failing, executable }, { workspace }) => {
+        { case: 'later invocation fails after bundle was written', prior: ['old'], failing: true, executable: 'old' },
+        { case: 'every invocation succeeds', prior: ['old'], failing: false, executable: 'new' },
+        { case: 'every invocation succeeds with no bundle installed before', prior: [], failing: false, executable: 'new' },
+    ])('installs the bundle its invocations archive only as a whole, where $case', async ({ prior, failing, executable }, { workspace }) => {
         const contents = join(workspace.root, 'Applications', 'Viewer.app', 'Contents', 'MacOS');
-        if (installed) {
+        prior.forEach((written) => {
             mkdirSync(contents, { recursive: true });
-            writeFileSync(join(contents, 'Viewer'), 'old');
-        }
+            writeFileSync(join(contents, 'Viewer'), written);
+        });
 
         const [{ status }] = await Promise.allSettled([install({ runs: [archiving(join(workspace.root, 'Applications')), ...(failing ? [['false']] : [])] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }))]);
 
