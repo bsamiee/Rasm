@@ -21,7 +21,7 @@ const plugin = Plugin({
     options: Options,
     technology: 'claude-code',
     versionActions: true,
-    nodes: (_missed, { options, workspaceRoot, isProject, targetGlob, readJson, readProjectName, resolveOutput, pack, install }) =>
+    nodes: (_missed, { options, workspaceRoot, isProject, targetName, readJson, readProjectName, resolveOutput, pack, install }) =>
         Effect.fnUntraced(function* (file) {
             const fs = yield* FileSystem.FileSystem;
             const root = posix.dirname(posix.dirname(file));
@@ -44,9 +44,9 @@ const plugin = Plugin({
                             ...(!isProject(root) && { name: projectName }),
                             ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                             targets: [
-                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath, dependsOn: [targetGlob('build')], metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
+                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath, dependsOn: [targetName('build')], metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
                                 install({
-                                    dependsOn: [targetGlob('build')],
+                                    dependsOn: [targetName('build')],
                                     ...(listed && { options: { marketplace } }),
                                     metadata: { description: `Installs the build of ${name} into Claude Code`, help: { command: 'claude plugin install --help', example: { args: ['--scope', 'project'] } } },
                                 }),
