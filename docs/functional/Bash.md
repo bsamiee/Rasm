@@ -17,7 +17,7 @@ enable asort dsv fltexpr kv mktemp stat strptime
 - Plain `x=$(<f)` and `x=${ cmd;}` keep a failed status without `inherit_errexit`, and `${|REPLY=$(<f);}` exits where `local` or an argument drops it
 - `array_expand_once` keeps arithmetic and builtins that assign or dereference (`printf -v`, `read`, `wait -p`, `test -v`) from running a key as code
 - `bash_source_fullpath` stores absolute paths in `BASH_SOURCE`, so `${BASH_SOURCE[0]%/*}` names a script's folder after any `cd`
-- Loadables replace forks in loops and hooks, and `enable` finds them in `BASH_LOADABLES_PATH`, failing on hosts without them
+- Loadables run in the shell without a fork, and `enable` finds them in `BASH_LOADABLES_PATH`, failing on hosts without them
 - `type -P <cmd>` resolves the file a command runs without running it, and `-a` lists each hashed and `PATH` match
 
 ## [02]-[SHAPES]
@@ -61,7 +61,7 @@ price=${|Price.final 9;}
 - Combinator locals take `_`, as callers' locals are visible by dynamic scope and a nameref to a same-named local is circular
 - `${|local p=${path%/}; REPLY=${p%/*}:${p##*/};}` is a let-expression for a name read twice, its locals ending with it, positional parameters shared
 - `local -` scopes `set` options and `local IFS` a `${a[*]}` join, and one `local` expands all words before assigning, so dependents need a later one
-- `local -I x` starts from the caller's `x` with its attributes, so a callee extends an inherited array or map without touching the caller's copy
+- `local -I x` binds a local copy of the caller's `x` with its attributes, and the caller's `x` keeps its value
 
 ## [04]-[BRANCHING]
 
@@ -85,7 +85,7 @@ tags=(${ case ${path##*/} in
 - `${Stock[n > 0]}` indexes by a boolean, `${v:+w}` keeps a word or nothing, `${t[k]:?w}` fails a miss, and `b + (c) * (a - b)` replaces `?:`
 - `case` arms printing words make `${ case ...;}` an expression, `;;&` resumes matching at the next arm, and `;&` falls through to its body untested
 - `case` returns 0 when no arm matches, so an empty `*) ;;` arm changes nothing and goes, as does any checker rule demanding a default arm
-- `a && b || c` runs `c` after `b` fails and is no if-else, and a function ending in `[[ c ]] && b` returns 1 whenever `c` is false
+- `a && b || c` runs `c` after `a` or `b` fails, and a function ending in `[[ c ]] && b` returns 1 whenever `c` is false
 
 ## [05]-[ITERATION]
 
@@ -125,12 +125,12 @@ trap 'exit $((128 + BASH_TRAPSIG))' HUP INT TERM
 declare -Ar Fault=([dataerr]=65 [noinput]=66 [unavailable]=69 [tempfail]=75)
 declare -Ar CurlFault=([6]=unavailable [7]=unavailable [22]=noinput [28]=tempfail)
 Http.get() { curl -fsS -- "$1" || return "${Fault[${CurlFault[$?]:?unmapped curl status}]}"; }
-body=${ Http.get "${url}" || case $? in "${Fault[noinput]}") echo '{}' ;; *) return ;; esac;}
+body=${ Http.get "${url}" || case $? in "${Fault[noinput]}") echo null ;; *) return ;; esac;}
 export -f Order.sync
 printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 ```
 - ERR traps go in scripts with a step that fails silently (a test, `rg -q`), taking `-E` and `FUNCNAME` for functions and `PIPESTATUS` for pipelines
-- Errexit is off inside a function that `if`, `&&`, `||`, or `!` tests, and a partial function joins fallible steps with `&&` or `|| return`
+- Errexit is off inside a function that `&&`, `||`, or `!` tests, and a partial function joins fallible steps with `&&` or `|| return`
 - `case $?` arms see the tested status until a command runs, and a bare `return` propagates it, ending `${ ...;}` as it ends a function
 - `PIPESTATUS` holds each stage's status in an `||` arm and the ERR trap, which sees the last alone when an external last stage fails under `lastpipe`
 - `pipefail` returns the rightmost failing stage, so a producer with a status to keep writes files first (`curl --fail-early -o a <u1> -o b <u2>`)
@@ -144,7 +144,7 @@ printf '%s\0' "${ids[@]}" | parallel -0 --halt now,fail=1 Order.sync
 
 ## [07]-[EFFECTS]
 
-Pure functions write `REPLY`, namerefs, and statuses, effects stay in brackets, coprocesses, and the script body, and dependencies are command arrays:
+Functions return through `REPLY`, namerefs, and statuses, brackets and coprocesses scope effects, and dependencies are command arrays:
 ```bash
 Tmp.with() (
     mktemp -d -v dir &&
@@ -164,7 +164,7 @@ trap "${ trap -P EXIT;}"$'\n''rm -f -- run.lock' EXIT
 - Scripts end in `exec cmd` only while no `EXIT` trap is pending, which `exec` skips, saving a fork and giving `cmd` the script's parent as `$PPID`
 - Flags and goals a tool derives or a later flag overrides go (`shasum -a` under `-c`), and one switch skips user config (`rg --no-config`)
 - Paths sharing a folder go relative after one `cd` (`env -C` for one command), as absolute ones can enter output, `${OLDPWD}` naming the start folder
-- Callers rebind a dependency for one call tree with `local -a Http=(Fake.http)`, extend it with `local -I Http && Http+=(-v)`, or a prefix assignment
+- Callers rebind a dependency per call tree with `local -a Http=(Fake.http)`, extend it with `local -a Http=("${Http[@]}" -v)`, or a prefix assignment
 - `${|local GLOBSORT=-mtime; local -a l=(*.log); REPLY=${l[0]-};}` names the newest log, and `GLOBIGNORE="d/${id}/*"` drops a tree
 - `varredir_close` closes a `{log}` descriptor when its command ends, and `trap -P` prints an action that a newline-joined trap extends
 - `read -E -r -p "${prompt}" answer` reads a terminal line through readline with bash completion, `-e` completing file names alone
@@ -199,19 +199,18 @@ Each smell maps to the construct that removes it:
 |  [05]   | `if`/`elif` over a tag, or `for` over stages on every call     | `${t[${tag}]}` arm, `"Cmd.${tag}"` dispatch, or `Fn.def` compiled once  |
 |  [06]   | Lone `if [[ ${flag} ]]; then args+=(--x); fi`                  | `args=(${flag:+--x})`                                                   |
 |  [07]   | `for` or `while read` mapping, summing, or taking a max        | `[@]` expansions, `$((${xs[*]/%/+}0))`, nested `fmax`, `mapfile -C`     |
-|  [08]   | Shell loop grouping keyed lines or JSON fields                 | One `jq` filter (`reduce`, `group_by`, `paths`)                         |
+|  [08]   | Shell loop counting or grouping keyed lines or JSON fields     | One `jq` filter (`reduce`, `group_by`, `paths`), `sort \| uniq -c`      |
 |  [09]   | Job pool of `&`, `wait`, and counters, or a `failed=1` flag    | `parallel -0 --halt`, `PIPESTATUS`, or `wait -n -p` on producers        |
 |  [10]   | `cleanup` function, temp path passed down or opening each path | `Tmp.with` per command, or `mktemp -v`, `EXIT` trap, and one `cd`       |
 |  [11]   | Function per table row, `cat <<'EOF'` or `eval` per fixed file | One `printf` template over the table, `printf '%s\n' "<text>" >file`    |
-|  [12]   | `$(cmd \|\| true)` or `a && b \|\| true` hiding a defect       | Defect to ERR, fault to `case $?`, `2>/dev/null \|\| :` to a fallback   |
+|  [12]   | `$(cmd \|\| true)` or `a && b \|\| true` hiding a defect       | Defect to ERR, expected fault to its `case $?` arm                      |
 |  [13]   | Nested `if` over pre-initialized empty variables               | Straight-line total steps, `${x:?}` and `${x:-d}` expansions            |
 |  [14]   | JSON assembled by `printf`, its fields split in shell          | `jq -n '$ARGS.named'`, one filter with `{$Id}` and `capture` groups     |
 |  [15]   | Written file edited in place, one command per key under `if`   | `jq '(.a, (select($ENV.M == "x") \| .b)) = 1'` before one write         |
 |  [16]   | Loop forking `grep`, `cat >>`, or `rm` per file                | `keep[${p##*/}]` lookup, `awk '{ print >>(d "/" FILENAME) }'`, one `rm` |
 |  [17]   | `x=$(f)` returning a scalar, `local x=$(f)` masking its status | `${\|f;}` for a total `f`, `f \|\| case $? in` for a partial one        |
-|  [18]   | `((count[k]++))` aborting on the first key                     | `declare -Ai count` and `count[${k}]+=1`                                |
-|  [19]   | `$(date +%s)`, `$(basename "$p")`, `ls -t \| head -1`          | `${EPOCHSECONDS}`, `${p##*/}`, a `GLOBSORT=-mtime` glob                 |
-|  [20]   | `$(stat -f %z "$f")`, `$(date -j -f %F "$d" +%s)`, `$(mktemp)` | `stat -A st "$f"`, `${ strptime -f %F "$d";}`, `mktemp -v`              |
-|  [21]   | `echo "$x" \| bc`, `cut -d` per line, `IFS='=' read` loop      | `fltexpr`, `dsv -a f "${line}"`, `kv -A cfg -s ' ='`                    |
-|  [22]   | `printf '%s\n' "${xs[@]}" \| sort -n` read back into an array  | `asort -n xs`, `asort -i` for map keys by value                         |
-|  [23]   | `declare -i n=${in}`, `((x == ${in}))`, `local -n r=${in}`     | `[[ =~ ]]` first: arithmetic and namerefs run `$(...)` in subscripts    |
+|  [18]   | `$(date +%s)`, `$(basename "$p")`, `ls -t \| head -1`          | `${EPOCHSECONDS}`, `${p##*/}`, a `GLOBSORT=-mtime` glob                 |
+|  [19]   | `$(stat -f %z "$f")`, `$(date -j -f %F "$d" +%s)`, `$(mktemp)` | `stat -A st "$f"`, `${ strptime -f %F "$d";}`, `mktemp -v`              |
+|  [20]   | `echo "$x" \| bc`, `cut -d` per line, `IFS='=' read` loop      | `fltexpr`, `dsv -a f "${line}"`, `kv -A cfg -s ' ='`                    |
+|  [21]   | `printf '%s\n' "${xs[@]}" \| sort -n` read back into an array  | `asort -n xs`, `asort -i` for map keys by value                         |
+|  [22]   | `declare -i n=${in}`, `((x == ${in}))`, `local -n r=${in}`     | `[[ =~ ]]` first: arithmetic and namerefs run `$(...)` in subscripts    |

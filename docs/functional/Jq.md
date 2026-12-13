@@ -87,7 +87,7 @@ Branch rules:
 
 ## [04]-[ITERATION]
 
-Pipes over generators form the list monad (`|` binds, `,` concatenates, `empty` is zero, `select` guards), and loops become consumers:
+Pipes over generators form the list monad (`|` binds, `,` concatenates, `empty` is zero, `select` filters), and consumers fold, scan, unfold, and stop them:
 
 | [INDEX] | [SHAPE]   | [FORM]                                                                                                                 |
 | :-----: | :-------- | :--------------------------------------------------------------------------------------------------------------------- |

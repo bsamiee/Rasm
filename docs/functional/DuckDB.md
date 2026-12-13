@@ -90,7 +90,7 @@ Branch rules:
 
 ## [04]-[ITERATION]
 
-Relations replace loops: a join nests, an aggregate folds, a window scans, `unnest` unfolds, and a recursive CTE iterates to a fixpoint:
+Relations iterate: a join nests, an aggregate folds, a window scans, `unnest` unfolds, and a recursive CTE iterates to a fixpoint:
 
 | [INDEX] | [SHAPE]  | [FORM]                                                                                                        |
 | :-----: | :------- | :------------------------------------------------------------------------------------------------------------ |
