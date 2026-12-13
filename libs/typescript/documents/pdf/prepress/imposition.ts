@@ -53,6 +53,13 @@ const Signature = Schema.Struct({ columns: Folds.check(Schema.isGreaterThanOrEqu
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeSignature = Schema.decodeResult(Signature);
+const decodeCount = Schema.decodeResult(Count);
+const decodeSpacing = Schema.decodeResult(Spacing);
+const decodeFit = Schema.decodeResult(Fit);
+const decodeJob = Schema.decodeEffect(Job);
+const decodePageCount = Schema.decodeEffect(Count);
+
 const quarter = (turns: number): Transform => {
     const angle = (turns * Math.PI) / 2;
     const cos = Math.round(Math.cos(angle));
@@ -72,7 +79,7 @@ const grid = (job: Pick<Job, 'sheet' | 'spacing'>, layout: Fit, slot: typeof Box
 const FOLDINGS = {
     Flat: (layout: Fit): Result.Result<readonly Slot[], Schema.SchemaError> => Result.succeed(Array.makeBy(layout.columns * layout.rows, (offset) => ({ offset, side: 'Front', column: offset % layout.columns, row: Math.floor(offset / layout.columns), turns: layout.rotated ? 1 : 0 }))),
     Folded: (layout: Fit): Result.Result<readonly Slot[], Schema.SchemaError> =>
-        Schema.decodeResult(Signature)(layout.rotated ? { columns: layout.rows, rows: layout.columns } : { columns: layout.columns, rows: layout.rows }).pipe(
+        decodeSignature(layout.rotated ? { columns: layout.rows, rows: layout.columns } : { columns: layout.columns, rows: layout.rows }).pipe(
             Result.map(({ columns, rows }) => {
                 const vertical = Math.log2(columns);
                 const horizontal = Math.log2(rows);
@@ -106,7 +113,7 @@ const FOLDINGS = {
 } as const satisfies Record<typeof Folding.Type, (layout: Fit) => Result.Result<readonly Slot[], Schema.SchemaError>>;
 
 const plan = (pages: number, layout: Fit, folding: typeof Folding.Type): Result.Result<Plan, Schema.SchemaError> =>
-    Result.all([Schema.decodeResult(Count)(pages), FOLDINGS[folding](layout)]).pipe(
+    Result.all([decodeCount(pages), FOLDINGS[folding](layout)]).pipe(
         Result.map(([count, slots]) => {
             const signatures = Math.ceil(count / slots.length);
             const ordered = Array.sort(slots, Order.Struct({ side: Order.mapInput(Order.Number, (side: typeof Side.Type) => Side.literals.indexOf(side)), row: Order.Number, column: Order.Number }));
@@ -130,7 +137,7 @@ const Imposition = {
     Scheme,
     Job,
     fit: (trim: typeof Box.Size.Type, sheet: typeof Box.Size.Type, { rotate = true, ...spacing }: Spacing & { readonly rotate?: boolean }): Result.Result<Fit, Schema.SchemaError> =>
-        Schema.decodeResult(Spacing)(spacing).pipe(
+        decodeSpacing(spacing).pipe(
             Result.flatMap(({ bleed, gutter, margin }) => {
                 const across = (along: number, extent: number) => Math.floor((extent - 2 * margin + gutter) / (along + 2 * bleed + gutter));
                 const layout = (rotated: boolean) => {
@@ -139,7 +146,7 @@ const Imposition = {
                     const rows = across(height, sheet.height);
                     return { columns, rows, rotated, waste: 1 - (columns * rows * trim.width * trim.height) / (sheet.width * sheet.height) };
                 };
-                return Schema.decodeResult(Fit)(
+                return decodeFit(
                     Array.max(
                         [layout(false), ...(rotate ? [layout(true)] : [])],
                         Order.mapInput(Order.Number, ({ columns, rows }) => columns * rows),
@@ -149,7 +156,7 @@ const Imposition = {
         ),
     plan,
     impose: Effect.fn('Imposition.impose')(function* (bytes: Uint8Array, job: Job) {
-        const { sheet, scheme, spacing } = yield* Schema.decodeEffect(Job)(job);
+        const { sheet, scheme, spacing } = yield* decodeJob(job);
         const { PDF, ops } = yield* Libpdf.engine;
         const source = yield* Libpdf.load(bytes, 'imposition source');
         const pages = yield* Effect.try({
@@ -188,7 +195,7 @@ const Imposition = {
                 );
             }),
             Booklet: Effect.fnUntraced(function* ({ creep }) {
-                const count = 4 * Math.ceil((yield* Schema.decodeEffect(Count)(pages.length)) / 4);
+                const count = 4 * Math.ceil((yield* decodePageCount(pages.length)) / 4);
                 const slot = span(0, pages);
                 yield* fits({ sheet, spacing })({ width: 2 * (slot.width + spacing.bleed), height: slot.height + 2 * spacing.bleed });
                 const left = Box.make({ x: sheet.width / 2 - slot.width, y: (sheet.height - slot.height) / 2, ...slot });

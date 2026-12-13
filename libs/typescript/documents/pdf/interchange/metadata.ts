@@ -127,6 +127,9 @@ class Changes extends Schema.Opaque<Changes>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeEntries = Schema.encodeEffect(Entries);
+const encodeStatements = Schema.encodeEffect(Statements);
+
 const edit = (subject: string, apply: () => void) => Effect.try({ try: apply, catch: PdfError.from(ENGINE, subject) });
 
 const mirrored = (standard: Standard) => ({ A: false, X: true, UA: false, E: true, VT: false } as const satisfies Record<(typeof Standard.facts)[typeof standard]['family'], boolean>)[Standard.facts[standard].family];
@@ -355,8 +358,8 @@ const Metadata = {
         const identify = Effect.fnUntraced(function* (given: Info) {
             const { packet, size, described, info: stored } = yield* current(document);
             const at = yield* Option.match(Option.firstSomeOf([Option.fromUndefinedOr(given.ModDate), Option.fromUndefinedOr(stored.ModDate)]), { onNone: () => DateTime.now, onSome: Effect.succeed });
-            const entries = yield* Schema.encodeEffect(Entries)(given).pipe(Effect.orDie);
-            const statements = yield* Schema.encodeEffect(Statements)(given).pipe(Effect.orDie);
+            const entries = yield* encodeEntries(given).pipe(Effect.orDie);
+            const statements = yield* encodeStatements(given).pipe(Effect.orDie);
             const withdrawn = (claims === undefined ? [] : identifications(described)).map((identification) => ({ ...identification, mirror: mirrored(identification.standard) }));
             const claimed = (claims ?? []).map((standard) => ({ claim: Standard.claim(standard, at), mirror: mirrored(standard) }));
             const replaced = new Set([...withdrawn.map(({ namespace }) => namespace), ...claimed.map(({ claim }) => claim.namespace)]);

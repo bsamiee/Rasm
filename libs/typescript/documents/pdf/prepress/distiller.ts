@@ -75,11 +75,13 @@ class Parameters extends Schema.Opaque<Parameters>()(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeParameters = Schema.decodeEffect(Parameters);
+
 const Distiller = {
     Parameters,
     OutputIntent,
     distill: Effect.fn('Distiller.distill')(function* (bytes: Uint8Array, parameters: typeof Parameters.Encoded) {
-        const { OutputIntent: intent, ...distiller } = yield* Schema.decodeEffect(Parameters)(parameters);
+        const { OutputIntent: intent, ...distiller } = yield* decodeParameters(parameters);
         const mupdf = yield* Document.mupdf;
         yield* Effect.option(Document.acquire(() => mupdf.Document.openDocument(bytes, ''), 'distiller input')).pipe(
             Effect.map(Option.flatMapNullishOr((document) => document.asPDF())),

@@ -51,7 +51,7 @@ const Inspect = {
             Option.flatMap(({ locator }) => read.map.menu(locator)),
             Option.flatMap(({ locator }) => Array.findFirst(InterfaceIndex.locate(read, locator), (each) => !each.live)),
         );
-        const reading = Option.filter(scope, () => Option.isNone(rememberedContainer)).pipe(
+        const reading = (Option.isNone(rememberedContainer) ? scope : Option.none()).pipe(
             Option.flatMap((node): Option.Option<typeof Element.ReadScope.Type> =>
                 Match.value(node).pipe(
                     Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from, count: Tools.rows })),
@@ -64,7 +64,7 @@ const Inspect = {
         );
         const level = yield* Option.map(reading, (asked) => InterfaceIndex.read(target, asked)).pipe(Effect.transposeOption);
         const shown = Option.filter(level, ({ tree }) => Array.isReadonlyArrayNonEmpty(tree.elements)).pipe(Option.getOrElse(() => read));
-        const menu = Option.filter(level, () => Option.exists(reading, Element.ReadScope.isAnyOf(['menu']))).pipe(Option.flatMap((held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))));
+        const menu = Option.exists(reading, Element.ReadScope.guards.menu) ? Option.flatMap(level, (held) => Option.flatMap(Array.head(held.tree.elements), ({ ref }) => InterfaceIndex.get(held, ref))) : Option.none();
         const at = Option.firstSomeOf([rememberedContainer, menu, scope]);
         const pages = yield* searched && Option.isNone(scope) && !unopened ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
         const unread = Option.getOrElse(pages, Array.empty)

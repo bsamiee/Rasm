@@ -45,6 +45,9 @@ class TsconfigJson extends Schema.Opaque<TsconfigJson>()(
     }),
 ) {}
 
+const decodePackageManifest = Schema.decodeUnknownResult(PackageManifest);
+const decodeTsconfig = Schema.decodeUnknownOption(TsconfigJson);
+
 class Dependencies extends Schema.Opaque<Dependencies>()(
     Schema.Struct(Struct.Record(['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'] as const satisfies readonly PackageJsonDependencySection[], Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))))),
 ) {
@@ -86,25 +89,22 @@ const read = (at: string) =>
     );
 
 const decode =
-    <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) =>
-    (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> =>
-        Effect.fromResult(parse(input)).pipe(
-            Effect.flatMap((parsed) => Schema.decodeUnknownEffect(schema)(parsed, options)),
-            Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)),
-        );
-
-const editJson = (text: string, edits: readonly (readonly [path: JSONPath, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
-    const { type, amount } = detectIndent(text);
-    const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) };
-    return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));
-};
+    <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
+        const decodeValue = Schema.decodeUnknownEffect(schema);
+        const undecodable = NxError.from({ _tag: 'Undecodable', files: [file] }, file);
+        return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> =>
+            Result.match(parse(input), {
+                onFailure: (error) => Effect.fail(undecodable(error)),
+                onSuccess: (parsed) => decodeValue(parsed, options).pipe(Effect.mapError(undecodable)),
+            });
+    };
 
 const dataDirectory = (workspaceRoot: string, ...segments: readonly string[]): string => join(workspaceDataDirectoryForWorkspace(workspaceRoot), ...segments);
 
 const readPackageManifest = (moduleUrl: string): PackageManifest =>
     Option.fromUndefinedOr(findManifest(moduleUrl)).pipe(
         Result.fromOption(() => NxError.of({ _tag: 'Missing', expected: 'package.json' }, moduleUrl)),
-        Result.flatMap((manifest) => Schema.decodeUnknownResult(PackageManifest)(createRequire(moduleUrl)(manifest))),
+        Result.flatMap((manifest) => decodePackageManifest(createRequire(moduleUrl)(manifest))),
         Result.getOrThrow,
     );
 
@@ -187,7 +187,11 @@ const NxWorkspace = {
     // --- [FILES]
 
     read,
-    editJson,
+    editJson: (text: string, edits: readonly (readonly [path: JSONPath, value: unknown])[], options: Omit<ModificationOptions, 'formattingOptions'> = {}): string => {
+        const { type, amount } = detectIndent(text);
+        const formattingOptions = { insertSpaces: type !== 'tab', tabSize: amount, eol: detectNewlineGraceful(text) };
+        return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));
+    },
     decode,
     decodeFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode<S, string>(schema, file, decoding))),
     decodeOptionalFile: <S extends Schema.Top>(schema: S, file: string, { root = '', ...decoding }: Parameters<typeof decode<S, string>>[2] & { readonly root?: string } = {}) => read(join(root, file)).pipe(Effect.flatMap(flow(Option.map(decode<S, string>(schema, file, decoding)), Effect.transposeOption))),
@@ -197,10 +201,12 @@ const NxWorkspace = {
     cache: <A, Encoded>({ workspaceRoot, name, schema }: { readonly workspaceRoot: string; readonly name: string; readonly schema: Schema.Codec<A, Encoded> }) => {
         const envGeneration = getDaemonClientEnvGeneration();
         const cache = new PluginCache<{ readonly stamp: string; readonly encoded: Encoded }>(dataDirectory(workspaceRoot, `${name}.hash`));
+        const optional = Schema.decodeUnknownOption(schema);
+        const decodeCached = Schema.decodeEffect(schema);
         const find = (key: object, stamp: string) =>
             Option.fromUndefinedOr(cache.get(hashObject({ ...key, workspaceRoot }))).pipe(
                 Option.filter((entry) => entry.stamp === stamp),
-                Option.flatMap(({ encoded }) => Option.map(Schema.decodeUnknownOption(schema)(encoded), (decoded) => ({ encoded, decoded }))),
+                Option.flatMap(({ encoded }) => Option.map(optional(encoded), (decoded) => ({ encoded, decoded }))),
             );
         return {
             find,
@@ -210,7 +216,7 @@ const NxWorkspace = {
                     onNone: () =>
                         compute.pipe(
                             Effect.flatMap((encoded) =>
-                                Schema.decodeEffect(schema)(encoded).pipe(
+                                decodeCached(encoded).pipe(
                                     Effect.tap(() =>
                                         Effect.when(
                                             Effect.sync(() => {
@@ -236,7 +242,7 @@ const NxWorkspace = {
         const config = join(packageDir, 'tsconfig.json');
         const visit = (configAbs: string, seen: ReadonlySet<string>): TsconfigVisit => {
             const chain = extendsChain(configAbs, jsonCache);
-            const decoded = chain.map(([, raw]) => Schema.decodeUnknownOption(TsconfigJson)(raw).pipe(Option.getOrElse((): TsconfigJson => ({}))));
+            const decoded = chain.map(([, raw]) => decodeTsconfig(raw).pipe(Option.getOrElse((): TsconfigJson => ({}))));
             const [own] = decoded;
             const noEmit = Array.findFirst(decoded, ({ compilerOptions }) => compilerOptions?.noEmit !== undefined).pipe(Option.flatMapNullishOr(({ compilerOptions }) => compilerOptions?.noEmit));
             const references = Array.reduce<string, TsconfigVisit>(

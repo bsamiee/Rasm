@@ -12,7 +12,6 @@ use proptest_state_machine::{ReferenceStateMachine, StateMachineTest, prop_state
 use rasm_proximity::rays::{Hit, Obstruction};
 use rasm_proximity::{Assembly, Clash, Interference, ProximityError, clashes, containing, project, rays, separations};
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
 
 use crate::{Failure, Missing};
 

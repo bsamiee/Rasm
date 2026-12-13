@@ -140,7 +140,7 @@ describe('@rasm/color', () => {
     });
 
     it('3D LUT synthesis', async ({ bench, random }) => {
-        const probes = Array.makeBy(32, () => Color.of(spaces.sRGB, [random.next(), random.next(), random.next()]));
+        const probes = Array.makeBy(32, () => Color.of(spaces.sRGB, [random.float(), random.float(), random.float()]));
         const rows = Array.map(SIZES.lattice, (size) => [
             BenchmarkCase.sync(bench, `Lut.of ${size}³ lattice`, {
                 work: () => Result.getOrThrow(Lut.of(gradeP3, { input: spaces.sRGB, output: spaces.P3, size })),
@@ -157,7 +157,7 @@ describe('@rasm/color', () => {
     });
 
     it('gamut boundary surface', async ({ bench, random }) => {
-        const queries = Array.makeBy(10_000, () => ({ lightness: random.next(), hue: random.float(0, 360) }));
+        const queries = Array.makeBy(10_000, () => ({ lightness: random.float(), hue: random.float(0, 360) }));
         const rows = Array.map(SIZES.surface, (size) => {
             const levels = Array.makeBy(size, (index) => index / (size - 1));
             const points = Array.prepend(
@@ -208,7 +208,7 @@ describe('@rasm/color', () => {
         assert.isAbove(press.convertChannels([0, 0, 0]).pipe(Result.getOrThrow, Number.sumAll), press.convertChannels([1, 1, 1]).pipe(Result.getOrThrow, Number.sumAll) + 0.5);
         const swatches = Array.makeBy(Array.lastNonEmpty(SIZES.colors), (index) =>
             Option.match(proofProbe(index), {
-                onNone: () => [random.next(), random.next(), random.next()],
+                onNone: () => [random.float(), random.float(), random.float()],
                 onSome: ({ rgb }) => rgb.map((channel) => channel / 255),
             }),
         );
@@ -281,7 +281,8 @@ describe('@rasm/color', () => {
                                 ({ concentrations, distance, color }, target) =>
                                     concentrations.length === pigments.length &&
                                     Math.abs(Number.sumAll(concentrations) - 1) < 1e-6 &&
-                                    concentrations.every((weight, component) => weight >= 0 && Math.abs(weight - Array.getUnsafe(target.concentrations, component)) < 1e-4) &&
+                                    Math.min(...concentrations) >= 0 &&
+                                    Math.max(...Array.zipWith(concentrations, target.concentrations, (weight, targetWeight) => Math.abs(weight - targetWeight))) < 1e-4 &&
                                     distance < 1e-4 &&
                                     color.deltaE(target.spectrum.color()) < 1e-4,
                             ).every(Boolean),
@@ -340,7 +341,7 @@ describe('@rasm/color', () => {
     it('ASE and ACO swatch codecs', async ({ bench, random }) => {
         const rows = Array.map(SIZES.swatches, (count) => {
             const draw = random.fork(`palette ${count}`);
-            const values = [() => ({ _tag: 'Color' as const, color: Color.of(spaces.sRGB, [draw.next(), draw.next(), draw.next()]) }), () => ({ _tag: 'Cmyk' as const, c: draw.next(), m: draw.next(), y: draw.next(), k: draw.next() }), () => ({ _tag: 'Gray' as const, gray: draw.next() })] as const;
+            const values = [() => ({ _tag: 'Color' as const, color: Color.of(spaces.sRGB, [draw.float(), draw.float(), draw.float()]) }), () => ({ _tag: 'Cmyk' as const, c: draw.float(), m: draw.float(), y: draw.float(), k: draw.float() }), () => ({ _tag: 'Gray' as const, gray: draw.float() })] as const;
             const source = Palette.make({
                 name: `Palette ${count}`,
                 groups: Array.chunksOf(

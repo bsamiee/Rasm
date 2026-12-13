@@ -2,7 +2,7 @@ import { dirname, extname, join, relative } from 'node:path';
 import { globAsync, readJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
 import { Runtime } from '@rasm/nx/runtime';
-import { Array, Cache, Cause, Effect, Equal, Option, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { SwiftPackage } from '#/swift-package';
 
@@ -32,13 +32,13 @@ class PackageDump extends Schema.Opaque<PackageDump>()(
         ),
     }),
 ) {}
-const PackageDumpJson = Schema.fromJsonString(PackageDump);
-const BuildableReferences = Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) }));
-const TestPlanReference = Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) });
-const Plan = Schema.Struct({ testTargets: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
-const TestTarget = Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) });
-const Project = Schema.Struct({ packages: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) });
-const FileRefs = Schema.Array(Schema.Struct({ attributes: Schema.Struct({ location: Schema.String }) }));
+const decodePackageDump = Schema.decodeEffect(Schema.fromJsonString(PackageDump));
+const decodeBuildableReferences = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })));
+const decodeTestPlanReference = Schema.decodeUnknownResult(Schema.Struct({ attributes: Schema.Struct({ reference: ContainerPath, default: Schema.optionalKey(Schema.String) }) }));
+const decodePlan = Schema.decodeEffect(Schema.Struct({ testTargets: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeTestTarget = Schema.decodeUnknownOption(Schema.Struct({ target: Schema.Struct({ containerPath: ContainerPath, name: Schema.String }) }));
+const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: Schema.Array(Schema.Struct({ path: Schema.optionalKey(Schema.String) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
+const decodeFileRefs = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ location: Schema.String }) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
     const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
     const events = yield* decodeEvents(text);
     const entries = yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry');
-    const built = Schema.decodeUnknownOption(BuildableReferences)(yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
+    const built = decodeBuildableReferences(yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
     const members = Iterator.zip([entries, Option.getOrElse(built, Array.empty)])
         .map(([entry, { attributes }]) => ({ entry, id: join(base, attributes.ReferencedContainer[1], attributes.BlueprintIdentifier), container: attributes.ReferencedContainer.join(''), folder: join(base, attributes.ReferencedContainer[1]) }))
         .toArray();
@@ -115,11 +115,11 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
               ]);
               const schemed = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
               const planned = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
-              const located = Array.filterMap(planned, (reference) => Schema.decodeUnknownResult(TestPlanReference)(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
-              const read = yield* Effect.forEach(located, ({ at }) => Schema.decodeEffect(Plan)(readJson<object>(tree, at)));
+              const located = Array.filterMap(planned, decodeTestPlanReference).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
+              const read = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson(tree, at)));
               const plans = Iterator.zip([located, read])
                   .map(([{ at, primary }, { testTargets }]) => {
-                      const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(Schema.decodeUnknownOption(TestTarget)(entry))?.target }));
+                      const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(decodeTestTarget(entry))?.target }));
                       return { at, primary, rows: owned.map(({ entry, tested }) => ({ entry, id: tested && join(base, tested.containerPath[1], tested.name) })) };
                   })
                   .toArray();
@@ -151,7 +151,7 @@ const link = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, proj
         onSome: (text) =>
             decodeEvents(text).pipe(
                 Effect.flatMap((events) => selectEvents(events, 'Workspace', 'FileRef')),
-                Effect.flatMap(Schema.decodeUnknownEffect(FileRefs)),
+                Effect.flatMap(decodeFileRefs),
                 Effect.map(Array.map(({ attributes }) => attributes.location)),
             ),
     });
@@ -172,14 +172,14 @@ const generate = (tree: Tree) =>
             });
             const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(found, extname);
             const reader = yield* SwiftPackage.open(tree.root, manifests);
-            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.flatMap(reader.dump(join(folder, 'Package.swift')), Schema.decodeEffect(PackageDumpJson)) });
-            const synced = yield* Effect.forEach(files.toSorted(), (file) =>
+            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.flatMap(reader.dump(join(folder, 'Package.swift')), decodePackageDump) });
+            const synced = yield* Effect.forEach(files.toSorted(Order.String), (file) =>
                 Effect.map(
                     sync(tree, (folder) => Cache.get(cache, folder), file),
                     (result) => ({ ...result, workspace: join(file, '..', '..', '..') }),
                 ),
             );
-            const projects = yield* Effect.forEach(projectFiles.toSorted(), (at) => Effect.map(Schema.decodeUnknownEffect(Project)(readJson<object>(tree, at)), ({ packages }) => ({ at: dirname(at), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((held) => join(dirname(dirname(at)), held))) })));
+            const projects = yield* Effect.forEach(projectFiles.toSorted(Order.String), (at) => Effect.map(decodeProject(readJson(tree, at)), ({ packages }) => ({ at: dirname(at), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((held) => join(dirname(dirname(at)), held))) })));
             const linked = yield* Effect.forEach(
                 Record.toEntries(
                     Array.groupBy(

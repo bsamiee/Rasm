@@ -1,8 +1,9 @@
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Server } from '@rasm/mcp/server';
+import { Server, toolkitLayer } from '@rasm/mcp/server';
+import type { Host } from '@rasm/darwin/host';
 import { Context, Effect, Layer, Option } from 'effect';
-import { Toolkit } from 'effect/ai';
+import { type McpServer, type Tool, Toolkit } from 'effect/ai';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Notices } from '#/handle/notices';
 import { Act } from '#/handlers/act';
@@ -41,9 +42,13 @@ const handlers = Effect.all({
 });
 const AutomationTools = {
     settings: [View.Side] as const,
-    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: Readonly<Partial<Record<Exclude<keyof (typeof tools)['tools'], typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}) => {
+    layer: ({ descriptions = {}, ...seams }: { readonly descriptions?: { readonly [Name in Exclude<Extract<(typeof Tools)[keyof typeof Tools], Tool.Any>['name'], typeof Tools.execute_script.name>]?: string } } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}): Layer.Layer<
+        never,
+        Layer.Error<ReturnType<typeof InterfaceMap.layer>>,
+        Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | McpServer.McpServer
+    > => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
-        return Layer.merge(seams.render === undefined ? Layer.provide(Server.toolkit(tools, options), tools.toLayer(handlers)) : Layer.provide(Server.toolkit(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
+        return Layer.merge(seams.render === undefined ? Layer.provide(toolkitLayer(tools, options), tools.toLayer(handlers)) : Layer.provide(toolkitLayer(rendering, options), rendering.toLayer(handlers)), Notices.layer).pipe(
             Layer.provide(Target.layer),
             Layer.provide(
                 Layer.succeedContext(

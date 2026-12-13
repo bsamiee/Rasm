@@ -23,7 +23,7 @@ import {
     type TargetConfiguration,
 } from '@nx/devkit';
 import { emitPluginWorkerLog, getDaemonClientEnvGeneration, hashFile, hashObject, type PackageJson, PluginCache } from '@nx/devkit/internal';
-import { Array, Cause, Clock, Effect, Formatter, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, Filter, Formatter, Function, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { ExecutorsJson } from 'nx/src/config/misc-interfaces';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import type { clean } from '#/executors/clean/executor';
@@ -127,11 +127,11 @@ const DeclaredTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Sc
 
 const PackageTargets = Schema.Struct({ nx: DeclaredTargets.pipe(Schema.withDecodingDefaultKey(Effect.succeed({ targets: {} }))) });
 
-const TargetOverrides = Schema.Record(Schema.String, Schema.NonEmptyString);
-
-const StatedOutputs = Schema.Struct({ outputs: Schema.Array(Schema.Unknown) });
-
-const Platforms = Schema.Array(Schema.Unknown);
+const decodeTargetOverrides = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.NonEmptyString));
+const decodeDigestCache = Schema.decodeUnknownOption(DigestCache);
+const decodeStatedOutputs = Schema.decodeUnknownOption(Schema.Struct({ outputs: Schema.Array(Schema.Unknown) }));
+const decodePlatforms = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
+const isPlatform = Schema.is(NxWorkspace.Platform);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -332,7 +332,7 @@ const emitWarnings = (warnings: readonly string[]) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createPlugin = <Options, Encoded>(
+const Plugin = Object.assign(<Options, Encoded>(
     spec: ({ readonly name: string; readonly module?: string } | { readonly name?: string; readonly module: string }) & {
         readonly glob: string;
         readonly options: Schema.Codec<Options, Encoded>;
@@ -346,9 +346,10 @@ const createPlugin = <Options, Encoded>(
         readonly nodes: (missed: Array.NonEmptyReadonlyArray<string>, context: Plugin<Options>) => MaybeAsync<(file: string) => MaybeAsync<NodeResult | undefined>>;
     },
 ): NxPlugin<Encoded & TargetNames> => {
+    const decodePluginOptions = Schema.decodeUnknownSync(spec.options);
     const decodeOptions = (raw: unknown) => {
-        Schema.decodeUnknownSync(TargetOverrides)(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, key) => key.endsWith('TargetName')));
-        return Schema.decodeUnknownSync(spec.options)(raw ?? {});
+        decodeTargetOverrides(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, key) => key.endsWith('TargetName')));
+        return decodePluginOptions(raw ?? {});
     };
     const pluginName = spec.name ?? (spec.module === undefined ? '' : NxWorkspace.readPackageManifest(spec.module).name);
     const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
@@ -366,13 +367,11 @@ const createPlugin = <Options, Encoded>(
                               Promise.all([import('@nx/devkit'), import('@nx/devkit/internal')]).then(([{ DependencyType }, { createProjectRootMappingsFromProjectConfigurations }]) => {
                                   const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
                                   const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
-                                  return Array.getSomes(
-                                      edges.map((edge) =>
-                                          Option.map(Option.all({ source: findNode(edge.source), target: findNode(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
-                                              edge.type === DependencyType.static && edge.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === edge.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
-                                          ),
+                                  return Array.filterMap(edges, Filter.fromPredicateOption((edge) =>
+                                      Option.map(Option.all({ source: findNode(edge.source), target: findNode(edge.target) }), ({ source, target }): RawProjectGraphDependency =>
+                                          edge.type === DependencyType.static && edge.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === edge.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...edge, source, target },
                                       ),
-                                  );
+                                  ));
                               }),
                       }),
                       dependencies === true ? [] : Effect.runPromise(toEffect(dependencies(context))),
@@ -418,7 +417,7 @@ const createPlugin = <Options, Encoded>(
                                           const digestCache = new PluginCache<typeof DigestCache.Encoded>(`${cachePrefix}-digest.hash`);
                                           const manifest = NxWorkspace.findManifest(url);
                                           const manifestHash = manifest === undefined ? '' : (hashFileMemo(manifest) ?? '');
-                                          return Schema.decodeUnknownOption(DigestCache)(digestCache.get(DIGEST_CACHE_KEY)).pipe(
+                                          return decodeDigestCache(digestCache.get(DIGEST_CACHE_KEY)).pipe(
                                               Option.filter((entry) => entry.manifest === manifest && entry.manifestHash === manifestHash && entry.files.every((file, index) => hashFileMemo(file) === entry.hashes[index])),
                                               Option.match({
                                                   onSome: (entry) => Promise.resolve({ files: entry.files, code: entry.code }),
@@ -656,14 +655,14 @@ const createPlugin = <Options, Encoded>(
                                                             },
                                                         }),
                                                     }));
-                                                    const platforms = Schema.decodeUnknownOption(Platforms)(metadata?.['platforms']).pipe(
-                                                        Option.map((held) => Array.sort(Array.dedupe(held.filter(Schema.is(NxWorkspace.Platform))), Order.String)),
+                                                    const platforms = decodePlatforms(metadata?.['platforms']).pipe(
+                                                        Option.map((held) => Array.sort(Array.dedupe(held.filter(isPlatform)), Order.String)),
                                                         Option.filter((held) => held.length < NxWorkspace.Platform.literals.length),
                                                     );
                                                     const described: NonNullable<ProjectConfiguration['metadata']> = { ...Struct.omit(metadata ?? {}, ['platforms']), ...Option.match(platforms, { onNone: () => ({}), onSome: (held) => ({ platforms: held }) }) };
                                                     const rest = { ...Struct.omit(project, ['targets', 'clean', 'release', 'metadata']), ...(Struct.keys(described).length > 0 && { metadata: described }) };
                                                     const declared = Record.map(merged, (target): TargetConfiguration => {
-                                                        const states = [target.options, ...Record.values<string, unknown>(target.configurations ?? {})].flatMap((held) => Option.toArray(Schema.decodeUnknownOption(StatedOutputs)(held)));
+                                                        const states = Array.filterMap([target.options, ...Record.values<string, unknown>(target.configurations ?? {})], Filter.fromPredicateOption(decodeStatedOutputs));
                                                         return { ...(states.length > 0 && { outputs: Array.dedupe(states.flatMap(({ outputs }) => outputs.keys().toArray())).map((index) => `{options.outputs.${index}}`) }), ...target };
                                                     });
                                                     const releaseTargets = Array.dedupe(own.filter(Struct.get('release')).map(Struct.get('name')));
@@ -774,7 +773,7 @@ const createPlugin = <Options, Encoded>(
                                                             };
                                                         });
                                                         const aggregates = Record.collect(
-                                                            Array.groupBy(Array.getSomes(Record.toEntries(finalized).map(([name, target]) => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), target })))), Struct.get('verb')),
+                                                            Array.groupBy(Array.filterMap(Record.toEntries(finalized), Filter.fromPredicateOption(([name, target]) => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), target })))), Struct.get('verb')),
                                                             (verb, members) =>
                                                                 [
                                                                     resolveTargetName(raw, verb),
@@ -847,9 +846,7 @@ const createPlugin = <Options, Encoded>(
         ...(preTasksExecution !== undefined && { preTasksExecution }),
         ...(postTasksExecution !== undefined && { postTasksExecution }),
     };
-};
-
-const Plugin = Object.assign(createPlugin, {
+}, {
     extendDependencies,
     outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
     help: (command: string, ...args: readonly string[]) => ({ command, example: Array.match(args, { onEmpty: () => ({}), onNonEmpty: (held) => ({ args: [...held] }) }) }),

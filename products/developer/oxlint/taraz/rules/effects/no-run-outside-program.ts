@@ -12,7 +12,7 @@ const isExport = Nodes.is('ExportAllDeclaration', 'ExportDefaultDeclaration', 'E
 const isEntry = (node: ESTree.Node): boolean => {
     const { parent } = node;
     const test = parent?.type === 'IfStatement' && parent.consequent === node && parent.parent.type === 'Program' ? parent.test : undefined;
-    const isMain = test?.type === 'MemberExpression' && test.object.type === 'MetaProperty' && test.object.meta.name === 'import' && test.object.property.name === 'meta' && Nodes.key(test) === 'main';
+    const isMain = parent !== null && parent.type === 'IfStatement' && parent.consequent === node && Nodes.isMainGuard(parent);
     return isMain || (parent?.type === 'Program' && node.type === 'ExpressionStatement' && !parent.body.some(isExport)) || (test === undefined && parent !== null && parent.type !== 'Program' && isEntry(parent));
 };
 

@@ -20,6 +20,7 @@ const encoder = new TextEncoder();
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Delivery = Schema.Struct({ type: Schema.String, data: Schema.Struct({ warehouse: Schema.String, items: Schema.Array(Schema.Struct({ sku: Schema.String, quantity: Schema.Int })) }) });
+const encodeDelivery = Schema.encodeSync(Schema.fromJsonString(Delivery));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -32,7 +33,7 @@ describe('@rasm/webhooks', () => {
                 const pair = yield* keys;
                 return {
                     receiver: yield* Receiver.make({ endpoint: Endpoint.make({ protocol: Scheme.standard, payload: Delivery, tolerance: Duration.hours(1), maxBodySize: ByteSize.mebibytes(2) }), secrets: [pair.verifying] }),
-                    signing: yield* Scheme.standard.loadKey(pair.signing),
+                    signing: yield* Scheme.standard.loadKey(pair.signing).pipe(Effect.filterOrFail((key) => key._tag === 'Signing', () => new Error('Expected a signing key'))),
                 };
             }).pipe(Effect.provide(context));
             const rows = yield* Effect.forEach(SIZES, (size) =>
@@ -40,7 +41,7 @@ describe('@rasm/webhooks', () => {
                     const source = random.fork(`delivery-${scheme}-${size}`);
                     const items = Array.makeBy(Math.max(1, Math.floor(size / 40)), (index) => ({ sku: `sku-${index.toString().padStart(6, '0')}`, quantity: source.int(0, 500) }));
                     const nonce = `msg_${source.uuid()}`;
-                    const request = HttpClientRequest.post('https://hooks.example.com/inventory').pipe(HttpClientRequest.bodyUint8Array(encoder.encode(JSON.stringify({ type: 'inventory.updated', data: { warehouse: 'central', items } })), 'application/json'));
+                    const request = HttpClientRequest.post('https://hooks.example.com/inventory').pipe(HttpClientRequest.bodyUint8Array(encoder.encode(encodeDelivery({ type: 'inventory.updated', data: { warehouse: 'central', items } })), 'application/json'));
                     const incoming = HttpServerRequest.fromClientRequest(yield* Scheme.standard.sign([signing], request, { nonce }).pipe(Effect.provide(context)));
                     return [
                         BenchmarkCase.async(bench, `receiver.verify ${size / 1024} KiB body`, {

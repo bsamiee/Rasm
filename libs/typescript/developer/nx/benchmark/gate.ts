@@ -109,12 +109,7 @@ const BenchGate = {
         const policy = new Policy(thresholds);
         const reset = updateBaseline && forceBaselineReset;
         const baselineFile = Option.fromUndefinedOr(directory).pipe(Option.map((folder) => Suite.resolvePath({ directory: resolve(root, folder), ecosystem, suite, ...(gpu !== undefined && { gpu }) })));
-        const stored = yield* baselineFile.pipe(
-            Option.filter(() => !reset),
-            Option.map(Suite.read),
-            Effect.transposeOption,
-            Effect.map(Option.flatten),
-        );
+        const stored = yield* reset ? Effect.succeedNone : baselineFile.pipe(Option.map(Suite.read), Effect.transposeOption, Effect.map(Option.flatten));
         const commit = yield* run(['git', 'rev-parse', 'HEAD'], { cwd: root }).pipe(
             Effect.map(({ stdout }) => stdout.trim()),
             Effect.option,

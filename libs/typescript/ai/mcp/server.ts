@@ -69,6 +69,7 @@ const isInputRequired = Schema.is(McpSchema.InputRequired);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isJsonObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
 const isToolJson = Schema.is(McpSchema.ToolJson);
+const decodeProgressToken = Schema.decodeUnknownOption(McpSchema.ProgressToken);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -141,135 +142,6 @@ class Server extends Context.Service<
     static readonly Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
     static readonly Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
     static readonly orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
-    static readonly toolkit = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
-        Server.pipe(Effect.andThen(ToolCall.register(toolkit, options)), Layer.effectDiscard, Layer.provide(handleMiddleware.layer));
-    static readonly layer = Effect.fnUntraced(function* (settings: Parameters<typeof openServerState>[0]) {
-        const state = yield* openServerState(settings);
-        const service = Server.of({
-            uri: (path) => `${state.implementation.name}://${path}`,
-            events: ({ stream, route }) =>
-                Stream.runForEach(stream, (event) =>
-                    Effect.tx(
-                        Effect.gen(function* () {
-                            const [at, rows] = yield* Effect.all([state.nextSequence, TxSubscriptionRef.get(state.live)]);
-                            yield* Effect.forEach(
-                                Record.values(rows),
-                                TxSubscriptionRef.update((slot: HandleState): HandleState => {
-                                    const step = applyRoute({ limit: state.limit, sequence: at, routed: route(event, slot.state) });
-                                    return slot.inProgress > 0 ? { ...slot, held: [...slot.held, step] } : step(slot);
-                                }),
-                                { discard: true },
-                            );
-                        }),
-                    ),
-                ).pipe(Effect.forkScoped, Effect.asVoid),
-            states: (reference) =>
-                TxSubscriptionRef.changesStream(state.live).pipe(
-                    Stream.switchMap((rows) => Array.match(Record.values(rows), { onEmpty: () => Stream.make(Array.empty<HandleState>()), onNonEmpty: (each) => Stream.zipLatestAll(...Array.map(each, TxSubscriptionRef.changesStream)) })),
-                    Stream.map(Array.map((slot) => Context.get(slot.state, reference))),
-                ),
-            persist: Effect.fnUntraced(function* <A, RD, RE>(stored: string, reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) {
-                const codec = Schema.toCodecJson(schema);
-                const [context, rows] = yield* Effect.all([Effect.context<RD | RE>(), TxSubscriptionRef.get(state.live)]);
-                yield* Ref.update(
-                    state.persisted,
-                    Record.set(stored, (held: Context.Context<never>) => held.pipe(Context.get(reference), Schema.encodeEffect(codec), Effect.provideContext(context), Effect.orDie)),
-                );
-                const snapshots = yield* Effect.all(Record.map(rows, TxSubscriptionRef.get));
-                const decoded = yield* Effect.all(
-                    Record.map(
-                        Record.filterMap(snapshots, (slot) => Result.fromOption(Record.get(slot.pending, stored), Function.constVoid)),
-                        (json) =>
-                            Schema.decodeEffect(codec)(json).pipe(
-                                Effect.provideContext(context),
-                                Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', error).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome }),
-                            ),
-                    ),
-                );
-                yield* Effect.all(
-                    Record.collect(Record.intersection(rows, decoded, Tuple.make), (_, [row, value]) =>
-                        TxSubscriptionRef.update(row, (slot): HandleState => ({
-                            ...slot,
-                            pending: Record.remove(slot.pending, stored),
-                            state: Option.match(value, { onNone: () => slot.state, onSome: (parsed) => Context.add(slot.state, reference, parsed) }),
-                        })),
-                    ),
-                    { concurrency: 'unbounded', discard: true },
-                );
-            }),
-            drain: Effect.gen(function* () {
-                yield* Deferred.succeed(state.draining, undefined);
-                const slots = yield* Effect.all(Record.map(yield* TxSubscriptionRef.get(state.live), TxSubscriptionRef.get));
-                yield* Fiber.interruptAll(Record.values(slots).flatMap(({ running }) => running.map(Struct.get('fiber'))));
-            }),
-            notifyListChanged: Effect.gen(function* () {
-                const current = yield* Effect.all({
-                    tools: Effect.all(Record.fromIterableWith(state.server.tools, ({ tool, annotations }) => [tool.name, Context.get(annotations, Server.Visibility)])),
-                    resources: Effect.all({
-                        ...Record.fromIterableWith(state.server.resources, ({ resource, annotations }) => [resource.uri, Context.get(annotations, Server.Visibility)]),
-                        ...Record.fromIterableWith(state.server.resourceTemplates, ({ template, annotations }) => [template.uriTemplate, Context.get(annotations, Server.Visibility)]),
-                    }),
-                    prompts: Effect.all(Record.fromIterableWith(state.server.prompts, ({ prompt, annotations }) => [prompt.name, Context.get(annotations, Server.Visibility)])),
-                });
-                const before = yield* Ref.getAndSet(state.visibilitySnapshot, current);
-                yield* Effect.forEach(
-                    Array.filter(Record.keys(current), (kind) => Record.some(Record.intersection(current[kind], before[kind], Boolean.xor), Function.identity)),
-                    (kind) => state.server.notifications[`notifications/${kind}/list_changed`]({}),
-                    { discard: true },
-                );
-            }),
-        });
-        const served = McpServer.McpServer.of({
-            ...state.server,
-            addTool: (options) =>
-                visibilityServices(state, { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options).pipe(
-                    Effect.flatMap((services) =>
-                        state.server.addTool({
-                            ...options,
-                            tool: exposeTool(state)(options.tool),
-                            handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', invalidParamsResult) }),
-                            services,
-                        }),
-                    ),
-                    Effect.when(admitTool(state)(options.tool)),
-                    Effect.asVoid,
-                ),
-            addToolSource: (options) =>
-                state.server.addToolSource({
-                    ...options,
-                    list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
-                    call: (name, payload) => runToolCall(state, { tool: name, payload, invoke: (args) => Effect.catchTag(options.call(name, args), 'InvalidParams', invalidParamsResult) }),
-                }),
-            addResource: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
-            addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
-            addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
-        });
-        return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Server.Implementation, state.implementation));
-    }, Layer.effectContext);
-    static readonly layerStdio = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) =>
-        buildServerOptions(manifest, settings, app).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
-    static readonly layerHttp = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
-        const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
-        const bound = Host.formatHostPort(address);
-        const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
-        const transport = buildServerOptions(manifest, settings, app).pipe(
-            Effect.map((options) => McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins })),
-            Layer.unwrap,
-        );
-        return Layer.merge(
-            transport.pipe(Layer.provideMerge(McpServer.McpServer.layer)),
-            HttpRouter.middleware(
-                (next) =>
-                    OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
-                        .checkAuthority()
-                        .pipe(
-                            Effect.andThen(next),
-                            Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
-                        ),
-                { global: true },
-            ),
-        );
-    };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -312,11 +184,11 @@ const rankCompletions =
         });
 const buildServerOptions = Effect.fnUntraced(function* <E, R>(
     manifest: { readonly name: Effect.Success<ReturnType<typeof Server.scheme>> } & Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'>,
-    { instructions, ...settings }: Omit<Parameters<typeof Server.layer>[0], 'implementation'> & { readonly instructions: readonly string[] },
+    { instructions, ...settings }: Omit<Parameters<typeof serverLayer>[0], 'implementation'> & { readonly instructions: readonly string[] },
     app: Layer.Layer<never, E, R>,
 ) {
     const server = yield* McpServer.McpServer;
-    const built = yield* app.pipe(Layer.provideMerge(Server.layer({ implementation: Struct.pick(manifest, ['name', 'version', 'description', 'websiteUrl', 'icons']), ...settings })), Layer.build);
+    const built = yield* app.pipe(Layer.provideMerge(serverLayer({ implementation: Struct.pick(manifest, ['name', 'version', 'description', 'websiteUrl', 'icons']), ...settings })), Layer.build);
     yield* Effect.addFinalizer(() => Context.get(built, Server).drain);
     const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Server.Visibility));
     return { ...manifest, protocols: Server.protocols, instructions: Array.dedupe([...instructions, ...Array.flatMap(shown, ({ annotations }) => Context.get(annotations, Server.Instructions))]).join('\n') };
@@ -364,7 +236,7 @@ const endCall = (state: ServerState, { row, callEnd }: { readonly row: TxSubscri
             const after = { ...before, ...change };
             yield* TxRef.set(callEnd, after);
             yield* Match.value({ ...after, fresh: Option.isNone(before.exit) || Option.isNone(before.detached) }).pipe(
-                Match.when({ exit: Option.exists((exit) => Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))), detached: Option.isSome, fresh: true }, ({ detached }) => TxSubscriptionRef.update(row, removeRunning(detached.value.call))),
+                Match.when({ exit: Option.exists((exit: CallExit) => Exit.isFailure(exit) && exit.cause.pipe(Cause.findErrorOption, Option.exists(Cause.isNoSuchElementError))), detached: Option.isSome, fresh: true }, ({ detached }) => TxSubscriptionRef.update(row, removeRunning(detached.value.call))),
                 Match.when({ exit: Option.isSome, detached: Option.isSome, fresh: true }, ({ exit, detached }) => Effect.flatMap(state.nextSequence, (sequence) => TxSubscriptionRef.update(row, recordCompletion({ limit: state.limit, sequence, call: detached.value.call, tool: detached.value.tool, exit: exit.value })))),
                 Match.when({ exit: Option.isNone, detached: Option.isSome }, ({ detached }) => TxSubscriptionRef.update(row, (slot) => (slot.running.includes(detached.value) ? slot : { ...slot, running: [...slot.running, detached.value] }))),
                 Match.orElse(() => Effect.void),
@@ -509,7 +381,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
             SubscriptionRef.make(Array.empty<Stream.Stream<Schema.Json>>()),
             TxRef.make<CallEnd>({ exit: Option.none(), detached: Option.none() }),
         ]);
-        const token = Schema.decodeUnknownOption(McpSchema.ProgressToken)(request.requestMetadata?.progressToken);
+        const token = decodeProgressToken(request.requestMetadata?.progressToken);
         const ends = SubscriptionRef.changes(early).pipe(Stream.switchMap((streams) => Stream.mergeAll(streams, { concurrency: 'unbounded' })));
         const notify = (report: Parameters<(typeof ToolCall)['Service']['progress']>[0]) =>
             token.pipe(
@@ -598,6 +470,138 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         );
     }).pipe(Effect.catchIf(isInvalidParams, invalidParamsResult), Effect.uninterruptible, Effect.scoped);
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const toolkitLayer = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
+    Server.pipe(Effect.andThen(ToolCall.register(toolkit, options)), Layer.effectDiscard, Layer.provide(handleMiddleware.layer));
+const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof openServerState>[0]) {
+    const state = yield* openServerState(settings);
+    const service = Server.of({
+        uri: (path) => `${state.implementation.name}://${path}`,
+        events: ({ stream, route }) =>
+            Stream.runForEach(stream, (event) =>
+                Effect.tx(
+                    Effect.gen(function* () {
+                        const [at, rows] = yield* Effect.all([state.nextSequence, TxSubscriptionRef.get(state.live)]);
+                        yield* Effect.forEach(
+                            Record.values(rows),
+                            TxSubscriptionRef.update((slot: HandleState): HandleState => {
+                                const step = applyRoute({ limit: state.limit, sequence: at, routed: route(event, slot.state) });
+                                return slot.inProgress > 0 ? { ...slot, held: [...slot.held, step] } : step(slot);
+                            }),
+                            { discard: true },
+                        );
+                    }),
+                ),
+            ).pipe(Effect.forkScoped, Effect.asVoid),
+        states: (reference) =>
+            TxSubscriptionRef.changesStream(state.live).pipe(
+                Stream.switchMap((rows) => Array.match(Record.values(rows), { onEmpty: () => Stream.make(Array.empty<HandleState>()), onNonEmpty: (each) => Stream.zipLatestAll(...Array.map(each, TxSubscriptionRef.changesStream)) })),
+                Stream.map(Array.map((slot) => Context.get(slot.state, reference))),
+            ),
+        persist: Effect.fnUntraced(function* <A, RD, RE>(stored: string, reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) {
+            const codec = Schema.toCodecJson(schema);
+            const [context, rows] = yield* Effect.all([Effect.context<RD | RE>(), TxSubscriptionRef.get(state.live)]);
+            yield* Ref.update(
+                state.persisted,
+                Record.set(stored, (held: Context.Context<never>) => held.pipe(Context.get(reference), Schema.encodeEffect(codec), Effect.provideContext(context), Effect.orDie)),
+            );
+            const snapshots = yield* Effect.all(Record.map(rows, TxSubscriptionRef.get));
+            const decoded = yield* Effect.all(
+                Record.map(
+                    Record.filterMap(snapshots, (slot) => Result.fromOption(Record.get(slot.pending, stored), Function.constVoid)),
+                    (json) =>
+                        Schema.decodeEffect(codec)(json).pipe(
+                            Effect.provideContext(context),
+                            Effect.matchEffect({ onFailure: (error) => Effect.logWarning('stored handle state undecodable, default kept', error).pipe(Effect.annotateLogs({ key: stored }), Effect.as(Option.none<A>())), onSuccess: Effect.succeedSome }),
+                        ),
+                ),
+            );
+            yield* Effect.all(
+                Record.collect(Record.intersection(rows, decoded, Tuple.make), (_, [row, value]) =>
+                    TxSubscriptionRef.update(row, (slot): HandleState => ({
+                        ...slot,
+                        pending: Record.remove(slot.pending, stored),
+                        state: Option.match(value, { onNone: () => slot.state, onSome: (parsed) => Context.add(slot.state, reference, parsed) }),
+                    })),
+                ),
+                { concurrency: 'unbounded', discard: true },
+            );
+        }),
+        drain: Effect.gen(function* () {
+            yield* Deferred.succeed(state.draining, undefined);
+            const slots = yield* Effect.all(Record.map(yield* TxSubscriptionRef.get(state.live), TxSubscriptionRef.get));
+            yield* Fiber.interruptAll(Record.values(slots).flatMap(({ running }) => running.map(Struct.get('fiber'))));
+        }),
+        notifyListChanged: Effect.gen(function* () {
+            const current = yield* Effect.all({
+                tools: Effect.all(Record.fromIterableWith(state.server.tools, ({ tool, annotations }) => [tool.name, Context.get(annotations, Server.Visibility)])),
+                resources: Effect.all({
+                    ...Record.fromIterableWith(state.server.resources, ({ resource, annotations }) => [resource.uri, Context.get(annotations, Server.Visibility)]),
+                    ...Record.fromIterableWith(state.server.resourceTemplates, ({ template, annotations }) => [template.uriTemplate, Context.get(annotations, Server.Visibility)]),
+                }),
+                prompts: Effect.all(Record.fromIterableWith(state.server.prompts, ({ prompt, annotations }) => [prompt.name, Context.get(annotations, Server.Visibility)])),
+            });
+            const before = yield* Ref.getAndSet(state.visibilitySnapshot, current);
+            yield* Effect.forEach(
+                Array.filter(Record.keys(current), (kind) => Record.some(Record.intersection(current[kind], before[kind], Boolean.xor), Function.identity)),
+                (kind) => state.server.notifications[`notifications/${kind}/list_changed`]({}),
+                { discard: true },
+            );
+        }),
+    });
+    const served = McpServer.McpServer.of({
+        ...state.server,
+        addTool: (options) =>
+            visibilityServices(state, { [ATTR_GEN_AI_TOOL_NAME]: options.tool.name }, options).pipe(
+                Effect.flatMap((services) =>
+                    state.server.addTool({
+                        ...options,
+                        tool: exposeTool(state)(options.tool),
+                        handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', invalidParamsResult) }),
+                        services,
+                    }),
+                ),
+                Effect.when(admitTool(state)(options.tool)),
+                Effect.asVoid,
+            ),
+        addToolSource: (options) =>
+            state.server.addToolSource({
+                ...options,
+                list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
+                call: (name, payload) => runToolCall(state, { tool: name, payload, invoke: (args) => Effect.catchTag(options.call(name, args), 'InvalidParams', invalidParamsResult) }),
+            }),
+        addResource: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
+        addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+        addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+    });
+    return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Server.Implementation, state.implementation));
+}, Layer.effectContext);
+const stdioLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) =>
+    buildServerOptions(manifest, settings, app).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
+const httpLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
+    const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
+    const bound = Host.formatHostPort(address);
+    const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
+    const transport = buildServerOptions(manifest, settings, app).pipe(
+        Effect.map((options) => McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins })),
+        Layer.unwrap,
+    );
+    return Layer.merge(
+        transport.pipe(Layer.provideMerge(McpServer.McpServer.layer)),
+        HttpRouter.middleware(
+            (next) =>
+                OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
+                    .checkAuthority()
+                    .pipe(
+                        Effect.andThen(next),
+                        Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
+                    ),
+            { global: true },
+        ),
+    );
+};
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Server };
+export { httpLayer, Server, serverLayer, stdioLayer, toolkitLayer };

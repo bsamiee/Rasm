@@ -10,7 +10,6 @@ use rasm_drawing::{Deflection, Region, regions};
 use rasm_drawing_views::{Body, Projection, View, faces, shadows};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 

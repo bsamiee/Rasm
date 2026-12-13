@@ -42,6 +42,9 @@ class PixelOptions extends Schema.Opaque<PixelOptions>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePixelOptions = Schema.decodeEffect(PixelOptions);
+const inventoryDiffer = Schema.toDifferJsonPatch(Inspection.Inventory);
+
 const placed = (document: PDFDocument, options: typeof Text.Options.Type, fold: (text: string) => string): Effect.Effect<readonly Placed[], PdfError> =>
     Stream.runCollect(Text.pages(document, options)).pipe(
         Effect.map((pages) => pages.flatMap(({ page, layout }) => layout.words().map((word) => ({ page, word, key: fold(word.text) })))),
@@ -82,7 +85,7 @@ const Comparison = {
     }),
     pixels: (before: PDFDocument, after: PDFDocument, options: PixelOptions): Stream.Stream<typeof PageDifference.Type, PdfError | Cause.NoSuchElementError | Schema.SchemaError> =>
         Effect.gen(function* () {
-            const { resolution, threshold, antialiasing, pages = Array.zip(Document.indices(before), Document.indices(after)) } = yield* Schema.decodeEffect(PixelOptions)(options);
+            const { resolution, threshold, antialiasing, pages = Array.zip(Document.indices(before), Document.indices(after)) } = yield* decodePixelOptions(options);
             const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pixelmatch') });
             const points = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
             const sample = (document: PDFDocument, index: number): Effect.Effect<Sample, PdfError | Cause.NoSuchElementError | Schema.SchemaError, Scope.Scope> =>
@@ -139,8 +142,7 @@ const Comparison = {
         }).pipe(Stream.unwrap),
     structure: Effect.fn('Comparison.structure')(function* (before: PDFDocument, after: PDFDocument) {
         const [first, second] = yield* Effect.all([Inspection.document(before), Inspection.document(after)]);
-        const differ = Schema.toDifferJsonPatch(Inspection.Inventory);
-        const differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] = Array.zipWith(first, second, (one, two) => differ.diff(one, two))
+        const differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] = Array.zipWith(first, second, inventoryDiffer.diff)
             .map((patch, page) => ({ page, patch }))
             .filter(({ patch }) => Array.isReadonlyArrayNonEmpty(patch));
         return { pages: { before: first.length, after: second.length }, differences };

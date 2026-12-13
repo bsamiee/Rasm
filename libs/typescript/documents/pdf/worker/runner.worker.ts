@@ -4,12 +4,12 @@ import { Effect, Function, Layer } from 'effect';
 import { RpcServer } from 'effect/rpc';
 import { Document } from '#/document';
 import { PaddleEngine } from '#/ocr/paddle-engine';
-import { DocumentWorker } from '#/worker/document-worker';
+import { layerServer } from '#/worker/document-worker';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 runMain(
-    DocumentWorker.serve({
+    layerServer({
         blob: (blob: Blob, password?: string) =>
             Document.stream({
                 fileSize: () => blob.size,

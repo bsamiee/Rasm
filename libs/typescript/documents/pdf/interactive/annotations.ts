@@ -93,11 +93,15 @@ class Stamping extends Schema.Opaque<Stamping>()(Schema.Struct({ content: Conten
 
 // --- [CODECS] --------------------------------------------------------------------------
 
+const isColor = Schema.is(Color);
+const isCalloutLine = Schema.is(CalloutLine);
+const decodeStamping = Schema.decodeEffect(Schema.toType(Stamping));
+
 const corners = ({ upperLeft, upperRight, lowerLeft, lowerRight }: Quad): Corners => [...Point.toTuple(upperLeft), ...Point.toTuple(upperRight), ...Point.toTuple(lowerLeft), ...Point.toTuple(lowerRight)];
 
 const text = (value: string | null): Option.Option<string> => Option.filter(Option.fromNullOr(value), String.isNonEmpty);
 
-const color = (value: AnnotColor): Option.Option<typeof Color.Type> => Option.liftPredicate(value, Schema.is(Color));
+const color = (value: AnnotColor): Option.Option<typeof Color.Type> => Option.liftPredicate(value, isColor);
 
 const dated = (annotation: PDFAnnotation, key: 'CreationDate' | 'M', date: () => Date): Option.Option<DateTime.Utc> => (annotation.getObject().get(key).isNull() ? Option.none() : Option.some(DateTime.fromDateUnsafe(date())));
 
@@ -200,7 +204,7 @@ const FIELDS = {
                 Option.fromNullOr(annotation.getCalloutLine()),
                 Option.filter(() => !annotation.getObject().get('CL').isNull()),
                 Option.map((line) => line.map(Point.fromTuple)),
-                Option.filter(Schema.is(CalloutLine)),
+                Option.filter(isCalloutLine),
                 Option.map((line) => ({ line, style: annotation.getCalloutStyle() })),
             ),
         write: (annotation, { line, style }) => {
@@ -307,7 +311,7 @@ const Annotations = {
         return held.map(([, annotation]) => annotation);
     }, Effect.scoped),
     add: Effect.fn('Annotations.add')(function* (document: PDFDocument, { page: index, group }: { readonly page: number; readonly group?: PDFObject }, annotation: typeof Annotation.Type) {
-        const valid = yield* Schema.decodeEffect(Schema.toType(Annotation))(annotation);
+        const valid = yield* decoded(annotation);
         const written: Partial<Values> = valid;
         const engine = yield* Document.mupdf;
         const page = yield* Document.page(document, index);
@@ -357,7 +361,7 @@ const Annotations = {
         });
     }, Effect.scoped),
     stamp: Effect.fn('Annotations.stamp')(function* (document: PDFDocument, pages: readonly number[], { behind = false, group, ...request }: Stamping & { readonly behind?: boolean; readonly group?: PDFObject }) {
-        const { content, placement, opacity = 1 } = yield* Schema.decodeEffect(Schema.toType(Stamping))(request);
+        const { content, placement, opacity = 1 } = yield* decodeStamping(request);
         const drawing = PdfError.from(ENGINE, 'stamp drawing');
         const engine = yield* Document.mupdf;
         const targets = yield* Effect.forEach(pages, (index) => Document.page(document, index));

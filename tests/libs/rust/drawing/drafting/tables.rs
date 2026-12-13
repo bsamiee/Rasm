@@ -10,7 +10,6 @@ use rasm_drafting::{Annotation, Cell, Column, Content, DraftingError, Geometry, 
 use rasm_drawing::Placement;
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::PositiveFinite;
 
 use crate::{Failure, Missing, black_pen, default_style, glyph_run, stroke_path, test_typesetter};
 

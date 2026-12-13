@@ -10,7 +10,7 @@ use rasm_drafting::notation::{Decimal, Increment, Subdivision};
 use rasm_drafting::{Arrowhead, DraftingError, Head, IncludedAngle, IncludedAngleError, Lettering, Style, Terminator, Typesetter, leaders};
 use rasm_drawing::{Color, Element, GlyphRun, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError};
 use rust_decimal::Decimal as Dec;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::PositiveFinite;
 use typed_floats::{InvalidNumber, as_const};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};

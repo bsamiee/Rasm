@@ -13,7 +13,7 @@ import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
-import { Server } from '@rasm/mcp/server';
+import { Server, serverLayer, toolkitLayer } from '@rasm/mcp/server';
 import { Array, Cause, Context, Deferred, Duration, Effect, type Exit, HashMap, Layer, Option, PubSub, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpSchema, McpTest, Tool, Toolkit } from 'effect/ai';
 import { Jwk } from 'effect/jose';
@@ -143,13 +143,13 @@ const fixture: (options?: FixtureOptions) => Effect.Effect<
     const registration = Layer.unwrap(
         Server.pipe(
             Effect.tap((server) => Deferred.succeed(service, server)),
-            Effect.map((server) => Server.toolkit(Probe).pipe(Layer.provide(Probe.toLayer({ probe: () => handler.pipe(Effect.provideService(Server, server)) })))),
+            Effect.map((server) => toolkitLayer(Probe).pipe(Layer.provide(Probe.toLayer({ probe: () => handler.pipe(Effect.provideService(Server, server)) })))),
         ),
     );
     const app = Layer.merge(registration, Notices.layer).pipe(Layer.provide(Target.layer), Layer.provide(Layer.succeedContext(services)));
     const scheme = yield* Server.scheme('test-automation');
     const persisted = Layer.effect(Server.HandleStore, Jwk.generateSecret('dir').pipe(Effect.map((secret) => Server.HandleStore.of({ open: () => Effect.succeed({ secret, sequence: 0, entries: restored === undefined ? [] : [restored], sync: () => Effect.void }) })))).pipe(Layer.provide([layerAead, layerSecureRandom]));
-    const server = Server.layer({ retention: Duration.minutes(5), limit: 64, within: Duration.minutes(1), implementation: { name: scheme, version: '1.0.0' } }).pipe(Layer.provide([layerAead, layerSecureRandom, layer, persisted]), Layer.orDie);
+    const server = serverLayer({ retention: Duration.minutes(5), limit: 64, within: Duration.minutes(1), implementation: { name: scheme, version: '1.0.0' } }).pipe(Layer.provide([layerAead, layerSecureRandom, layer, persisted]), Layer.orDie);
     const connected = yield* McpTest.makeClient(app.pipe(Layer.provide(server)), { protocols: [McpProtocol.v2025_11_25] });
     const handle = yield* Ref.make<string | undefined>(restored?.handle);
     const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Services>) {

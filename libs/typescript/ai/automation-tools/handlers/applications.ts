@@ -135,11 +135,7 @@ const Applications = {
                             instances: target.matching(instances)(row).matched,
                             unread: [
                                 ...row.unread,
-                                ...dictionary.pipe(
-                                    Option.flatMap(Result.getFailure),
-                                    Option.filter(() => Option.contains(row.scriptable, true)),
-                                    Option.toArray,
-                                ),
+                                ...(Option.contains(row.scriptable, true) ? dictionary.pipe(Option.flatMap(Result.getFailure), Option.toArray) : []),
                                 ...mapped.pipe(Result.getFailure, Option.toArray),
                             ],
                         } satisfies Listed;

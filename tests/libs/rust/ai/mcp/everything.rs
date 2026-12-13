@@ -141,9 +141,8 @@ impl Everything {
     #[tool(description = "Tests tool that reports progress notifications")]
     async fn test_tool_with_progress(Extension(progress): Extension<Progress>) -> String {
         const TOTAL: f64 = 100.0;
-        let progress = &progress;
         stream::iter([(0.0, "Starting"), (50.0, "Halfway"), (TOTAL, "Complete")])
-            .for_each(|(done, message)| async move {
+            .for_each(async |(done, message)| {
                 time::sleep(Duration::from_millis(50)).await;
                 progress.report(done, Some(TOTAL), Some(message.to_owned()));
             })

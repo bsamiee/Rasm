@@ -12,7 +12,6 @@ const CALLGRIND_CASE = /^case_(?<index>\d+)$/u;
 // --- [MODELS] --------------------------------------------------------------------------
 
 type Metric = Suite['benchmarks'][number]['metrics'][string];
-type Rule = { readonly budget: Metric['budget']; readonly unit?: string; readonly pooled?: Metric['budget'] };
 
 const Samples = Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)));
 const CriterionSample = Schema.fromJsonString(
@@ -28,7 +27,7 @@ const CallgrindSummary = Schema.fromJsonString(
         profiles: Schema.Array(Schema.Struct({ tool: Schema.String, data: Schema.Struct({ total: Schema.Struct({ metrics: Schema.Struct({ Ir: Schema.Struct({ values: Schema.Struct({ new: Schema.Finite }) }) }) }) }) })),
     }),
 );
-const NativeMetrics: Record.ReadonlyRecord<'alloc' | 'counters', Record.ReadonlyRecord<string, Rule>> = {
+const NativeMetrics: Record.ReadonlyRecord<'alloc' | 'counters', Record.ReadonlyRecord<string, { readonly budget: Metric['budget']; readonly unit?: string; readonly pooled?: Metric['budget'] }>> = {
     alloc: {
         alloc_count: { budget: 'ceiling', pooled: 'latency' },
         alloc_bytes: { budget: 'ceiling', unit: 'bytes', pooled: 'latency' },
@@ -56,15 +55,6 @@ const glob = (pattern: string, directory: string) =>
         Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
     );
 
-const coreRatio = (cycles: Array.NonEmptyReadonlyArray<number>, pCycles: Array.NonEmptyReadonlyArray<number>) => Array.zipWith(pCycles, cycles, (performance, all) => performance / all);
-
-const migrated = ({ threads, ratio }: { readonly threads: 'one' | 'pool'; readonly ratio: Option.Option<ReadonlyArray<number>> }) =>
-    threads === 'one' &&
-    Option.exists(
-        ratio,
-        Array.some((share) => share < P_CORE_FLOOR),
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Reports = {
@@ -80,7 +70,7 @@ const Reports = {
                 ),
             ),
         ),
-    callgrind: (directory: string, ids: ReadonlyArray<string>) =>
+    callgrind: (directory: string, ids: readonly string[]) =>
         glob('**/summary.json', directory).pipe(
             Effect.flatMap((files) =>
                 Effect.forEach(files, (file) =>
@@ -104,13 +94,13 @@ const Reports = {
             Effect.map(
                 Array.map(({ name, digest, threads, ...values }) => {
                     const series = (key: string) => Record.get<string, typeof Samples.Type>(values, key);
-                    return { name, digest, threads, series, ratio: Option.zipWith(series('cycles'), series('p_cycles'), coreRatio) };
+                    return { name, digest, threads, series, ratio: Option.zipWith(series('cycles'), series('p_cycles'), (cycles, pCycles) => Array.zipWith(pCycles, cycles, (performance, all) => performance / all)) };
                 }),
             ),
             Effect.flatMap((rows) =>
-                Array.match(rows.filter(migrated), {
+                Array.match(rows.filter(({ threads, ratio }) => threads === 'one' && Option.exists(ratio, Array.some((share) => share < P_CORE_FLOOR))), {
                     onEmpty: () => Effect.succeed(rows),
-                    onNonEmpty: (low) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `P-core residency below ${P_CORE_FLOOR}; counter measurements are invalid`, findings: low.map(Struct.get('name')) }, file)),
+                    onNonEmpty: (low) => Effect.fail(NxError.of({ _tag: 'Refused', detail: `P-core residency below ${P_CORE_FLOOR}; counter measurements are invalid`, findings: Array.map(low, Struct.get('name')) }, file)),
                 }),
             ),
             Effect.map(

@@ -11,8 +11,8 @@ import { Release } from '#/release';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const NpmManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, publishConfig: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }));
-const NpmVersions = Schema.fromJsonString(Schema.Union([Schema.String, Schema.Array(Schema.String)]));
+const decodeNpmManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, publishConfig: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })));
+const decodeNpmVersions = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Schema.String, Schema.Array(Schema.String)])));
 const npmNotFound = Schema.decodeUnknownOption(Schema.Struct({ stdout: Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.Literal('E404') }) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,7 +21,7 @@ const substitute = (values: Record.ReadonlyRecord<string, string>) => (template:
 
 const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: string, configured: Record.ReadonlyRecord<string, unknown>) {
     const fs = yield* FileSystem.FileSystem;
-    const { name, publishConfig } = yield* fs.readFileString(manifest).pipe(Effect.flatMap(Schema.decodeEffect(NpmManifest)));
+    const { name, publishConfig } = yield* fs.readFileString(manifest).pipe(Effect.flatMap(decodeNpmManifest));
     const registryKey = Option.fromNullishOr(getPackageScope(name)).pipe(
         Option.map((scope) => `${scope}:registry`),
         Option.getOrElse(() => 'registry'),
@@ -34,7 +34,7 @@ const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: s
         try: () => packageRegistryView(name, version, ['version', '--json', ...registry], { forceNpm: true }),
         catch: (cause) => new Cause.UnknownError(cause, `${name}@${version}: npm registry lookup failed`),
     }).pipe(
-        Effect.flatMap(Schema.decodeEffect(NpmVersions)),
+        Effect.flatMap(decodeNpmVersions),
         Effect.map((versions) => ({ currentVersion: Array.ensure(versions).find((found) => found === version) ?? null, logText: `npm registry for ${name}` })),
         Effect.catchIf(
             (error) => Predicate.isTagged(error, 'UnknownError') && Option.isSome(npmNotFound(error.cause)),

@@ -29,22 +29,25 @@ const Export = Schema.fromJsonString(
     }),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const entry = ({ command, name = command, measurements }: (typeof Export.Type)['results'][number]) => {
-    const series = Record.map(METRICS, ({ scale }, key) => measurements.flatMap((row) => Array.fromNullishOr(row[key]?.value).map((value) => value * scale)));
-    const findings = [...measurements.flatMap(({ exit_code }, index) => (exit_code === 0 ? [] : [`run ${index + 1} exited with ${exit_code ?? 'a signal'}`])), ...Record.keys(Record.filter(series, ({ length }) => length > 0 && length < measurements.length)).map((key) => `${key} is missing from some runs`)];
-    return {
-        name,
-        metrics: Record.fromEntries(Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples }] as const] : []))),
-        ...(findings.length > 0 && { error: findings.join('; ') }),
-    };
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Hyperfine = {
-    entries: (text: string, subject: string) => NxWorkspace.decode(Export, subject)(text).pipe(Effect.flatMap(({ results }) => NxWorkspace.decode(Suite.fields.benchmarks, subject)(results.map(entry)))),
+    entries: (text: string, subject: string) =>
+        NxWorkspace.decode(Export, subject)(text).pipe(
+            Effect.flatMap(({ results }) =>
+                NxWorkspace.decode(Suite.fields.benchmarks, subject)(
+                    results.map(({ command, name = command, measurements }) => {
+                        const series = Record.map(METRICS, ({ scale }, key) => measurements.flatMap((row) => Array.fromNullishOr(row[key]?.value).map((value) => value * scale)));
+                        const findings = [...measurements.flatMap(({ exit_code }, index) => (exit_code === 0 ? [] : [`run ${index + 1} exited with ${exit_code ?? 'a signal'}`])), ...Record.keys(Record.filter(series, ({ length }) => length > 0 && length < measurements.length)).map((key) => `${key} is missing from some runs`)];
+                        return {
+                            name,
+                            metrics: Record.fromEntries(Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples }] as const] : []))),
+                            ...(findings.length > 0 && { error: findings.join('; ') }),
+                        };
+                    }),
+                ),
+            ),
+        ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

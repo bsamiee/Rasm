@@ -9,8 +9,8 @@ import type { InlineConfig, Plugin, resolveConfig, resolveEnvPrefix } from 'vite
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Builds = Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String }));
-const Declared = Schema.Struct({ inputs: Schema.optionalKey(Schema.Array(Schema.Unknown)), readySignal: Schema.optionalKey(Schema.Boolean) });
+const decodeBuilds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ BUILD_OUTPUT_ROOT: Schema.String })));
+const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema.Unknown.pipe(Schema.Array, Schema.optionalKey), readySignal: Schema.optionalKey(Schema.Boolean) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
     const declare = (resolved: typeof config) =>
         Effect.forEach(
             resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
-            Schema.decodeUnknownEffect(Declared),
+            (input) => decodeDeclared(input),
         );
     const declared = yield* declare(config);
     const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
@@ -103,7 +103,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
     const reached = edges();
     const emitted = yield* Effect.forEach(Array.dedupe(reached.filter(([, specifier]) => specifier === '@cloudflare/build-output-utils').map(([url]) => url)), (url) => Effect.tryPromise({ try: (): Promise<unknown> => import(url), catch: (cause) => new Cause.UnknownError(cause, `Failed to import ${url}`) }), {
         concurrency: 'unbounded',
-    }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Builds)));
+    }).pipe(Effect.flatMap(decodeBuilds));
     const readEnv = (resolved: typeof config) => {
         const directory = resolved.envDir === false ? undefined : resolved.envDir;
         return {

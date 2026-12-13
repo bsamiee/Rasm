@@ -63,15 +63,6 @@ const native = Effect.fnUntraced(function* () {
     };
 });
 
-const files = (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted()));
-
-const stage = Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
-    const fs = yield* FileSystem.FileSystem;
-    const folder = yield* fs.makeTempDirectoryScoped();
-    yield* Effect.forEach(entries, ([at, source]) => Effect.andThen(fs.makeDirectory(dirname(join(folder, at)), { recursive: true }), fs.copyFile(source, join(folder, at))), { concurrency: 'unbounded', discard: true });
-    return folder;
-});
-
 const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
     const fs = yield* FileSystem.FileSystem;
     const invalid = (description: string) => PlatformError.badArgument({ module: 'FileSystem', method: 'install', description });
@@ -166,7 +157,15 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const install = Object.assign(replace, { files, stage });
+const install = Object.assign(replace, {
+    files: (root: string) => FileSystem.FileSystem.use((fs) => fs.glob(FILES, { root })).pipe(Effect.map((found) => found.toSorted())),
+    stage: Effect.fnUntraced(function* (entries: Iterable<readonly [entry: string, source: string]>) {
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped();
+        yield* Effect.forEach(entries, ([at, source]) => Effect.andThen(fs.makeDirectory(dirname(join(folder, at)), { recursive: true }), fs.copyFile(source, join(folder, at))), { concurrency: 'unbounded', discard: true });
+        return folder;
+    }),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

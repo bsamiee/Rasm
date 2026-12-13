@@ -6,7 +6,7 @@ import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Effect, FileSystem, Option, type Path, Struct } from 'effect';
+import { Array, Effect, type FileSystem, Option, type Path, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { Workspace } from '#/workspace';
 

@@ -21,6 +21,8 @@ const BaseState = Schema.Literals(Struct.keys(BASE));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeBaseState = Schema.decodeUnknownOption(BaseState);
+
 const numbers = (array: PDFObject): ReadonlySet<number> => new Set(PdfObject.elements(array).map((item) => item.asIndirect()));
 
 const restore = (target: PDFObject, held: PDFObject): void => {
@@ -34,7 +36,7 @@ const restore = (target: PDFObject, held: PDFObject): void => {
 const configuration = (dictionary: PDFObject) => {
     const shown = numbers(dictionary.get('ON'));
     const hidden = numbers(dictionary.get('OFF'));
-    const base = Option.match(Schema.decodeUnknownOption(BaseState)(dictionary.get('BaseState').asName()), { onNone: () => BASE.ON, onSome: (state) => BASE[state] });
+    const base = Option.match(decodeBaseState(dictionary.get('BaseState').asName()), { onNone: () => BASE.ON, onSome: (state) => BASE[state] });
     return { base, off: (group: PDFObject): boolean => hidden.has(group.asIndirect()) || (!shown.has(group.asIndirect()) && Option.getOrElse(base, Function.constFalse)) };
 };
 

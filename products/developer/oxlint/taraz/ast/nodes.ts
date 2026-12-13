@@ -77,6 +77,17 @@ const Nodes = {
     is,
     isCallable: is('ArrowFunctionExpression', 'FunctionDeclaration', 'FunctionExpression'),
     isClass: is('ClassDeclaration', 'ClassExpression'),
+    isMainGuard: (node: ESTree.Node): boolean =>
+        node.type === 'IfStatement' &&
+        node.parent.type === 'Program' &&
+        node.alternate === null &&
+        node.test.type === 'MemberExpression' &&
+        !node.test.computed &&
+        node.test.property.type === 'Identifier' &&
+        node.test.property.name === 'main' &&
+        node.test.object.type === 'MetaProperty' &&
+        node.test.object.meta.name === 'import' &&
+        node.test.object.property.name === 'meta',
     isLiteral: (node: ESTree.Node | null | undefined, value: string | number | boolean): boolean => node?.type === 'Literal' && node.value === value,
     isUndefined: (node: ESTree.Node | null | undefined): boolean => node?.type === 'Identifier' && node.name === 'undefined',
     isParenthesized: (sourceCode: SourceCode, node: ESTree.Node): boolean => {

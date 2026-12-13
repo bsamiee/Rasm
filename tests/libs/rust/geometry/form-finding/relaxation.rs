@@ -9,7 +9,6 @@ use rasm_form_finding::relaxation::{Member, Response};
 use rasm_form_finding::{Network, Node, densities, relaxation};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, GroundedNet, grounded_network};
 

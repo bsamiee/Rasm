@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Server } from '@rasm/mcp/server';
+import { Server, toolkitLayer } from '@rasm/mcp/server';
 import { Array, Effect, Layer, Number, Record, Ref, Schema, Struct } from 'effect';
 import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
@@ -113,7 +113,7 @@ describe('tool calls through the server', () => {
         'names the invalid value in the union member whose fields match, without invoking the tool',
         Effect.fnUntraced(function* () {
             const calls = yield* Ref.make(0);
-            const { client } = yield* Fixtures.connected(Server.toolkit(Choice).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
+            const { client } = yield* Fixtures.connected(toolkitLayer(Choice).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
             const accepted = yield* client.callTool({ name: 'choice', arguments: { item: { label: 'chosen', count: 7 } } });
             const [leading, body] = Fixtures.lines(accepted);
             const handle = yield* Effect.fromOption(Fixtures.issued(leading));

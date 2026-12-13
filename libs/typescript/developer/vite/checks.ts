@@ -2,7 +2,7 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { Array, Effect, FileSystem, Function, Match, Option, Predicate, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Function, Match, Predicate, Schema, String } from 'effect';
 import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,7 +12,7 @@ const LOCAL_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULA
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString }));
+const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -20,14 +20,16 @@ const checks = (): Plugin => ({
     name: '@rasm/vite/checks',
     sharedDuringBuild: true,
     config: ({ root, cacheDir }) =>
-        Effect.gen(function* () {
-            const at = resolve(...Array.fromNullishOr(root));
-            const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(join(at, 'package.json'))));
-            const { name } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(Effect.flatMap(Schema.decodeEffect(PackageManifest)));
-            return { cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', name) };
-        }).pipe(
-            Effect.when(Effect.succeed(cacheDir === undefined)),
-            Effect.map((cache) => ({ ...Option.getOrElse(cache, () => ({})), build: { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } } })),
+        (cacheDir === undefined
+            ? Effect.gen(function* () {
+                  const at = resolve(...Array.fromNullishOr(root));
+                  const manifest = yield* Effect.fromNullishOr(findPackageJSON(pathToFileURL(join(at, 'package.json'))));
+                  const { name } = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(manifest)).pipe(Effect.flatMap(decodeManifest));
+                  return { cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', name) };
+              })
+            : Effect.undefined
+        ).pipe(
+            Effect.map((cache) => ({ ...cache, build: { rolldownOptions: { checks: { circularDependency: true, bundlerTimings: false }, experimental: { lazyBarrel: true, importAttributes: true } } } })),
             Effect.provide(layer),
             Effect.runPromise,
         ),

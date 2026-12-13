@@ -102,21 +102,23 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
             }),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make).pipe(
-        Layer.provideMerge(
-            Layer.effect(
-                Shell,
-                Effect.gen(function* () {
-                    const [engine, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
-                    const module = yield* Effect.flatMap(fs.readFile(path.join(engine.plugin.root, Mod.parser)), engine.compile);
-                    return yield* Shell.make({ processor: getProcessor(module) });
-                }),
-            ),
+}) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const bashLayer = Layer.effect(Bash, Bash.make).pipe(
+    Layer.provideMerge(
+        Layer.effect(
+            Shell,
+            Effect.gen(function* () {
+                const [engine, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
+                const module = yield* Effect.flatMap(fs.readFile(path.join(engine.plugin.root, Mod.parser)), engine.compile);
+                return yield* Shell.make({ processor: getProcessor(module) });
+            }),
         ),
-    );
-}
+    ),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Bash };
+export { Bash, bashLayer };

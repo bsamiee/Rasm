@@ -18,6 +18,10 @@ const ExitStatus = Schema.Struct({ name: Schema.Literal('ExitStatus'), status: S
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeExitStatus = Schema.decodeUnknownOption(ExitStatus);
+const decodeDump = Schema.decodeEffect(Dump);
+const decodeLinearization = Schema.decodeUnknownOption(Linearization);
+
 const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof ARGV; readonly arguments: readonly string[]; readonly input: Uint8Array }) {
     const argv = ARGV[job.mode](job.arguments);
     const subject = job.arguments.join(' ');
@@ -47,7 +51,7 @@ const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof 
             return { output, stdout: lines.stdout, stderr: lines.stderr, code };
         },
         catch: (cause) =>
-            Option.match(Schema.decodeUnknownOption(ExitStatus)(cause), {
+            Option.match(decodeExitStatus(cause), {
                 onNone: () => PdfError.of({ _tag: 'Engine', engine: 'qpdf' }, subject, cause),
                 onSome: ({ status }) => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code: status }, subject, lines.stderr),
             }),
@@ -69,10 +73,10 @@ const Qpdf = {
         );
         const linearized = yield* dumped.code === EXIT.Errors
             ? Effect.succeed(false)
-            : Schema.decodeEffect(Dump)(dumped.stdout.join('\n')).pipe(
+            : decodeDump(dumped.stdout.join('\n')).pipe(
                   Effect.mapBoth({
                       onFailure: PdfError.from({ _tag: 'Engine', engine: 'qpdf' }, '--json'),
-                      onSuccess: ({ qpdf: [, objects] }) => Record.values(objects).some((object) => Option.exists(Schema.decodeUnknownOption(Linearization)(object), ({ value }) => value['/L'] === bytes.length)),
+                      onSuccess: ({ qpdf: [, objects] }) => Record.values(objects).some((object) => Option.exists(decodeLinearization(object), ({ value }) => value['/L'] === bytes.length)),
                   }),
               );
         return { status, linearized, messages: [...checked.stdout, ...checked.stderr] };

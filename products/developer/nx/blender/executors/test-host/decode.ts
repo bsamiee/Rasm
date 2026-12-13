@@ -39,7 +39,7 @@ const MetricsJson = Schema.fromJsonString(Schema.Struct({ cycles_log: Schema.Arr
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const metricSeries = <S extends object>(rows: readonly Record.ReadonlyRecord<string, number | null | undefined>[], metrics: Record.ReadonlyRecord<string, S>) =>
+const metricSeries = <K extends string, S extends object>(rows: readonly Partial<Record.ReadonlyRecord<NoInfer<K>, number | null>>[], metrics: Record.ReadonlyRecord<K, S>) =>
     Record.fromEntries(
         Array.filterMap(Record.toEntries(metrics), ([key, spec]) => {
             const samples = rows.flatMap((row) => Array.fromNullishOr(row[key]));

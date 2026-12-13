@@ -66,7 +66,7 @@ describe('@rasm/vector', () => {
         const rows = Array.map(
             Array.make({ size: '400 polygon edges', expected: [-100, -100, 200, 200], path: Path.fromPolygons([Array.makeBy(400, (index) => Point.polar((2 * Math.PI * index) / 400, 100))]) }, { size: '500 plan rooms', expected: [-2, 0, 698, 436], path: Schema.decodeSync(Path.Svg)(plan(500)) }),
             ({ size, expected, path }) => {
-                const length = PathMeasure.of(path).length;
+                const { length } = PathMeasure.of(path);
                 return [
                     BenchmarkCase.sync(bench, `path.bounds ${size}`, { work: () => bounds(path), validate: (box) => assert.isTrue(boxValues(box).every((value, index) => close(value, Array.getUnsafe(expected, index)))), fingerprint: boxValues }),
                     BenchmarkCase.sync(bench, `path.transform ${size}`, {

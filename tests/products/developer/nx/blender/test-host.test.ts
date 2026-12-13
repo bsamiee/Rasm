@@ -20,7 +20,7 @@ vi.mock(import('node:process'), async (actual) => ({
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
-const SETTINGS = { outputPath: '.artifacts/blender/{projectName}', testSupport: 'tests/support/python/blender_host', artifactsPath: '.artifacts/blender', suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true } } };
+const SETTINGS = { outputPath: '.artifacts/blender/{projectName}', testSupport: 'tests/support/python/blender_host', artifactsPath: '.artifacts/blender', suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } } };
 
 const MANIFEST = (id: string, version: string, extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 

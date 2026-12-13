@@ -267,14 +267,16 @@ impl DeveloperTools {
                 match TcpStream::connect(address).await {
                     Ok(stream) => Ok((stream, owned.as_ref().map_or(Boot::Running, |_| Boot::Started))),
                     Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
-                        let bundle = NSString::from_str(BUNDLE);
-                        let starting = NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty().then(|| Self::launch(&bundle)).transpose()?;
+                        let starting = {
+                            let bundle = NSString::from_str(BUNDLE);
+                            NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).is_empty().then(|| Self::launch(&bundle)).transpose()?
+                        };
                         OptionFuture::from(starting).await.transpose()?.map(Arc::new).into_iter().for_each(|app| {
                             *launched = Arc::downgrade(&app);
                             *owned = Some(app);
                         });
                         let attempts = IntervalStream::new(time::interval(Duration::from_millis(100))).then(|_| TcpStream::connect(address));
-                        let settled = |attempt: &io::Result<TcpStream>| ready(!matches!(attempt, Err(error) if error.kind() == io::ErrorKind::ConnectionRefused));
+                        let settled = |attempt: &io::Result<TcpStream>| ready(!matches!(attempt, Err(refused) if refused.kind() == io::ErrorKind::ConnectionRefused));
                         let connected = pin!(attempts.filter(settled)).next().await.ok_or(UxpError::Closed)?;
                         Ok((connected?, Boot::Started))
                     }
@@ -296,9 +298,11 @@ impl DeveloperTools {
         let (notify, opened) = oneshot::channel();
         let notify = Mutex::new(Some(notify));
         let completed = RcBlock::new(move |application: *mut NSRunningApplication, error: *mut NSError| {
-            let retained = unsafe { Retained::retain(application) }.map(|app| DropGuard::new(app, |app: Retained<NSRunningApplication>| {
-                app.terminate();
-            }));
+            let retained = unsafe { Retained::retain(application) }.map(|app| {
+                DropGuard::new(app, |app: Retained<NSRunningApplication>| {
+                    app.terminate();
+                })
+            });
             let result = retained.ok_or_else(|| UxpError::Unstarted { source: unsafe { Retained::retain(error) } });
             drop(notify.replace(None).map(|notify| notify.send(result)));
         });
@@ -405,8 +409,7 @@ fn request(method: &str, params: &Value) -> Message { text(&json!({ "id": RELAY,
 pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &TaskTracker, tools: &DeveloperTools) -> Result<SocketAddr, UxpError> {
     let entry = script_host(target);
     let (action, wanted, fields) = match &entry {
-        Entry::Script { app, folder, name } =>
-            ("runScript", vec![(*app).to_owned()], json!({ "params": { "provider": { "type": "disk", "path": folder }, "fileName": name, "userArgs": [] } })),
+        Entry::Script { app, folder, name } => ("runScript", vec![(*app).to_owned()], json!({ "params": { "provider": { "type": "disk", "path": folder }, "fileName": name, "userArgs": [] } })),
         Entry::Plugin => {
             let path = target.join("manifest.json");
             let Manifest { host } = decode(path.as_str(), &fs_err::tokio::read_to_string(&path).await?)?;
@@ -432,7 +435,7 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                 Ok((service, plugin_session_id))
             })
             .await?;
-            let mut host = answered(service.inspect(&session)).await?;
+            let mut runtime_socket = answered(service.inspect(&session)).await?;
             let reload = CancellationToken::new();
             let running = async {
                 let (enable, release) = (request("Debugger.enable", &json!({})), request("Runtime.runIfWaitingForDebugger", &json!({})));
@@ -441,96 +444,93 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                     Entry::Plugin => (vec![release, enable, instrumented], Some(&reload)),
                     Entry::Script { .. } => (vec![enable, release], None),
                 };
-                answered(async { Ok(host.send_all(&mut stream::iter(start).map(Ok)).await?) }).await?;
-                match opened.take().and_then(|ready| ready.send(Ok(())).ok()) {
-                    None => Ok(()),
-                    Some(()) => {
-                        let serving = async {
-                            match reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await {
-                                Some(closed) => closed,
-                                None => {
-                                    let Loaded { plugin_session_id } = answered(service.request("reload", json!({ "pluginSessionId": session.as_str() }))).await?;
-                                    session = plugin_session_id;
-                                    frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await
-                                }
+                answered(async { Ok(runtime_socket.send_all(&mut stream::iter(start).map(Ok)).await?) }).await?;
+                if opened.take().is_some_and(|ready| ready.send(Ok(())).is_ok()) {
+                    let serving = async {
+                        match reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await {
+                            Some(closed) => closed,
+                            None => {
+                                let Loaded { plugin_session_id } = answered(service.request("reload", json!({ "pluginSessionId": session.as_str() }))).await?;
+                                session = plugin_session_id;
+                                frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await
                             }
-                        };
-                        let relaying = async {
-                            let debugger = answered(async {
-                                let (stream, _) = listener.accept().await?;
-                                Ok(accept_async(stream).await?)
-                            })
-                            .await?;
-                            let ((host_sink, host_source), (debugger_sink, debugger_source)) = ((&mut host).split::<Message>(), debugger.split::<Message>());
-                            let ended = || stream::iter([Ok(None)]);
-                            let heard = stream::select(
-                                texts(host_source).map_ok(|message| Some(Either::Left(message))).chain(ended()),
-                                texts(debugger_source).map_ok(|message| Some(Either::Right(message))).chain(ended()),
-                            );
-                            let heard = heard.try_take_while(|message| ready(Ok(message.is_some()))).try_filter_map(|message| ready(Ok(message)));
-                            let relayed = heard.try_fold((Run::Held(Vec::new()), false, host_sink, debugger_sink), async |(run, entered, mut host, mut debugger), message| {
-                                match message {
-                                    Either::Left(message) => {
-                                        let inspected = decode::<Inspected>("DevTools protocol message", &message)?;
-                                        let entered = entered || matches!(inspected, Inspected { method: Method::Paused, params: Params { reason: Reason::Instrumentation }, .. });
-                                        let run = match (run, inspected) {
-                                            (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { id: Some(RELAY), .. }) | (run @ Run::Replaced, Inspected { method: Method::Resumed, .. }) => run,
-                                            (Run::Held(events), Inspected { method: Method::ScriptParsed | Method::Paused | Method::Resumed, .. }) => Run::Held(events.into_iter().chain([message]).collect()),
-                                            (Run::Replaced, Inspected { method: Method::Paused, .. }) => {
-                                                host.send(request("Debugger.resume", &json!({}))).await?;
-                                                Run::Replaced
-                                            }
-                                            (Run::Replaced, Inspected { method: Method::ExecutionContextDestroyed, .. }) => Run::Debugged,
-                                            (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { .. }) => {
-                                                debugger.send(Message::Text(message)).await?;
-                                                run
-                                            }
-                                        };
-                                        Ok((run, entered, host, debugger))
-                                    }
-                                    Either::Right(message) => match decode::<Inspected>("DevTools protocol message", &message)? {
-                                        Inspected { id, method: Method::RunIfWaitingForDebugger, .. } => {
-                                            debugger.send(text(&json!({ "id": id, "result": {} }))).await?;
-                                            let run = match (run, reloading.filter(|_| !entered)) {
-                                                (Run::Held(_), Some(reload)) => {
-                                                    host.send(request("Debugger.resume", &json!({}))).await?;
-                                                    reload.cancel();
-                                                    Run::Replaced
-                                                }
-                                                (Run::Held(events), None) => {
-                                                    debugger.send_all(&mut stream::iter(events).map(|event| Ok(Message::Text(event)))).await?;
-                                                    Run::Debugged
-                                                }
-                                                (Run::Replaced | Run::Debugged, _) => Run::Debugged,
-                                            };
-                                            Ok((run, entered, host, debugger))
-                                        }
-                                        Inspected { .. } => {
-                                            host.send(Message::Text(message)).await?;
-                                            Ok((run, entered, host, debugger))
-                                        }
-                                    },
-                                }
-                            });
-                            relayed.await.map(drop)
-                        };
-                        tokio::select! {
-                            ended = relaying => ended,
-                            closed = serving => closed,
                         }
+                    };
+                    let relaying = async {
+                        let debugger_socket = answered(async {
+                            let (stream, _) = listener.accept().await?;
+                            Ok(accept_async(stream).await?)
+                        })
+                        .await?;
+                        let ((host_sink, host_source), (debugger_sink, debugger_source)) = ((&mut runtime_socket).split::<Message>(), debugger_socket.split::<Message>());
+                        let ended = || stream::iter([Ok(None)]);
+                        let heard = stream::select(
+                            texts(host_source).map_ok(|message| Some(Either::Left(message))).chain(ended()),
+                            texts(debugger_source).map_ok(|message| Some(Either::Right(message))).chain(ended()),
+                        );
+                        let heard = heard.try_take_while(|message| ready(Ok(message.is_some()))).try_filter_map(|message| ready(Ok(message)));
+                        let relayed = heard.try_fold((Run::Held(Vec::new()), false, host_sink, debugger_sink), async |(run, entered, mut host, mut debugger), message| match message {
+                            Either::Left(message) => {
+                                let inspected = decode::<Inspected>("DevTools protocol message", &message)?;
+                                let entered = entered || matches!(inspected, Inspected { method: Method::Paused, params: Params { reason: Reason::Instrumentation }, .. });
+                                let run = match (run, inspected) {
+                                    (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { id: Some(RELAY), .. }) | (run @ Run::Replaced, Inspected { method: Method::Resumed, .. }) => run,
+                                    (Run::Held(events), Inspected { method: Method::ScriptParsed | Method::Paused | Method::Resumed, .. }) => Run::Held(events.into_iter().chain([message]).collect()),
+                                    (Run::Replaced, Inspected { method: Method::Paused, .. }) => {
+                                        host.send(request("Debugger.resume", &json!({}))).await?;
+                                        Run::Replaced
+                                    }
+                                    (Run::Replaced, Inspected { method: Method::ExecutionContextDestroyed, .. }) => Run::Debugged,
+                                    (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { .. }) => {
+                                        debugger.send(Message::Text(message)).await?;
+                                        run
+                                    }
+                                };
+                                Ok((run, entered, host, debugger))
+                            }
+                            Either::Right(message) => match decode::<Inspected>("DevTools protocol message", &message)? {
+                                Inspected { id, method: Method::RunIfWaitingForDebugger, .. } => {
+                                    debugger.send(text(&json!({ "id": id, "result": {} }))).await?;
+                                    let run = match (run, reloading.filter(|_| !entered)) {
+                                        (Run::Held(_), Some(restart)) => {
+                                            host.send(request("Debugger.resume", &json!({}))).await?;
+                                            restart.cancel();
+                                            Run::Replaced
+                                        }
+                                        (Run::Held(events), None) => {
+                                            debugger.send_all(&mut stream::iter(events).map(|event| Ok(Message::Text(event)))).await?;
+                                            Run::Debugged
+                                        }
+                                        (Run::Replaced | Run::Debugged, _) => Run::Debugged,
+                                    };
+                                    Ok((run, entered, host, debugger))
+                                }
+                                Inspected { .. } => {
+                                    host.send(Message::Text(message)).await?;
+                                    Ok((run, entered, host, debugger))
+                                }
+                            },
+                        });
+                        relayed.await.map(drop)
+                    };
+                    tokio::select! {
+                        ended = relaying => ended,
+                        closed = serving => closed,
                     }
+                } else {
+                    Ok(())
                 }
             }
             .await;
-            OptionFuture::from((!host.is_terminated()).then(|| {
+            OptionFuture::from((!runtime_socket.is_terminated()).then(|| {
                 answered(async move {
                     const DISABLE: i32 = RELAY - 1;
-                    host.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
-                    let answers =
-                        texts(&mut host).try_filter_map(|message| ready(decode::<Inspected>("DevTools protocol message", &message).map(|answer| (answer.id == Some(DISABLE)).then_some(answer))));
+                    runtime_socket.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
+                    let answers = texts(&mut runtime_socket)
+                        .try_filter_map(|message| ready(decode::<Inspected>("DevTools protocol message", &message).map(|answer| (answer.id == Some(DISABLE)).then_some(answer))));
                     let answer = pin!(answers).try_next().await?.ok_or(UxpError::Closed)?;
                     answer.error.map_or(Ok(()), |error| Err(UxpError::Disable { message: error.message }))?;
-                    Ok(host.close(None).await?)
+                    Ok(runtime_socket.close(None).await?)
                 })
             }))
             .await
@@ -546,10 +546,7 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
         #[cfg(target_os = "macos")]
         tools.close(owned).await;
         match (run, opened) {
-            (Err(error), Some(ready)) => match ready.send(Err(error)) {
-                Err(Err(error)) => report(error),
-                Ok(()) | Err(Ok(())) => (),
-            },
+            (Err(error), Some(ready)) => ready.send(Err(error)).err().and_then(Result::err).into_iter().for_each(report),
             (Err(error), None) => report(error),
             (Ok(()), _) => (),
         }

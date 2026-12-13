@@ -136,7 +136,7 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         let proxies = proxies.clone();
         move || Vec::from_iter(proxies.iter().filter_map(|(_, proxy)| proxy.status().launch.pid).chain([process::id()]))
     };
-    let daemon = Arc::new(Daemon {
+    let service = Arc::new(Daemon {
         bound: listeners.first().0,
         home,
         idle: idle.map_or(IDLE, |idle| IdleTimeout { ratio: 0, floor: idle, ceiling: idle }),
@@ -155,9 +155,9 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         tasks: TaskTracker::new(),
     });
     let drain = async {
-        daemon.stopping.cancel();
-        daemon.tasks.close();
-        daemon.tasks.wait().await;
+        service.stopping.cancel();
+        service.tasks.close();
+        service.tasks.wait().await;
     };
     let router = |closing: CancellationToken| {
         let snapshot = async |State(daemon): State<Arc<Daemon>>| {
@@ -184,7 +184,7 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
             let method = request.method().clone();
             let response = proxy.http.handle(request).await.map(Body::new);
             let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
-            OptionFuture::from(refused.then(|| async {
+            OptionFuture::from(refused.then_some(async {
                 daemon.proxies.invalidate(&command).await;
                 proxy.stopping.cancel();
             }))
@@ -194,13 +194,13 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
                 _ => response,
             }
         };
-        Router::new().route("/", get(snapshot)).fallback(forward).with_state(Arc::clone(&daemon))
+        Router::new().route("/", get(snapshot)).fallback(forward).with_state(Arc::clone(&service))
     };
     let round = async |()| {
-        daemon.requested.notified().await;
-        let servers = stream::iter(daemon.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
-        let ((), current) = tokio::join!(servers, Binary::read(daemon.build.path.clone()));
-        let replaced = current.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "executable unread")).is_ok_and(|current| current != daemon.build);
+        service.requested.notified().await;
+        let servers = stream::iter(service.proxies.iter()).for_each_concurrent(None, async |(_, proxy)| proxy.refresh().await);
+        let ((), current) = tokio::join!(servers, Binary::read(service.build.path.clone()));
+        let replaced = current.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), "executable unread")).is_ok_and(|current| current != service.build);
         replaced.then(|| tracing::info!("executable replaced, exiting for the service manager to start the new build"));
         replaced
     };

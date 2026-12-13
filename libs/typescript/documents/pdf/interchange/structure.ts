@@ -87,6 +87,13 @@ const Node = Schema.Union([Element, Content, Referenced]).pipe(Schema.toTaggedUn
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isName = Schema.is(Name);
+const isDictionary = Schema.is(Dictionary);
+const decodeReference = Schema.decodeUnknownOption(Reference);
+const decodeOwner = Schema.decodeUnknownOption(Owner);
+const tryEncodeRoleName = Schema.encodeOption(Role.Name);
+const encodeRoleName = Schema.encodeSync(Role.Name);
+
 const typed = Schema.decodeUnknownOption(Role.Name);
 
 const visited = (object: PDFObject, seen: HashSet.HashSet<number>): HashSet.HashSet<number> => (object.isIndirect() ? HashSet.add(seen, object.asIndirect()) : seen);
@@ -134,11 +141,11 @@ const written = (document: PDFDocument, item: Value): Written =>
             (array): Written => array.map((entry) => written(document, entry)),
         ),
         Match.when(
-            (entry: Value): entry is Name => Schema.is(Name)(entry),
+            (entry: Value): entry is Name => isName(entry),
             ({ name }): Written => document.newName(name),
         ),
         Match.when(
-            (entry: Value): entry is Dictionary => Schema.is(Dictionary)(entry),
+            (entry: Value): entry is Dictionary => isDictionary(entry),
             ({ entries }): Written => Record.map(entries, (entry) => written(document, entry)),
         ),
         Match.orElse((scalar): Written => scalar),
@@ -202,7 +209,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
     return Result.all({
         kids: Result.all(
             PdfObject.items(object.get('K')).map((node) =>
-                Match.value({ integer: node.isInteger(), reference: PdfObject.named(node.get('Type')).pipe(Option.flatMap(Schema.decodeUnknownOption(Reference)), Option.getOrUndefined), element: node.get('S').isName() && !HashSet.has(scope.seen, node.asIndirect()) }).pipe(
+                Match.value({ integer: node.isInteger(), reference: PdfObject.named(node.get('Type')).pipe(Option.flatMap(decodeReference), Option.getOrUndefined), element: node.get('S').isName() && !HashSet.has(scope.seen, node.asIndirect()) }).pipe(
                     Match.when({ integer: true }, () => references.MCR(tree, scope, node)),
                     Match.when({ reference: Match.defined }, ({ reference }) => references[reference](tree, scope, node)),
                     Match.when({ element: true }, () => Result.map(element(tree, scope, node), Option.some<Node>)),
@@ -216,7 +223,7 @@ const element = (tree: Tree, parent: Parent, object: PDFObject): Result.Result<E
                 .map((dictionary) => {
                     const owner = PdfObject.named(dictionary.get('O'));
                     return owner.pipe(
-                        Option.flatMap(Schema.decodeUnknownOption(Owner)),
+                        Option.flatMap(decodeOwner),
                         Option.map((decoded) => Attribute.make({ owner: decoded, values: Record.remove(Record.fromEntries(PdfObject.entries(dictionary).map(([key, item]) => [key, value(item, visited(dictionary, HashSet.empty()))])), 'O') })),
                         Result.fromOption(() => PdfError.of(MALFORMED, owner.pipe(Option.match({ onNone: () => 'structure attribute owner', onSome: (held) => `structure attribute owner ${held}` })))),
                     );
@@ -369,7 +376,7 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
         elements.flatMap(({ name, namespace, role: resolved }) =>
             resolved.pipe(
                 Option.filter(() => Option.isNone(typed(name))),
-                Option.flatMap(Schema.encodeOption(Role.Name)),
+                Option.flatMap(tryEncodeRoleName),
                 Option.map((target) => ({ name, namespace, target })),
                 Option.toArray,
             ),
@@ -543,7 +550,7 @@ const STEPS = new Map<string, Step>(
 const standard = (type: (typeof Role.cases.Standard.Type)['type']): Role => Role.cases.Standard.make({ type });
 
 const create = (kind: Role, kids: readonly Node[], { alt = Option.none(), attributes = [] }: Partial<Pick<Element, 'alt' | 'attributes'>> = {}): Element =>
-    Element.make({ ...Record.map(TEXTS, () => Option.none<string>()), namespace: Option.none(), role: Option.some(kind), name: Schema.encodeSync(Role.Name)(kind), alt, attributes, kids });
+    Element.make({ ...Record.map(TEXTS, () => Option.none<string>()), namespace: Option.none(), role: Option.some(kind), name: encodeRoleName(kind), alt, attributes, kids });
 
 const envelope = (lines: readonly (typeof Recognition.Line.Type)[]): Option.Option<Box> => Box.unionAll(lines.flatMap(({ words }) => words.map(({ quad }) => quad.bounds)));
 

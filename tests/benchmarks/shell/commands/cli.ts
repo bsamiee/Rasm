@@ -15,7 +15,6 @@ runMain(
         project: import.meta.dirname,
         suites: ['startup', 'ci'],
         modes: { default: 'gated', update: 'update', profile: 'diagnostic', smoke: 'diagnostic' },
-        thresholds: { alpha: 0.05 },
         measure: ({ workspace, suite, mode }) => suites[suite]({ workspace, mode, profiles: join(workspace, '.artifacts/bench/shell/profiles', suite) }),
     }).pipe(Effect.provide(layer)),
 );

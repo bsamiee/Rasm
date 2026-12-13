@@ -12,7 +12,7 @@ import { PdfError } from '@rasm/pdf/errors';
 import { Navigation } from '@rasm/pdf/interactive/navigation';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Box } from '@rasm/vector/primitives/box';
-import { Cause, Effect, Option, Record, Schema } from 'effect';
+import { Cause, Chunk, Effect, MutableRef, Option, Record, Schema } from 'effect';
 import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,15 +36,15 @@ const extractAllText = (bytes: Uint8Array) =>
 
 const runQpdf = (bytes: Uint8Array, args: readonly string[]) =>
     Effect.promise(async () => {
-        const stdout: string[] = [];
+        const stdout = MutableRef.make(Chunk.empty<string>());
         const qpdf = await createQpdf({
             print: (line) => {
-                stdout.push(line);
+                MutableRef.update(stdout, Chunk.append(line));
             },
         });
         qpdf.FS.writeFile('input.pdf', bytes);
         const code = qpdf.callMain(['input.pdf', ...args]);
-        return { code, stdout };
+        return { code, stdout: Chunk.toReadonlyArray(MutableRef.get(stdout)) };
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

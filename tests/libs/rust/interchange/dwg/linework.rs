@@ -20,7 +20,7 @@ use rasm_dwg::{CadError, Format, Reading, Refusal, read, write};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 use typed_floats::as_const;
-use typed_floats::tf64::{NonNaNFinite, PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::NonNaNFinite;
 use uom::ConstZero as _;
 use uom::si::f64::Angle;
 

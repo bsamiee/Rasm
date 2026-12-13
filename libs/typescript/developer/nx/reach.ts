@@ -1,4 +1,4 @@
-import { Array, Graph, Option } from 'effect';
+import { Array, Filter, Graph, Option } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ const Reach = <N>(nodes: readonly N[], edges: Iterable<readonly [source: N, targ
             .toArray(),
     });
     return {
-        reach: (start: Iterable<N>, direction: 'outgoing' | 'incoming' = 'outgoing'): readonly N[] => Array.fromIterable(graph.pipe(Graph.dfs({ start: Array.getSomes(Array.fromIterable(start).map(indexOf)), direction }), Graph.values)),
+        reach: (start: Iterable<N>, direction: 'outgoing' | 'incoming' = 'outgoing'): readonly N[] => Array.fromIterable(graph.pipe(Graph.dfs({ start: Array.filterMap(start, Filter.fromPredicateOption(indexOf)), direction }), Graph.values)),
         topo: (): readonly N[] => Array.fromIterable(graph.pipe(Graph.topo(), Graph.values)),
     };
 };

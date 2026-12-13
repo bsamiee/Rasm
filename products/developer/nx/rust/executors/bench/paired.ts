@@ -13,13 +13,18 @@ const PAIRED_SAMPLES = 500;
 
 const Artifact = Schema.fromJsonString(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), target: Schema.Struct({ kind: Schema.Array(Schema.String) }), executable: Schema.NonEmptyString }));
 const Measurement = Schema.Tuple([Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), Schema.Finite.check(Schema.isGreaterThan(0))]);
+const decodeArtifact = Schema.decodeOption(Artifact);
+const decodeMeasurements = Csv.decodeSchemaString(Measurement)();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const build = (command: readonly [string, ...string[]], cwd: string) =>
     run([...command, '--no-run', '--message-format=json'], { cwd, stderr: 'inherit' }).pipe(
         Effect.flatMap(({ stdout }) =>
-            Effect.fromOption(Array.findFirst(Array.getSomes(stdout.split('\n').map((line) => Schema.decodeOption(Artifact)(line))), ({ target }) => target.kind.includes('bench')).pipe(Option.map(({ executable }) => executable)), () => NxError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, cwd)),
+            Effect.fromOption(
+                Array.findFirst(stdout.split('\n'), (line) => decodeArtifact(line).pipe(Option.filter(({ target }) => target.kind.includes('bench')), Option.map(({ executable }) => executable))),
+                () => NxError.of({ _tag: 'Missing', expected: 'Cargo benchmark executable' }, cwd),
+            ),
         ),
     );
 
@@ -42,9 +47,9 @@ const Paired = {
         yield* run([candidate, 'compare', baseline, '--samples', globalThis.String(PAIRED_SAMPLES), '--dump', folder], { cwd, stdout: 'inherit', stderr: 'inherit' });
         const pairs = yield* Effect.forEach(files, ({ name, file }) =>
             fs.readFileString(file).pipe(
-                Effect.flatMap((raw) => Stream.make(raw).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(Measurement)()), Stream.runCollect)),
+                Effect.flatMap((raw) => Stream.make(raw).pipe(Stream.pipeThroughChannel(decodeMeasurements), Stream.runCollect)),
                 Effect.filterOrFail(
-                    (rows): rows is Array.NonEmptyReadonlyArray<typeof Measurement.Type> => rows.length === PAIRED_SAMPLES && Array.isReadonlyArrayNonEmpty(rows),
+                    (rows): rows is Array.NonEmptyArray<typeof Measurement.Type> => rows.length === PAIRED_SAMPLES && Array.isArrayNonEmpty(rows),
                     ({ length }) => NxError.of({ _tag: 'Mismatch', field: 'paired sample count', expected: globalThis.String(PAIRED_SAMPLES), actual: globalThis.String(length) }, file),
                 ),
                 Effect.map(

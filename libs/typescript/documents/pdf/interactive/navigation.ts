@@ -50,6 +50,9 @@ class Link extends Schema.Opaque<Link>()(Schema.Struct({ bounds: Box, target: Sc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeView = Schema.decodeUnknownOption(View);
+const decodeRanges = Schema.decodeEffect(Ranges);
+
 const finite = (value: number): Option.Option<number> => Option.liftPredicate(value, Number.Number.isFinite);
 
 const coordinates = View.match({
@@ -76,7 +79,7 @@ const destination = (document: PDFDocument, link: string): Option.Option<typeof 
             const { type, page, x, y, width, height, zoom } = document.resolveLinkDestination(link);
             return Option.liftPredicate(page, Number.isGreaterThanOrEqualTo(0)).pipe(
                 Option.flatMap((resolved) =>
-                    Schema.decodeUnknownOption(View)({
+                    decodeView({
                         _tag: type,
                         ...finite(x).pipe(
                             Option.map((left) => ({ left })),
@@ -192,7 +195,7 @@ const Navigation = {
         });
     }),
     setLabels: Effect.fn('Navigation.setLabels')(function* (document: PDFDocument, ranges: readonly Range[]) {
-        const decoded = yield* Schema.decodeEffect(Ranges)(ranges);
+        const decoded = yield* decodeRanges(ranges);
         yield* Document.ensurePages(
             document,
             decoded.map(({ start }) => start),

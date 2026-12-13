@@ -12,7 +12,7 @@ use rasm_drafting::{Annotation, DraftingError, Frame, Geometry, Label, Lookup, N
 use rasm_drawing::{Element, Placement, Text};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::PositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 

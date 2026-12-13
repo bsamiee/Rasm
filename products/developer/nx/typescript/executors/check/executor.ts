@@ -75,11 +75,6 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                         const startTime = yield* Clock.currentTimeMillis;
                         const owned = resolve(context.root, project.data.root);
                         const passthrough = Struct.keys(CheckOptions.fields).filter((tool) => options[tool] !== undefined).length === 1 ? options.__unparsed__ : [];
-                        const spawned = ({ command, cwd, env = {} }: { readonly command: Array.NonEmptyReadonlyArray<string>; readonly cwd: string; readonly env?: Record.ReadonlyRecord<string, string> }) =>
-                            run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...env } }).pipe(
-                                Effect.catchTag('ExitError', Effect.succeed),
-                                Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
-                            );
                         const tarballs = yield* Option.fromUndefinedOr(options.publint).pipe(
                             Option.map(({ tarballs: folder }) => resolve(context.root, folder)),
                             Option.map((folder) => fs.glob('*.tgz', { root: folder }).pipe(Effect.map(Array.map((file) => join(folder, file))))),
@@ -93,7 +88,16 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                             Array.fromNullishOr(options.stylelint).map(({ command, cwd, env }) => ({ command, cwd: resolve(context.root, cwd ?? '.'), ...(env !== undefined && { env }) })),
                             Array.fromNullishOr(options.jscpd).map(({ config }) => ({ command: ['jscpd', '--config', config, '.'] as const, cwd: context.root })),
                         ];
-                        const outcomes = yield* Effect.forEach(lanes, (lane) => Effect.forEach(lane, spawned), { concurrency: 'unbounded' });
+                        const outcomes = yield* Effect.forEach(
+                            lanes,
+                            (lane) => Effect.forEach(lane, ({ command, cwd, ...options }) =>
+                                run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...('env' in options ? options.env : {}) } }).pipe(
+                                    Effect.catchTag('ExitError', Effect.succeed),
+                                    Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
+                                ),
+                            ),
+                            { concurrency: 'unbounded' },
+                        );
                         return { outcomes: outcomes.flat(), startTime, endTime: yield* Clock.currentTimeMillis };
                     }),
                     { concurrency: availableParallelism() },

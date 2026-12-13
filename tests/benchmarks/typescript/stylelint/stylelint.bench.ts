@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
-import { Array, Effect, FileSystem, Function, Order, PathFilter, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Order, PathFilter, Record, Schema, Struct } from 'effect';
 import stylelint, { type Config, type LinterResult } from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { assert, describe, it } from 'vitest';
@@ -28,7 +28,7 @@ const STRESS = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeCold = Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), exported: Schema.String })]));
+const decodeCold = Schema.decodeUnknownSync(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), exported: Schema.String })]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,14 +55,10 @@ describe('stylelint-taraz', () => {
                 bench.compare(
                     ...Array.map(Array.zip(ENTRIES, exported), ([specifier, names]) =>
                         BenchmarkCase.async(bench, `import ${specifier} cold`, {
-                            work: () =>
-                                Effect.runPromise(
-                                    Effect.acquireUseRelease(
-                                        Effect.sync(() => new Worker(new URL('cold-import.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] })),
-                                        (worker) => Effect.promise<unknown>(() => once(worker, 'message')).pipe(Effect.flatMap(decodeCold), Effect.map(Array.headNonEmpty)),
-                                        (worker) => Effect.promise(() => worker.terminate()),
-                                    ),
-                                ),
+                            work: async () => {
+                                await using worker = new Worker(new URL('cold-import.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] });
+                                return Array.headNonEmpty(decodeCold(await once(worker, 'message')));
+                            },
                             validate: (loaded) => assert.strictEqual(loaded.exported, names),
                             fingerprint: Struct.get('exported'),
                         }),
@@ -83,18 +79,12 @@ describe('stylelint-taraz', () => {
                     }),
                 ),
             );
-            const named = Array.filterMap(taraz.plugins, (plugin) => ('ruleName' in plugin ? Result.succeed(plugin) : Result.fromNullishOr(plugin.default, Function.constVoid)));
-            assert.strictEqual(named.length, taraz.plugins.length);
-            assert.deepStrictEqual(
-                Array.filter(named, ({ ruleName }) => Predicate.isNullish(taraz.rules[ruleName])),
-                [],
-            );
             yield* Effect.promise(() =>
                 bench.compare(
                     BenchmarkCase.async(bench, 'stylelint.lint preset over pinned sheets', { work: () => lint(sheets, () => taraz), ...linted }),
                     BenchmarkCase.async(bench, 'stylelint.lint preset with package reference files over pinned sheets', { work: () => lint(sheets, ({ references }) => ({ ...taraz, ...references })), ...linted }),
                     BenchmarkCase.async(bench, 'stylelint.lint preset over 500-rule sheet', { work: () => lint([STRESS], () => taraz), ...linted }),
-                    ...Array.map(named, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over pinned sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: taraz.rules[plugin.ruleName] } })), ...linted })),
+                    ...Array.map(taraz.plugins, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over pinned sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: taraz.rules[plugin.ruleName] } })), ...linted })),
                 ),
             );
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));

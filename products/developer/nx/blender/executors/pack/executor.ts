@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
@@ -19,7 +19,7 @@ const VENDORED = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Locked = Schema.Struct({
+const decodeLocked = Schema.decodeUnknownEffect(Schema.Struct({
     'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
     packages: Schema.Array(
         Schema.Struct({
@@ -29,7 +29,7 @@ const Locked = Schema.Struct({
             wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey),
         }),
     ),
-});
+}));
 
 const VendoredProject = Schema.decodeUnknownEffect(
     Schema.Struct({
@@ -83,10 +83,19 @@ const pack = executor(
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* NxWorkspace.decode(Manifest, manifest, Manifest.decoding)(text);
         const python = yield* Effect.flatMap(NxWorkspace.read(path.join(root, pyprojectFile)), (found) =>
-            Effect.transposeOption(Option.map(found, (content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, Pyproject.decoding)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) }))),
+            found.pipe(
+                Option.map((content) => Effect.all({ table: NxWorkspace.decode(Pyproject, pyprojectFile, Pyproject.decoding)(content), lock: NxWorkspace.decodeFile(Manifest.Lock, lockFile, { parse: Toml.parse }) })),
+                Effect.transposeOption,
+            ),
         );
         const derived = declared.locked(Option.getOrUndefined(python)?.lock);
-        const platforms = platform === undefined ? derived : derived?.includes(platform) === true ? [platform] : yield* NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: platform }, manifest);
+        const platforms = yield* UndefinedOr.match(platform, {
+            onUndefined: () => Effect.succeed(derived),
+            onDefined: (requested) =>
+                derived?.includes(requested) === true
+                    ? Effect.succeed([requested])
+                    : Effect.fail(NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: requested }, manifest)),
+        });
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });
         const owned = yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph));
@@ -100,7 +109,7 @@ const pack = executor(
                 const uv = (args: readonly string[]) => Effect.map(run(['uv', '--color', 'never', ...args], { cwd: owner }), Struct.get('stdout'));
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project'];
                 const selection = ['--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
-                const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(Schema.decodeUnknownEffect(Locked)));
+                const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(decodeLocked));
                 const pinned = new Set((lock.manifest?.constraints ?? []).map(Struct.get('name')));
                 const omitted = Array.dedupe(whole.packages.map(Struct.get('name')).filter((name) => pinned.has(name)));
                 const registryPackages = whole.packages.filter(({ name, directory }) => directory === undefined && !pinned.has(name));
@@ -209,7 +218,7 @@ const pack = executor(
         yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...declared.document, ...(platforms !== undefined && { platforms }), ...(Array.isReadonlyArrayNonEmpty(wheels) && { wheels }) }));
         yield* run(['uv', '--color', 'never', ...Manifest.builder, 'build', ...(Array.isReadonlyArrayNonEmpty(platforms ?? []) && Array.isReadonlyArrayNonEmpty(wheels) ? ['--split-platforms'] : []), '--source-dir', stage, '--output-dir', delivery, ...__unparsed__], {
             cwd: root,
-            ...Option.match(bundled.interpreter, { onNone: () => ({}), onSome: (python) => ({ env: { UV_PYTHON: python } }) }),
+            ...Option.match(bundled.interpreter, { onNone: () => ({}), onSome: (interpreter) => ({ env: { UV_PYTHON: interpreter } }) }),
         });
         const built = new Set(yield* Effect.filterOrFail(fs.glob(archivePattern, { root: delivery }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest)));
         yield* Effect.forEach(built, (file) => fs.rename(path.join(delivery, file), path.join(output, file)), { discard: true });

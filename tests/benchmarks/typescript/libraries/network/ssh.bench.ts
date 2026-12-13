@@ -46,7 +46,7 @@ describe('@rasm/ssh', () => {
                     fingerprint: (read) => hash('sha256', read),
                 }),
                 BenchmarkCase.async(bench, `sftp.writeFile ${size / 1024} KiB`, {
-                    work: () => run(Effect.as(sftp.writeFile(upload, source), upload)),
+                    work: () => run(sftp.writeFile(upload, source).pipe(Effect.as(upload))),
                     validate: (written) => assert.strictEqual(Buffer.compare(master.uploaded(written), source), 0),
                 }),
             ]);

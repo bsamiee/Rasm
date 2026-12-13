@@ -41,13 +41,15 @@ const Format = Schema.TaggedUnion({ Png: {}, Jpeg: { quality: Schema.Finite }, P
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeOptions = Schema.decodeEffect(Options);
+
 const Raster = {
     Options,
     Bitmap,
     Format,
     list: (document: PDFDocument, index: number, { annotations }: Pick<Page, 'annotations'> = {}) => Effect.flatMap(Document.page(document, index), (page) => Document.acquire(() => page.toDisplayList(annotations), `page ${index + 1} display list`)),
     render: Effect.fn('Raster.render')(function* (source: Page | DisplayList, options: Options) {
-        const { resolution, colorSpace, alpha } = yield* Schema.decodeEffect(Options)(options);
+        const { resolution, colorSpace, alpha } = yield* decodeOptions(options);
         const mupdf = yield* Document.mupdf;
         const scale = mupdf.Matrix.scale(resolution / POINTS_PER_INCH, resolution / POINTS_PER_INCH);
         const space = SPACES[colorSpace](mupdf.ColorSpace);

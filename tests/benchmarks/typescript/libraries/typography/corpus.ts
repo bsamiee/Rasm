@@ -22,7 +22,7 @@ const TypographyCorpus = {
     read: Effect.fnUntraced(function* () {
         return yield* Effect.all(Record.map(SOURCES, (url) => Effect.promise(() => readFile(url))));
     }),
-    open: (data: Record.ReadonlyRecord<keyof typeof SOURCES, Uint8Array>) => Effect.all(Record.map(data, (bytes) => Face.open(Face.Source.make({ data: bytes })))).pipe(Effect.provide(Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto))),
+    open: (data: Record.ReadonlyRecord<keyof typeof SOURCES, Uint8Array>): Effect.Effect<Record.ReadonlyRecord<keyof typeof SOURCES, Face>, Effect.Error<ReturnType<typeof Face.open>>> => Effect.all(Record.map(data, (bytes) => Face.open(Face.Source.make({ data: bytes })))).pipe(Effect.provide(Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto))),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

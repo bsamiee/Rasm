@@ -18,6 +18,10 @@ const Files = Schema.Record(Schema.String, Schema.Uint8Array);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeListing = Schema.decodeUnknownEffect(Listing);
+const decodeEntry = Schema.decodeUnknownEffect(Entry);
+const decodeFiles = Schema.decodeEffect(Files);
+
 const Ghostscript = {
     run: Effect.fn('Ghostscript.run')(function* ({
         device,
@@ -64,11 +68,11 @@ const Ghostscript = {
         });
         const { stdout, stderr } = yield* Effect.all(Record.map(chunks, (parts) => Effect.promise(() => new Blob(parts).text()))).pipe(Effect.filterOrFail(Function.constant(code === 0), (printed) => PdfError.of({ _tag: 'Exit', engine: 'ghostscript', code }, subject, printed.stderr)));
         const gs = yield* Effect.fromOption(MutableRef.get(module), () => PdfError.of({ _tag: 'Engine', engine: 'ghostscript' }, subject));
-        const written = yield* Schema.decodeUnknownEffect(Listing)(gs.FS.readdir(ROOT.output)).pipe(
-            Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(Schema.decodeUnknownEffect(Entry)(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),
+        const written = yield* decodeListing(gs.FS.readdir(ROOT.output)).pipe(
+            Effect.flatMap((names) => Effect.filter(names, (name) => Effect.map(decodeEntry(gs.FS.stat(`${ROOT.output}/${name}`)), ({ mode }) => gs.FS.isFile(mode)))),
             Effect.orDie,
         );
-        const files = yield* Schema.decodeEffect(Files)(Record.fromIterableWith(written, (name) => [name, gs.FS.readFile(`${ROOT.output}/${name}`)])).pipe(Effect.orDie);
+        const files = yield* decodeFiles(Record.fromIterableWith(written, (name) => [name, gs.FS.readFile(`${ROOT.output}/${name}`)])).pipe(Effect.orDie);
         return { files, stdout, stderr };
     }),
 } as const;

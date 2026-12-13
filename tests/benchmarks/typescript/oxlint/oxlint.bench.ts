@@ -47,13 +47,13 @@ describe('oxlint-plugin-taraz', () => {
                         const path = join(folder, `${index}.json`);
                         yield* fs.writeFileString(path, Formatter.formatJson(config));
                         return BenchmarkCase.async(bench, `${label} over pinned sources`, {
-                            work: () => run(process.execPath, [OXLINT, '--threads=1', `--config=${path}`, '--disable-nested-config', '--format=json', FIXTURES], { cwd: FIXTURES, encoding: 'utf8' }).then(Struct.get('stdout')),
+                            work: () => run(process.execPath, [OXLINT, '--threads=1', `--config=${path}`, '--disable-nested-config', '--format=json', FIXTURES], { cwd: FIXTURES, encoding: 'utf-8' }).then(Struct.get('stdout')),
                             validate: (stdout) => {
                                 const report = decodeReport(stdout);
                                 assert.strictEqual(report.number_of_files, sources.length);
                                 assert.strictEqual(report.number_of_rules, Option.match(rule, { onNone: () => 0, onSome: () => 1 }));
                                 assert.deepStrictEqual(
-                                    Array.filter(report.diagnostics, ({ code: [, , found] }) => !Option.contains(rule, found)),
+                                    Array.filter(report.diagnostics, ({ code }) => !Option.contains(rule, code[2])),
                                     [],
                                 );
                             },

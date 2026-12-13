@@ -317,14 +317,14 @@ const plugin = Plugin({
                 );
             }, Effect.scoped),
         });
-        const oxlintManifest = Option.filter(Option.fromUndefinedOr(NxWorkspace.findManifest('oxlint', base)), () => Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed);
+        const oxlintManifest = Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed ? Option.fromUndefinedOr(NxWorkspace.findManifest('oxlint', base)) : Option.none();
         const stylelintConfig = Option.filter(Option.fromUndefinedOr(context.options.stylelintConfig), (config) => existsSync(join(workspaceRoot, config)));
         const stylelintManifest = Option.all({ manifest: Option.fromUndefinedOr(NxWorkspace.findManifest('stylelint', base)), config: stylelintConfig });
         const members = [...tsRoots].filter((root) => root !== '.');
         const [discovered, scanned, cssDiscovered] = yield* Effect.all(
             [
                 Option.map(oxlintManifest, () => UndefinedOr.match(context.options.oxlintConfig, { onUndefined: () => glob([OXLINT_GLOB]), onDefined: (config) => Effect.sync(() => [[config].filter((at) => existsSync(join(workspaceRoot, at)))]) })).pipe(Effect.transposeOption),
-                Option.filter(oxlintManifest, () => rootMissed).pipe(
+                (rootMissed ? oxlintManifest : Option.none()).pipe(
                     Option.map(() =>
                         glob(
                             [SCRIPTS],
@@ -411,11 +411,10 @@ const plugin = Plugin({
         const execWords = context.execWords();
         const emptyStylelint = { check: Option.none(), fix: Option.none(), sources: Array.empty<string>(), installed: Array.empty<string>() };
         const stylelintTargets = (root: string) =>
-            stylelintData.pipe(
-                Option.filter(() => root !== '.' && cssRoots.has(root)),
-                Option.match({
+                Option.match(root !== '.' && cssRoots.has(root) ? stylelintData : Option.none(), {
                     onNone: () => ({ ...emptyStylelint, sources: Option.isSome(stylelintData) && root !== '.' ? [posix.join(escapeGlob(root), STYLESHEETS)] : Array.empty<string>() }),
-                    onSome: ({ config, staticInputs, staticSources, staticExternal, dynamic, installed, help }) => {
+                    onSome: (stylelint) => {
+                        const { config, staticInputs, staticSources, staticExternal, dynamic, installed } = stylelint;
                         const nested = projectAncestors.filter(([, ancestors]) => ancestors.has(root)).map(([child]) => posix.relative(root, child));
                         const themeConfig = posix.join(root, THEME_CONFIG);
                         const hasThemeConfig = existsSync(join(workspaceRoot, themeConfig));
@@ -436,7 +435,7 @@ const plugin = Plugin({
                         const baseArgs = ['stylelint', '--config', posix.relative(root, config), ...nested.flatMap((child) => ['--ignore-pattern', `${child}/**`])];
                         const env = { NODE_OPTIONS: '--throw-deprecation' };
                         return {
-                            check: Option.some({ tool: 'stylelint' as const, options: { stylelint: { command: [...baseArgs, STYLESHEETS], cwd: root, env } }, inputs, help }),
+                            check: Option.some({ tool: 'stylelint' as const, options: { stylelint: { command: [...baseArgs, STYLESHEETS], cwd: root, env } }, inputs, help: stylelint.help }),
                             fix: Option.some({
                                 verb: 'fix',
                                 merge: true,
@@ -445,15 +444,14 @@ const plugin = Plugin({
                                     executor: nxExecutor('run'),
                                     options: { commands: [{ command: [...execWords, ...baseArgs, '--fix', STYLESHEETS], cwd: root, env }] },
                                     inputs,
-                                    metadata: { description: 'Applies Stylelint fixes to project stylesheets', help },
+                                    metadata: { description: 'Applies Stylelint fixes to project stylesheets', help: stylelint.help },
                                 } satisfies TargetConfiguration,
                             }),
                             sources: [posix.join(escapeGlob(root), STYLESHEETS), escapeGlob(themeConfig), ...staticSources, ...extraRoots.map((depRoot) => posix.join(escapeGlob(depRoot), WORKSPACE_SOURCES))],
                             installed: Array.dedupe([...installed, ...extra.installed]),
                         };
                     },
-                }),
-            );
+                });
         const ancestorsByMember = members.map((at) => [at, new Set(NxWorkspace.ancestors(at))] as const);
         const linter = Option.map(oxlintManifest, (manifest) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => NxWorkspace.findManifest(name, base) !== undefined);
@@ -523,7 +521,7 @@ const plugin = Plugin({
                 const hybrid = emitting && NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
                 const published = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root));
                 const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
-                const linted = Option.filter(linter, () => activeSub).pipe(Option.flatMap((forProject) => forProject(root)));
+                const linted = activeSub ? Option.flatMap(linter, (forProject) => forProject(root)) : Option.none();
                 const stylelint = stylelintTargets(root);
                 const dependsOn = dependsOnFor();
                 const checkDependsOn = emitting ? [...dependsOn, targetName('build')] : dependsOn;
@@ -595,7 +593,7 @@ const plugin = Plugin({
                 readCloudflareTarget(root, context).pipe(
                     Effect.map((worker) => {
                         const stylelint = tsRoots.has(root) ? emptyStylelint : stylelintTargets(root);
-                        const targets = [...Option.toArray(worker).map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })), ...checkRows(Option.toArray(stylelint.check)), ...Option.toArray(stylelint.fix)];
+                        const targets = [...Option.toArray(worker).map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })), ...stylelint.check.pipe(Option.toArray, checkRows), ...Option.toArray(stylelint.fix)];
                         return {
                             ...(Array.isReadonlyArrayNonEmpty(targets) && { projects: { [root]: { ...(Option.isSome(worker) && { metadata: { technologies: ['cloudflare'] } }), targets } } }),
                             sources: Array.dedupe([escapeGlob(file), escapeGlob(posix.join(root, CLOUDFLARE)), ...stylelint.sources, ...Option.toArray(worker).flatMap(Struct.get('sources')).map(escapeGlob)]),
@@ -612,7 +610,7 @@ const plugin = Plugin({
                                 Option.map(({ pattern, ignore = [] }) => ({
                                     tool: 'jscpd' as const,
                                     options: { jscpd: { config } },
-                                    inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((glob) => posix.join('!{workspaceRoot}', glob)), NxWorkspace.fileset(config), { externalDependencies: ['jscpd'] }],
+                                    inputs: [posix.join('{workspaceRoot}', pattern ?? '**/*'), ...ignore.map((ignored) => posix.join('!{workspaceRoot}', ignored)), NxWorkspace.fileset(config), { externalDependencies: ['jscpd'] }],
                                     help: help('jscpd', '--min-lines', '5'),
                                     installed: Array.fromNullishOr(NxWorkspace.findManifest('jscpd', base)),
                                 })),

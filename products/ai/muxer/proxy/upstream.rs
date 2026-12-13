@@ -30,8 +30,8 @@ impl Service<RoleClient> for Upstream {
             }
             .map_err(|reason| ErrorData::from(ToolError(ProxyError::Unrouted { method: method.to_owned(), reason })))
         };
-        let routed = async |caller: Result<Peer<RoleServer>, ErrorData>, request: ServerRequest| {
-            let mut asked = caller?.send_cancellable_request(request, PeerRequestOptions::no_options()).await.map_err(refuse)?;
+        let routed = async |caller: Result<Peer<RoleServer>, ErrorData>, input: ServerRequest| {
+            let mut asked = caller?.send_cancellable_request(input, PeerRequestOptions::no_options()).await.map_err(refuse)?;
             tokio::select! {
                 received = &mut asked.rx => received.map_err(|oneshot::error::RecvError { .. }| ServiceError::TransportClosed).flatten(),
                 () = context.ct.cancelled() => asked.cancel(None).await.and(Err(ServiceError::Cancelled { reason: None })),

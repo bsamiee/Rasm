@@ -5,13 +5,15 @@ import { HttpClient, HttpClientResponse } from 'effect/http';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Index = Schema.fromJsonString(Schema.TemplateLiteralParser(['sparse+', Schema.URLFromString]));
+const decodeIndex = Schema.decodeEffect(Schema.fromJsonString(Schema.TemplateLiteralParser(['sparse+', Schema.URLFromString])));
 
-const Release = Schema.Struct({
-    version: Schema.SemVerFromString,
-    yanked: Schema.Boolean,
-    published: Schema.optionalKey(Schema.DateTimeUtcFromString),
-}).pipe(Schema.encodeKeys({ version: 'vers', published: 'pubtime' }), Schema.fromJsonString);
+const decodeRelease = Schema.decodeResult(
+    Schema.Struct({
+        version: Schema.SemVerFromString,
+        yanked: Schema.Boolean,
+        published: Schema.optionalKey(Schema.DateTimeUtcFromString),
+    }).pipe(Schema.encodeKeys({ version: 'vers', published: 'pubtime' }), Schema.fromJsonString),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,7 +23,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
             ? new URL('https://index.crates.io/')
             : yield* run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'json-value', `registries.${registry}.index`], { cwd, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(
                   Effect.map(Struct.get('stdout')),
-                  Effect.flatMap(Schema.decodeEffect(Index)),
+                  Effect.flatMap(decodeIndex),
                   Effect.map(([, url]) => url),
               );
     const lower = name.toLowerCase();
@@ -41,7 +43,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
         451: unlisted,
         orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(Struct.get('text'))),
     });
-    return Array.filterMap(String.split(text, '\n'), (row) => Schema.decodeResult(Release)(row)).toSorted(Order.flip(Order.mapInput(SemVer.Order, Struct.get('version'))));
+    return Array.filterMap(String.split(text, '\n'), decodeRelease).toSorted(Order.flip(Order.mapInput(SemVer.Order, Struct.get('version'))));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

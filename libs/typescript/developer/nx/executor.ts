@@ -46,6 +46,8 @@ class Command extends Schema.Opaque<Command>()(
 }
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
+const decodeStepOptions = Schema.decodeUnknownEffect(Options);
+const decodeRun = Schema.decodeUnknownEffect(Run);
 
 class Step extends Schema.Opaque<Step>()(
     Schema.Struct({
@@ -58,7 +60,7 @@ class Step extends Schema.Opaque<Step>()(
         const [{ parseExecutor }, { getExecutorInformation }, { combineOptionsForExecutor }] = yield* Effect.promise(() => Promise.all([import('@nx/devkit/internal'), import('nx/src/command-line/run/executor-utils'), import('nx/src/utils/params')]));
         const [provider, name] = parseExecutor(stated.executor);
         const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
-        const combined = yield* Schema.decodeUnknownEffect(Options)(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
+        const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
         const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(__unparsed__) ? { ...combined, __unparsed__: [...__unparsed__] } : combined;
         const produced = yield* Effect.sync(() => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }));
         const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, (cause) => new Cause.UnknownError(cause))) : [yield* Effect.promise(() => produced)];
@@ -76,11 +78,13 @@ const isStep = Schema.is(Step);
 
 const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
-const decodeOptions = <S extends ExecutorOptions>(options: S) =>
-    Effect.fnUntraced(function* (raw: unknown) {
-        const [stated, base] = yield* Effect.all([Schema.decodeUnknownEffect(options)(raw), Schema.decodeUnknownEffect(Run)(raw)]);
+const decodeOptions = <S extends ExecutorOptions>(options: S) => {
+    const decode = Schema.decodeUnknownEffect(options);
+    return Effect.fnUntraced(function* (raw: unknown) {
+        const [stated, base] = yield* Effect.all([decode(raw), decodeRun(raw)]);
         return { ...stated, dryRun: base.dryRun, __unparsed__: base.__unparsed__.filter((word) => !('dryRun' in options.fields && /^--(?:no-)?dry-?run(?:=|$)/iu.test(word))) };
     });
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

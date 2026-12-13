@@ -112,7 +112,7 @@ impl Connection {
         let (weak, notified) = (Arc::downgrade(&link), closed.clone());
         tracker.spawn(written.unwrap_or_else(move |error| {
             tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), "adapter message unwritten");
-            weak.upgrade().into_iter().for_each(|active| {
+            _ = weak.upgrade().map(|active| {
                 active.with_mut(|held| held.close(Some(Arc::new(error))));
                 notified.cancel();
             });
@@ -142,7 +142,7 @@ impl Connection {
         let sent = self.link.with_mut(|link| link.ask::<R>(arguments).inspect(|&seq| link.waiters.extend([(seq, waiter)])))?;
         let _abandoned = DropGuard::new(sent, |seq| {
             let cancelled = self.link.with_mut(|link| (link.waiters.remove(&seq).is_some() && link.cancels).then(|| link.ask::<Cancel>(CancelArguments { request_id: Some(seq), progress_id: None })));
-            cancelled.transpose().map(drop).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent"));
+            cancelled.transpose().map_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), seq, "cancel unsent"), drop);
         });
         let closed = |oneshot::error::RecvError { .. }| DerangError::Died { suspension: None, source: self.cause() };
         let Response { success, body, message, .. } = answered.await.map_err(closed)?;
@@ -159,9 +159,7 @@ impl Connection {
         }
     }
 
-    pub(crate) fn answer(&self, response: Response) {
-        drop(self.link.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| waiter.send(response)));
-    }
+    pub(crate) fn answer(&self, response: Response) { _ = self.link.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| drop(waiter.send(response))); }
 
     pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DerangError> {
         let answer = |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal });

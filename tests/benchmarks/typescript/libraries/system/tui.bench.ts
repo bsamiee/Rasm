@@ -20,6 +20,7 @@ const FINISHES = ['stone', 'clay', 'glass', 'plate', 'tile', 'panel'];
 describe('@rasm/tui', () => {
     it('List ranking and virtualized placement', ({ bench, random }) =>
         Effect.gen(function* () {
+            const run = Effect.runPromiseWith(yield* Effect.context());
             const rows = yield* Effect.forEach(SIZES, (count) =>
                 Effect.gen(function* () {
                     const source = random.fork(`items-${count}`);
@@ -27,7 +28,7 @@ describe('@rasm/tui', () => {
                     const play = TuiHarness.play(List, { items: AsyncResult.success(items), filter: { placeholder: 'Filter stock' } }, { width: 100, height: HEIGHT + 6, depth: 24 });
                     const [filtered, placed, scrolled] = yield* Effect.all([play, play, play]);
                     const drive = ({ root }: typeof filtered, message: Parameters<(typeof filtered)['root']['root']['send']>[0], shown: Locator.Locator) =>
-                        Effect.runPromise(
+                        run(
                             Effect.suspend(() => {
                                 root.root.send(message);
                                 return root.expect(shown).toExist();

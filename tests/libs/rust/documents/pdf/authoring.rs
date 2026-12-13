@@ -22,7 +22,7 @@ use tiff::encoder::colortype::{CMYK8, Gray8, RGB8, RGB16};
 use tiff::encoder::{Rational, TiffEncoder};
 use tiff::tags::{PhotometricInterpretation, ResolutionUnit, Tag};
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::f64::LinearNumberDensity;
 use uom::si::linear_number_density::per_inch;
 
@@ -57,7 +57,7 @@ fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction()
             let width = metrics.advance_width(id).ok_or(Failure::Missing(Missing::GlyphAdvance))?;
             Ok(Glyph { id: id.to_u32(), cluster: (start..start + character.len_utf8()).into(), advance: Vec2::new(f64::from(width), 0.0), offset: Vec2::ZERO })
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, Failure>>()?;
     let run = GlyphRun {
         font: FontData::new(Blob::from(font.data().as_slice().to_vec()), font.index()),
         family: Arc::from(info.family),
@@ -99,8 +99,7 @@ fn author_emits_cmyk_spot_color_and_dashes() -> Result<(), Failure> {
             _ => None,
         })
         .filter(|stream| stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form"));
-    let operations =
-        forms.map(|form| lopdf::content::Content::decode(&form.get_plain_content()?)).try_collect::<Vec<_>>()?.into_iter().flat_map(|content| content.operations).collect::<Vec<_>>();
+    let operations = forms.map(|form| lopdf::content::Content::decode(&form.get_plain_content()?)).try_collect::<Vec<_>>()?.into_iter().flat_map(|content| content.operations).collect::<Vec<_>>();
     let color = operations.iter().find(|op| op.operator == "k").ok_or(Failure::Missing(Missing::CmykFillOperator))?;
     let channels = color.operands.iter().map(Object::as_float_f64).try_collect::<Vec<_>>()?;
     assert_eq!(channels.len(), 4);
@@ -287,7 +286,7 @@ fn scan_preserves_multi_frame_tiff_physical_extent_sample_depth_and_pixels() -> 
             let [image] = images.as_array::<1>().ok_or(Failure::Missing(Missing::OneImageOnScannedPage))?;
             Ok((image.width, image.height, image.bits_per_component.ok_or(Failure::Missing(Missing::SampleDepth))?, pdf.get_object(image.id)?.as_stream()?.get_plain_content()?))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(embedded, expected);
     Ok(())
 }

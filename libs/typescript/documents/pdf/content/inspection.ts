@@ -160,12 +160,19 @@ class Inventory extends Schema.Class<Inventory, { readonly brand: unique symbol 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeSpace = Schema.decodeUnknownOption(Space);
+const decodeOverprintMode = Schema.decodeUnknownOption(OverprintMode);
+const decodeSubtype = Schema.decodeUnknownOption(Subtype);
+const decodeInventory = Schema.decodeUnknownEffect(Inventory);
+const decodePageFacts = Schema.decodeUnknownEffect(PageFacts);
+const decodeImageFacts = Schema.decodeEffect(ImageFacts);
+
 const expansion = ([a, b, c, d]: Matrix): number => Math.sqrt(Math.abs(a * d - b * c));
 
 const family = (mupdf: Effect.Success<typeof Document.mupdf>, colorSpace: ColorSpace | null): Option.Option<typeof Space.Type> =>
     Option.fromNullishOr(colorSpace).pipe(
         Option.flatMap((painted) =>
-            Schema.decodeUnknownOption(Space)(
+            decodeSpace(
                 Match.value(painted.getType()).pipe(
                     Match.when('Indexed', () => ({ _tag: 'Indexed' })),
                     Match.when('Separation', () => (painted.getNumberOfComponents() === 1 ? { _tag: 'Separation' } : { _tag: 'DeviceN', colorants: painted.getNumberOfComponents() })),
@@ -314,7 +321,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                     fill: Option.liftPredicate(graphics.get('op'), (op) => !op.isNull())
                         .pipe(Option.getOrElse(() => graphics.get('OP')))
                         .asBoolean(),
-                    mode: Schema.decodeUnknownOption(OverprintMode)(graphics.get('OPM').valueOf()),
+                    mode: decodeOverprintMode(graphics.get('OPM').valueOf()),
                 }));
             return {
                 fonts: Array.dedupe(
@@ -326,7 +333,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                                 (program) => ({
                                     resource,
                                     baseFont: Option.liftPredicate(font.get('BaseFont').asName(), String.isNonEmpty),
-                                    subtype: Schema.decodeUnknownOption(Subtype)(program.get('Subtype').asName()),
+                                    subtype: decodeSubtype(program.get('Subtype').asName()),
                                     embedded: PROGRAMS.some((path) => !program.get(...path).isNull()),
                                     subset: SUBSET.test(font.get('BaseFont').asName()),
                                     toUnicode: !font.get('ToUnicode').isNull(),
@@ -370,7 +377,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
             ({ xobject, source }) => Document.acquire(() => document.loadImage(xobject), `${subject} image ${source.object}`).pipe(Effect.map(({ pointer }) => [pointer, source] as const)),
         ),
     );
-    return yield* Schema.decodeUnknownEffect(Inventory)({
+    return yield* decodeInventory({
         ...read,
         ...Struct.omit(resources, ['xobjects']),
         images: placed.map(({ image, facts, resolution }) => ({ ...facts, resolution, source: sources.get(image.pointer) ?? { _tag: 'Inline' } })),
@@ -404,7 +411,7 @@ const Inspection = {
         const subject = `page ${index + 1}`;
         const loaded = yield* Document.page(document, index);
         const read = yield* Effect.try({ try: () => readPageFacts(loaded), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, subject) });
-        return yield* Schema.decodeUnknownEffect(PageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
+        return yield* decodePageFacts(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject)));
     }, Effect.scoped),
     inventory,
     images: Effect.fn('Inspection.images')(function* (document: PDFDocument, index: number) {
@@ -422,7 +429,7 @@ const Inspection = {
                     Option.map((media) => Document.acquire(() => xobject.readRawStream(), `${subject} stream`).pipe(Effect.map((raw) => ({ media, bytes: raw.asUint8Array().slice() })))),
                     Effect.transposeOption,
                 );
-                return { source, facts: yield* Schema.decodeEffect(ImageFacts)(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject))), original };
+                return { source, facts: yield* decodeImageFacts(read).pipe(Effect.mapError(PdfError.from({ _tag: 'Malformed' }, subject))), original };
             }),
         );
     }, Effect.scoped),

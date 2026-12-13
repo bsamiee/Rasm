@@ -16,7 +16,6 @@ use rasm_drawing::{Anchor, Baseline, Color, Element, Path, Placement, Text};
 use rstest::rstest;
 use rust_decimal::Decimal;
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::ConstZero;
 use uom::si::f64::Length;
 use uom::si::length::millimeter;
@@ -287,14 +286,14 @@ fn marks_generate_outward_clouds_alternating_waves_graduated_bars_and_extended_a
         _ => Err(Failure::Missing(Missing::ScaleBarFill)),
     }?;
     assert_abs_diff_eq!(region.area().abs(), 30.0, epsilon = 1.0e-6);
-    let path = match bar.elements.get(1) {
+    let scale_outline = match bar.elements.get(1) {
         Some(Element::Stroke { path, .. }) => Ok(path),
         _ => Err(Failure::Missing(Missing::MarkStroke)),
     }?;
-    assert_abs_diff_eq!(path.bounding_box().x0, -10.0, epsilon = 1.0e-6);
-    assert_abs_diff_eq!(path.bounding_box().x1, 20.0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(scale_outline.bounding_box().x0, -10.0, epsilon = 1.0e-6);
+    assert_abs_diff_eq!(scale_outline.bounding_box().x1, 20.0, epsilon = 1.0e-6);
     insta::with_settings!({ prepend_module_to_snapshot => false }, {
-        insta::assert_snapshot!("scale-bar", path.to_svg());
+        insta::assert_snapshot!("scale-bar", scale_outline.to_svg());
     });
     let (short, long) = match center.elements.as_slice() {
         [Element::Stroke { path: short, .. }, Element::Stroke { path: long, .. }] => Ok((short, long)),

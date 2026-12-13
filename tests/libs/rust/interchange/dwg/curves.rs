@@ -16,7 +16,6 @@ use rasm_dwg::linework::{Projection, layers};
 use rasm_dwg::{CadError, Refusal};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, Missing, PROJECTION, mm_doc};
 

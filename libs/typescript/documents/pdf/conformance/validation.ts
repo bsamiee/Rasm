@@ -21,6 +21,8 @@ const Rule = Schema.TemplateLiteralParser([Schema.NonEmptyString, ':', Schema.No
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeRule = Schema.decodeUnknownOption(Rule);
+
 const Validation = {
     validate: Effect.fn('Validation.validate')(function* (bytes: Uint8Array, standard: Standard, options: Pick<ValidationOptions, 'limits'> & Pick<NonNullable<Parameters<Kura['Service']['check']>[2]>, 'password'> = {}) {
         const kura = yield* Kura;
@@ -59,7 +61,7 @@ const Validation = {
                         severity: 'Error',
                         pages: [],
                         fixed: false,
-                        clause: Option.map(Schema.decodeUnknownOption(Rule)(failure.ruleId), Tuple.get(2)),
+                        clause: Option.map(decodeRule(failure.ruleId), Tuple.get(2)),
                         guidance: Option.fromNullOr(failure.guidance),
                         source: 'page-validation',
                     }),

@@ -1,4 +1,3 @@
-use core::convert::identity;
 use core::error::Error;
 use core::future::ready;
 use core::net::SocketAddr;
@@ -176,7 +175,7 @@ enum Cause {
 }
 
 impl From<Cause> for NEVec<Cause> {
-    fn from(cause: Cause) -> Self { Self::new(cause) }
+    fn from(value: Cause) -> Self { Self::new(value) }
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -254,18 +253,16 @@ impl Proxy {
     pub(crate) async fn refresh(&self) {
         let relay = self.hub.service();
         let Launch { binary, search, .. } = relay.launch.get_cloned();
-        OptionFuture::from(binary.map(|binary| async move {
-            match relay.command.locate(search).await {
-                Ok(found) => {
-                    let replaced = found != binary
-                        && relay.state.send_if_modified(|held| match &mut held.server {
-                            Server::Up { linger } => linger.take().is_some(),
-                            Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
-                        });
-                    replaced.then(|| tracing::info!(program = %relay.command.program.display(), "server program resolves to another file, server replaced"));
-                }
-                Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), program = %relay.command.program.display(), "server program unread"),
+        OptionFuture::from(binary.map(async |launched| match relay.command.locate(search).await {
+            Ok(found) => {
+                let replaced = found != launched
+                    && relay.state.send_if_modified(|held| match &mut held.server {
+                        Server::Up { linger } => linger.take().is_some(),
+                        Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
+                    });
+                replaced.then(|| tracing::info!(program = %relay.command.program.display(), "server program resolves to another file, server replaced"));
             }
+            Err(error) => tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&error), program = %relay.command.program.display(), "server program unread"),
         }))
         .await;
     }
@@ -273,21 +270,22 @@ impl Proxy {
     pub(crate) async fn run(self: Arc<Self>) {
         const RESTART: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_secs(1)).with_max_delay(Duration::from_mins(5)).without_max_times();
         let relay = self.hub.service();
-        let restart = async |_| {
-            let failed = self.serve().await.err().filter(|_| !self.stopping.is_cancelled());
-            let backoff = failed.map(|cause| {
-                let failures = relay.state.borrow().failures;
-                let delay = RESTART.build().nth(failures).unwrap_or_default();
-                tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures, ?delay, "server down");
-                relay.state.send_modify(|held| {
-                    held.server = Server::Down { cause: cause.clone() };
-                    held.failures = failures.saturating_add(1);
+        stream::unfold((), async |()| self.stopping.run_until_cancelled(relay.demand.notified()).await.map(|()| ((), ())))
+            .for_each(async |()| {
+                let failed = self.serve().await.err().filter(|_| !self.stopping.is_cancelled());
+                let backoff = failed.map(|cause| {
+                    let failures = relay.state.borrow().failures;
+                    let delay = RESTART.build().nth(failures).unwrap_or_default();
+                    tracing::debug!({ EXCEPTION_MESSAGE } = %cause.iter().format(", "), failures, ?delay, "server down");
+                    relay.state.send_modify(|held| {
+                        held.server = Server::Down { cause: cause.clone() };
+                        held.failures = failures.saturating_add(1);
+                    });
+                    time::sleep(delay).map(|()| relay.state.send_modify(|held| held.server = Server::Idle { cause: Some(cause) }))
                 });
-                time::sleep(delay).map(|()| relay.state.send_modify(|held| held.server = Server::Idle { cause: Some(cause) }))
-            });
-            self.stopping.run_until_cancelled(OptionFuture::from(backoff)).await;
-        };
-        stream::repeat_with(|| self.stopping.run_until_cancelled(relay.demand.notified())).then(identity).take_while(|woken| ready(woken.is_some())).for_each(restart).await;
+                self.stopping.run_until_cancelled(OptionFuture::from(backoff)).await;
+            })
+            .await;
         relay.state.send_modify(|held| held.server = Server::Stopped);
         self.hub.drain().await;
     }
@@ -371,7 +369,7 @@ impl Proxy {
             Some(_) | None => false,
         };
         let retiring = stream::unfold(relay.state.subscribe(), async |mut state| {
-            OptionFuture::from((!relay.state.send_if_modified(&retired)).then(|| async move {
+            OptionFuture::from((!relay.state.send_if_modified(retired)).then_some(async move {
                 let at = due(&state.borrow_and_update());
                 let woken = tokio::select! {
                     Some(()) = OptionFuture::from(at.map(time::sleep_until)) => Ok(()),
@@ -383,7 +381,8 @@ impl Proxy {
         });
         let probing = stream::unfold(relay.state.subscribe(), async |mut state| {
             let round = try bikeshed Result<ControlFlow<()>, watch::error::RecvError> {
-                let (silence, waiting) = state.wait_for(|held| !held.calls.is_empty()).await.map(|held| (held.heard.elapsed(), BTreeSet::from_iter(held.calls.iter().map(|caller| caller.key.clone()))))?;
+                let (silence, waiting) =
+                    state.wait_for(|held| !held.calls.is_empty()).await.map(|held| (held.heard.elapsed(), BTreeSet::from_iter(held.calls.iter().map(|caller| caller.key.clone()))))?;
                 let pinged = async { peer.send_request_with_option(PingRequest::default().into(), PeerRequestOptions::with_timeout(PING)).await?.await_response().await };
                 match time::timeout(QUIET.saturating_sub(silence), state.changed()).await {
                     Ok(changed) => changed.map(ControlFlow::Continue)?,

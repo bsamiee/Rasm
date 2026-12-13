@@ -18,9 +18,15 @@ const MACHINES = { arm64: ARM64, aarch64: ARM64, x86_64: X64, AMD64: X64 } as co
 const System = Schema.Literals(Struct.keys(SYSTEMS));
 const isSystem = Schema.is(System);
 const target = (system: (typeof SYSTEMS)[keyof typeof SYSTEMS], machine: (typeof MACHINES)[keyof typeof MACHINES]) => ({ platform: `${system.blender}-${machine.blender}`, triple: `${machine.triple}-${system.triple}` });
-const Target = Schema.TemplateLiteralParser(["platform_machine == '", Schema.Literals(Struct.keys(MACHINES)), "'", Schema.Literals([" and platform_python_implementation == 'CPython'", '']), " and sys_platform == '", System, "'"]).pipe(
+const Target = Schema.TemplateLiteralParser([
+    "platform_machine == '",
+    Schema.Literals(Struct.keys(MACHINES)),
+    Schema.Literals(["' and platform_python_implementation == 'CPython' and sys_platform == '", "' and sys_platform == '"]),
+    System,
+    "'",
+]).pipe(
     Schema.decodeTo(Schema.Struct({ platform: Schema.NonEmptyString, triple: Schema.NonEmptyString }), {
-        decode: SchemaGetter.transform(([, machine, , , , system]) => target(SYSTEMS[system], MACHINES[machine])),
+        decode: SchemaGetter.transform(([, machine, , system]) => target(SYSTEMS[system], MACHINES[machine])),
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
@@ -51,21 +57,23 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
 
     // --- [DECODING]
 
-    static readonly Lock = Schema.Struct({
-        'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
-        options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
-        manifest: Schema.optionalKey(
-            Schema.Struct({
-                constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.String.check(Schema.isPattern(/^==[^\s;=*,]+$/u, { expected: 'exact version of a Blender-provided distribution' })) }).pipe(Schema.Array, Schema.optionalKey),
-            }),
-        ),
-    });
+    static readonly Lock = class Lock extends Schema.Opaque<Lock>()(
+        Schema.Struct({
+            'required-markers': Target.pipe(Schema.Array, Schema.optionalKey),
+            options: Schema.optionalKey(Schema.Struct({ 'minimum-libc-version': Schema.optionalKey(Schema.Struct({ glibc: Schema.optionalKey(Schema.NonEmptyString) })) })),
+            manifest: Schema.optionalKey(
+                Schema.Struct({
+                    constraints: Schema.Struct({ name: Schema.NonEmptyString, specifier: Schema.String.check(Schema.isPattern(/^==[^\s;=*,]+$/u, { expected: 'exact version of a Blender-provided distribution' })) }).pipe(Schema.Array, Schema.optionalKey),
+                }),
+            ),
+        }),
+    ) {};
     static readonly decoding = { parse: (text: string) => Result.map(Toml.parse(text), (document) => ({ ...document, document })) };
     static readonly extract = (archive: string) => ZipArchive.read(archive, Manifest.file).pipe(Effect.flatMap((bytes) => NxWorkspace.decode(Manifest, `${archive}/${Manifest.file}`, Manifest.decoding)(new TextDecoder().decode(bytes))));
 
     // --- [PLATFORMS]
 
-    static readonly targets = Array.dedupeWith(Array.cartesianWith(Record.values(SYSTEMS), Record.values(MACHINES), target), (left, right) => left.platform === right.platform);
+    static readonly targets = Array.cartesianWith(Record.values(SYSTEMS), Array.dedupe(Record.values(MACHINES)), target);
     static readonly hosts = (platforms: readonly string[]) => Struct.keys(SYSTEMS).filter((system) => platforms.some((entry) => entry.startsWith(`${SYSTEMS[system].blender}-`)));
 
     supported() {

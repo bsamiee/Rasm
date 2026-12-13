@@ -2,7 +2,7 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { env } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { Array, Cause, Context, Duration, Effect, Formatter, Function, Layer, ManagedRuntime, Option, Pool, Predicate, RcRef, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Filter, Formatter, Function, Layer, ManagedRuntime, Option, Pool, Predicate, RcRef, Record, Result, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -136,11 +136,12 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
 
         return (payload: Evaluation) => RcRef.get(held).pipe(Effect.andThen(dispatch(payload)), Effect.scoped);
     }),
-}) {
-    static readonly layer = (sizing: Sizing) => Layer.effect(Evaluator, Evaluator.make(sizing));
+}) {}
 
-    static readonly pooled = ManagedRuntime.make(Evaluator.layer({ minSize: 1, maxSize: 2, timeToLive: Duration.infinity }));
-}
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const evaluatorLayer = (sizing: Sizing) => Layer.effect(Evaluator, Evaluator.make(sizing));
+const pooled = ManagedRuntime.make(evaluatorLayer({ minSize: 1, maxSize: 2, timeToLive: Duration.infinity }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -171,7 +172,7 @@ const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
     readonly source?: { readonly workspaceRoot: string; readonly file: string };
 }) {
     const call = Evaluator.use((run) => run({ worker, env: Record.filter(env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) }));
-    const answer = yield* fresh ? Effect.provide(call, Evaluator.layer({ size: 1 })) : Effect.provideContext(call, yield* Evaluator.pooled.contextEffect);
+    const answer = yield* fresh ? Effect.provide(call, evaluatorLayer({ size: 1 })) : Effect.provideContext(call, yield* pooled.contextEffect);
     const { NxWorkspace } = yield* Effect.promise(() => import('#/workspace'));
     const decoded = yield* Schema.decodeUnknownEffect(reply)(answer.value);
     return { ...decoded, loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => NxWorkspace.relativize(source.workspaceRoot, at))]).filter(NxWorkspace.isWorkspacePath) };
@@ -278,7 +279,7 @@ if (import.meta.main && parentPort !== null) {
                         id,
                         ok: true,
                         value: Struct.omit(answered, ['loaded']),
-                        loaded: Array.dedupe([...(answered.loaded ?? []), ...Array.getSomes(edges().map(([url]) => Option.liftThrowable(fileURLToPath)(url)))]),
+                        loaded: Array.dedupe([...(answered.loaded ?? []), ...Array.filterMap(edges(), Filter.fromPredicateOption(([url]) => Option.liftThrowable(fileURLToPath)(url)))]),
                     } satisfies WorkerResponse,
                     [],
                 );

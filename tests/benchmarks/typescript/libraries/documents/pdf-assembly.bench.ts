@@ -1,6 +1,6 @@
 import { CryptoKeySigner } from '@libpdf/core';
 import { Assembly } from '@rasm/pdf/assembly';
-import { Kura } from '@rasm/pdf/conformance/kura';
+import { Kura, layerWasm } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
@@ -123,7 +123,7 @@ describe('@rasm/pdf', () => {
 
     it('PDF/A-2b conversion through the warm Kura engine', ({ bench, random }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(Kura.layerWasm));
+            const run = Effect.runPromiseWith(yield* Layer.build(layerWasm));
             const rows = yield* Effect.forEach(SIZES, (pages) =>
                 Effect.map(SpecSheets.build(pages, random), ({ bytes }) => [
                     BenchmarkCase.async(bench, `kura.convert+open ${pages} pages`, {
@@ -138,7 +138,7 @@ describe('@rasm/pdf', () => {
 
     it('PDF/A-2b validation of converted documents', ({ bench, random }) =>
         Effect.gen(function* () {
-            const context = yield* Layer.build(Kura.layerWasm);
+            const context = yield* Layer.build(layerWasm);
             const run = Effect.runPromiseWith(context);
             const rows = yield* Effect.forEach(Array.make(16, 128), (pages) =>
                 SpecSheets.build(pages, random).pipe(

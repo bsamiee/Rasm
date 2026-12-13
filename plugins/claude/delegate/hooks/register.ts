@@ -1,5 +1,5 @@
 import { mount } from '@rasm/claude-harness/mount';
-import { Bash } from '@rasm/claude-harness/session/bash';
+import { Bash, bashLayer } from '@rasm/claude-harness/session/bash';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
@@ -129,7 +129,7 @@ const describe = (held: Readonly<Record<string, Schema.Json>>, outer: boolean): 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = Runner.layer.pipe(Layer.provideMerge(Bash.layer));
+const layer = Runner.layer.pipe(Layer.provideMerge(bashLayer));
 
 function register(on: On) {
     mount(on, {

@@ -40,6 +40,7 @@ describe('@rasm/extendscript', () => {
     it('preflight script lowering, host injection, and module bundling', ({ bench, random }) =>
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
+            const run = Effect.runPromiseWith(yield* Effect.context());
             const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'rasm-bench-extendscript-' });
             const [host, shim, sham] = yield* Effect.promise(() => Promise.all([bundle('@rasm/extendscript/host.es5', 'host'), bundle(fileURLToPath(import.meta.resolve('es5-shim/es5-shim.js'))), bundle(fileURLToPath(import.meta.resolve('es5-shim/es5-sham.js')))]));
             const rows = yield* Effect.forEach(SIZES, (kilobytes) =>
@@ -67,7 +68,7 @@ describe('@rasm/extendscript', () => {
                     }));
                     return [
                         BenchmarkCase.async(bench, `ExtendScript.lower ${kilobytes} KiB script`, {
-                            work: () => Effect.runPromise(lower(source)),
+                            work: () => run(lower(source)),
                             validate: ({ code, origin }) => {
                                 assert.isNotEmpty(parse(code, ES3).body);
                                 assert.isTrue(Option.isSome(origin(code.slice(0, code.indexOf('Proof-0')).split('\n').length)));
@@ -75,7 +76,7 @@ describe('@rasm/extendscript', () => {
                             fingerprint: ({ code, map }) => [code, map],
                         }),
                         BenchmarkCase.async(bench, `ExtendScript.lower+wrap ${kilobytes} KiB script`, {
-                            work: () => Effect.runPromise(lower(source).pipe(Effect.map(({ code }) => ExtendScript.wrap(code, { host, shim, sham })))),
+                            work: () => run(lower(source).pipe(Effect.map(({ code }) => ExtendScript.wrap(code, { host, shim, sham })))),
                             validate: (script) => {
                                 assert.strictEqual(parse(script, ES3).body.length, 1);
                                 assert.deepStrictEqual<unknown>(decodeJson(decodeURIComponent(decodeEscaped(runInNewContext(script)))), { _tag: 'Value', value: { result: expected } });

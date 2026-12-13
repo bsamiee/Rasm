@@ -11,7 +11,7 @@ import { assert, describe, it } from 'vitest';
 const SIZES = Array.make(64, 1024);
 
 const INGEST = {
-    ladder: Schema.decodeUnknownSync(Rendition.Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }),
+    ladder: Schema.decodeSync(Rendition.Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }),
     concurrency: 1,
     buckets: 0,
 };

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 
 use cargo_metadata::diagnostic::{Diagnostic, DiagnosticLevel};
 use cargo_metadata::{Message, MetadataCommand};
@@ -68,14 +68,16 @@ enum Failure {
     Metadata { source: cargo_metadata::Error },
     #[error("{} mirrors no library under the workspace root `{}`", manifest.display(), root.display())]
     Library { manifest: PathBuf, root: PathBuf },
+    #[error("cannot load the lint inventory from cargo dylint list (exit {status})\n{errors}")]
+    List { errors: String, status: ExitStatus },
     #[error("cannot read fixture annotations")]
     Fixture { source: walkdir::Error },
     #[error("cannot read {}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error("{}:{line} annotation `{text}` names no lint or no line", path.display())]
     Annotation { path: PathBuf, line: usize, text: String },
-    #[error("cargo dylint exited with {status}\n{errors}")]
-    Compile { errors: String, status: ExitStatus },
+    #[error("cargo dylint exited with {status}\n{errors}\n{stderr}")]
+    Compile { errors: String, status: ExitStatus, stderr: String },
     #[error("fixtures and lint diagnostics differ\n{}", problems.iter().format("\n"))]
     Mismatch { problems: Vec<Problem> },
 }
@@ -101,18 +103,20 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         })
         .ok_or_else(|| Failure::Library { manifest: manifest.to_path_buf(), root: root.to_path_buf() })?;
     let listed = Command::new(env!("CARGO"))
-        .args(["dylint", "list", "--no-metadata", "--path"])
+        .current_dir(root)
+        .args(["dylint", "list", "--fail-on-no-libraries", "--path"])
         .arg(&library)
-        .stderr(Stdio::null())
         .output()
         .map_err(|source| Failure::Io { stage: Stage::Start, source })?;
     let declared = String::from_utf8_lossy(&listed.stdout)
         .lines()
-        .filter_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-            [lint, "deny" | "forbid" | "warn" | "allow", ..] => Some(lint.to_owned()),
+        .filter_map(|line| match line.split_whitespace().next_tuple() {
+            Some((lint, "deny" | "forbid" | "warn" | "allow")) => Some(lint.to_owned()),
             _ => None,
         })
         .collect::<BTreeSet<_>>();
+    (listed.status.success() && !declared.is_empty())
+        .ok_or_else(|| Failure::List { errors: String::from_utf8_lossy(&listed.stderr).into_owned(), status: listed.status })?;
     let fixtures = ["examples", "expansions", "stable/examples"]
         .into_iter()
         .flat_map(|folder| WalkDir::new(manifest.join(folder)).sort_by_file_name())
@@ -153,10 +157,10 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         .map(|(path, source)| Ok::<_, Failure>((path.clone(), annotations(path, source)?.into_iter().map(|(_, annotation)| annotation).collect::<Vec<_>>())))
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let output = Command::new(env!("CARGO"))
-        .args(["dylint", "--no-metadata", "--path"])
+        .current_dir(root)
+        .args(["dylint", "--path"])
         .arg(&library)
         .args(["-p", concat!(env!("CARGO_PKG_NAME"), "*"), "--fail-on-no-libraries", "--", "--locked", "--keep-going", "--examples", "--test", "expansions", "--message-format=json"])
-        .stderr(Stdio::inherit())
         .output()
         .map_err(|source| Failure::Io { stage: Stage::Start, source })?;
     let worded = |diagnostic: &Diagnostic| {
@@ -168,29 +172,30 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
     let (errors, mut found, checked) =
         Message::parse_stream(output.stdout.as_slice()).try_fold((String::new(), BTreeMap::<PathBuf, Vec<Finding>>::new(), false), |(mut errors, mut found, checked), message| {
             let message = message.map_err(|source| Failure::Io { stage: Stage::Output, source })?;
-            if let Message::CompilerMessage(message) = &message
-                && let Some(rendered) = &message.message.rendered
-            {
-                if matches!(message.message.level, DiagnosticLevel::Error | DiagnosticLevel::Ice) && message.message.code.as_ref().is_none_or(|code| code.explanation.is_some()) {
-                    errors.extend([rendered.trim_end(), "\n\n"]);
-                }
-                if let Some(code) = &message.message.code {
-                    let primaries = message.message.spans.iter().filter(|span| span.is_primary).collect::<Vec<_>>();
-                    let (path, line) = primaries.first().map_or((PathBuf::new(), 0), |span| (root.join(&span.file_name), span.line_start));
-                    found.entry(path).or_default().push(Finding {
-                        line,
-                        lint: code.code.clone(),
-                        level: message.message.level,
-                        target: message.target.name.clone(),
-                        primaries: primaries.len(),
-                        wording: worded(&message.message),
-                        rendered: rendered.trim_end().to_owned(),
-                    });
+            if let Message::CompilerMessage(message) = &message {
+                let diagnostic = &message.message;
+                let rendered = diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end();
+                match &diagnostic.code {
+                    Some(code) if declared.contains(&code.code) => {
+                        let primaries = diagnostic.spans.iter().filter(|span| span.is_primary).collect::<Vec<_>>();
+                        let (path, line) = primaries.first().map_or((PathBuf::new(), 0), |span| (root.join(&span.file_name), span.line_start));
+                        found.entry(path).or_default().push(Finding {
+                            line,
+                            lint: code.code.clone(),
+                            level: diagnostic.level,
+                            target: message.target.name.clone(),
+                            primaries: primaries.len(),
+                            wording: worded(diagnostic),
+                            rendered: rendered.to_owned(),
+                        });
+                    }
+                    _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => errors.extend([rendered, "\n\n"]),
+                    _ => (),
                 }
             }
             Ok::<_, Failure>((errors, found, checked || matches!(message, Message::BuildFinished(_))))
         })?;
-    (checked && errors.is_empty()).ok_or(Failure::Compile { errors, status: output.status })?;
+    (checked && errors.is_empty()).ok_or_else(|| Failure::Compile { errors, status: output.status, stderr: String::from_utf8_lossy(&output.stderr).into_owned() })?;
     let paths = expected.keys().chain(found.keys()).cloned().collect::<BTreeSet<_>>();
     let meets = |annotation: &Annotation, finding: &Finding| {
         finding.line == annotation.line

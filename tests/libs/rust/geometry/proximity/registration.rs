@@ -14,7 +14,7 @@ use rasm_proximity::{Assembly, Cloud, Icp, Kernel, Metric, Neighborhood, Proximi
 use rasm_stats::OpenUnitInterval;
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, Missing};
 
@@ -59,11 +59,10 @@ fn kabsch_fit_recovers_exact_rigid_isometry_with_positive_determinant(
 #[case::empty(vec![])]
 #[case::coincident(vec![Point3::origin();4])]
 #[case::collinear(vec![Point3::origin(),Point3::new(1.0,0.0,0.0),Point3::new(2.0,0.0,0.0)])]
-fn kabsch_refuses_underconstrained_rigid_transform(#[case] points: Vec<Point3<f64>>) -> Result<(), Failure> {
+fn kabsch_refuses_underconstrained_rigid_transform(#[case] points: Vec<Point3<f64>>) {
     let weight = as_const!(StrictlyPositiveFinite, 1.0);
     let translation = Vector3::new(0.5, 1.0, 2.0);
     assert_eq!(fit(points.into_iter().map(|point| (point, point + translation, weight))), None);
-    Ok(())
 }
 
 #[test]

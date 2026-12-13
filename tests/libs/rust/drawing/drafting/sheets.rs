@@ -57,21 +57,21 @@ fn raster_places_png_by_contain_and_density_and_refuses_corrupt_bytes() -> Resul
     let style = default_style()?;
     let png = Arc::<[u8]>::from(ONE_BY_ONE_PNG);
     let contained = raster(Arc::clone(&png), Fit::Contain(Rect::new(0.0, 0.0, 20.0, 10.0)), style.unit, NormalizedF64::ONE)?;
-    let placement = match contained {
+    let contain_transform = match contained {
         Element::Placed { placement, .. } => Ok(placement),
         Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
     }?;
-    let box_contain = placement.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
+    let box_contain = contain_transform.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
     assert_abs_diff_eq!(box_contain.width(), 10.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(box_contain.height(), 10.0, epsilon = 1.0e-6);
 
     let density = Resolution::try_new(LinearNumberDensity::new::<per_millimeter>(0.5))?;
     let sized = raster(png, Fit::Density { origin: Point::new(5.0, 6.0), density }, style.unit, NormalizedF64::ONE)?;
-    let dens_place = match sized {
+    let density_transform = match sized {
         Element::Placed { placement, .. } => Ok(placement),
         Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
     }?;
-    let box_dens = dens_place.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
+    let box_dens = density_transform.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
     assert_abs_diff_eq!(box_dens.width(), 2.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(box_dens.x0, 5.0, epsilon = 1.0e-6);
 

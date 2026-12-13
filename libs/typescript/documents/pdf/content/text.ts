@@ -332,13 +332,15 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeStextNode = Schema.decodeUnknownEffect(StextTree);
+
 const encoded = (xml: Xml.Element): Readonly<Record<string, unknown>> => ({
     ...xml.attributes,
     _tag: xml.name,
     children: xml.children.filter((node): node is Xml.Element => !Predicate.isString(node)).map(encoded),
 });
 
-const decoded = (children: readonly unknown[]): Effect.Effect<readonly (typeof StextTree.Type)[], Schema.SchemaError> => Effect.forEach(children, (child) => Schema.decodeUnknownEffect(StextTree)(child));
+const decoded = (children: readonly unknown[]): Effect.Effect<readonly (typeof StextTree.Type)[], Schema.SchemaError> => Effect.forEach(children, (child) => decodeStextNode(child));
 
 const entry = ({ idx, bbox, raw, std }: typeof StextNode.cases.struct.Type): (typeof Structure.Type)[number] => ({ index: idx, bounds: bbox, role: Option.all({ name: Option.fromUndefinedOr(raw), type: Option.fromUndefinedOr(std) }) });
 

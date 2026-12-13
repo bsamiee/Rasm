@@ -142,7 +142,7 @@ fn paths_resolves_layer_names_and_visibility_from_pdf_optional_content() -> Resu
             }?;
             Ok((layer.name.as_ref(), layer.view, layer.print, region.bounding_box(), color.components))
         })
-        .try_collect::<Vec<_>>()?;
+        .collect::<Result<Vec<_>, Failure>>()?;
     assert_eq!(
         layers,
         [

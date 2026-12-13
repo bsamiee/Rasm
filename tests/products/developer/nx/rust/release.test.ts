@@ -135,7 +135,6 @@ describe('nx-release-publish', () => {
     });
 
     it('preserves the final path segment of a custom sparse registry index URL lacking a trailing slash', async ({ workspace }) => {
-        const urls: string[] = [];
         const custom = '[package]\nname = "app"\nversion = "0.2.0"\nedition = "2024"\ndescription = "Prints"\nlicense = "MIT"\nrepository = "https://example.com/fixture"\npublish = ["private"]\n\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
         workspace
             .install(import.meta.resolve('nx/package.json'))
@@ -148,17 +147,12 @@ describe('nx-release-publish', () => {
             })
             .committed('app@0.2.0');
         const graph = await workspace.graph(rust);
-        mockHttp(
-            HttpClient.make((request) => {
-                urls.push(request.url);
-                return Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 })));
-            }),
-            onTestFinished,
-        );
+        const receiver = vi.fn((request: HttpClientRequest.HttpClientRequest) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 }))));
+        mockHttp(HttpClient.make(receiver), onTestFinished);
         vi.stubEnv('CARGO_REGISTRIES_PRIVATE_TOKEN', 'token');
 
         await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
 
-        expect(urls).toStrictEqual(['https://registry.example.com/api/index/3/a/app']);
+        expect(receiver.mock.calls.map(([{ url }]) => url)).toStrictEqual(['https://registry.example.com/api/index/3/a/app']);
     });
 });

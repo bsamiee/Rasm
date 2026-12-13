@@ -66,6 +66,8 @@ class Verification extends Schema.Opaque<Verification>()(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeDictionary = Schema.decodeUnknownEffect(Dictionary);
+
 const pkijs = Effect.tryPromise({ try: () => import('pkijs'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pkijs') });
 
 const terminals = (node: PDFObject, parents: readonly string[] = [], seen: HashSet.HashSet<number> = HashSet.empty()): readonly { readonly field: string; readonly node: PDFObject }[] => {
@@ -107,7 +109,7 @@ const listed = Effect.fnUntraced(function* (bytes: Uint8Array) {
     const fields = yield* Effect.forEach(read, ({ field, signature }) =>
         signature.pipe(
             Option.map((raw) =>
-                Schema.decodeUnknownEffect(Dictionary)(raw).pipe(
+                decodeDictionary(raw).pipe(
                     Effect.mapError(PdfError.from({ _tag: 'Malformed' }, `signature field ${field}`)),
                     Effect.flatMap((held) => Effect.map(cut(bytes, held.byteRange[2] + held.byteRange[3]), (revision) => ({ field, ...held, revision }))),
                 ),

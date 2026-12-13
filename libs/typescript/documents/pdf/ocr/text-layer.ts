@@ -56,6 +56,10 @@ class Options extends Schema.Opaque<Options>()(Schema.Struct({ recognition: Reco
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeOptions = Schema.decodeEffect(Options);
+const decodeGlyphName = Schema.decodeOption(GlyphName);
+const encodeGlyphName = Schema.encodeEffect(GlyphName);
+
 const number = (value: number): string => DIGITS.format(value);
 
 const nested = (holder: PDFObject, key: string): PDFObject =>
@@ -70,7 +74,7 @@ const nested = (holder: PDFObject, key: string): PDFObject =>
 const same = (left: PDFObject, right: PDFObject): boolean => left.isIndirect() && right.isIndirect() && left.asIndirect() === right.asIndirect();
 
 const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, index: number, options: typeof Options.Encoded) {
-    const { recognition, resolution, box } = yield* Schema.decodeEffect(Options)(options);
+    const { recognition, resolution, box } = yield* decodeOptions(options);
     const mupdf = yield* Document.mupdf;
     const page = yield* Document.page(document, index);
     const found = (yield* Text.extract({ document, index })).words().flatMap(({ characters }) => characters.map(({ quad }) => quad.bounds));
@@ -101,7 +105,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
         const [start, ...names] = PdfObject.items(font.get('Encoding', 'Differences'));
         const shared = new Set(PdfObject.entries(font.get('CharProcs')).map(([, procedure]) => procedure.asIndirect())).size === 1;
         const zero = Option.exists(Option.fromUndefinedOr(start), (first) => first.isNumber() && first.asNumber() === 0);
-        return Option.all(names.map((name) => (name.isName() ? Schema.decodeOption(GlyphName)(name.asName()) : Option.none()))).pipe(
+        return Option.all(names.map((name) => (name.isName() ? decodeGlyphName(name.asName()) : Option.none()))).pipe(
             Option.filter((glyphs) => Array.isReadonlyArrayNonEmpty(glyphs) && shared && zero),
             Option.map((glyphs) => ({ font, glyphs })),
             Option.toArray,
@@ -119,7 +123,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
             ),
             ...Array.chunksOf(rest, CODES).map((glyphs) => ({ font: Option.none<PDFObject>(), glyphs })),
         ],
-        (entry) => Effect.forEach(entry.glyphs, (glyph) => Schema.encodeEffect(GlyphName)(glyph)).pipe(Effect.map((names) => ({ ...entry, names }))),
+        (entry) => Effect.forEach(entry.glyphs, (glyph) => encodeGlyphName(glyph)).pipe(Effect.map((names) => ({ ...entry, names }))),
     ).pipe(Effect.orDie);
     const glyphs = yield* Effect.try({
         try: () => {

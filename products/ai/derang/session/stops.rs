@@ -111,7 +111,8 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
         Some((stop, debuggee)) => {
             let (program, thread) = (stop.program, stop.thread(&debuggee.threads));
             let asked = |frame, context| Evaluate { session: session.id, expression: String::new(), frame, thread, program: Some(program), form: Form::Evaluated { context } };
-            let thrown = thread.filter(|id| stop.event.thread_id == Some(*id) && stop.event.reason == StoppedEventReason::Exception && debuggee.capabilities.supports_exception_info_request == Some(true));
+            let thrown =
+                thread.filter(|id| stop.event.thread_id == Some(*id) && stop.event.reason == StoppedEventReason::Exception && debuggee.capabilities.supports_exception_info_request == Some(true));
             let answered = OptionFuture::from(thrown.map(|thread_id| debuggee.connection.request::<ExceptionInfo>(ExceptionInfoArguments { thread_id }))).await;
             let exception = answered.map_or_default(|answer| match answer {
                 Err(error) => vec![unread("exception", &error)],
@@ -126,7 +127,8 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
             match traced {
                 Err(error) => opening.chain([unread("frames", &error)]).chain(printed()).collect(),
                 Ok((frames, known)) => {
-                    let stepped = stop.originating_thread_stopped() && (stop.cause.is_some() || matches!(stop.event.reason, StoppedEventReason::Step | StoppedEventReason::Goto | StoppedEventReason::Entry));
+                    let stepped =
+                        stop.originating_thread_stopped() && (stop.cause.is_some() || matches!(stop.event.reason, StoppedEventReason::Step | StoppedEventReason::Goto | StoppedEventReason::Entry));
                     let focus = frames.iter().position(|located| located.class == FrameClass::Program).filter(|_| !stepped).unwrap_or_default();
                     let path = |frame: &StackFrame| frame.source.as_ref().and_then(|source| source.path.clone());
                     let before = previous.filter(|before| {
@@ -137,7 +139,8 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                         match frames.get(focus) {
                             Some(ResolvedFrame { frame: frame @ StackFrame { line: 1.., .. }, source: Some(source), .. }) => Ok::<_, DerangError>(match source {
                                 Either::Left(file) => fs_err::tokio::read_to_string(file).await?,
-                                Either::Right(reference) => debuggee.connection.request::<requests::Source>(SourceArguments { source: frame.source.clone(), source_reference: *reference }).await?.content,
+                                Either::Right(reference) =>
+                                    debuggee.connection.request::<requests::Source>(SourceArguments { source: frame.source.clone(), source_reference: *reference }).await?.content,
                             }),
                             Some(_) | None => Ok(String::new()),
                         }
@@ -184,7 +187,8 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                         Ok(listed) => {
                             let values = listed.iter().map(|(_, value)| (value.name.clone(), value.value.clone())).chain(children.into_iter().flatten()).collect::<BTreeMap<_, _>>();
                             let scopes = Read { session: session.id, of: Subject::Scopes { thread, frame: focus, .. }, program: Some(program) };
-                            let more = NonZero::new(listed.len().saturating_sub(SHOWN_LOCALS)).map(|more| Row::new(["locals"]).value(format_args!("{more} more")).call(Call::new(Derang::read_tool_attr, &scopes)));
+                            let more = NonZero::new(listed.len().saturating_sub(SHOWN_LOCALS))
+                                .map(|more| Row::new(["locals"]).value(format_args!("{more} more")).call(Call::new(Derang::read_tool_attr, &scopes)));
                             let shown = match &before {
                                 Some(earlier) => earlier.changed(&values),
                                 None => listed.into_iter().take(SHOWN_LOCALS).map(|(row, _)| row).chain(more).collect(),
@@ -206,7 +210,8 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                     };
                     let runs = frames.iter().enumerate().take(end).skip(start).chunk_by(|(index, located)| *index != focus && (*index >= SHOWN_FRAMES || located.class == FrameClass::Collapsed));
                     let window = runs.into_iter().flat_map(|(collapsed, run)| match (collapsed, run.collect_vec().as_slice()) {
-                        (true, [(first, earliest), .., (last, latest)]) => vec![Row::new([format_args!("frames {first}-{last}")]).value(format_args!("{} to {}", earliest.frame.name, latest.frame.name))],
+                        (true, [(first, earliest), .., (last, latest)]) =>
+                            vec![Row::new([format_args!("frames {first}-{last}")]).value(format_args!("{} to {}", earliest.frame.name, latest.frame.name))],
                         (_, listed) => listed.iter().map(|(index, located)| frame_row(index.saturating_cast(), located, &debuggee.modules).rows(nested(*index, located.frame.line))).collect(),
                     });
                     let more = more_frames(session, end.saturating_cast(), known, thread, Some(program)).filter(|_| before.is_none());
@@ -411,7 +416,9 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
     match resumed {
         None => Ok(snapshot(session).await),
         Some(only) => {
-            session.state.send_if_modified(|held| halted.and(held.debuggees.get(index)).map(|active| held.phase.resume(index, only.map(|thread_id| (thread_id, &active.threads)), after)).is_some());
+            session
+                .state
+                .send_if_modified(|held| halted.and_then(|_| held.debuggees.get(index)).map(|active| held.phase.resume(index, only.map(|thread_id| (thread_id, &active.threads)), after)).is_some());
             settle(session, Some((after, index)), limit, progress).await;
             OptionFuture::from(until.map(async |armed| breakpoints::forget(session, index, &DropGuard::dismiss(armed)).await)).await.transpose()?;
             Ok(snapshot(session).await)

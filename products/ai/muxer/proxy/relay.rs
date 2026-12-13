@@ -9,8 +9,8 @@ use std::sync::nonpoison::Mutex;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use futures::stream::FuturesUnordered;
-use nonempty_collections::NEVec;
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
+use nonempty_collections::NEVec;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rasm_mcp::{HubService, McpError, Progress, ToolError, fail, refuse, uses_legacy_lifecycle};
 use rmcp::handler::client::progress::ProgressDispatcher;
@@ -46,8 +46,8 @@ pub(crate) struct Relay {
 impl Relay {
     // --- [STATE]
 
-    async fn reach<T>(&self, take: impl FnMut(&mut State) -> Option<T>) -> Result<T, ErrorData> {
-        let rounds = stream::unfold((self.state.subscribe(), take), async |(mut state, mut take)| {
+    async fn reach<T>(&self, read: impl FnMut(&mut State) -> Option<T>) -> Result<T, ErrorData> {
+        let rounds = stream::unfold((self.state.subscribe(), read), async |(mut state, mut take)| {
             let mut taken = None;
             self.state.send_if_modified(|held| take(held).map(|value| taken.insert(value)).is_some());
             let flow = match taken {
@@ -94,16 +94,16 @@ impl Relay {
 
     // --- [FORWARDING]
 
-    async fn forward(&self, mut request: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
+    async fn forward(&self, mut incoming: ClientRequest, context: RequestContext<RoleServer>) -> Result<ServerResult, ErrorData> {
         const PACING: ExponentialBuilder = ExponentialBuilder::new().with_min_delay(Duration::from_millis(50)).with_max_delay(Duration::from_millis(250)).with_max_times(DEFAULT_MRTR_MAX_ROUNDS);
-        *request.get_meta_mut() = context.meta.clone();
-        let target = match &request {
+        *incoming.get_meta_mut() = context.meta.clone();
+        let target = match &incoming {
             ClientRequest::CallToolRequest(call) => Some(&*call.params.name),
             ClientRequest::GetPromptRequest(prompt) => Some(prompt.params.name.as_str()),
             ClientRequest::ReadResourceRequest(read) => Some(read.params.uri.as_str()),
             _ => None,
         };
-        let key = (request.method().to_owned(), target.map(str::to_owned));
+        let key = (incoming.method().to_owned(), target.map(str::to_owned));
         let caller = Arc::new(Caller { peer: context.peer.clone(), initialized: uses_legacy_lifecycle(&context), key });
         let admitted = self.reach(|held| {
             let uplink = held.serving().cloned()?;
@@ -117,7 +117,7 @@ impl Relay {
             });
         });
         let progress = Progress::default();
-        let rounds = stream::unfold((request, PACING.build()), async |(mut request, mut pacing)| {
+        let rounds = stream::unfold((incoming, PACING.build()), async |(mut request, mut pacing)| {
             let pause = pacing.next()?;
             let round = try bikeshed Result<ControlFlow<ServerResult>, ErrorData> {
                 match self.send(&uplink, request.clone(), &context, &progress).await? {
@@ -181,23 +181,19 @@ impl Relay {
                     held.heard = Instant::now();
                     mem::take(&mut held.failures) > 0
                 });
-                match (uplink.info.protocol_version.has_initialize(), &mut answer) {
-                    (
-                        true,
-                        ServerResult::CallToolResult(CallToolResult { result_type, .. })
-                        | ServerResult::CompleteResult(CompleteResult { result_type, .. })
-                        | ServerResult::GetPromptResult(GetPromptResult { result_type, .. })
-                        | ServerResult::GetSkillResult(GetSkillResult { result_type, .. })
-                        | ServerResult::ListPromptsResult(ListPromptsResult { result_type, .. })
-                        | ServerResult::ListResourceTemplatesResult(ListResourceTemplatesResult { result_type, .. })
-                        | ServerResult::ListResourcesResult(ListResourcesResult { result_type, .. })
-                        | ServerResult::ListSkillsResult(ListSkillsResult { result_type, .. })
-                        | ServerResult::ListToolsResult(ListToolsResult { result_type, .. })
-                        | ServerResult::ReadResourceResult(ReadResourceResult { result_type, .. }),
-                    ) => {
-                        result_type.get_or_insert(ResultType::COMPLETE);
-                    }
-                    _ => {}
+                if uplink.info.protocol_version.has_initialize()
+                    && let ServerResult::CallToolResult(CallToolResult { result_type, .. })
+                    | ServerResult::CompleteResult(CompleteResult { result_type, .. })
+                    | ServerResult::GetPromptResult(GetPromptResult { result_type, .. })
+                    | ServerResult::GetSkillResult(GetSkillResult { result_type, .. })
+                    | ServerResult::ListPromptsResult(ListPromptsResult { result_type, .. })
+                    | ServerResult::ListResourceTemplatesResult(ListResourceTemplatesResult { result_type, .. })
+                    | ServerResult::ListResourcesResult(ListResourcesResult { result_type, .. })
+                    | ServerResult::ListSkillsResult(ListSkillsResult { result_type, .. })
+                    | ServerResult::ListToolsResult(ListToolsResult { result_type, .. })
+                    | ServerResult::ReadResourceResult(ReadResourceResult { result_type, .. }) = &mut answer
+                {
+                    result_type.get_or_insert(ResultType::COMPLETE);
                 }
                 Ok(answer)
             }

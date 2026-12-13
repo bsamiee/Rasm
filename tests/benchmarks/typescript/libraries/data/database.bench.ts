@@ -2,12 +2,11 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Catalog } from '@rasm/database/catalog';
 import { Pglite } from '@rasm/database/dialects/postgres/pglite';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Layer, Number, Option, Record, Ref, Schema } from 'effect';
-import { SqlClient, type SqlError, Statement } from 'effect/sql';
+import { SqlClient, Statement } from 'effect/sql';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,14 +21,14 @@ const CATEGORIES = ['wall', 'slab', 'column', 'window', 'door', 'beam', 'roof', 
 
 const ENGINES = {
     sqlite: {
-        engine: SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)),
+        connect: Layer.build(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer))),
         operations: (base: Catalog) => base.tables.length + 1,
     },
     pglite: {
-        engine: Pglite.layer({}),
+        connect: Layer.build(Pglite.layer({})),
         operations: (base: Catalog) => base.tables.length + Number.sumAll(Array.map(base.tables, ({ columns }) => Record.keys(columns).length)),
     },
-} satisfies Record.ReadonlyRecord<string, { readonly engine: Layer.Layer<Engine | SqlClient.SqlClient, SqlError.SqlError>; readonly operations: (base: Catalog) => number }>;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,12 +41,12 @@ const selection = (table: ReturnType<typeof elements>) => Table.select(table, { 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/database', () => {
-    it.for(Record.toEntries(ENGINES))('Catalog.plan over %s live DDL and index migration', { timeout: 900_000 }, ([dialect, { engine, operations }], { bench }) =>
+    it.for(Record.toEntries(ENGINES))('Catalog.plan over %s live DDL and index migration', { timeout: 900_000 }, ([dialect, { connect, operations }], { bench }) =>
         Effect.gen(function* () {
             const cases = yield* Effect.all(
                 Array.map(SIZES.tables, (count) =>
                     Effect.gen(function* () {
-                        const context = yield* Layer.build(engine);
+                        const context = yield* connect;
                         const tables = Array.makeBy(count, (index) =>
                             Table.make(`sheet_${count}_${index}`, {
                                 id: Schema.Int,
@@ -68,7 +67,7 @@ describe('@rasm/database', () => {
             );
             const rows = Array.map(cases, ({ count, context, base, evolved }) => [
                 BenchmarkCase.async(bench, `catalog.plan ${dialect} ${count} tables`, {
-                    work: () => Effect.runPromiseWith(context)(Effect.map(Catalog.plan(evolved), pending)),
+                    work: () => Effect.runPromiseWith(context)(Catalog.plan(evolved).pipe(Effect.map(pending))),
                     validate: (statements) => {
                         const indexes = Array.filter(statements, (statement) => /^CREATE (?:UNIQUE )?INDEX\b/iu.test(statement));
                         const indexed = new Set(Array.map(indexes, (statement) => /\bON "(?<table>[^"]+)"/u.exec(statement)?.groups?.['table']));

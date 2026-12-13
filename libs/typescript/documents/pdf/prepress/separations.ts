@@ -36,6 +36,11 @@ class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ ...Options.fiel
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeOptions = Schema.decodeEffect(Options);
+const decodeComposite = Schema.decodeUnknownOption(Output.Composite);
+const decodeSeparation = Schema.decodeUnknownOption(Output.Separation);
+const decodeCoverage = Schema.decodeEffect(Coverage);
+
 const measure = (samples: Uint8ClampedArray<ArrayBuffer> | Uint16Array<ArrayBuffer>, above: number) => {
     const stats = { sum: 0, peak: 0, count: 0 };
     samples.forEach((sample) => {
@@ -47,7 +52,7 @@ const measure = (samples: Uint8ClampedArray<ArrayBuffer> | Uint16Array<ArrayBuff
 };
 
 const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, options: Options) {
-    const { resolution, pages } = yield* Schema.decodeEffect(Options)(options);
+    const { resolution, pages } = yield* decodeOptions(options);
     const selected = Option.map(Option.fromUndefinedOr(pages), (indices) => Array.dedupe(Array.sort(indices, Order.Number)));
     const { files } = yield* Ghostscript.run({
         device: 'tiffsep',
@@ -58,7 +63,7 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
     const written = Record.toEntries(files);
     const composites = Array.sort(
         Array.flatMap(written, ([name, tiff]) =>
-            Schema.decodeUnknownOption(Output.Composite)(name).pipe(
+            decodeComposite(name).pipe(
                 Option.map(([, ordinal]) => ({ ordinal, tiff })),
                 Option.toArray,
             ),
@@ -66,7 +71,7 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
         Order.mapInput(Order.Number, ({ ordinal }: { readonly ordinal: number }) => ordinal),
     );
     const separations = Array.flatMap(written, ([name, tiff]) =>
-        Schema.decodeUnknownOption(Output.Separation)(name).pipe(
+        decodeSeparation(name).pipe(
             Option.map(([, ordinal, , plate]) => ({ ordinal, plate, tiff })),
             Option.toArray,
         ),
@@ -88,7 +93,7 @@ const Separations = {
     Coverage,
     plates,
     coverage: Effect.fn('Separations.coverage')(function* (bytes: Uint8Array, options: Coverage) {
-        const { limit = 0, ...rendered } = yield* Schema.decodeEffect(Coverage)(options);
+        const { limit = 0, ...rendered } = yield* decodeCoverage(options);
         const mupdf = yield* Document.mupdf;
         const sheets = yield* plates(bytes, rendered);
         return yield* Effect.forEach(sheets, ({ page, composite, plates: separations }) =>

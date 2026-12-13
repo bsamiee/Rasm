@@ -333,7 +333,12 @@ impl Output {
         self.lines.retain_back(KEPT);
     }
 
-    fn flush(&mut self) { mem::take(&mut self.partial).into_iter().for_each(|(origin, rest)| self.record(&origin, &(rest + "\n"))); }
+    fn flush(&mut self) {
+        mem::take(&mut self.partial).into_iter().for_each(|(origin, mut rest)| {
+            rest.push('\n');
+            self.record(&origin, &rest);
+        });
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -413,7 +418,8 @@ impl Core {
                             own.threads.extend(event.thread_id);
                             held.containers.retain(|&(program, _), _| program != index);
                             held.stops = held.stops.strict_add(1);
-                            let others = held.phase.try_as_stopped_ref().into_iter().flat_map(NEVec::iter).filter(|other| (other.program, other.event.thread_id) != (index, event.thread_id)).cloned().collect();
+                            let others =
+                                held.phase.try_as_stopped_ref().into_iter().flat_map(NEVec::iter).filter(|other| (other.program, other.event.thread_id) != (index, event.thread_id)).cloned().collect();
                             held.phase = Phase::Stopped(NEVec::from((Stop { event, program: index, cause, sequence: held.stops, .. }, others)));
                         }
                         (Some(own), Events::Continued(continued)) => {
@@ -462,25 +468,25 @@ impl Core {
                         };
                         connection.respond(&asked, refusal).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), command = asked.command, "reverse request unanswered"));
                         started.and_then(Result::ok).into_iter().for_each(|StartDebuggingRequestArguments { configuration, request }| {
-                                let child = Arc::clone(&owner);
-                                owner.tracker.spawn(async move {
-                                    let opened = async {
-                                        let ChildConfiguration { name, connect } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
-                                        let address = match connect {
-                                            Some(Connect { host, port }) => lookup_host((host.unwrap_or_else(|| Ipv4Addr::LOCALHOST.to_string()), port)).await?.next(),
-                                            None => child.read(|held| held.announced),
-                                        };
-                                        let index = child.dial(address.ok_or(Fault::Unaddressed)?, name.unwrap_or_else(|| "child".to_owned())).await?;
-                                        child.handshake(index, request, configuration).await
+                            let child = Arc::clone(&owner);
+                            owner.tracker.spawn(async move {
+                                let opened = async {
+                                    let ChildConfiguration { name: label, connect } = serde_path_to_error::deserialize(&configuration).map_err(|source| Fault::Configuration { source })?;
+                                    let address = match connect {
+                                        Some(Connect { host, port }) => lookup_host((host.unwrap_or_else(|| Ipv4Addr::LOCALHOST.to_string()), port)).await?.next(),
+                                        None => child.read(|held| held.announced),
                                     };
-                                    opened
-                                        .await
-                                        .or_else(|error| {
-                                            let failed = Arc::new(error);
-                                            child.shift(|held| matches!(held.phase, Phase::Starting).then(|| Phase::Failed(Arc::clone(&failed)))).ok_or(failed)
-                                        })
-                                        .unwrap_or_else(|failed| child.note(format_args!("child failed: {}", Report::new(&failed))));
-                                });
+                                    let program = child.dial(address.ok_or(Fault::Unaddressed)?, label.unwrap_or_else(|| "child".to_owned())).await?;
+                                    child.handshake(program, request, configuration).await
+                                };
+                                opened
+                                    .await
+                                    .or_else(|error| {
+                                        let failed = Arc::new(error);
+                                        child.shift(|held| matches!(held.phase, Phase::Starting).then(|| Phase::Failed(Arc::clone(&failed)))).ok_or(failed)
+                                    })
+                                    .unwrap_or_else(|failed| child.note(format_args!("child failed: {}", Report::new(&failed))));
+                            });
                         });
                     }
                     Ok(Message::Response(response)) => connection.answer(response),
@@ -537,21 +543,22 @@ impl Core {
         };
         let cleared = Registry::empty();
         let released = stream::iter(debuggees.iter().enumerate().rev().filter(|(_, debuggee)| !debuggee.connection.is_closed()));
-        released.for_each(async |(index, Debuggee { connection, capabilities, threads, .. })| {
-            let stopped = phase.focus(Some(index)).and_then(|stop| stop.thread(threads)).filter(|_| live && !ends);
-            let closed = self.adapter.release.filter(|_| live && !ends && index == self.first_program());
-            let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
-            attempt("clear breakpoints", live.then(|| breakpoints::apply(self, index, None, Some(&cleared)))).await;
-            attempt("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
-            let context = Some(EvaluateArgumentsContext::Repl);
-            let evaluate = closed.map(|expression| EvaluateArguments { expression: expression.to_owned(), frame_id: None, line: None, column: None, source: None, context, format: None });
-            attempt("release", evaluate.map(|arguments| connection.request::<requests::Evaluate>(arguments))).await;
-            let terminates = live && ends && capabilities.supports_terminate_request == Some(true);
-            attempt("terminate", terminates.then(|| connection.request::<requests::Terminate>(TerminateArguments { restart: None }))).await;
-            attempt("disconnect", Some(connection.request::<requests::Disconnect>(disconnect))).await;
-            connection.close(None);
-        })
-        .await;
+        released
+            .for_each(async |(index, Debuggee { connection, capabilities, threads, .. })| {
+                let stopped = phase.focus(Some(index)).and_then(|stop| stop.thread(threads)).filter(|_| live && !ends);
+                let closed = self.adapter.release.filter(|_| live && !ends && index == self.first_program());
+                let disconnect = DisconnectArguments { restart: Some(false), terminate_debuggee: Some(ends), suspend_debuggee: Some(false) };
+                attempt("clear breakpoints", live.then(|| breakpoints::apply(self, index, None, Some(&cleared)))).await;
+                attempt("continue", stopped.map(|thread_id| connection.request::<requests::Continue>(ContinueArguments { thread_id, single_thread: None }))).await;
+                let context = Some(EvaluateArgumentsContext::Repl);
+                let evaluate = closed.map(|expression| EvaluateArguments { expression: expression.to_owned(), frame_id: None, line: None, column: None, source: None, context, format: None });
+                attempt("release", evaluate.map(|arguments| connection.request::<requests::Evaluate>(arguments))).await;
+                let terminates = live && ends && capabilities.supports_terminate_request == Some(true);
+                attempt("terminate", terminates.then(|| connection.request::<requests::Terminate>(TerminateArguments { restart: None }))).await;
+                attempt("disconnect", Some(connection.request::<requests::Disconnect>(disconnect))).await;
+                connection.close(None);
+            })
+            .await;
         self.quit.cancel();
         self.spawned.close();
         self.spawned.wait().await;
@@ -675,11 +682,8 @@ impl Core {
                     let ready = held.debuggees.get(index).ok_or(Fault::Program { index })?;
                     let checked = match role {
                         Ordering::Less => Ok(()),
-                        Ordering::Equal | Ordering::Greater => held
-                            .registry
-                            .capabilities()
-                            .try_for_each(|wanted| ready.require(&wanted))
-                            .and_then(|()| ready.check_filters(held.registry.exceptions.as_deref().unwrap_or_default())),
+                        Ordering::Equal | Ordering::Greater =>
+                            held.registry.capabilities().try_for_each(|wanted| ready.require(&wanted)).and_then(|()| ready.check_filters(held.registry.exceptions.as_deref().unwrap_or_default())),
                     };
                     checked.map(|()| ready.capabilities.supports_configuration_done_request == Some(true))
                 })?;
@@ -701,8 +705,8 @@ impl Core {
                         };
                         let stopping = role == Ordering::Equal && pauses_on_attach && self.start.stop_on_entry && matches!(self.start.target, Target::Attach(_));
                         let stopped = |held: &State| held.phase.ended() || held.phase.focus(Some(index)).is_some();
-                        let paused = OptionFuture::from(stopping.then(|| async {
-                            let pausing = OptionFuture::from((!self.read(stopped)).then(|| async {
+                        let paused = OptionFuture::from(stopping.then_some(async {
+                            let pausing = OptionFuture::from((!self.read(stopped)).then_some(async {
                                 let thread_id = self.debuggee(index, |own| own.thread(None))??;
                                 connection.request::<requests::Pause>(PauseArguments { thread_id }).await.map(drop)
                             }));

@@ -3,8 +3,8 @@ import { EventSource } from '@rasm/http/event-source';
 import { MessageSignature } from '@rasm/http/message/signature';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Duration, Effect, Layer, Option, Redacted, Record, Stream } from 'effect';
-import { Signature } from 'effect/crypto';
+import { Array, Duration, Effect, Layer, Option, Record, Stream } from 'effect';
+import { Mac, Signature } from 'effect/crypto';
 import { Sse } from 'effect/encoding';
 import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { assert, describe, it } from 'vitest';
@@ -16,13 +16,14 @@ const EVENT_COUNTS = Array.make(1000, 100_000);
 const CHUNK = 1400;
 const TOLERANCE = Duration.hours(1);
 const COMPONENTS = ['@method', '@target-uri', 'content-type'];
+const encoder = new TextEncoder();
 const SCHEMES = {
     ed25519: (scheme: MessageSignature) =>
         Effect.flatMap(
             Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519)),
             ({ privateKey, publicKey }) => Effect.all({ signing: scheme.loadKey({ keyid: 'deploy', key: privateKey }), verifying: scheme.loadKey({ keyid: 'deploy', key: publicKey }) }),
         ),
-    'hmac-sha256': (scheme: MessageSignature) => Effect.map(scheme.loadKey({ keyid: 'deploy', key: Redacted.make('rfc9421-shared-secret-of-the-deploy-hook') }), (key) => ({ signing: key, verifying: key })),
+    'hmac-sha256': (scheme: MessageSignature) => Mac.key(Mac.hmacSha256, encoder.encode('rfc9421-shared-secret-of-the-deploy-hook')).pipe(Effect.flatMap((key) => scheme.loadKey({ keyid: 'deploy', key })), Effect.map((key) => ({ signing: key, verifying: key }))),
 } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -54,7 +55,7 @@ describe('@rasm/http', () => {
                             work: () => run(scheme.verify([verifying], incoming, TOLERANCE)),
                             validate: ({ label, components }) => {
                                 assert.strictEqual(label, 'sig1');
-                                assert.includeMembers([...components], [...COMPONENTS, 'content-digest']);
+                                assert.includeMembers(components.map(({ name }) => name), [...COMPONENTS, 'content-digest']);
                             },
                             fingerprint: ({ label, components }) => [label, components],
                         }),
@@ -72,7 +73,7 @@ describe('@rasm/http', () => {
             const chunks = Array.makeBy(Math.ceil(text.length / CHUNK), (index) => text.slice(index * CHUNK, (index + 1) * CHUNK));
             return [
                 BenchmarkCase.sync(bench, `eventSource.parse ${count} events`, {
-                    work: () => Effect.runSync(Stream.runCollect(EventSource.parse(Stream.fromIterable(chunks)))),
+                    work: () => Effect.runSync(EventSource.parse(Stream.fromIterable(chunks)).pipe(Stream.runCollect)),
                     validate: (events) =>
                         assert.deepStrictEqual(
                             events.flatMap((event) => (Sse.Retry.is(event) ? [] : [event.id])),

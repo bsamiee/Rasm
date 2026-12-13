@@ -17,28 +17,39 @@ class Options extends Schema.Opaque<Options>()(
     }),
 ) {}
 
+const decodeOptions = Schema.decodeEffect(Options);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const generate = (tree: Tree, raw: typeof Options.Encoded = {}) =>
     Runtime(
         Effect.gen(function* () {
-            const { marketplace, pluginsDir } = yield* Schema.decodeEffect(Options)(raw);
+            const { marketplace, pluginsDir } = yield* decodeOptions(raw);
             const read = (file: string) => Effect.fromNullishOr(tree.read(file, 'utf-8'));
             const held = yield* Effect.flatMap(read(marketplace), NxWorkspace.decode(Marketplace.Json, marketplace));
-            const manifests = yield* Effect.tryPromise(() => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]));
+            const manifests = yield* Effect.tryPromise({
+                try: () => globAsync(tree, [posix.join(escapeGlob(pluginsDir), '**', '{.claude-plugin,.codex-plugin}', 'plugin.json')]),
+                catch: NxError.from({ _tag: 'Unavailable' }, pluginsDir),
+            });
             const discovered = yield* Effect.forEach(
                 Array.dedupeWith(manifests.map(normalizePath).toSorted(Order.String), (left, right) => Manifest.root(left) === Manifest.root(right)),
                 (file) =>
-                    Effect.map(Effect.flatMap(read(file), NxWorkspace.decode(Manifest.Json, file)), ({ name }) => ({
-                        folder: Manifest.root(file),
-                        row: held.plugins.find((plugin) => plugin.name === name && !Predicate.isString(plugin.source)) ?? { name, source: Marketplace.source(Manifest.root(file)) },
-                    })),
+                    read(file).pipe(
+                        Effect.flatMap(NxWorkspace.decode(Manifest.Json, file)),
+                        Effect.map(({ name }) => {
+                            const folder = Manifest.root(file);
+                            return {
+                                folder,
+                                row: held.plugins.find((plugin) => plugin.name === name && !Predicate.isString(plugin.source)) ?? { name, source: Marketplace.source(folder) },
+                            };
+                        }),
+                    ),
             );
             yield* Effect.validate(Record.values(Array.groupBy(discovered, ({ row }) => row.name)), (entries) => (Predicate.isTupleOf(entries, 1) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Ambiguous', candidates: Array.map(entries, Struct.get('folder')) }, entries[0].row.name))));
             const document = { ...held, plugins: discovered.map(Struct.get('row')).toSorted(Order.mapInput(Order.String, Struct.get('name'))) };
             const changed = !Equal.equals(held, document);
             yield* changed ? Effect.sync(() => writeJson(tree, marketplace, document)) : Effect.void;
-            yield* Effect.tryPromise(() => formatFiles(tree));
+            yield* Effect.tryPromise({ try: () => formatFiles(tree), catch: NxError.from({ _tag: 'Refused', detail: 'Could not format marketplace edits' }, marketplace) });
             return {
                 outOfSyncMessage: `The marketplace lists other plugins than the plugin folders under ${pluginsDir}/`,
                 outOfSyncDetails: changed ? [marketplace] : [],

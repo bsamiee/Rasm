@@ -5,15 +5,13 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Match, Option, Schema } from 'effect';
+import { Array, Effect, FileSystem, Match, Option, Result, Schema } from 'effect';
 import { Paired } from '#/executors/bench/paired';
 import { Reports } from '#/executors/bench/reports';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Harness = Schema.Literals(['timing', 'alloc', 'counters', 'instructions', 'paired']);
-
-const Targets = Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\\/]+$/u)), profile: Harness }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -22,7 +20,7 @@ const bench = Object.assign(
         Schema.Struct({
             cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
             package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
-            targets: Targets.annotate({ description: 'Benchmark targets with instrumented or timing harness profiles' }),
+            targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\\/]+$/u)), profile: Harness })).annotate({ description: 'Benchmark targets with instrumented or timing harness profiles' }),
             outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root for fresh raw benchmark reports' }),
             profile: executor.defaulted(Schema.Literals([...Harness.literals, 'smoke']), 'timing', 'Harness profile measured, smoke running the timing targets once ungated'),
             pairedBaseline: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Tango binary relative to the workspace root measured as the paired base in place of the merge-base build' }),
@@ -67,7 +65,7 @@ const bench = Object.assign(
                         ),
                         Match.when('instructions', () =>
                             run([...prefix, '--bench', 'timing', '--', '--list'], { cwd: directory, stderr: 'inherit' }).pipe(
-                                Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/u), (line) => Option.fromNullishOr(/^(?<id>.+): benchmark$/u.exec(line)?.groups?.['id']))),
+                                Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/u), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/u.exec(line)?.groups?.['id'], () => undefined))),
                                 Effect.tap(() => run([...command, '--', ...words], { cwd: directory, env: { GUNGRAUN_HOME: folder, GUNGRAUN_SAVE_SUMMARY: 'json' }, stdout: 'inherit', stderr: 'inherit' })),
                                 Effect.flatMap((ids) => Reports.callgrind(folder, ids)),
                                 Effect.flatMap(measured),

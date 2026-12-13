@@ -105,14 +105,10 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let paths = layers(&folder, &["ports = [80, 443]", "ports = [81, 70000]"])?;
     match decoded::<Config>(paths.clone()).await {
-        Err(errors) => {
-            let (origin, path) = match errors.first() {
-                CommandError::Settings { phase: Phase::Decode { origin: Some(origin), path }, .. } => Ok((origin, path)),
-                CommandError::Settings { phase: Phase::Decode { origin: None, .. } | Phase::Parse(_), .. } | CommandError::Io { .. } | CommandError::File(_) | CommandError::Folder { .. } => Err(Failure::Refused(errors)),
-            }?;
+        Err(errors) if let error @ CommandError::Settings { phase: Phase::Decode { origin: Some(origin), path }, .. } = errors.first() => {
             assert_eq!(path.to_string(), "ports[1]");
             assert_eq!((&origin.path, origin.span.clone().and_then(|span| origin.text.get(span))), (&paths[1], Some("70000")));
-            insta::assert_snapshot!(errors.first().to_string().replace(paths[1].as_str(), "settings.toml"), @"
+            insta::assert_snapshot!(error.to_string().replace(paths[1].as_str(), "settings.toml"), @"
             cannot decode settings key `ports[1]`
              --> settings.toml:1:14
               |
@@ -121,6 +117,7 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
             ");
             Ok(())
         }
+        Err(errors) => Err(Failure::Refused(errors)),
         Ok((config, _)) => Err(Failure::Accepted(config.ports)),
     }
 }
@@ -137,7 +134,9 @@ fn independent_leaves_survive_while_last_writer_wins(
         .map(|change| {
             change.map_or_else(
                 || "db = 'reset'".to_owned(),
-                |(port, retries)| format!("[db]\n{}", [("port", port), ("retries", retries)].into_iter().filter_map(|(key, value)| value.map(|number| format!("{key} = {number}\n"))).collect::<String>()),
+                |(port, retries)| {
+                    format!("[db]\n{}", [("port", port), ("retries", retries)].into_iter().filter_map(|(key, value)| value.map(|number| format!("{key} = {number}\n"))).collect::<String>())
+                },
             )
         })
         .collect::<Vec<_>>();

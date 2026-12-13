@@ -19,7 +19,7 @@ const TIMED = ['-m', 'not (limit_memory or limit_leaks or limit_leaked_objects)'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Totals = Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.FiniteFromString, failures: Schema.FiniteFromString, errors: Schema.FiniteFromString });
+const decodeTotals = Schema.decodeUnknownEffect(Schema.Struct({ tests: Schema.FiniteFromString, skipped: Schema.FiniteFromString, failures: Schema.FiniteFromString, errors: Schema.FiniteFromString }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -125,7 +125,7 @@ const testHost = executor(
             Effect.map(Array.flatMap((top) => (top.name === 'testsuites' ? top.children : [top]).filter((node): node is Xml.Element => Predicate.isObject(node) && node.name === 'testsuite'))),
             Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
         );
-        yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(
+        yield* decodeTotals(suite.attributes).pipe(
             Effect.mapError(undecodable),
             Effect.filterOrFail(
                 ({ tests, skipped, failures, errors }) => tests > 0 && [skipped, failures, errors].every((count) => count === 0),

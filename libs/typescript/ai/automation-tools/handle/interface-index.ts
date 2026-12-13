@@ -145,7 +145,7 @@ class InterfaceIndex extends Data.Class<{
         );
         const tried = yield* Option.flatMap(held, (last) => Result.getSuccess(InterfaceIndex.resolve(last, at)).pipe(Option.filter(({ live }) => live))).pipe(Option.match({ onSome: (found) => Effect.succeed(Result.succeed(found)), onNone: () => Effect.map(again, (now) => InterfaceIndex.resolve(now, at)) }));
         const pages = yield* Result.isFailure(tried) && Predicate.isString(at) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
-        return yield* Option.filter(yield* Server.Handle.use((handle) => handle.get(Last)), () => Option.exists(pages, Array.isReadonlyArrayNonEmpty)).pipe(Option.match({ onNone: () => tried, onSome: (now) => InterfaceIndex.resolve(now, at) }), Effect.fromResult);
+        return yield* Effect.fromResult(Option.exists(pages, Array.isReadonlyArrayNonEmpty) ? Option.match(yield* Server.Handle.use((handle) => handle.get(Last)), { onNone: () => tried, onSome: (now) => InterfaceIndex.resolve(now, at) }) : tried);
     });
 }
 
@@ -365,7 +365,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     const [map, last, client] = yield* Effect.all([maps.use(live, Struct.get('present')), InterfaceIndex.lastOf(live.instance), source(row)], { concurrency: 'unbounded' });
     const whole = scope._tag === 'application';
     const within = Option.flatMap(Option.liftPredicate(scope, Element.ReadScope.isAnyOf(['container', 'menu', 'rows'])), ({ ref }) => Option.flatMap(last, (held) => InterfaceIndex.route(held, ref)));
-    const linked = Option.filter(client, () => whole || Option.isSome(within));
+    const linked = whole || Option.isSome(within) ? client : Option.none();
     const scopes: readonly (typeof Element.ReadScope.Type)[] = Element.ReadScope.matchOrElse(scope, { application: (held) => [held, Element.ReadScope.cases.menus.make({})] }, (held) => Option.match(linked, { onNone: () => [held], onSome: Array.empty }));
     const trees = yield* Effect.forEach(scopes, (each) => server.interface({ instance: live.instance, scope: each, ...Element.ReadScope.matchOrElse(each, { application: () => Record.getSomes({ known: map.known }) }, () => ({})) }), { concurrency: 'unbounded' });
     const accessible = Option.getOrElse(Array.head(trees), (): typeof Element.InterfaceTree.Type => ({ sequence: Option.match(last, { onNone: () => 0, onSome: (held) => held.tree.sequence }), elements: [] }));

@@ -68,7 +68,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
             return Stream.fromIterable(Array.sortWith(Record.values(bundle), Struct.get('fileName'), Order.String).flatMap((file) => (file.type === 'asset' ? [Zip.file(file.fileName, file.source)] : []))).pipe(
                 Stream.pipeThroughChannel(Zip.encode()),
                 Stream.mkUint8Array,
-                Effect.map((archive) => {
+                Effect.flatMap((archive) => Effect.sync(() => {
                     [
                         { fileName: files.archive, source: archive },
                         {
@@ -87,7 +87,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
                     ].forEach((file) => {
                         this.emitFile({ type: 'asset', ...file });
                     });
-                }),
+                })),
                 Effect.runPromise,
             );
         },

@@ -1,6 +1,6 @@
 import { mount } from '@rasm/claude-harness/mount';
 import type { Element } from '@rasm/claude-harness/session/element';
-import { Ledger } from '@rasm/claude-harness/session/ledger';
+import { Ledger, ledgerLayer } from '@rasm/claude-harness/session/ledger';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
 import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
@@ -18,7 +18,7 @@ const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.
 
 function register(on: On) {
     mount(on, {
-        layer: Ledger.layer,
+        layer: ledgerLayer,
         hooks: {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
         },

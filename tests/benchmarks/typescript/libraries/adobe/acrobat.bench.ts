@@ -38,7 +38,7 @@ const form = (count: number, random: RandomSource) => {
         readonly: index % 5 === 0,
         rect: [72, 700 - (index % 10) * 28, 280, 718 - (index % 10) * 28],
     }));
-    const byName = new Map(Array.map(fields, (field): [string, typeof field] => [field.name, field]));
+    const byName = new Map(fields.map((field) => [field.name, field] as const));
     const doc = {
         path: '/specs/form.pdf',
         dirty: false,

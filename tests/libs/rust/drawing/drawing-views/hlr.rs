@@ -13,7 +13,6 @@ use rasm_drawing::{Class, Color, Deflection, Edge, EdgeKind, Element, Path, Pen,
 use rasm_drawing_views::{Body, Projection, View, edges, faces, strokes, window};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 

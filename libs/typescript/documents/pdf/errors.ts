@@ -17,8 +17,10 @@ class PdfError extends ReasonError.tagged<PdfError>()('PdfError', {
 }) {
     // --- [FORMATTING]
 
+    static readonly #isStandard = Schema.is(Standard);
+
     static override describe(value: unknown) {
-        return Schema.is(Standard)(value) ? Standard.designation(value) : undefined;
+        return PdfError.#isStandard(value) ? Standard.designation(value) : undefined;
     }
 
     // --- [REPORTING]

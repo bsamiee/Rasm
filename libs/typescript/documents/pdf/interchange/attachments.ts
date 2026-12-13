@@ -42,6 +42,8 @@ class Collection extends Schema.Opaque<Collection>()(Schema.Struct({ view: Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeRelationship = Schema.decodeUnknownOption(Relationship);
+
 const undated = (instant: DateTime.Utc | undefined): Date =>
     Option.fromUndefinedOr(instant).pipe(
         Option.getOrElse(() => DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 })),
@@ -97,7 +99,7 @@ const Attachments = {
                                 created: dated('CreationDate', creationDate),
                                 modified: dated('ModDate', modificationDate),
                                 description: PdfObject.text(specification.get('Desc')),
-                                relationship: PdfObject.named(specification.get('AFRelationship')).pipe(Option.flatMap(Schema.decodeUnknownOption(Relationship))),
+                                relationship: PdfObject.named(specification.get('AFRelationship')).pipe(Option.flatMap(decodeRelationship)),
                             });
                         }),
                         Option.toArray,

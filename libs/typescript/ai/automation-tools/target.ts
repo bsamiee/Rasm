@@ -296,7 +296,7 @@ const Target = Object.assign(Key, {
                 onSome: ({ name }) => AutomationToolsError.of({ _tag: 'NoTarget', next: 'applications', status: standing }, name),
             });
         });
-        const live = Schema.is(Instance.Watched)(aimed.seen)
+        const live = isWatched(aimed.seen)
             ? aimed.seen
             : yield* Option.match(yield* Effect.serviceOption(Watches), {
                   onSome: (watched) => watched(aimed.seen.instance),
@@ -304,7 +304,7 @@ const Target = Object.assign(Key, {
                       SubscriptionRef.changes(running).pipe(
                           Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),
                           Stream.takeWhile(Option.isSome),
-                          Stream.filterMap((present) => present.pipe(Option.filter(Schema.is(Instance.Watched)), Result.fromOption(Function.constVoid))),
+                          Stream.filterMap((present) => present.pipe(Option.filter(isWatched), Result.fromOption(Function.constVoid))),
                           Stream.runHead,
                           Effect.flatMap((watched) => Effect.fromOption(watched, () => AutomationToolsError.of({ _tag: 'WatchEnded', beforeReady: true }, aimed.seen.instance))),
                       ),

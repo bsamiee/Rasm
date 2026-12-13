@@ -92,10 +92,12 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
             }, Effect.scoped),
         };
     }),
-}) {
-    static readonly layer = Layer.effect(this, this.make);
-}
+}) {}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const ledgerLayer = Layer.effect(Ledger, Ledger.make);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ledger };
+export { Ledger, ledgerLayer };

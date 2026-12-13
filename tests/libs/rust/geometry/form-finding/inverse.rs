@@ -10,7 +10,6 @@ use rasm_optimization::{Optimizer, Settings};
 use rasm_stats::Bounds;
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, Missing};
 

@@ -13,7 +13,6 @@ use rasm_drawing::{Deflection, regions};
 use rasm_drawing_views::{Body, Projection, View, faces, window};
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::si::angle::radian;
 use uom::si::f64::Angle;
 
@@ -67,7 +66,7 @@ fn visible_faces_form_disjoint_partition_of_unity_within_window(#[strategy = 0.1
         prop_assert!(bbox.x0 >= frame.x0 - 1.0e-3 && bbox.x1 <= frame.x1 + 1.0e-3 && bbox.y0 >= frame.y0 - 1.0e-3 && bbox.y1 <= frame.y1 + 1.0e-3, "face bounds {:?} outside {:?}", bbox, frame);
         Ok(())
     })?;
-    visible.iter().tuple_combinations().try_for_each(|(face, other)| {
+    visible.iter().array_combinations().try_for_each(|[face, other]| {
         let overlap = regions::boolean(&face.region, [&other.region], BinaryOp::Intersection, tolerance)?;
         prop_assert!(overlap.area().abs() <= 1.0e-3, "overlap area {} for sources {:?} and {:?}", overlap.area(), face.source, other.source);
         Ok(())

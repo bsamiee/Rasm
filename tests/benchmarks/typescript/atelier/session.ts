@@ -77,11 +77,11 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-atel
                             Result.match({
                                 onSuccess: (probes): Array.NonEmptyReadonlyArray<Benchmark> => {
                                     const [digest, ...others] = Array.dedupe(Array.map(probes, Struct.get('digest')));
-                                    const parts = Array.groupBy(
-                                        Record.toEntries(METRICS).flatMap(([key, { part, name: metric, scale }]) => Array.match(Array.flatMap(probes, ({ metrics: measured }) => Array.fromNullishOr(measured[key]).map((value) => value * scale)), { onEmpty: () => [], onNonEmpty: (samples) => [{ part, metric, samples }] })),
+                                    const parts = Map.groupBy(
+                                        Record.toEntries(METRICS).flatMap(([key, { part, name: metric, scale }]) => Array.match(Array.flatMap(probes, ({ metrics }) => Array.fromNullishOr(metrics[key]).map((value) => value * scale)), { onEmpty: () => [], onNonEmpty: (samples) => [{ part, metric, samples }] })),
                                         Struct.get('part'),
                                     );
-                                    const entries = Record.toEntries(parts).map(([part, series]): Benchmark => ({ name: `${name}${part}`, metrics: Record.fromEntries(series.map(({ metric, samples }) => [metric, { samples }] as const)) }));
+                                    const entries = parts.entries().map(([part, series]): Benchmark => ({ name: `${name}${part}`, metrics: Record.fromEntries(series.map(({ metric, samples }) => [metric, { samples }] as const)) })).toArray();
                                     const main = { name, metrics: Array.findFirst(entries, (entry) => entry.name === name).pipe(Option.match({ onNone: () => ({}), onSome: Struct.get('metrics') })) };
                                     return Array.match(others, {
                                         onEmpty: () => Array.prepend(entries.filter((entry) => entry.name !== name).map((entry) => ({ ...entry, digest })), { ...main, digest }),
@@ -96,7 +96,7 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-atel
                     Effect.map((grouped) => {
                         const members = Array.filterMap(Array.zip(rows, grouped), ([{ agrees }, [{ name, digest }]]) =>
                             Result.fromOption(
-                                Option.map(Option.all({ group: Option.fromUndefinedOr(agrees), digest: Option.fromUndefinedOr(digest) }), (found) => ({ ...found, name })),
+                                Option.all({ group: Option.fromUndefinedOr(agrees), digest: Option.fromUndefinedOr(digest) }).pipe(Option.map((found) => ({ ...found, name }))),
                                 Function.constVoid,
                             ),
                         );

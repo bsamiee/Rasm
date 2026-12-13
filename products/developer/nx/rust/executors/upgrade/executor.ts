@@ -25,7 +25,7 @@ const Catalog = Schema.Struct({
     workspace: Schema.optionalKey(Schema.Struct({ dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })),
 });
 
-const CatalogEntry = Schema.Union([Schema.String, Schema.Struct({ version: Schema.String, package: Schema.optionalKey(Schema.String), ...Struct.Record(['path', 'git', 'registry'], Schema.optionalKey(Schema.Never)) })]);
+const isCatalogEntry = Schema.is(Schema.Union([Schema.String, Schema.Struct({ version: Schema.String, package: Schema.optionalKey(Schema.String), ...Struct.Record(['path', 'git', 'registry'], Schema.optionalKey(Schema.Never)) })]));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ const upgrade = executor(
         const metadata = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: shell.cwd }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(NxWorkspace.decode(Metadata, 'cargo metadata')));
         const manifest = join(metadata.workspace_root, 'Cargo.toml');
         const { workspace } = yield* NxWorkspace.decodeFile(Catalog, manifest, { parse: Toml.parse });
-        const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, Schema.is(CatalogEntry)), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
+        const shared = Record.collect(Record.filter(workspace?.dependencies ?? {}, isCatalogEntry), (name, row) => (Predicate.isString(row) ? { name, req: row } : { name: row.package ?? name, req: row.version }));
         const required = Array.groupBy([...metadata.packages.flatMap(({ dependencies }) => dependencies.filter(({ source }) => source === 'registry+https://github.com/rust-lang/crates.io-index')), ...shared], Struct.get('name'));
         const releases = yield* Effect.forEach(Record.keys(Record.filter(required, (rows) => rows.every(({ req }) => !req.includes('-') && !req.startsWith('=')))), (name) => readReleases(name, { cwd: shell.cwd }).pipe(Effect.map((held) => [name, held.filter(({ yanked }) => !yanked)] as const)), { concurrency: 16 });
         const selected = releases.flatMap(([name, offered]) =>

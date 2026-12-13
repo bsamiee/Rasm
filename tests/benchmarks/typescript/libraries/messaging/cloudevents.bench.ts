@@ -1,4 +1,5 @@
 import { CloudEvent } from '@rasm/cloudevents/event';
+import type { EventFormat } from '@rasm/cloudevents/format';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
@@ -11,7 +12,7 @@ import { assert, describe, it } from 'vitest';
 const BATCH_SIZES = Array.make(1, 1000);
 const STREAM_SIZES = Array.make(1000, 100_000);
 const CHUNK = 64 * 1024;
-const FORMATS = { json: JsonFormat.batch, protobuf: ProtobufFormat.batch };
+const FORMATS: Record.ReadonlyRecord<string, EventFormat<readonly CloudEvent[]>> = { json: JsonFormat.batch, protobuf: ProtobufFormat.batch };
 const encoder = new TextEncoder();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -58,7 +59,7 @@ describe('@rasm/cloudevents', () => {
             const chunks = Array.makeBy(Math.ceil(bytes.length / CHUNK), (index) => bytes.subarray(index * CHUNK, (index + 1) * CHUNK));
             return [
                 BenchmarkCase.async(bench, `jsonFormat.decodeStream ${count} events`, {
-                    work: () => Effect.runPromise(Stream.runCollect(JsonFormat.decodeStream(Stream.fromIterable(chunks)))),
+                    work: () => Effect.runPromise(JsonFormat.decodeStream(Stream.fromIterable(chunks)).pipe(Stream.runCollect)),
                     validate: (decoded) =>
                         assert.deepStrictEqual(
                             decoded.map(Struct.get('id')),

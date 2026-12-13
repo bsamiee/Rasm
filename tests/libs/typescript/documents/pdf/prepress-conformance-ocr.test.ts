@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { Kura } from '@rasm/pdf/conformance/kura';
+import { Kura, layerWasm } from '@rasm/pdf/conformance/kura';
 import { Preflight } from '@rasm/pdf/conformance/preflight';
 import { Standard } from '@rasm/pdf/conformance/standard';
 import { Validation } from '@rasm/pdf/conformance/validation';
@@ -22,8 +22,8 @@ import { Marks } from '@rasm/pdf/prepress/marks';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, DateTime, Effect, Layer, Option, Order, Predicate, Result, Schema } from 'effect';
-import createKuraModule from 'kura-pdf-wasm/engine/kura.js';
+import { Array, Chunk, DateTime, Effect, Layer, MutableRef, Option, Order, Predicate, Result, Schema } from 'effect';
+import { verifyPassword } from 'kura-pdf-wasm';
 import { type DocumentBlock, type DocumentItem, PaddleOcrService, type QuarterTurn, type RecognitionResult } from 'ppu-paddle-ocr';
 import { Fixtures } from '#/fixtures';
 
@@ -236,7 +236,7 @@ describe('Marks registration color space and Artifact tagging', () => {
     );
 });
 
-describe('Standard bijection, Kura WASM patch guard, Preflight, and Validation', () => {
+describe('Standard bijection, Kura WASM, Preflight, and Validation', () => {
     it('bijectively round-trips ISO standards through Standard.claim and Standard.of and derives extension schemas', () => {
         const at = DateTime.makeUnsafe('2026-06-01T00:00:00Z');
         Standard.literals.forEach((standard) => {
@@ -256,22 +256,20 @@ describe('Standard bijection, Kura WASM patch guard, Preflight, and Validation',
     });
 
     it.effect(
-        'exposes password verification on patched kura-pdf-wasm/engine/kura.js and converts/validates PDF/A-2b',
+        'verifies passwords through Kura WASM and converts and validates PDF/A-2b',
         Effect.fnUntraced(function* () {
-            const engine = yield* Effect.promise(() => createKuraModule());
-
             const plain = yield* Fixtures.singlePage('Archive candidate');
             const locked = yield* Encryption.protect(plain, { userPassword: 'open-me', ownerPassword: 'own-me' });
-            assert.isTrue(engine.verifyPassword(locked, 'open-me'));
-            assert.isFalse(engine.verifyPassword(locked, 'wrong-pw'));
+            assert.isTrue(yield* Effect.promise(() => verifyPassword(locked, 'open-me')));
+            assert.isFalse(yield* Effect.promise(() => verifyPassword(locked, 'wrong-pw')));
 
-            const converted = yield* Kura.use((kura) => kura.convert(plain, Option.some('2b'))).pipe(Effect.provide(Kura.layerWasm));
-            const checked = yield* Kura.use((kura) => kura.check(converted.pdf, Option.some('2b'))).pipe(Effect.provide(Kura.layerWasm));
+            const converted = yield* Kura.use((kura) => kura.convert(plain, Option.some('2b')));
+            const checked = yield* Kura.use((kura) => kura.check(converted.pdf, Option.some('2b')));
             assert.isTrue(checked.compliant);
 
-            const validated = yield* Validation.validate(converted.pdf, '2b').pipe(Effect.provide(Kura.layerWasm));
+            const validated = yield* Validation.validate(converted.pdf, '2b');
             assert.isTrue(validated.compliant);
-        }),
+        }, Effect.provide(layerWasm)),
     );
 
     it.effect(
@@ -373,17 +371,16 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
                         Effect.flatMap(({ words }) =>
                             Text.extract({ document: doc, index: 0 }).pipe(
                                 Effect.map((layout) => {
-                                    const fontDict = doc.findPage(0).get('Resources', 'Font');
-                                    const glyphCounts: number[] = [];
-                                    fontDict.forEach((font) => {
+                                    const glyphCounts = MutableRef.make(Chunk.empty<number>());
+                                    doc.findPage(0).get('Resources', 'Font').forEach((font) => {
                                         assert.strictEqual(font.get('Subtype').asName(), 'Type3');
-                                        glyphCounts.push(font.get('Encoding', 'Differences').length - 1);
+                                        MutableRef.update(glyphCounts, Chunk.append(font.get('Encoding', 'Differences').length - 1));
                                     });
                                     const streams = doc.findPage(0).get('Contents');
                                     const content = Array.makeBy(streams.length, (index) => DECODER.decode(streams.get(index).readStream().asUint8Array())).join('\n');
                                     return {
                                         words,
-                                        glyphCounts,
+                                        glyphCounts: Chunk.toReadonlyArray(MutableRef.get(glyphCounts)),
                                         content,
                                         hasFirstGlyph: layout.text().includes(Array.getUnsafe(bmpGlyphs, 0)),
                                         hasOverflowGlyph: layout.text().includes(Array.getUnsafe(bmpGlyphs, 260)),

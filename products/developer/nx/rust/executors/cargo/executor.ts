@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createProjectFileMapUsingProjectGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, findAllProjectNodeDependencies } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
-import { Array, Cause, Clock, Console, Effect, Equal, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Console, Effect, Equal, Match, Option, Order, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { ChildProcess, CommandLine } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,12 +13,12 @@ const decodeMessage = Schema.decodeOption(Schema.fromJsonString(Schema.Record(Sc
 
 const classifyEvent = Match.type<unknown>().pipe(
     Match.when(
-        Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, code: Schema.optionalKey(Schema.NullOr(Schema.Unknown)), rendered: Schema.NullOr(Schema.String) }) })),
-        ({ manifest_path, message: { level, code, rendered } }) => ({
+        Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-message'), manifest_path: Schema.String, message: Schema.Struct({ level: Schema.String, rendered: Schema.NullOr(Schema.String) }) })),
+        ({ manifest_path, message: { level, rendered } }) => ({
             owner: dirname(manifest_path),
             failed: level.startsWith('error'),
             compileFailed: level.startsWith('error'),
-            linted: level === 'warning' && Predicate.isNotNullish(code),
+            linted: level === 'warning',
             said: Array.fromNullishOr(rendered),
         }),
     ),
@@ -59,7 +59,7 @@ const runCargo = executor.batch(
             .annotate({ description: 'Folder of each selected package by name, relative to the Nx workspace root' })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         batchGroup: Schema.optionalKey(Schema.String).annotate({ description: 'Batched tasks with different group keys run in separate Cargo processes, preventing unintended feature unification' }),
-        moduleFilesEnvPrefixes: Schema.optionalKey(Schema.Array(Schema.String)).annotate({ description: 'Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files' }),
+        moduleFilesEnvPrefixes: Schema.String.pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files' }),
         warnings: Schema.optionalKey(Schema.Literals(['warn', 'allow', 'deny'])).annotate({ description: 'Cargo build.warnings policy in effect, where deny fails each crate a lint warning names' }),
         outputs: executor.outputs,
     }).annotate({

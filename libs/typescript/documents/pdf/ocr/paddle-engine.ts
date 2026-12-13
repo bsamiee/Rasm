@@ -17,6 +17,8 @@ const DEGREES = Math.PI / 180;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeRecognition = Schema.decodeEffect(Recognition);
+
 const decodeLines = (held: readonly (readonly Pick<DocumentItem, 'text' | 'box' | 'confidence'>[])[], rotation: QuarterTurn, skew: number): readonly (typeof Recognition.Line.Encoded)[] =>
     held.flatMap((line) => {
         const found = line.flatMap(({ text, box: { x, y, width, height }, confidence }) => {
@@ -95,7 +97,7 @@ const layer =
                             ),
                         );
                         const { blocks, rotation, skew } = yield* Effect.tryPromise({ try: () => service.recognizeDocumentPage(Struct.pick(bitmap, ['data', 'width', 'height'])), catch: PdfError.from(ENGINE, 'page recognition') });
-                        return yield* Schema.decodeEffect(Recognition)({
+                        return yield* decodeRecognition({
                             width: bitmap.width,
                             height: bitmap.height,
                             rotation,

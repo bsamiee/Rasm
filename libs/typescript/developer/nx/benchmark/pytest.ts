@@ -17,6 +17,8 @@ const PytestBenchmarkJson = Schema.fromJsonString(
     }),
 );
 
+const isFiniteMetric = Schema.is(Schema.Finite);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Pytest = {
@@ -34,7 +36,10 @@ const Pytest = {
                         name: fullname ?? name,
                         metrics: {
                             ...Record.filterMap(extra_info, (value, metric) =>
-                                Schema.is(Schema.Finite)(value) ? Result.succeed({ samples: Array.make(value), polarity: Suite.inferPolarity(metric), budget: value === 0 && Suite.inferPolarity(metric) === 'lower' ? ('zero-tolerance' as const) : ('ceiling' as const) }) : Result.failVoid,
+                                Result.map(Result.liftPredicate(value, isFiniteMetric), (numeric) => {
+                                    const polarity = Suite.inferPolarity(metric);
+                                    return { samples: Array.make(numeric), polarity, budget: numeric === 0 && polarity === 'lower' ? ('zero-tolerance' as const) : ('ceiling' as const) };
+                                }),
                             ),
                             wall_ns: { samples: Array.map(data, (seconds) => seconds * 1e9), unit: 'ns', polarity: 'lower' as const, budget: 'latency' as const },
                         },

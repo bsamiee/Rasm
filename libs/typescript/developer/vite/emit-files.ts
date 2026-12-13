@@ -8,6 +8,7 @@ import type { Plugin, Rolldown } from 'vite';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const encodeCacheControl = Schema.encodeEffect(CacheControl);
 const select = (include: Iterable<string | PathFilter.Rule>) => PathFilter.select([...include, PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })]);
 const emitFiles = Object.assign(
     Effect.fnUntraced(function* (context: Pick<Rolldown.PluginContext, 'emitFile'>, { root, include, dest = '' }: { readonly root: string; readonly include: Iterable<string | PathFilter.Rule>; readonly dest?: string | undefined }) {
@@ -34,7 +35,7 @@ const emitFiles = Object.assign(
                             Effect.runForkWith(services)(Scope.close(scope, Exit.void));
                         });
                         const files = new Set(yield* fs.glob(select(include), { root: folder }));
-                        const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: yield* Schema.encodeEffect(CacheControl)({ 'no-cache': true }).pipe(Effect.orDie), mimeTypes }).pipe(
+                        const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: yield* encodeCacheControl({ 'no-cache': true }).pipe(Effect.orDie), mimeTypes }).pipe(
                             Effect.map((app) =>
                                 Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
                                     HttpServerRequest.toURL(request).pipe(

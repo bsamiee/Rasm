@@ -42,6 +42,9 @@ const FieldSpec = Data.taggedEnum<FieldSpec>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodeKind = Schema.decodeUnknownOption(Kind);
+const decodeField = Schema.decodeUnknownEffect(Field);
+
 const absent = (name: string) => new Cause.NoSuchElementError(`field ${name} absent from the form`);
 
 const states = (widget: PDFWidget): readonly string[] =>
@@ -94,7 +97,7 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
                 .flatMap((group) => {
                     const lead = Array.headNonEmpty(group).widget;
                     const widgets = Array.map(group, ({ widget }) => widget);
-                    return Schema.decodeUnknownOption(Kind)(lead.getFieldType()).pipe(
+                    return decodeKind(lead.getFieldType()).pipe(
                         Option.map((kind) => ({
                             widgets,
                             facts: {
@@ -123,7 +126,7 @@ const collect = Effect.fnUntraced(function* (document: PDFDocument) {
         catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, 'form fields'),
     });
     return yield* Effect.forEach(read, ({ widgets, facts }) =>
-        Schema.decodeUnknownEffect(Field)(facts).pipe(
+        decodeField(facts).pipe(
             Effect.mapBoth({
                 onSuccess: (field) => ({ field, widgets }),
                 onFailure: PdfError.from({ _tag: 'Malformed' }, `field ${facts.name}`),

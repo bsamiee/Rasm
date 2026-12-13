@@ -31,7 +31,7 @@ const layerTree = (nodes: number, random: RandomSource) => {
             layers: Array.makeBy(nodes / 10, (index) => ({
                 kind: 'layer',
                 name: `Ink ${groupIndex}/${index} — 版本`,
-                opacity: index % 11 === 0 ? Number.NaN : random.next(),
+                opacity: index % 11 === 0 ? Number.NaN : random.float(),
                 bounds: [index * 2, index * 3, index % 17 === 0 ? Number.POSITIVE_INFINITY : index * 2 + 100, index * 3 + 200],
                 style: index % 3 === 0 ? undefined : 'Body Text',
             })),

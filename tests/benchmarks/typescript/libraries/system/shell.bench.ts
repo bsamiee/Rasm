@@ -55,7 +55,7 @@ describe('@rasm/shell', () => {
                         fingerprint: ({ tree }) => [tree.links.size, tree.syntax],
                     }),
                     BenchmarkCase.async(bench, `script.invocations ${lines} ${name} lines`, {
-                        work: () => run(Effect.flatMap(shell.read(source, { dialect }), (script) => Effect.map(script.invocations, (invocations) => ({ script, invocations: invocations.flatMap(Struct.get('leaves')) })))),
+                        work: () => run(shell.read(source, { dialect }).pipe(Effect.flatMap((script) => Effect.map(script.invocations, (invocations) => ({ script, invocations: invocations.flatMap(Struct.get('leaves')) }))))),
                         validate: ({ script, invocations }) => {
                             const copies = invocations.filter((invocation) => invocation.runs('cp'));
                             assertShape(script);

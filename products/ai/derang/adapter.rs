@@ -178,7 +178,7 @@ pub(crate) struct Environment {
     pub(crate) variables: BTreeMap<OsString, OsString>,
     pub(crate) root: Utf8PathBuf,
     /// Open flakenv GC root, keeping the selected toolchain alive while the session owns this adapter
-    toolchain_lease: Option<fs_err::tokio::File>,
+    _toolchain_lease: Option<fs_err::tokio::File>,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -247,14 +247,14 @@ enum InspectorTarget {
 
 impl Language {
     pub(crate) async fn of(target: &Target) -> Result<Option<Self>, DerangError> {
-        let compiled = |image: &object::File<'_, ReadCacheRange<'_, fs::File>>| {
+        fn compiled<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<Language>> {
             let swift = image.sections().map(|section| Ok::<_, object::Error>(section.name()?.contains("swift5_"))).process_results(|mut swift| swift.any(identity))?;
             Ok(Some(match (swift, rustc_commit(image)?) {
-                (true, _) => Self::Swift,
-                (false, Some(_)) => Self::Rust,
-                (false, None) => Self::Cpp,
+                (true, _) => Language::Swift,
+                (false, Some(_)) => Language::Rust,
+                (false, None) => Language::Cpp,
             }))
-        };
+        }
         match target {
             Target::Launch(Launch { program: LaunchTarget::Module(_) | LaunchTarget::Test(_), .. }) => Ok(Some(Self::Python)),
             Target::Launch(Launch { program: LaunchTarget::Url(_), .. }) | Target::Attach(AttachTarget::Websocket(_) | AttachTarget::Uxp(_)) => Ok(Some(Self::Javascript)),
@@ -351,19 +351,19 @@ impl Environment {
             None if folder != caller => find_ancestor(caller, ".git").await?.unwrap_or_else(|| folder.clone()),
             None => folder.clone(),
         };
-        let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root, toolchain_lease: None };
+        let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root, _toolchain_lease: None };
         match inherited.find_program("flakenv").await? {
             Ok(program) => {
                 let flakenv = Invocation::new(program.as_str(), ["export", "json"]);
                 let overlay = flakenv.decode::<BTreeMap<String, Option<String>>>(&inherited.folder, &flakenv.run(&inherited).await?)?;
-                let kept = inherited.variables.into_iter().filter(|(key, _)| key.to_str().is_none_or(|key| !overlay.contains_key(key)));
-                let merged = kept.chain(overlay.into_iter().filter_map(|(key, value)| Some((OsString::from(key), OsString::from(value?))))).collect::<BTreeMap<_, _>>();
+                let mut merged = inherited.variables;
+                merged.retain(|key, _| key.to_str().is_none_or(|key| !overlay.contains_key(key)));
+                merged.extend(overlay.into_iter().filter_map(|(key, value)| Some((OsString::from(key), OsString::from(value?)))));
                 let toolchain_lease = OptionFuture::from(merged.get(OsStr::new("_FLAKENV_GCROOT")).map(fs_err::tokio::File::open)).await.transpose()?;
                 let variables = merged.into_iter().filter(|(key, _)| key != "_FLAKENV_GCROOT" && key != "MallocSpaceEfficient").collect();
-                Ok(Self { variables, toolchain_lease, ..inherited })
+                Ok(Self { variables, _toolchain_lease: toolchain_lease, ..inherited })
             }
-            Err(which::Error::CannotFindBinaryPath) if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) =>
-                Ok(inherited),
+            Err(which::Error::CannotFindBinaryPath) if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) => Ok(inherited),
             Err(source) => Err(Fault::Missing { name: "flakenv", folder: inherited.folder, source }.into()),
         }
     }
@@ -399,9 +399,9 @@ impl Environment {
         match python {
             Some(python) => Ok(python.to_owned()),
             None => {
-                let read = OptionFuture::from(script.map(async |script| {
-                    let text = fs_err::tokio::read_to_string(script).await?;
-                    Ok::<_, DerangError>(text.lines().any(|line| line.trim_end() == "# /// script").then_some(script))
+                let read = OptionFuture::from(script.map(async |path| {
+                    let text = fs_err::tokio::read_to_string(path).await?;
+                    Ok::<_, DerangError>(text.lines().any(|line| line.trim_end() == "# /// script").then_some(path))
                 }));
                 let request = match (read.await.transpose()?.flatten(), self.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT"))) {
                     (Some(inline), _) => {
@@ -411,7 +411,7 @@ impl Environment {
                     }
                     (None, Some(environment)) => {
                         let environment = Utf8PathBuf::try_from(Path::new(environment).to_owned()).map_err(FromPathBufError::into_io_error)?;
-                        let workspace = OptionFuture::from(environment.is_relative().then(|| Invocation::new("uv", ["workspace", "dir"]).run(self))).await.transpose()?;
+                        let workspace = OptionFuture::from(environment.is_relative().then_some(async { Invocation::new("uv", ["workspace", "dir"]).run(self).await })).await.transpose()?;
                         vec![Cow::Owned(Utf8PathBuf::from(workspace.unwrap_or_default()).join(environment).into_string())]
                     }
                     (None, None) => Vec::new(),
@@ -439,9 +439,12 @@ impl Environment {
     ) -> Result<(Adapter, Value), DerangError> {
         let profile = start.language.profile();
         #[cfg(target_os = "macos")]
-        OptionFuture::from(binary.filter(|_| profile.native && !matches!(start.target, Target::Attach(AttachTarget::Core { .. }))).map(Utf8Path::to_owned).map(|program| {
-            task::spawn_blocking(move || Signing::of(&program).map(|signing| Fault::Signed { program, signing }))
-        }))
+        OptionFuture::from(
+            binary
+                .filter(|_| profile.native && !matches!(start.target, Target::Attach(AttachTarget::Core { .. })))
+                .map(Utf8Path::to_owned)
+                .map(|program| task::spawn_blocking(move || Signing::of(&program).map(|signing| Fault::Signed { program, signing }))),
+        )
         .await
         .transpose()
         .unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
@@ -478,7 +481,7 @@ impl Environment {
             Some(address) => (Transport::Tcp(address), None),
             None => self.transport(start.language, interpreter).await?,
         };
-        let configuration = merge(base, [json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
+        let configuration = merge(base, &[json!({ "type": profile.kind, profile.entry: start.stop_on_entry }), document, Value::Object(start.settings.clone())]);
         Ok((Adapter { language: start.language, transport, environment: self, root, release: None, rows: iter::chain(missing, python).collect() }, configuration))
     }
 
@@ -688,11 +691,9 @@ impl TargetProcess {
         let system = processes(adapters.iter().map(|(pid, _)| *pid).collect(), ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always)).await?;
         let serving = adapters
             .into_iter()
-            .filter_map(|(pid, server)| {
-                match system.process(pid)?.cmd() {
-                    [_, package, flag, ..] => (flag == "--for-server" && Path::new(package).ends_with("debugpy/adapter")).then_some((pid.as_u32(), server)),
-                    [] | [_] | [_, _] => None,
-                }
+            .filter_map(|(pid, server)| match system.process(pid)?.cmd() {
+                [_, package, flag, ..] => (flag == "--for-server" && Path::new(package).ends_with("debugpy/adapter")).then_some((pid.as_u32(), server)),
+                [] | [_] | [_, _] => None,
             })
             .collect::<BTreeMap<_, _>>();
         Ok(held.iter().filter(|(_, tcp)| tcp.state == TcpState::Listen).find_map(|(pid, tcp)| serving.get(pid).filter(|server| **server != local(tcp)).map(|_| local(tcp))))
@@ -732,14 +733,10 @@ impl TargetProcess {
             };
             (tcp.state == TcpState::Listen && address.is_loopback()).then(|| SocketAddr::new(address, tcp.local_port))
         };
-        let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets()
-            .await?
-            .into_iter()
-            .filter_map(|(pids, tcp)| Some((local(tcp)?, pids)))
-            .partition_map(|(address, pids)| match &pids {
-                [pid] if *pid == self.pid => Either::Left(address),
-                _ => Either::Right(address),
-            });
+        let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets().await?.into_iter().filter_map(|(pids, tcp)| Some((local(tcp)?, pids))).partition_map(|(address, pids)| match &pids {
+            [pid] if *pid == self.pid => Either::Left(address),
+            _ => Either::Right(address),
+        });
         Ok(&owned - &foreign)
     }
 
@@ -780,7 +777,8 @@ impl Adapter {
         let specific = match target {
             LaunchTarget::Url(url) if start.language == Language::Javascript => Ok(json!({ "type": "pwa-chrome", "url": url, "webRoot": environment.folder })),
             LaunchTarget::Program(_) if start.language == Language::Javascript => Ok(json!({ "outputCapture": "std", "autoAttachChildProcesses": start.children })),
-            LaunchTarget::Program(_) | LaunchTarget::Module(_) | LaunchTarget::Test(_) if start.language == Language::Python => Ok(json!({ "console": "internalConsole", "subProcess": start.children })),
+            LaunchTarget::Program(_) | LaunchTarget::Module(_) | LaunchTarget::Test(_) if start.language == Language::Python =>
+                Ok(json!({ "console": "internalConsole", "subProcess": start.children })),
             LaunchTarget::Program(assembly) if start.language == Language::Dotnet => {
                 fs_err::tokio::metadata(assembly).await?;
                 (assembly.extension() != Some("dll") || environment.has_program("dotnet").await?).ok_or_else(|| Fault::Host { program: assembly.clone(), folder: environment.folder.clone() })?;
@@ -792,7 +790,7 @@ impl Adapter {
         let interpreter = OptionFuture::from((start.language == Language::Python).then(|| environment.interpreter(python.as_deref(), program))).await.transpose()?;
         let interpreters = interpreter.as_ref().map(|found| [found]);
         let launched = json!({ "request": "launch", "program": program, "module": module, "args": arguments, "cwd": environment.folder, "env": env, "python": interpreters });
-        environment.adapter(start, places, interpreter.as_deref(), program, None, merge(specific, [launched])).await
+        environment.adapter(start, places, interpreter.as_deref(), program, None, merge(specific, &[launched])).await
     }
 
     pub(crate) async fn for_attach(
@@ -861,7 +859,7 @@ impl Adapter {
                 _,
             ) => Err(Fault::Unsupported { language, target: unattached.into() }),
         }?;
-        let (adapter, configuration) = environment.adapter(start, &[], None, binary.as_deref(), address, merge(specific, [json!({ "request": "attach" })])).await?;
+        let (adapter, configuration) = environment.adapter(start, &[], None, binary.as_deref(), address, merge(specific, &[json!({ "request": "attach" })])).await?;
         Ok((Self { release, ..adapter }, configuration))
     }
 }
@@ -873,8 +871,13 @@ async fn find_ancestor(folder: &Utf8Path, marker: &str) -> Result<Option<Utf8Pat
     Ok(pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next().await?)
 }
 
-async fn search_image<T>(executable: &Utf8Path, read: impl Fn(&object::File<'_, ReadCacheRange<'_, fs::File>>) -> object::Result<Option<T>> + Send + 'static) -> Result<Option<T>, DerangError>
-where T: Send + 'static {
+async fn search_image<T>(
+    executable: &Utf8Path,
+    read: impl for<'data> Fn(&object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<T>> + Send + 'static,
+) -> Result<Option<T>, DerangError>
+where
+    T: Send + 'static,
+{
     let executable = executable.to_owned();
     let parsed = task::spawn_blocking(move || {
         let image = cfg_select! {
@@ -903,7 +906,7 @@ where T: Send + 'static {
     parsed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))
 }
 
-fn imports_or_exports(image: &object::File<'_, ReadCacheRange<'_, fs::File>>, symbol: &[u8]) -> object::Result<Option<()>> {
+fn imports_or_exports<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>, symbol: &[u8]) -> object::Result<Option<()>> {
     let name = match image.format() {
         BinaryFormat::MachO => Cow::Owned([b"_".as_slice(), symbol].concat()),
         _ => Cow::Borrowed(symbol),
@@ -913,7 +916,7 @@ fn imports_or_exports(image: &object::File<'_, ReadCacheRange<'_, fs::File>>, sy
     iter::chain(exported, imported).process_results(|mut named| named.any(identity).then_some(()))
 }
 
-fn rustc_commit(image: &object::File<'_, ReadCacheRange<'_, fs::File>>) -> object::Result<Option<String>> {
+fn rustc_commit<'data>(image: &object::File<'data, ReadCacheRange<'data, fs::File>>) -> object::Result<Option<String>> {
     let constants = image.sections().filter(|section| matches!(section.kind(), SectionKind::ReadOnlyData | SectionKind::ReadOnlyString));
     let commits = constants.map(|section| {
         let bytes = section.data()?;
@@ -945,7 +948,7 @@ async fn tcp_sockets() -> Result<Vec<(Vec<u32>, TcpSocketInfo)>, DerangError> {
     Ok(listed.await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()))?)
 }
 
-fn merge<const N: usize>(mut document: Value, patches: [Value; N]) -> Value {
+fn merge(mut document: Value, patches: &[Value]) -> Value {
     patches.iter().for_each(|patch| json_patch::merge(&mut document, patch));
     document
 }

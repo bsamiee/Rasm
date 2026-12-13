@@ -23,7 +23,8 @@ describe('@rasm/web-media', () => {
     it('Placeholder decode and thumbhash render across a gallery', async ({ bench, random }) => {
         const source = random.fork('placeholders');
         const placeholders = Array.makeBy(Array.lastNonEmpty(SIZES), () => {
-            const [width, height] = [source.int(32, 100), source.int(32, 100)];
+            const width = source.int(32, 100);
+            const height = source.int(32, 100);
             const tones = Array.makeBy(6, () => source.int(0, 255));
             return Placeholder.make({
                 hash: rgbaToThumbHash(

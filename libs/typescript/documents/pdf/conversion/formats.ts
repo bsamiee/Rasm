@@ -22,18 +22,21 @@ class Options extends Schema.Opaque<Options>()(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const decodeOptions = Schema.decodeEffect(Options);
+const isRefusal = Schema.is(Refusal);
+
 const Formats = {
     Source,
     Options,
     document: Effect.fn('Formats.document')(function* (sources: Array.NonEmptyReadonlyArray<Source>, options: Options = {}) {
-        const { layout, style, page } = yield* Schema.decodeEffect(Options)(options);
+        const { layout, style, page } = yield* decodeOptions(options);
         const mupdf = yield* Document.mupdf;
         const output = yield* Document.acquire(() => new mupdf.Buffer(), 'conversion output');
         const writer = yield* Document.acquire(() => new mupdf.DocumentWriter(output, 'pdf', ''), 'conversion writer');
         yield* Effect.forEach(
             sources,
             Effect.fnUntraced(function* ({ bytes, media: { essence } }) {
-                const source = yield* Effect.acquireRelease(Effect.try({ try: () => mupdf.Document.openDocument(bytes, essence), catch: (cause) => PdfError.of(Schema.is(Refusal)(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : { _tag: 'Malformed' }, essence, cause) }), (opened) =>
+                const source = yield* Effect.acquireRelease(Effect.try({ try: () => mupdf.Document.openDocument(bytes, essence), catch: (cause) => PdfError.of(isRefusal(cause) ? { _tag: 'Unsupported', engine: 'mupdf' } : { _tag: 'Malformed' }, essence, cause) }), (opened) =>
                     Effect.sync(() => opened.destroy()),
                 );
                 yield* Effect.when(

@@ -11,7 +11,7 @@ import { Release } from '#/release';
 
 const Asset = Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.String) });
 const Page = Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Asset) }) });
-const PublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Page) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
+const decodePublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Page) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString, Schema.decodeEffect);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ const attach = executor(
         yield* dryRun ? Cause.done(`would run: ${CommandLine.display(upload(packed))}\nwould run with no release of the tag: ${CommandLine.display(create)}`) : Effect.void;
         const query = 'query($owner: String!, $name: String!, $tag: String!, $endCursor: String) { repository(owner:$owner, name:$name) { release(tagName:$tag) { releaseAssets(first:100, after:$endCursor) { nodes { name digest } pageInfo { hasNextPage endCursor } } } } }';
         const { stdout } = yield* run(['gh', 'api', 'graphql', '--paginate', '--slurp', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `tag=${tag}`, '-f', `query=${query}`], { cwd: root });
-        const pages = yield* Schema.decodeEffect(PublishedRelease)(stdout);
+        const pages = yield* decodePublishedRelease(stdout);
         const { release } = pages[0].data.repository;
         const assets = Record.fromEntries(pages.flatMap(({ data }) => data.repository.release?.releaseAssets.nodes ?? []).map(({ name, digest }) => [name, digest] as const));
         const [matched, missing] = Array.partition(packed, (file) => Result.liftPredicate(file, (held) => Record.has(assets, basename(held)), Function.identity));

@@ -86,7 +86,7 @@ describe('@rasm/telemetry', () => {
                         validate: (written) => {
                             assert.strictEqual(written, count);
                             assert.isAtMost(statSync(path).size, ByteSize.toNumberUnsafe(ROTATION.size));
-                            assert.include(readFileSync(path, 'utf8').trimEnd().split('\n').at(-1), `"request":"req-${count - 1}"`);
+                            assert.include(readFileSync(path, 'utf-8').trimEnd().split('\n').at(-1), `"request":"req-${count - 1}"`);
                         },
                     }),
                 ];

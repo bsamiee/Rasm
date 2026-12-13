@@ -178,7 +178,7 @@ describe('worker evaluate pool', () => {
         expect([firstFresh.value, secondFresh.value]).toStrictEqual([1, 1]);
     });
 
-    it('computes tsconfig extends chain inputs and codegen dependencies lazily, including nested project subfolders', async ({ workspace }) => {
+    it('includes nested tsconfig extends-chain inputs and the projects that own codegen dependencies', ({ workspace }) => {
         workspace.write({
             'tsconfig.base.json': '{ "compilerOptions": { "strict": true } }',
             'shared/tsconfig.shared.json': '{ "extends": "../tsconfig.base.json", "compilerOptions": { "target": "es2024" } }',
@@ -188,18 +188,17 @@ describe('worker evaluate pool', () => {
             'extra/helper.ts': 'export const h = 1;\n',
         });
 
-        const plan = await Effect.runPromise(
-            NxWorkspace.configInputs({
-                workspaceRoot: workspace.root,
-                root: 'app',
-                input: 'default',
-                loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'],
-                packages: ['vite'],
-                codegen: 'codegen{,--*}',
-            }),
-        );
+        const plan = NxWorkspace.configInputs({
+            workspaceRoot: workspace.root,
+            root: 'app',
+            input: 'default',
+            loaded: ['app/vite.config.ts', 'app/sub/index.ts', 'extra/helper.ts'],
+            packages: ['vite'],
+            codegen: 'codegen',
+            declared: { codegen: { executor: 'nx:noop' } },
+        });
 
-        expect(plan.dependsOn).toStrictEqual(['codegen{,--*}', '^codegen{,--*}']);
+        expect(plan.dependsOn).toStrictEqual(['codegen', '^codegen']);
         expect(plan.inputs).toContain('{workspaceRoot}/extra/helper.ts');
         expect(plan.inputs).toContain('{workspaceRoot}/app/sub/index.ts');
         expect(plan.inputs).toContainEqual({ json: '{workspaceRoot}/app/sub/tsconfig.json', fields: ['compilerOptions'] });

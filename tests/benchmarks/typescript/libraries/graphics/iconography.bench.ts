@@ -131,13 +131,14 @@ describe('@rasm/iconography', () => {
         Effect.gen(function* () {
             const context = yield* Layer.build(RENDER_LAYER);
             const run = Effect.runPromiseWith(context);
+            const runSync = Effect.runSyncWith(context);
             const icon = Icon.of(Array.headNonEmpty(yield* Effect.provideContext(corpus, context)).master);
             const icoRows = Array.map(SIZES.ico, (sizes) => [
                 BenchmarkCase.async(bench, `renderer.ico ${sizes.length} resolutions`, {
                     work: () => run(Renderer.use((renderer) => renderer.ico(icon, { sizes }))),
                     validate: (bytes) =>
                         assert.deepStrictEqual(
-                            Effect.runSync(Ico.decode(bytes)).map(({ width, height }) => [width, height]),
+                            runSync(Ico.decode(bytes)).map(({ width, height }) => [width, height]),
                             sizes.map((size) => [size, size]),
                         ),
                 }),
@@ -146,7 +147,7 @@ describe('@rasm/iconography', () => {
                 BenchmarkCase.async(bench, `renderer.icns ${types.length} representations`, {
                     work: () => run(Renderer.use((renderer) => renderer.icns(icon, { types }))),
                     validate: (bytes) => {
-                        const { entries } = Effect.runSync(Icns.decode(bytes));
+                        const { entries } = runSync(Icns.decode(bytes));
                         assert.strictEqual(entries.length, types.length);
                         assert.isTrue(entries.every((entry) => Icns.Entry.guards.Image(entry) && types.includes(entry.type)));
                     },

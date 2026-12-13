@@ -103,7 +103,7 @@ const noImperative = Rule.make(import.meta.url, {
                     ] as const
                 ).find(([held]) => held)?.[1] ?? 'value';
             const isChained = node.parent.type === 'IfStatement' && node.parent.alternate === node;
-            const isExempt = isGuard || (kind === 'host' && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
+            const isExempt = isGuard || ((kind === 'host' || Nodes.isMainGuard(node)) && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
             return isChained || isExempt ? [] : [{ node, messageId: kind }];
         },
         'DoWhileStatement, ForInStatement, ForOfStatement, ForStatement, WhileStatement': (node) => [{ node, messageId: 'loop' }],

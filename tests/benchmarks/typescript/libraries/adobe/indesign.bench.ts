@@ -4,7 +4,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Effect, FileSystem, type Path, Result } from 'effect';
+import { Array, Effect, type FileSystem, type Path, Result } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { Workspace } from '#/workspace';
 

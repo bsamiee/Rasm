@@ -12,7 +12,6 @@ use rasm_optimization::{Input as OptimizeInput, OptimizeError, Optimizer, Settin
 use rasm_stats::Bounds;
 use rstest::rstest;
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::{Failure, Missing};
 

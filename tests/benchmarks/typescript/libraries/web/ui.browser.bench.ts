@@ -21,7 +21,8 @@ const container = Effect.acquireRelease(
     Effect.sync(() => {
         const node = document.createElement('div');
         node.style.inlineSize = '480px';
-        return document.body.appendChild(node);
+        document.body.append(node);
+        return node;
     }),
     (node) => Effect.sync(() => node.remove()),
 );
@@ -55,6 +56,7 @@ describe('@rasm/web-ui', () => {
 
     it('Listbox keyed reorder through setProps, flush, and layout', ({ bench }) =>
         Effect.gen(function* () {
+            const run = Effect.runPromiseWith(yield* Effect.context());
             const rows = yield* Effect.all(
                 Array.map(SIZES, (count) =>
                     Effect.gen(function* () {
@@ -71,7 +73,7 @@ describe('@rasm/web-ui', () => {
                                         const flipped = yield* painted(node);
                                         root.setProps({ label: LABEL, items: forward });
                                         return { flipped, restored: yield* painted(node) };
-                                    }).pipe(Effect.runPromise),
+                                    }).pipe(run),
                                 validate: ({ flipped, restored }) => {
                                     assert.deepInclude(flipped, { rows: count, first: `${Array.headNonEmpty(reversed).label}${Array.headNonEmpty(reversed).description}` });
                                     assert.deepInclude(restored, { rows: count, first: `${Array.headNonEmpty(forward).label}${Array.headNonEmpty(forward).description}` });

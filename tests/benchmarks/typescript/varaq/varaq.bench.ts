@@ -38,7 +38,6 @@ const LOOKUPS = [
 
 const tab = (fields: Pick<Tab, 'id' | 'index' | 'title' | 'url' | 'lastAccessed'> & Partial<Omit<Tab, 'host' | 'path'>>) => Rank.Tab.make({ ...TAB_DEFAULTS, ...fields, ...Rank.parseUrl(fields.url) });
 
-const closed = (sessionId: string, title: string, url: string, lastModified: number) => Rank.Closed.make({ sessionId, title, url, ...Rank.parseUrl(url), lastModified });
 
 const recency = (entry: Tab) => [entry.id === HOST_TAB_ID, VISITS[`${entry.id}`] ?? 0, entry.lastAccessed, entry.id] as const;
 
@@ -58,7 +57,13 @@ describe('@rasm/varaq', () => {
             tab({ id: 7, index: 6, title: 'Release Checklist Mirror', url: 'https://ops.rasm.dev/release/v1', splitViewId: 4, lastAccessed: BASE_TIMESTAMP + 4000 }),
             tab({ id: 8, index: 7, title: 'Dormant Build Report', url: 'https://ci.rasm.dev/runs/881', asleep: true, windowId: 2, lastAccessed: BASE_TIMESTAMP + 3000 }),
         ];
-        const history = [closed('closed-1', 'Archive Specification Notes', 'https://archive.rasm.dev/spec', BASE_TIMESTAMP + 2000), closed('closed-2', 'Legacy Reference Index', 'https://legacy.example.org/index', BASE_TIMESTAMP + 1000)];
+        const history = Array.map(
+            [
+                { sessionId: 'closed-1', title: 'Archive Specification Notes', url: 'https://archive.rasm.dev/spec', lastModified: BASE_TIMESTAMP + 2000 },
+                { sessionId: 'closed-2', title: 'Legacy Reference Index', url: 'https://legacy.example.org/index', lastModified: BASE_TIMESTAMP + 1000 },
+            ],
+            (entry) => Rank.Closed.make({ ...entry, ...Rank.parseUrl(entry.url) }),
+        );
         const validate = (results: readonly ReturnType<typeof Rank.query>[]) =>
             assert.deepStrictEqual<unknown>(
                 Array.map(results, (hits) => Array.map(hits, ({ entry }) => Rank.entryKey(entry))),

@@ -5,13 +5,13 @@ import { Layer } from 'effect';
 import { RpcServer } from 'effect/rpc';
 import { DocumentFile } from '#/document-file.node';
 import { Paddle } from '#/ocr/paddle.node';
-import { DocumentWorker } from '#/worker/document-worker';
+import { layerServer } from '#/worker/document-worker';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 if (import.meta.main) {
     runMain(
-        DocumentWorker.serve({
+        layerServer({
             path: DocumentFile.open,
             paddle: Paddle.layer,
         }).pipe(Layer.provide(RpcServer.layerProtocolWorkerRunner), Layer.provide(layer), Layer.launch),
