@@ -34,7 +34,7 @@ const plugin = Plugin({
     glob: '**/vite.config.{js,mjs,ts,cjs,mts,cts}',
     technology: 'vite',
     options: Options,
-    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, input, relativize, resolveOutput, unregistered }) {
+    nodes: Effect.fnUntraced(function* (_missed, { options, workspaceRoot, exec, execWords, nxExecutor, targetName, isProject, input, relativize, resolveOutput, unregistered, readDeclaredTargets }) {
         const [{ getServerAddress, quoteShellArg }, { evaluate }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit/internal')), Effect.promise(() => import('@rasm/nx/evaluate'))], { concurrency: 'unbounded' });
         const envPrefixRuntime = `node -p ${quoteShellArg('Object.entries(process.env).filter(([name]) => process.argv.slice(1).some((prefix) => name.startsWith(prefix))).sort().join()')} --`;
         const tsconfigCache: NonNullable<Parameters<typeof NxWorkspace.readTsconfigEmit>[2]> = new Map();
@@ -46,7 +46,7 @@ const plugin = Plugin({
                       const resolved = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: Reply, source: { workspaceRoot, file }, task: { ...(outDir !== undefined && { outDir }) } });
                       const { packages, installed } = NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['vite'], loaded: resolved.loaded });
                       const sourceInput = input(root);
-                      const configInput = yield* NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetName('codegen'), jsonCache: tsconfigCache });
+                      const configInput = NxWorkspace.configInputs({ workspaceRoot, root, input: sourceInput, loaded: resolved.loaded, packages, codegen: targetName('codegen'), declared: readDeclaredTargets(root), jsonCache: tsconfigCache });
                       const contained = (at: string) => Option.liftPredicate(relativize(at), NxWorkspace.isContained);
                       const folders = Array.dedupe(resolved.written.map(relativize));
                       const cache = Option.getOrUndefined(contained(resolved.cache));
