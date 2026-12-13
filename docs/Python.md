@@ -109,7 +109,7 @@ name              = "rasm-<name>"
 version           = "0.1.0"
 description       = "<what the distribution is for>"
 classifiers       = ["Private :: Do Not Upload"]
-import-names      = ["rasm.<leaf>"]
+import-names      = ["rasm.<category>.<package>"]
 import-namespaces = ["rasm"]
 
 dependencies = [
@@ -132,7 +132,7 @@ targets.wheel.sources      = { "." = "rasm/<leaf>" }
 Distribution rules:
 - Sources sit beside `pyproject.toml` with no `src/` or package folder below the project
 - `targets.wheel.sources` maps the project folder to `rasm/<leaf>`, and PEP 794 `import-names` and `import-namespaces` declare that path
-- Each distribution owns one leaf of implicit namespace `rasm`, and `rasm-extension` owns `rasm.blender`
+- Each distribution owns `rasm.<category>.<package>` of implicit namespace `rasm`, so its import path matches its folder path
 - `dev-mode-dirs` names a projection root holding one link `rasm/<leaf>` back to the project, and the editable `.pth` lists that root alone
 - Hatchling projection links are the editable form, as neither `uv_build` nor Hatchling exact editables map a folder to another import path
 - Every import package holds `py.typed`, which mypy reads on siblings it reaches through their `.pth`

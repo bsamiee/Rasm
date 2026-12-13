@@ -16,6 +16,9 @@ Guides name each level by their language's word, mapped to one shared term:
 |  [06]   | C++        | CMake project              | Header with its units | `CMakeLists.txt`, `module.cppm` | `HEADERS` header, `export` item |
 
 - Products are packages under `products/` composing libraries into a program, plug-in, extension, or app
+- Product paths read `products/<category>/<family>/<product>`, a family folder grouping products of one host tool (`nx`, `oxlint`, `roslyn`)
+- Family folders hold no manifest or source, so a second product joins beside the first
+- Tool paths read `tools/<checker>/<product>` by the same rule, each product named for what it checks
 
 ## [02]-[CATEGORIES]
 
