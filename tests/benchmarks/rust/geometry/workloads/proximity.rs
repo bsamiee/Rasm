@@ -21,8 +21,6 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::PositiveFinite;
 
-use super::accepted;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -98,13 +96,13 @@ impl Fit {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SIDES: [u32; 2] = [16, 128];
+const SIDES: [u32; 2] = [12, 128];
 const RAYS: [u32; 2] = [1_000, 100_000];
-const CLUSTERED: [u32; 2] = [512, 8_192];
+const CLUSTERED: [u32; 2] = [128, 16_384];
 const PROBES: [u32; 2] = [1_000, 100_000];
 const CLOUDS: [u32; 2] = [5_000, 1_000_000];
 const SCANS: [[u32; 2]; 2] = [[50, 100], [1_000, 1_000]];
-const REGISTRATIONS: [u32; 2] = [5_000, 100_000];
+const REGISTRATIONS: [u32; 2] = [5_000, 500_000];
 const SIDE: u32 = 128;
 const SPACING: f64 = 3.0;
 const SHUFFLE: u32 = 65_537;
@@ -118,6 +116,7 @@ const CLEARANCE: PositiveFinite = as_const!(PositiveFinite, 0.0);
 const NEIGHBORS: NonZero<usize> = NonZero::new(8).unwrap();
 const ITERATIONS: NonZero<usize> = NonZero::new(50).unwrap();
 const SEED: u64 = 42;
+const INJECTOR_BLOCK: usize = size_of::<[[usize; 3]; 63]>() + size_of::<usize>();
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -186,7 +185,7 @@ fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Vec<(Isometry3<f64
 
 fn grid(side: u32) -> Vec<(Isometry3<f64>, SharedShape)> { boxes((0..side.pow(2)).map(|index| placement(center(index, side)))) }
 
-fn assembly(elements: &[(Isometry3<f64>, SharedShape)]) -> Assembly { must(Assembly::new(BvhBuildStrategy::Binned, elements.iter().cloned()).map_err(|errors| errors.iter().join("; "))) }
+fn assembly(elements: &[(Isometry3<f64>, SharedShape)]) -> Assembly { must(Assembly::new(BvhBuildStrategy::Binned, elements.iter().cloned()).map_err(|errors| Refused::joined("assembly refused", errors))) }
 
 fn refit(side: u32) -> Refit {
     let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
@@ -231,6 +230,11 @@ fn probes(count: u32) -> Probes {
         })
         .unzip();
     Probes { assembly: assembly(&grid(SIDE)), points, expected }
+}
+
+fn answered<T>(rays: u32) -> Allocation {
+    let [collected, grown] = [rays, rays.next_power_of_two()].map(|count| count.strict_cast::<usize>());
+    Allocation::Bounded { blocks: 3 + grown.ilog2().strict_cast::<usize>(), bytes: collected * size_of::<Option<T>>() + 2 * grown * size_of::<T>() + INJECTOR_BLOCK }
 }
 
 fn scan([columns, rows]: [u32; 2]) -> (Vec<Point3<f64>>, Rotation3<f64>, ChaCha8Rng) {
@@ -296,7 +300,7 @@ fn checked_hierarchy(bvh: &Bvh, side: u32) -> Result<u64, Refused> {
 }
 
 fn checked_refit(input: &Refit, output: &Result<(), NEVec<ProximityError>>) -> Result<u64, Refused> {
-    accepted(output, "placement refused")?;
+    output.as_ref().map_err(|errors| Refused::joined("placement refused", errors))?;
     let elements = input.side.pow(2);
     let probes = (0..elements).map(|index| (center(index, input.side) + Vector3::new(0.1, 0.1, 10.0), -Vector3::z_axis(), ..)).collect_vec();
     let hits = rays::hits(&input.assembly, probes.par_iter().copied()).or_refuse("probe rays refused")?;
@@ -334,7 +338,7 @@ fn checked_occlusion(input: &Rays, output: &Result<Vec<bool>, ProximityError>) -
 }
 
 fn checked_clashes(input: &Clusters, output: &Result<Vec<Clash>, NEVec<ProximityError>>) -> Result<u64, Refused> {
-    let found = accepted(output, "clash query refused")?;
+    let found = output.as_ref().map_err(|errors| Refused::joined("clash query refused", errors))?;
     found.iter().try_for_each(|clash| match clash.interference {
         Interference::Contact { dist, .. } => Refused::near(dist, ((clash.right - clash.left) as f64).mul_add(0.01, -2.0), 1.0e-10, "penetration depth of translated cuboids"),
         Interference::Nested { .. } => Err(Refused::from("translated equal cuboids reported as nested")),
@@ -351,7 +355,7 @@ fn checked_projection(found: &Projection, &(element, surface, depth): &(usize, P
 }
 
 fn checked_projections(input: &Probes, output: &Result<Vec<Option<Projection>>, NEVec<ProximityError>>) -> Result<u64, Refused> {
-    let found = accepted(output, "projection refused")?;
+    let found = output.as_ref().map_err(|errors| Refused::joined("projection refused", errors))?;
     Refused::equal(found.len(), input.expected.len(), "one projection per probe")?;
     iter::zip(found, &input.expected).try_for_each(|(found, expected)| checked_projection(found.as_ref().or_refuse("probe projected onto no element")?, expected))?;
     Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
@@ -393,7 +397,7 @@ fn checked_normals(input: &Orientation, output: &Result<Vec<Option<Unit<Vector3<
 }
 
 fn checked_registration(input: &Alignment, output: &Option<Result<Option<Registration>, NEVec<ProximityError>>>) -> Result<u64, Refused> {
-    let registration = accepted(output.as_ref().or_refuse("empty registration source")?, "registration refused")?.as_ref().or_refuse("registration ran no iteration")?;
+    let registration = output.as_ref().or_refuse("empty registration source")?.as_ref().map_err(|errors| Refused::joined("registration refused", errors))?.as_ref().or_refuse("registration ran no iteration")?;
     Refused::equal(registration.matched.get(), input.source.len(), "matched source points")?;
     Refused::unless(registration.converged, "registration stopped unconverged")?;
     Refused::near(registration.rms, 0.0, 1.0e-8, "registration residual")?;
@@ -412,7 +416,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Throughput::Elements(count),
             move || Elements { strategy: strategy.build(), elements: grid(side), side },
             |input| Assembly::new(input.strategy, input.elements.iter().cloned()),
-            |input, output| checked_hierarchy(accepted(output, "assembly refused")?.as_ref(), input.side),
+            |input, output| checked_hierarchy(output.as_ref().map_err(|errors| Refused::joined("assembly refused", errors))?.as_ref(), input.side),
         )
         .pooled()
     });
@@ -428,7 +432,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         .pooled()
     });
     let hits = iproduct!(Order::VARIANTS, RAYS).map(|(&order, count)| {
-        let answers = count.strict_cast::<usize>();
         Case::new(
             Id::new("ray-hits", order.into(), Size::new(u64::from(count), "rays")),
             Throughput::Elements(u64::from(count)),
@@ -436,11 +439,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| rays::hits(&input.assembly, input.rays.par_iter().copied()),
             checked_hits,
         )
-        .allocating(Allocation::Bounded { blocks: 2, bytes: answers * (size_of::<Option<Option<Hit>>>() + size_of::<Option<Hit>>()) })
+        .allocating(answered::<Option<Hit>>(count))
         .pooled()
     });
     let occlusions = RAYS.into_iter().map(|count| {
-        let answers = count.strict_cast::<usize>();
         Case::new(
             Id::new("ray-occluded", "shuffled", Size::new(u64::from(count), "rays")),
             Throughput::Elements(u64::from(count)),
@@ -448,7 +450,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| rays::occluded(&input.assembly, input.rays.par_iter().copied()),
             checked_occlusion,
         )
-        .allocating(Allocation::Bounded { blocks: 2, bytes: answers * (size_of::<Option<bool>>() + size_of::<bool>()) })
+        .allocating(answered::<bool>(count))
         .pooled()
     });
     let clashing = iproduct!(Clustering::VARIANTS, CLUSTERED).map(|(&clustering, count)| {

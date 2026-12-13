@@ -1,18 +1,10 @@
-use core::fmt::Display;
-
 use itertools::Itertools as _;
 use nalgebra::Point3;
-use nonempty_collections::NEVec;
 use parry3d_f64::mass_properties::details::trimesh_signed_volume_and_center_of_mass;
 use parry3d_f64::shape::TriMesh;
-use rasm_bench::{Case, Refuse as _, Refused};
+use rasm_bench::{Case, Refused};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(crate) fn accepted<T, E>(output: &Result<T, NEVec<E>>, fact: &'static str) -> Result<&T, Refused>
-where E: Display {
-    output.as_ref().map_err(|errors| errors.iter().join("; ")).or_refuse(fact)
-}
 
 pub(crate) fn enclosed_volume(mesh: &TriMesh) -> f64 { trimesh_signed_volume_and_center_of_mass(mesh.vertices(), mesh.indices()).0 }
 

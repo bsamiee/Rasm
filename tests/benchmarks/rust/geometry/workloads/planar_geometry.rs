@@ -102,7 +102,7 @@ impl Meshing {
 
 const VERTICES: [u32; 2] = [100, 10_000];
 const SEGMENTS: [u32; 2] = [1_000, 100_000];
-const ISLANDS: [u32; 2] = [3, 12];
+const ISLANDS: [u32; 2] = [3, 30];
 const SITES: [u32; 2] = [100, 10_000];
 const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-7);
 const DISTANCE: NonNaNFinite = as_const!(NonNaNFinite, -0.02);
@@ -129,6 +129,7 @@ struct Union {
 struct Offset {
     footprint: Region,
     area: f64,
+    slack: f64,
 }
 
 struct Crossing {
@@ -195,7 +196,7 @@ fn offset(outline: Outline, vertices: u32) -> Offset {
         })
         .sum::<f64>();
     let signed = corners.iter().circular_array_windows().map(|[first, second]| first.x.mul_add(second.y, -first.y * second.x)).sum::<f64>() * 0.5;
-    Offset { footprint: Region::from(closed(corners)), area: growth.powi(2).mul_add(turns, growth.mul_add(perimeter, signed)) }
+    Offset { footprint: Region::from(closed(corners)), area: growth.powi(2).mul_add(turns, growth.mul_add(perimeter, signed)), slack: TOLERANCE.get() * (2.0 * growth).mul_add(turns, perimeter) }
 }
 
 fn crossing(density: Density, segments: u32) -> Crossing {
@@ -246,7 +247,7 @@ fn checked_offset(input: &Offset, output: &Result<Region, PlanarError>) -> Resul
     let partitions = grown.polygons();
     let (_, holes) = partitions.iter().exactly_one().ok().or_refuse("small outward offset splits the footprint")?;
     Refused::unless(holes.is_empty(), "outward offset opened a hole")?;
-    Refused::near(area(grown), input.area, 1.0e-6 * input.area, "offset area by the Steiner formula")?;
+    Refused::near(area(grown), input.area, input.slack, "offset area by the Steiner formula")?;
     Ok(digest([grown.shape.ccw_plines[0].polyline.vertex_count().strict_cast::<u64>().to_le_bytes()]))
 }
 
@@ -317,6 +318,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| boolean(&input.left, &input.right, BooleanOp::Or, TOLERANCE),
             checked_union,
         )
+        .concurrent()
     });
     let offsets = iproduct!(Outline::VARIANTS, VERTICES).map(|(&outline, vertices)| {
         Case::new(
@@ -326,6 +328,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| region(&input.footprint, DISTANCE, TOLERANCE),
             checked_offset,
         )
+        .concurrent()
     });
     let crossings = iproduct!(Density::VARIANTS, SEGMENTS).map(|(&density, segments)| {
         Case::new(
@@ -335,6 +338,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| intersections(&input.left, &input.right, TOLERANCE),
             |input, output| checked_crossings(input, output),
         )
+        .concurrent()
     });
     let triangulations = iproduct!(Meshing::VARIANTS, ISLANDS).map(|(&meshing, grid)| {
         Case::new(
@@ -344,6 +348,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| Triangulation::new(&input.boundary, &input.sites, TOLERANCE, input.refinement.clone()),
             checked_triangulation,
         )
+        .concurrent()
     });
     let diagrams = SITES.into_iter().map(|count| {
         Case::new(
@@ -353,6 +358,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| voronoi(&input.sites, &input.boundary, TOLERANCE),
             checked_cells,
         )
+        .concurrent()
     });
     unions.chain(offsets).chain(crossings).chain(triangulations).chain(diagrams)
 }

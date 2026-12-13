@@ -97,12 +97,12 @@ impl Body {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DIVISIONS: [u16; 2] = [9, 64];
+const DIVISIONS: [u16; 2] = [6, 64];
 const SPHERES: [[u32; 2]; 2] = [[50, 50], [500, 500]];
-const DECIMATED: [[u32; 2]; 2] = [[125, 200], [500, 500]];
+const DECIMATED: [[u32; 2]; 2] = [[125, 200], [1_250, 2_000]];
 const REFINEMENTS: [u16; 2] = [2, 20];
-const PLANES: [u32; 2] = [10, 200];
-const HOLLOWS: [u32; 2] = [2, 16];
+const PLANES: [u32; 2] = [10, 1_000];
+const HOLLOWS: [u32; 2] = [2, 20];
 const COARSE: [u32; 2] = [25, 25];
 const SECTIONED: [u32; 2] = [125, 200];
 const SEAM: f64 = 1.0e-3;
@@ -273,34 +273,30 @@ fn checked_refinement(input: &Subdivision, output: &Result<Option<Solid>, MeshEr
 
 fn checked_sections(heights: &[f64], sections: &[Vec<Vec<Vec<Point2<f64>>>>]) -> Result<u64, Refused> {
     Refused::equal(sections.len(), heights.len(), "one section per plane")?;
-    iter::zip(heights, sections)
-        .map(|(&height, section)| {
-            let ring = section.iter().exactly_one().ok().and_then(|polygon| polygon.iter().exactly_one().ok()).or_refuse("sphere section is one ring without holes")?;
-            let radius = height.mul_add(-height, 1.0).sqrt();
-            Refused::near(ring.iter().circular_array_windows().map(|[start, end]| (end - start).norm()).sum(), TAU * radius, 0.005, "section perimeter")?;
-            Refused::unless(ring.iter().all(|point| (point.coords.norm() - radius).abs() <= 5.0e-4), "section vertex off the analytic circle")?;
-            Ok(ring.len().strict_cast::<u64>().to_le_bytes())
-        })
-        .try_collect::<Vec<_>>()
-        .map(digest)
+    Iterator::try_collect::<Vec<_>>(&mut iter::zip(heights, sections).map(|(&height, section)| {
+        let ring = section.iter().exactly_one().ok().and_then(|polygon| polygon.iter().exactly_one().ok()).or_refuse("sphere section is one ring without holes")?;
+        let radius = height.mul_add(-height, 1.0).sqrt();
+        Refused::near(ring.iter().circular_array_windows().map(|[start, end]| (end - start).norm()).sum(), TAU * radius, 0.005, "section perimeter")?;
+        Refused::unless(ring.iter().all(|point| (point.coords.norm() - radius).abs() <= 5.0e-4), "section vertex off the analytic circle")?;
+        Ok(ring.len().strict_cast::<u64>().to_le_bytes())
+    }))
+    .map(digest)
 }
 
 fn checked_segments(heights: &[f64], sections: &[Vec<[Point2<f64>; 2]>]) -> Result<u64, Refused> {
     Refused::equal(sections.len(), heights.len(), "one segment set per plane")?;
-    iter::zip(heights, sections)
-        .map(|(&height, section)| {
-            let radius = height.mul_add(-height, 1.0).sqrt();
-            Refused::near(section.iter().map(|[start, end]| (end - start).norm()).sum(), TAU * radius, 0.005, "segment perimeter")?;
-            Refused::unless(section.iter().all(|[start, end]| (end - start).norm() > 0.0), "section holds a collapsed segment")?;
-            Refused::unless(section.iter().flatten().all(|endpoint| (endpoint.coords.norm() - radius).abs() <= 5.0e-4), "segment endpoint off the analytic circle")?;
-            Refused::unless(
-                section.iter().flatten().map(|point| [point.x, point.y].map(|value| ((value * 1.0e7).round() + 0.0).to_bits())).counts().values().all(|&degree| degree == 2),
-                "segments leave the section loop open",
-            )?;
-            Ok(section.len().strict_cast::<u64>().to_le_bytes())
-        })
-        .try_collect::<Vec<_>>()
-        .map(digest)
+    Iterator::try_collect::<Vec<_>>(&mut iter::zip(heights, sections).map(|(&height, section)| {
+        let radius = height.mul_add(-height, 1.0).sqrt();
+        Refused::near(section.iter().map(|[start, end]| (end - start).norm()).sum(), TAU * radius, 0.005, "segment perimeter")?;
+        Refused::unless(section.iter().all(|[start, end]| (end - start).norm() > 0.0), "section holds a collapsed segment")?;
+        Refused::unless(section.iter().flatten().all(|endpoint| (endpoint.coords.norm() - radius).abs() <= 5.0e-4), "segment endpoint off the analytic circle")?;
+        Refused::unless(
+            section.iter().flatten().map(|point| [point.x, point.y].map(|value| ((value * 1.0e7).round() + 0.0).to_bits())).counts().values().all(|&degree| degree == 2),
+            "segments leave the section loop open",
+        )?;
+        Ok(section.len().strict_cast::<u64>().to_le_bytes())
+    }))
+    .map(digest)
 }
 
 fn checked_curvature(output: &Result<(TriMesh, Vec<Curvature>), MeshError>) -> Result<u64, Refused> {
@@ -316,7 +312,7 @@ fn checked_curvature(output: &Result<(TriMesh, Vec<Curvature>), MeshError>) -> R
         })
         .into_grouping_map()
         .sum();
-    let weighted = (0_u32..).zip(values).map(|(index, value)| shares.get(&index).map(|&share| (share, value))).try_collect::<Vec<_>>().or_refuse("vertex outside every triangle")?;
+    let weighted = Iterator::try_collect::<Vec<_>>(&mut (0_u32..).zip(values).map(|(index, value)| shares.get(&index).map(|&share| (share, value)))).or_refuse("vertex outside every triangle")?;
     let total = weighted.iter().map(|&(share, _)| share).sum::<f64>();
     Refused::near(weighted.iter().map(|&(share, value)| share * value.gaussian).sum(), 4.0 * PI, 1.0e-6, "Gauss-Bonnet integral of Gaussian curvature")?;
     Refused::near(weighted.iter().map(|&(share, value)| share * value.mean).sum::<f64>() / total, 2.0, 0.05, "area-weighted sum of principal curvatures 2/r")?;
@@ -434,6 +430,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| input.planes.iter().map(|plane| segments(&input.mesh, plane, Some(EPSILON))).collect::<Vec<_>>(),
             |input, output| checked_segments(&input.heights, output),
         )
+        .concurrent()
     });
     let curvatures = SPHERES.into_iter().map(|tessellated| {
         let count = faces(tessellated);

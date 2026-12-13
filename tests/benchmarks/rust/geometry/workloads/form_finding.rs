@@ -17,8 +17,6 @@ use strum::VariantArray;
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use super::accepted;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, VariantArray)]
@@ -38,8 +36,8 @@ impl Course {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const NETS: [[u32; 2]; 2] = [[20, 25], [100, 100]];
-const TARGETS: [[u32; 2]; 2] = [[10, 10], [40, 50]];
+const NETS: [[u32; 2]; 2] = [[20, 25], [200, 250]];
+const TARGETS: [[u32; 2]; 2] = [[10, 10], [100, 100]];
 const STIFFNESS: f64 = 10.0;
 const REST: f64 = 0.75;
 const PANEL: u32 = 5;
@@ -66,20 +64,20 @@ const LBFGS: Settings<'static> = Settings {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Relaxation {
-    network: Network,
     members: Vec<Member>,
+    network: Network,
     points: Vec<(Point3<f64>, bool)>,
     loads: Vec<Vector3<f64>>,
 }
 
 struct Equilibrium {
-    network: Network,
     densities: DVector<f64>,
+    network: Network,
 }
 
 struct Inverse {
-    network: Network,
     goals: Vec<Goal>,
+    network: Network,
     space: NEBTreeMap<Course, Bounds>,
     groups: Vec<Course>,
     starts: DMatrix<f64>,
@@ -99,7 +97,7 @@ fn courses(net @ [width, height]: [u32; 2]) -> Vec<([usize; 2], Course)> {
         .collect()
 }
 
-fn network(nodes: Vec<Node>, edges: Vec<[usize; 2]>) -> Network { must(Network::new(nodes, edges).map_err(|errors| errors.iter().join("; "))) }
+fn network(nodes: Vec<Node>, edges: Vec<[usize; 2]>) -> Network { must(Network::new(nodes, edges).map_err(|errors| Refused::joined("network refused", errors))) }
 
 fn cable(from: Point3<f64>, to: Point3<f64>) -> Vector3<f64> {
     let span = to - from;
@@ -157,7 +155,7 @@ fn inverse(net @ [width, height]: [u32; 2]) -> Inverse {
     let free = nodes.iter().positions(|node| matches!(node, Node::Free { .. })).collect_vec();
     let truth = DVector::from_iterator(groups.len(), groups.iter().map(|course| course.density()));
     let network = network(nodes, edges);
-    let targets = must(densities::equilibrium(&network, truth.as_view()).map_err(|errors| errors.iter().join("; "))).positions;
+    let targets = must(densities::equilibrium(&network, truth.as_view()).map_err(|errors| Refused::joined("target form refused", errors))).positions;
     let bounds = must(Bounds::try_new(SPAN));
     Inverse {
         goals: free.into_iter().map(|index| Goal { weight: 1.0, measure: Measure::Position { node: index, target: targets[index] } }).collect(),
@@ -170,7 +168,7 @@ fn inverse(net @ [width, height]: [u32; 2]) -> Inverse {
 }
 
 fn checked_relaxation(input: &Relaxation, output: &Result<Form, NEVec<FormError>>) -> Result<u64, Refused> {
-    let form = accepted(output, "relaxation refused")?;
+    let form = output.as_ref().map_err(|errors| Refused::joined("relaxation refused", errors))?;
     let edges = &input.network.edges;
     Refused::equal(form.positions.len(), input.points.len(), "node positions")?;
     Refused::equal(form.reactions.len(), input.points.len(), "node reactions")?;
@@ -194,7 +192,7 @@ fn checked_relaxation(input: &Relaxation, output: &Result<Form, NEVec<FormError>
 }
 
 fn checked_equilibrium(input: &Equilibrium, output: &Result<Form, NEVec<FormError>>) -> Result<u64, Refused> {
-    let form = accepted(output, "force density refused")?;
+    let form = output.as_ref().map_err(|errors| Refused::joined("force density refused", errors))?;
     let (nodes, edges) = (&input.network.nodes, &input.network.edges);
     Refused::equal(form.positions.len(), nodes.len(), "node positions")?;
     let pulls = izip!(edges, input.densities.iter())
@@ -233,9 +231,9 @@ fn checked_optimum(input: &Inverse, optimum: &Optimum) -> Result<(), Refused> {
 }
 
 fn checked_inverse(input: &Inverse, output: &Result<Vec<Result<Optimum, NEVec<FormError>>>, NEVec<FormError>>) -> Result<u64, Refused> {
-    let found = accepted(output, "inverse form finding refused")?;
+    let found = output.as_ref().map_err(|errors| Refused::joined("inverse form finding refused", errors))?;
     Refused::equal(found.len(), input.starts.ncols(), "one optimum per start")?;
-    found.iter().try_for_each(|optimum| checked_optimum(input, accepted(optimum, "start refused")?))?;
+    found.iter().try_for_each(|optimum| checked_optimum(input, optimum.as_ref().map_err(|errors| Refused::joined("start refused", errors))?))?;
     Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
 }
 

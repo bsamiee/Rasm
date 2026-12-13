@@ -49,7 +49,7 @@ impl Body {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RESOLUTIONS: [u32; 2] = [32, 128];
+const RESOLUTIONS: [u32; 2] = [16, 128];
 const PROBES: [u32; 2] = [1_000, 100_000];
 const EXTENT: f64 = 1.5;
 const CELL: f64 = 1.5;
@@ -69,8 +69,8 @@ const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(4_096).
 
 struct Samples {
     shape: Shape,
-    points: Vec<Point3<f64>>,
     expected: Vec<(f64, Vector3<f64>)>,
+    points: Vec<Point3<f64>>,
 }
 
 struct Contouring {
@@ -224,6 +224,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |input| bounds(&input.shape, &EVALUATION, input.size, input.search),
             checked_enclosure,
         )
+        .concurrent()
     });
     let projected = PROBES.into_iter().map(|count| {
         Case::new(
