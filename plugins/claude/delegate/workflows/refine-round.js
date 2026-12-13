@@ -125,7 +125,7 @@ const land = await agent(
         hosted?.dir ? `Codex's is ${hosted.dir}/codex.json, and Antigravity's is \`.structured_output\` at ${hosted.dir}/antigravity.json when \`.status\` is \`SUCCESS\` (delete ${hosted.dir} when done)` : 'the Codex and Antigravity runs failed'
     }. A missing or empty report is named in your return, and the rest stand.
 
-Load writing:prose and write every guidance edit to it. ${READ} ${INTENT} Then read each file in full with \`git diff -- <file>\`, and the three reports.
+Load writing:prose and write every guidance edit by its process: each line one plain point, rebuilt in place rather than extended or split. ${READ} ${INTENT} Then read each file in full with \`git diff -- <file>\`, and the three reports.
 - Focus: ${focus}
 - Land each edit to ${GUIDANCE}, merging overlapping edits into the strongest wording. Reject an edit that names a repository, product, project, or path, coins a term, restates a default or another line, rewords without changing what an agent writes, frames negatively, or moves a file off its purpose or form.
 - An edit to any other file returns in \`outside\`, merged and unapplied.

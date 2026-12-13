@@ -36,7 +36,7 @@
 ## [02]-[TOOLING]
 
 [TOOL_ROUTING]:
-- Load the coding skill of each language a change writes or reviews
+- Load the coding skill of each language a change writes or reviews, and `writing:prose` for any text it writes (docs, skills, comments, messages)
 - Use `claudeCodeDocs`/`openaiDeveloperDocs`/`googleDeveloperDocs` MCP for any fact about Claude Code, Codex, or Antigravity, configuration included
 - Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat)
 - Use `Rasad` app to drive all work inside any app except Adobe apps
