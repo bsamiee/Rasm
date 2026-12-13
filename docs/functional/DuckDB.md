@@ -147,15 +147,15 @@ FROM reject_errors SELECT error_type, column_name, n: count(), sample: arg_min(c
 
 DuckDB has no effect system: one script reads files, attachments, environment, and time once at its top, and every later statement reads tables:
 
-| [INDEX] | [EFFECT]  | [FORM]                                                                                                            |
-| :-----: | :-------- | :---------------------------------------------------------------------------------------------------------------- |
-|  [01]   | Files     | `read_csv`, `read_json`, `read_parquet`, `read_text`, `read_blob` over a glob or a list, `filename = true`        |
-|  [02]   | Schemas   | `union_by_name = true` merging keys across rows and files, `hive_partitioning = true` decoding `k=v` folders      |
-|  [03]   | Pipes     | `read_json('/dev/stdin', format = 'newline_delimited')`, `COPY (<query>) TO '/dev/stdout' (FORMAT json)`          |
-|  [04]   | Databases | `ATTACH '<db>' AS a (TYPE sqlite, READ_ONLY)`, `TYPE postgres`, a DuckDB file, with each extension loading itself |
-|  [05]   | Values    | `getenv('<NAME>')`, `SET VARIABLE v = (<subquery>)`, `glob('<pattern>')`, `now()`, `current_setting('<name>')`    |
-|  [06]   | Output    | `-json` array, `-jsonlines` rows, `-csv`, or agent mode Markdown with typed headers, a row footer, and truncation |
-|  [07]   | Writes    | `COPY ... TO '<dir>' (FORMAT parquet, PARTITION_BY (k), PARTITION_PATH <expr>, ORDER_BY (t))`, `RETURN_STATS`     |
+| [INDEX] | [EFFECT]  | [FORM]                                                                                                               |
+| :-----: | :-------- | :------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Files     | `read_csv`, `read_json`, `read_parquet`, `read_text`, `read_blob` over a glob or a list, `filename = true`           |
+|  [02]   | Schemas   | `union_by_name = true` merging keys across rows and files, `hive_partitioning = true` decoding `k=v` folders         |
+|  [03]   | Pipes     | `read_json('/dev/stdin', format = 'newline_delimited')`, `COPY (<query>) TO '/dev/stdout' (FORMAT json)`             |
+|  [04]   | Databases | `ATTACH getenv('<NAME>') AS a (READ_ONLY)` over SQLite, DuckDB, or a `postgres:` path, each extension loading itself |
+|  [05]   | Values    | `getenv('<NAME>')`, `SET VARIABLE v = (<subquery>)`, `glob('<pattern>')`, `now()`, `current_setting('<name>')`       |
+|  [06]   | Output    | `-json` array, `-jsonlines` rows, `-csv`, or agent mode Markdown with typed headers, a row footer, and truncation    |
+|  [07]   | Writes    | `COPY ... TO '<dir>' (FORMAT parquet, PARTITION_BY (k), PARTITION_PATH <expr>, ORDER_BY (t))`, `RETURN_STATS`        |
 
 ```bash
 SRC=<dir> duckdb -jsonlines <<'SQL'
@@ -169,9 +169,10 @@ SQL
 Effect rules:
 - Quoted heredocs pass SQL untouched on stdin, and values enter through `getenv` from a prefix assignment in place of spliced text
 - `-c` inside double quotes needs `\$` before each variable, and a heredoc or `-f <file>` keeps `$name` literal
-- Table function arguments take constants, variables, and `getenv`, and one list variable feeds `read_csv($files)`
+- Table function arguments and `LIMIT` take constants, variables, and `getenv`, so `read_csv($files)` and `LIMIT $top` read one input each
 - Readers infer types from a leading sample of rows, and `columns = {...}` fixes them and skips inference
 - `read_json_objects` yields one `JSON` value per document, and `->>` and `json_extract` read paths when shapes vary per row
+- `ATTACH` takes any non-`NULL` expression as its path and reads the type from a file header or a `sqlite:` or `postgres:` prefix
 - `READ_ONLY` attaches never write the file, and a second database reads as `a.<table>` beside local tables
 - Sources read by more than one statement go into one table through `CREATE TABLE AS`, as each `read_*` call parses its files again
 - Agent mode starts when an agent variable is set and stdout is no terminal, and `-json`, `-csv`, or `-no-agent` turn it off
