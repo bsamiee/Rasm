@@ -16,6 +16,8 @@ def family($family): .metadata.lineage | with_entries(select(.value | index($fam
 
 def family_presets($family): [.graph.nodes[].data.targets.configure | objects | family($family) | keys[]] | unique[];
 
+def traced($name): $ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($name).json";
+
 def lane_tasks($nodes; $family; $targets; $configuration):
     "\($cpp::cpp[0].name):cmake" as $cmake
     | (reduce (select($family != "") | $nodes[].data.targets.configure | select(.executor == $cmake)) as $configure ({};
@@ -54,8 +56,31 @@ def runs($lane; $affected; $family):
         ([$nodes[].data | select(.root == ".") | . as {$name, targets: $declared}
             | $root[]? as $target | select($declared[$target]) | {$name, $target} | touched] | batches)]
     | to_entries[] as {key: $n, value: $argv}
-    | [($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"), "nx", "run-many", $argv[]]
+    | [traced($n), "nx", "run-many", $argv[]]
     | @sh;
+
+# Lanes running whole preset families configure each of the family's presets, other lanes their one configuration
+def configures:
+    first(($ENV.CMAKE_FAMILY | select(length > 0)) as $family | [family_presets($family)], [$ENV.CMAKE_CONFIGURATION])[]
+    | [traced("configure-\(.)"), "nx", "run-many", "--targets=configure", "--configuration=\(.)"]
+    | @sh;
+
+def engines($affected): "engines=\([.graph.nodes[$affected[]].data.metadata.engines[]?] | unique | tojson)";
+
+# --- [DEPLOYS]
+
+def stacks($infra): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(map(select(. != $infra)) | join(","))";
+
+# --- [RELEASES]
+
+def payload($name):
+    .artifacts
+    | (arrays // error("Missing artifact list"))
+    | (select(length == 0) | "status=new")
+      // (select(length == 1 and .[0].expired == false and .[0].name == $name) | "status=held")
+      // error("Expected one unexpired release payload");
+
+def credentials: [$ENV.CREDENTIALS | fromjson | .[] | select(($ENV[.] // "") == "")] | select(length > 0) | error("Publishing requires \(join(", "))");
 
 # --- [HOSTS]
 

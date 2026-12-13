@@ -40,6 +40,7 @@ jobs:
             id-token: write # authenticates with Google Cloud
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+            INFRA: '@rasm/infra'
         steps:
             - name: Check out main with its history
               uses: actions/checkout@v7.0.1
@@ -68,10 +69,7 @@ jobs:
               name: Select cloud stacks, affected ones on push and every one otherwise
               env:
                   AFFECTED: ${{ case(github.event_name == 'push', '--affected', '') }}
-              run: |-
-                  nx show projects -t deploy --json ${AFFECTED} | jq -r '
-                    "projects=\(join(","))", "infra=\(any(. == "@rasm/infra"))", "apps=\(map(select(. != "@rasm/infra")) | join(","))"
-                  ' >> "${GITHUB_OUTPUT}"
+              run: nx show projects -t deploy --json ${AFFECTED} | jq -r -L .github 'include "ci"; stacks($ENV.INFRA)' >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: &changed ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
@@ -81,7 +79,7 @@ jobs:
             # Infrastructure applies first, so the secrets and webhooks hosted apps bind exist before they deploy
             - name: Apply the cloud stack
               if: ${{ !inputs.preview && steps.cloud.outputs.infra == 'true' }}
-              run: nx deploy @rasm/infra
+              run: nx deploy "${INFRA}"
             - name: Apply the hosted app stacks
               if: ${{ !inputs.preview && steps.cloud.outputs.apps != '' }}
               env:

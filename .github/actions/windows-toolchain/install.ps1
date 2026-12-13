@@ -92,7 +92,13 @@ $slices = @{
         Set-Location -LiteralPath $source
         dotnet publish 'sources/ClangSharpPInvokeGenerator' --runtime win-x64 --no-self-contained -p:RuntimeIdentifiers= -p:PublishAot=false --output $generator
         @{
-            Variables = @{ DOTNET_DbgMiniDumpName = Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp' }
+            # Rows of the flake's dotnet and dotnet-crash slices
+            Variables = @{
+                DOTNET_DbgEnableMiniDump        = '1'
+                DOTNET_DbgMiniDumpType          = '1'
+                DOTNET_DbgMiniDumpName          = Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp'
+                NX_DOTNET_REQUIRE_PROJECT_GRAPH = 'true'
+            }
             Paths     = $bin, $generator
         }
     }

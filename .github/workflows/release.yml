@@ -48,9 +48,6 @@ jobs:
             deployment: false
         permissions:
             contents: write # pushes the release commit and tags, creates GitHub releases
-        env:
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
-            NX_SWIFT_REQUIRE_PROJECT_GRAPH: 'true'
         outputs:
             commit: ${{ steps.release.outputs.commit }}
             plan: ${{ steps.release.outputs.plan }}
@@ -192,8 +189,6 @@ jobs:
             RETAINED_ATTACH: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.attach }}
             RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.publish }}
             RELEASE_PAYLOAD: release-payload-${{ needs.version.outputs.commit }}.tar
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
-            NX_SWIFT_REQUIRE_PROJECT_GRAPH: 'true'
         steps:
             - *checkout
             - name: Verify the selected Apple SDK and Metal
@@ -208,12 +203,7 @@ jobs:
               if: ${{ env.RETAINED_PACK != '' && github.run_attempt > 1 }}
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: |-
-                  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${RELEASE_PAYLOAD}" |
-                      jq -er '.artifacts | (arrays // error("Missing artifact list")) |
-                          (select(length == 0) | "status=new") //
-                          (select(length == 1 and .[0].expired == false and .[0].name == env.RELEASE_PAYLOAD) | "status=held") //
-                          error("Expected one unexpired release payload")' >> "${GITHUB_OUTPUT}"
+              run: gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${RELEASE_PAYLOAD}" | jq -er -L .github 'include "ci"; payload($ENV.RELEASE_PAYLOAD)' >> "${GITHUB_OUTPUT}"
             - name: Recover retained packages
               if: ${{ steps.payload.outputs.status == 'held' }}
               uses: actions/download-artifact@v8.0.2
@@ -302,7 +292,7 @@ jobs:
                   RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
                   CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.credentials) }}
               run: |-
-                  jq -en 'env as $env | [($env.CREDENTIALS | fromjson)[] | select(($env[.] // "") == "")] | select(length == 0) // error("Publishing requires " + join(", "))' > /dev/null
+                  jq -n -L .github 'include "ci"; credentials'
                   [[ -z "${PUBLISH}" ]] || nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
                   [[ -z "${RETAINED_PUBLISH}" ]] || nx run-many --targets=nx-release-publish --configuration=release --projects="${RETAINED_PUBLISH}" --excludeTaskDependencies
             - *reports

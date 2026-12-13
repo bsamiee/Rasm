@@ -48,7 +48,6 @@ jobs:
         env:
             TEST_HOST: ${{ inputs.suite }}
             BLENDER_TEST_ARTIFACTS: .artifacts/blender
-            NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ inputs.suite == 'metal' }}
         steps:
             - &checkout
               name: Check out repository
@@ -63,7 +62,7 @@ jobs:
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
               with:
                   install: skip
-                  dev-shell: ${{ case(inputs.suite == 'blender', 'blender', inputs.suite == 'metal', 'ci-metal', 'ci-dotnet') }}
+                  dev-shell: ${{ inputs.suite }}
             - name: Prepare host test workspace
               run: dev-setup
             - name: Configure native project graph

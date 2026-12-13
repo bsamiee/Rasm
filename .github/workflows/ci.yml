@@ -43,27 +43,27 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - { name: Lint, system: x86_64-linux, env: ci-lint, deps: [ast-grep], hk: [ast-grep, check-symlinks, editorconfig-checker, file-names, lib-folders, typescript-paths, hk, jactionlint, oxfmt, pkl-format, ryl, shellcheck, shfmt, psscriptanalyzer, tombi, tombi-format] }
-                    - { name: Java · Linux, system: x86_64-linux, env: ci-java, hk: [javac, pmd, google-java-format] }
+                    - { name: Lint, system: x86_64-linux, env: ci-lint, deps: [ast-grep], hk: lint }
+                    - { name: Java · Linux, system: x86_64-linux, env: ci-java, hk: java }
                     - name: TypeScript · Linux
                       system: x86_64-linux
                       env: ci-ts
                       deps: [pnpm]
-                      hk: [stylelint]
+                      hk: typescript
                       checks: true
                       projects:
                           targets: [build, check, test]
                           root: [check--typescript]
                           require: { technologies: [typescript, vite, vitest, chrome, uxp, pulumi, docker, cloudflare, npm] }
                           reject: { technologies: [rust, python, blender, dotnet, cpp, unreal, playwright, webdriverio, webdriver], root: [tests/products/developer/nx/dotnet, tests/products/developer/nx/cpp, tests/products/developer/nx/python, tests/products/developer/nx/rust] }
-                    - { name: Python · Linux, system: x86_64-linux, env: ci-python, deps: [pnpm, uv], hk: [ruff, ruff-format, ty-scripts, vulture], projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] }, accept: { root: [tests/products/developer/nx/python] } } }
-                    - { name: .NET · Linux, system: x86_64-linux, env: ci-dotnet, deps: [pnpm], hk: [dotnet-format, dotnet-file-apps, dotnet-file-app-style], dotnet: true, projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] }, accept: { root: [tests/products/developer/nx/dotnet] } } }
-                    - { name: C++ · Linux, system: x86_64-linux, env: ci-cpp, deps: [pnpm, vcpkg], hk: [clang-format, clang-tidy-config, cmake-presets, gersemi, vcpkg], cmake: llvm, presets: true, projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] }, accept: { root: [tests/products/developer/nx/cpp] } } }
-                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: [rustfmt], projects: { targets: [check], root: [check--rust], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
+                    - { name: Python · Linux, system: x86_64-linux, env: ci-python, deps: [pnpm, uv], hk: python, projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] }, accept: { root: [tests/products/developer/nx/python] } } }
+                    - { name: .NET · Linux, system: x86_64-linux, env: ci-dotnet, deps: [pnpm], hk: dotnet, dotnet: true, projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] }, accept: { root: [tests/products/developer/nx/dotnet] } } }
+                    - { name: C++ · Linux, system: x86_64-linux, env: ci-cpp, deps: [pnpm, vcpkg], hk: cpp, cmake: llvm, presets: true, projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] }, accept: { root: [tests/products/developer/nx/cpp] } } }
+                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: rust, projects: { targets: [check], root: [check--rust], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
                     - { name: Rust test · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], projects: { targets: [test, build], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
                     - { name: Rust · macOS, system: aarch64-darwin, env: ci-derang, deps: [pnpm, python], dotnet: true, projects: { targets: [check, test, build], require: { technologies: [rust] }, native: true } }
                     - { name: Browser · Linux, system: x86_64-linux, env: ci-browser, deps: [playwright], batch: false, projects: { targets: [check, test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } } }
-                    - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: [swiftlint, swift-format, plutil, xcprojformatter], checks: true, projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
+                    - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: swift, checks: true, projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
                     - { name: .NET · macOS, system: aarch64-darwin, env: ci-dotnet, deps: [pnpm, vcpkg], dotnet: true, cmake: xcode, checks: true, projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], hosted: [false] }, native: true } }
                     - { name: C++ Xcode · macOS, system: aarch64-darwin, env: ci-cpp, deps: [pnpm, vcpkg], cmake: xcode, presets: true, projects: { targets: [check, test, build], require: { technologies: [cpp] } } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
@@ -75,7 +75,6 @@ jobs:
             NX_PLAN: ${{ toJSON(matrix.projects) }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: &nx-token ${{ case(github.event_name == 'push' && github.ref == 'refs/heads/main', secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN, secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN) }}
             CMAKE_FAMILY: ${{ case(matrix.presets == true, matrix.cmake, '') }}
-            NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ matrix.env == 'ci-apple' }}
             NX_BATCH_MODE: ${{ matrix.batch }}
         steps:
             - &checkout
@@ -89,7 +88,6 @@ jobs:
               name: Derive the comparison base
               uses: nrwl/nx-set-shas@v5.1.0
             - name: Scope Metal checks to the comparison base
-              if: ${{ matrix.env == 'ci-apple' }}
               run: printf 'NX_METAL_BASE=%s\n' "${NX_BASE}" >> "${GITHUB_ENV}"
             - id: apple
               name: Set up Xcode and Metal
@@ -149,27 +147,24 @@ jobs:
             - name: Allow taskport debugging
               if: ${{ matrix.env == 'ci-derang' }}
               run: sudo security authorizationdb write system.privilege.taskport allow
+            # hk.pkl lanes take their steps from the `ci` profile and the lane's own profile
             - id: lint
               name: Run file checks
-              if: ${{ matrix.hk[0] != null }}
+              if: ${{ matrix.hk != '' }}
               background: true
               env:
-                  HK_STEPS: ${{ join(matrix.hk, ' ') }}
+                  HK_LANE: ${{ matrix.hk }}
                   HK_LIBGIT2: 'false'
                   GH_TOKEN: ${{ github.token }}
                   JACTIONLINT_ONLINE: strict
               run: |-
-                  read -ra checks <<< "${HK_STEPS}"
                   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.renames GIT_CONFIG_VALUE_0=false \
-                      hk check --github-annotations "${checks[@]/#/--step=}" --from-ref "${NX_BASE}" --to-ref "${NX_HEAD}"
+                      hk check --github-annotations --profile=ci --profile="${HK_LANE}" --from-ref "${NX_BASE}" --to-ref "${NX_HEAD}"
             - name: Configure native project graph
               if: ${{ matrix.cmake != '' }}
               env:
                   CMAKE_CONFIGURATION: ${{ matrix.cmake }}
-              run: |-
-                  presets="${CMAKE_CONFIGURATION}"
-                  [[ -z "${CMAKE_FAMILY}" ]] || presets="$(nx graph --file=stdout | jq -r -L .github 'include "ci"; family_presets($ENV.CMAKE_FAMILY)')"
-                  for preset in ${presets}; do NX_PROFILE="${NX_TRACE:+${NX_TRACE}-configure-${preset}.json}" nx run-many --targets=configure --configuration="${preset}"; done
+              run: nx graph --file=stdout | jq -r -L .github 'include "ci"; configures' | xargs -r -L 1 env
             - &tasks
               id: tasks
               name: Run affected lane tasks
@@ -236,7 +231,6 @@ jobs:
         env:
             NX_PLAN: ${{ toJSON(matrix.projects) }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
         steps:
             - *checkout
             - *shas
@@ -277,8 +271,8 @@ jobs:
             - id: engines
               name: Read engines of affected Unreal projects
               run: |-
-                  nx graph --file="${RUNNER_TEMP}/graph.json"
-                  nx show projects --affected --json | jq -r --slurpfile graph "${RUNNER_TEMP}/graph.json" '"engines=\([$graph[0].graph.nodes[.[]].data.metadata.engines[]?] | unique | tojson)"' >> "${GITHUB_OUTPUT}"
+                  nx show projects --affected --json > "${RUNNER_TEMP}/affected.json"
+                  nx graph --file=stdout | jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' >> "${GITHUB_OUTPUT}"
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}
