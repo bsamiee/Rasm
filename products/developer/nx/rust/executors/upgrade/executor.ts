@@ -40,7 +40,12 @@ const upgrade = executor(
         const fs = yield* FileSystem.FileSystem;
         const shell = { cwd: resolve(root, options.cwd), stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const words = options.dryRun ? ['--dry-run'] : [];
-        yield* options.dylint ? (options.dryRun ? Console.log('would run: cargo dylint upgrade --quiet') : run(['cargo', 'dylint', 'upgrade', '--quiet'], shell)) : Effect.void;
+        const mutate = (argv: readonly string[]) => (options.dryRun ? Console.log(`would run: ${argv.join(' ')}`) : run(argv, shell));
+        yield* Effect.forEach(
+            Array.filter([['cargo', 'dylint', 'upgrade', '--quiet']], () => options.dylint),
+            mutate,
+            { discard: true },
+        );
         yield* run(['cargo', 'upgrade', '--incompatible', 'allow', ...words], shell);
         const metadata = yield* run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: shell.cwd }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Metadata)));
         const manifest = join(metadata.workspace_root, 'Cargo.toml');
@@ -56,8 +61,8 @@ const upgrade = executor(
                 Option.match({ onNone: Array.empty<string>, onSome: ({ version }) => ['--package', `${name}@${SemVer.format(version)}`] }),
             );
         });
-        yield* Array.isReadonlyArrayNonEmpty(selected) ? run(['cargo', 'upgrade', '--incompatible', 'allow', ...selected, ...words], shell) : Effect.void;
-        yield* options.dryRun ? Effect.void : run(['tombi', 'format', '--quiet', ...Array.dedupe([manifest, ...metadata.packages.map(Struct.get('manifest_path'))])], shell).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
+        yield* Array.match(selected, { onEmpty: () => Effect.void, onNonEmpty: (packages) => run(['cargo', 'upgrade', '--incompatible', 'allow', ...packages, ...words], shell) });
+        yield* mutate(['tombi', 'format', '--quiet', ...Array.dedupe([manifest, ...metadata.packages.map(Struct.get('manifest_path'))])]).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
         yield* run(['cargo', 'update', ...words], shell);
     },
 );
