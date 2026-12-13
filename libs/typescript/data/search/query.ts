@@ -229,9 +229,13 @@ const hasText = (field: { readonly owners: readonly { readonly entries: readonly
 const mergeRanges = (spans: readonly (readonly [start: number, end: number])[]): readonly (readonly [start: number, end: number])[] =>
     Chunk.toReadonlyArray(
         Array.reduce(Array.sort(spans, SPAN_ORDER), Chunk.empty<readonly [start: number, end: number]>(), (merged, [start, end]) =>
-            Option.match(
-                Option.filter(Chunk.last(merged), ([, last]) => start <= last),
-                { onNone: () => Chunk.append(merged, [start, end] as const), onSome: ([first, last]) => Chunk.append(Chunk.dropRight(merged, 1), [first, Number.max(last, end)] as const) },
+            merged.pipe(
+                Chunk.last,
+                Option.filter(([, last]) => start <= last),
+                Option.match({
+                    onNone: () => merged.pipe(Chunk.append([start, end] as const)),
+                    onSome: ([first, last]) => merged.pipe(Chunk.dropRight(1), Chunk.append([first, Number.max(last, end)] as const)),
+                }),
             ),
         ),
     );
