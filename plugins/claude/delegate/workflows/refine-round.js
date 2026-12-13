@@ -102,8 +102,7 @@ const [claude, hosted] = await parallel([
         agent(
             `Run the Codex and Antigravity reviews and return their folder.
 1. \`mktemp -d\` gives the folder d. Write into it, verbatim: brief.md holding the text between the BRIEF lines, schema.json the text between the SCHEMA lines, and run.sh the text between the RUN lines.
-2. Start \`sh <d>/run.sh\` with Bash run_in_background.
-3. Run \`timeout 170 caffeinate -w "$(cat <d>/pid)"\` in the foreground, again each time it exits 124, until it exits 0.
+2. Run \`perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh <d>/run.sh </dev/null >/dev/null 2>&1 &\` in the foreground, which detaches the run into its own session so it outlives you.
 Return d.
 RUN
 d=$(dirname "$0"); echo $$ > "$d/pid"
@@ -123,7 +122,7 @@ SCHEMA`,
 
 const land = await agent(
     `Land this round's review of ${GUIDANCE}. Writers and adversaries rebuilt ${files.join(', ')} for its focus, and three reviewers scored the code and traced each shortfall to exact edits: Claude's report is below, and ${
-        hosted?.dir ? `Codex's is ${hosted.dir}/codex.json, and Antigravity's is \`.structured_output\` at ${hosted.dir}/antigravity.json when \`.status\` is \`SUCCESS\` (delete ${hosted.dir} when done)` : 'the Codex and Antigravity runs failed'
+        hosted?.dir ? `Codex's is ${hosted.dir}/codex.json, and Antigravity's is \`.structured_output\` at ${hosted.dir}/antigravity.json when \`.status\` is \`SUCCESS\`; both are written once \`timeout 590 caffeinate -w "$(cat ${hosted.dir}/pid)"\`, run in the foreground and again each time it exits 124, exits with any other status (delete ${hosted.dir} when done)` : 'the Codex and Antigravity runs failed'
     }. A missing or empty report is named in your return, and the rest stand.
 
 Load writing:prose and write every guidance edit by its process: each line one plain point, rebuilt in place rather than extended or split. ${READ} ${INTENT} Then read each file in full with \`git diff -- <file>\`, and the three reports.
