@@ -54,6 +54,7 @@ class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['outputPath', 'exportOptions', 'metalConfig', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Struct.Record(['metalIncludes', 'metalHeaders', 'metalChecks'], Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
+        targetInputs: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString))),
     }),
 ) {}
 
@@ -201,7 +202,14 @@ const describePackage = ({
             pluginUsages: plugins,
             headers: Array.fromNullishOr(headerRoot).map((dir) => `-I${dir}`),
             compilerFlags,
-            inputs: [NxWorkspace.fileset(at, '**/*'), ...(resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]), ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]), ...headerInputs, ...shaderInputs],
+            inputs: [
+                NxWorkspace.fileset(at, '**/*'),
+                ...(resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]),
+                ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]),
+                ...headerInputs,
+                ...shaderInputs,
+                ...Option.getOrElse(Record.get(options.targetInputs ?? {}, at), Array.empty).map((input) => NxWorkspace.fileset(input)),
+            ],
         };
     });
     const requirements = described.dependencies

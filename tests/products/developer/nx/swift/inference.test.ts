@@ -450,6 +450,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
     it('analyzes Metal per owning library as separate commands of one analyze target and propagates shader inputs to workspace builds', async ({ workspace }) => {
         workspace.install(...Fixture.INSTALLED).write({
             '.config/metal.cfg': '-ffp-contract=off\n',
+            'tools/interface.cmake': 'file(SHA256 "${header}" digest)\n',
             [SHARED]: 'MACOSX_DEPLOYMENT_TARGET = 27.1\n',
             'libs/cpp/graphics/shading/primitives.h': 'struct primitive { int x; };\n',
             'libs/cpp/graphics/vector/module.modulemap': 'module VectorLayout {\n    header "vector.h"\n    export *\n}\n',
@@ -484,6 +485,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
 
         vi.stubEnv('XCODE_XCCONFIG_FILE', join(workspace.root, SHARED));
         const graph = await workspace.graph(swiftPlugin, {
+            targetInputs: { 'libs/cpp/graphics/vector': ['tools/interface.cmake'] },
             metalConfig: '.config/metal.cfg',
             metalIncludes: ['libs/cpp'],
             metalHeaders: ['libs/cpp/graphics/shading/**/*.h'],
@@ -526,6 +528,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
             parallel: analysis.parallel,
             range: suite?.['analyze']?.inputs?.filter((input) => Predicate.hasProperty(input, 'env')),
             analysisFiles: hashed(suite?.['analyze']?.inputs ?? []),
+            interfaceOwners: Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['build']?.inputs?.includes('{workspaceRoot}/tools/interface.cmake') === true)),
             viewerHasXcrunMetal: viewerCheck.runs.some(([cmd]) => cmd === 'xcrun'),
             suiteCheckFiles: hashed(suiteCheckInputs),
             suiteBuildFiles: hashed(suiteBuildInputs),
@@ -552,6 +555,7 @@ describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check infer
                 ],
                 [...runner, '--include=libs/cpp', '--header=libs/cpp/graphics/shading/**/*.h', '--header=tests/**/*', '--', 'tests/shader.metal'],
             ],
+            interfaceOwners: ['MetalSuite-Package'],
             viewerHasXcrunMetal: false,
             suiteCheckFiles: shaderFiles.map(({ file }) => file).filter((file) => file !== 'libs/cpp/rhino/interactive/ignored.metal' && !file.endsWith('shaders.json')),
             suiteBuildFiles: shaderFiles.map(({ file }) => file).filter((file) => !file.startsWith('tests/') && file !== 'libs/cpp/rhino/interactive/ignored.metal'),

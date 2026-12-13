@@ -30,6 +30,7 @@
             "plugin": "@rasm/nx-swift",
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
+                "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] },
                 "metalConfig": ".config/metal.cfg",
                 "metalIncludes": ["libs/cpp"],
                 "metalHeaders": ["libs/cpp/graphics/{effects,imaging,shading,vector}/**/*", "tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
