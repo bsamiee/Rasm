@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/usr/bin/env -S -u BASH_ENV bash
 shopt -s extglob nullglob
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
