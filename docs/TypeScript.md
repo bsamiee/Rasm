@@ -8,9 +8,8 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 | :-----: | :--------------------------------- | :------------------------------------------------------------------------------- |
 |  [01]   | [Compiler](typescript/Compiler.md) | Native `tsc` and `tsgo`, `tsconfig` layout, `@effect/tsgo`, variance, decorators |
 |  [02]   | [Node](typescript/Node.md)         | Type stripping, `.node.ts` boundaries, built-ins, `Zip`, flags, `@types/node`    |
-|  [03]   | [Quality](typescript/Quality.md)   | Lint configuration, custom rules, stylesheets, markup, bundles, package checks   |
-|  [04]   | [Effect](typescript/Effect.md)     | Unstable and experimental modules of `effect` and `@effect/*`, usage rules       |
-|  [05]   | [Naming](Naming.md)                | Identifier, file, and error naming rules enforced by Oxlint                      |
+|  [03]   | [Effect](typescript/Effect.md)     | Unstable and experimental modules of `effect` and `@effect/*`, usage rules       |
+|  [04]   | [Naming](Naming.md)                | Identifier, file, and error naming rules enforced by Oxlint                      |
 
 ## [01]-[STANDARDS]
 
