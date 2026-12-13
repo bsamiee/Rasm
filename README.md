@@ -134,6 +134,7 @@ Ecosystem details where a host or tool decides:
 - Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/dotnet/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Use `docs/Swift.md` for Swift packages, the Xcode workspace and app projects, Metal compilation, and app signing
+- Use `docs/Cpp.md` for the CMake workspace, presets, toolchains, vcpkg, and clang tooling
 
 ## [05]-[COMMANDS]
 
