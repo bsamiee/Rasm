@@ -10,7 +10,7 @@ import pytest
 
 from rasm.blender.data import Identity, Key, Value
 from rasm.blender.render import CompositorEffect
-from rasm.blender_host.plugin import PreviewSampler
+from rasm.blender_host.plugin import preview_sampler, PreviewSampler
 from rasm.testing import settled
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -48,8 +48,5 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
 @pytest.fixture
 def sampler(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> Iterator[PreviewSampler]:
     """Samples through the preview scene the catalog's tiles render in, whose renders stage every entry, its runtime scenes released after the case."""
-    preview = darkroom.catalog.tiles.preview
-    try:
-        yield PreviewSampler(identity=darkroom.identity, scene=camera_scene, preview=preview, render_module=darkroom.render)
-    finally:
-        bpy.data.batch_remove(ids=tuple(block for block, _ in preview.scene.held(darkroom.identity)))
+    with preview_sampler(darkroom.identity, camera_scene, render_module=darkroom.render, preview=darkroom.catalog.tiles.preview) as active:
+        yield active
