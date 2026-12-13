@@ -6,5 +6,6 @@
         <Description>Roslyn analyzers for document ownership, UI dispatch, geometry, and plug-in lifetimes in RhinoCommon, Grasshopper 2, and Eto</Description>
         <PackageTags>roslyn;analyzers;rhinocommon;grasshopper2;eto</PackageTags>
         <IsPackable>true</IsPackable>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     </PropertyGroup>
 </Project>

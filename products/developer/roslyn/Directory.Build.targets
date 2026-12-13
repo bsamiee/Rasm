@@ -18,6 +18,7 @@
 
     <ItemGroup Label="Analyzer Authoring" Condition="'$(IsPackable)' == 'true'">
         <PackageReference Include="Microsoft.CodeAnalysis.AnalyzerUtilities" GeneratePathProperty="true" />
+        <Compile Include="$(MSBuildThisFileDirectory)Analysis/*.cs" />
         <Using Include="Taraz.Analyzers.Semantics" Static="true" />
     </ItemGroup>
 
@@ -28,7 +29,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
-        <Compile Include="$(MSBuildThisFileDirectory)Analysis/*.cs" />
         <None Include="$(PkgMicrosoft_CodeAnalysis_AnalyzerUtilities)/lib/$(TargetFramework)/*.dll" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
     </ItemGroup>
 

@@ -17,4 +17,14 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
     </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="PackAnalyzerDependencyGroup" BeforeTargets="PackAnalyzers">
+        <WriteLinesToFile File="$(IntermediateOutputPath)_._" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)_._" PackagePath="lib/$(TargetFramework)/" />
+            <FileWrites Include="$(IntermediateOutputPath)_._" />
+        </ItemGroup>
+    </Target>
 </Project>
