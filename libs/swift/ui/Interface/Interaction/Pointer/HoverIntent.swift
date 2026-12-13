@@ -775,8 +775,7 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
                         case let sample?: receive(sample.location, modifiers: sample.modifiers, timestamp: ProcessInfo.processInfo.systemUptime)
                         case nil: break
                         }
-                    },
-                    attach: { view in tracker.trackingView = view }
+                    }, attach: { view in tracker.trackingView = view }
                 ).onChange(of: proxy.frame(in: coordinateSpace), initial: true) { _, frame in
                     tracker.bounds = frame.isFiniteNonEmpty ? frame : .zero
                     refreshHover()
@@ -796,8 +795,7 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
             case let value?: tracker.restFilter.updateThreshold(value)
             case nil: break
             }
-        }.onChange(of: rest?.suppress, initial: true) {
-            wasSuppressed, suppressed in
+        }.onChange(of: rest?.suppress, initial: true) { wasSuppressed, suppressed in
             switch (wasSuppressed, suppressed, rest) {
             case (_, true?, let rest?), (true?, false?, let rest?):
                 tracker.restFilter.suppress(at: NSEvent.mouseLocation)

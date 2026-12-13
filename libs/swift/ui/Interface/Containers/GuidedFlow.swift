@@ -76,8 +76,9 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     }
                     stepContent(step).frame(maxWidth: .infinity, alignment: .leading)
                 }.id(step.id).transition(.opacity)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, theme.spacing.contentPadding).padding(.top, showsHeader ? theme.spacing.xs : theme.spacing.contentPadding)
-                .padding(.bottom, theme.spacing.xs).motionAnimation(.snappy, value: active?.id)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, theme.spacing.contentPadding).padding(.top, showsHeader ? theme.spacing.xs : theme.spacing.contentPadding).padding(
+                .bottom, theme.spacing.xs
+            ).motionAnimation(.snappy, value: active?.id)
         }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).concentricScrollIndicators(edges: showsHeader ? [] : .top)
 
         Group {
@@ -93,8 +94,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                             default: .upcoming
                             }
                         }
-                    ) { step in Text(step.title).lineLimit(1) }.padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.contentPadding).padding(
-                        .bottom, theme.spacing.md)
+                    ) { step in Text(step.title).lineLimit(1) }.padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.contentPadding).padding(.bottom, theme.spacing.md)
                 }
             default: scroll
             }

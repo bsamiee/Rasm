@@ -240,11 +240,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                             case let destination?: visit(destination, from: activeID)
                             case nil: break
                             }
-                        }
-                    ), chrome: .glass
-                ).onKeyPress(
-                    keys: [.upArrow, .downArrow], phases: [.down, .repeat]
-                ) { press in
+                        }), chrome: .glass
+                ).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                     let offset: Int? =
                         switch (press.key, press.modifiers.isEmpty) {
                         case (.upArrow, true): -1
@@ -301,7 +298,8 @@ private struct SettingsPage: View {
         return ScrollViewReader { viewport in
             Group {
                 switch metadata?.presentation {
-                case .scrolling: ScrollView { page.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical)
+                case .scrolling:
+                    ScrollView { page.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical)
                 case .native, nil: page
                 }
             }.onChange(of: target?.revision, initial: true) {

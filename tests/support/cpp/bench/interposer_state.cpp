@@ -107,7 +107,7 @@ auto Ledger::thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept ->
     }).value_or(fallback);
 #else
     thread_local const std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release(*slot); })> held{
-        self.claim().transform(std::addressof<Thread_slot>).value_or(nullptr)};
+        self.claim().transform([](Thread_slot& claimed) static noexcept { return &claimed; }).value_or(nullptr)};
     return held ? *held : fallback;
 #endif
 }

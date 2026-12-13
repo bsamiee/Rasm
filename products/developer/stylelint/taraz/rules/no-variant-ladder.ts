@@ -1,6 +1,6 @@
 import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumber, isTokenNumeric, NumberType } from '@csstools/css-tokenizer';
-import { Array, Chunk, Effect, HashMap, Match, Option, Schema } from 'effect';
+import { Array, Chunk, Effect, HashMap, Match, Option, pipe, Schema } from 'effect';
 import type { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -11,13 +11,12 @@ import { LintRule } from '#/lint-rule';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Member = ReturnType<typeof Selector.families<string | number>>[number] & { readonly rule: Rule };
-type Options = Omit<Schema.Struct<typeof OPTIONS>['Type'], 'tokenLayers'>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INTERACTIVE_PSEUDOS = new Set([':hover', ':focus', ':focus-visible', ':focus-within', ':active', ':disabled', ':enabled', ':checked', ':indeterminate', ':popover-open', ':open', ':visited', ':target', '::before', '::after', ':before', ':after']);
 const ORIGIN_PSEUDO_ELEMENTS = new Set(['::before', '::after', ':before', ':after', '::marker']);
-const BEM_MODIFIER = /^(?<block>[a-z][a-z0-9-]*)--(?<mod>[a-z0-9-]+)$/iu;
+const BEM_NAME = /^[a-z][a-z0-9-]*$/iu;
 const ASCII_UPPER = /[A-Z]/gu;
 const OPTIONS = {
     minRun: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
@@ -33,12 +32,10 @@ const selectVariant = Match.fn((node: selectorParser.Node, _includeNthOfType: bo
         const flag = `${insensitiveFlag}${sensitiveFlag}`;
         return operator === '=' && value !== undefined && value.length > 0 ? Option.some({ wildcard: `[${qualifiedAttribute}=*${flag.length === 0 ? '' : ` ${flag}`}]`, variant: insensitiveFlag === 'i' ? value.replaceAll(ASCII_UPPER, (letter) => letter.toLowerCase()) : value }) : Option.none();
     }),
-    Match.when(selectorParser.isClassName, ({ value }) =>
-        Option.fromNullishOr(BEM_MODIFIER.exec(value)?.groups).pipe(
-            Option.flatMap(({ block, mod }) => Option.all({ block: Option.fromNullishOr(block), mod: Option.fromNullishOr(mod) })),
-            Option.map(({ block, mod }) => ({ wildcard: `.${block}--*`, variant: mod })),
-        ),
-    ),
+    Match.when(selectorParser.isClassName, ({ value }) => {
+        const split = value.lastIndexOf('--', value.length - 3);
+        return split > 0 && BEM_NAME.test(value) ? Option.some({ wildcard: `.${value.slice(0, split)}--*`, variant: value.slice(split + 2) }) : Option.none();
+    }),
     Match.when(selectorParser.isPseudo, (pseudo, _node, includeNthOfType) => {
         const name = pseudo.value.toLowerCase();
         const items = name === ':nth-child' || (includeNthOfType && name === ':nth-of-type') ? Value.significant(Value.parse(pseudo.nodes.join(','))) : [];
@@ -72,15 +69,20 @@ const REPORTS = {
         return Array.match(candidates, {
             onEmpty: Array.empty,
             onNonEmpty: ([first]) =>
-                Array.fromIterable(HashMap.values(candidates.reduce((groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) => Option.some(Chunk.append(Option.getOrElse(held, Chunk.empty<typeof first>), candidate))), HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>()))).flatMap(
-                    (group) => {
-                        const variants = new Set(Iterator.from(group).map(({ variant }) => variant)).size;
-                        return variants < 2 ? [] : Option.toArray(Chunk.head(group)).map(({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const }));
-                    },
-                ),
+                pipe(
+                    candidates.reduce(
+                        (groups, candidate) => HashMap.modifyAt(groups, candidate.signature, (held) => held.pipe(Option.getOrElse(Chunk.empty<typeof first>), Chunk.append(candidate), Option.some)),
+                        HashMap.empty<typeof first.signature, Chunk.Chunk<typeof first>>(),
+                    ),
+                    HashMap.values,
+                    Array.fromIterable,
+                ).flatMap((group) => {
+                    const variants = new Set(group.pipe(Iterator.from).map(({ variant }) => variant)).size;
+                    return variants < 2 ? [] : Option.toArray(Chunk.head(group)).map(({ rule }) => ({ node: rule, message: 'attribute' as const, args: [variants, family] as const }));
+                }),
         });
     },
-    number: (family: string, members: readonly Member[], { minRun }: Options) =>
+    number: (family: string, members: readonly Member[], { minRun }: Pick<Schema.Struct<typeof OPTIONS>['Type'], 'minRun'>) =>
         Map.groupBy(
             members.values().flatMap(({ node, ast, variant, rule }) => {
                 const compound = Selector.compound(node);
@@ -145,7 +147,7 @@ const noVariantLadder = LintRule.make({
             .flatMap(([family, members]) =>
                 Array.match(members, {
                     onEmpty: Array.empty,
-                    onNonEmpty: ([{ variant }]) => (typeof variant === 'number' ? REPORTS.number(family, members, options).toArray() : REPORTS.string(family, members)),
+                    onNonEmpty: ([{ variant }]) => [...(typeof variant === 'number' ? REPORTS.number(family, members, options) : REPORTS.string(family, members))],
                 }),
             ),
 });

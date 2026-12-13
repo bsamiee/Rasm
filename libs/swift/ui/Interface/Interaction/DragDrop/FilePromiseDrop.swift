@@ -328,9 +328,7 @@ public final class FilePromise: NSFilePromiseProvider {
                 case (let temporary?, .some):
                     let retainedNames = Set(handedOff.map(\.lastPathComponent))
                     let children = Result(catching: { try FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil) })[case: \.success] ?? []
-                    children.filter { child in !retainedNames.contains(child.lastPathComponent) }.forEach { child in
-                        _ = Result(catching: { try FileManager.default.removeItem(at: child) })
-                    }
+                    children.filter { child in !retainedNames.contains(child.lastPathComponent) }.forEach { child in _ = Result(catching: { try FileManager.default.removeItem(at: child) }) }
                 case (nil, _): break
                 }
             }
@@ -404,8 +402,8 @@ private struct FilePromiseDropModifier: ViewModifier {
     }
 }
 
-private extension NSScrollView {
-    func scrollAtDragEdge(windowLocation: CGPoint, elapsed: TimeInterval) {
+extension NSScrollView {
+    fileprivate func scrollAtDragEdge(windowLocation: CGPoint, elapsed: TimeInterval) {
         let clip = contentView
         let visible = clip.bounds
         let point = clip.convert(windowLocation, from: nil)
@@ -427,7 +425,7 @@ private extension NSScrollView {
         }
     }
 
-    func dragOrigin(at point: CGFloat, visible: ClosedRange<CGFloat>, available: ClosedRange<CGFloat>, elapsed: TimeInterval) -> CGFloat {
+    fileprivate func dragOrigin(at point: CGFloat, visible: ClosedRange<CGFloat>, available: ClosedRange<CGFloat>, elapsed: TimeInterval) -> CGFloat {
         let origin = visible.lowerBound
         let length = visible.upperBound - origin
         let band = min(44, length / 4)

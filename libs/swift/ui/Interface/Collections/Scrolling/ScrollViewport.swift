@@ -162,9 +162,7 @@ extension ScrollGeometry {
 }
 
 extension View {
-    public func fittedScrollHeight(maxHeight: CGFloat? = nil) -> some View {
-        FittedScrollHeightLayout(maxHeight: maxHeight) { self }
-    }
+    public func fittedScrollHeight(maxHeight: CGFloat? = nil) -> some View { FittedScrollHeightLayout(maxHeight: maxHeight) { self } }
 
     public func scrollPrefetch<Generation: Equatable & Sendable, Cursor: Hashable & Sendable, Page, Failure: Error>(
         next: @escaping @MainActor () -> (generation: Generation, cursor: Cursor?), toward edge: Edge = .bottom, within screens: CGFloat = 2, isLoading: @escaping @MainActor () -> Bool = { false },
