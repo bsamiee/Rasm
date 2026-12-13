@@ -128,7 +128,7 @@ auto Compute_harness::footprint(MTLSize extent, MTLPixelFormat format, NSUIntege
     NSUInteger preceding{};
     NSUInteger total{};
     return fits && stride >= row && stride % block.bytes == 0 && stride / block.bytes <= maximum_row_blocks && !ckd_mul(&preceding, stride, (extent.height - 1) / block.height)
-               && !ckd_add(&total, preceding, row)
+                   && !ckd_add(&total, preceding, row)
                ? std::optional{Footprint{.row_bytes = stride, .required_bytes = total, .block_bytes = block.bytes, .component = component, .channels = channels}}
                : std::nullopt;
 }

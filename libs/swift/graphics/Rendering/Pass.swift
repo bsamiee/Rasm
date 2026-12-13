@@ -220,11 +220,8 @@ public struct Pass: Sendable {
         let depthStencil: (any MTLDepthStencilState)?
 
         public static func draw(
-            _ shader: RenderShader, _ geometry: Draw, vertexArguments: [String: Argument] = [:], fragmentArguments: [String: Argument] = [:],
-            depthStencil: (any MTLDepthStencilState)? = nil
-        ) -> Self {
-            Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexArguments, .fragment: fragmentArguments], sharedArguments: [:], depthStencil: depthStencil)
-        }
+            _ shader: RenderShader, _ geometry: Draw, vertexArguments: [String: Argument] = [:], fragmentArguments: [String: Argument] = [:], depthStencil: (any MTLDepthStencilState)? = nil
+        ) -> Self { Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: vertexArguments, .fragment: fragmentArguments], sharedArguments: [:], depthStencil: depthStencil) }
 
         public static func mesh(
             _ pipeline: any MTLRenderPipelineState, _ grid: MeshGrid, meshThreads: MTLSize, objectThreads: MTLSize? = nil, objectArguments: [String: Argument] = [:],

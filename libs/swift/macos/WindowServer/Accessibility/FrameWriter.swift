@@ -89,9 +89,7 @@ package struct FrameWriteReport: Sendable {
     package fileprivate(set) var outcomes: [CGWindowID: FrameWriteOutcome]
     package fileprivate(set) var restorationFailures: [pid_t: WindowServerError]
 
-    package init(outcomes: [CGWindowID: FrameWriteOutcome] = [:], restorationFailures: [pid_t: WindowServerError] = [:]) {
-        (self.outcomes, self.restorationFailures) = (outcomes, restorationFailures)
-    }
+    package init(outcomes: [CGWindowID: FrameWriteOutcome] = [:], restorationFailures: [pid_t: WindowServerError] = [:]) { (self.outcomes, self.restorationFailures) = (outcomes, restorationFailures) }
 }
 
 package struct FrameWritePolicy: Equatable, Sendable {

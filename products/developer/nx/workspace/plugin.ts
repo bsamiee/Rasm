@@ -68,10 +68,7 @@ const plugin = Plugin({
                         upgrade({
                             technology: flake ? 'nix' : 'github-actions',
                             options: { commands },
-                            inputs: [
-                                ...(workflows.length > 0 ? ['{workspaceRoot}/.github/jactionlint.yaml', ...ACTIONS.map((pattern) => `{workspaceRoot}/${pattern}`)] : []),
-                                ...(flake ? [`{workspaceRoot}/${FLAKE}`, '{workspaceRoot}/flake.lock', ...(hooks ? [`{workspaceRoot}/${HOOKS}`] : [])] : []),
-                            ],
+                            inputs: [...(workflows.length > 0 ? ['{workspaceRoot}/.github/jactionlint.yaml', ...ACTIONS.map((pattern) => `{workspaceRoot}/${pattern}`)] : []), ...(flake ? [`{workspaceRoot}/${FLAKE}`, '{workspaceRoot}/flake.lock', ...(hooks ? [`{workspaceRoot}/${HOOKS}`] : [])] : [])],
                             description: 'Updates external actions and reusable workflows under the repository release policy, then every flake input to its newest revision, pinning the actions of GitHub inputs to their locked revisions and the hk configuration packages to the hk release of the flake',
                             help: 'nix flake update --help',
                         }),

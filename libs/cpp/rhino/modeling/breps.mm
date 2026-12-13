@@ -130,14 +130,10 @@ auto split_disjoint(const ON_Brep& source, ON_SimpleArray<ON_Geometry*>& out, ON
     ON_SimpleArray<ON_Geometry*> geometry;
     ON_SimpleArray<int> faces;
     const auto aligned = [&] {
-        return pieces.Count() > 1 && pieces.Count() == keys.Count()
-               && std::ranges::all_of(std::views::zip(pieces, keys), [&](const auto& row) {
-                      const auto& [piece, face_ids] = row;
-                      return piece != nullptr && piece->m_F.Count() == face_ids.Count()
-                             && std::ranges::all_of(face_ids, [&](int index) { return index >= 0 && index < source.m_F.Count(); });
-                  })
-               && std::ranges::fold_left(keys, std::size_t{0}, [](std::size_t count, const ON_SimpleArray<int>& ids) { return count + ids.UnsignedCount(); })
-                      == source.m_F.UnsignedCount();
+        return pieces.Count() > 1 && pieces.Count() == keys.Count() && std::ranges::all_of(std::views::zip(pieces, keys), [&](const auto& row) {
+            const auto& [piece, face_ids] = row;
+            return piece != nullptr && piece->m_F.Count() == face_ids.Count() && std::ranges::all_of(face_ids, [&](int index) { return index >= 0 && index < source.m_F.Count(); });
+        }) && std::ranges::fold_left(keys, std::size_t{0}, [](std::size_t count, const ON_SimpleArray<int>& ids) { return count + ids.UnsignedCount(); }) == source.m_F.UnsignedCount();
     };
     const auto collect = [&] {
         return require(aligned(), Refusal::failed)
@@ -197,9 +193,8 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_brep_edit(const void* brep, ras
 extern "C" rasm_rhino_status rasm_rhino_modeling_brep_split_disjoint(const void* brep, void* pieces, void* face_origins) noexcept {
     return boundary(
         [=](ON_SimpleArray<ON_Geometry*>& out, ON_SimpleArray<int>& origins) {
-            return geometry_of<ON_Brep>(brep).and_then([&](const ON_Brep& source) {
-                return require(source.IsValidTopology(), Refusal::invalid).and_then([&] { return split_disjoint(source, out, origins); });
-            });
+            return geometry_of<ON_Brep>(brep).and_then(
+                [&](const ON_Brep& source) { return require(source.IsValidTopology(), Refusal::invalid).and_then([&] { return split_disjoint(source, out, origins); }); });
         },
         borrowed(static_cast<ON_SimpleArray<ON_Geometry*>*>(pieces)),
         borrowed(static_cast<ON_SimpleArray<int>*>(face_origins)));

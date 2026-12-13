@@ -239,8 +239,7 @@ public final class TemporalUpscaler: Sendable {
         try graph.encode(scaler)
         state.withLock { state in
             switch (state.recording, state.committed) {
-            case (let recording?, let previous?) where recording === submitted && previous.scaler === scaler:
-                state.committed = nil
+            case (let recording?, let previous?) where recording === submitted && previous.scaler === scaler: state.committed = nil
             default: ()
             }
         }
@@ -311,10 +310,15 @@ extension PassGraph {
             usages: [
                 .metalFX(scaler.colorTexture, scaler.colorTextureUsage, scaler.colorTextureFormat, input, offset: SIMD2(scaler.colorContentOffsetX, scaler.colorContentOffsetY), content: content),
                 .metalFX(scaler.depthTexture, scaler.depthTextureUsage, scaler.depthTextureFormat, input, offset: SIMD2(scaler.depthContentOffsetX, scaler.depthContentOffsetY), content: content),
-                .metalFX(motion, scaler.motionTextureUsage, scaler.motionTextureFormat, motion?.pixelExtent == output ? output : input, offset: SIMD2(scaler.motionContentOffsetX, scaler.motionContentOffsetY), content: content),
+                .metalFX(
+                    motion, scaler.motionTextureUsage, scaler.motionTextureFormat, motion?.pixelExtent == output ? output : input,
+                    offset: SIMD2(scaler.motionContentOffsetX, scaler.motionContentOffsetY), content: content),
                 .metalFX(scaler.exposureTexture, .shaderRead, .r16Float, SIMD2(repeating: 1), optional: true),
-                .metalFX(scaler.reactiveMaskTexture, scaler.reactiveMaskTextureUsage, scaler.reactiveMaskTextureFormat, input, offset: SIMD2(scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY), content: content, optional: true),
-                .metalFX(scaler.outputTexture, scaler.outputTextureUsage, scaler.outputTextureFormat, output, offset: SIMD2(scaler.outputOffsetX, scaler.outputOffsetY), access: .write(stages: .dispatch))
+                .metalFX(
+                    scaler.reactiveMaskTexture, scaler.reactiveMaskTextureUsage, scaler.reactiveMaskTextureFormat, input,
+                    offset: SIMD2(scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY), content: content, optional: true),
+                .metalFX(
+                    scaler.outputTexture, scaler.outputTextureUsage, scaler.outputTextureFormat, output, offset: SIMD2(scaler.outputOffsetX, scaler.outputOffsetY), access: .write(stages: .dispatch))
             ])
     }
 
@@ -350,18 +354,27 @@ extension PassGraph {
             usages: [
                 .metalFX(interpolator.colorTexture, interpolator.colorTextureUsage, interpolator.colorTextureFormat),
                 .metalFX(interpolator.prevColorTexture, interpolator.colorTextureUsage, interpolator.colorTextureFormat, optional: true),
-                .metalFX(interpolator.depthTexture, interpolator.depthTextureUsage, interpolator.depthTextureFormat, input, offset: SIMD2(interpolator.depthContentOffsetX, interpolator.depthContentOffsetY), content: content),
-                .metalFX(interpolator.motionTexture, interpolator.motionTextureUsage, interpolator.motionTextureFormat, input, offset: SIMD2(interpolator.motionContentOffsetX, interpolator.motionContentOffsetY), content: content),
+                .metalFX(
+                    interpolator.depthTexture, interpolator.depthTextureUsage, interpolator.depthTextureFormat, input,
+                    offset: SIMD2(interpolator.depthContentOffsetX, interpolator.depthContentOffsetY), content: content),
+                .metalFX(
+                    interpolator.motionTexture, interpolator.motionTextureUsage, interpolator.motionTextureFormat, input,
+                    offset: SIMD2(interpolator.motionContentOffsetX, interpolator.motionContentOffsetY), content: content),
                 .metalFX(interpolator.uiTexture, interpolator.uiTextureUsage, interpolator.uiTextureFormat, optional: true),
-                .metalFX(interpolator.distortionTexture, .shaderRead, nil, output, offset: SIMD2(interpolator.distortionOffsetX, interpolator.distortionOffsetY), content: SIMD2(interpolator.distortionWidth, interpolator.distortionHeight), optional: true),
-                .metalFX(interpolator.outputTexture, interpolator.outputTextureUsage, interpolator.outputTextureFormat, output, offset: SIMD2(interpolator.outputOffsetX, interpolator.outputOffsetY), access: .write(stages: .dispatch))
+                .metalFX(
+                    interpolator.distortionTexture, .shaderRead, nil, output, offset: SIMD2(interpolator.distortionOffsetX, interpolator.distortionOffsetY),
+                    content: SIMD2(interpolator.distortionWidth, interpolator.distortionHeight), optional: true),
+                .metalFX(
+                    interpolator.outputTexture, interpolator.outputTextureUsage, interpolator.outputTextureFormat, output, offset: SIMD2(interpolator.outputOffsetX, interpolator.outputOffsetY),
+                    access: .write(stages: .dispatch))
             ])
     }
 }
 
 extension PassResourceUsage {
     fileprivate static func metalFX(
-        _ texture: (any MTLTexture)?, _ usage: MTLTextureUsage, _ format: MTLPixelFormat?, _ extent: SIMD2<Int>? = nil, offset: SIMD2<Int> = .zero, content: SIMD2<Int> = .zero, optional: Bool = false, access: ResourceAccess = .read(stages: .dispatch)
+        _ texture: (any MTLTexture)?, _ usage: MTLTextureUsage, _ format: MTLPixelFormat?, _ extent: SIMD2<Int>? = nil, offset: SIMD2<Int> = .zero, content: SIMD2<Int> = .zero, optional: Bool = false,
+        access: ResourceAccess = .read(stages: .dispatch)
     ) throws(MetalPipelineError) -> Self? {
         switch texture {
         case nil where optional: return nil

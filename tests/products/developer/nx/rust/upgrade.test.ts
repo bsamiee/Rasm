@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import rust from '@rasm/nx-rust';
+import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';

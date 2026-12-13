@@ -278,8 +278,9 @@ struct AccountCard: View {
                     HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                         Text(account.personLabel).font(theme.typography.headline).truncationMode(.middle)
                         Text(detail).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).layoutPriority(1)
-                    }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityValue(operationStatus ?? Text("Active account"), isEnabled: model.isActive && !needsLogin)
-                        .accessibilityAddTraits(.isHeader).help(accountLabel)
+                    }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityValue(
+                        operationStatus ?? Text("Active account"), isEnabled: model.isActive && !needsLogin
+                    ).accessibilityAddTraits(.isHeader).help(accountLabel)
                     Spacer(minLength: 0)
                     switch signIn.expiresAt {
                     case let expiry?:

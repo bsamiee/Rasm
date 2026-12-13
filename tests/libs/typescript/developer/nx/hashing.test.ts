@@ -108,10 +108,7 @@ const mergedPluginSource = (pluginName: string) =>
         targets: [{ verb: 'check', merge: true, target: { executor: '@rasm/nx:run', options: { commands: [['echo', `check-${pluginName}`]] } } }],
     });
 
-const scopedPlugins = Record.fromIterableWith(
-    SCOPES,
-    (scope) => [`./${scope}.mjs`, pluginSource(`fixture-${scope}`, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`] }]) })] as const,
-);
+const scopedPlugins = Record.fromIterableWith(SCOPES, (scope) => [`./${scope}.mjs`, pluginSource(`fixture-${scope}`, { targets: Record.fromIterableWith(AGGREGATES, (verb) => [`${verb}--${scope}`, { command: 'node --version', inputs: [`{workspaceRoot}/${linked(scope)}`] }]) })] as const);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -206,8 +206,7 @@ nonisolated enum CodexProtocol {
             let unlimited = account.lazy.compactMap { $0.individualLimit?.value }.first?.unlimitedSpend
             let reports = ids.map { id -> (id: String, sources: [RateLimitSnapshot], name: String?) in
                 let sources = [buckets[id], id == legacyID ? legacy : nil].compactMap(\.self)
-                let label = sources.lazy.flatMap { [$0.limitName?.value, $0.normalModelSlug].compactMap(\.self) }
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+                let label = sources.lazy.flatMap { [$0.limitName?.value, $0.normalModelSlug].compactMap(\.self) }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
                 return (id, sources, id == codex ? nil : label ?? id)
             }
             let repeatedNames = Set(Dictionary(grouping: reports.compactMap(\.name), by: \.self).filter { $0.value.count > 1 }.keys)
@@ -221,9 +220,7 @@ nonisolated enum CodexProtocol {
                 let secondary = RateLimitKind.secondaryInterval(id: bucketID)
                 let rolling = byKind.values.joined().sorted { lhs, rhs in
                     (lhs.window.windowDurationMins ?? 0, lhs.kind == secondary ? 1 : 0) < (rhs.window.windowDurationMins ?? 0, rhs.kind == secondary ? 1 : 0)
-                }.map { entry in
-                    (entry.kind, Double(entry.window.usedPercent), entry.window.resetsAt, name)
-                }
+                }.map { entry in (entry.kind, Double(entry.window.usedPercent), entry.window.resetsAt, name) }
                 return rolling + [spend].compactMap(\.self)
             }
             switch (windows.isEmpty, ordinaryUsageAllowed, spendReached, restriction, unlimited) {

@@ -232,16 +232,13 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
 
         func availability(of id: UUID, for shortcut: SystemShortcut) -> Availability {
             switch registrations[shortcut] {
-            case let registration?:
-                registration.listeners.first { $0.id == id }.map { availability(for: $0, native: registration.native, in: mode) } ?? .cancelled
+            case let registration?: registration.listeners.first { $0.id == id }.map { availability(for: $0, native: registration.native, in: mode) } ?? .cancelled
             case nil: .cancelled
             }
         }
 
         func observeAvailability(of id: UUID, for shortcut: SystemShortcut, _ onChange: (@MainActor @Sendable () -> Void)?) {
-            _ = registrations[shortcut]?.listeners.firstIndex { $0.id == id }.map { index in
-                registrations[shortcut]?.listeners[index].availabilityChanged = onChange
-            }
+            _ = registrations[shortcut]?.listeners.firstIndex { $0.id == id }.map { index in registrations[shortcut]?.listeners[index].availabilityChanged = onChange }
         }
 
         private func availability(for listener: Listener, native: Native, in mode: Mode) -> Availability {

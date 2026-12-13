@@ -462,21 +462,19 @@ private struct MountedOverlayCanvas<Content: View>: View {
             }
         }
         return canvas.windowCommandScope(session.commands, admission: admission, parent: inheritedCommands, context: parentContext).commandPalette(using: scopedController, commands: session.commands)
-            .environment(scopedController).environment(\.actionTriggerCenter, triggers)
-            .environment(\.overlayFocusStack, focusStack).environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker)
-            .environment(\.renderActivity, session.activity).captureWindowScope(session.scope).observingSystemColors().onWindowEvent(
-                onWindowChange: { window in session.connectWindow(window) }, { event, windowState in
+            .environment(scopedController).environment(\.actionTriggerCenter, triggers).environment(\.overlayFocusStack, focusStack).environment(\.windowFocusModality, tracker?.modality ?? .pointer)
+            .environment(\.windowInputTracker, tracker).environment(\.renderActivity, session.activity).captureWindowScope(session.scope).observingSystemColors().onWindowEvent(
+                onWindowChange: { window in session.connectWindow(window) },
+                { event, windowState in
                     switch event {
                     case .willClose: session.connectWindow(nil)
                     default: session.updateWindowState(windowState)
                     }
                 }
-            ).onExitCommand(perform: isEnabled ? escapeAction(mountID: mountID) : nil).onChange(of: scenePhase, initial: true) { _, phase in session.setScenePhase(phase) }.onChange(of: renderActivity) {
-                _, activity in
-                session.setInheritedActivity(activity)
-            }.onChange(of: ObjectIdentifier(controller), initial: true) { _, _ in session.bind(controller) }.onAppear { session.appear(activity: renderActivity) }.onChange(of: controller.mountID) {
-                _, _ in session.claim()
-            }.onDisappear { session.disappear() }
+            ).onExitCommand(perform: isEnabled ? escapeAction(mountID: mountID) : nil).onChange(of: scenePhase, initial: true) { _, phase in session.setScenePhase(phase) }.onChange(of: renderActivity)
+        { _, activity in session.setInheritedActivity(activity) }.onChange(of: ObjectIdentifier(controller), initial: true) { _, _ in session.bind(controller) }.onAppear {
+            session.appear(activity: renderActivity)
+        }.onChange(of: controller.mountID) { _, _ in session.claim() }.onDisappear { session.disappear() }
     }
 
     private func escapeAction(mountID: UUID?) -> (() -> Void)? {
@@ -713,8 +711,7 @@ private struct OverlayCard: View {
             .escape
         ) { controller.exit(entry, mountID: mountID, reason: .escape) }
         switch entry.interaction {
-        case .modal:
-            card.focusTrap(isActive: interactive && focusMode == .withKeyboard, restoreStack: focusStack) { [commands] in commands?.mayRestoreWindowFocus ?? true }
+        case .modal: card.focusTrap(isActive: interactive && focusMode == .withKeyboard, restoreStack: focusStack) { [commands] in commands?.mayRestoreWindowFocus ?? true }
         case .nonmodal, .passive: card
         }
     }

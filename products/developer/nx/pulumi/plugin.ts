@@ -94,9 +94,7 @@ const plugin = Plugin({
         const matched = yield* (Array.isReadonlyArrayNonEmpty(hosting) ? Effect.asSome(glob(hosting.map(({ hosts }) => `**/${escapeGlob(hosts)}`))) : Effect.succeedNone).pipe(Effect.map((globbed) => new Set(Option.getOrElse(globbed, Array.empty).flat())));
         const hostedCandidates = manifests
             .filter(({ file }) => requested.has(file) && !programFiles.has(file))
-            .flatMap(({ file, root }) =>
-                Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts)))).map(({ program, hosts }) => ({ file, root, hosts, configFile: posix.join(root, hosts), program })),
-            );
+            .flatMap(({ file, root }) => Array.fromNullishOr(hosting.find(({ hosts }) => matched.has(posix.join(root, hosts)))).map(({ program, hosts }) => ({ file, root, hosts, configFile: posix.join(root, hosts), program })));
         const neededFiles = new Set([...missed, ...hostedCandidates.map(({ program }) => program.file)]);
         const programs = new Map(
             yield* Effect.forEach(

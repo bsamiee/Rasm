@@ -15,7 +15,7 @@ dependencies = [
     "rasm-cli",                           # Library under test
     "rasm-records",                       # Faults of refused commands and their reasons
     "rasm-telemetry",                     # Log settings an invocation takes
-    "rasm-testing[telemetry]",             # Shared telemetry isolation and quiet environment
+    "rasm-testing[telemetry]",            # Shared telemetry isolation and quiet environment
 
     # --- [COMMANDS]
 

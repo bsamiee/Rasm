@@ -133,8 +133,7 @@ typedef struct rasm_rhino_pixel_buffer {
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_texture_bake(const rasm_rhino_bake_request* request, void* filename, rasm_rhino_bake_state* state);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, const void* view, int32_t width, int32_t height, void* _Nullable* _Nonnull window);
 [[gnu::nothrow]] void rasm_rhino_render_window_destroy(void* _Nullable window);
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_save(
-    const void* window, const void* filename, rasm_rhino_uuid renderer, bool save_alpha, rasm_rhino_render_file_result* result);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_save(const void* window, const void* filename, rasm_rhino_uuid renderer, bool save_alpha, rasm_rhino_render_file_result* result);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_channel_add(void* window, rasm_rhino_uuid channel, uint32_t pixel_size);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_channel_read(void* window, rasm_rhino_uuid channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_channel_write(void* window, rasm_rhino_uuid channel, const rasm_rhino_pixel_buffer* buffer, const uint8_t* pixels);

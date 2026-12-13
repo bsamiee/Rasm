@@ -15,10 +15,12 @@ const install = executor(
     function* ({ cwd, distribution, python, local, __unparsed__ }, { root, project }) {
         const directory = resolve(root, cwd);
         const { bytes } = yield* run(['uv', '--color', 'never', 'export', '--locked', '--package', distribution, '--no-default-groups', '--no-emit-project', '--no-editable', '--no-hashes', '--quiet'], { cwd: directory, stderr: 'inherit' });
-        yield* run(
-            ['uv', 'tool', 'install', '--with-requirements', '-', ...local.flatMap((name) => ['--reinstall-package', name]), ...Array.fromNullishOr(python).flatMap((range) => ['--python', range]), resolve(root, project.data.root), ...__unparsed__],
-            { cwd: directory, stdin: Stream.make(bytes), stdout: 'inherit', stderr: 'inherit' },
-        );
+        yield* run(['uv', 'tool', 'install', '--with-requirements', '-', ...local.flatMap((name) => ['--reinstall-package', name]), ...Array.fromNullishOr(python).flatMap((range) => ['--python', range]), resolve(root, project.data.root), ...__unparsed__], {
+            cwd: directory,
+            stdin: Stream.make(bytes),
+            stdout: 'inherit',
+            stderr: 'inherit',
+        });
     },
 );
 

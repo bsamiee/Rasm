@@ -159,8 +159,8 @@ public enum ImageStreamExporter: Sendable {
             switch staging.makeCGImage(width: width, height: height, bytesPerRow: bytesPerRow, layout: layout, colorSpace: resolvedSpace) {
             case let cgImage?:
                 try destination.write(
-                    cgImage, subject: subject, compressionQuality: compressionQuality, range: range, metadata: sourceMetadata, orientation: .up,
-                    optimizeColorForSharing: optimizeColorForSharing, embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
+                    cgImage, subject: subject, compressionQuality: compressionQuality, range: range, metadata: sourceMetadata, orientation: .up, optimizeColorForSharing: optimizeColorForSharing,
+                    embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
                 ) { CGImageSourceCreateWithURL(file as CFURL, nil) }
             case nil: throw .init(subject: subject, reason: .exportFailed(nil))
             }
@@ -204,9 +204,7 @@ extension RasterRevision {
 
 private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
 
-func withImageDestination(
-    to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL, String) throws(ImagingError) -> Void
-) throws(ImagingError) {
+func withImageDestination(to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL, String) throws(ImagingError) -> Void) throws(ImagingError) {
     let subject = url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent
     let manager = FileManager.default
     try checkImagingCancellation(subject: subject)
@@ -258,8 +256,8 @@ extension CGImage {
 
 extension CGImageDestination {
     fileprivate func write(
-        _ image: CGImage, subject: String, compressionQuality: Double, range: ImageEncodingRange, metadata: CGImageMetadata?, orientation: CGImagePropertyOrientation?,
-        optimizeColorForSharing: Bool, embedThumbnail: Bool, auxiliaryData: [CFString: CFDictionary], reopen: () -> CGImageSource?
+        _ image: CGImage, subject: String, compressionQuality: Double, range: ImageEncodingRange, metadata: CGImageMetadata?, orientation: CGImagePropertyOrientation?, optimizeColorForSharing: Bool,
+        embedThumbnail: Bool, auxiliaryData: [CFString: CFDictionary], reopen: () -> CGImageSource?
     ) throws(ImagingError) {
         let hasGainMap = auxiliaryData[kCGImageAuxiliaryDataTypeHDRGainMap] != nil || auxiliaryData[kCGImageAuxiliaryDataTypeISOGainMap] != nil
         switch (range, hasGainMap) {

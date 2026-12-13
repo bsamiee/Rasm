@@ -39,8 +39,8 @@ public struct SurfaceTransitionConfiguration: Equatable, Sendable {
         case .system: configuration ?? Self(openDuration: defaultOpenDuration, closeDuration: defaultCloseDuration, curve: scale.decelerateCurve)
         case .reduced:
             Self(
-                openDuration: min(configuration?.openDuration ?? scale.reducedDuration, scale.reducedDuration), closeDuration: min(configuration?.closeDuration ?? scale.reducedDuration, scale.reducedDuration),
-                closedScale: 1, curve: scale.decelerateCurve)
+                openDuration: min(configuration?.openDuration ?? scale.reducedDuration, scale.reducedDuration),
+                closeDuration: min(configuration?.closeDuration ?? scale.reducedDuration, scale.reducedDuration), closedScale: 1, curve: scale.decelerateCurve)
         case .disabled: .instant
         }
     }

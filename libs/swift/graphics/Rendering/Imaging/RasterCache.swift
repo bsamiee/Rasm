@@ -216,9 +216,7 @@ public struct RasterSnapshot: Equatable, Sendable {
         return RasterRevision(id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: layout) { region in
             let topLeftToImage = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.maxY)
             let topLeftRegion = region.applying(topLeftToImage)
-            let fragments = tiles(in: topLeftRegion, level: level).flatMap { coordinate, tile in
-                tileImages(tile, at: coordinate, within: topLeftRegion, intoImage: topLeftToImage, format: format)
-            }
+            let fragments = tiles(in: topLeftRegion, level: level).flatMap { coordinate, tile in tileImages(tile, at: coordinate, within: topLeftRegion, intoImage: topLeftToImage, format: format) }
             let clear = CIImage(color: .clear).cropped(to: region)
             return fragments.isEmpty ? clear : Self.composite(fragments[...]).composited(over: clear)
         }

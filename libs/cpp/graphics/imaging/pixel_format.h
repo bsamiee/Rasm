@@ -27,6 +27,5 @@ typedef struct Pixel_format_layout {
 // A zero byte count denotes a format or plane with no supported linear transfer.
 FOUNDATION_EXPORT Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options);
 FOUNDATION_EXPORT Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
-FOUNDATION_EXPORT size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block)
-    NS_SWIFT_NAME(pixelTransferMaximumRowBlocks(_:type:block:));
+FOUNDATION_EXPORT size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block) NS_SWIFT_NAME(pixelTransferMaximumRowBlocks(_:type:block:));
 #endif

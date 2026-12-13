@@ -66,13 +66,8 @@ public enum OverlayControllerEvent: Equatable, Sendable {
     }
 
     @discardableResult public func present<Output: Sendable, Content: View>(
-        _ descriptor: OverlayDescriptor<Output>, in selection: Selection = .all,
-        @ContentBuilder content: @escaping @MainActor (Recipient, OverlayHandle<Output>) -> Content
-    ) -> [(id: Recipient, handle: OverlayHandle<Output>)] {
-        recipients(matching: selection).map { id, controller in
-            (id, controller.presentResult(descriptor) { handle in content(id, handle) })
-        }
-    }
+        _ descriptor: OverlayDescriptor<Output>, in selection: Selection = .all, @ContentBuilder content: @escaping @MainActor (Recipient, OverlayHandle<Output>) -> Content
+    ) -> [(id: Recipient, handle: OverlayHandle<Output>)] { recipients(matching: selection).map { id, controller in (id, controller.presentResult(descriptor) { handle in content(id, handle) }) } }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

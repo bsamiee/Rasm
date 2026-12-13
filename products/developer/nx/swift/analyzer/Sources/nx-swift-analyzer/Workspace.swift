@@ -59,9 +59,7 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
         }
         let entries = "/Scheme/BuildAction/BuildActionEntries/BuildActionEntry"
         let buildables = try nodes("\(entries)/BuildableReference", in: parsed, at: file).compactMap(buildable)
-        let selected = { (flag: BuildFor) throws(AnalyzerError) in
-            try nodes("\(entries)[@\(flag.rawValue)='\(enabled)']/BuildableReference", in: parsed, at: file).compactMap(buildable)
-        }
+        let selected = { (flag: BuildFor) throws(AnalyzerError) in try nodes("\(entries)[@\(flag.rawValue)='\(enabled)']/BuildableReference", in: parsed, at: file).compactMap(buildable) }
         let plans = try values("//TestAction/TestPlans/TestPlanReference/@reference", in: parsed, at: file).map(place)
         let primary = Set(try values("//TestAction/TestPlans/TestPlanReference[@default='YES']/@reference", in: parsed, at: file).map(place))
         let testables = try nodes("/Scheme/TestAction/Testables/TestableReference[not(@skipped='YES')]/BuildableReference", in: parsed, at: file).compactMap(buildable)
@@ -69,8 +67,7 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
             let data = try read(plan)
             let decoded: PlannedTests
             do { decoded = try JSONDecoder().decode(PlannedTests.self, from: data) } catch { throw AnalyzerError(subject: plan.string, reason: .undecodable(error as NSError)) }
-            return (decoded.testTargets ?? []).filter { entry in entry.enabled != false }.map { entry in
-                Buildable(container: place(entry.target.containerPath).string, target: entry.target.identifier)
+            return (decoded.testTargets ?? []).filter { entry in entry.enabled != false }.map { entry in Buildable(container: place(entry.target.containerPath).string, target: entry.target.identifier)
             }
         }
         let launch = try values("/Scheme/LaunchAction/@buildConfiguration", in: parsed, at: file).first
@@ -91,9 +88,8 @@ func schemes(in container: FilePath, built: [String: Built]) throws(AnalyzerErro
             Scheme(
                 name: name, file: file.string, containers: buildables.map(\.container),
                 actions: Actions(build: try selected(.running), analyze: try selected(.analyzing), test: try selected(.testing) + testables + testing.joined(), archive: archiving),
-                plans: plans.compactMap { plan in plan.stem.map { stem in TestPlan(name: stem, default: primary.contains(plan)) } },
-                tests: !plans.isEmpty || !testables.isEmpty, launch: launch, archive: archive),
-            plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) } + missing
+                plans: plans.compactMap { plan in plan.stem.map { stem in TestPlan(name: stem, default: primary.contains(plan)) } }, tests: !plans.isEmpty || !testables.isEmpty, launch: launch,
+                archive: archive), plans.map { plan in Reference(owner: "scheme \(name)", setting: "TestPlanReference", path: plan) } + missing
         )
     }
 }

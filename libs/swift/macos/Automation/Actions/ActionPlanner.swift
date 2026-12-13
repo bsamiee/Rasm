@@ -482,9 +482,7 @@ extension ApplicationSession {
         let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? element.frame
         var restorationFailures: [AutomationError?] = []
         let written = await Result { () async throws(AutomationError) -> CGRect in
-            try await applyFrame(frame, to: target, on: element, role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in
-                restorationFailures.append(failure)
-            }
+            try await applyFrame(frame, to: target, on: element, role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in restorationFailures.append(failure) }
         }
         let restored = AutomationError.joined(restorationFailures, subject: element.diagnosticName)
         let after: CGRect

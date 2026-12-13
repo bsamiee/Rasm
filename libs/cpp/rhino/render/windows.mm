@@ -90,10 +90,8 @@ auto read_pixels(const IRhRdkPostEffectPipeline::IChannel& channel, const rasm_r
 }
 
 auto read_channel(const auto* channel, const rasm_rhino_pixel_buffer* buffer, std::uint8_t* pixels) noexcept -> rasm_rhino_status {
-    return boundary(
-        [pixels](const auto& held, const rasm_rhino_pixel_buffer& output) {
-            return elements_of(pixels, output.count).and_then([&](std::span<std::uint8_t> bytes) { return read_pixels(held, output, bytes); });
-        },
+    return boundary([pixels](const auto& held,
+                        const rasm_rhino_pixel_buffer& output) { return elements_of(pixels, output.count).and_then([&](std::span<std::uint8_t> bytes) { return read_pixels(held, output, bytes); }); },
         borrowed(channel),
         borrowed(buffer));
 }
@@ -224,8 +222,9 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_save(const void* window, c
         borrowed(result),
         [engine = std::bit_cast<ON_UUID>(renderer), save_alpha](const IRhRdkRenderWindow& target, const ON_wString& path) {
             const int length = path.Length();
-            return require(length > 0 && length == ON_wString::Length(path.Array()), Refusal::invalid)
-                .transform([&] { return file_result(target.SaveRenderImageAs(path.Array(), engine, save_alpha)); });
+            return require(length > 0 && length == ON_wString::Length(path.Array()), Refusal::invalid).transform([&] {
+                return file_result(target.SaveRenderImageAs(path.Array(), engine, save_alpha));
+            });
         },
         borrowed(static_cast<const IRhRdkRenderWindow*>(window)),
         borrowed(static_cast<const ON_wString*>(filename)));

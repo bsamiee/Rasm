@@ -190,9 +190,7 @@ struct DragMonitor: Sendable {
             let display = DisplayFrame.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
             let precedence = display.flatMap { desktop.dropZonesByDisplay[$0.id] } ?? desktop.dropZones
             let drop = precedence.flatMap { _ in
-                desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map {
-                    DragDropTarget($0, at: cursor)
-                }
+                desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map { DragDropTarget($0, at: cursor) }
             }
             let zones = policy.enableZoneSnap ? desktop.zonesByDisplay : [:]
             let surface = { (id: DisplayFrame.ID) -> (layout: ZoneLayout, bounds: CGRect)? in

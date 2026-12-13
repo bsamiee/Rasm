@@ -96,9 +96,7 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
         return id
     }
 
-    @discardableResult public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool {
-        pop(id: id, restoresFocus: true, requireKeyWindow: requireKeyWindow)
-    }
+    @discardableResult public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool { pop(id: id, restoresFocus: true, requireKeyWindow: requireKeyWindow) }
 
     fileprivate func pop(id: UUID?, restoresFocus: Bool, requireKeyWindow: Bool) -> Bool {
         let index =

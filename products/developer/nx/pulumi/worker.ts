@@ -81,7 +81,21 @@ const collectSpecifiers = (node: Node): readonly string[] => [
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const handle = ({ entry, workspaceRoot, projectRoot, sdksRoot, workspacePackages = {}, generated = [] }: { readonly entry: string; readonly workspaceRoot: string; readonly projectRoot: string; readonly sdksRoot?: string; readonly workspacePackages?: Record.ReadonlyRecord<string, string>; readonly generated?: readonly string[] }) =>
+const handle = ({
+    entry,
+    workspaceRoot,
+    projectRoot,
+    sdksRoot,
+    workspacePackages = {},
+    generated = [],
+}: {
+    readonly entry: string;
+    readonly workspaceRoot: string;
+    readonly projectRoot: string;
+    readonly sdksRoot?: string;
+    readonly workspacePackages?: Record.ReadonlyRecord<string, string>;
+    readonly generated?: readonly string[];
+}) =>
     existsSync(entry)
         ? Effect.gen(function* () {
               const esm = yield* Effect.fromNullishOr(resolveHook.next ?? (yield* Effect.tryPromise({ try: () => import(PROBE_SPECIFIER), catch: (cause) => new Cause.UnknownError(cause, 'Failed to initialize Node ESM resolve hook') }).pipe(Effect.map(() => resolveHook.next))));

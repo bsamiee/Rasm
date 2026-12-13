@@ -8,24 +8,24 @@ requires-python = "==3.13.*"
 dependencies = [
     # --- [CORE]
 
-    "expression",            # Results and options used to exercise notice publishing
-    "hypothesis",            # Generated notice durations
-    "msgspec",               # Decode ntfy publish requests
-    "pytest",                # Fixtures, parameters, and raised refusals
-    "rasm-records",          # Faults returned from failed notice delivery
-    "rasm-rendering",        # Render notices and publishing
+    "expression",                 # Results and options used to exercise notice publishing
+    "hypothesis",                 # Generated notice durations
+    "msgspec",                    # Decode ntfy publish requests
+    "pytest",                     # Fixtures, parameters, and raised refusals
+    "rasm-records",               # Faults returned from failed notice delivery
+    "rasm-rendering",             # Render notices and publishing
     "rasm-testing[hosting,ocio]", # HTTP server a test hosts, its answers, the requests it received, and the exception a refused outcome raises
 
     # --- [PROTOCOL]
 
-    "httpx2",                # Exceptions held in notice delivery faults
-    "opentelemetry-sdk",     # Recording span whose trace a request header carries
+    "httpx2",                     # Exceptions held in notice delivery faults
+    "opentelemetry-sdk",          # Recording span whose trace a request header carries
 
     # --- [IMAGING]
 
-    "numpy",                 # Light placement reference planes
-    "opencolorio",           # Scene-linear colorspace used by light placement
-    "rasm-imaging",          # Reads lighting from scene-linear references
+    "numpy",                      # Light placement reference planes
+    "opencolorio",                # Scene-linear colorspace used by light placement
+    "rasm-imaging",               # Reads lighting from scene-linear references
 ]
 
 # --- [RUFF] -----------------------------------------------------------------------------

@@ -125,9 +125,8 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_create(const void* 
     double minimum_edge_length,
     rasm_rhino_edge_slider* _Nullable* _Nonnull slider) noexcept {
     return boundary(borrowed(slider), [geometry, edges, edge_count, vertices, vertex_count, minimum_edge_length] {
-        return slider_thread().and_then([&] {
-            return build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length));
-        });
+        return slider_thread().and_then(
+            [&] { return build_from(create_slider, geometry_of<ON_Geometry>(geometry), elements_of(edges, edge_count), elements_of(vertices, vertex_count), valid(minimum_edge_length)); });
     });
 }
 
@@ -142,8 +141,7 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_edge_slider_track(
     rasm_rhino_edge_slider* slider, rasm_rhino_point point, rasm_rhino_edge_slide slide, rasm_rhino_edge_slider_track_result* tracked) noexcept {
     return boundary(borrowed(tracked), [&] {
         return slider_thread().and_then([&] {
-            return build_from(
-                [slide](rasm_rhino_edge_slider& held, const ON_3dPoint& at, double) { return track_edges(held, at, slide); },
+            return build_from([slide](rasm_rhino_edge_slider& held, const ON_3dPoint& at, double) { return track_edges(held, at, slide); },
                 present(slider, Refusal::invalid),
                 point_of(point),
                 valid(slide.smoothness));

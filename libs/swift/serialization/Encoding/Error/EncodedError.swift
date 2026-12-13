@@ -64,9 +64,7 @@ public struct EncodedError: Encodable, Sendable {
     }
 
     public func encode(to encoder: any Encoder) throws {
-        let nodes = causes(underlying: { node in (node.original as? any ModuleError)?.reason.underlyingErrors ?? node.bridged.underlyingErrors }) {
-            policy == .hoist && $0 is any EncodableCause
-        }
+        let nodes = causes(underlying: { node in (node.original as? any ModuleError)?.reason.underlyingErrors ?? node.bridged.underlyingErrors }) { policy == .hoist && $0 is any EncodableCause }
         switch (policy, nodes.last?.original as? any EncodableCause) {
         case (.hoist, let cause?): try cause.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
         default: try encodeNode(at: nodes.startIndex, in: nodes, to: encoder)

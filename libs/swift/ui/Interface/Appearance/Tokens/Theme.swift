@@ -182,9 +182,7 @@ extension EnvironmentValues {
         ]
     }
 
-    private func refresh() {
-        colors = Palette.SystemColors(accent: Self.sample(), reusing: colors)
-    }
+    private func refresh() { colors = Palette.SystemColors(accent: Self.sample(), reusing: colors) }
 
     private static func sample() -> AdaptiveColor {
         let fallback = AdaptiveColor(SwiftUI.Color(nsColor: .controlAccentColor))

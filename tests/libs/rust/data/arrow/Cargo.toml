@@ -15,25 +15,25 @@ path = "main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-approx               = { workspace = true }
-arrow                = { workspace = true }
-arrow-schema         = { workspace = true }
-bytes                = { workspace = true }
-futures              = { workspace = true }
-jiff                 = { workspace = true }
-newtype-uuid         = { workspace = true }
-newtype-uuid-macros  = { workspace = true }
-parquet              = { workspace = true }
-proptest             = { workspace = true }
-rasm-arrow           = { workspace = true }
-rstest               = { workspace = true }
-serde                = { workspace = true }
-serde_arrow          = { workspace = true }
-serde_with           = { workspace = true }
-thiserror            = { workspace = true }
-tokio                = { workspace = true }
-uom                  = { workspace = true }
-uuid                 = { workspace = true }
+approx              = { workspace = true }
+arrow               = { workspace = true }
+arrow-schema        = { workspace = true }
+bytes               = { workspace = true }
+futures             = { workspace = true }
+jiff                = { workspace = true }
+newtype-uuid        = { workspace = true }
+newtype-uuid-macros = { workspace = true }
+parquet             = { workspace = true }
+proptest            = { workspace = true }
+rasm-arrow          = { workspace = true }
+rstest              = { workspace = true }
+serde               = { workspace = true }
+serde_arrow         = { workspace = true }
+serde_with          = { workspace = true }
+thiserror           = { workspace = true }
+tokio               = { workspace = true }
+uom                 = { workspace = true }
+uuid                = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

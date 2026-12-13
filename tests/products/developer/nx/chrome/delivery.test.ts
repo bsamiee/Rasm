@@ -56,13 +56,7 @@ describe('@rasm/nx-chrome delivery', () => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
         const log = join(workspace.root, 'devtools.log');
         const builtFolder = join(workspace.root, '.artifacts/vite/clipper');
-        const devtoolsScript = [
-            `printf '%s\\n' "$*" >> "${log}"`,
-            `case "$1" in`,
-            `  status) printf '%s\\n' '--auto-connect' ;;`,
-            `  install_extension) printf '{}' ;;`,
-            `esac`,
-        ].join('\n');
+        const devtoolsScript = [`printf '%s\\n' "$*" >> "${log}"`, `case "$1" in`, `  status) printf '%s\\n' '--auto-connect' ;;`, `  install_extension) printf '{}' ;;`, `esac`].join('\n');
         Workspace.prependPath(join(workspace.root, '.bin'), { 'chrome-devtools': devtoolsScript });
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-chrome/package.json'))

@@ -305,8 +305,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
             let window: UnmanagedSpaceClient.Window
             switch try client.window(windowID) {
             case nil: return
-            case let live? where live.identity.session == session && live.identity.pid == process.pid && live.identity.processStart == process.started && live.identity.connection > 0:
-                window = live
+            case let live? where live.identity.session == session && live.identity.pid == process.pid && live.identity.processStart == process.started && live.identity.connection > 0: window = live
             case .some: throw .init(subject: subject, reason: .refused)
             }
             let identity = window.identity
@@ -317,7 +316,8 @@ package final class UnmanagedSpaceRegistry: Sendable {
             case nil where Self.matchesFrame(window.frame, originalFrame): return
             case nil where Self.matchesFrame(window.frame, expectedFrame):
                 try store(
-                    .init(id: windowID, placement: .offscreen(frame: window.frame), originalFrame: originalFrame, parkedAt: client.now(), identity: identity, parkingSpace: nil, phase: .restoringFrame),
+                    .init(
+                        id: windowID, placement: .offscreen(frame: window.frame), originalFrame: originalFrame, parkedAt: client.now(), identity: identity, parkingSpace: nil, phase: .restoringFrame),
                     in: &current)
             case nil where !window.frame.isFiniteNonEmpty: throw .init(subject: subject, reason: .unanswered)
             case nil: throw .init(subject: subject, reason: .readBack(.rect(window.frame)))

@@ -415,7 +415,9 @@ public final class Renderer: Sendable {
                 case 0: []
                 case 1: [try await prepareRender(commands[0], attachments: attachments, label: render.label, bundle: bundle)]
                 default:
-                    try await commands.concurrentMap { [self] command async throws(MetalPipelineError) in try await prepareRender(command, attachments: attachments, label: render.label, bundle: bundle) }
+                    try await commands.concurrentMap { [self] command async throws(MetalPipelineError) in
+                        try await prepareRender(command, attachments: attachments, label: render.label, bundle: bundle)
+                    }
                 }
             return .render(render, attachments, prepared)
         case .copy(let source, let target):
@@ -523,8 +525,7 @@ public final class Renderer: Sendable {
         let usages = arguments.flatMap { $0.bindings.usages }
         try PassResourceUsage.validateTextureBindings(usages, label: label)
         try PassGraph.require(
-            !StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), usages.flatMap(\.storageRegions)),
-            subject: label, message: "Draw resources overlap a render attachment")
+            !StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), usages.flatMap(\.storageRegions)), subject: label, message: "Draw resources overlap a render attachment")
         let memoryLimit = device.maxThreadgroupMemoryLength
         let objectMemory = arguments.first { $0.stage == .object }?.bindings.threadgroupMemory ?? []
         let allocated = objectMemory.reduce(0) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1 }

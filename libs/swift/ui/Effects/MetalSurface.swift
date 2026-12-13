@@ -283,8 +283,7 @@ private final class SurfacePresentationRequests: Sendable {
         case let id?:
             state.withLock { current in
                 switch current {
-                case let request? where request.id == id && (request.frame.map { drawableID > $0.id || (drawableID == $0.id && !submitted) } ?? true):
-                    current?.frame = (drawableID, submitted)
+                case let request? where request.id == id && (request.frame.map { drawableID > $0.id || (drawableID == $0.id && !submitted) } ?? true): current?.frame = (drawableID, submitted)
                 default: break
                 }
             }
@@ -398,8 +397,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 switch active.program {
                 case .direct(let encode):
                     defer { finishPreparation(generation) }
-                    let ticket = try frameRing.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface.Dedicated") {
-                        graph throws(MetalPipelineError) in
+                    let ticket = try frameRing.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface.Dedicated") { graph throws(MetalPipelineError) in
                         try validate(tick, generation: generation)
                         let encoding = EffectLibrary.$prepared.withValue(active.preparedLibrary) {
                             Result { () throws(MetalPipelineError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
@@ -726,8 +724,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         pipelines: Set<EffectLibrary.Pipeline> = []
     ) {
         let requestChanged = self.configuration.presentation.isOnRequest && configuration.presentation.isOnRequest && self.configuration.presentation != configuration.presentation
-        let needsLayerUpdate =
-            requestChanged ? self.configuration.with({ $0.presentation = configuration.presentation }) != configuration : self.configuration != configuration
+        let needsLayerUpdate = requestChanged ? self.configuration.with({ $0.presentation = configuration.presentation }) != configuration : self.configuration != configuration
         let drawableChanged =
             self.configuration.pixels != configuration.pixels || self.configuration.ringDepth != configuration.ringDepth || self.configuration.drawableAccess != configuration.drawableAccess
             || self.configuration.contentsGravity != configuration.contentsGravity
@@ -746,8 +743,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 previousRevision != revision || previousBundle != bundle || previous != state
             default: true
             }
-        let invalidatesDemand =
-            contentChanged || preparationChanged || self.configuration != configuration || self.context != context || self.budget != budget || self.renderActivity != renderActivity
+        let invalidatesDemand = contentChanged || preparationChanged || self.configuration != configuration || self.context != context || self.budget != budget || self.renderActivity != renderActivity
         self.configuration = configuration
         requests.update(configuration.presentation)
         self.context = context
@@ -917,8 +913,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
                 try tick.validate()
                 switch (scheduling, prepared?.renderer) {
                 case (.mainDisplayLink(let encoder), _), (.onDemand(let encoder), _):
-                    let ticket = try ring.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface") {
-                        graph throws(MetalPipelineError) in
+                    let ticket = try ring.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface") { graph throws(MetalPipelineError) in
                         let encoding = EffectLibrary.$prepared.withValue(prepared?.library) {
                             Result { () throws(MetalPipelineError) in try encoder(&graph, tick.drawable, tick.extent, tick.presentation, context, budget) }
                         }
@@ -1075,7 +1070,8 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private func armDemandFrame() {
         switch (mainCadence, frameRing) {
         case (.demand, let ring?)
-        where pendingRedraw && requests.needsFrame(for: configuration.presentation) && canSubmit && ring.inFlightCount < configuration.ringDepth.rawValue && reflectedSubmission == nil && recovery == nil:
+        where pendingRedraw && requests.needsFrame(for: configuration.presentation) && canSubmit && ring.inFlightCount < configuration.ringDepth.rawValue && reflectedSubmission == nil
+            && recovery == nil:
             armDisplayLink(range: configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget))
         case (.demand, _): displayLink?.isPaused = true
         default: break
@@ -1136,8 +1132,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         recovery = nil
         pendingRedraw = false
         switch displayLink.take() {
-        case let link?:
-            link.invalidate()
+        case let link?: link.invalidate()
         case nil: break
         }
     }

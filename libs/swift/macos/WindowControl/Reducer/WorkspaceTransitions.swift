@@ -326,9 +326,7 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
         let rounds = sequence(state: candidates) { remaining -> [Match]? in
             let bySlot = Dictionary(grouping: remaining, by: \.index)
             let byWindow = Dictionary(grouping: remaining, by: \.windowID)
-            let unique = bySlot.values.compactMap(Self.strongest).filter { match in
-                byWindow[match.windowID].flatMap(Self.strongest)?.index == match.index
-            }
+            let unique = bySlot.values.compactMap(Self.strongest).filter { match in byWindow[match.windowID].flatMap(Self.strongest)?.index == match.index }
             switch unique.isEmpty {
             case true: return nil
             case false:
@@ -678,8 +676,7 @@ extension DesktopState {
 
     mutating func applyWorkspaceLayout(_ layout: WorkspaceLayoutSnapshot) -> [DesktopEffect] {
         workspacePlacementRevision += 1
-        let plan = WorkspacePlacementPlan(
-            revision: workspacePlacementRevision, layout: layout, firstArrivalRank: nextCreationRank, phases: Array(repeating: .resolving, count: layout.apps.count))
+        let plan = WorkspacePlacementPlan(revision: workspacePlacementRevision, layout: layout, firstArrivalRank: nextCreationRank, phases: Array(repeating: .resolving, count: layout.apps.count))
         pendingWorkspacePlacement = plan
         let inventory = workspacePlacementWindows(for: plan)
         let writes = reconcileWorkspacePlacement(in: inventory)
@@ -743,9 +740,7 @@ extension DesktopState {
             pendingWorkspacePlacement?.usedWindows[window.id] = window.creationRank
             let display = display(uuid: app.displayUUID) ?? activeDisplay
             let frame = display.map { workspaceFrame(for: app, on: $0) }
-            let request = frame.flatMap { frame in
-                move(window.id, to: frame, on: display, history: .record, reasserting: display?.id != window.displayID)
-            }
+            let request = frame.flatMap { frame in move(window.id, to: frame, on: display, history: .record, reasserting: display?.id != window.displayID) }
             let unchanged = frame == window.frame && frame?.isFiniteNonEmpty == true && display?.id == window.displayID
             let settled = request.map { WorkspacePlacementPlan.Phase.writing($0, from: window) } ?? (unchanged ? .placed : .failed)
             pendingWorkspacePlacement?.phases[index] = settled
@@ -764,8 +759,7 @@ extension DesktopState {
 
     func workspacePlacementUpdates(since previous: Self) -> [WorkspacePlacementProgress] {
         switch (previous.pendingWorkspacePlacement, pendingWorkspacePlacement) {
-        case let (prior?, current?) where prior.revision != current.revision && prior.hasPending:
-            [prior.summarize(supersededBy: current.revision), current.progress]
+        case let (prior?, current?) where prior.revision != current.revision && prior.hasPending: [prior.summarize(supersededBy: current.revision), current.progress]
         case let (prior, current?) where prior?.progress != current.progress: [current.progress]
         default: []
         }

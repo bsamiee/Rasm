@@ -118,15 +118,15 @@ extern "C" rasm_rhino_status rasm_rhino_document_override_write(void* staged, ra
                 auto* const retained = std::ranges::remove(refs, id, &ON_DisplayMaterialRef::m_viewport_id).begin();
                 refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), retained)));
                 return std::expected<void, Refusal>{};
-            }() : [&] {
-                ON_DisplayMaterialRef reference;
-                reference.m_viewport_id = id;
-                reference.m_display_material_id = value;
-                static_cast<void>(attributes.AddDisplayMaterialRef(reference));
-                return require(std::ranges::any_of(refs, [&](const ON_DisplayMaterialRef& row) {
-                    return row.m_viewport_id == id && row.m_display_material_id == value;
-                }), Refusal::declined);
-            }();
+            }()
+                                       : [&] {
+                                             ON_DisplayMaterialRef reference;
+                                             reference.m_viewport_id = id;
+                                             reference.m_display_material_id = value;
+                                             static_cast<void>(attributes.AddDisplayMaterialRef(reference));
+                                             return require(std::ranges::any_of(refs, [&](const ON_DisplayMaterialRef& row) { return row.m_viewport_id == id && row.m_display_material_id == value; }),
+                                                 Refusal::declined);
+                                         }();
         });
     });
 }

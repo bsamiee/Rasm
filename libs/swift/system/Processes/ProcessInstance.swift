@@ -87,9 +87,7 @@ extension ProcessInstance {
         }
     }
 
-    package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
-        try read(classifyingIdentityFailure: { _ in exited }, body)
-    }
+    package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value { try read(classifyingIdentityFailure: { _ in exited }, body) }
 
     package func read<Value, Failure: Error>(classifyingIdentityFailure classify: (Errno) -> Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
         do throws(Errno) { try requireLive() } catch { throw classify(error) }
@@ -165,9 +163,7 @@ extension ProcessInstance {
         }.compactMap(\.self)
     }
 
-    public func executable() throws(Errno) -> FilePath {
-        try read { () throws(Errno) -> FilePath in try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) } }
-    }
+    public func executable() throws(Errno) -> FilePath { try read { () throws(Errno) -> FilePath in try unsafe Self.executable { path, capacity in unsafe proc_pidpath(pid, path, capacity) } } }
 
     public static func executable(of token: audit_token_t) throws(Errno) -> FilePath {
         var token = token
@@ -264,9 +260,7 @@ extension ProcessInstance {
     // --- [RELATIONS]
 
     public func children() throws(Errno) -> [Self] {
-        try read { () throws(Errno) -> [Self] in
-            try unsafe Self.instances(PROC_PPID_ONLY, of: UInt32(bitPattern: pid)) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_ppid == pid }
-        }
+        try read { () throws(Errno) -> [Self] in try unsafe Self.instances(PROC_PPID_ONLY, of: UInt32(bitPattern: pid)) { (row: kinfo_proc) -> Bool in unsafe row.kp_eproc.e_ppid == pid } }
     }
 
     public func processGroup() throws(Errno) -> [Self] {

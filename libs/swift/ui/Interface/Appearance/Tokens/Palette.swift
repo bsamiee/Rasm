@@ -28,9 +28,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
 
     public init(_ color: SwiftUI.Color) { source = .native(color) }
 
-    fileprivate var variants: Self {
-        Self(light: light, dark: dark, lightIncreasedContrast: lightIncreasedContrast, darkIncreasedContrast: darkIncreasedContrast)
-    }
+    fileprivate var variants: Self { Self(light: light, dark: dark, lightIncreasedContrast: lightIncreasedContrast, darkIncreasedContrast: darkIncreasedContrast) }
 
     public var light: PerceptualColor { color(for: .light) }
     public var dark: PerceptualColor { color(for: .dark) }
@@ -257,9 +255,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         private(set) var washes: [InteractionWash: AdaptiveColor] = [:]
 
         init(accent: AdaptiveColor, reusing previous: Self? = nil) {
-            let sampled = Dictionary(uniqueKeysWithValues: Role.allCases.compactMap { role in
-                (role == .accent ? accent : role.native?.variants).map { color in (role, color) }
-            })
+            let sampled = Dictionary(uniqueKeysWithValues: Role.allCases.compactMap { role in (role == .accent ? accent : role.native?.variants).map { color in (role, color) } })
             switch previous {
             case let previous? where previous.native == sampled:
                 self = previous
@@ -299,9 +295,7 @@ public struct Palette: Equatable, Hashable, Sendable {
     var scopedAccent: AdaptiveColor?
     var systemColors: SystemColors?
 
-    private var system: SystemColors? {
-        usesSystemSchemes && scopedAccent == nil && accentSource == .system && overrides.isEmpty && washOverrides.isEmpty ? systemColors : nil
-    }
+    private var system: SystemColors? { usesSystemSchemes && scopedAccent == nil && accentSource == .system && overrides.isEmpty && washOverrides.isEmpty ? systemColors : nil }
 
     public init(
         standardScheme: SolvedColorScheme, highContrastScheme: SolvedColorScheme, accent: Accent = .scheme, overrides: [Role: AdaptiveColor] = [:],
@@ -337,8 +331,8 @@ public struct Palette: Equatable, Hashable, Sendable {
             return adjustsContrast
                 ? requirement.map { requirement in
                     AdaptiveColor(
-                        contrasting: color, opaque: usesNativeColors && overrides[role] == nil && role != .accent && (systemColors?.native[role] ?? role.native) != nil ? solved(role.schemeKey) : nil, on: Self.grounds.map(raw),
-                        washes: InteractionWash.allCases.map { wash in self[wash] }, requirement: requirement, gamut: usesNativeColors ? .displayP3 : standardScheme.gamut,
+                        contrasting: color, opaque: usesNativeColors && overrides[role] == nil && role != .accent && (systemColors?.native[role] ?? role.native) != nil ? solved(role.schemeKey) : nil,
+                        on: Self.grounds.map(raw), washes: InteractionWash.allCases.map { wash in self[wash] }, requirement: requirement, gamut: usesNativeColors ? .displayP3 : standardScheme.gamut,
                         increasedOnly: role == .accent)
                 } ?? color : color
         }

@@ -254,9 +254,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         }
     }
 
-    public func dismissPanel(animated: Bool = true) {
-        panel?.dismiss(reason: .programmatic, animated: animated)
-    }
+    public func dismissPanel(animated: Bool = true) { panel?.dismiss(reason: .programmatic, animated: animated) }
 
     public func tearDownSession() {
         let item = statusItem.take()
@@ -281,8 +279,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     public func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
         switch self.statusItem {
-        case let installed? where installed === statusItem && isEnabled && !isPresented:
-            showPanel()
+        case let installed? where installed === statusItem && isEnabled && !isPresented: showPanel()
         default: session.cancel()
         }
     }

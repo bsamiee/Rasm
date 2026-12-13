@@ -55,9 +55,7 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
     // --- [MUTATIONS]
 
     @discardableResult public func handleClick(on id: ID, in orderedIDs: [ID], modifiers: EventModifiers = [], isWindowActive: Bool = true, clickCount: Int = 1) -> SelectionClickDisposition {
-        orderedIDs.firstIndex(of: id).map { index in
-            handleClick(at: index, in: orderedIDs, anchor: nil, modifiers: modifiers, isWindowActive: isWindowActive, clickCount: clickCount)
-        } ?? .ignore
+        orderedIDs.firstIndex(of: id).map { index in handleClick(at: index, in: orderedIDs, anchor: nil, modifiers: modifiers, isWindowActive: isWindowActive, clickCount: clickCount) } ?? .ignore
     }
 
     @discardableResult func handleClick<Rows: RandomAccessCollection>(

@@ -1,4 +1,5 @@
 #import "pixel_format.h"
+
 #include <stdint.h>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,10 +14,10 @@
 
 Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
-    const NSUInteger plane = options == MTLBlitOptionNone ? format
-        : combined && options == MTLBlitOptionDepthFromDepthStencil ? MTLPixelFormatDepth32Float
-        : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
-        : MTLPixelFormatInvalid;
+    const NSUInteger plane = options == MTLBlitOptionNone                                  ? format
+                             : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
+                             : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
+                                                                                           : MTLPixelFormatInvalid;
     switch (plane) {
     case MTLPixelFormatA8Unorm:
     case MTLPixelFormatR8Unorm:
@@ -152,20 +153,20 @@ Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption opt
     case MTLPixelFormatBGRA10_XR:
     case MTLPixelFormatBGRA10_XR_sRGB:
         return BLOCK(8, 1, 1);
-    ASTC(4, 4);
-    ASTC(5, 4);
-    ASTC(5, 5);
-    ASTC(6, 5);
-    ASTC(6, 6);
-    ASTC(8, 5);
-    ASTC(8, 6);
-    ASTC(8, 8);
-    ASTC(10, 5);
-    ASTC(10, 6);
-    ASTC(10, 8);
-    ASTC(10, 10);
-    ASTC(12, 10);
-    ASTC(12, 12);
+        ASTC(4, 4);
+        ASTC(5, 4);
+        ASTC(5, 5);
+        ASTC(6, 5);
+        ASTC(6, 6);
+        ASTC(8, 5);
+        ASTC(8, 6);
+        ASTC(8, 8);
+        ASTC(10, 5);
+        ASTC(10, 6);
+        ASTC(10, 8);
+        ASTC(10, 10);
+        ASTC(12, 10);
+        ASTC(12, 12);
     default:
         return (Pixel_format_layout){0};
     }
@@ -175,9 +176,7 @@ Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption opt
 #undef BLOCK
 #undef TEXEL
 
-Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options) {
-    return pixel_format_layout(format, options).block;
-}
+Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options) { return pixel_format_layout(format, options).block; }
 
 size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block) {
     const size_t buffer_texture_width = 1ULL << 28;
@@ -186,7 +185,10 @@ size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextu
     const size_t extended_texture_width = 32768;
     const bool buffer = texture_type == MTLTextureTypeTextureBuffer;
     const size_t unit = buffer ? block.bytes : block.width;
-    const size_t width = buffer ? device.maxBufferLength : texture_type == MTLTextureType3D ? volume_texture_width : [device supportsFamily:MTLGPUFamilyApple10] ? extended_texture_width : standard_texture_width;
+    const size_t width = buffer                                        ? device.maxBufferLength
+                         : texture_type == MTLTextureType3D            ? volume_texture_width
+                         : [device supportsFamily:MTLGPUFamilyApple10] ? extended_texture_width
+                                                                       : standard_texture_width;
     const size_t units = unit == 0 ? 0 : width / unit + (!buffer && width % unit != 0);
     return buffer && units > buffer_texture_width ? buffer_texture_width : units;
 }

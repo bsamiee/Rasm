@@ -143,9 +143,9 @@ private struct StoredThemeModifier: ViewModifier {
         let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
         let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.init(document: id, reason: .staleDocument(id))) } }
         let failure = snapshot?.failure ?? resolution?[case: \.failure]
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure, initial: true) { _, failure in
-            _ = failure.map { onFailure?($0) }
-        }.task(id: identity) {
+        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure, initial: true) { _, failure in _ = failure.map { onFailure?($0) } }.task(
+            id: identity
+        ) {
             switch await Result(catching: { () async throws(ThemeError) in try await store.updates() }) {
             case .failure(let error) where !Task.isCancelled: selection = (identity, snapshot?.catalog, error)
             case .failure: break
