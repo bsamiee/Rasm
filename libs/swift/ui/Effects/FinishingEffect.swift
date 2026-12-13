@@ -1,6 +1,7 @@
 internal import simd
 public import CoreGraphics
 internal import Darwin
+public import Rendering
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -9,11 +10,6 @@ public struct FinishingGainMap: Equatable, Sendable {
     public enum Channels: Equatable, Sendable {
         case rgb
         case luminance
-    }
-
-    public enum MetadataError: Error {
-        case invalidGainRange
-        case invalidHeadroom
     }
 
     public let minimumLogGain: SIMD3<Float>
@@ -27,15 +23,15 @@ public struct FinishingGainMap: Equatable, Sendable {
     public init(
         minimumLogGain: SIMD3<Float>, maximumLogGain: SIMD3<Float>, headroom: ClosedRange<Float>, gamma: SIMD3<Float> = SIMD3(repeating: 1), standardOffset: SIMD3<Float> = SIMD3(repeating: 1 / 64),
         hdrOffset: SIMD3<Float> = SIMD3(repeating: 1 / 64), channels: Channels = .rgb
-    ) throws(MetadataError) {
+    ) throws(RenderingError) {
         let finite = [minimumLogGain, maximumLogGain, gamma, standardOffset, hdrOffset].allSatisfy { value in (0..<3).allSatisfy { value[$0].isFinite } }
         let domains = (0..<3).allSatisfy { axis in
             minimumLogGain[axis] >= -126 && maximumLogGain[axis] <= 126 && minimumLogGain[axis] <= maximumLogGain[axis] && gamma[axis] > 0 && (1 / gamma[axis]).isFinite && standardOffset[axis] >= 0
                 && hdrOffset[axis] >= 0
         }
         switch (finite && domains, headroom.lowerBound >= 1 && headroom.upperBound.isFinite && headroom.lowerBound < headroom.upperBound) {
-        case (false, _): throw MetadataError.invalidGainRange
-        case (true, false): throw MetadataError.invalidHeadroom
+        case (false, _): throw RenderingError(.unmet(.gainRange))
+        case (true, false): throw RenderingError(.unmet(.headroom(headroom)))
         case (true, true): ()
         }
         self.minimumLogGain = minimumLogGain

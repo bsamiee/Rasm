@@ -3,20 +3,12 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color.h"
+#include "graphics/shading/perceptual.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto comparison_lab(const float3 linear) -> float3 {
-    constexpr metal::float3x3 lms(float3(0.4122214708F, 0.2119034982F, 0.0883024619F), float3(0.5363325363F, 0.6806995451F, 0.2817188376F), float3(0.0514459929F, 0.1073969566F, 0.6299787005F));
-    constexpr metal::float3x3 lab(float3(0.2104542553F, 1.9779984951F, 0.0259040371F), float3(0.7936177850F, -2.4285922050F, 0.7827717662F), float3(-0.0040720468F, 0.4505937099F, -0.8086757660F));
-    const float3 channels = lms * linear;
-    return lab * metal::copysign(metal::fast::powr(metal::abs(channels), 1.0F / 3.0F), channels);
-}
-
-static inline auto compare_vector(const float4 pixel, const bool encoded = false) -> float4 {
-    const float3 rgb = unpremultiply(pixel).rgb;
-    const float3 input = encoded ? metal::copysign(metal::select(metal::fast::powr((metal::abs(rgb) + 0.055F) / 1.055F, 2.4F), metal::abs(rgb) / 12.92F, metal::abs(rgb) <= 0.04045F), rgb) : rgb;
-    return float4(comparison_lab(input) * pixel.a, pixel.a);
+static inline auto compare_vector(const float4 pixel, const bool encoded) -> float4 {
+    return float4(rgb_to_oklab(display_decoded(unpremultiply(pixel).rgb, encoded ? 3U : 0U)) * pixel.a, pixel.a);
 }
 
 template <typename Reference, typename Candidate>

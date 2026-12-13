@@ -109,11 +109,11 @@ public enum PathVisualization: Sendable {
         }
     }
 
-    public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(MetalPipelineError) -> Pass {
+    public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(RenderingError) -> Pass {
         try VisualizationStorage.check(target, reading: [substrate?.height].compactMap(\.self), usage: .renderTarget)
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let count = active.map { track in UInt64(track.geometry.vertices.count) }.reduce(UInt64(0), +)
-        try PassGraph.require(count <= UInt64(UInt32.max), message: "Stroke vertices exceed the GPU index range")
+        try RenderingError.require(count <= UInt64(UInt32.max), .capacity(Int(clamping: count), limit: Int(UInt32.max)))
         let layout = active.reduce(into: (offset: UInt32(0), table: [SIMD4<Float>]())) { state, track in
             let end = state.offset + UInt32(track.geometry.vertices.count)
             state.table.append(contentsOf: track.packed(with: SIMD2(state.offset, end)))

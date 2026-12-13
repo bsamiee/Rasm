@@ -24,10 +24,13 @@ func report(_ containers: [FilePath]) -> Report {
             }))
 }
 
-func encoded(_ value: some Encodable) throws -> Data {
+func emit(_ value: some Encodable) throws(AnalyzerError) {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    return try encoder.encode(value)
+    let data = try AnalyzerError.catching(as: { error in
+        .unencodable(.report(error as? EncodingError ?? .invalidValue(value, EncodingError.Context(codingPath: [], debugDescription: "", underlyingError: error))))
+    }) { try encoder.encode(value) }
+    _ = try AnalyzerError.catching(as: { error in .unwritable(error as? Errno ?? .ioError) }) { try FileDescriptor.standardOutput.writeAll(data) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -42,7 +45,7 @@ struct Analyze: ParsableCommand {
 
     @Argument(transform: { file in FilePath(file).removingLastComponent() }) var containers: [FilePath]
 
-    func run() throws { try FileDescriptor.standardOutput.writeAll(encoded(report(containers))) }
+    func run() throws(AnalyzerError) { try emit(report(containers)) }
 }
 
 struct Version: ParsableCommand {
@@ -50,18 +53,19 @@ struct Version: ParsableCommand {
 
     @Option var marketingVersion: String?
 
-    func run() throws {
+    func run() throws(AnalyzerError) {
         let next =
-            switch try FileHandle.standardInput.readToEnd() {
+            switch try AnalyzerError.catching(as: { error in .unreadable(.standardInput, CocoaError(bridging: error)) }, { try FileHandle.standardInput.readToEnd() }) {
             case let data? where !data.isEmpty: try versioned(data, to: marketingVersion)
-            case .some, nil: throw AnalyzerError(subject: "standard input", reason: .empty)
+            case .some, nil: throw AnalyzerError.emptyInput
             }
+        let written = try AnalyzerError.catching(as: { error in .unencodable(.project(error as NSError)) }) { try next.jsonRepresentation() }
         let project =
-            switch String(validating: try next.jsonRepresentation(), as: UTF8.self) {
+            switch String(validating: written, as: UTF8.self) {
             case let text?: text
-            case nil: throw CocoaError(.fileWriteInapplicableStringEncoding)
+            case nil: throw AnalyzerError.unencodable(.text)
             }
-        try FileDescriptor.standardOutput.writeAll(encoded(Versioned(version: next.buildSettings[marketingSetting]?.text, project: project)))
+        try emit(Versioned(version: next.buildSettings[marketingSetting]?.text, project: project))
     }
 }
 

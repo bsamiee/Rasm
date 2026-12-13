@@ -2,7 +2,7 @@ public import Foundation
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol EncodableCause: Error, Encodable { func encode(to encoder: any Encoder, message: String) throws }
+public protocol EncodableCause: Error, Encodable { func encode(to encoder: any Encoder, message: String) throws(EncodingError) }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ public struct EncodedError: Encodable, Sendable {
         }
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
         let nodes = causes(underlying: { node in (node.original as? any ModuleError)?.reason.underlyingErrors ?? node.bridged.underlyingErrors }) { policy == .hoist && $0 is any EncodableCause }
         switch (policy, nodes.last?.original as? any EncodableCause) {
         case (.hoist, let cause?): try cause.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
@@ -71,18 +71,22 @@ public struct EncodedError: Encodable, Sendable {
         }
     }
 
-    private func encodeNode(at index: Int, in nodes: [Cause], to encoder: any Encoder) throws {
+    private func encodeNode(at index: Int, in nodes: [Cause], to encoder: any Encoder) throws(EncodingError) {
         let node = nodes[index]
         var fields = encoder.container(keyedBy: CodingKeys.self)
         switch node.original {
-        case let cause as any EncodableCause: try cause.encode(to: encoder)
+        case let cause as any EncodableCause: try EncodingError.converting(cause, at: encoder.codingPath) { try cause.encode(to: encoder) }
         case let failure as any ModuleError: try failure.encodeFields(to: encoder)
         default:
-            try fields.encode(node.bridged.domain, forKey: .name)
-            try fields.encode(node.bridged.localizedDescription, forKey: .message)
-            try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
+            try EncodingError.converting(node.bridged, at: encoder.codingPath) {
+                try fields.encode(node.bridged.domain, forKey: .name)
+                try fields.encode(node.bridged.localizedDescription, forKey: .message)
+                try fields.encodeIfPresent(node.bridged.localizedRecoverySuggestion, forKey: .recoverySuggestion)
+            }
         }
-        try nodes.indices.dropFirst(index + 1).first { nodes[$0].parent == index }.map { child in try encodeNode(at: child, in: nodes, to: fields.superEncoder(forKey: .cause)) }
+        try nodes.indices.dropFirst(index + 1).first { nodes[$0].parent == index }.map { child throws(EncodingError) in
+            try encodeNode(at: child, in: nodes, to: fields.superEncoder(forKey: .cause))
+        }
     }
 }
 
@@ -93,14 +97,16 @@ public struct EncodedResult<Success: Encodable & Sendable>: Encodable, Sendable 
 
     public init(_ result: Result<Success, some Error>) { self.result = result.mapError { error -> any Error in error } }
 
-    public func encode(to encoder: any Encoder) throws {
-        switch result {
-        case .success(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .failure(let error):
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(EncodedError(error: error), forKey: .error)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            switch result {
+            case .success(let value):
+                var container = encoder.singleValueContainer()
+                try container.encode(value)
+            case .failure(let error):
+                var fields = encoder.container(keyedBy: CodingKeys.self)
+                try fields.encode(EncodedError(error: error), forKey: .error)
+            }
         }
     }
 }

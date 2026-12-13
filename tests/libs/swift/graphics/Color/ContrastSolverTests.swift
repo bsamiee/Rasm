@@ -89,9 +89,9 @@ internal import Testing
         let failure = #expect(throws: ColorError.self) { try SolvedColorScheme.derive(distinction: 1.0) }
         let error = try #require(failure)
         switch error.reason {
-        case .unsolvedContrast(let residual): #expect(residual > 0)
-        case .outOfGamut: Issue.record("Expected the infeasible distinction requirement to be reported.")
+        case .unverified(.contrast(_, _, _, _, let measured, let minimum)): #expect(minimum > measured)
+        case .unverified(.distinction(_, _, _, let distance, let minimum)): #expect(minimum > distance)
+        case .unverified(.gamut): Issue.record("Expected the infeasible distinction requirement to be reported.")
         }
-        #expect(!error.subject.isEmpty)
     }
 }

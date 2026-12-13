@@ -22,9 +22,12 @@ public struct OwnedFileDescriptor: ~Copyable, Sendable {
 
     public consuming func close() throws(Errno) { try intoRaw().closeTyped() }
 
-    public consuming func closing<Value>(_ body: (FileDescriptor) throws -> Value) throws -> Value {
-        let raw = intoRaw()
-        return try AggregateError.withCleanup({ try body(raw) }, cleanup: { try raw.closeTyped() })
+    public consuming func closing<Value>(_ file: URL, _ body: (FileDescriptor) throws(FileError) -> Value) throws(FileError) -> Value {
+        try closing(body, mapClose: { code in FileError(.system(code, at: file.filePath)) }, combine: FileError.combined)
+    }
+
+    public consuming func closing<Value>(_ file: URL, _ body: (FileDescriptor) async throws(FileError) -> Value) async throws(FileError) -> Value {
+        try await closing(body, mapClose: { code in FileError(.system(code, at: file.filePath)) }, combine: FileError.combined)
     }
 
     public consuming func closing<Value, Failure: Error>(
@@ -214,7 +217,9 @@ extension FileDescriptor {
 
     // --- [LIFETIME]
 
-    public func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value) throws -> Value { try AggregateError.withCleanup(operation, cleanup: close) }
+    public func closing<Value, Failure: Error>(after operation: () throws(Failure) -> Value, mapClose: (Errno) -> Failure, combine: (Failure, Failure) -> Failure) throws(Failure) -> Value {
+        try OwnedFileDescriptor(self).closing({ _ throws(Failure) in try operation() }, mapClose: mapClose, combine: combine)
+    }
 
     // --- [READING]
 
@@ -292,11 +297,11 @@ extension FileDescriptor {
             case .shared: LOCK_SH
             case .exclusive: LOCK_EX
             }
-        do {
-            try Task.checkCancellation()
+        do { try Task.checkCancellation() } catch { throw .canceled }
+        do throws(Errno) {
             _ = try fileCall(retryingInterrupts: true) { flock(rawValue, operation | LOCK_NB) }
             return .acquired
-        } catch Errno.wouldBlock { return .contended } catch let failure as Errno { throw failure } catch { throw .canceled }
+        } catch where error == .wouldBlock { return .contended }
     }
 
     // --- [SYNCHRONIZATION]

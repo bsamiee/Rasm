@@ -195,16 +195,16 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         let label = "Effects.LayerStylesSDF"
         let styles =
             switch self {
             case .layerStylesSDF(let styles): styles
-            default: throw MetalPipelineError(subject: label, reason: .invalidPassUsage("Effect case has no compute path"))
+            default: throw RenderingError(.unmet(.effectCase))
             }
-        try PassGraph.require(
-            source.width == destination.width && source.height == destination.height && source !== destination && source.device === destination.device, subject: label,
-            message: "EDT requires distinct, equal-sized textures on one Metal device")
+        try RenderingError.require(source.device === destination.device, .sameDevice)
+        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try RenderingError.require(source !== destination, .disjointStorage)
         let width = source.width
         let height = source.height
         let device = destination.device

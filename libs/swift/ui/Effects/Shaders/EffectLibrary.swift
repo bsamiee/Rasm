@@ -24,7 +24,7 @@ public enum EffectLibrary: Sendable {
     internal static func stitchableDescriptors(image: Image) -> [(shader: Shader, usage: Shader.UsageType)] {
         let bounds = CGRect(x: 0, y: 0, width: 160, height: 120)
         let gainMap: FinishingGainMap =
-            switch Result(catching: { () throws(FinishingGainMap.MetadataError) in try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: .one, headroom: 1...4) }) {
+            switch Result(catching: { () throws(RenderingError) in try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: .one, headroom: 1...4) }) {
             case .success(let map): map
             case .failure(let error): preconditionFailure("Invalid prewarm gain map: \(error)")
             }
@@ -57,15 +57,16 @@ public enum EffectLibrary: Sendable {
             }
     }
 
-    public static func prewarm() async -> [MetalPipelineError] {
-        await withTaskGroup(of: MetalPipelineError?.self) { group in
+    public static func prewarm() async -> [RenderingError] {
+        await withTaskGroup(of: RenderingError?.self) { group in
             stitchableDescriptors(image: Image(systemName: "square.fill")).forEach { shader, usage in
                 group.addTask {
-                    switch await Result(catching: { try await shader.compile(as: usage) }) {
-                    case .failure(let error):
-                        let name = shader.function.name
-                        return MetalPipelineError(subject: name, reason: .pipelineCompilationFailed(error as NSError))
-                    case .success: return nil
+                    let compiled = await Result { () async throws(RenderingError) in
+                        try await RenderingError.bridging(as: { error in .pipelineCompilationFailed(shader.function.name, error) }) { try await shader.compile(as: usage) }
+                    }
+                    return switch compiled {
+                    case .failure(let error): error
+                    case .success: nil
                     }
                 }
             }
@@ -75,16 +76,16 @@ public enum EffectLibrary: Sendable {
 
     @concurrent internal static func prepare(
         _ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat
-    ) async throws(MetalPipelineError) -> (renderer: Renderer, library: PipelineLibrary?) {
+    ) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?) {
         let renderer = try Renderer.shared(for: device)
         switch pipelines.first {
         case nil: return (renderer, nil)
         case .some:
             let library = try renderer.pipelineLibrary()
-            let failure = await withTaskGroup(of: MetalPipelineError?.self) { group in
+            let failure = await withTaskGroup(of: RenderingError?.self) { group in
                 pipelines.forEach { pipeline in
                     _ = group.addTaskUnlessCancelled {
-                        do throws(MetalPipelineError) {
+                        do throws(RenderingError) {
                             switch pipeline {
                             case .compute(let function, let constants): _ = try await library.computePipeline(functionName: function, constantValues: constants)
                             case .render(let vertex, let fragment, let blend, let constants):
@@ -103,22 +104,22 @@ public enum EffectLibrary: Sendable {
         }
     }
 
-    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: FunctionConstants = [:]) throws(MetalPipelineError) -> any MTLComputePipelineState {
+    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: FunctionConstants = [:]) throws(RenderingError) -> any MTLComputePipelineState {
         let owner = try pipelineLibrary(on: device)
         return try owner.directComputePipeline(functionName: kernel, constants: constants, prepared: prepared != nil)
     }
 
     internal static func additivePipeline(
         vertex: String, fragment: String, pixelFormat: MTLPixelFormat, device: any MTLDevice, constants: FunctionConstants = [:]
-    ) throws(MetalPipelineError) -> any MTLRenderPipelineState {
+    ) throws(RenderingError) -> any MTLRenderPipelineState {
         let owner = try pipelineLibrary(on: device)
         return try owner.directRenderPipeline(vertex: vertex, fragment: fragment, format: pixelFormat, blend: .additive, vertexConstants: constants, prepared: prepared != nil)
     }
 
-    private static func pipelineLibrary(on device: any MTLDevice) throws(MetalPipelineError) -> PipelineLibrary {
+    private static func pipelineLibrary(on device: any MTLDevice) throws(RenderingError) -> PipelineLibrary {
         switch prepared {
         case let library? where library.device === device: library
-        case .some: throw .init(subject: "EffectLibrary", reason: .invalidPassUsage("The surface pipeline belongs to another Metal device"))
+        case .some: throw .init(.unmet(.sameDevice))
         case nil: try Renderer.shared(for: device).pipelineLibrary()
         }
     }
@@ -128,7 +129,7 @@ public enum EffectLibrary: Sendable {
     internal static func dispatchCompute(
         label: String, uniforms: some BitwiseCopyable, steps: [(kernel: String, source: (any MTLTexture)?, destination: any MTLTexture)], into graph: inout PassGraph,
         constants: FunctionConstants = [:]
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let buffer = try graph.scratch.allocate(uniforms).binding
         let dispatches = steps.map { step in ProceduralDispatch(step.kernel, output: step.destination, inputs: [step.source].compactMap(\.self), buffers: [buffer]) }
         try ProceduralDispatch.encode(dispatches, into: &graph, label: label, constants: constants)

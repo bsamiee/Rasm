@@ -75,12 +75,15 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
-        try PassGraph.require(
-            source.textureType == .type2D && destination.textureType == .type2D && source.width == destination.width && source.height == destination.height && source.device === destination.device
-                && source.device === graph.commandQueue.device && !StorageIdentity.overlaps(source, destination) && !source.isFramebufferOnly && !destination.isFramebufferOnly
-                && source.storageMode != .memoryless && destination.storageMode != .memoryless, subject: "Effects.GlassEffect",
-            message: "Glass requires distinct, equal-sized textures on one Metal device")
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
+        try RenderingError.require(source.device === destination.device && source.device === graph.commandQueue.device, .sameDevice)
+        _ = try [source, destination].map { texture throws(RenderingError) in
+            try RenderingError.require(texture.textureType == .type2D, .textureType(texture.textureType))
+            try RenderingError.require(texture.storageMode != .memoryless, .storageMode(texture.storageMode))
+            try RenderingError.require(!texture.isFramebufferOnly, .framebufferAccess)
+        }
+        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+        try RenderingError.require(!StorageIdentity.overlaps(source, destination), .disjointStorage)
         let size = CGSize(width: destination.width, height: destination.height)
         switch self {
         case .clearGlass(_, _, _, _, _, _, _, _, _, _, _, _, _, let material):
@@ -98,11 +101,11 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
                 5: .bool(uniforms.rimColor.w > 0 && uniforms.fresnelStrength > 0), 6: .bool(uniforms.fresnelStrength > 0)
             ]
             try EffectLibrary.dispatchCompute(label: "Effects.PhysicalLiquidLens", uniforms: uniforms, steps: [("liquid_lens_effect", source, destination)], into: &graph, constants: constants)
-        case .enclosureBevel, .reliefSurface: throw .init(subject: "Effects.GlassEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+        case .enclosureBevel, .reliefSurface: throw .init(.unmet(.effectCase))
         }
     }
 
-    private func frostBackdrop(source: any MTLTexture, radius: Float, into graph: inout PassGraph) throws(MetalPipelineError) -> any MTLTexture {
+    private func frostBackdrop(source: any MTLTexture, radius: Float, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         let availableLevels = Int.bitWidth - max(source.width, source.height).leadingZeroBitCount
         let levelCount = 1 + Int(min(Float(availableLevels - 1), ceil(log2(max(radius, 1)))))
         switch levelCount {
@@ -117,10 +120,10 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
             let pipeline = try EffectLibrary.computePipeline("blur_kawase_downsample", device: device)
             let base = views[0]
             let copy = [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: base, access: .write(stages: .blit))]
-            let reductions = try views.adjacentPairs().map { input, output throws(MetalPipelineError) in
+            let reductions = try views.adjacentPairs().map { input, output throws(RenderingError) in
                 let table = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset)], textures: [output, input])
                 let grid = MTLSize(width: output.width, height: output.height, depth: 1)
-                let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline, label: label)
+                let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
                 let usages = [
                     PassResourceUsage(resource: input, access: .read(stages: .dispatch)), PassResourceUsage(resource: output, access: .write(stages: .dispatch)),
                     PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch))

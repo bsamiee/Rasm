@@ -38,20 +38,22 @@ public struct Pasteboard: Encodable, Sendable {
 
     // --- [CODING]
 
-    public func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(locator, forKey: .locator)
-        try fields.encode(types.map(\.rawValue), forKey: .types)
-        switch accessBehavior {
-        case .default: try fields.encode("default", forKey: .accessBehavior)
-        case .ask: try fields.encode("ask", forKey: .accessBehavior)
-        case .alwaysAllow: try fields.encode("alwaysAllow", forKey: .accessBehavior)
-        case .alwaysDeny: try fields.encode("alwaysDeny", forKey: .accessBehavior)
-        @unknown default: try fields.encode(accessBehavior.rawValue, forKey: .accessBehavior)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(locator, forKey: .locator)
+            try fields.encode(types.map(\.rawValue), forKey: .types)
+            switch accessBehavior {
+            case .default: try fields.encode("default", forKey: .accessBehavior)
+            case .ask: try fields.encode("ask", forKey: .accessBehavior)
+            case .alwaysAllow: try fields.encode("alwaysAllow", forKey: .accessBehavior)
+            case .alwaysDeny: try fields.encode("alwaysDeny", forKey: .accessBehavior)
+            @unknown default: try fields.encode(accessBehavior.rawValue, forKey: .accessBehavior)
+            }
+            try fields.encodeIfPresent(detectedPatterns.isEmpty ? nil : detectedPatterns.map(\.rawValue).sorted(), forKey: .detectedPatterns)
+            try fields.encodeIfPresent(contentType?.identifier, forKey: .contentType)
+            try fields.encodeIfPresent(content, forKey: .content)
         }
-        try fields.encodeIfPresent(detectedPatterns.isEmpty ? nil : detectedPatterns.map(\.rawValue).sorted(), forKey: .detectedPatterns)
-        try fields.encodeIfPresent(contentType?.identifier, forKey: .contentType)
-        try fields.encodeIfPresent(content, forKey: .content)
     }
 }
 
@@ -78,7 +80,7 @@ extension Pasteboard {
             case .concealed: .success(([], nil))
             case .text, .withheld, nil:
                 await Result { () async throws(AutomationError) in
-                    try await AutomationError.catching(subject: name.rawValue) {
+                    try await AutomationError.foundation {
                         async let found = NSPasteboard(name: name).__detectPatterns(forPatterns: detecting)
                         async let file = types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
                         return try await (found, file)
@@ -90,7 +92,7 @@ extension Pasteboard {
             let (patterns, contentType) = try detected.get()
             return Self(name: name, changeCount: changeCount, types: types, accessBehavior: accessBehavior, detectedPatterns: patterns, contentType: contentType, content: content)
         case (_, _, 2...): return try await read(name, reading: reading, attempts: attempts - 1)
-        case let (current, _, _): throw .init(subject: name.rawValue, reason: .readBack(.number(Double(current))))
+        case let (current, _, _): throw .init(.readBack(.number(Double(current))))
         }
     }
 
@@ -99,7 +101,7 @@ extension Pasteboard {
     static func write(_ text: String, to name: NSPasteboard.Name) throws(AutomationError) {
         let board = NSPasteboard(name: name)
         _ = board.prepareForNewContents(with: .currentHostOnly)
-        let written: Result<Void, AutomationError> = board.setString(text, forType: .string) ? .success(()) : .failure(.init(subject: name.rawValue, reason: .refused))
+        let written: Result<Void, AutomationError> = board.setString(text, forType: .string) ? .success(()) : .failure(.init(.refused))
         try written.get()
     }
 

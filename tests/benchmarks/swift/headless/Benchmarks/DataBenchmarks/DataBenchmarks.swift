@@ -52,7 +52,7 @@ private func document(_ count: Int) -> JSONValue {
 private func bytes(_ count: Int) -> [UInt8] { (0..<count).map { index in UInt8(truncatingIfNeeded: (index &* 2_654_435_761) >> 7) } }
 
 private func causeChain(depth: Int) -> DataBenchmarkError {
-    (1..<depth).reduce(DataBenchmarkError(subject: "leaf", reason: .rejected(slot: 0))) { inner, level in DataBenchmarkError(subject: "level-\(level)", reason: .wrapping(inner)) }
+    (1..<depth).reduce(DataBenchmarkError(.rejected(slot: 0))) { inner, _ in DataBenchmarkError(.wrapping(inner)) }
 }
 
 private func catalog(_ count: Int) -> [SearchableCandidate] {
@@ -76,7 +76,7 @@ private func decoded<Value: Decodable>(_ type: Value.Type, _ lines: [Data], usin
 
 private func traversed(_ inputs: [Int]) -> Result<[Int], AggregateError<DataBenchmarkError>> {
     AggregateError.traverse(inputs) { value in
-        value.isMultiple(of: 16) ? .failure(AggregateError(first: DataBenchmarkError(subject: "item-\(value)", reason: .rejected(slot: value)))) : .success(value &* 3)
+        value.isMultiple(of: 16) ? .failure(AggregateError(first: DataBenchmarkError(.rejected(slot: value)))) : .success(value &* 3)
     }
 }
 

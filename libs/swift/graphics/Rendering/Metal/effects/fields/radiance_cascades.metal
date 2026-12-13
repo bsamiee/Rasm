@@ -82,7 +82,7 @@ static inline auto cascade_sampler(const metal::texture2d<float, metal::access::
 
 [[kernel]] void field_radiance_resolve(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> base [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
     const auto sample = cascade_sampler(base, 2U);
     const float4 radiance = (sample(0U, uv) + sample(1U, uv) + sample(2U, uv) + sample(3U, uv)) * 0.25F;

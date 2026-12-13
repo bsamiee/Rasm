@@ -14,8 +14,6 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
-
 static inline auto weighed(const half4 color, const float weight) -> metal::float2x4 { return weight * metal::float2x4(float4(color), float4(1.0F)); }
 
 static inline auto averaged(const metal::float2x4 sum) -> half4 { return half4(sum[0] / sum[1]); }
@@ -48,8 +46,6 @@ static inline auto variable_radius(const SwiftUI::Layer layer, const float2 posi
     const auto tap = blur_taps(blur_layer_sample(layer, position, bounds, encoding), Blur_domain{bounds, Blur_edge(uint(options.z))});
     const Blur_footprint footprint{position, radius, metal::clamp(options.y, 1.0F, 24.0F), 0.5F, 1.0F};
     return radius >= 0.25F ? blur_layer_display(blur_spiral(tap, footprint), encoding) : swiftui_sample_inside(layer, position, bounds);
-}
-
 }
 
 [[stitchable]] half4 gaussian_blur(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 gray, const half4 red) {

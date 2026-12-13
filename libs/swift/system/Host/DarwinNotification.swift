@@ -55,7 +55,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     public mutating func set(state: UInt64) throws(HostError) {
         let name = name
-        let current: UInt64 = try HostError.catching(subject: name, as: HostError.Reason.notify) { () throws(NotifyStatus) in
+        let current: UInt64 = try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in
             let holding: Int32 =
                 switch token {
                 case let registered?: registered
@@ -67,7 +67,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
         }
         switch current {
         case state: break
-        default: throw .init(subject: name, reason: .readBack(current))
+        default: throw .init(.readBack(.notification(name), current))
         }
     }
 
@@ -102,7 +102,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     public func post() throws(HostError) {
         try Self.validatePostPermission(name: name, euid: geteuid())
-        try HostError.catching(subject: name, as: HostError.Reason.notify) { () throws(NotifyStatus) in
+        try HostError.catching(as: { status in .notify(.notification(name), status) }) { () throws(NotifyStatus) in
             try Self.validate(name)
             try Self.check(unsafe notify_post(name))
         }
@@ -113,7 +113,7 @@ public struct DarwinNotification: ~Copyable, Sendable {
         let reserved: Bool = name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
         switch euid {
         case 0: break
-        case _ where reserved: throw .init(subject: name, reason: .reserved(euid))
+        case _ where reserved: throw .init(.reserved(.notification(name), euid))
         default: break
         }
     }

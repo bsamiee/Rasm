@@ -52,6 +52,6 @@ import Processes
 
         let failing = SystemSleep.PowerChange(message: .canSleep) { kIOReturnNotPrivileged }
         let thrown = #expect(throws: HostError.self) { try failing.allow() }
-        expectNoDifference(thrown?.reason, .mach(MachStatus(kIOReturnNotPrivileged)))
+        expectNoDifference(thrown?.reason, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
     }
 }

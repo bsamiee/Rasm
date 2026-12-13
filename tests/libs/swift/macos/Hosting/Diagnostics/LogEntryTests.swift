@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Foundation
@@ -43,9 +44,10 @@ private let logger = Logger(subsystem: String(reflecting: LogEntryTests.self), c
     @Test func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
         let own: LogEntry.Source = try .process(ProcessInstance.current())
         let since = Date(timeIntervalSinceReferenceDate: 0)
-        let rejected = DiagnosticError(subject: "signature-lookup", reason: .system(.permissionDenied))
-        await #expect(throws: rejected) { try await LogEntry.history(of: own, since: since, limit: 1) { _ throws(DiagnosticError) in throw rejected } }
-        _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault]) { _ throws(DiagnosticError) in throw rejected }
+        let rejected = HostingError(.system(.permissionDenied))
+        let error = await #expect(throws: HostingError.self) { try await LogEntry.history(of: own, since: since, limit: 1) { _ throws(HostingError) in throw rejected } }
+        expectNoDifference(error?.reason[case: \.system], .permissionDenied)
+        _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault]) { _ throws(HostingError) in throw rejected }
     }
 
     @Test func historyExcludesEntriesBeforeItsStart() async throws {

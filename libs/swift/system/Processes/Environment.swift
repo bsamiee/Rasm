@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Darwin
 internal import Foundation
 public import Subprocess
@@ -10,11 +11,10 @@ extension Environment {
         within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int? = nil, as snapshot: ([Key: String]) -> Value = Self.custom
     ) async throws(ProcessError) -> Value {
         let uid = getuid()
-        let cancelled = ProcessError(subject: "Login shell of uid \(uid)", reason: .cancelled)
-        switch (Task.isCancelled, timeout) {
-        case (true, _): throw cancelled
-        case (false, let duration) where duration <= .zero: throw .init(subject: cancelled.subject, reason: .timedOut(duration))
-        case (false, _): break
+        try ProcessError.checkCancellation()
+        switch timeout {
+        case ...Duration.zero: throw .init(.timedOut(timeout))
+        default: break
         }
         let (user, home, login) = try account(of: uid, capacity: max(sysconf(_SC_GETPW_R_SIZE_MAX), 1024))
         let shell = FilePath(login.isEmpty ? _PATH_BSHELL : login)
@@ -31,7 +31,7 @@ extension Environment {
         let boundary = Data((marker + "\0").utf8)
         return switch printed.range(of: boundary) {
         case let range?: snapshot(variables(printed[range.upperBound...].split(separator: 0)))
-        case nil: throw .init(subject: "Environment printed by \(shell.string)", reason: .notFound)
+        case nil: throw .init(.environmentMissing(shell: shell))
         }
     }
 
@@ -45,7 +45,6 @@ extension Environment {
     }
 
     private static func account(of uid: uid_t, capacity: Int) throws(ProcessError) -> (user: String, home: String, shell: String) {
-        let subject = "User database entry of uid \(uid)"
         do throws(ProcessError) {
             return try withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) {
                 (buffer: UnsafeMutableBufferPointer<CChar>) throws(ProcessError) -> (user: String, home: String, shell: String) in
@@ -54,10 +53,10 @@ extension Environment {
                 let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)
                 return switch (status, unsafe found) {
                 case (0, .some): unsafe (String(cString: record.pw_name), String(cString: record.pw_dir), String(cString: record.pw_shell))
-                case (0, nil): throw .init(subject: subject, reason: .notFound)
-                case (let status, _): throw .init(subject: subject, reason: .system(Errno(rawValue: status)))
+                case (0, nil): throw .init(.userMissing(uid))
+                case (let status, _): throw .init(.system(Errno(rawValue: status)))
                 }
             }
-        } catch  where error.reason == .system(.outOfRange) && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
+        } catch where error.reason[case: \.system] == .outOfRange && capacity <= Int.max / 2 { return try account(of: uid, capacity: capacity * 2) }
     }
 }

@@ -86,37 +86,36 @@ extension LogEntry: Decodable {
 
     private static let timestamp = Date.ISO8601FormatStyle(dateTimeSeparator: .space, includingFractionalSeconds: true)
 
-    package init(from decoder: any Decoder) throws {
-        let event = try decoder.container(keyedBy: Event.self)
-        try self.init(
+    package init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let event = try decoder.container(keyedBy: Event.self)
+            return try Self(
             date: Date(event.decode(String.self, forKey: .timestamp), strategy: Self.timestamp), level: event.decodeIfPresent(String.self, forKey: .messageType).flatMap(Level.init(messageType:)),
             processIdentifier: event.decode(pid_t.self, forKey: .processID), process: FilePath(event.decode(String.self, forKey: .processImagePath)).lastComponent?.string ?? "",
             sender: FilePath(event.decode(String.self, forKey: .senderImagePath)).lastComponent?.string ?? "", subsystem: event.decode(String.self, forKey: .subsystem),
             category: event.decode(String.self, forKey: .category), composedMessage: event.decode(String.self, forKey: .eventMessage))
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LogEntry.Source {
-    fileprivate var subject: String {
-        switch self {
-        case .process(let instance): instance.rawValue
-        case .executable(let url): url.path(percentEncoded: false)
-        }
-    }
-
     fileprivate func predicate(
-        levels: [LogEntry.Level]?, containing text: String?, codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignature?)?
-    ) throws(DiagnosticError) -> NSPredicate {
-        let image: FilePath?
-        do throws(Errno) {
-            image =
-                switch self {
-                case .process(let instance): try instance.executable()
-                case .executable(let url): try url.canonical().filePath
-                }
-        } catch  where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { image = nil } catch { throw .init(subject: subject, reason: .system(error)) }
+        levels: [LogEntry.Level]?, containing text: String?, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)?
+    ) throws(HostingError) -> NSPredicate {
+        let resolved = Result { () throws(Errno) -> FilePath in
+            switch self {
+            case .process(let instance): try instance.executable()
+            case .executable(let url): try url.canonical().filePath
+            }
+        }
+        let image: FilePath? =
+            switch resolved {
+            case .success(let path): path
+            case .failure(.noSuchProcess), .failure(.noSuchFileOrDirectory): nil
+            case .failure(let code): throw HostingError(.system(code))
+            }
         let own: NSPredicate =
             switch self {
             case .process(let instance): NSPredicate(format: "%K == %d", #keyPath(OSLogEntryLog.processIdentifier), instance.pid)
@@ -128,10 +127,10 @@ extension LogEntry.Source {
         let matching: [NSPredicate]
         switch (levels, text) {
         case (nil, nil):
-            let signature = try image.map { path throws(DiagnosticError) in
+            let signature = try image.map { path throws(HostingError) in
                 switch codeSignature {
                 case let lookup?: try lookup(path)
-                case nil: try DiagnosticError.catching(subject: path.string) { try CodeSignature.of(path) }
+                case nil: try HostingError.catching { try CodeSignature.of(path) }
                 }
             }.flatMap(\.self)
             let sender = signature.map { signed in
@@ -155,11 +154,11 @@ extension LogEntry {
     private static let span: TimeInterval = 600
 
     @concurrent package static func history(
-        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignature?)? = nil
-    ) async throws(DiagnosticError) -> [Self] {
-        try await withTaskExecutorPreference(queue) { () throws(DiagnosticError) -> [Self] in
+        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil
+    ) async throws(HostingError) -> [Self] {
+        try await withTaskExecutorPreference(queue) { () throws(HostingError) -> [Self] in
             let matching = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature)
-            return try DiagnosticError.catching(subject: source.subject) {
+            return try HostingError.catching {
                 let current = try ProcessInstance.current()
                 let (store, floor): (OSLogStore, Date) =
                     switch source {
@@ -176,7 +175,7 @@ extension LogEntry {
         }
     }
 
-    private static func history(in store: OSLogStore, matching: NSPredicate, earliest: Date, limit: Int, endingAt now: Date) throws -> [Self] {
+    private static func history(in store: OSLogStore, matching: NSPredicate, earliest: Date, limit: Int, endingAt now: Date) throws(HostingError) -> [Self] {
         let newest = max(earliest, now.addingTimeInterval(-Self.span))
         let windows = sequence(state: (start: newest, end: Date?.none, remaining: limit)) { window -> Result<[Self], any Error>? in
             switch window.remaining {
@@ -196,31 +195,32 @@ extension LogEntry {
                 return read
             }
         }
-        return try windows.flatMap { try $0.get() }
+        return try HostingError.catching { try windows.flatMap { try $0.get() } }
     }
 
     // --- [STREAM]
 
     package static func stream(
-        of source: Source, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignature?)? = nil,
-        _ read: (any AsyncSequence<Self, DiagnosticError>) async throws(DiagnosticError) -> Void
-    ) async throws(DiagnosticError) {
+        of source: Source, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(HostingError) -> CodeSignature?)? = nil,
+        _ read: (any AsyncSequence<Self, HostingError>) async throws(HostingError) -> Void
+    ) async throws(HostingError) {
         let level: [String] = Level.allCases.first { level in levels?.contains(level) ?? true }.map { level in ["--level", level.codes.streamed] } ?? []
         let format: String = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature).predicateFormat
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
         let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(arguments))
         let decoder = JSONDecoder()
-        do throws(ProcessError) {
-            try await log.run(
-                input: .none, output: .sequence, error: .string(limit: Configuration.outputByteLimit), subject: source.subject,
-                accepting: { status in status.isSuccess || status == .signaled(SIGTERM) }
-            ) { execution in
+        let streamed = try await HostingError.catching(as: HostingError.Reason.process) { () async throws(ProcessError) in
+            try await log.run(input: .none, output: .sequence, error: .string(limit: Configuration.outputByteLimit), accepting: { status in status.isSuccess || status == .signaled(SIGTERM) }) {
+                execution async throws(ProcessError) in
                 defer { try? execution.send(signal: .terminate) }
-                try await read(
-                    execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
-                        try decoder.decode(Self.self, from: Data(line.utf8))
-                    }.mapError { error in DiagnosticError(subject: source.subject, error) })
+                return await Result { () async throws(HostingError) in
+                    try await read(
+                        execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
+                            try decoder.decode(Self.self, from: Data(line.utf8))
+                        }.mapError { error in HostingError(HostingError.reason(classifying: error)) })
+                }
             }
-        } catch { throw .init(subject: source.subject, error.cause) }
+        }
+        try streamed.closureResult.get()
     }
 }

@@ -53,7 +53,7 @@ public struct ClearSky: Equatable, Sendable {
         self.camera = camera
     }
 
-    public func prepare(into graph: inout PassGraph, width: Int = 192, height: Int = 160) throws(MetalPipelineError) -> Lookup {
+    public func prepare(into graph: inout PassGraph, width: Int = 192, height: Int = 160) throws(RenderingError) -> Lookup {
         let session = ComputeEffectSession(device: graph.commandQueue.device)
         let table = try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Atmospheric scattering")
         let atmosphere = airParameters
@@ -63,8 +63,8 @@ public struct ClearSky: Equatable, Sendable {
 
     public func canReuse(_ table: Lookup) -> Bool { table.atmosphere == airParameters && table.ground == air.groundAlbedo }
 
-    public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(MetalPipelineError) {
-        try PassGraph.require(canReuse(table), subject: "ClearSky", message: "Solar elevation or atmospheric changes require a new scattering table")
+    public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(RenderingError) {
+        try RenderingError.require(canReuse(table), .parameters)
         let function = visibility == nil ? "render_clear_sky" : "render_clear_sky_masked"
         let parameters = VisualShaderParameters([camera.parameters, SIMD4(normalizedSun, max(exposure, 0)), SIMD4(colorSpace?.shaderEncoding ?? 0, 0, 0, 0)])
         try parameters.encode(function, output: output, into: &graph, inputs: [table.scattering] + [visibility].compactMap(\.self))
@@ -72,7 +72,7 @@ public struct ClearSky: Equatable, Sendable {
 
     @MainActor public func view(table: Lookup, configuration: MetalSurfaceConfiguration = .init()) -> some View {
         MetalSurface<EmptySurfaceState>(
-            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(MetalPipelineError) in try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace)
+            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(RenderingError) in try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace)
             }, configuration: configuration)
     }
 
@@ -116,7 +116,7 @@ public struct CloudLayer: Equatable, Sendable {
         self.seed = seed
     }
 
-    public func encode(to output: any MTLTexture, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8) throws(MetalPipelineError) {
+    public func encode(to output: any MTLTexture, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8) throws(RenderingError) {
         let range = SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01))
         let parameters = VisualShaderParameters([
             SIMD4(range.x, range.y, min(max(coverage, 0), 1), max(density, 0)), SIMD4(wind.x, wind.y, Float(time), max(turbulenceScale, 0.001)), SIMD4(sun, max(sunlight, 0)),
@@ -127,7 +127,7 @@ public struct CloudLayer: Equatable, Sendable {
         try parameters.encode(name, output: output, into: &graph, inputs: [history].compactMap(\.self))
     }
 
-    public func encodeQuarterSize(width: Int, height: Int, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil) throws(MetalPipelineError) -> any MTLTexture {
+    public func encodeQuarterSize(width: Int, height: Int, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil) throws(RenderingError) -> any MTLTexture {
         let session = ComputeEffectSession(device: graph.commandQueue.device)
         let output = try session.makeTexture(width: max(1, width / 4), height: max(1, height / 4), pixelFormat: .rgba16Float, label: "Volumetric cloud layer")
         try encode(to: output, at: time, into: &graph, history: history)

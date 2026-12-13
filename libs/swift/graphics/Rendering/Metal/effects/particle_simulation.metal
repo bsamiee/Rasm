@@ -5,7 +5,7 @@
 #include "graphics/shading/optics.h"
 #include "particle_flow.h"
 
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
 @testable internal import Interface
@@ -100,7 +101,7 @@ internal import Testing
         let text = "Foo foo foobar foo"
         var wholeWord = FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround])
         wholeWord.search(text)
-        expectNoDifference(wholeWord.patternError, nil)
+        #expect(wholeWord.patternError == nil)
         expectNoDifference(wholeWord.matches.count, 3)
 
         var caseSensitive = FindQuery(pattern: "Foo", options: [.caseSensitive])
@@ -109,7 +110,7 @@ internal import Testing
 
         var invalidRegex = FindQuery(pattern: "[unterminated", options: [.regularExpression])
         invalidRegex.search(text)
-        let hasPatternError = invalidRegex.patternError != nil
+        let hasPatternError = invalidRegex.patternError?.reason.is(\.invalidPattern) == true
         #expect(hasPatternError)
         #expect(invalidRegex.matches.isEmpty)
 

@@ -37,19 +37,19 @@ public struct Command: Identifiable, Sendable {
 
     public let id: CommandID
     let presentation: Presentation
-    let action: @MainActor @Sendable () async throws -> Void
+    let action: @MainActor @Sendable () async throws(any Error) -> Void
     private(set) var target: ConcurrencyExtras.AnyHashableSendable?
 
-    public init(
+    public init<Failure: Error>(
         _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
         shortcut: KeyboardShortcut? = nil, physicalShortcut: PhysicalShortcut? = nil, physicalAliases: [PhysicalShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true,
-        action: @escaping @MainActor @Sendable () async throws -> Void
+        action: @escaping @MainActor @Sendable () async throws(Failure) -> Void
     ) {
         self.id = id
         presentation = Presentation(
             title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcut: shortcut, physicalShortcut: physicalShortcut, physicalAliases: physicalAliases,
             isEnabled: isEnabled, recordsRecent: recordsRecent)
-        self.action = action
+        self.action = { () async throws(any Error) in try await action() }
     }
 
     // --- [EXECUTION]
@@ -60,7 +60,7 @@ public struct Command: Identifiable, Sendable {
         return command
     }
 
-    @MainActor @discardableResult public func perform() async throws -> Bool {
+    @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
         switch (presentation.isEnabled, Task.isCancelled) {
         case (true, false):
             try await action()

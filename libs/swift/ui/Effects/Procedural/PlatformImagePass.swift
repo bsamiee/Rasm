@@ -11,7 +11,7 @@ public enum PlatformImagePass: Sendable {
 
     public static func imagePyramid(
         source: any MTLTexture, levels: Int, session: ComputeEffectSession, into graph: inout PassGraph, reduction: PyramidReduction = .average, pixelFormat: MTLPixelFormat = .rgba16Float
-    ) throws(MetalPipelineError) -> any MTLTexture {
+    ) throws(RenderingError) -> any MTLTexture {
         let pyramid = try session.pyramid(of: Self.self, width: source.width, height: source.height, pixelFormat: pixelFormat, levels: levels, in: &graph)
         let base = pyramid.levels[0]
         try base.validateField(inputs: [source], device: graph.commandQueue.device)
@@ -27,13 +27,13 @@ public enum PlatformImagePass: Sendable {
     public static func frameInputs(
         depth: any MTLTexture, objectIDs: any MTLTexture, motion: any MTLTexture, reactive: any MTLTexture, inverseViewProjection: simd_float4x4, previousViewProjection: simd_float4x4,
         previousFromCurrent: [simd_float4x4], reactivity: [Float], into graph: inout PassGraph, currentJitterPixels: SIMD2<Float> = .zero
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try motion.validateField(inputs: [depth, objectIDs, reactive], device: device, formats: [.rg16Float, .rg32Float])
         try reactive.validateField(inputs: [depth, objectIDs], device: device, formats: [.r8Unorm, .r16Float, .r32Float])
-        try PassGraph.require(
-            previousFromCurrent.count == reactivity.count && UInt32(exactly: reactivity.count) != nil && objectIDs.pixelFormat == .r32Uint && currentJitterPixels.x.isFinite
-                && currentJitterPixels.y.isFinite, subject: "Frame inputs")
+        try RenderingError.require(objectIDs.pixelFormat == .r32Uint, .pixelFormat(objectIDs.pixelFormat))
+        try RenderingError.require(
+            previousFromCurrent.count == reactivity.count && UInt32(exactly: reactivity.count) != nil && currentJitterPixels.x.isFinite && currentJitterPixels.y.isFinite, .parameters)
         let inverse = try graph.scratch.allocate(inverseViewProjection).binding
         let previous = try graph.scratch.allocate(previousViewProjection).binding
         let transforms = try graph.scratch.allocate((previousFromCurrent.isEmpty ? [matrix_identity_float4x4] : previousFromCurrent).span).binding
@@ -50,12 +50,12 @@ public enum PlatformImagePass: Sendable {
     public static func temporalUpscale(
         _ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler, objectIDs: any MTLTexture, unjitteredInverseViewProjection: simd_float4x4, previousUnjitteredViewProjection: simd_float4x4,
         previousFromCurrent: [simd_float4x4], reactivity: [Float], into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let reactive: any MTLTexture =
             switch frame.reactiveMask {
             case let reactive? where !frame.motionIncludesJitter && frame.motionScale == SIMD2(repeating: 1) && frame.motion.width == frame.color.width && frame.motion.height == frame.color.height:
                 reactive
-            default: throw .init(subject: "Frame inputs", reason: .invalidPassUsage("Scene reprojection requires a reactive mask and unjittered motion in input pixels"))
+            default: throw .init(.unmet(.parameters))
             }
         try frame.color.validateField(inputs: [frame.motion, reactive], device: graph.commandQueue.device)
         try frameInputs(
@@ -69,13 +69,13 @@ public enum PlatformImagePass: Sendable {
     public static func bounceLight(
         lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
         positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try destination.validateField(inputs: [lighting, position, normals, motion], device: graph.commandQueue.device)
-        try PassGraph.require(
-            [radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, subject: "Bounce light")
+        try RenderingError.require(
+            [radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, .parameters)
         let width = destination.width
         let height = destination.height
-        let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { () throws(MetalPipelineError) in
+        let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { () throws(RenderingError) in
             BounceHistory(
                 previous: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
                 position: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
@@ -108,13 +108,12 @@ public enum PlatformImagePass: Sendable {
 
     public static func learnedTone(
         source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], into graph: inout PassGraph, grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
-        try PassGraph.require(
-            weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1 && UInt64(grid.y) * UInt64(grid.z) <= UInt64(Int.max),
-            subject: "Learned tone")
+        try RenderingError.require(
+            weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1 && UInt64(grid.y) * UInt64(grid.z) <= UInt64(Int.max), .parameters)
         let allocator = ComputeEffectSession(device: device)
         let height = Int(grid.y) * Int(grid.z)
         let gain = try allocator.makeTexture(width: Int(grid.x), height: height, pixelFormat: .rgba16Float, label: "Tone.Gain")

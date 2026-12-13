@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Files
@@ -10,7 +11,7 @@ internal import TestingSupport
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func collectLines(
-    from batches: inout some AsyncIteratorProtocol<(lines: [LogLine], failures: [DiagnosticError]), Never>, until required: Set<String>, collected: consuming [LogLine] = [],
+    from batches: inout some AsyncIteratorProtocol<(lines: [LogLine], failures: [HostingError]), Never>, until required: Set<String>, collected: consuming [LogLine] = [],
     isolation: isolated (any Actor)? = #isolation
 ) async -> [LogLine] {
     switch await batches.next(isolation: isolation) {
@@ -144,11 +145,13 @@ private func collectLines(
 
     @Test func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() {
         let invalid = FileDescriptor(rawValue: -1)
-        let closeFailure = #expect(throws: Errno.self) { try invalid.closing { 42 } }
-        expectNoDifference(closeFailure, .badFileDescriptor)
+        let mapClose = { (code: Errno) in FileError(.system(code, at: nil)) }
+        let closeFailure = #expect(throws: FileError.self) { try invalid.closing(after: { () throws(FileError) in 42 }, mapClose: mapClose, combine: FileError.combined) }
+        expectNoDifference(closeFailure?.reason[case: \.system]?.0, .badFileDescriptor)
 
-        let combined = #expect(throws: AggregateError<any Error>.self) { try invalid.closing { () throws(Errno) in throw .ioError } }
-        expectNoDifference(combined?.first as? Errno, .ioError)
-        expectNoDifference(combined?.remaining.compactMap { error in error as? Errno }, [.badFileDescriptor])
+        let combined = #expect(throws: FileError.self) {
+            try invalid.closing(after: { () throws(FileError) in throw FileError(.system(.ioError, at: nil)) }, mapClose: mapClose, combine: FileError.combined)
+        }
+        expectNoDifference(combined?.reason[case: \.aggregate]?.errors.compactMap { error in error.reason[case: \.system]?.0 }, [.ioError, .badFileDescriptor])
     }
 }

@@ -154,10 +154,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
             let replacement = try LockScreenSpace(level: level)
             let windows = managedPanels.allObjects.filter(\.isVisible)
             let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
-            let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(subject: "Lock-screen space \(replacement.spaceID), panels \(ids)", reason: .refused)
+            let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(.refused)
             _ = try rejected.map { error throws(WindowServerError) in
-                let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(subject: "Restore previous panel membership", reason: .refused) : nil
-                throw rollback.map { failure in .init(subject: "Lock-screen panel binding", reason: .attempts([error, failure])) } ?? error
+                let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(.refused) : nil
+                throw rollback.map { failure in .init(.attempts([error, failure])) } ?? error
             }
             lockScreen = consume replacement
         case _?: break
@@ -185,7 +185,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     private func bindingFailure(for window: NSWindow) -> WindowServerError? {
         switch (lockScreen?.spaceID, window.windowNumber) {
-        case (let space?, 1...) where lockScreen?.bind(window) == false: .init(subject: "Lock-screen space \(space), panel \(window.windowNumber)", reason: .refused)
+        case (let space?, 1...) where lockScreen?.bind(window) == false: .init(.refused)
         default: nil
         }
     }

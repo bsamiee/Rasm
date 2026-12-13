@@ -82,19 +82,14 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
     const auto mapped = [&](const float3 light) -> float3 {
         constexpr Tone_curve_parameters channelwise = {.preserve_hue = 0.0F};
         constexpr float white_nits = 203.0F;
-        switch (Tone_curve(uniforms.mode)) {
-        case Tone_curve::aces:
-            return aces_fitted_applied(metal::max(light, 0.0F));
-        case Tone_curve::pbr_neutral:
-            return pbr_neutral_applied(metal::max(light, 0.0F));
-        case Tone_curve::reinhard:
-            return tone_curve_reinhard_applied(light, channelwise);
-        case Tone_curve::filmic:
-            return tone_curve_hable_applied(metal::max(light, 0.0F), {.statistic = {}, .tone_curve = channelwise, .white = 11.2F, .a = 0.15F, .b = 0.5F, .c = 0.1F, .d = 0.2F, .e = 0.02F, .f = 0.3F});
-        case Tone_curve::bt2390:
-            return eetf_applied(light, {.source = 1000.0F, .peak = white_nits, .black = 0.0F, .knee_offset = 0.5F, .signal = {.white = white_nits, .peak = white_nits}});
-        }
-        return light;
+        const Tone_curve curve = Tone_curve(uniforms.mode);
+        return curve == Tone_curve::aces          ? aces_fitted_applied(metal::max(light, 0.0F))
+               : curve == Tone_curve::pbr_neutral ? pbr_neutral_applied(metal::max(light, 0.0F))
+               : curve == Tone_curve::reinhard    ? tone_curve_reinhard_applied(light, channelwise)
+               : curve == Tone_curve::filmic
+                   ? tone_curve_hable_applied(metal::max(light, 0.0F), {.statistic = {}, .tone_curve = channelwise, .white = 11.2F, .a = 0.15F, .b = 0.5F, .c = 0.1F, .d = 0.2F, .e = 0.02F, .f = 0.3F})
+               : curve == Tone_curve::bt2390 ? eetf_applied(light, {.source = 1000.0F, .peak = white_nits, .black = 0.0F, .knee_offset = 0.5F, .signal = {.white = white_nits, .peak = white_nits}})
+                                             : light;
     };
     return map_straight(color, [&](const half3 rgb) {
         const bool encoded = uniforms.flags == 0U;

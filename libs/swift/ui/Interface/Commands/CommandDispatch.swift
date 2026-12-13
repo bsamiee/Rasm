@@ -207,7 +207,7 @@ extension EnvironmentValues {
 
     fileprivate func submitFromWindow(_ id: CommandID) -> Bool { allowsWindowRoute(id) && submit(id) }
 
-    @discardableResult func submit(_ id: CommandID, after ready: (@MainActor () async throws -> Void)? = nil) -> Bool {
+    @discardableResult func submit(_ id: CommandID, after ready: (@MainActor () async throws(any Error) -> Void)? = nil) -> Bool {
         switch (canSubmit(id), routes[id]) {
         case (true, let route?):
             let key = ExecutionKey(source: route.source, id: id)

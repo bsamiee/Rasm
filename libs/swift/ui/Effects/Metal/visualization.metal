@@ -46,7 +46,7 @@ static inline auto reveal_slot(const device float* const slots, const int column
             const auto tap = [&](const float step) {
                 const float shifted = offset + step;
                 const float v = axes.y + shifted;
-                return v >= span.x && v < span.y ? layer.sample(position + transverse * shifted) : half4(0.0h);
+                return v >= span.x && v < span.y ? layer.sample(position + transverse * shifted) : half4(0.0H);
             };
             return glyph_reveal_sample<half>(tap, radius) * half(glyph_reveal_opacity(local, eased, timing.w * styling.w));
         };
@@ -59,6 +59,12 @@ static inline auto reveal_slot(const device float* const slots, const int column
     const float2 transverse = controls.w > 0.5F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
     const auto tap = [&](const float step) { return layer.sample(position + transverse * step); };
     return glyph_reveal_sample<half>(tap, controls.y) * half(glyph_reveal_opacity(position, controls.x, controls.z));
+}
+
+static inline auto ramped(const device half4* const colors, const int count, const float level) -> half4 {
+    const float ramp = level * float(count - 1);
+    const int lo = int(floor(ramp));
+    return count > 0 ? mix(colors[lo], colors[min(lo + 1, count - 1)], half(fract(ramp))) : half4(0.0H);
 }
 
 static inline auto gauge_arc(const float2 local, const float distance, const float angle, const float start, const float radius, const float sweep, const float half_width) -> float {
@@ -95,9 +101,7 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
     const float seam = min(0.25F, (half_width + band) / max(2.0F * M_PI_F * radius, band));
     const float phase = first >= 1.0F ? mix(1.0F, angle, smoothstep(0.0F, seam, angle)) : angle > first && angle > 0.5F ? 0.0F : min(angle, first);
     const float progress = (inner_distance < outer_distance && second > 0.0F ? 1.0F + min(angle, second) : phase) / max(1.0F, ring.x);
-    const float ramp = saturate(progress) * float(count - 1);
-    const int lo = int(floor(ramp));
-    const half4 tint = count > 0 ? mix(colors[lo], colors[min(lo + 1, count - 1)], half(fract(ramp))) : half4(0.0h);
+    const half4 tint = ramped(colors, count, saturate(progress));
     const float active_distance = min(first > 0.0F ? outer_distance : INFINITY, second > 0.0F ? inner_distance : INFINITY);
     const half glow = half(decorations.z > 0.0F ? exp2(-3.0F * max(0.0F, active_distance) / decorations.z) * ring.w : 0.0F);
     const half4 base = track * half(sdf_aa_fill(abs(distance - radius) - half_width, band) * (second > 0.0F ? 0.7F : 1.0F));
@@ -130,9 +134,7 @@ static inline auto gauge_arc(const float2 local, const float distance, const flo
         const auto second = [&](const float2 shift) { return float4(reference.sample(lookup, other + shift * texel)); };
         const float2 measure = compare_magnitude(first, second, int(traits >> 3U), true);
         const float energy = saturate((measure.x - style.z) * style.w);
-        const float ramp = (mode == 3U ? 0.5F + copysign(0.5F * energy, measure.y) : energy) * float(count - 1);
-        const int lo = int(floor(ramp));
-        return count > 0 ? mix(colors[lo], colors[min(lo + 1, count - 1)], half(fract(ramp))) : half4(0.0h);
+        return ramped(colors, count, mode == 3U ? 0.5F + copysign(0.5F * energy, measure.y) : energy);
     };
     const bool vertical = (traits & 4U) != 0U;
     const float distance = (vertical ? at.y : at.x) - style.x;

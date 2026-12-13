@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import Encoding
 public import Foundation
 public import Tagged
 
@@ -15,9 +16,8 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
 
     // --- [CODING]
 
-    public init(from decoder: any Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        let name = try value.decode(String.self)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let name = try DecodingError.converting(at: decoder.codingPath) { try decoder.singleValueContainer().decode(String.self) }
         self =
             switch (Self(rawValue: name), name) {
             case (let direction?, _): direction
@@ -25,7 +25,7 @@ public enum DisplayDirection: String, Hashable, Codable, Sendable, CaseIterable 
             case (nil, "maxX"): .right
             case (nil, "minY"): .up
             case (nil, "maxY"): .down
-            case (nil, _): throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown display direction \(name)")
+            case (nil, _): throw .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown display direction \(name)"))
             }
     }
 

@@ -32,25 +32,22 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
     // --- [OPERATIONS]
 
     public func load() throws(FileError) -> [Entry] {
-        try FileError.catching(subject: url.path(percentEncoded: false)) {
-            switch FilePath(url) {
-            case nil: throw Errno.invalidArgument
-            case .some: return try url.ifPresent { try Data(contentsOf: url) }.map { data in try decoder.decode([Entry].self, from: data) } ?? []
-            }
+        switch FilePath(url) {
+        case nil: throw FileError(.invalidPath(url))
+        case .some:
+            try FileError.catching { try url.ifPresent { try Data(contentsOf: url) }.map { data in try decoder.decode([Entry].self, from: data) } ?? [] }
         }
     }
 
     public func save(_ entries: [Entry]) throws(FileError) {
-        let encoded = try FileError.catching(subject: url.path(percentEncoded: false)) { try encoder.encode(entries) }
+        let encoded = try FileError.catching(as: FileError.Reason.encoding) { () throws(Swift.EncodingError) in try Swift.EncodingError.converting(entries, at: []) { try encoder.encode(entries) } }
         try url.writeAtomically(encoded, permissions: permissions, durability: durability)
     }
 
     public func remove() throws(FileError) {
-        _ = try FileError.ifPresent(url) {
-            switch FilePath(url) {
-            case nil: throw Errno.invalidArgument
-            case let file?: _ = try fileCall { unsafe file.withPlatformString { path in unsafe unlink(path) } }
-            }
+        switch FilePath(url) {
+        case nil: throw FileError(.invalidPath(url))
+        case let file?: _ = try FileError.catching(as: FileError.system(file)) { () throws(Errno) in try url.ifPresent { () throws(Errno) in try fileCall { unsafe file.withPlatformString { path in unsafe unlink(path) } } } }
         }
     }
 }

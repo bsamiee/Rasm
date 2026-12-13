@@ -43,6 +43,39 @@ private enum DebugInformation: String, MetalSetting {
     }
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+private enum CompilerError: LocalizedError {
+    case file(CocoaError)
+    case tool(SubprocessError)
+    case manifest(EncodingError)
+
+    var errorDescription: String? {
+        switch self {
+        case .file(let error): error.localizedDescription
+        case .tool(let error): error.localizedDescription
+        case .manifest(let error): error.localizedDescription
+        }
+    }
+
+    static func classifying(_ error: any Error) -> Self {
+        switch error {
+        case let failure as CocoaError: .file(failure)
+        case let failure as SubprocessError: .tool(failure)
+        case let failure as EncodingError: .manifest(failure)
+        default: .file(CocoaError(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error]))
+        }
+    }
+
+    static func catching<Value>(_ body: () throws(any Error) -> Value) throws(Self) -> Value {
+        do { return try body() } catch { throw classifying(error) }
+    }
+
+    static func catching<Value>(_ body: () async throws(any Error) -> Value) async throws(Self) -> Value {
+        do { return try await body() } catch { throw classifying(error) }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct Library: Codable, Equatable, Sendable {
@@ -89,21 +122,18 @@ private struct Library: Codable, Equatable, Sendable {
         }
     }
 
-    private func build() async throws -> Bool {
+    private func build() async throws(CompilerError) -> Bool {
         let manager = FileManager.default
-        try manager.createDirectory(at: cache, withIntermediateDirectories: true)
+        try CompilerError.catching { try manager.createDirectory(at: cache, withIntermediateDirectories: true) }
         let manifest = cache.appending(component: "Library.plist")
         let previous = try? PropertyListDecoder().decode(Library.self, from: Data(contentsOf: manifest))
         let declared = Set(configuration + sources + headers)
         let tracked = Set(previous?.objects.values.flatMap(\.headers) ?? [])
         let paths = declared.union(tracked.filter(manager.fileExists(atPath:)))
         let inputs = try fingerprints(paths)
-        async let compiler = invoke(["metal", "--version"])
-        async let sdk = invoke(["--show-sdk-build-version"])
-        async let resources = invoke(["metal", "-print-resource-dir"])
         let driver = try digest(Bundle.main.executableURL ?? URL(filePath: CommandLine.arguments[0]))
-        let tools = try await [compiler, sdk, resources]
-        try FileHandle.standardError.write(contentsOf: Data(tools.map(\.diagnostics).joined().utf8))
+        let tools = try await [["metal", "--version"], ["--show-sdk-build-version"], ["metal", "-print-resource-dir"]].concurrentMap { arguments async throws(CompilerError) in try await invoke(arguments) }
+        try emit(tools.map(\.diagnostics).joined())
         let version: String
         let build: String
         let root: String
@@ -131,9 +161,9 @@ private struct Library: Codable, Equatable, Sendable {
         default: unchanged = Set(candidates)
         }
         let pending = cache.appending(component: UUID().uuidString, directoryHint: .isDirectory)
-        try manager.createDirectory(at: pending, withIntermediateDirectories: false)
+        try CompilerError.catching { try manager.createDirectory(at: pending, withIntermediateDirectories: false) }
         defer { try? manager.removeItem(at: pending) }
-        let objects = try await sources.concurrentMap { source -> (object: Library.Object?, diagnostics: String) in
+        let objects = try await sources.concurrentMap { source async throws(CompilerError) -> (object: Library.Object?, diagnostics: String) in
             switch reusable[source] {
             case let object?
             where unchanged.contains(source) && changed.isDisjoint(with: object.headers) && FileManager.default.fileExists(atPath: file(object.id, in: cache).path(percentEncoded: false)):
@@ -145,7 +175,7 @@ private struct Library: Codable, Equatable, Sendable {
                 return (result.output.map { Library.Object(id: id, headers: dependencies($0[...], excluding: root)) }, result.diagnostics)
             }
         }
-        try FileHandle.standardError.write(contentsOf: Data(objects.map(\.diagnostics).joined().utf8))
+        try emit(objects.map(\.diagnostics).joined())
         let compiled = objects.compactMap(\.object)
         switch compiled.count {
         case sources.count: break
@@ -161,23 +191,25 @@ private struct Library: Codable, Equatable, Sendable {
             let binaries = zip(sources, compiled).map { source, object in file(object.id, in: reusable[source]?.id == object.id ? cache : pending) }
             let target = pending.appending(component: output.lastPathComponent)
             let linked = try await invoke(["metal"] + options + binaries.map { $0.path(percentEncoded: false) } + ["-o", target.path(percentEncoded: false)])
-            try FileHandle.standardError.write(contentsOf: Data(linked.diagnostics.utf8))
+            try emit(linked.diagnostics)
             switch linked.output {
             case nil: return false
             case .some: break
             }
-            let library = try Data(contentsOf: target, options: .mappedIfSafe)
-            try binaries.filter { $0.deletingLastPathComponent() == pending }.forEach { try manager.moveItem(at: $0, to: cache.appending(component: $0.lastPathComponent)) }
-            try library.write(to: output, options: .atomic)
-            signature = Data(SHA256.hash(data: library))
+            signature = try CompilerError.catching {
+                let library = try Data(contentsOf: target, options: .mappedIfSafe)
+                try binaries.filter { $0.deletingLastPathComponent() == pending }.forEach { try manager.moveItem(at: $0, to: cache.appending(component: $0.lastPathComponent)) }
+                try library.write(to: output, options: .atomic)
+                return Data(SHA256.hash(data: library))
+            }
         }
         let state = Library(driver: driver, invocation: invocation, inputs: captured, objects: members, output: signature)
         switch previous {
         case state: break
-        default: try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic)
+        default: try CompilerError.catching { try PropertyListEncoder().encode(state).write(to: manifest, options: .atomic) }
         }
         let used = Set(compiled.map { file($0.id, in: cache).lastPathComponent })
-        try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { $0.pathExtension == "air" && !used.contains($0.lastPathComponent) }.forEach(manager.removeItem(at:))
+        try CompilerError.catching { try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).filter { $0.pathExtension == "air" && !used.contains($0.lastPathComponent) }.forEach(manager.removeItem(at:)) }
         return true
     }
 
@@ -189,16 +221,20 @@ private struct Library: Codable, Equatable, Sendable {
             })
     }
 
-    private func fingerprints(_ paths: Set<String>, reusing inputs: [String: Data] = [:]) throws -> [String: Data] {
-        try Dictionary(uniqueKeysWithValues: paths.map { path in (path, try inputs[path] ?? digest(URL(filePath: path))) })
+    private func fingerprints(_ paths: Set<String>, reusing inputs: [String: Data] = [:]) throws(CompilerError) -> [String: Data] {
+        try Dictionary(uniqueKeysWithValues: paths.map { path throws(CompilerError) in (path, try inputs[path] ?? digest(URL(filePath: path))) })
     }
 
-    private func digest(_ url: URL) throws -> Data { try Data(SHA256.hash(data: Data(contentsOf: url, options: .mappedIfSafe))) }
+    private func digest(_ url: URL) throws(CompilerError) -> Data { try CompilerError.catching { Data(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))) } }
 
-    private func invoke(_ arguments: [String]) async throws -> (output: String?, diagnostics: String) {
-        let result = try await Subprocess.run(
-            .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), workingDirectory: .init(directory.path(percentEncoded: false)), output: .string(limit: .max),
-            error: .string(limit: .max))
+    private func emit(_ diagnostics: String) throws(CompilerError) { try CompilerError.catching { try FileHandle.standardError.write(contentsOf: Data(diagnostics.utf8)) } }
+
+    private func invoke(_ arguments: [String]) async throws(CompilerError) -> (output: String?, diagnostics: String) {
+        let result = try await CompilerError.catching {
+            try await Subprocess.run(
+                .name("xcrun"), arguments: Arguments(["--sdk", "macosx"] + arguments), workingDirectory: .init(directory.path(percentEncoded: false)), output: .string(limit: .max),
+                error: .string(limit: .max))
+        }
         return (result.terminationStatus.isSuccess ? result.standardOutput : nil, result.standardError)
     }
 }

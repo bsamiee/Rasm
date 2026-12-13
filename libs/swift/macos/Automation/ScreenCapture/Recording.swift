@@ -67,12 +67,14 @@ public enum Recording: Sendable {
         public let screenshot: Capture
         let markers: [Marker]
 
-        public func encode(to encoder: any Encoder) throws {
+        public func encode(to encoder: any Encoder) throws(EncodingError) {
             try screenshot.encode(to: encoder)
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(at, forKey: .at)
-            try fields.encodeIfPresent(changed, forKey: .changed)
-            try fields.encode(markers, forKey: .markers)
+            try EncodingError.converting(self, at: encoder.codingPath) {
+                var fields = encoder.container(keyedBy: CodingKeys.self)
+                try fields.encode(at, forKey: .at)
+                try fields.encodeIfPresent(changed, forKey: .changed)
+                try fields.encode(markers, forKey: .markers)
+            }
         }
     }
 }
@@ -113,7 +115,6 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     private let stopped = AsyncStream<AutomationError>.makeStream(bufferingPolicy: .bufferingOldest(1))
     private let state = Mutex(State())
     private let receiver: StreamedWindowFrame.Receiver
-    private let subject: String
 
     var arrivals: some AsyncSequence<Arrival, Never> { updates.stream.compactMap { [self] _ in state.withLock { held in held.arrival.take() } } }
 
@@ -130,10 +131,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
 
     // --- [LIFETIME]
 
-    init(scope: StreamedWindowFrame.Scope, subject: String) {
-        receiver = StreamedWindowFrame.Receiver(scope: scope)
-        self.subject = subject
-    }
+    init(scope: StreamedWindowFrame.Scope) { receiver = StreamedWindowFrame.Receiver(scope: scope) }
 
     func mark(_ marker: Recording.KeyFrame.Marker) {
         state.withLock { held in
@@ -182,9 +180,7 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
         }
     }
 
-    func stream(_: SCStream, didStopWithError error: any Error) {
-        finishFrames(failing: (error as? SCStreamError)?.code == .userStopped ? .init(subject: subject, reason: .cancelled) : AutomationError(subject: subject, error))
-    }
+    func stream(_: SCStream, didStopWithError error: any Error) { finishFrames(failing: AutomationError(Self.reason(stopping: error))) }
 
     func recordingOutputDidStartRecording(_: SCRecordingOutput) { recordingStarted.store(true, ordering: .releasing) }
 
@@ -194,10 +190,17 @@ private final class CaptureStreamDelegate: NSObject, SCStreamDelegate, SCStreamO
     }
 
     func recordingOutput(_: SCRecordingOutput, didFailWithError error: any Error) {
-        let failure = AutomationError(subject: subject, error)
+        let failure = AutomationError(.foundation(error as NSError))
         finishFrames(failing: failure)
         recordingDone.continuation.yield(.failure(failure))
         recordingDone.continuation.finish()
+    }
+
+    static func reason(stopping error: any Error) -> AutomationError.Reason {
+        switch error {
+        case SCStreamError.userStopped: .cancelled
+        default: .foundation(error as NSError)
+        }
     }
 
     private func publish(_ frame: StreamedWindowFrame) {
@@ -225,7 +228,7 @@ private struct RecordedFrame: Sendable {
     let bounds: CGRect
     let changed: CGRect?
 
-    init(_ sample: CaptureStreamDelegate.Sample, subject: String) throws(AutomationError) {
+    init(_ sample: CaptureStreamDelegate.Sample) throws(AutomationError) {
         let space = sample.image.colorSpace.flatMap { space in space.model == .rgb && space.supportsOutput ? space : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)
         switch CapturePlan.imageContext.createCGImage(sample.image, from: sample.image.extent, format: .RGBA8, colorSpace: space, deferred: false) {
         case let image?:
@@ -233,7 +236,7 @@ private struct RecordedFrame: Sendable {
             at = sample.at
             bounds = sample.bounds
             changed = sample.changed.intersection(sample.bounds)
-        case nil: throw .init(subject: subject, reason: .absent)
+        case nil: throw .init(.absent)
         }
     }
 
@@ -248,7 +251,7 @@ private struct Selection: Sendable {
     var pending: CaptureStreamDelegate.Sample?
     var markers: [Recording.KeyFrame.Marker] = []
 
-    mutating func take(_ arrival: CaptureStreamDelegate.Arrival, subject: String) throws(AutomationError) {
+    mutating func take(_ arrival: CaptureStreamDelegate.Arrival) throws(AutomationError) {
         switch arrival.sample {
         case var sample?:
             sample.changed = sample.changed.union(pending?.changed ?? .null).intersection(sample.bounds)
@@ -256,11 +259,11 @@ private struct Selection: Sendable {
         case nil: break
         }
         let settled = arrival.settled ? pending.take() : nil
-        try retain(settled, subject: subject)
+        try retain(settled)
     }
 
-    mutating func retain(_ sample: CaptureStreamDelegate.Sample?, subject: String) throws(AutomationError) {
-        switch try sample.map({ sample throws(AutomationError) in try RecordedFrame(sample, subject: subject) }) {
+    mutating func retain(_ sample: CaptureStreamDelegate.Sample?) throws(AutomationError) {
+        switch try sample.map(RecordedFrame.init) {
         case nil: break
         case let frame? where kept.count < limit: kept.append(frame)
         case let frame?:
@@ -305,8 +308,8 @@ extension ApplicationSession {
         let documents = self.documents()
         let recorded = await Result { () async throws(AutomationError) in
             try requireOpen()
-            try LoginSession.require("recording")
-            return try await Capture.granted("record of \(instance.displayName)") { () async throws(AutomationError) in
+            try LoginSession.require()
+            return try await Capture.granted { () async throws(AutomationError) in
                 try await presenting(options.source[case: \.element].map { ref in [ref] } ?? []) { _ async throws(AutomationError) -> Result<Selection, AutomationError> in
                     await Result { () async throws(AutomationError) -> Selection in
                         let requested = options.source[case: \.windows].map { numbers in Array(numbers.uniqued()) }
@@ -317,20 +320,19 @@ extension ApplicationSession {
                             case .some: []
                             case nil: try await capturePlan(options.source, showing: false, content: content).map { plan throws(AutomationError) in try plan.get() }
                             }
-                        let names = requested.map { numbers in numbers.map { number in "window \(number)" } } ?? plans.map(\.subject)
-                        let subject = "\(SCStream.self) of \(names.formatted(.list(type: .and)))"
                         let windows = requested ?? Array(plans.flatMap(\.windows).uniqued())
+                        let label = "\(SCStream.self) of \(windows.map { number in "window \(number)" }.formatted(.list(type: .and)))"
                         let wanted = Set(windows)
                         let selected = content.windows.filter { window in wanted.contains(window.windowID) && window.owningApplication?.processID == pid }
                         let area = (requested == nil ? plans.map(\.frame) : selected.map(\.frame)).reduce(CGRect.null) { joint, frame in joint.union(frame) }
                         let displays = content.displays.filter { display in display.frame.intersects(area) }
                         let (filter, scope, origin): (SCContentFilter, StreamedWindowFrame.Scope, CGPoint?) =
                             switch (selected.first, selected.count == wanted.count, independent, displays.first, displays.count) {
-                            case (nil, _, _, _, _), (_, false, _, _, _): throw .init(subject: subject, reason: .absent)
+                            case (nil, _, _, _, _), (_, false, _, _, _): throw .init(.absent)
                             case (let window?, true, true, _, _): (SCContentFilter(desktopIndependentWindow: window), .window(window.windowID, initialBounds: window.frame), nil)
-                            case (_, true, false, nil, _): throw .init(subject: subject, reason: .outsideDisplays)
+                            case (_, true, false, nil, _): throw .init(.outsideDisplays)
                             case (_, true, false, let display?, 1): (SCContentFilter(display: display, including: selected), .region(area.intersection(display.frame)), display.frame.origin)
-                            case (_, true, false, .some, _): throw .init(subject: subject, reason: .spansDisplays)
+                            case (_, true, false, .some, _): throw .init(.spansDisplays)
                             }
                         let shown = scope.bounds(for: nil)
                         let size = fittedPixelSize(for: shown, at: CGFloat(filter.pointPixelScale), longestSide: options.longestSide?.rawValue)
@@ -345,7 +347,7 @@ extension ApplicationSession {
                             configuration.ignoreShadowsDisplay = true
                         case nil: configuration.ignoreShadowsSingleWindow = true
                         }
-                        let output = CaptureStreamDelegate(scope: scope, subject: subject)
+                        let output = CaptureStreamDelegate(scope: scope)
                         let recorder = try options.movie.map { url throws(AutomationError) in
                             let file = SCRecordingOutputConfiguration()
                             let type = UTType(filenameExtension: url.pathExtension)
@@ -354,32 +356,34 @@ extension ApplicationSession {
                                 switch file.availableOutputFileTypes.first(where: { available in UTType(available.rawValue) == type }) {
                                 case let available?: available
                                 case nil:
-                                    throw .init(
-                                        file: url, reason: .noEncoder(extensions: file.availableOutputFileTypes.compactMap { available in UTType(available.rawValue)?.preferredFilenameExtension }))
+                                    throw .init(.noEncoder(url, extensions: file.availableOutputFileTypes.compactMap { available in UTType(available.rawValue)?.preferredFilenameExtension }))
                                 }
                             return SCRecordingOutput(configuration: file, delegate: output)
                         }
                         return try await SCStream(filter: filter, configuration: configuration, delegate: output).capturing(
-                            output, recording: recorder, within: policy.messagingTimeout * 2, subject: subject
+                            output, recording: recorder, within: policy.messagingTimeout * 2, label: label
                         ) { opening async throws(AutomationError) -> Selection in
                             try await Task.race(
                                 { () async throws(AutomationError) -> Selection in
-                                    try AutomationError.catching(subject: subject, Task.checkCancellation)
+                                    try AutomationError.checkCancellation()
                                     let events = self.live.stream().compactMap(\.event).filter(\.isPushed)
                                     async let _ = events.forEach { event in output.mark(.event(event)) }
                                     async let selected = Result { () async throws(AutomationError) -> Selection in
                                         let first = RecordedFrame(image: opening.image, at: opening.at, bounds: opening.bounds, changed: nil)
                                         let initial = Selection(windows: windows, document: windows.firstNonNil { documents[$0] }, limit: options.keyFrameLimit.rawValue, kept: [first])
-                                        do throws(AutomationError) {
-                                            return try await AutomationError.catching {
-                                                try await output.arrivals.reduce(into: initial) { selection, arrival in try selection.take(arrival, subject: subject) }
+                                        let folded = await output.arrivals.reduce(into: Result<Selection, AutomationError>.success(initial)) { held, arrival in
+                                            held = held.flatMap { selection in
+                                                Result { () throws(AutomationError) -> Selection in
+                                                    var next = selection
+                                                    try next.take(arrival)
+                                                    return next
+                                                }
                                             }
-                                        } catch {
-                                            output.finishFrames(failing: error)
-                                            throw error
+                                            _ = held.error.map { failure in output.finishFrames(failing: failure) }
                                         }
+                                        return try folded.get()
                                     }
-                                    try AutomationError.catching(subject: subject, Task.checkCancellation)
+                                    try AutomationError.checkCancellation()
                                     let outcome = await Result { () async throws(AutomationError) -> Value in
                                         try await run { [weak receiver = output] index in receiver?.mark(.step(index: index, at: .now)) }
                                     }
@@ -388,7 +392,7 @@ extension ApplicationSession {
                                     var selection = try await selected.get()
                                     selection.markers = output.markers
                                     let pending = selection.pending.take()
-                                    try selection.retain(pending, subject: subject)
+                                    try selection.retain(pending)
                                     return selection
                                 }, until: { await output.waitForFailure().map(Result.failure) })
                         }
@@ -409,10 +413,10 @@ extension ApplicationSession {
             }
         let value: Result<Value, AutomationError> =
             switch (attempted, frames) {
-            case (.failure(let failure), .failure(let streamFailure)): .failure(.init(subject: "recording", reason: .attempts([failure, streamFailure])))
+            case (.failure(let failure), .failure(let streamFailure)): .failure(.init(.attempts([failure, streamFailure])))
             case (let outcome?, _): outcome
             case (nil, .failure(let failure)): .failure(failure)
-            case (nil, .success): .failure(.init(subject: "recording", reason: .absent))
+            case (nil, .success): .failure(.init(.absent))
             }
         return (value, frames, restored)
     }
@@ -420,32 +424,28 @@ extension ApplicationSession {
 
 extension SCStream {
     fileprivate func capturing<Value: Sendable>(
-        _ output: CaptureStreamDelegate, recording recorder: SCRecordingOutput?, within bound: Duration, subject: String, _ body: @Sendable (RecordedFrame) async throws(AutomationError) -> Value
+        _ output: CaptureStreamDelegate, recording recorder: SCRecordingOutput?, within bound: Duration, label: String, _ body: @Sendable (RecordedFrame) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> Value {
-        let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: subject)
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: label)
         defer { ProcessInfo.processInfo.endActivity(activity) }
-        let expired = AutomationError(subject: subject, reason: .unanswered)
-        let cancelled = AutomationError(subject: subject, reason: .cancelled)
+        let expired = AutomationError(.unanswered)
+        let cancelled = AutomationError(.cancelled)
         let attached = Result { () throws(AutomationError) in
-            try AutomationError.catching(subject: subject) {
-                try Task.checkCancellation()
-                try addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: subject, qos: .userInteractive))
-            }
+            try AutomationError.checkCancellation()
+            try AutomationError.foundation { try addStreamOutput(output, type: .screen, sampleHandlerQueue: DispatchQueue(label: label, qos: .userInteractive)) }
         }
-        let recording = attached.flatMap { _ in Result { () throws(AutomationError) in try AutomationError.catching(subject: subject) { try recorder.map(addRecordingOutput) } } }
+        let recording = attached.flatMap { _ in Result { () throws(AutomationError) in try AutomationError.foundation { try recorder.map(addRecordingOutput) } } }
         let started = await Result { () async throws(AutomationError) in
             _ = try recording.get()
-            try await AutomationError.catching(subject: subject) {
-                try Task.checkCancellation()
-                try await startCapture()
-            }
+            try AutomationError.checkCancellation()
+            try await AutomationError.foundation { try await startCapture() }
         }
         let ran = await Result { () async throws(AutomationError) -> Value? in
             try started.get()
-            try AutomationError.catching(subject: subject, Task.checkCancellation)
+            try AutomationError.checkCancellation()
             let opening = try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) -> RecordedFrame? in
                 switch await output.arrivals.compactMap(\.sample).first(where: { _ in true }) {
-                case let sample?: try RecordedFrame(sample, subject: subject)
+                case let sample?: try RecordedFrame(sample)
                 case nil: nil
                 }
             }
@@ -462,26 +462,26 @@ extension SCStream {
             let stopped =
                 wasCapturing
                 ? await Result { () async throws(AutomationError) in
-                    try await AutomationError.catching(subject: subject) {
-                        do { try await self.stopCapture() } catch let error as SCStreamError where error.code == .attemptToStopStreamState && !self.isCapturing {}
+                    try await AutomationError.foundation {
+                        do { try await self.stopCapture() } catch SCStreamError.attemptToStopStreamState where !self.isCapturing {}
                     }
                 }.error : nil
             let began = started.error == nil || output.recordingStarted.load(ordering: .acquiring)
             let stillAttached = (stopped != nil && isCapturing || !wasCapturing && !began) ? recorded : nil
-            let removed = stillAttached.flatMap { recorder in Result { () throws(AutomationError) in try AutomationError.catching(subject: subject) { try self.removeRecordingOutput(recorder) } }.error
+            let removed = stillAttached.flatMap { recorder in Result { () throws(AutomationError) in try AutomationError.foundation { try self.removeRecordingOutput(recorder) } }.error
             }
             let finished =
                 recorded != nil && began
                 ? await Result { () async throws(AutomationError) in
                     try await Task.withTimeout(bound, expired: expired) { () async throws(AutomationError) in try (await output.recordingDone.stream.first { _ in true } ?? .failure(cancelled)).get() }
                 }.error : nil
-            let detached = attached.flatMap { _ in Result { () throws(AutomationError) in try AutomationError.catching(subject: subject) { try self.removeStreamOutput(output, type: .screen) } } }
+            let detached = attached.flatMap { _ in Result { () throws(AutomationError) in try AutomationError.foundation { try self.removeStreamOutput(output, type: .screen) } } }
                 .error
             return [stopped, removed, finished, detached, output.failure].compactMap(\.self)
         }
         let failures = [ran.error].compactMap(\.self) + teardown
         let distinct = failures.enumerated().compactMap { index, failure in failures[..<index].contains(failure) ? nil : failure }
-        return switch (ran, AutomationError.joined(distinct, subject: subject)) {
+        return switch (ran, AutomationError.joined(distinct)) {
         case (_, let failure?): throw failure
         case (.success(let value?), nil): value
         case (.success(nil), nil), (.failure, nil): throw cancelled

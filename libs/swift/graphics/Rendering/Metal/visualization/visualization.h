@@ -17,6 +17,8 @@ struct Visualization_ramp {
 
 static inline auto visualization_ramp(const constant float4* const colors, const uint count, const float value) -> float4 { return ramp_sample(Visualization_ramp{colors}, 0U, count, 0.0F, value); }
 
+static inline auto visualization_clip(const float2 pixel, const float2 extent) -> float4 { return float4(pixel / extent * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F), 0.0F, 1.0F); }
+
 static inline auto viz_size(const metal::texture2d<float, metal::access::write> output) -> float2 { return float2(output.get_width(), output.get_height()); }
 
 static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float grain) -> float {

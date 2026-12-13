@@ -184,7 +184,7 @@ package final class FrameWriter: Sendable {
         let before: CGRect? = resolved == .automatic ? try accessor.frame(windowID, pid) : nil
         let attributes = resolved.attributes(from: before, to: target, in: workAreas, tolerance: policy.readBackTolerance)
         let write = { (attribute: NSAccessibility.Attribute, frame: CGRect) throws(WindowServerError) -> Bool in
-            try WindowServerError.catching(subject: "window \(windowID) frame") { try Task.checkCancellation() }
+            try WindowServerError.catching { try Task.checkCancellation() }
             return switch Result(catching: { () throws(WindowServerError) in try self.accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
             case .success: false
             case .failure(Self.unanswered): true
@@ -204,7 +204,7 @@ package final class FrameWriter: Sendable {
         let own = await ordered.filter { pending in pending.request.pid == getpid() }.async.reduce(into: [CGWindowID: FrameWriteOutcome]()) { claimed, pending in
             let settled = await MainActor.run {
                 settle([pending], held: held) { request throws(WindowServerError) -> CGRect? in
-                    try WindowServerError.catching(subject: "window \(request.windowID) frame") { try Task.checkCancellation() }
+                    try WindowServerError.catching { try Task.checkCancellation() }
                     return try Self.localWindow(request.windowID).map { window throws(WindowServerError) -> CGRect in
                         let coordinates = CGAffineTransform.quartzToAppKit
                         window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
@@ -238,7 +238,7 @@ package final class FrameWriter: Sendable {
     private func write(_ batch: [Pending], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let suspending = policy.suspendEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
         let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
-            try await Self.turns.perform(for: pid, cancelled: WindowServerError(subject: "frame write for pid \(pid)", reason: .cancelled)) {
+            try await Self.turns.perform(for: pid, cancelled: WindowServerError(.cancelled)) {
                 [self] () async throws(WindowServerError) -> FrameWriteReport in
                 try await accessor.perform(pid: pid, priority: .high) { [self] () throws(WindowServerError) -> FrameWriteReport in
                     let body = { [self] in
@@ -258,7 +258,7 @@ package final class FrameWriter: Sendable {
                                 switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
                                 case .success(true): nil
                                 case .success(false): error
-                                case .failure(let read): WindowServerError(subject: error.subject, reason: .attempts([error, read]))
+                                case .failure(let read): WindowServerError(.attempts([error, read]))
                                 }
                             case .failure(let error): error
                             }
@@ -305,9 +305,9 @@ package final class FrameWriter: Sendable {
     ) throws(WindowServerError) -> CGRect {
         let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
         switch (observed, placement) {
-        case (nil, _): throw .init(subject: "window \(windowID) frame", reason: .unanswered)
+        case (nil, _): throw .init(.unanswered)
         case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || differs(CGPoint(x: frame.width, y: frame.height), CGPoint(x: target.width, y: target.height))):
-            throw .init(subject: "window \(windowID) frame", reason: .readBack(.rect(frame)))
+            throw .init(.readBack(.rect(frame)))
         case (let frame?, nil): return frame
         case (let frame?, let placement?):
             switch placement.frame(accepting: frame.size) {
@@ -315,12 +315,12 @@ package final class FrameWriter: Sendable {
                 let repaired = try move(CGRect(origin: aligned.origin, size: frame.size))
                 return switch repaired.observed {
                 case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin):
-                    throw .init(subject: "window \(windowID) position", reason: .readBack(.rect(observed)))
+                    throw .init(.readBack(.rect(observed)))
                 case let observed?: observed
-                case nil: throw .init(subject: "window \(windowID) position", reason: .unanswered)
+                case nil: throw .init(.unanswered)
                 }
             case .some: return frame
-            case nil: throw .init(subject: "window \(windowID) frame", reason: .readBack(.rect(frame)))
+            case nil: throw .init(.readBack(.rect(frame)))
             }
         }
     }
@@ -332,10 +332,10 @@ package final class FrameWriter: Sendable {
     package func focus(
         windowID: CGWindowID, pid: pid_t, handoff: Duration? = nil, frontOptions: UInt32 = 0x2, driver: FocusDriver = .skyLight, clock: any Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
-        let fallbackPID: pid_t? = try await WindowServerError.catching(subject: "focus window \(windowID)") {
+        let fallbackPID: pid_t? = try await WindowServerError.catching {
             try Task.checkCancellation()
             return pid == getpid()
-                ? try await MainActor.run { () throws -> pid_t? in
+                ? try await MainActor.run { () throws(any Error) -> pid_t? in
                     try Task.checkCancellation()
                     switch Self.localWindow(windowID) {
                     case let window?:
@@ -351,9 +351,9 @@ package final class FrameWriter: Sendable {
             let serial: ProcessSerial =
                 switch driver.serial(pid) {
                 case let serial?: serial
-                case nil: throw .init(subject: "pid \(pid)", reason: .noSuchProcess)
+                case nil: throw .init(.noSuchProcess)
                 }
-            try await WindowServerError.catching(subject: "focus window \(windowID)") {
+            try await WindowServerError.catching {
                 try Task.checkCancellation()
                 try await [handoff].async.compacted().forEach { settle in
                     try driver.postHandoff(serial)

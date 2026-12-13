@@ -20,15 +20,13 @@ internal import Processes
         case inherited
     }
 
-    public enum Failure: Error { case processObservabilityAlreadyInstalled }
-
     private static var processObservabilityInstalled = false
 
     public static func main(
         scopes: [Any.Type], registering: @escaping @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] }, observability: Observability = .process(),
         updates: SoftwareUpdate? = .automatic, disclaimingResponsibility: Bool = false, maximumShutdownDuration: Duration? = nil, _ services: @escaping @MainActor () throws -> [any Service]
     ) -> Never {
-        switch Result(catching: { () throws in try disclaim(disclaimingResponsibility) }) {
+        switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
         case .failure(let error):
             _ = try? FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8))
             exit(EXIT_FAILURE)
@@ -37,12 +35,14 @@ internal import Processes
         let app = NSApplication.shared
         let delegate = Delegate { delegate in
             let loggerScope = scopes.first ?? Self.self
-            do {
+            let hosted = await Result { () async throws(HostingError) in
                 try await host(
                     scopes: scopes, registering: registering, observability: observability, updates: updates, maximumShutdownDuration: maximumShutdownDuration, quitting: delegate.quitting, services)
-                delegate.finish(in: app)
-            } catch {
-                Logger(label: String(reflecting: loggerScope)).critical("Application service failed", error: error)
+            }
+            switch hosted {
+            case .success: delegate.finish(in: app)
+            case .failure(let failure):
+                Logger(label: String(reflecting: loggerScope)).critical("Application service failed", error: failure)
                 exit(EXIT_FAILURE)
             }
         }
@@ -54,7 +54,7 @@ internal import Processes
     public static func run(
         scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService] = { _ in [] }, observability: Observability = .process(), updates: SoftwareUpdate? = .automatic,
         disclaimingResponsibility: Bool = false, maximumShutdownDuration: Duration? = nil, _ services: @MainActor () throws -> [any Service]
-    ) async throws {
+    ) async throws(HostingError) {
         try disclaim(disclaimingResponsibility)
         try await host(scopes: scopes, registering: registering, observability: observability, updates: updates, maximumShutdownDuration: maximumShutdownDuration, quitting: nil, services)
     }
@@ -62,10 +62,10 @@ internal import Processes
     private static func host(
         scopes: [Any.Type], registering: @MainActor ([LaunchdService]) throws -> [LaunchdService], observability: Observability, updates: SoftwareUpdate?, maximumShutdownDuration: Duration?,
         quitting: AsyncStream<Void>?, _ services: @MainActor () throws -> [any Service]
-    ) async throws {
+    ) async throws(HostingError) {
         let telemetry: (any Service)?
         switch observability {
-        case .process where processObservabilityInstalled: throw Failure.processObservabilityAlreadyInstalled
+        case .process where processObservabilityInstalled: throw HostingError(.observabilityInstalled)
         case .process(let logRetention):
             processObservabilityInstalled = true
             telemetry = Telemetry.bootstrap(scopes: scopes, identity: .current, logRetention: logRetention)
@@ -73,8 +73,8 @@ internal import Processes
         }
         let logger = Logger(label: String(reflecting: scopes.first ?? Self.self))
         let declared = try LaunchdService.declared()
-        let registration = try registering(declared)
-        let application = try services()
+        let registration = try HostingError.catching { try registering(declared) }
+        let application = try HostingError.catching { try services() }
         let updater: [any Service] = (application.isEmpty ? nil : updates).map { [$0] } ?? []
         let companions: [any Service] = (application.isEmpty || telemetry == nil ? [] : [MetricKitReports(to: logger), diagnostics(to: logger)]) + updater
         let installation = ClosureService { try await register(registration, to: logger) }
@@ -97,13 +97,13 @@ internal import Processes
             context = .topLevel
             InstrumentationSystem.instrument.extract(ProcessInfo.processInfo.environment, into: &context, using: EnvironmentCarrier())
         }
-        try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() }
+        try await HostingError.catching { try await InstrumentationContext.withValue(context) { try await ServiceGroup(configuration: configuration).run() } }
     }
 
-    private static func disclaim(_ required: Bool) throws { try (required ? ProcessResponsibility.disclaim : nil)?() }
+    private static func disclaim(_ required: Bool) throws(HostingError) { try HostingError.catching(as: HostingError.Reason.system) { () throws(Errno) in try (required ? ProcessResponsibility.disclaim : nil)?() } }
 
-    private static func register(_ services: [LaunchdService], to logger: Logger) async throws {
-        let result = await services.concurrentMap { service in await Result { try await service.register() } }
+    private static func register(_ services: [LaunchdService], to logger: Logger) async throws(HostingError) {
+        let result = await services.concurrentMap { service in await Result { () async throws(HostingError) in try await service.register() } }
         let approvals = result.count { outcome in (try? outcome.get()) == .requestedApproval }
         switch approvals {
         case 1...:
@@ -111,14 +111,14 @@ internal import Processes
             logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
         default: break
         }
-        let failures = result.compactMap { outcome -> (any Error)? in
+        let failures = result.compactMap { outcome -> HostingError? in
             switch outcome {
             case .failure(let failure): failure
             case .success: nil
             }
         }
         failures.forEach { logger.error("Launchd service registration failed", error: $0) }
-        _ = try AggregateError<any Error>(failures).map { failure in throw failure }
+        _ = try AggregateError(failures).map { failures throws(HostingError) in throw HostingError(.aggregate(failures)) }
     }
 
     private static func diagnostics(to logger: Logger) -> ClosureService {

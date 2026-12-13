@@ -99,8 +99,7 @@ extension ProcessInstance {
     func read<Value>(_ body: () throws(Errno) -> Value) throws(Errno) -> Value { try read(classifyingIdentityFailure: { $0 }, body) }
 
     public static func current() throws(ProcessError) -> Self {
-        let pid: pid_t = getpid()
-        return try ProcessError.catching(subject: String(pid)) { try Self(of: pid) }
+        try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try Self(of: getpid()) }
     }
 
     public static func name(of pid: pid_t) -> String? {
@@ -329,26 +328,24 @@ extension ProcessInstance {
     }
 
     public func auditToken() throws(ProcessError) -> audit_token_t {
-        try ProcessError.catching(subject: rawValue) {
-            try requireLive()
-            var name = mach_port_name_t()
-            let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)
-            try requireMachSuccess(found)
-            let port = Mach.Port<Mach.SendRight>(name: name)
-            var token = audit_token_t()
-            let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
-            var count = mach_msg_type_number_t(words)
-            let copied: kern_return_t = port.withBorrowedName { name in
-                withUnsafeMutablePointer(to: &token) { pointer in
-                    unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count) }
-                }
+        let live = { () throws(ProcessError) in try ProcessError.catching(as: ProcessError.Reason.system) { () throws(Errno) in try requireLive() } }
+        try live()
+        var name = mach_port_name_t()
+        try requireMachSuccess(unsafe task_name_for_pid(mach_task_self_, pid, &name))
+        let port = Mach.Port<Mach.SendRight>(name: name)
+        var token = audit_token_t()
+        let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
+        var count = mach_msg_type_number_t(words)
+        let copied: kern_return_t = port.withBorrowedName { name in
+            withUnsafeMutablePointer(to: &token) { pointer in
+                unsafe pointer.withMemoryRebound(to: integer_t.self, capacity: words) { buffer in unsafe task_info(name, task_flavor_t(TASK_AUDIT_TOKEN), buffer, &count) }
             }
-            try requireMachSuccess(copied)
-            try requireLive()
-            return switch Int(count) {
-            case words: token
-            default: throw Errno.ioError
-            }
+        }
+        try requireMachSuccess(copied)
+        try live()
+        return switch Int(count) {
+        case words: token
+        default: throw .init(.system(.ioError))
         }
     }
 
@@ -356,14 +353,14 @@ extension ProcessInstance {
         var token = try auditToken()
         switch unsafe proc_signal_with_audittoken(&token, signal) {
         case 0: break
-        case let status: throw .init(subject: rawValue, reason: .system(Errno(rawValue: status)))
+        case let status: throw .init(.system(Errno(rawValue: status)))
         }
     }
 
     private func requireMachSuccess(_ status: kern_return_t) throws(ProcessError) {
         switch status {
         case KERN_SUCCESS: break
-        default: throw .init(subject: rawValue, reason: .mach(MachStatus(status)))
+        default: throw .init(.mach(MachStatus(status)))
         }
     }
 

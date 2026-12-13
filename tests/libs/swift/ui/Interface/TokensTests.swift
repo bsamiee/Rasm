@@ -1,3 +1,4 @@
+internal import Files
 @testable internal import Interface
 internal import CasePathsCore
 internal import Color
@@ -93,22 +94,20 @@ internal import Testing
         let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
         let sampleURL = URL(filePath: "/tmp/theme.json")
         let underlying = NSError(domain: "AppearanceTests", code: 42)
-        let allReasons: [ThemeError.Reason] = [
+        let allReasons: [InterfaceError.Reason] = [
             .unsupportedVersion(2), .invalidName(sampleID), .invalidColor(sampleID), .missingParent(document: otherID, parent: sampleID), .inheritanceCycle(document: otherID, ancestor: sampleID),
             .duplicateDocument(sampleID), .mismatchedReplacement(original: sampleID, replacement: otherID), .staleDocument(sampleID), .staleFile(sampleURL),
             .oversizedDocument(sampleID, bytes: 2_000_000), .oversizedFile(sampleURL, bytes: 2_000_000), .invalidFileURL(sampleURL), .invalidDirectory(sampleURL), .notRegularFile(sampleURL),
-            .decoding(underlying), .encoding(underlying), .filesystem(underlying), .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
-            .colorScheme(ColorError(subject: "theme", reason: .unsolvedContrast(residual: 0.25)))
+            .decoding(sampleURL, .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: underlying))), .encoding(sampleID, .invalidValue(2, .init(codingPath: [], debugDescription: ""))),
+            .file(sampleURL, FileError(.foundation(underlying))), .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
+            .colorScheme(sampleID, ColorError(.unverified(.gamut(mode: .light, target: .role(.canvas), gamut: .sRGB, excursion: 0.25))))
         ]
-        let allHaveRecovery = allReasons.allSatisfy { reason in
-            let suggestion = ThemeError(subject: "theme", reason: reason).recoverySuggestion
-            return !(suggestion?.isEmpty ?? true)
-        }
-        let missing = ThemeError(document: otherID, reason: .missingParent(document: otherID, parent: sampleID))
-        let decoding = ThemeError(subject: "theme.json", reason: .decoding(underlying))
+        let allHaveRecovery = allReasons.allSatisfy { reason in !(InterfaceError(reason).recoverySuggestion?.isEmpty ?? true) }
+        let missing = InterfaceError(.missingParent(document: otherID, parent: sampleID))
+        let engine = InterfaceError(.audioEngine(underlying))
         let hasMissingCase = missing.reason.is(\.missingParent)
-        let hasDecodingCase = decoding.reason.is(\.decoding)
-        let exposesCause = (decoding.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying
+        let hasDecodingCase = allReasons.contains { reason in reason.is(\.decoding) }
+        let exposesCause = (engine.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying
 
         #expect(allHaveRecovery)
         #expect(hasMissingCase)

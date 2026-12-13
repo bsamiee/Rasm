@@ -24,7 +24,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         var next = 0
         var generation: UInt64 = 0
 
-        mutating func acquire(in frame: UInt64, _ makeTable: () throws(MetalPipelineError) -> any MTL4ArgumentTable) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+        mutating func acquire(in frame: UInt64, _ makeTable: () throws(RenderingError) -> any MTL4ArgumentTable) throws(RenderingError) -> any MTL4ArgumentTable {
             let index = generation == frame ? next : 0
             let table: any MTL4ArgumentTable
             switch index {
@@ -47,23 +47,23 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
 
     public mutating func acquire(
         residency: inout RecordingResidency, buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []
-    ) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+    ) throws(RenderingError) -> any MTL4ArgumentTable {
         let invalidBinding =
             buffers.firstIndex { binding in
                 switch binding {
                 case .buffer(let buffer, let offset): buffer.device !== device || !(0..<buffer.length ~= offset)
                 case .address, .resource: false
                 }
-            }.map { "Invalid Metal buffer or offset at slot \($0)" } ?? textures.firstIndex { $0.map { $0.device !== device } == true }.map { "Texture at slot \($0) belongs to another Metal device" }
-            ?? samplers.firstIndex { $0.map { $0.device !== device } == true }.map { "Sampler at slot \($0) belongs to another Metal device" }
+            }.map(Pass.Binding.buffer) ?? textures.firstIndex { $0.map { $0.device !== device } == true }.map(Pass.Binding.texture)
+            ?? samplers.firstIndex { $0.map { $0.device !== device } == true }.map(Pass.Binding.sampler)
         switch invalidBinding {
-        case let failure?: throw .init(subject: "ArgumentTablePool", reason: .invalidPassUsage(failure))
+        case let slot?: throw .init(.unmet(.argument(slot)))
         case nil: ()
         }
         let slots = SIMD3(buffers.count, textures.count, samplers.count)
         let device = self.device
-        let table = try buckets[slots, default: Bucket()].acquire(in: generation) { () throws(MetalPipelineError) in
-            try MetalPipelineError.catching(subject: "ArgumentTablePool", as: { (error: any Error) in .resourceCreationFailed("MTL4ArgumentTable", cause: error as NSError) }) {
+        let table = try buckets[slots, default: Bucket()].acquire(in: generation) { () throws(RenderingError) in
+            try RenderingError.bridging(as: { error in .creationFailed(.argumentTable, error) }) {
                 let descriptor = MTL4ArgumentTableDescriptor()
                 descriptor.maxBufferBindCount = slots.x
                 descriptor.maxTextureBindCount = slots.y

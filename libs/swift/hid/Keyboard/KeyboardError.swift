@@ -1,33 +1,40 @@
+public import CasePaths
+public import CoreGraphics
 public import Encoding
 public import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct KeyboardError: DomainError {
-    @ErrorReason public enum Reason {
-        case absent
-        case mismatchedLayout
-        case corrupt(NSError)
-        case carbon(OSStatus)
-        case ioKit(OSStatus)
+    @CasePathable @ErrorReason public enum Reason {
+        case unmapped(KeyChord)
+        case noInputSource
+        case corruptLayout(String?, DecodingError)
+        case mismatchedDeadKey
+        case translation(CGKeyCode, OSStatus)
+        case symbolicHotKeys(OSStatus)
+        case corruptSymbolicHotKeys(DecodingError)
+        case eventHandler(OSStatus)
+        case hotKeyRegistration(SystemShortcut, OSStatus)
+        case hotKeyRemoval(SystemShortcut, OSStatus)
+        case sharingConflict(SystemShortcut)
+        case bufferCapacity(Int)
+        case keyboardServices
+        case keyboardService(UserKeyMappings.KeyboardService.ID)
+        case mappingConflict(HIDKeyUsage)
+        case malformedMapping(HIDKeyUsage?)
+        case mappingReplacement(OSStatus)
     }
 }
 
 extension KeyboardError {
-    static func checking<Value>(subject: @autoclosure () -> String, _ call: (inout Value?) -> OSStatus) throws(Self) -> Value {
+    static func checking<Value>(as reason: (OSStatus) -> Reason, _ call: (inout Value?) -> OSStatus) throws(Self) -> Value {
         var output: Value?
         let status = call(&output)
-        return switch output {
-        case let value? where status == noErr: value
-        case nil where status == noErr: throw Self(subject: subject(), reason: .absent)
-        case _?, nil: throw Self(subject: subject(), reason: .carbon(status))
-        }
-    }
-
-    var carbonStatus: OSStatus {
-        switch reason {
-        case .carbon(let status): status
-        case .absent, .mismatchedLayout, .corrupt, .ioKit: OSStatus(paramErr)
+        return switch (output, status) {
+        case (let value?, noErr): value
+        case (nil, noErr): throw Self(reason(OSStatus(paramErr)))
+        case (_, let failure): throw Self(reason(failure))
         }
     }
 }

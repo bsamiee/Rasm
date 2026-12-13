@@ -39,9 +39,9 @@ public struct FlutedGlassEffect: InlineSurfaceEffect, ComputeEffect {
         return .layer(parameters.shader("fluted_glass_finish"), maxSampleOffset: CGSize(width: reach, height: reach))
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
-        try PassGraph.require(
-            (source.width, source.height) == (destination.width, destination.height), subject: "FlutedGlassEffect", message: "Refraction requires equally sized source and destination textures")
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
+        try RenderingError.require(
+            (source.width, source.height) == (destination.width, destination.height), .matchingExtent)
         try parameters.encode("finish_fluted_glass", output: destination, into: &graph, inputs: [source])
     }
 

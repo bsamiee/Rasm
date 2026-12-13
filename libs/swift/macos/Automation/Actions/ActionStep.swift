@@ -161,12 +161,13 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             }
         }
 
-        public init(from decoder: any Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            let button = try value.decodeIfMatching(Int.self).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) ?? value.decodeIfMatching(String.self).flatMap(Self.init(rawValue:))
-            switch button {
-            case let button?: self = button
-            case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected left, right, middle, none, or a native button index")
+        public init(from decoder: any Decoder) throws(DecodingError) {
+            self = try DecodingError.converting(at: decoder.codingPath) {
+                let value = try decoder.singleValueContainer()
+                return switch try value.decodeIfMatching(Int.self).flatMap(MouseButton.init(rawValue:)).map(Self.mouse) ?? value.decodeIfMatching(String.self).flatMap(Self.init(rawValue:)) {
+                case let button?: button
+                case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected left, right, middle, none, or a native button index")
+                }
             }
         }
 
@@ -177,7 +178,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 case .mouse(let button):
                     switch CGMouseButton(rawValue: UInt32(button.rawValue)) {
                     case let mouse?: .button(mouse)
-                    case nil: throw .init(subject: "button", reason: .invalidValue(.number(Double(button.rawValue))))
+                    case nil: throw .init(.invalidValue(.number(Double(button.rawValue))))
                     }
                 }
             }
@@ -197,10 +198,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             }
         }
 
-        public init(from decoder: any Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            self =
-                switch try value.decodeIfMatching(Int.self) {
+        public init(from decoder: any Decoder) throws(DecodingError) {
+            self = try DecodingError.converting(at: decoder.codingPath) {
+                let value = try decoder.singleValueContainer()
+                return switch try value.decodeIfMatching(Int.self) {
                 case let ref?: .element(ref: ref)
                 case nil:
                     switch try value.decodeIfMatching(ElementReference.self) {
@@ -213,6 +214,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                         }
                     }
                 }
+            }
         }
     }
 
@@ -220,10 +222,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case characters(Range<Int>)
         case text(String)
 
-        public init(from decoder: any Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            self =
-                switch try value.decodeIfMatching(String.self) {
+        public init(from decoder: any Decoder) throws(DecodingError) {
+            self = try DecodingError.converting(at: decoder.codingPath) {
+                let value = try decoder.singleValueContainer()
+                return switch try value.decodeIfMatching(String.self) {
                 case let text?: .text(text)
                 case nil:
                     switch try value.decode(Control.TextRange.self) {
@@ -231,6 +233,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                     case let span: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(span) is not text or {location, length} within \(Int.max)")
                     }
                 }
+            }
         }
 
         public var description: String {
@@ -374,16 +377,17 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let binding: Int
         let reference: ElementReference?
 
-        init(from decoder: any Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            do {
-                binding = try value.decode(Int.self)
-                reference = nil
-            } catch DecodingError.typeMismatch {
-                let held = try value.decode(ElementReference.self)
-                (binding, reference) = (held.binding, held)
+        init(from decoder: any Decoder) throws(DecodingError) {
+            (binding, reference) = try DecodingError.converting(at: decoder.codingPath) {
+                let value = try decoder.singleValueContainer()
+                return switch try value.decodeIfMatching(Int.self) {
+                case let binding?: (binding, nil)
+                case nil: try Self.held(value.decode(ElementReference.self))
+                }
             }
         }
+
+        private static func held(_ reference: ElementReference) -> (Int, ElementReference?) { (reference.binding, reference) }
 
         func scope(_ step: ActionStep) -> ActionStep { ActionStep(action: step.action, from: step.from, reference: reference) }
     }
@@ -413,7 +417,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     fileprivate struct Milliseconds: Decodable {
         let duration: Duration
 
-        init(from decoder: any Decoder) throws { duration = .milliseconds(try decoder.decode(within: 0...Input.replyLimit / .milliseconds(1))) }
+        init(from decoder: any Decoder) throws(DecodingError) { duration = .milliseconds(try decoder.decode(within: 0...Input.replyLimit / .milliseconds(1))) }
     }
 
     public enum Field: String, CodingKey, Sendable {
@@ -434,7 +438,7 @@ extension ActionStep {
 
     public static func press(_ ref: Int, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         switch action {
-        case .raise: throw .init(subject: "press of ref \(ref)", reason: .invalidStep(field: .action, rules: ["\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press"]))
+        case .raise: throw .init(.invalidStep(field: .action, rules: ["\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press"]))
         case let action: Self(action: .press(ref: ref, action: action), from: route)
         }
     }
@@ -512,7 +516,7 @@ extension ActionStep {
 
     // --- [DECODING]
 
-    public init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws(DecodingError) {
         let at = decoder.codingPath
         let paced = { (hold: Milliseconds?, count: Int?, every: Milliseconds?, jitter: Milliseconds?, edge: Edge?) in
             Pacing(hold: hold?.duration ?? .zero, count: count ?? 1, every: every?.duration, jitter: jitter?.duration ?? .zero, edge: edge)
@@ -549,7 +553,7 @@ extension ActionStep {
                         switch (action, value, range) {
                         case (.raise, _, _): try .press(ref.binding, action: action, from: route)
                         case (_, .some(.text(let text)), let range?): try .replace(range, in: ref.binding, with: text, from: route)
-                        case (_, _?, _?): throw .init(subject: "press of ref \(ref.binding)", reason: .invalidStep(field: .to, rules: ["range replacement requires text"]))
+                        case (_, _?, _?): throw .init(.invalidStep(field: .to, rules: ["range replacement requires text"]))
                         case (_, nil, let range?): try .select(range, in: ref.binding, from: route)
                         case (_, let value?, nil): .set(ref.binding, to: value, from: route)
                         case (_, nil, nil): try .press(ref.binding, action: action, from: route)
@@ -572,7 +576,7 @@ extension ActionStep {
     private static func checked(_ range: TextRange, ref: Int) throws(AutomationError) -> TextRange {
         switch range {
         case .characters(let span) where span.lowerBound < 0:
-            throw .init(subject: "text of ref \(ref)", reason: .invalidStep(field: .range, rules: ["the start of the character range must be nonnegative"]))
+            throw .init(.invalidStep(field: .range, rules: ["the start of the character range must be nonnegative"]))
         case .characters, .text: range
         }
     }
@@ -616,7 +620,7 @@ extension ActionStep {
         ]
         let refused = rules.filter(\.broken)
         return switch refused.first {
-        case let first?: throw .init(subject: "\(typed)", reason: .invalidStep(field: first.key, rules: refused.map(\.rule)))
+        case let first?: throw .init(.invalidStep(field: first.key, rules: refused.map(\.rule)))
         case nil: .input(contact: typed, path: path, focus: focus, hold: pacing.hold, modifiers: held, schedule: schedule, edges: edges, windows: windows)
         }
     }

@@ -3,7 +3,7 @@
 #include "effects.h"
 #include "glass_optics.h"
 
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

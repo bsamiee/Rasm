@@ -33,8 +33,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     const float4 bounds = paths[index * 7U];
     const float2 uv = float2(corner & 1U, corner >> 1U);
     const float2 at = bounds.xy + uv * bounds.zw;
-    const float2 device_position = at / extent * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F);
-    return {float4(device_position, 0.0F, 1.0F), at, index};
+    return {visualization_clip(at, extent), at, index};
 }
 
 [[fragment]] auto stroke_draw(const Path_vertex input [[stage_in]],

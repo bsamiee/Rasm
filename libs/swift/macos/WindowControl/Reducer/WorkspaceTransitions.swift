@@ -123,22 +123,26 @@ struct WorkspaceProjection {
 
     private enum Tag: String, Decodable { case appBundle, file, url, executable }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: StringCodingKey.self)
-        let tag = try fields.decode(Tag.self, forKey: .tag)
-        let url: URL? = try fields.decodeIfPresent(URL.self, forKey: "url")
-        switch tag {
-        case .appBundle: self = .appBundle(bundleID: try fields.decode(String.self, forKey: "bundleID"))
-        case .file: self = .file(url: try url ?? URL(filePath: fields.decode(String.self, forKey: "path")))
-        case .executable: self = .executable(url: try url ?? URL(filePath: fields.decode(String.self, forKey: "path")), arguments: try fields.decode([String].self, forKey: "arguments"))
-        case .url:
-            let address = try url ?? URL(string: fields.decode(String.self, forKey: "urlString"))
-            self =
-                switch address {
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self) }
+        let url: URL? = try fields.decodeField(forKey: "url")
+        let path = { () throws(DecodingError) -> URL in
+            switch url {
+            case let url?: url
+            case nil: URL(filePath: try fields.decodeField(forKey: "path", as: String.self))
+            }
+        }
+        self =
+            switch try fields.decodeField(forKey: .tag, as: Tag.self) {
+            case .appBundle: .appBundle(bundleID: try fields.decodeField(forKey: "bundleID"))
+            case .file: .file(url: try path())
+            case .executable: .executable(url: try path(), arguments: try fields.decodeField(forKey: "arguments"))
+            case .url:
+                switch try DecodingError.converting(at: fields.codingPath) { try url ?? URL(string: fields.decodeField(forKey: "urlString", as: String.self)) } {
                 case let address?: .url(url: address)
                 case nil: throw DecodingError.dataCorruptedError(forKey: "urlString", in: fields, debugDescription: "Invalid launch URL")
                 }
-        }
+            }
     }
 }
 
@@ -162,15 +166,12 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey { case bundleID, displayUUID, normalizedFrame, zoneIndices, launchTarget, windowTitle, documentURL }
     private enum LegacyCodingKeys: String, CodingKey { case zoneIndex }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let (fields, legacy) = try DecodingError.converting(at: decoder.codingPath) { try (decoder.container(keyedBy: CodingKeys.self), decoder.container(keyedBy: LegacyCodingKeys.self)) }
         self.init(
-            bundleID: try fields.decode(String.self, forKey: .bundleID), displayUUID: try fields.decode(UUID.self, forKey: .displayUUID),
-            normalizedFrame: try fields.decode(CGRect.self, forKey: .normalizedFrame),
-            zoneIndices: try fields.decodeIfPresent([Int].self, forKey: .zoneIndices) ?? legacy.decodeIfPresent(Int.self, forKey: .zoneIndex).map { [$0] } ?? [],
-            launchTarget: try fields.decodeIfPresent(WorkspaceLaunchTarget.self, forKey: .launchTarget), windowTitle: try fields.decodeIfPresent(String.self, forKey: .windowTitle),
-            documentURL: try fields.decodeIfPresent(URL.self, forKey: .documentURL))
+            bundleID: try fields.decodeField(forKey: .bundleID), displayUUID: try fields.decodeField(forKey: .displayUUID), normalizedFrame: try fields.decodeField(forKey: .normalizedFrame),
+            zoneIndices: try DecodingError.converting(at: decoder.codingPath) { try fields.decodeField(forKey: .zoneIndices, as: [Int]?.self) ?? legacy.decodeField(forKey: .zoneIndex, as: Int?.self).map { [$0] } ?? [] },
+            launchTarget: try fields.decodeField(forKey: .launchTarget), windowTitle: try fields.decodeField(forKey: .windowTitle), documentURL: try fields.decodeField(forKey: .documentURL))
     }
 
     fileprivate func evidence(for window: WindowSnapshot) -> Evidence? {
@@ -384,8 +385,8 @@ struct LayoutPersistence: Sendable {
             }, delete: { id throws(ControlError) in _ = try persisting(path(id)) { url in try url.ifPresent { try FileManager.default.removeItem(at: url) } } })
     }
 
-    private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws -> Value) throws(ControlError) -> Value {
-        try ControlError.catching(subject: path.string, as: { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }) { try body(path.url) }
+    private static func persisting<Value>(_ path: FilePath, _ body: (URL) throws(any Error) -> Value) throws(ControlError) -> Value {
+        try ControlError.catching(as: { (error: any Error) in .statePersistenceFailed(path: path, cause: error as NSError) }) { try body(path.url) }
     }
 }
 

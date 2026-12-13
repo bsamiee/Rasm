@@ -21,6 +21,10 @@ extension Provider {
     }
 }
 
+extension AccountError {
+    var presentation: String { [cause.errorDescription, recoverySuggestion].compactMap(\.self).joined(separator: ". ") }
+}
+
 // --- [VIEWS] ---------------------------------------------------------------------------
 
 private struct AddAccountMenu: View {
@@ -111,7 +115,7 @@ struct MenuBarExtraContent: View {
             case .available where store.accounts.isEmpty: AddAccountMenu(store: store).fixedSize().frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item)
             case .available: AccountCards(accounts: store.accounts, store: store, now: now, signInObservedAt: signInObservedAt)
             case .loading: loading
-            case .unavailable(let error): ContentUnavailableView("Accounts Could Not Be Loaded", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
+            case .unavailable(let error): ContentUnavailableView("Accounts Could Not Be Loaded", systemImage: "exclamationmark.triangle", description: Text(error.presentation))
             }
         case .none: loading
         case .failure(let error): ContentUnavailableView("Relay Could Not Start", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
@@ -152,7 +156,7 @@ private struct StatusRow: View {
                         Image(systemName: "xmark").accessibilityHidden(true)
                     }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
                 }
-            case (nil, let notice?): Label(notice, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            case (nil, let notice?): Label(notice.presentation, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             case (nil, nil):
                 AddAccountMenu(store: store).menuStyle(.button).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .capsule)).fixedSize().frame(
                     maxWidth: .infinity, alignment: .trailing)
@@ -168,7 +172,7 @@ private struct StatusRow: View {
         case .refused(.differentAccount(let email, .none)): "Choose \(email) when signing in"
         case .refused(.differentAccount(let email, let actual?)): "Signed in to \(actual). Choose \(email) when signing in."
         case .refused(.alreadyConnected(let email)): "\(email) is already connected"
-        case .refused(.failure(let error)): error.localizedDescription
+        case .refused(.failure(let error)): error.presentation
         }
     }
 }
@@ -237,8 +241,8 @@ struct AccountCard: View {
             case (.missing, _): ["Signed out"]
             case (.ended, _): ["Signed out by \(model.provider.tool)"]
             case (.otherAccount, _): ["Signed in to another account"]
-            case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.localizedDescription]
-            case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.localizedDescription ?? "Usage unavailable"]
+            case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.presentation]
+            case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.presentation ?? "Usage unavailable"]
             case (nil, let reading?): usageNotes(reading)
             }
         let text = parts.compactMap(\.self)

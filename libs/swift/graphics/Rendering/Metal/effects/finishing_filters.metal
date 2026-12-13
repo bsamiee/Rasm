@@ -12,7 +12,7 @@ constexpr sampler filter_uv(coord::normalized, address::clamp_to_edge, filter::l
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto ending_filter_extent(const metal::texture2d<float, metal::access::write> output) -> float2 { return float2(output.get_width(), output.get_height()); }
+static inline auto output_extent(const metal::texture2d<float, metal::access::write> output) -> float2 { return float2(output.get_width(), output.get_height()); }
 
 template <typename Term>
 [[gnu::always_inline]] static inline auto windowed(const uint radius, const Term term) -> decltype(term(0)) {
@@ -78,7 +78,7 @@ static inline auto low_resolution_color(const texture2d<float, access::sample> i
     texture2d<float, access::sample> fitted [[texture(2)]],
     const constant uint& channels [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 size = ending_filter_extent(output);
+    const float2 size = output_extent(output);
     const float rows = float(fitted.get_height() / channels);
     const float2 low = (float2(id) + 0.5F) / size * float2(fitted.get_width(), rows);
     const float row = clamp(low.y, 0.5F, rows - 0.5F);
@@ -147,7 +147,7 @@ static inline auto low_resolution_color(const texture2d<float, access::sample> i
     const constant float4* const settings [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float4 original = input.read(id);
-    const float2 uv = (float2(id) + 0.5F) / ending_filter_extent(output);
+    const float2 uv = (float2(id) + 0.5F) / output_extent(output);
     const float4 tone = settings[0];
     const uint levels = min(uint(tone.w), pyramid.get_num_mip_levels() - 1U);
     const float luminance = guide_value(original);

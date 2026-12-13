@@ -1,4 +1,5 @@
 private import AppKit
+internal import CasePaths
 internal import Color
 internal import Encoding
 internal import Foundation
@@ -15,7 +16,7 @@ public struct ThemeEditor<Preview: View>: View {
     @State private var role: Palette.Role = .accent
     @State private var fontRole: Typography.Role = .body
     @State private var saveRequest: UUID?
-    @State private var saveError: (draft: ThemeDocument, error: ThemeError)?
+    @State private var saveError: (draft: ThemeDocument, error: InterfaceError)?
 
     private let session: ThemeEditorSession
     private let preview: Preview
@@ -42,10 +43,10 @@ public struct ThemeEditor<Preview: View>: View {
                 Button("Revert Changes", action: session.discardChanges).disabled(!session.hasChanges || session.isSaving)
                 Button("Save") { saveRequest = UUID() }.keyboardShortcut(.defaultAction).disabled(session.isSaving || saveRequest != nil)
             }.padding().background(.bar)
-        }.onChange(of: session.validationError) { previous, next in
+        }.onChange(of: session.validationError?.reason.case) { previous, next in
             switch (previous, next) {
-            case (let error?, nil) where saveError?.error == error: saveError = nil
-            default: break
+            case (let cleared?, nil) where saveError?.error.reason.case == cleared: saveError = nil
+            default: ()
             }
         }.task(id: saveRequest) {
             switch saveRequest {
@@ -54,7 +55,7 @@ public struct ThemeEditor<Preview: View>: View {
                 let submitted = session.draft
                 saveError = nil
                 defer { saveRequest = nil }
-                switch await Result(catching: { () async throws(ThemeError) in try await session.save() }) {
+                switch await Result(catching: { () async throws(InterfaceError) in try await session.save() }) {
                 case .success: break
                 case .failure(let error): saveError = (submitted, error)
                 }

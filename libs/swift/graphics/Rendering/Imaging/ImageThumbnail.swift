@@ -30,7 +30,7 @@ public enum ImageThumbnail: Equatable, Sendable {
 
     // --- [OPERATIONS]
 
-    public func properties(at requestedIndex: Int? = nil) throws(ImagingError) -> ImageProperties {
+    public func properties(at requestedIndex: Int? = nil) throws(RenderingError) -> ImageProperties {
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
         let properties = try properties(of: source, at: index)
@@ -41,88 +41,81 @@ public enum ImageThumbnail: Equatable, Sendable {
             colorProfileName: properties[kCGImagePropertyProfileName] as? String, hasHDRGainMap: hasGainMap, frameIndex: index, frameCount: CGImageSourceGetCount(source))
     }
 
-    public func auxiliaryData(ofType type: CFString, at requestedIndex: Int? = nil) throws(ImagingError) -> CFDictionary? {
-        try checkImagingCancellation(subject: subjectDescription)
+    public func auxiliaryData(ofType type: CFString, at requestedIndex: Int? = nil) throws(RenderingError) -> CFDictionary? {
+        try RenderingError.checkCancellation()
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
         let data = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, type)
-        try checkImagingCancellation(subject: subjectDescription)
+        try RenderingError.checkCancellation()
         return data
     }
 
-    @concurrent public func decode(maximumPixelDimension: Int, at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(ImagingError) -> CGImage {
-        switch maximumPixelDimension {
-        case 1...: ()
-        default: throw .init(subject: subjectDescription, reason: .invalidInput("maximum pixel dimension \(maximumPixelDimension) must be positive"))
-        }
-        try checkImagingCancellation(subject: subjectDescription)
+    @concurrent public func decode(maximumPixelDimension: Int, at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(RenderingError) -> CGImage {
+        try RenderingError.require(maximumPixelDimension > 0, .parameters)
+        try RenderingError.checkCancellation()
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
-        try checkImagingCancellation(subject: subjectDescription)
+        try RenderingError.checkCancellation()
         let options = decodeOptions(range).merging([
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension
         ]) { _, supplied in supplied }
         let thumbnail = try read(CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary))
-        try checkImagingCancellation(subject: subjectDescription)
+        try RenderingError.checkCancellation()
         return thumbnail
     }
 
-    @concurrent public func revision(at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(ImagingError) -> RasterRevision {
-        try checkImagingCancellation(subject: subjectDescription)
+    @concurrent public func revision(at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(RenderingError) -> RasterRevision {
+        try RenderingError.checkCancellation()
         let version = fileVersion
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
         let rawOrientation = try properties(of: source, at: index)[kCGImagePropertyOrientation] as? UInt32
         let orientation = rawOrientation.flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
-        try checkImagingCancellation(subject: subjectDescription)
+        try RenderingError.checkCancellation()
         let options = decodeOptions(range ?? .edr(headroom: 1))
         let pixels = try read(CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary))
         let metadata = CGImageSourceCopyMetadataAtIndex(source, index, nil)
-        try checkImagingCancellation(subject: subjectDescription)
+        try RenderingError.checkCancellation()
         return switch fileVersion {
         case version: try RasterRevision(CIImage(cgImage: pixels).oriented(orientation), metadata: metadata, layout: pixels.bitsPerComponent > 8 ? .rgba16Float : nil)
-        default: throw .init(subject: subjectDescription, reason: .cancelled)
+        default: throw .init(.cancelled)
         }
     }
 
-    public func writeOriginal(to url: URL, as type: UTType, frames: Frames = .primary) throws(ImagingError) {
-        try checkImagingCancellation(subject: subjectDescription)
+    public func writeOriginal(to url: URL, as type: UTType, frames: Frames = .primary) throws(RenderingError) {
+        try RenderingError.checkCancellation()
         let source = try openSource()
-        let indices: Range<Int>
-        switch frames {
-        case .primary:
-            let primary = try index(nil, in: source)
-            indices = primary..<(primary + 1)
-        case .index(let requested):
-            let selected = try index(requested, in: source)
-            indices = selected..<(selected + 1)
-        case .all: indices = 0..<CGImageSourceGetCount(source)
-        }
+        let indices: [Int] =
+            switch frames {
+            case .primary: [try index(nil, in: source)]
+            case .index(let requested): [try index(requested, in: source)]
+            case .all: Array(0..<CGImageSourceGetCount(source))
+            }
         let options: CFDictionary? =
             switch frames {
             case .all where [UTType.heif, .heic, .heics].contains(type): [kCGImagePropertyPrimaryImage: try index(nil, in: source)] as CFDictionary
             default: nil
             }
-        try withImageDestination(to: url, as: type, count: indices.count, options: options) { destination, _, subject throws(ImagingError) in
+        try withImageDestination(to: url, as: type, count: indices.count, options: options) { destination, _ throws(RenderingError) in
             switch (frames, CGImageSourceCopyProperties(source, nil)) {
             case (.all, let properties?): CGImageDestinationSetProperties(destination, properties)
             default: break
             }
             let options = [kCGImageDestinationPreserveGainMap: true] as CFDictionary
-            _ = try indices.map { index throws(ImagingError) in
-                try checkImagingCancellation(subject: subject)
+            _ = try indices.map { index throws(RenderingError) in
+                try RenderingError.checkCancellation()
                 CGImageDestinationAddImageFromSource(destination, source, index, options)
             }
-            try destination.finish(subject: subject)
+            try destination.finish()
         }
     }
 
     // --- [IMAGE_SOURCE]
 
-    private var subjectDescription: String {
+    private var url: URL? {
         switch self {
-        case .file(let url): url.lastPathComponent
-        case .data(let data): "Data(\(data.count) bytes)"
+        case .file(let url): url
+        case .data: nil
         }
     }
 
@@ -140,15 +133,15 @@ public enum ImageThumbnail: Equatable, Sendable {
         }
     }
 
-    private func index(_ requestedIndex: Int?, in source: CGImageSource) throws(ImagingError) -> Int {
+    private func index(_ requestedIndex: Int?, in source: CGImageSource) throws(RenderingError) -> Int {
         let resolved = requestedIndex ?? CGImageSourceGetPrimaryImageIndex(source)
         return switch resolved {
         case 0..<CGImageSourceGetCount(source): resolved
-        default: throw .init(subject: subjectDescription, reason: .invalidInput("Image index \(resolved) is outside the source"))
+        default: throw .init(.unmet(.capacity(resolved + 1, limit: CGImageSourceGetCount(source))))
         }
     }
 
-    private func openSource() throws(ImagingError) -> CGImageSource {
+    private func openSource() throws(RenderingError) -> CGImageSource {
         let reading = [kCGImageSourceShouldCache: false] as CFDictionary
         let source: CGImageSource? =
             switch self {
@@ -158,7 +151,7 @@ public enum ImageThumbnail: Equatable, Sendable {
         return try read(source)
     }
 
-    private func properties(of source: CGImageSource, at index: Int) throws(ImagingError) -> [CFString: Any] { try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]) }
+    private func properties(of source: CGImageSource, at index: Int) throws(RenderingError) -> [CFString: Any] { try read(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]) }
 
     private func decodeOptions(_ range: DynamicRangeMode?) -> [CFString: Any] {
         var options: [CFString: Any] = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true]
@@ -167,10 +160,10 @@ public enum ImageThumbnail: Equatable, Sendable {
         return options
     }
 
-    private func read<Value>(_ value: Value?) throws(ImagingError) -> Value {
+    private func read<Value>(_ value: Value?) throws(RenderingError) -> Value {
         switch value {
         case let value?: value
-        case nil: throw .init(subject: subjectDescription, reason: .unreadableImage)
+        case nil: throw .init(.unreadableImage(url))
         }
     }
 }

@@ -8,7 +8,7 @@
 #include "overlay_frame.h"
 #include "overlays.h"
 
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
 #pragma METAL fp contract(on)
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

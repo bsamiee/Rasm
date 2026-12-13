@@ -49,16 +49,18 @@ extension ApplicationSession {
         public let frames: Result<[Recording.KeyFrame], AutomationError>?
         public let released: [AutomationError]
 
-        public func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(outcomes.map(EncodedResult.init), forKey: .outcomes)
-            try fields.encode(state, forKey: .state)
-            try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
-            try fields.encodeIfPresent(written.map(EncodedResult.init), forKey: .written)
-            try fields.encodeIfPresent(pasteboard.map(EncodedResult.init), forKey: .pasteboard)
-            try fields.encodeIfPresent(pasteboardChange, forKey: .pasteboardChange)
-            try fields.encodeIfPresent(frames.map(EncodedResult.init), forKey: .frames)
-            try fields.encode(released, forKey: .released)
+        public func encode(to encoder: any Encoder) throws(EncodingError) {
+            try EncodingError.converting(self, at: encoder.codingPath) {
+                var fields = encoder.container(keyedBy: CodingKeys.self)
+                try fields.encode(outcomes.map(EncodedResult.init), forKey: .outcomes)
+                try fields.encode(state, forKey: .state)
+                try fields.encodeIfPresent(diagnosis, forKey: .diagnosis)
+                try fields.encodeIfPresent(written.map(EncodedResult.init), forKey: .written)
+                try fields.encodeIfPresent(pasteboard.map(EncodedResult.init), forKey: .pasteboard)
+                try fields.encodeIfPresent(pasteboardChange, forKey: .pasteboardChange)
+                try fields.encodeIfPresent(frames.map(EncodedResult.init), forKey: .frames)
+                try fields.encode(released, forKey: .released)
+            }
         }
     }
 
@@ -137,7 +139,7 @@ extension ApplicationSession {
                         usage: EncodedResult(started.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
                         powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
                         load: EncodedResult(started.load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
-                        faults: EncodedResult(await Result { () async throws(DiagnosticError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, levels: [.fault]) }))
+                        faults: EncodedResult(await Result { () async throws(HostingError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, levels: [.fault]) }))
                 case nil: nil
                 }
             return BatchReport(outcomes: outcomes, state: state, diagnosis: diagnosis, released: released)
@@ -165,7 +167,7 @@ extension ApplicationSession {
             case .finished(let result): return result
             case .interrupted(let reason):
                 group.cancelAll()
-                let interruption = AutomationError(subject: instance.displayName, reason: reason)
+                let interruption = AutomationError(reason)
                 let finished = await group.compactMap { run in
                     switch run {
                     case .finished(let result): result
@@ -184,7 +186,7 @@ extension ApplicationSession {
                 case (.cancelled, let result?) where result.error?.reason != .cancelled: result
                 default: .failure(interruption)
                 }
-            case nil: return .failure(.init(subject: step.description, reason: .cancelled))
+            case nil: return .failure(.init(.cancelled))
             }
         }
     }
@@ -202,7 +204,7 @@ extension ApplicationSession {
         let outcome = try await perform([step], policy: policy, clock: clock).outcomes.first?.get()
         return switch (outcome?.proof, outcome?.frame) {
         case (.value, let frame?): frame
-        default: throw outcome?.tried.last?.failure ?? .init(subject: step.description, reason: .absent)
+        default: throw outcome?.tried.last?.failure ?? .init(.absent)
         }
     }
 
@@ -216,14 +218,14 @@ extension ApplicationSession {
         ]
         let invalid = limits.first { field in !field.value.isFinite || field.value < 0 }
         switch invalid {
-        case let field?: throw .init(subject: field.name, reason: .invalidValue(.number(field.value)))
+        case let field?: throw .init(.invalidValue(.number(field.value)))
         case nil: break
         }
         switch policy.through {
-        case .source: throw .init(subject: "action route ceiling", reason: .invalidValue(.text(InputRoute.Kind.source.rawValue)))
+        case .source: throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
         case .accessibility, .process, .window, .focused, .system, nil: break
         }
-        let cancelled = AutomationError(subject: instance.displayName, reason: .cancelled)
+        let cancelled = AutomationError(.cancelled)
         return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in
             try await requireOpen()
             let observations = policy.observations
@@ -246,7 +248,7 @@ extension ApplicationSession {
                 case let observed?: observed.value
                 case nil: try await work()
                 }
-            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError(subject: instance.displayName, error) } }
+            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError(.file(error)) } }
             let (outcome, frames, unrestored) = hold.value.get()
             let acted = try outcome.get()
             let change = before.flatMap { baseline in
@@ -260,7 +262,7 @@ extension ApplicationSession {
                         let snapshot = try await Pasteboard(reading: observations.contains(.pasteboardText))
                         return switch snapshot.changeCount {
                         case change.after: snapshot
-                        case _: throw .init(subject: NSPasteboard.Name.general.rawValue, reason: .readBack(.number(Double(snapshot.changeCount))))
+                        case _: throw .init(.readBack(.number(Double(snapshot.changeCount))))
                         }
                     }
                 case nil: nil

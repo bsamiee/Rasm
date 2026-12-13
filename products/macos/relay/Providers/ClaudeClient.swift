@@ -53,10 +53,10 @@ private nonisolated struct ClaudeUsageReport: Decodable, Sendable {
 
     func usage(observedAt: Date, signInExpiresAt: Date?) throws(AccountError) -> AccountUsage {
         switch rateLimits?.limits?.compactMap({ limit in limit.rateLimitKind.map { kind in (kind: kind, limit: limit) } }) {
-        case nil: throw .init(subject: Provider.claude.tool, reason: .usageUnavailable)
-        case let windows? where windows.isEmpty: throw .init(subject: "Claude weekly usage", reason: .missing)
+        case nil: throw AccountError(.usageUnavailable(.claude))
+        case let windows? where windows.isEmpty: throw AccountError(.weeklyUsageMissing)
         case let windows?:
-            return try AccountUsage(windows: windows, subject: "Claude usage", ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
+            return try AccountUsage(windows: windows, ordinaryUsageAllowed: nil, observedAt: observedAt, signInExpiresAt: signInExpiresAt) { entry throws(AccountError) in
                 try RateLimitWindow(kind: entry.kind, percent: entry.limit.percent, resetsAt: entry.limit.resetsAt)
             }
         }
@@ -179,7 +179,7 @@ actor ClaudeClient {
 
     nonisolated func pendingSwitch() throws(AccountError) -> ClaudePendingSwitch? {
         try locations.claudePendingSwitchFile.contents().flatMap { data throws(AccountError) in
-            try AccountError.catching(subject: locations.claudePendingSwitchFile.lastPathComponent) { try JSONDecoder().decode(ClaudePendingSwitch?.self, from: data) }
+            try AccountError.catching { try JSONDecoder().decode(ClaudePendingSwitch?.self, from: data) }
         }
     }
 
@@ -209,7 +209,7 @@ actor ClaudeClient {
 
     private nonisolated func writePendingSwitch(_ pending: ClaudePendingSwitch?) async throws(AccountError) {
         let file = locations.claudePendingSwitchFile
-        try await AccountError.catching(subject: file.lastPathComponent) { try JSONEncoder().encode(pending) }.write(to: file)
+        try await AccountError.catching { try JSONEncoder().encode(pending) }.write(to: file)
     }
 
     // --- [SWITCHES]
@@ -237,12 +237,12 @@ actor ClaudeClient {
             let entering: ClaudeCredential =
                 switch (activeCredential ?? stored, held) {
                 case (let credential?, _) where credential.identity.isSameAccount(as: account.identity): credential
-                case (_, .signedOut(let cause)): throw .init(subject: incoming.service, reason: .signInRequired(cause))
-                case (_, .unidentified): throw .init(subject: "Claude account entry", reason: .missing)
-                case (_, .credential): throw .init(subject: incoming.service, reason: .signInRequired(.otherAccount))
+                case (_, .signedOut(let cause)): throw AccountError(.signInRequired(.claude, cause))
+                case (_, .unidentified): throw AccountError(.accountEntryMissing)
+                case (_, .credential): throw AccountError(.signInRequired(.claude, .otherAccount))
                 }
             switch current.token {
-            case let token? where ![activeCredential, outgoingCredential].contains(where: { $0?.token.accessToken == token.accessToken }): throw .init(.claude, .activeAccountChanged)
+            case let token? where ![activeCredential, outgoingCredential].contains(where: { $0?.token.accessToken == token.accessToken }): throw AccountError(.activeAccountChanged(.claude))
             default: break
             }
             let activeItem = try await self.active.readItem()
@@ -282,7 +282,7 @@ actor ClaudeClient {
         let held = try await credential(in: store)
         switch expected {
         case let account? where !held.identity.isSameAccount(as: account):
-            throw .init(subject: store.service, reason: .signInRequired(.otherAccount)).releasing(
+            throw AccountError(.signInRequired(.claude, .otherAccount)).releasing(
                 await Result { () async throws(AccountError) in try await run(["auth", "logout"], store: store, within: .seconds(60), output: .discarded) })
         default: return held.identity
         }
@@ -302,7 +302,7 @@ actor ClaudeClient {
         let held = try await credential(in: store)
         return switch held.identity {
         case let identity where identity.isSameAccount(as: account.identity): .reading(try await readUsage(of: store, holding: held))
-        default: throw isActive ? .init(.claude, .activeAccountChanged) : .init(subject: store.service, reason: .signInRequired(.otherAccount))
+        default: throw AccountError(isActive ? .activeAccountChanged(.claude) : .signInRequired(.claude, .otherAccount))
         }
     }
 
@@ -314,15 +314,15 @@ actor ClaudeClient {
         case .failure, .success(nil):
             let current = await Result { () async throws(AccountError) in try await store.read() }
             switch (current, outcome) {
-            case (.success(.signedOut(let cause)), _): throw .init(subject: store.service, reason: .signInRequired(cause))
+            case (.success(.signedOut(let cause)), _): throw AccountError(.signInRequired(.claude, cause))
             case (_, .failure(let error)): throw error
-            case (_, .success): throw .init(subject: "Claude Code usage report", reason: .missing)
+            case (_, .success): throw AccountError(.usageUnavailable(.claude))
             }
         }
         switch try await store.read() {
         case .credential(let credential) where credential.identity.isSameAccount(as: held.identity): return try report.usage(observedAt: Date(), signInExpiresAt: credential.token.loginEnds)
-        case .signedOut(let cause): throw .init(subject: store.service, reason: .signInRequired(cause))
-        case .credential, .unidentified: throw .init(.claude, .activeAccountChanged)
+        case .signedOut(let cause): throw AccountError(.signInRequired(.claude, cause))
+        case .credential, .unidentified: throw AccountError(.activeAccountChanged(.claude))
         }
     }
 
@@ -339,8 +339,8 @@ actor ClaudeClient {
         }
         switch identified {
         case .credential(let held): return held
-        case .unidentified: throw .init(subject: "Claude account entry", reason: .missing)
-        case .signedOut(let cause): throw .init(subject: store.service, reason: .signInRequired(cause))
+        case .unidentified: throw AccountError(.accountEntryMissing)
+        case .signedOut(let cause): throw AccountError(.signInRequired(.claude, cause))
         }
     }
 
@@ -348,17 +348,17 @@ actor ClaudeClient {
         let shield = token.refreshesSoon
         let policy: CancellationPolicy = shield ? .shield : .propagate
         return try await withTaskCancellationHandler { () async throws(AccountError) in
-            try await reports.perform(for: .claude, cancelled: AccountError(.claude, .cancelled), cancellation: policy) { () async throws(AccountError) -> ClaudeUsageReport? in
+            try await reports.perform(for: .claude, cancelled: AccountError(.cancelled), cancellation: policy) { () async throws(AccountError) -> ClaudeUsageReport? in
                 switch try await store.read().token {
                 case let current? where current.accessToken == token.accessToken:
                     let printed: Data = try await self.run(
                         ["-p", "/usage", "--safe-mode", "--output-format", "stream-json", "--verbose", "--no-session-persistence"], store: store, within: shield ? .seconds(180) : .seconds(60),
                         output: .data(limit: Configuration.outputByteLimit))
                     let reports = try printed.split(separator: UInt8(ascii: "\n")).map { line throws(AccountError) -> ClaudeUsageReport? in
-                        try AccountError.catching(subject: "Claude Code output") { try Self.output.decode(ClaudeStreamMessage.self, from: line).usageReport }
+                        try AccountError.catching { try Self.output.decode(ClaudeStreamMessage.self, from: line).usageReport }
                     }
                     return reports.firstNonNil(\.self)
-                default: throw .init(.claude, .activeAccountChanged)
+                default: throw AccountError(.activeAccountChanged(.claude))
                 }
             }
         } onCancel: { [logger] in
@@ -378,7 +378,7 @@ actor ClaudeClient {
             environment: .custom(environment.filter { key, _ in !["ANTHROPIC_", "CLAUDE_", "CCR_"].contains(where: key.rawValue.hasPrefix) }).updating(store.variables),
             platformOptions: .session(shutDownWithin: .seconds(2)))
         do throws(ProcessError) { return try await invocation.run(input: .none, output: output, error: .string(limit: Configuration.outputByteLimit), within: timeout) { _ in }.standardOutput } catch {
-            throw .init(.claude, child: error)
+            throw AccountError(.claude, child: error)
         }
     }
 }

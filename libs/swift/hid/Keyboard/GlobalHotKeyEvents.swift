@@ -6,13 +6,11 @@ internal import Synchronization
 extension GlobalHotKey {
     /// One subscription owns its registrations and accepts a single iterator. Create a subscription per reader.
     public struct Events: AsyncSequence, Sendable {
-        public enum Overflow: Error, Sendable { case bufferCapacity(Int) }
-
         public struct AsyncIterator: AsyncIteratorProtocol, ~Sendable {
             fileprivate let lease: IteratorLease?
             fileprivate var events: AsyncStream<GlobalHotKeyEvent>.Iterator
 
-            public mutating func next(isolation actor: isolated (any Actor)?) async throws(Overflow) -> GlobalHotKeyEvent? {
+            public mutating func next(isolation actor: isolated (any Actor)?) async throws(KeyboardError) -> GlobalHotKeyEvent? {
                 let event = lease == nil || Task.isCancelled ? nil : await events.next(isolation: actor)
                 return switch (lease?.owner, event) {
                 case (let owner?, let event?): await owner.consume(event)
@@ -21,7 +19,7 @@ extension GlobalHotKey {
                 }
             }
 
-            public mutating func next() async throws(Overflow) -> GlobalHotKeyEvent? { try await next(isolation: #isolation) }
+            public mutating func next() async throws(KeyboardError) -> GlobalHotKeyEvent? { try await next(isolation: #isolation) }
         }
 
         fileprivate let owner: StreamOwner
@@ -51,7 +49,7 @@ extension GlobalHotKey {
         var registrations: [GlobalHotKey] = []
         private var outstanding = 0
         private var open: [SystemShortcut]? = []
-        private var overflow: Events.Overflow?
+        private var overflow: KeyboardError?
 
         init(capacity: Int) {
             self.capacity = max(2, capacity)
@@ -70,7 +68,7 @@ extension GlobalHotKey {
             case (true?, .repeated) where free > 0: enqueue(event)
             case (_?, .unavailable) where free > 0: enqueue(event)
             case (false?, .pressed), (_?, .unavailable):
-                overflow = .bufferCapacity(capacity)
+                overflow = KeyboardError(.bufferCapacity(capacity))
                 stop()
             default: break
             }
@@ -96,7 +94,7 @@ extension GlobalHotKey {
             return event
         }
 
-        func finish() throws(Events.Overflow) -> GlobalHotKeyEvent? {
+        func finish() throws(KeyboardError) -> GlobalHotKeyEvent? {
             stop()
             let failure = overflow.take()
             return switch Task.isCancelled ? nil : failure {

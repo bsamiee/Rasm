@@ -19,12 +19,11 @@ private struct WireErrorEnvelope: Decodable {
 
 private struct WireError: Decodable {
     let tag: String
-    let subject: String
     let reason: String
 
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
-        case subject, reason
+        case reason
     }
 }
 

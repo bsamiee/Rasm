@@ -98,7 +98,7 @@ public struct ViewportDrawing: Sendable {
     private let glassAccumulate: any MTLRenderPipelineState
     private let glassResolve: any MTLRenderPipelineState
 
-    public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(MetalPipelineError) -> Self {
+    public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
         let drafting = try await library.renderPipeline(
             vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
             functionConstants: [0: .bool(false), 1: .bool(false)])
@@ -127,9 +127,9 @@ public struct ViewportDrawing: Sendable {
     public func draftingLines(
         _ segments: ViewportGeometryBuffer<ViewportLineSegment>, camera: ViewportCamera, stroke: Stroke, to target: any MTLTexture, into graph: inout PassGraph, hiddenStyle: HiddenStroke? = nil,
         pencilStyle: Pencil? = nil, load: MTLLoadAction = .load
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let scene = hiddenStyle?.occlusion
-        try validate(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, geometry: segments.buffer, label: "Viewport.Drafting")
+        try validateViewportRender(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, pipelineDevice: drafting.device, buffers: [segments.buffer], format: format)
         let pipeline =
             switch (hiddenStyle, pencilStyle) {
             case (nil, nil): drafting
@@ -153,10 +153,9 @@ public struct ViewportDrawing: Sendable {
     public func sectionCap(
         closedMesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture, material: SectionMaterial, surfaceBias: Float,
         to target: any MTLTexture, into graph: inout PassGraph, load: MTLLoadAction = .load
-    ) throws(MetalPipelineError) {
-        try validate(target, inputs: [positions], device: graph.commandQueue.device, geometry: closedMesh.buffer, label: "Viewport.Section")
-        try requireTriangles(closedMesh.count, label: "Viewport.Section")
-        let winding = try viewportRenderTexture(target, format: .r32Float, label: "Viewport.Section.Winding")
+    ) throws(RenderingError) {
+        try validate(target, inputs: [positions], device: graph.commandQueue.device, geometry: closedMesh)
+        let winding = try viewportRenderTexture(target, format: .r32Float)
         let bounds = SIMD4(Float(target.width), Float(target.height), max(0, surfaceBias), 0)
         let pattern = SIMD4(max(0, material.spacing), material.angle, max(0, material.hatchWidth), Float(min(max(0, material.cutWidth), 64)))
         let settings = camera.uniforms + plane.uniforms + [bounds, pattern, material.color, material.ink]
@@ -177,10 +176,9 @@ public struct ViewportDrawing: Sendable {
     public func xray(
         _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, opaquePositions: any MTLTexture, density: Float, rimExponent: Float, minimumDensity: Float, depthBias: Float,
         to target: any MTLTexture, into graph: inout PassGraph, focusedObject: UInt32? = nil, otherObjectDensity: Float = 1, load: MTLLoadAction = .load
-    ) throws(MetalPipelineError) {
-        try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh.buffer, label: "Viewport.Xray")
-        try requireTriangles(mesh.count, label: "Viewport.Xray")
-        let accumulation = try viewportRenderTexture(target, format: .rgba32Float, label: "Viewport.Xray.Accumulation")
+    ) throws(RenderingError) {
+        try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
+        let accumulation = try viewportRenderTexture(target, format: .rgba32Float)
         let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1))
         let selection = SIMD4(Float(bitPattern: focusedObject ?? .max), max(0, depthBias), 0, 0)
         let geometry = try renderArguments(camera.uniforms + [style, selection], into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
@@ -200,9 +198,8 @@ public struct ViewportDrawing: Sendable {
     public func layeredTransparency(
         _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, opaquePositions: any MTLTexture, tint: SIMD4<Float>, depthBias: Float, to target: any MTLTexture,
         into graph: inout PassGraph, load: MTLLoadAction = .load
-    ) throws(MetalPipelineError) {
-        try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh.buffer, label: "Viewport.Transparency")
-        try requireTriangles(mesh.count, label: "Viewport.Transparency")
+    ) throws(RenderingError) {
+        try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
         let settings = camera.uniforms + [tint, SIMD4(max(0, depthBias), 0, 0, 0)]
         let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
         let descriptor = viewportRenderDescriptor(target, load: load)
@@ -218,25 +215,21 @@ public struct ViewportDrawing: Sendable {
         }
     }
 
-    private func validate(_ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, geometry: any MTLBuffer, label: String) throws(MetalPipelineError) {
-        try validateViewportRender(target, inputs: inputs, device: device, pipelineDevice: drafting.device, buffers: [geometry], format: format, label: label)
-    }
-
-    private func requireTriangles(_ count: Int, label: String) throws(MetalPipelineError) {
-        try PassGraph.require(count.isMultiple(of: 3), subject: label, message: "Triangle draws require complete groups of three vertices")
+    private func validate(_ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, geometry: ViewportGeometryBuffer<ViewportMeshVertex>) throws(RenderingError) {
+        try validateViewportRender(target, inputs: inputs, device: device, pipelineDevice: drafting.device, buffers: [geometry.buffer], format: format)
+        try RenderingError.require(geometry.count.isMultiple(of: 3), .parameters)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func validateViewportRender(
-    _ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, pipelineDevice: any MTLDevice, buffers: [any MTLBuffer], format: MTLPixelFormat, label: String
-) throws(MetalPipelineError) {
-    try ViewportDispatch.validate(target: target, inputs: inputs, label: label, device: device, usage: .renderTarget)
-    try PassGraph.require(
-        device === pipelineDevice && target.pixelFormat == format && buffers.allSatisfy({ buffer in buffer.device === device })
-            && inputs.allSatisfy({ input in input.width == target.width && input.height == target.height }), subject: label,
-        message: "Render textures must match the destination extent and the prepared pipeline's format and device")
+    _ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, pipelineDevice: any MTLDevice, buffers: [any MTLBuffer], format: MTLPixelFormat
+) throws(RenderingError) {
+    try ViewportDispatch.validate(target: target, inputs: inputs, device: device, usage: .renderTarget)
+    try RenderingError.require(device === pipelineDevice && buffers.allSatisfy { buffer in buffer.device === device }, .sameDevice)
+    try RenderingError.require(target.pixelFormat == format, .pixelFormat(target.pixelFormat))
+    try RenderingError.require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height }, .matchingExtent)
 }
 
 func renderReads(_ textures: [any MTLTexture], vertexBuffers: [any MTLBuffer] = []) -> [PassResourceUsage] {
@@ -245,7 +238,7 @@ func renderReads(_ textures: [any MTLTexture], vertexBuffers: [any MTLBuffer] = 
 
 private func renderArguments(
     _ uniforms: [SIMD4<Float>], into graph: inout PassGraph, geometry: (any MTLBuffer)? = nil, inputs: [(any MTLTexture)?] = [], uniformStages: MTLStages = [.vertex, .fragment]
-) throws(MetalPipelineError) -> (table: any MTL4ArgumentTable, usages: [PassResourceUsage]) {
+) throws(RenderingError) -> (table: any MTL4ArgumentTable, usages: [PassResourceUsage]) {
     let constants = try graph.scratch.allocate(uniforms.span)
     let vertices = [geometry].compactMap(\.self)
     let buffers: [BufferBinding] = [.buffer(constants.buffer, offset: constants.offset)] + vertices.map { .buffer($0) }
@@ -263,9 +256,9 @@ func viewportRenderDescriptor(_ target: any MTLTexture, load: MTLLoadAction) -> 
     return descriptor
 }
 
-func viewportRenderTexture(_ target: any MTLTexture, format: MTLPixelFormat, label: String) throws(MetalPipelineError) -> any MTLTexture {
+func viewportRenderTexture(_ target: any MTLTexture, format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: target.width, height: target.height, mipmapped: false)
     descriptor.storageMode = .private
     descriptor.usage = [.renderTarget, .shaderRead]
-    return try viewportResource(target.device.makeTexture(descriptor: descriptor), label: label)
+    return try viewportResource(target.device.makeTexture(descriptor: descriptor), .texture(width: target.width, height: target.height))
 }

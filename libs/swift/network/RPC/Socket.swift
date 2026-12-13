@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
@@ -13,14 +14,18 @@ enum RPCSocket {
         let path: FilePath
         let value: sockaddr_un
 
-        init(_ url: URL) throws(RPCError) {
+        init(_ url: URL) throws(Errno) {
             var address = sockaddr_un()
-            let path: FilePath = try url.isFileURL ? url.filePath : Self.refuse(url.absoluteString, .invalidArgument)
+            let path: FilePath =
+                switch FilePath(url) {
+                case let path?: path
+                case nil: throw .invalidArgument
+                }
             let bytes = Array(path.string.utf8)
             let capacity = MemoryLayout.size(ofValue: address.sun_path)
             switch (bytes.contains(0), bytes.count) {
-            case (true, _): throw RPCError(subject: path.string, cause: Errno.invalidArgument)
-            case (false, capacity...): throw RPCError(subject: path.string, cause: Errno.fileNameTooLong)
+            case (true, _): throw .invalidArgument
+            case (false, capacity...): throw .fileNameTooLong
             default: break
             }
             address.sun_family = sa_family_t(AF_UNIX)
@@ -34,8 +39,6 @@ enum RPCSocket {
                 unsafe bytes.withMemoryRebound(to: sockaddr.self) { rebound in unsafe rebound.baseAddress.map { pointer in unsafe body(pointer, socklen_t(value.sun_len)) } ?? -1 }
             }
         }
-
-        private static func refuse<Value>(_ path: String, _ cause: Errno) throws(RPCError) -> Value { throw RPCError(subject: path, cause: cause) }
     }
 
     private struct Entry: Equatable {
@@ -48,23 +51,22 @@ enum RPCSocket {
     // --- [CONNECTION]
 
     static func connect(to url: URL, allowedUID: uid_t) async throws(RPCError) -> RPCDescriptor {
-        let address = try Address(url)
-        let subject = address.path.string
-        do { try Task.checkCancellation() } catch { throw RPCError(subject: subject, cause: error) }
-        let client = try open(subject: subject)
-        let fd = client.descriptor.rawValue
-        let connected = unsafe address.call { pointer, length in unsafe Darwin.connect(fd, pointer, length) }
+        let failed = { (code: Errno) in RPCError.Reason.socket(url, code) }
+        let address = try RPCError.catching(as: failed) { () throws(Errno) in try Address(url) }
+        try RPCError.catching { try Task.checkCancellation() }
+        let client = try RPCError.catching(as: failed) { () throws(Errno) in try open() }
+        let connected = unsafe address.call { pointer, length in unsafe Darwin.connect(client.descriptor.rawValue, pointer, length) }
         switch (connected, errno) {
         case (0, _): break
-        case (_, EINPROGRESS), (_, EALREADY), (_, EINTR): try await waitForConnect(client, subject: subject)
-        case (_, let code): throw RPCError(subject: subject, cause: Errno(rawValue: code))
+        case (_, EINPROGRESS), (_, EALREADY), (_, EINTR): try await waitForConnect(client, failing: failed)
+        case (_, let code): throw RPCError(failed(Errno(rawValue: code)))
         }
-        try authorize(client.descriptor, allowedUID: allowedUID, subject: subject)
-        do { try Task.checkCancellation() } catch { throw RPCError(subject: subject, cause: error) }
+        try authorize(client.descriptor, allowedUID: allowedUID)
+        try RPCError.catching { try Task.checkCancellation() }
         return client
     }
 
-    private static func waitForConnect(_ socket: RPCDescriptor, subject: String) async throws(RPCError) {
+    private static func waitForConnect(_ socket: RPCDescriptor, failing failed: (Errno) -> RPCError.Reason) async throws(RPCError) {
         let fd = socket.descriptor.rawValue
         let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: .global())
         let ready = Deferred<Void>()
@@ -77,16 +79,18 @@ enum RPCSocket {
         source.activate()
         let outcome = await Result(catching: ready.wait)
         source.cancel()
-        await withTaskCancellationShield { _ = try? await closed.wait() }
+        await withTaskCancellationShield { _ = await Result(catching: closed.wait) }
         switch outcome {
-        case .failure(let error): throw RPCError(subject: subject, cause: error)
+        case .failure: throw RPCError(.cancelled)
         case .success:
             var pending: Int32 = 0
             var length = socklen_t(MemoryLayout.size(ofValue: pending))
-            try unsafe require(getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length), subject: subject)
-            switch pending {
-            case 0: break
-            default: throw RPCError(subject: subject, cause: Errno(rawValue: pending))
+            try RPCError.catching(as: failed) { () throws(Errno) in
+                try unsafe require(getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length))
+                switch pending {
+                case 0: break
+                default: throw Errno(rawValue: pending)
+                }
             }
         }
     }
@@ -95,128 +99,146 @@ enum RPCSocket {
         at url: URL, allowedUID: uid_t, maxLineBytes: Int, onReady: @Sendable () -> Void, onDrop: @escaping @Sendable (RPCError) -> Void,
         _ serve: @escaping @Sendable (RPCPeer) async throws(RPCError) -> Void
     ) async throws(RPCError) {
-        let address = try Address(url)
-        let subject = address.path.string
-        let parent = address.path.removingLastComponent()
-        let directoryPath = parent.string.isEmpty ? FilePath(".") : parent
-        let directory = try RPCDescriptor.owned(unsafe directoryPath.withPlatformString { path in unsafe Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }, subject: subject)
+        let failed = { (code: Errno) in RPCError.Reason.socket(url, code) }
+        let (address, directory, name, listener) = try RPCError.catching(as: failed) { () throws(Errno) in
+            let address = try Address(url)
+            let parent = address.path.removingLastComponent()
+            let folder = parent.isEmpty ? FilePath(".") : parent
+            let directory = RPCDescriptor(owning: try RPCDescriptor.owned(unsafe folder.withPlatformString { path in unsafe Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }))
+            let name: String =
+                switch address.path.lastComponent {
+                case let component?: component.string
+                case nil: throw .invalidArgument
+                }
+            return (address, directory, name, try open())
+        }
         defer { withExtendedLifetime(directory) {} }
-        let name: String =
-            switch address.path.lastComponent {
-            case let component?: component.string
-            case nil: throw RPCError(subject: subject, cause: Errno.invalidArgument)
-            }
-        let listener = try open(subject: subject)
         let fd = listener.descriptor.rawValue
         let directoryFD = directory.descriptor.rawValue
-        let bound: Entry
-        do {
-            let claim = try RPCDescriptor.owned(unsafe Darwin.openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0), subject: subject)
-            defer { withExtendedLifetime(claim) {} }
-            do throws(Errno) { try await claim.descriptor.lock(.exclusive) } catch { throw RPCError(subject: subject, cause: Task.isCancelled ? CancellationError() : error) }
-            do { try Task.checkCancellation() } catch { throw RPCError(subject: subject, cause: error) }
-            try removeStale(name, in: directoryFD, address: address)
-            try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) }, subject: subject)
-            let entry = try status(name, in: directoryFD, subject: subject)
-            switch entry {
-            case let socket? where (socket.st_mode & S_IFMT) == S_IFSOCK: bound = Entry(socket)
-            case .some: throw RPCError(subject: subject, cause: Errno.notSocket)
-            case nil: throw RPCError(subject: subject, cause: Errno.noSuchFileOrDirectory)
-            }
-            do throws(RPCError) {
-                try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) }, subject: subject)
-                try require(Darwin.listen(fd, SOMAXCONN), subject: subject)
-            } catch {
-                let primary = error
-                do throws(RPCError) { try unlink(name, in: directoryFD, matching: bound, subject: subject) } catch {
-                    throw RPCError(subject: subject, cause: AggregateError(first: primary, remaining: [error]))
+        let claim = try RPCError.catching(as: failed) { () throws(Errno) in
+            RPCDescriptor(owning: try RPCDescriptor.owned(unsafe Darwin.openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)))
+        }
+        let locked = await Result { () async throws(Errno) in try await claim.descriptor.lock(.exclusive) }
+        switch (locked, Task.isCancelled) {
+        case (_, true): throw RPCError(.cancelled)
+        case (.failure(let code), false): throw RPCError(failed(code))
+        case (.success, false): break
+        }
+        let bound = try withExtendedLifetime(claim) { () throws(RPCError) -> Entry in
+            let entry = try RPCError.catching(as: failed) { () throws(Errno) -> Entry in
+                try removeStale(name, in: directoryFD, address: address)
+                try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) })
+                return switch try status(name, in: directoryFD) {
+                case let socket? where (socket.st_mode & S_IFMT) == S_IFSOCK: Entry(socket)
+                case .some: throw .notSocket
+                case nil: throw .noSuchFileOrDirectory
                 }
-                throw primary
+            }
+            let prepared = Result { () throws(Errno) in
+                try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) })
+                try require(Darwin.listen(fd, SOMAXCONN))
+            }
+            return switch prepared {
+            case .success: entry
+            case .failure(let primary):
+                throw switch Result(catching: { () throws(Errno) in try unlink(name, in: directoryFD, matching: entry) }) {
+                case .success: RPCError(failed(primary))
+                case .failure(let cleanup): RPCError(.aggregate(AggregateError(first: RPCError(failed(primary)), remaining: [RPCError(failed(cleanup))])))
+                }
             }
         }
-        let (clients, source, closed) = accepting(on: listener, allowedUID: allowedUID, subject: subject, onDrop: onDrop)
+        let (clients, source, closed) = accepting(on: listener, allowedUID: allowedUID, onDrop: onDrop)
         onReady()
-        let ended = await Result { () async throws in
-            try await withThrowingDiscardingTaskGroup { group in
-                defer { group.cancelAll() }
-                try await clients.forEach { client in
-                    group.addTask { do throws(RPCError) { try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) } catch { onDrop(error) } }
+        let ended = await Result { () async throws(RPCError) in
+            try await RPCError.catching {
+                try await withThrowingDiscardingTaskGroup { group in
+                    defer { group.cancelAll() }
+                    try await clients.forEach { client in
+                        group.addTask {
+                            switch await Result(catching: { () async throws(RPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
+                            case .failure(let failure): onDrop(failure)
+                            case .success: break
+                            }
+                        }
+                    }
                 }
             }
         }
         source.cancel()
-        await withTaskCancellationShield { _ = try? await closed.wait() }
-        let cleanup = Result { () throws(RPCError) in try withExtendedLifetime(listener) { () throws(RPCError) in try unlink(name, in: directoryFD, matching: bound, subject: subject) } }
+        await withTaskCancellationShield { _ = await Result(catching: closed.wait) }
+        let cleanup = Result { () throws(RPCError) in
+            try withExtendedLifetime(listener) { () throws(RPCError) in try RPCError.catching(as: failed) { () throws(Errno) in try unlink(name, in: directoryFD, matching: bound) } }
+        }
         let outcome: Result<Void, RPCError> =
             switch ended {
-            case .success, .failure(is CancellationError): .success(())
-            case .failure(let error): .failure(RPCError(subject: subject, cause: error))
+            case .success: .success(())
+            case .failure(let failure) where failure.reason.is(\.cancelled): .success(())
+            case .failure(let failure): .failure(failure)
             }
-        try AggregateError.reconcile(outcome, cleanup: cleanup) { primary, cleanup in RPCError(subject: subject, cause: AggregateError(first: primary, remaining: [cleanup])) }
+        try AggregateError.reconcile(outcome, cleanup: cleanup) { primary, cleanup in RPCError(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) }
     }
 
-    private static func open(subject: String) throws(RPCError) -> RPCDescriptor {
-        let owned = try RPCDescriptor.owned(Darwin.socket(AF_UNIX, SOCK_STREAM, 0), subject: subject)
-        try configure(owned.descriptor, subject: subject)
-        return RPCDescriptor(owning: owned, subject: subject)
+    private static func open() throws(Errno) -> RPCDescriptor {
+        let owned = try RPCDescriptor.owned(Darwin.socket(AF_UNIX, SOCK_STREAM, 0))
+        try configure(owned.descriptor)
+        return RPCDescriptor(owning: owned)
     }
 
-    private static func configure(_ descriptor: FileDescriptor, subject: String) throws(RPCError) {
+    private static func configure(_ descriptor: FileDescriptor) throws(Errno) {
         let fd = descriptor.rawValue
-        try require(Darwin.fcntl(fd, F_SETFD, FD_CLOEXEC), subject: subject)
+        try require(Darwin.fcntl(fd, F_SETFD, FD_CLOEXEC))
         let flags = Darwin.fcntl(fd, F_GETFL, 0)
-        try require(flags, subject: subject)
-        try require(Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK), subject: subject)
+        try require(flags)
+        try require(Darwin.fcntl(fd, F_SETFL, flags | O_NONBLOCK))
     }
 
-    private static func require(_ result: Int32, subject: String) throws(RPCError) {
+    private static func require(_ result: Int32) throws(Errno) {
         switch result {
         case 0...: break
-        default: throw RPCError(subject: subject, cause: Errno(rawValue: errno))
+        default: throw Errno(rawValue: errno)
         }
     }
 
-    private static func authorize(_ fd: FileDescriptor, allowedUID: uid_t, subject: String) throws(RPCError) {
+    private static func authorize(_ fd: FileDescriptor, allowedUID: uid_t) throws(RPCError) {
         var uid: uid_t = 0
         var gid: gid_t = 0
-        try unsafe require(Darwin.getpeereid(fd.rawValue, &uid, &gid), subject: subject)
+        try RPCError.catching(as: RPCError.Reason.system) { () throws(Errno) in try unsafe require(Darwin.getpeereid(fd.rawValue, &uid, &gid)) }
         switch uid {
         case allowedUID: break
-        default: throw RPCError(subject: subject, cause: Errno.permissionDenied)
+        default: throw RPCError(.peer(uid))
         }
     }
 
     // --- [PATH]
 
-    private static func status(_ name: String, in directory: Int32, subject: String) throws(RPCError) -> stat? {
+    private static func status(_ name: String, in directory: Int32) throws(Errno) -> stat? {
         var existing = stat()
         let result = name.withCString { path in unsafe Darwin.fstatat(directory, path, &existing, AT_SYMLINK_NOFOLLOW) }
         return switch (result, errno) {
         case (0, _): existing
         case (_, ENOENT): nil
-        case (_, let code): throw RPCError(subject: subject, cause: Errno(rawValue: code))
+        case (_, let code): throw Errno(rawValue: code)
         }
     }
 
-    private static func unlink(_ name: String, in directory: Int32, matching expected: Entry, subject: String) throws(RPCError) {
-        switch try status(name, in: directory, subject: subject).map(Entry.init) {
-        case expected: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) }, subject: subject)
+    private static func unlink(_ name: String, in directory: Int32, matching expected: Entry) throws(Errno) {
+        switch try status(name, in: directory).map(Entry.init) {
+        case expected: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) })
         default: break
         }
     }
 
-    private static func removeStale(_ name: String, in directory: Int32, address: Address) throws(RPCError) {
-        let subject = address.path.string
-        switch try status(name, in: directory, subject: subject) {
+    private static func removeStale(_ name: String, in directory: Int32, address: Address) throws(Errno) {
+        switch try status(name, in: directory) {
         case nil: break
-        case let file? where (file.st_mode & S_IFMT) != S_IFSOCK: throw RPCError(subject: subject, cause: Errno.notSocket)
+        case let file? where (file.st_mode & S_IFMT) != S_IFSOCK: throw .notSocket
         case let file?:
-            let probe = try open(subject: subject)
+            let probe = try open()
             let connected = unsafe address.call { pointer, length in unsafe Darwin.connect(probe.descriptor.rawValue, pointer, length) }
             switch (connected, errno) {
-            case (0, _), (_, EINPROGRESS), (_, EALREADY), (_, EAGAIN), (_, EINTR): throw RPCError(subject: subject, cause: Errno.addressInUse)
-            case (_, ECONNREFUSED): try unlink(name, in: directory, matching: Entry(file), subject: subject)
-            case (_, let code): throw RPCError(subject: subject, cause: Errno(rawValue: code))
+            case (0, _), (_, EINPROGRESS), (_, EALREADY), (_, EAGAIN), (_, EINTR): throw .addressInUse
+            case (_, ECONNREFUSED): try unlink(name, in: directory, matching: Entry(file))
+            case (_, let code): throw Errno(rawValue: code)
             }
         }
     }
@@ -224,9 +246,9 @@ enum RPCSocket {
     // --- [ACCEPTANCE]
 
     private static func accepting(
-        on listener: RPCDescriptor, allowedUID: uid_t, subject: String, onDrop: @escaping @Sendable (RPCError) -> Void
+        on listener: RPCDescriptor, allowedUID: uid_t, onDrop: @escaping @Sendable (RPCError) -> Void
     ) -> (AsyncThrowingStream<RPCDescriptor, any Error>, any DispatchSourceRead, Deferred<Void>) {
-        let queue = DispatchQueue(label: "RPC listener \(subject)")
+        let queue = DispatchQueue(label: String(reflecting: Self.self))
         let source = DispatchSource.makeReadSource(fileDescriptor: listener.descriptor.rawValue, queue: queue)
         let (clients, continuation) = AsyncThrowingStream<RPCDescriptor, any Error>.makeStream(bufferingPolicy: .bufferingOldest(Int(SOMAXCONN)))
         let closed = Deferred<Void>()
@@ -250,15 +272,20 @@ enum RPCSocket {
                     return true
                 case .success(let descriptor):
                     let owned = OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-                    do throws(RPCError) {
-                        try configure(owned.descriptor, subject: subject)
-                        try authorize(owned.descriptor, allowedUID: allowedUID, subject: subject)
-                        switch continuation.yield(RPCDescriptor(owning: owned, subject: subject)) {
-                        case .dropped: onDrop(RPCError(subject: subject, reason: .atCapacity))
+                    let file = owned.descriptor
+                    let admitted = Result { () throws(RPCError) in
+                        try RPCError.catching(as: RPCError.Reason.system) { () throws(Errno) in try configure(file) }
+                        try authorize(file, allowedUID: allowedUID)
+                    }
+                    switch admitted {
+                    case .success:
+                        switch continuation.yield(RPCDescriptor(owning: owned)) {
+                        case .dropped: onDrop(RPCError(.atCapacity))
                         case .enqueued, .terminated: break
                         @unknown default: break
                         }
-                    } catch { onDrop(error) }
+                    case .failure(let failure): onDrop(failure)
+                    }
                     return false
                 }
             }

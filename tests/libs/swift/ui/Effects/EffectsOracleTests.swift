@@ -237,7 +237,7 @@ import Testing
         let src = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float) { _, _ in SIMD4<Float16>(SIMD4<Float>(180, 120, 60, 255) / 255) }
         let dst = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float)
 
-        let submissionID = try await ring.submit(label: "EffectsOracleTests.ComputeSuite") { graph throws(MetalPipelineError) in
+        let submissionID = try await ring.submit(label: "EffectsOracleTests.ComputeSuite") { graph throws(RenderingError) in
             try BlurEffect.dualKawase(radius: 8, passes: 2).encode(source: src, destination: dst, session: session, budget: .full, into: &graph)
             try BlurEffect.gaussian(radius: 4).encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
             try LightingEffect.layerStylesSDF().encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)

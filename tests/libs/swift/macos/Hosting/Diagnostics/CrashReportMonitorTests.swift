@@ -46,6 +46,6 @@ internal import TestSupport
         let decoded = try JSONDecoder().decode([String: JSONValue].self, from: Data(encoded.utf8))
         expectNoDifference(decoded["pid"], .integer(4242))
         expectNoDifference(scan.failures.count, 1)
-        expectNoDifference(scan.failures.first?.reason.is(\.malformed), true)
+        expectNoDifference(scan.failures.first?.reason[case: \.at]?.1.reason.is(\.decoding), true)
     }
 }

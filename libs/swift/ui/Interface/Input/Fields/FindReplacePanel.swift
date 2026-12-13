@@ -36,7 +36,7 @@ public struct FindQuery: Hashable, Sendable {
         let input: SearchInput
         let expression: NSRegularExpression?
         let matches: [NSRange]
-        let error: String?
+        let error: InterfaceError?
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.input == rhs.input }
         func hash(into hasher: inout Hasher) { hasher.combine(input) }
@@ -72,7 +72,7 @@ public struct FindQuery: Hashable, Sendable {
     fileprivate var currentSearch: Search? { lastSearch.flatMap { search in search.input.pattern.utf8.elementsEqual(pattern.utf8) && search.input.options == matchOptions ? search : nil } }
 
     public var matches: [NSRange] { currentSearch?.matches ?? [] }
-    public var patternError: String? { currentSearch?.error }
+    public var patternError: InterfaceError? { currentSearch?.error }
     public var activeIndex: Int? { currentSearch.flatMap { _ in selectedIndex } }
 
     func presentation(in text: String, selections: [NSRange]) -> Presentation? {
@@ -128,15 +128,17 @@ public struct FindQuery: Hashable, Sendable {
             switch previous?.input {
             case input: return previous
             default:
-                let compiled: Result<NSRegularExpression, any Error> =
+                let compiled: Result<NSRegularExpression, InterfaceError> =
                     previous?.expression.map(Result.success)
-                    ?? Result {
+                    ?? Result { () throws(InterfaceError) in
                         let body = input.options.contains(.regularExpression) ? input.pattern : NSRegularExpression.escapedPattern(for: input.pattern)
                         let bounded = input.options.contains(.wholeWord) ? #"\b(?:\#(body))\b"# : body
-                        return try NSRegularExpression(pattern: bounded, options: input.options.contains(.caseSensitive) ? [] : [.caseInsensitive])
+                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }) { () throws(any Error) in
+                            try NSRegularExpression(pattern: bounded, options: input.options.contains(.caseSensitive) ? [] : [.caseInsensitive])
+                        }
                     }
                 let matches = compiled[case: \.success].map { regex in scan(regex, in: input, cancellable: cancellable, transform: \.range) } ?? []
-                return Search(input: input, expression: compiled[case: \.success], matches: matches, error: compiled[case: \.failure]?.localizedDescription)
+                return Search(input: input, expression: compiled[case: \.success], matches: matches, error: compiled[case: \.failure])
             }
         }
     }
@@ -288,7 +290,7 @@ public struct FindReplacePanel: View {
     }
 
     private func findRow(_ result: FindQuery.Search?) -> some View {
-        let validation: FieldValidation = result?.error.map { .invalid(Text(verbatim: $0)) } ?? .valid
+        let validation: FieldValidation = result?.error.map { .invalid(Text(verbatim: $0.localizedDescription)) } ?? .valid
         let summary =
             switch (result?.matches.count, result?.error, query.activeIndex) {
             case (nil, _, _): Text(verbatim: "")

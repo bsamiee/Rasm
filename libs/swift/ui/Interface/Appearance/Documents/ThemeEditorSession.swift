@@ -22,15 +22,15 @@ public import SwiftUI
 
     public private(set) var draft: ThemeDocument
     public var preview: ThemeDocument.Resolved? { validation?[case: \.success] }
-    public var validationError: ThemeError? { observationFailure ?? validation?[case: \.failure] }
+    public var validationError: InterfaceError? { observationFailure ?? validation?[case: \.failure] }
     public let undoManager = UndoManager()
 
     private(set) var parentThemes: [ThemeDocument] = []
     private let store: ThemeStore
     private var source: Source
     private var saving: ThemeDocument?
-    private var validation: Result<ThemeDocument.Resolved, ThemeError>?
-    private var observationFailure: ThemeError?
+    private var validation: Result<ThemeDocument.Resolved, InterfaceError>?
+    private var observationFailure: InterfaceError?
 
     public init(_ source: Source, in store: ThemeStore) {
         self.source = source
@@ -57,15 +57,15 @@ public import SwiftUI
         draft = source.document
     }
 
-    @discardableResult public func save() async throws(ThemeError) -> ThemeStore.SavedDocument {
+    @discardableResult public func save() async throws(InterfaceError) -> ThemeStore.SavedDocument {
         let submitted =
             switch saving {
-            case let pending?: throw ThemeError(document: pending.id, reason: .saveInProgress(pending.id))
+            case let pending?: throw InterfaceError(.saveInProgress(pending.id))
             case nil: draft
             }
         saving = submitted
         defer { saving = nil }
-        let entry = try await Result { () async throws(ThemeError) in
+        let entry = try await Result { () async throws(InterfaceError) in
             switch source {
             case .document: try await store.create(submitted)
             case .saved(let original): try await store.update(submitted, replacing: original)
@@ -76,7 +76,7 @@ public import SwiftUI
     }
 
     fileprivate func observePreview() async {
-        switch await Result(catching: { () async throws(ThemeError) in try await store.updates() }) {
+        switch await Result(catching: { () async throws(InterfaceError) in try await store.updates() }) {
         case .failure(let error) where !Task.isCancelled: observationFailure = error
         case .failure: break
         case .success(let updates):
@@ -98,7 +98,7 @@ public import SwiftUI
         }
     }
 
-    @concurrent private static func resolve(_ document: ThemeDocument, in catalog: ThemeStore.Catalog) async -> (Result<ThemeDocument.Resolved, ThemeError>, [ThemeDocument]) {
+    @concurrent private static func resolve(_ document: ThemeDocument, in catalog: ThemeStore.Catalog) async -> (Result<ThemeDocument.Resolved, InterfaceError>, [ThemeDocument]) {
         let themes = catalog.themes
         let children = Dictionary(grouping: themes.keys) { id in catalog.entries[id]?.document.parent }
         let excluded = Set(
@@ -109,7 +109,7 @@ public import SwiftUI
         let parents = themes.values.lazy.map(\.document).filter { !excluded.contains($0.id) }
         let order = [KeyPathComparator(\ThemeDocument.name, comparator: .localizedStandard), KeyPathComparator(\.id.uuidString)]
         let savedResolution = catalog.entries[document.id]?.document == document ? catalog.resolutions[document.id] : nil
-        return (savedResolution ?? Result { () throws(ThemeError) in try document.resolve { id in catalog.entries[id]?.document } }, parents.sorted(using: order))
+        return (savedResolution ?? Result { () throws(InterfaceError) in try document.resolve { id in catalog.entries[id]?.document } }, parents.sorted(using: order))
     }
 
     private func restore(_ document: ThemeDocument, action: String?) {
@@ -134,19 +134,19 @@ private struct ThemePreviewModifier: ViewModifier {
 private struct StoredThemeModifier: ViewModifier {
     let document: UUID?
     let store: ThemeStore
-    let onFailure: (@MainActor (ThemeError) -> Void)?
+    let onFailure: (@MainActor (InterfaceError) -> Void)?
 
-    @State private var selection: (store: ObjectIdentifier, catalog: ThemeStore.Catalog?, failure: ThemeError?)?
+    @State private var selection: (store: ObjectIdentifier, catalog: ThemeStore.Catalog?, failure: InterfaceError?)?
 
     func body(content: Content) -> some View {
         let identity = ObjectIdentifier(store)
         let snapshot = selection.flatMap { $0.store == identity ? $0 : nil }
-        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.init(document: id, reason: .staleDocument(id))) } }
+        let resolution = snapshot?.catalog.flatMap { catalog in document.map { id in catalog.resolutions[id] ?? .failure(.init(.staleDocument(id))) } }
         let failure = snapshot?.failure ?? resolution?[case: \.failure]
-        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure, initial: true) { _, failure in _ = failure.map { onFailure?($0) } }.task(
+        return content.modifier(ThemeDocumentModifier(document: resolution?[case: \.success])).onChange(of: failure?.reason.case, initial: true) { _, _ in _ = failure.map { onFailure?($0) } }.task(
             id: identity
         ) {
-            switch await Result(catching: { () async throws(ThemeError) in try await store.updates() }) {
+            switch await Result(catching: { () async throws(InterfaceError) in try await store.updates() }) {
             case .failure(let error) where !Task.isCancelled: selection = (identity, snapshot?.catalog, error)
             case .failure: break
             case .success(let updates):
@@ -165,7 +165,7 @@ private struct StoredThemeModifier: ViewModifier {
 extension View {
     public func themeDocument(_ session: ThemeEditorSession) -> some View { modifier(ThemePreviewModifier(session: session)) }
 
-    public func themeDocument(_ id: UUID?, in store: ThemeStore, onFailure: (@MainActor (ThemeError) -> Void)? = nil) -> some View {
+    public func themeDocument(_ id: UUID?, in store: ThemeStore, onFailure: (@MainActor (InterfaceError) -> Void)? = nil) -> some View {
         modifier(StoredThemeModifier(document: id, store: store, onFailure: onFailure))
     }
 }

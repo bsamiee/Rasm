@@ -1,8 +1,8 @@
 public import Encoding
 
-// --- [ERRORS] --------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-public struct JSONRPCError: Error, Codable, Equatable, Sendable, CustomStringConvertible {
+public struct JSONRPCError: Codable, Equatable, Sendable, CustomStringConvertible {
     public let code: Int
     public let message: String
     public let data: JSONValue?

@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
 internal import Processes
@@ -38,9 +39,9 @@ internal import TestingSupport
         expectNoDifference(recent.map(\.lastPathComponent), ["newer.sample.txt"])
     }
 
-    @Test func sampleOnMissingProcessThrowsNoSuchProcessDiagnosticError() async throws {
+    @Test func sampleOnMissingProcessThrowsNoSuchProcessHostingError() async throws {
         let missing = try #require(ProcessInstance(rawValue: "\(pid_t.max)@1"))
-        let error = await #expect(throws: DiagnosticError.self) { try await ProcessSampler.sample(missing, for: .seconds(1), in: folder) }
-        expectNoDifference(error?.reason, DiagnosticError.Reason.system(.noSuchProcess))
+        let error = await #expect(throws: HostingError.self) { try await ProcessSampler.sample(missing, for: .seconds(1), in: folder) }
+        expectNoDifference(error?.reason[case: \.system], .noSuchProcess)
     }
 }

@@ -23,9 +23,17 @@ internal import Foundation
     }
 }
 
-@ErrorStorage public struct DesktopError: DomainError {
-    @ErrorReason public enum Reason {
-        case graphics(GraphicsStatus)
-        case size(expected: Int, read: Int)
+@ErrorStorage public struct DesktopError: DomainError, Equatable {
+    public enum Call: String, Equatable, Sendable {
+        case activeDisplays = "CGGetActiveDisplayList"
+        case onlineDisplays = "CGGetOnlineDisplayList"
+        case displaysAtPoint = "CGGetDisplaysWithPoint"
+        case displaysInRect = "CGGetDisplaysWithRect"
+        case reconfigurationCallback = "CGDisplayRegisterReconfigurationCallback"
+    }
+
+    @ErrorReason public enum Reason: Equatable {
+        case graphics(Call, GraphicsStatus)
+        case size(Call, expected: Int, read: Int)
     }
 }

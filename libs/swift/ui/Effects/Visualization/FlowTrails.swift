@@ -25,11 +25,11 @@ public struct FlowTrails: Sendable {
         self.frame = frame
     }
 
-    public static func start(device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32) throws(MetalPipelineError) -> (state: Self, passes: [Pass]) {
+    public static func start(device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32) throws(RenderingError) -> (state: Self, passes: [Pass]) {
         let stride = MemoryLayout<SIMD4<Float>>.stride
-        try PassGraph.require(
+        try RenderingError.require(
             size.x > 0 && size.y > 0 && count > 0 && count <= min(device.maxBufferLength / stride, Int(UInt32.max)) && lifetime.lowerBound.isFinite && lifetime.upperBound.isFinite
-                && lifetime.lowerBound > 0, message: "Flow trails need a nonempty GPU extent, particle count and positive lifetime")
+                && lifetime.lowerBound > 0, .parameters)
         let description = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(size.x), height: Int(size.y), mipmapped: false)
         description.storageMode = .private
         description.usage = [.shaderRead, .shaderWrite, .renderTarget]
@@ -46,11 +46,12 @@ public struct FlowTrails: Sendable {
 
     public func advance(
         with velocity: any MTLTexture, deltaTime: Float, speed: Float, persistence: Float, radius: Float, colorReferenceStep: Float, ramp: VisualizationRamp
-    ) throws(MetalPipelineError) -> (next: Self, passes: [Pass]) {
+    ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
         try VisualizationStorage.check(writing, reading: [velocity, texture])
-        try PassGraph.require(
-            !StorageIdentity.overlaps(velocity, texture) && deltaTime.isFinite && deltaTime >= 0 && speed.isFinite && speed >= 0 && (deltaTime * speed).isFinite && persistence.isFinite
-                && persistence >= 0 && radius.isFinite && radius > 0 && colorReferenceStep.isFinite && colorReferenceStep > 0, message: "Invalid flow integration, lifetime or rendering parameters")
+        try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)
+        try RenderingError.require(
+            deltaTime.isFinite && deltaTime >= 0 && speed.isFinite && speed >= 0 && (deltaTime * speed).isFinite && persistence.isFinite
+                && persistence >= 0 && radius.isFinite && radius > 0 && colorReferenceStep.isFinite && colorReferenceStep > 0, .parameters)
         let tick = frame &+ 1
         let step = Pass(
             "flow_trails_step",

@@ -53,7 +53,7 @@ private struct WorkError: Error, Equatable {}
             case .success: nil
             }
         switch reason {
-        case .system(.directoryNotEmpty): #expect(FileManager.default.fileExists(atPath: inside.path(percentEncoded: false)))
+        case .system(.directoryNotEmpty, _): #expect(FileManager.default.fileExists(atPath: inside.path(percentEncoded: false)))
         default: Issue.record("withLocks ended with \(outcome)")
         }
     }

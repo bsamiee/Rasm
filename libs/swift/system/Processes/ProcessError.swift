@@ -14,28 +14,32 @@ public import System
 @ErrorStorage public struct ProcessError: ClassifyingError {
     @CasePathable @ErrorReason public enum Reason {
         case subprocess(SubprocessError)
-        case lineOverflow(LineOverflowError)
-        case exit(TerminationStatus, standardError: String)
+        case coding(CodingError)
+        case exit(Executable, TerminationStatus, standardError: String)
         case timedOut(Duration)
         case cancelled
-        case notFound
+        case userMissing(uid_t)
+        case environmentMissing(shell: FilePath)
         case system(Errno)
         case mach(MachStatus)
         case foundation(NSError)
     }
 
-    public init(subject: String, classifying error: any Error) {
-        self.subject = subject
-        self.reason =
-            switch error {
-            case is CancellationError: .cancelled
-            case let value as SubprocessError: .subprocess(value)
-            case let value as LineOverflowError: .lineOverflow(value)
-            case let value as Errno: .system(value)
-            case let value as MachStatus: .mach(value)
-            default: .foundation(error as NSError)
-            }
+    public static func reason(classifying error: any Error) -> Reason {
+        switch error {
+        case is CancellationError: .cancelled
+        case let value as SubprocessError: .subprocess(value)
+        case let value as CodingError: .coding(value)
+        case let value as Errno: .system(value)
+        case let value as MachStatus: .mach(value)
+        case let value as DecodingError: .coding(CodingError(.decoding(value)))
+        default: .foundation(error as NSError)
+        }
     }
 }
 
-extension ProcessError { package var cause: any Error { reason.is(\.cancelled) ? CancellationError() : reason.underlyingErrors.first ?? self } }
+extension ProcessError {
+    package var cause: any Error { reason.is(\.cancelled) ? CancellationError() : reason.underlyingErrors.first ?? self }
+
+    package static func checkCancellation() throws(Self) { do { try Task.checkCancellation() } catch { throw Self(.cancelled) } }
+}

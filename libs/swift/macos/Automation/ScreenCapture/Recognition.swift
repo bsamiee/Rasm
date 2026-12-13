@@ -59,13 +59,12 @@ extension Recognition {
             }
         let request = RecognizeDocumentsRequest(
             languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels), candidates: labels.isEmpty ? 1 : 10, barcodes: barcodes, minimumTextHeight: .any)
-        let subject = "ocr \(SIMD2<Double>(frame.minX, frame.minY).coordinates)"
-        let documents: [DocumentObservation.Container] =
-            switch await Result(catching: { try await request.perform(on: image).map(\.document) }) {
-            case .success(let documents): documents
-            case .failure(VisionError.requestCancelled): throw .init(subject: subject, reason: .cancelled)
-            case .failure(let error): throw .init(subject: subject, error)
+        let documents: [DocumentObservation.Container] = try await AutomationError.catching(as: { (error: any Error) in
+            switch error {
+            case VisionError.requestCancelled: .cancelled
+            default: .foundation(error as NSError)
             }
+        }) { try await request.perform(on: image).map(\.document) }
         let placed = { (box: NormalizedRect) -> CGRect in box.toImageCoordinates(frame.size, origin: .upperLeft).offsetBy(dx: frame.minX, dy: frame.minY) }
         let tables: [DocumentObservation.Container.Table] = documents.flatMap(\.tables)
         let trailing: Set<NormalizedRect> = Set(
@@ -89,7 +88,7 @@ extension Recognition {
             case nil: [(text: line.transcript, box: line.boundingBox, trailing: marked)]
             }
         }
-        let contrasts: [Float] = try AutomationError.catching { try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
+        let contrasts: [Float] = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
         let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
         return Self(
             text: zip(lines, contrasts).map { line, contrast in

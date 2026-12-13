@@ -60,10 +60,7 @@ public enum RelayApp {
             result[case: \.success].map { accounts in group.addTask(name: "Relay sign-in expiry") { await self.observeSignInExpiry(in: accounts) } }
             await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { visible in
                 result[case: \.success]?.setMenuBarExtraVisible(visible)
-                switch visible {
-                case true: content.scroll.scrollTo(.top)
-                case false: break
-                }
+                content.scroll.scrollTo(.top)
             }
         }
         await withTaskCancellationShield { await result[case: \.success]?.stop() }

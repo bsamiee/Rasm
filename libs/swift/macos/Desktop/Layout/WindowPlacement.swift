@@ -166,46 +166,47 @@ public struct CustomPlacement: Hashable, Codable, Sendable {
         case width, height, anchor, mode, minWidth, minHeight
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let tag = try fields.decode(String.self, forKey: .tag)
-        switch tag {
-        case "region", "snapRegion": self = try .region(rect: fields.decode(CGRect.self, forKey: .rect))
-        case "aligned": self = try .aligned(size: fields.decode(CGSize.self, forKey: .size), at: fields.decode(CGPoint.self, forKey: .at), alignment: fields.decode(CGPoint.self, forKey: .alignment))
-        case "custom": self = try .custom(placement: fields.decode(CustomPlacement.self, forKey: .placement))
-        case "sized":
-            self = try .custom(
-                placement: CustomPlacement(
-                    positionMode: .anchor(anchor: fields.decode(CustomAnchor.self, forKey: .anchor)),
-                    sizeMode: .fixed(size: CGSize(width: fields.decode(Double.self, forKey: .width), height: fields.decode(Double.self, forKey: .height)))))
-        case "center":
-            let anchor: CustomAnchor =
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+        let tag = try fields.decodeField(forKey: .tag, as: String.self)
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            switch tag {
+            case "region", "snapRegion": try .region(rect: fields.decode(CGRect.self, forKey: .rect))
+            case "aligned": try .aligned(size: fields.decode(CGSize.self, forKey: .size), at: fields.decode(CGPoint.self, forKey: .at), alignment: fields.decode(CGPoint.self, forKey: .alignment))
+            case "custom": try .custom(placement: fields.decode(CustomPlacement.self, forKey: .placement))
+            case "sized":
+                try .custom(
+                    placement: CustomPlacement(
+                        positionMode: .anchor(anchor: fields.decode(CustomAnchor.self, forKey: .anchor)),
+                        sizeMode: .fixed(size: CGSize(width: fields.decode(Double.self, forKey: .width), height: fields.decode(Double.self, forKey: .height)))))
+            case "center":
                 switch try fields.decode(String.self, forKey: .mode) {
-                case "geometric": .center
-                case "macOS": .macOSCenter
+                case "geometric": .custom(placement: CustomPlacement(positionMode: .anchor(anchor: .center)))
+                case "macOS": .custom(placement: CustomPlacement(positionMode: .anchor(anchor: .macOSCenter)))
                 default: throw DecodingError.dataCorruptedError(forKey: .mode, in: fields, debugDescription: "Unknown centering mode")
                 }
-            self = .custom(placement: CustomPlacement(positionMode: .anchor(anchor: anchor)))
-        case "reasonableSize": self = .reasonableSize
-        case "maximizeAxis": self = try .maximizeAxis(axis: fields.decode(LayoutAxis.self, forKey: .axis))
-        case "move": self = try .move(delta: fields.decode(CGVector.self, forKey: .delta))
-        case "resize":
-            self = try .resize(
-                edges: fields.decode(Set<DisplayDirection>.self, forKey: .edges), delta: fields.decode(CGVector.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
-        case "adjustSize":
-            self = try .adjustSize(
-                axis: fields.decode(LayoutAxis.self, forKey: .axis), delta: fields.decode(Double.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
-        case "scale":
-            self = try .scale(
-                axes: fields.decode(Set<LayoutAxis>.self, forKey: .axes), factor: fields.decode(Double.self, forKey: .factor), minimum: fields.decodeIfPresent(CGSize.self, forKey: .minimum))
-        case "scaleUniform":
-            self = try .scale(
-                axes: [.horizontal, .vertical], factor: fields.decode(Double.self, forKey: .factor),
-                minimum: CGSize(width: fields.decode(Double.self, forKey: .minWidth), height: fields.decode(Double.self, forKey: .minHeight)))
-        case "doubleAxis", "halveAxis": self = try .scale(axes: [fields.decode(LayoutAxis.self, forKey: .axis)], factor: tag == "doubleAxis" ? 2 : 0.5, minimum: nil)
-        case "proportional": self = try .proportional(from: fields.decode(CGRect.self, forKey: .from), to: fields.decode(CGRect.self, forKey: .to))
-        case "fill": self = try .fill(avoiding: fields.decode([CGRect].self, forKey: .avoiding))
-        default: throw DecodingError.dataCorruptedError(forKey: .tag, in: fields, debugDescription: "Unknown window action \(tag)")
+            case "reasonableSize": .reasonableSize
+            case "maximizeAxis": try .maximizeAxis(axis: fields.decode(LayoutAxis.self, forKey: .axis))
+            case "move": try .move(delta: fields.decode(CGVector.self, forKey: .delta))
+            case "resize":
+                try .resize(
+                    edges: fields.decode(Set<DisplayDirection>.self, forKey: .edges), delta: fields.decode(CGVector.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
+            case "adjustSize":
+                try .adjustSize(
+                    axis: fields.decode(LayoutAxis.self, forKey: .axis), delta: fields.decode(Double.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
+            case "scale":
+                try .scale(
+                    axes: fields.decode(Set<LayoutAxis>.self, forKey: .axes), factor: fields.decode(Double.self, forKey: .factor), minimum: fields.decodeIfPresent(CGSize.self, forKey: .minimum))
+            case "scaleUniform":
+                try .scale(
+                    axes: [.horizontal, .vertical], factor: fields.decode(Double.self, forKey: .factor),
+                    minimum: CGSize(width: fields.decode(Double.self, forKey: .minWidth), height: fields.decode(Double.self, forKey: .minHeight)))
+            case "doubleAxis": try .scale(axes: [fields.decode(LayoutAxis.self, forKey: .axis)], factor: 2, minimum: nil)
+            case "halveAxis": try .scale(axes: [fields.decode(LayoutAxis.self, forKey: .axis)], factor: 0.5, minimum: nil)
+            case "proportional": try .proportional(from: fields.decode(CGRect.self, forKey: .from), to: fields.decode(CGRect.self, forKey: .to))
+            case "fill": try .fill(avoiding: fields.decode([CGRect].self, forKey: .avoiding))
+            default: throw DecodingError.dataCorruptedError(forKey: .tag, in: fields, debugDescription: "Unknown window action \(tag)")
+            }
         }
     }
 }

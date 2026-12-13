@@ -105,7 +105,7 @@ package final class MenuBarClearanceMonitor: Sendable {
 
     package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], any Error> & Sendable {
         let live = try samples.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(WindowServerError) -> (@Sendable () -> Void)? in
-            let displays = try WindowServerError.catching(subject: "display changes") { try Display.changes() }
+            let displays = try WindowServerError.catching { try Display.changes() }
             let windows = try connection.notifications(for: [
                 .windowCreated, .windowDestroyed, .windowMoved, .windowResized, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged
             ]).map { _ in () }
@@ -116,7 +116,7 @@ package final class MenuBarClearanceMonitor: Sendable {
                         try Task.checkCancellation()
                         _ = await self?.refresh()
                     }
-                } catch  where Task.isCancelled {} catch { self?.samples.yield(.failure(WindowServerError(subject: "menu bar changes", error))) }
+                } catch  where Task.isCancelled {} catch { self?.samples.yield(.failure(WindowServerError(error))) }
             }
             return { task.cancel() }
         }

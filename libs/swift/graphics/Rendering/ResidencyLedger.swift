@@ -20,13 +20,13 @@ public struct SubmissionRetentions: Sendable {
 
     public init() {}
 
-    func validateDevice(_ device: any MTLDevice, label: String) throws(MetalPipelineError) {
+    func validateDevice(_ device: any MTLDevice, label: String) throws(RenderingError) {
         let resources = chain(allocations, viewResources).lazy.compactMap(\.owningDevice)
         let textureDevices = memorylessTextures.lazy.map(\.device)
         let pipelineDevices = chain(computePipelines.lazy.map(\.device), renderPipelines.lazy.map(\.device))
         let bindingDevices = chain(argumentTables.lazy.map(\.device), samplers.lazy.map(\.device))
         switch chain(chain(resources, textureDevices), chain(pipelineDevices, bindingDevices)).first(where: { $0 !== device }) {
-        case .some: throw .init(subject: label, reason: .invalidPassUsage("Recorded resources belong to another Metal device"))
+        case .some: throw .init(.unmet(.sameDevice))
         case nil: ()
         }
     }
@@ -155,10 +155,10 @@ public final class ResidencyLedger: Sendable {
     private let state: Mutex<State>
     private let pendingReleaseCount = Atomic<Int>(0)
 
-    public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = 64) throws(MetalPipelineError) {
+    public init(device: any MTLDevice, queue: any MTL4CommandQueue, initialCapacity: Int = 64) throws(RenderingError) {
         switch ObjectIdentifier(queue.device) {
         case ObjectIdentifier(device): ()
-        default: throw .init(subject: "ResidencyLedger", reason: .invalidPassUsage("The residency ledger and command queue require the same Metal device"))
+        default: throw .init(.unmet(.sameDevice))
         }
         let persistentSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.PersistentResidency", capacity: initialCapacity)
         let transientSet = try Self.makeResidencySet(device: device, label: "MetalPipeline.TransientResidency", capacity: initialCapacity)
@@ -173,26 +173,26 @@ public final class ResidencyLedger: Sendable {
 
     public var activeQueueSetCount: Int { state.withLock { held in Self.internalQueueSetCount + held.attachedSets.count } }
 
-    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(MetalPipelineError) {
+    public func attachLayer(_ layer: CAMetalLayer, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
         switch layer.device {
         case let device? where device === queue.device:
             try attach(AttachedSet(residencySet: layer.residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: AttachedSet.Owner(object: layer), evictable: evictable), to: queue)
-        default: throw .init(subject: "ResidencyLedger", reason: .invalidPassUsage("The layer requires the same Metal device as the command queue"))
+        default: throw .init(.unmet(.sameDevice))
         }
     }
 
-    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(MetalPipelineError) {
+    public func attachSet(_ residencySet: any MTLResidencySet, to queue: any MTL4CommandQueue, owner: AnyObject? = nil, evictable: Bool = true) throws(RenderingError) {
         try attach(AttachedSet(residencySet: residencySet, owner: owner.map { AttachedSet.Owner(object: $0) }, layer: nil, evictable: evictable), to: queue)
     }
 
-    private func attach(_ attachment: AttachedSet, to queue: any MTL4CommandQueue) throws(MetalPipelineError) {
+    private func attach(_ attachment: AttachedSet, to queue: any MTL4CommandQueue) throws(RenderingError) {
         switch (ObjectIdentifier(queue), ObjectIdentifier(attachment.residencySet.device)) {
         case (ObjectIdentifier(self.queue), ObjectIdentifier(queue.device)): ()
-        default: throw .init(subject: "ResidencyLedger", reason: .invalidPassUsage("The residency set requires this ledger’s command queue and Metal device"))
+        default: throw .init(.unmet(.sameQueue))
         }
         let identifier = ObjectIdentifier(attachment.residencySet)
         let layer = attachment.layer?.object
-        try state.withLock { held throws(MetalPipelineError) in
+        try state.withLock { held throws(RenderingError) in
             let obsolete = held.attachedSets.elements.filter { key, entry in key != identifier && (entry.isExpired || (layer != nil && entry.layer?.object === layer)) }
             switch obsolete.count {
             case 0: ()
@@ -211,7 +211,7 @@ public final class ResidencyLedger: Sendable {
                 case ...0:
                     switch held.attachedSets.elements.firstIndex(where: { $0.value.evictable }) {
                     case let victim?: queue.removeResidencySet(held.attachedSets.remove(at: victim).value.residencySet)
-                    case nil: throw .init(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (\(Self.maximumQueueResidencySets)) exceeded"))
+                    case nil: throw .init(.unmet(.capacity(Self.internalQueueSetCount + held.attachedSets.count + 1, limit: Self.maximumQueueResidencySets)))
                     }
                 default: break
                 }
@@ -372,11 +372,11 @@ public final class ResidencyLedger: Sendable {
         }
     }
 
-    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(MetalPipelineError) -> any MTLResidencySet {
+    private static func makeResidencySet(device: any MTLDevice, label: String, capacity: Int) throws(RenderingError) -> any MTLResidencySet {
         let descriptor = MTLResidencySetDescriptor()
         descriptor.label = label
         descriptor.initialCapacity = max(capacity, 0)
-        return try MetalPipelineError.catching(subject: label, as: { (error: any Error) in .resourceCreationFailed("MTLResidencySet", cause: error as NSError) }) {
+        return try RenderingError.bridging(as: { error in .creationFailed(.residencySet, error) }) {
             try device.makeResidencySet(descriptor: descriptor)
         }
     }

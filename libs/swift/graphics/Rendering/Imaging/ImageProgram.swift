@@ -34,16 +34,16 @@ public struct ImageColorProgram: Sendable {
     private let records: any MTLBuffer
     private let reads: [any MTLTexture]
 
-    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied) async throws(MetalPipelineError) {
-        try PassGraph.require(!steps.isEmpty, subject: "Color program", message: "Provide at least one color operation")
+    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied) async throws(RenderingError) {
+        try RenderingError.require(!steps.isEmpty, .parameters)
         let ordered: [ImageColorStep] =
             switch alpha {
             case .premultiplied: [.unpremultiply] + steps + [.premultiply]
             case .straight: steps
             }
-        let encoded = try ordered.map { step throws(MetalPipelineError) in try step.encode() }
+        let encoded = try ordered.map { step throws(RenderingError) in try step.encode() }
         let inputs = encoded.flatMap(\.record.reads)
-        try PassGraph.require(inputs.allSatisfy { texture in texture.device === renderer.device }, subject: "Color program", message: "Lookup textures must belong to the rendering device")
+        try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
         pipeline = try await Self.link(encoded.map(\.function), using: library)
         records = try ImageGPU.buffer(encoded.flatMap(\.record.bytes), on: renderer.device)
@@ -52,15 +52,15 @@ public struct ImageColorProgram: Sendable {
 
     public enum Alpha: Sendable { case premultiplied, straight }
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
-        try ImageGPU.match([source], target, "Color program")
-        try ImageGPU.requireDisjoint(reads, from: target, "Color program")
+    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target)
+        try ImageGPU.requireDisjoint(reads, from: target)
         let extent = MTLSize(width: target.width, height: target.height, depth: 1)
         let indirect = reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
         return Pass(pipeline: pipeline, bindings: ImageGPU.bindings([target, source], buffers: [.buffer(records, accesses: indirect), ImageGPU.origin]), grid: .threads(extent))
     }
 
-    private static func link(_ functions: [String], using library: PipelineLibrary) async throws(MetalPipelineError) -> any MTLComputePipelineState {
+    private static func link(_ functions: [String], using library: PipelineLibrary) async throws(RenderingError) -> any MTLComputePipelineState {
         let advance = "next_step"
         let position = MTLFunctionStitchingInputNode(argumentIndex: 1)
         let extent = MTLFunctionStitchingInputNode(argumentIndex: 2)

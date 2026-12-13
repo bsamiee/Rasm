@@ -1,4 +1,4 @@
-internal import SwiftDiagnostics
+public import SwiftDiagnostics
 internal import SwiftParser
 public import SwiftSyntax
 internal import SwiftSyntaxBuilder
@@ -95,41 +95,41 @@ public struct TaggedEncodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
+    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
 }
 
 public struct TaggedDecodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] { try taggedExtensions([.decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
+    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] { try taggedExtensions([.decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
 }
 
 public struct TaggedCodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable, .decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
+    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable, .decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
 }
 
 private func taggedExtensions(
     _ roles: [TaggedConformance], for attribute: AttributeSyntax, on declaration: some DeclGroupSyntax, of type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
     in context: some MacroExpansionContext
-) throws -> [ExtensionDeclSyntax] {
+) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
     let macro = "@\(attribute.attributeName.trimmedDescription)"
     let annotated = try requireAnnotatedEnum(macro: macro, declaration: declaration, in: context)
     let requested = Set(protocols.compactMap(nominalName))
     let declared = Set(annotated.declaration.inheritanceClause?.inheritedTypes.compactMap { nominalName(of: $0.type) } ?? [])
     let union = try TaggedUnion(attribute, on: annotated, macro: macro, in: context)
     let types = guaranteedTypes(in: union.nodes) { $0.payload.types }
-    return try roles.compactMap { role in
+    return roles.compactMap { role in
         let roleNames = [role.rawValue, "Codable"]
         let conformances = requested.isDisjoint(with: roleNames) ? [] : [role.protocolType]
         let overrides = annotated.members.flatMap { $0.projecting { role.hasWitness($0) ? [$0] : [] } }
         let body =
             switch role {
-            case .encodable: try union.encodeMethod()
-            case .decodable: try union.decodeInitializer()
+            case .encodable: union.encodeMethod()
+            case .decodable: union.decodeInitializer()
             }
         let witness = synthesize(body, unless: overrides)
         let requirements = declared.isDisjoint(with: roleNames) && witness != nil ? whereClause(for: types, conformingTo: role.protocolType, on: annotated) : nil
@@ -141,7 +141,7 @@ private func taggedExtensions(
 extension TaggedUnion {
     // --- [ANALYSIS]
 
-    init(_ attribute: AttributeSyntax, on annotated: AnnotatedEnum, macro: String, in context: some MacroExpansionContext) throws {
+    init(_ attribute: AttributeSyntax, on annotated: AnnotatedEnum, macro: String, in context: some MacroExpansionContext) throws(DiagnosticsError) {
         let (reserved, key, casing) = try taggingArguments(of: attribute)
         let cases = annotated.cases
         let collisions = collisionDiagnostics(in: cases, keyedBy: { casing.tag(for: unescape($0.name)) }) { entry, tag in
@@ -187,7 +187,7 @@ extension TaggedUnion {
 
     // --- [BODIES]
 
-    func encodeMethod() throws -> DeclSyntax {
+    func encodeMethod() -> DeclSyntax {
         let hasUnconditionalCase = nodes.contains { $0.unconditional != nil }
         let container: CodeBlockItemSyntax = "var \(fields) = encoder.container(keyedBy: Encoding::StringCodingKey.self)"
         let methodSetup = hasUnconditionalCase ? [container] : []
@@ -202,18 +202,18 @@ extension TaggedUnion {
             let pattern = enumCasePattern(entry.name, binding: bindings.map { PatternSyntax(IdentifierPatternSyntax(identifier: $0)) })
             return switchCase(pattern) {
                 branchSetup
-                ExprSyntax("try \(fields).encode(\(literal: entry.tag), forKey: \(key))")
+                ExprSyntax("try \(fields).encodeField(\(literal: entry.tag) as Swift::String, forKey: \(key))")
                 writes
             }
         }
-        return try DeclSyntax(
-            FunctionDeclSyntax("func encode(to encoder: any Swift::Encoder) throws") {
-                methodSetup
-                SwitchExprSyntax(subject: ExprSyntax("self"), cases: cases)
-            }.with(\.modifiers, annotated.access))
+        let body = CodeBlockItemListSyntax {
+            methodSetup
+            SwitchExprSyntax(subject: ExprSyntax("self"), cases: cases)
+        }
+        return "\(annotated.access) func encode(to encoder: any Swift::Encoder) throws(Swift::EncodingError) { \(body) }"
     }
 
-    func decodeInitializer() throws -> DeclSyntax {
+    func decodeInitializer() -> DeclSyntax {
         let cases = buildSwitchCases(in: nodes) { entry in
             let values: [LabeledExprSyntax] =
                 switch entry.payload {
@@ -232,21 +232,21 @@ extension TaggedUnion {
             default:
                 throw Swift::DecodingError.dataCorruptedError(forKey: \(key), in: \(fields), debugDescription: "\\(\(tag)) is not a valid \\(Self.self)")
             """
-        return try DeclSyntax(
-            InitializerDeclSyntax("init(from decoder: any Swift::Decoder) throws") {
-                DeclSyntax("let \(fields) = try decoder.container(keyedBy: Encoding::StringCodingKey.self)")
-                DeclSyntax("let \(tag) = try \(fields).decode(Swift::String.self, forKey: \(key))")
-                SwitchExprSyntax(
-                    subject: DeclReferenceExprSyntax(baseName: tag),
-                    cases: SwitchCaseListSyntax {
-                        cases
-                        refusal
-                    })
-            }.with(\.modifiers, annotated.access))
+        let body = CodeBlockItemListSyntax {
+            DeclSyntax("let \(fields) = try Swift::DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: Encoding::StringCodingKey.self) }")
+            DeclSyntax("let \(tag) = try \(fields).decodeField(forKey: \(key), as: Swift::String.self)")
+            SwitchExprSyntax(
+                subject: DeclReferenceExprSyntax(baseName: tag),
+                cases: SwitchCaseListSyntax {
+                    cases
+                    refusal
+                })
+        }
+        return "\(annotated.access) init(from decoder: any Swift::Decoder) throws(Swift::DecodingError) { \(body) }"
     }
 }
 
-private func taggingArguments(of attribute: AttributeSyntax) throws -> (reserved: String, key: ExprSyntax, casing: TagCasing) {
+private func taggingArguments(of attribute: AttributeSyntax) throws(DiagnosticsError) -> (reserved: String, key: ExprSyntax, casing: TagCasing) {
     let (reserved, key): (String, ExprSyntax) =
         switch attribute.argument(named: "tag") {
         case nil: ("_tag", "Encoding::StringCodingKey.tag")
@@ -254,7 +254,7 @@ private func taggingArguments(of attribute: AttributeSyntax) throws -> (reserved
         case let argument?:
             switch argument.as(StringLiteralExprSyntax.self)?.representedLiteralValue {
             case let literal?: (literal, "Encoding::StringCodingKey(stringValue: \(literal: literal))")
-            case nil: throw DiagnosticsError(diagnostics: [Diagnostic(node: argument, message: MacroExpansionErrorMessage("The tag key must be a string literal or .tag"))])
+            case nil: throw DiagnosticsError(refusing: argument, "The tag key must be a string literal or .tag")
             }
         }
     let casing: TagCasing =
@@ -263,7 +263,7 @@ private func taggingArguments(of attribute: AttributeSyntax) throws -> (reserved
         case let expression?:
             switch namedMember(expression, of: "TagCasing").flatMap(TagCasing.init(rawValue:)) {
             case let value?: value
-            case nil: throw DiagnosticsError(diagnostics: [Diagnostic(node: expression, message: MacroExpansionErrorMessage("The casing of cases must name a case of TagCasing"))])
+            case nil: throw DiagnosticsError(refusing: expression, "The casing of cases must name a case of TagCasing")
             }
         }
     return (reserved, key, casing)

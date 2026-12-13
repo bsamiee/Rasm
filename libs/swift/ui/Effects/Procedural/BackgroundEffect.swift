@@ -92,15 +92,15 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         .color(parameters(context, size: size).shader("generated_backdrop", arguments: VisualShaderParameters.destinationColorArguments))
     }
 
-    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(MetalPipelineError) {
+    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         let size = CGSize(width: CGFloat(output.width) * context.pixelLength, height: CGFloat(output.height) * context.pixelLength)
         try parameters(context, size: size, encoding: context.destination.textureEncoding(output.pixelFormat)).encode(Self.backdropFunction, output: output, into: &graph)
     }
 
-    public func encodeGirihRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encodeGirihRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         switch self {
         case .girih: try parameters(.idle, size: CGSize(width: output.width, height: output.height), relief: true).encode(Self.backdropFunction, output: output, into: &graph)
-        default: throw .init(subject: "BackgroundEffect", reason: .invalidPassUsage("Height is available for Girih strapwork"))
+        default: throw .init(.unmet(.effectCase))
         }
     }
 
@@ -157,7 +157,7 @@ private struct BackdropSurface: FiniteSurfaceEffect {
 
     func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: .demand, pipelines: [.compute(BackgroundEffect.backdropFunction)]) { graph, drawable, _, _, liveContext, _, _ throws(MetalPipelineError) in
+            .surface(configuration: configuration, cadence: .demand, pipelines: [.compute(BackgroundEffect.backdropFunction)]) { graph, drawable, _, _, liveContext, _, _ throws(RenderingError) in
                 try effect.encode(to: drawable.texture, into: &graph, context: liveContext)
             }
         ]

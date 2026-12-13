@@ -119,7 +119,7 @@ func included(_ file: FilePath?, owner: String, setting: String, seen: Set<FileP
         let text =
             switch String(bytes: try read(held), encoding: .utf8) {
             case let decoded?: decoded
-            case nil: throw AnalyzerError(subject: held.string, reason: .undecodable(CocoaError(.fileReadInapplicableStringEncoding) as NSError))
+            case nil: throw AnalyzerError.undecodable(.file(held), .text)
             }
         let lines = text.split(whereSeparator: \.isNewline).map { (line: Substring) -> Substring in line.firstRange(of: "//").map { comment in line[..<comment.lowerBound] } ?? line }
         let directives = lines.compactMap { line in line.wholeMatch(of: #/\s*#include(?<optional>\?)?\s*"(?<path>[^"]+)"\s*/#) }

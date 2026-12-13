@@ -1,3 +1,4 @@
+internal import Files
 @testable internal import Interface
 internal import AsyncAlgorithms
 internal import CasePathsCore
@@ -22,7 +23,7 @@ internal import TestingSupport
         let right = ThemeDocument(name: "RightBranch", id: rightID, parent: rootID, metrics: MetricsOverride(cornerRadius: 12))
         let leaf = ThemeDocument(name: "Leaf", id: leafID, parent: leftID, colors: [.dark: [.surface: darkSurface]])
         let dagMap = [rootID: root, leftID: left, rightID: right, leafID: leaf]
-        var memo: [UUID: Result<ThemeDocument.Resolved, ThemeError>] = [:]
+        var memo: [UUID: Result<ThemeDocument.Resolved, InterfaceError>] = [:]
         let leafResolved = try leaf.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
         let rightResolved = try right.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
         let leafTheme = leafResolved.applying(to: .default)
@@ -61,9 +62,12 @@ internal import TestingSupport
         #expect(rightInheritedIndependently)
         #expect(memoPopulatedForAll)
         #expect(sanitizedClean)
-        #expect(throws: ThemeError(document: rootID, reason: .inheritanceCycle(document: rootID, ancestor: rootID))) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
-        #expect(throws: ThemeError(document: rightID, reason: .inheritanceCycle(document: rightID, ancestor: rootID))) { try cycleA.resolve { id in cycleMap[id] } }
-        #expect(throws: ThemeError(document: leftID, reason: .missingParent(document: leftID, parent: rootID))) { try left.resolve { _ in nil } }
+        let selfCycleError = #expect(throws: InterfaceError.self) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
+        let cycleError = #expect(throws: InterfaceError.self) { try cycleA.resolve { id in cycleMap[id] } }
+        let missingError = #expect(throws: InterfaceError.self) { try left.resolve { _ in nil } }
+        #expect(selfCycleError?.reason[case: \.inheritanceCycle].map { $0.document == rootID && $0.ancestor == rootID } == true)
+        #expect(cycleError?.reason[case: \.inheritanceCycle].map { $0.document == rightID && $0.ancestor == rootID } == true)
+        #expect(missingError?.reason[case: \.missingParent].map { $0.document == leftID && $0.parent == rootID } == true)
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }
@@ -94,7 +98,7 @@ internal import TestingSupport
     @Test(.temporaryDirectory) func storeCrudConcurrentWritesStaleOverwriteAndCorruptAndOversizedTrashing() async throws {
         let folder = try #require(TemporaryDirectory.current)
         let library = folder.appending(component: "Themes")
-        let store = ThemeStore(directory: library) { file in try FileManager.default.removeItem(at: file) }
+        let store = ThemeStore(directory: library) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
         let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30))
         let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31))
         let original = ThemeDocument(name: "Studio", id: docID)
@@ -111,19 +115,19 @@ internal import TestingSupport
 
         #expect(updatePersisted)
 
-        let staleOverwriteError = await #expect(throws: ThemeError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
+        let staleOverwriteError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
         let isStaleReason = staleOverwriteError?.reason.is(\.staleDocument) == true
         #expect(isStaleReason)
 
-        let mismatchError = await #expect(throws: ThemeError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
+        let mismatchError = await #expect(throws: InterfaceError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
         let isMismatchReason = mismatchError?.reason.is(\.mismatchedReplacement) == true
         #expect(isMismatchReason)
 
         let batchIDs: [UUID] = (50..<56).map { byte in UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(byte))) }
-        let concurrentResults = await withTaskGroup(of: Result<Int, ThemeError>.self) { group in
+        let concurrentResults = await withTaskGroup(of: Result<Int, InterfaceError>.self) { group in
             batchIDs.enumerated().forEach { index, batchID in
                 group.addTask {
-                    await Result { () async throws(ThemeError) in
+                    await Result { () async throws(InterfaceError) in
                         _ = try await store.create(ThemeDocument(name: "Batch \(index)", id: batchID))
                         _ = try await store.read()
                         return index
@@ -161,7 +165,7 @@ internal import TestingSupport
 
     @Test(.temporaryDirectory) func updatesStreamYieldsInitialAndSubsequentMutationsDeterministically() async throws {
         let folder = try #require(TemporaryDirectory.current)
-        let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file in try FileManager.default.removeItem(at: file) }
+        let store = ThemeStore(directory: folder.appending(component: "StreamThemes")) { file throws(FileError) in try FileError.catching { try FileManager.default.removeItem(at: file) } }
         let docID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40))
         let secondID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 41))
         _ = try await store.create(ThemeDocument(name: "Initial", id: docID))

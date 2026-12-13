@@ -40,7 +40,7 @@ private struct PreparedRenderCommand: Sendable {
     let invocation: Invocation
     let arguments: [(stage: Pass.RenderCommand.Stage, bindings: ReflectedArguments)]
 
-    func encode(tables: [(any MTL4ArgumentTable)?], label: String, into scope: inout RenderPassScope) throws(MetalPipelineError) {
+    func encode(tables: [(any MTL4ArgumentTable)?], into scope: inout RenderPassScope) throws(RenderingError) {
         let usages = arguments.flatMap(\.bindings.usages)
         scope.setRenderPipelineState(pipeline)
         scope.setDepthStencilState(depthStencil)
@@ -67,7 +67,7 @@ private struct PreparedRenderCommand: Sendable {
                 scope.encoder.drawMeshThreadgroups(threadgroupsPerGrid: groups, threadsPerObjectThreadgroup: objectThreads, threadsPerMeshThreadgroup: meshThreads)
             case .indirect(let buffer, let offset):
                 let range = try PassResourceUsage(
-                    buffer: buffer, offset: offset, length: MemoryLayout<MTLDispatchThreadgroupsIndirectArguments>.size, access: .read(stages: [.object, .mesh]), label: label,
+                    buffer: buffer, offset: offset, length: MemoryLayout<MTLDispatchThreadgroupsIndirectArguments>.size, access: .read(stages: [.object, .mesh]),
                     alignment: MemoryLayout<MTLDispatchThreadgroupsIndirectArguments>.alignment)
                 try scope.prepareDraw(usages + [range])
                 scope.encoder.drawMeshThreadgroups(indirectBuffer: buffer.gpuAddress + UInt64(offset), threadsPerObjectThreadgroup: objectThreads, threadsPerMeshThreadgroup: meshThreads)
@@ -84,7 +84,7 @@ private struct VectorRasterPass: Sendable {
     let geometry: VectorGeometryBuffers
     let primitiveCount: Int
 
-    func encode(into graph: inout PassGraph) throws(MetalPipelineError) {
+    func encode(into graph: inout PassGraph) throws(RenderingError) {
         let vertex = try graph.argumentTable(buffers: [.buffer(geometry.uniforms), .buffer(geometry.primitives)])
         let windingArguments = try graph.argumentTable(buffers: [.address(0), .buffer(geometry.primitives), .buffer(geometry.molecules)])
         let resolveArguments = try graph.argumentTable(buffers: [
@@ -93,7 +93,7 @@ private struct VectorRasterPass: Sendable {
         let usages = [geometry.uniforms, geometry.primitives, geometry.molecules, geometry.clipSpans, geometry.clips].map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))
         }
-        try render.descriptor.withLock { descriptor throws(MetalPipelineError) in
+        try render.descriptor.withLock { descriptor throws(RenderingError) in
             try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages) { scope in
                 scope.setArgumentTable(vertex, atStages: .vertex)
                 (0..<primitiveCount).forEach { primitive in
@@ -118,7 +118,7 @@ private enum PreparedPass: Sendable {
     case model(name: String, pipeline: any MTL4MachineLearningPipelineState, arguments: ReflectedArguments)
     case vector(pipeline: any MTLComputePipelineState, buffers: VectorSceneBuffers, target: any MTLTexture)
     case vectorRaster(VectorRasterPass)
-    case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws -> Void)
+    case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
 
     var label: String {
         switch self {
@@ -145,16 +145,16 @@ private enum PreparedPass: Sendable {
         }
     }
 
-    func encode(into graph: inout PassGraph) throws(MetalPipelineError) {
+    func encode(into graph: inout PassGraph) throws(RenderingError) {
         switch self {
         case .dispatch(let dispatch):
             let table = try dispatch.arguments.makeTable(in: &graph)
             try graph.computePass(label: dispatch.name, usages: dispatch.usages) { scope in dispatch.encode(table: table, into: &scope) }
         case .render(let render, let attachments, let commands):
-            let tables = try commands.map { command throws(MetalPipelineError) in try command.arguments.map { argument throws(MetalPipelineError) in try argument.bindings.makeTable(in: &graph) } }
-            try render.descriptor.withLock { descriptor throws(MetalPipelineError) in
-                try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(MetalPipelineError) in
-                    _ = try zip(commands, tables).map { command, tables throws(MetalPipelineError) in try command.encode(tables: tables, label: render.label, into: &scope) }
+            let tables = try commands.map { command throws(RenderingError) in try command.arguments.map { argument throws(RenderingError) in try argument.bindings.makeTable(in: &graph) } }
+            try render.descriptor.withLock { descriptor throws(RenderingError) in
+                try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(RenderingError) in
+                    _ = try zip(commands, tables).map { command, tables throws(RenderingError) in try command.encode(tables: tables, into: &scope) }
                 }
             }
         case .copy(let source, let target): try graph.computePass(label: "Texture copy") { scope in scope.copy(from: source, to: target) }
@@ -190,7 +190,7 @@ private enum PreparedPass: Sendable {
             }
         case .vectorRaster(let raster): try raster.encode(into: &graph)
         case .native(let label, let usages, let body):
-            try graph.computePass(label: label, usages: usages) { scope throws(MetalPipelineError) in try MetalPipelineError.catching(subject: label) { try body(&scope) } }
+            try graph.computePass(label: label, usages: usages, body)
         }
     }
 }
@@ -210,16 +210,16 @@ public final class Renderer: Sendable {
     private let vectorPreparation: VectorPreparation
 
     public static var shared: Renderer {
-        get throws(MetalPipelineError) {
+        get throws(RenderingError) {
             switch defaultDevice {
             case let device?: try shared(for: device)
-            case nil: throw .init(subject: "Renderer", reason: .resourceCreationFailed("System Metal device"))
+            case nil: throw .init(.unavailable(.device))
             }
         }
     }
 
-    public static func shared(for device: any MTLDevice) throws(MetalPipelineError) -> Renderer {
-        try renderers.withLock { renderers throws(MetalPipelineError) in
+    public static func shared(for device: any MTLDevice) throws(RenderingError) -> Renderer {
+        try renderers.withLock { renderers throws(RenderingError) in
             let key = ObjectIdentifier(device)
             switch renderers[key] {
             case let renderer?: return renderer
@@ -231,16 +231,16 @@ public final class Renderer: Sendable {
         }
     }
 
-    public init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(MetalPipelineError) {
+    public init(device: any MTLDevice, depth: RingDepth = .triple, pipelineArchive: URL? = nil) throws(RenderingError) {
         self.device = device
         self.pipelineArchive = pipelineArchive
         vectorPreparation = VectorPreparation(device: device)
         offscreen = try FrameRing(device: device, depth: depth, label: "Rendering.Offscreen")
     }
 
-    public func pipelineLibrary(bundle: Bundle? = nil) throws(MetalPipelineError) -> PipelineLibrary {
+    public func pipelineLibrary(bundle: Bundle? = nil) throws(RenderingError) -> PipelineLibrary {
         let key = (bundle ?? .module).bundleURL
-        return try libraries.withLock { libraries throws(MetalPipelineError) in
+        return try libraries.withLock { libraries throws(RenderingError) in
             switch libraries[key] {
             case let library?: return library
             case nil:
@@ -249,7 +249,7 @@ public final class Renderer: Sendable {
                     switch archiveURL {
                     case let url? where FileManager.default.fileExists(atPath: url.path(percentEncoded: false)):
                         [
-                            try MetalPipelineError.catching(subject: url.lastPathComponent, as: { (error: any Error) in .archiveSerializationFailed(error as NSError) }) {
+                            try RenderingError.bridging(as: { error in .archiveSerializationFailed(url, error) }) {
                                 try device.makeArchive(url: url)
                             }
                         ]
@@ -263,70 +263,69 @@ public final class Renderer: Sendable {
         }
     }
 
-    private func pipelineLibrary(_ source: Pass.Library?, bundle: Bundle?) throws(MetalPipelineError) -> PipelineLibrary {
+    private func pipelineLibrary(_ source: Pass.Library?, bundle: Bundle?) throws(RenderingError) -> PipelineLibrary {
         switch source {
         case .rendering: try pipelineLibrary()
         case .bundle(let owner): try pipelineLibrary(bundle: owner)
         case .pipeline(let library) where library.device === device: library
-        case .pipeline: throw .init(subject: "Renderer", reason: .invalidPassUsage("Shader library belongs to another Metal device"))
+        case .pipeline: throw .init(.unmet(.sameDevice))
         case nil: try pipelineLibrary(bundle: bundle)
         }
     }
 
-    public func flushPipelineArchive() async throws(MetalPipelineError) {
+    public func flushPipelineArchive() async throws(RenderingError) {
         switch pipelineArchive {
         case let url?: try await pipelineLibrary().serializeArchive(to: url)
         case nil: ()
         }
     }
 
-    public func run(_ passes: [Pass], bundle: Bundle? = nil, measurePasses: Bool = false) async throws(MetalPipelineError) -> GPUCommitMetrics {
+    public func run(_ passes: [Pass], bundle: Bundle? = nil, measurePasses: Bool = false) async throws(RenderingError) -> GPUCommitMetrics {
         let ticket = try await submit(passes, bundle: bundle, measurePasses: measurePasses)
         return try await ticket.completion()
     }
 
-    public func run(bundle: Bundle? = nil, measurePasses: Bool = false, @PassBuilder _ passes: () throws -> [Pass]) async throws(MetalPipelineError) -> GPUCommitMetrics {
-        let program = try MetalPipelineError.catching(passes)
+    public func run(bundle: Bundle? = nil, measurePasses: Bool = false, @PassBuilder _ passes: () throws(RenderingError) -> [Pass]) async throws(RenderingError) -> GPUCommitMetrics {
+        let program = try passes()
         return try await run(program, bundle: bundle, measurePasses: measurePasses)
     }
 
     public func frame(for target: any MTLTexture, at time: Double, on ring: FrameRing? = nil) -> Frame { Frame(target: target, time: time, history: (ring ?? offscreen).history) }
 
-    public func render(into target: any MTLTexture, at time: Double, bundle: Bundle? = nil, @PassBuilder _ passes: (Frame) throws -> [Pass]) async throws(MetalPipelineError) -> GPUCommitMetrics {
-        let frame = frame(for: target, at: time)
-        let program = try MetalPipelineError.catching { try passes(frame) }
+    public func render(into target: any MTLTexture, at time: Double, bundle: Bundle? = nil, @PassBuilder _ passes: (Frame) throws(RenderingError) -> [Pass]) async throws(RenderingError) -> GPUCommitMetrics {
+        let program = try passes(frame(for: target, at: time))
         return try await run(program, bundle: bundle)
     }
 
     public func buildAccelerationStructure(
         _ descriptor: sending MTL4AccelerationStructureDescriptor, reading resources: [any MTLResource], after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = []
-    ) async throws(MetalPipelineError) -> any MTLAccelerationStructure {
+    ) async throws(RenderingError) -> any MTLAccelerationStructure {
         let label = "Acceleration structure build"
         let sizes: MTLAccelerationStructureSizes
         switch (device.supportsRaytracing, resources.allSatisfy { $0.device === device }) {
-        case (false, _): throw .init(subject: label, reason: .invalidPassUsage("Ray tracing is unavailable on this device"))
-        case (true, false): throw .init(subject: label, reason: .invalidPassUsage("Build inputs belong to another Metal device"))
+        case (false, _): throw .init(.unmet(.rayTracing))
+        case (true, false): throw .init(.unmet(.sameDevice))
         case (true, true): sizes = device.accelerationStructureSizes(descriptor: descriptor)
         }
         let structure: any MTLAccelerationStructure =
             switch sizes.accelerationStructureSize {
-            case ...0: throw .init(subject: label, reason: .invalidPassUsage("Invalid acceleration structure descriptor"))
+            case ...0: throw .init(.unmet(.parameters))
             default:
                 switch device.makeAccelerationStructure(size: sizes.accelerationStructureSize) {
                 case let structure?: structure
-                case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLAccelerationStructure"))
+                case nil: throw .init(.unavailable(.accelerationStructure))
                 }
             }
         let scratch: any MTLBuffer =
             switch device.makeBuffer(length: max(sizes.buildScratchBufferSize, 1), options: .storageModePrivate) {
             case let scratch?: scratch
-            case nil: throw .init(subject: label, reason: .resourceCreationFailed("Acceleration structure scratch buffer"))
+            case nil: throw .init(.unavailable(.buffer(bytes: max(sizes.buildScratchBufferSize, 1))))
             }
         let uses =
             resources.map { PassResourceUsage(resource: $0, access: .read(stages: .accelerationStructure)) } + [
                 PassResourceUsage(resource: structure, access: .write(stages: .accelerationStructure)), PassResourceUsage(resource: scratch, access: .write(stages: .accelerationStructure))
             ]
-        let ticket = try await offscreen.submit(label: label, after: producers, waitingFor: waitingFor) { graph throws(MetalPipelineError) in
+        let ticket = try await offscreen.submit(label: label, after: producers, waitingFor: waitingFor) { graph throws(RenderingError) in
             try graph.computePass(label: label, usages: uses) { scope in
                 scope.encoder.build(
                     destinationAccelerationStructure: structure, descriptor: descriptor, scratchBuffer: MTL4BufferRange(bufferAddress: scratch.gpuAddress, length: UInt64(scratch.length)))
@@ -339,7 +338,7 @@ public final class Renderer: Sendable {
     public func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: Bundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
         after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false
-    ) async throws(MetalPipelineError) -> GPUSubmission {
+    ) async throws(RenderingError) -> GPUSubmission {
         try await submit(
             passes, on: ring, bundle: bundle, drawable: drawable, presentation: presentation, label: label, after: producers, waitingFor: waitingFor, signaling: signaling,
             measurePasses: measurePasses, validate: {})
@@ -348,10 +347,10 @@ public final class Renderer: Sendable {
     package func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: Bundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
         after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false,
-        validate: @Sendable () throws(MetalPipelineError) -> Void
-    ) async throws(MetalPipelineError) -> GPUSubmission {
+        validate: @Sendable () throws(RenderingError) -> Void
+    ) async throws(RenderingError) -> GPUSubmission {
         let ring = ring ?? offscreen
-        try PassGraph.require(ring.device === device, subject: label ?? "Renderer", message: "Frame queue belongs to another Metal device")
+        try RenderingError.require(ring.device === device, .sameDevice)
         try await GPUSubmission.awaitSuccess(of: producers)
         try validate()
         let ordered: [PreparedPass]
@@ -359,40 +358,40 @@ public final class Renderer: Sendable {
         case 0: ordered = []
         case 1: ordered = [try await prepare(passes[0].operation, ring: ring, bundle: bundle)]
         default:
-            let prepared = await passes.concurrentMap { [self] pass in await Result { () async throws(MetalPipelineError) in try await prepare(pass.operation, ring: ring, bundle: bundle) } }
-            ordered = try prepared.map { outcome throws(MetalPipelineError) in try outcome.get() }
+            let prepared = await passes.concurrentMap { [self] pass in await Result { () async throws(RenderingError) in try await prepare(pass.operation, ring: ring, bundle: bundle) } }
+            ordered = try prepared.map { outcome throws(RenderingError) in try outcome.get() }
         }
         let measurements = measurePasses && !ordered.isEmpty ? try PassMeasurements(labels: ordered.map(\.label), device: device) : nil
         return try await ring.submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: validate) {
-            graph throws(MetalPipelineError) in
+            graph throws(RenderingError) in
             switch measurements {
             case let measurements?:
                 graph.measurements = measurements
-                _ = try ordered.enumerated().map { index, pass throws(MetalPipelineError) in
+                _ = try ordered.enumerated().map { index, pass throws(RenderingError) in
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2)
                     try pass.encode(into: &graph)
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2 + 1)
                 }
             case nil:
-                _ = try ordered.chunked(on: \.encoding).map { encoding, passes throws(MetalPipelineError) in
+                _ = try ordered.chunked(on: \.encoding).map { encoding, passes throws(RenderingError) in
                     switch encoding {
                     case .compute: try Self.encode(passes.compactMap(\.dispatch), into: &graph)
-                    case .standalone: _ = try passes.map { pass throws(MetalPipelineError) in try pass.encode(into: &graph) }
+                    case .standalone: _ = try passes.map { pass throws(RenderingError) in try pass.encode(into: &graph) }
                     }
                 }
             }
         }
     }
 
-    private static func encode(_ dispatches: [Dispatch], into graph: inout PassGraph) throws(MetalPipelineError) {
-        let tables = try dispatches.map { dispatch throws(MetalPipelineError) in try dispatch.arguments.makeTable(in: &graph) }
+    private static func encode(_ dispatches: [Dispatch], into graph: inout PassGraph) throws(RenderingError) {
+        let tables = try dispatches.map { dispatch throws(RenderingError) in try dispatch.arguments.makeTable(in: &graph) }
         try graph.computePass(label: dispatches.first?.name) { scope in
             zip(dispatches, tables).forEach { dispatch, table in scope.encode(accessing: dispatch.usages) { encoder in dispatch.encode(table: table, into: &encoder) } }
         }
     }
 
-    private func prepare(_ operation: Pass.Operation, ring: FrameRing, bundle: Bundle?) async throws(MetalPipelineError) -> PreparedPass {
-        try MetalPipelineError.catching(subject: "Renderer", as: { (_: any Error) in .cancelled }, Task.checkCancellation)
+    private func prepare(_ operation: Pass.Operation, ring: FrameRing, bundle: Bundle?) async throws(RenderingError) -> PreparedPass {
+        try RenderingError.checkCancellation()
         switch operation {
         case .compute(let shader, let arguments, let grid):
             let (pipeline, name): (any MTLComputePipelineState, String) =
@@ -401,29 +400,29 @@ public final class Renderer: Sendable {
                     (try await pipelineLibrary(source, bundle: bundle).computePipeline(functionName: name, constantValues: constants, reflection: Self.reflection), name)
                 case .compiled(let pipeline): (pipeline, pipeline.label ?? "Compiled compute")
                 }
-            let reflection = try Self.reflected(pipeline.reflection?.bindings, label: name)
+            let reflection = try Self.reflected(pipeline.reflection?.bindings)
             let named =
                 switch arguments {
                 case .named(let arguments): arguments
-                case .indexed(let bindings): try ReflectedArguments.named(bindings, reflected: reflection, label: name)
+                case .indexed(let bindings): try ReflectedArguments.named(bindings, reflected: reflection)
                 }
             return try prepareDispatch(pipeline, reflection: reflection, name: name, arguments: named, grid: grid)
         case .render(let render, let commands):
-            let attachments = try render.descriptor.withLock { descriptor throws(MetalPipelineError) in try RenderAttachments(descriptor, device: device, label: render.label) }
+            let attachments = try render.descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device) }
             let prepared: [PreparedRenderCommand] =
                 switch commands.count {
                 case 0: []
-                case 1: [try await prepareRender(commands[0], attachments: attachments, label: render.label, bundle: bundle)]
+                case 1: [try await prepareRender(commands[0], attachments: attachments, bundle: bundle)]
                 default:
-                    try await commands.concurrentMap { [self] command async throws(MetalPipelineError) in
-                        try await prepareRender(command, attachments: attachments, label: render.label, bundle: bundle)
+                    try await commands.concurrentMap { [self] command async throws(RenderingError) in
+                        try await prepareRender(command, attachments: attachments, bundle: bundle)
                     }
                 }
             return .render(render, attachments, prepared)
         case .copy(let source, let target):
             switch source {
             case let source where source.device === device && source.canCopy(to: target): return .copy(source: source, target: target)
-            default: throw .init(subject: "Texture copy", reason: .invalidPassUsage("Copy textures must be distinct and have matching device, format and layout"))
+            default: throw .init(.unmet(source.device === device ? .parameters : .sameDevice))
             }
         case .spatial(let source, let target, let mode):
             let scaler = try ring.history.metalFX.spatial(source: source, target: target, mode: mode, device: device)
@@ -432,8 +431,8 @@ public final class Renderer: Sendable {
         case .model(let name, let arguments, let dimensions, let source):
             let library = try pipelineLibrary(source, bundle: bundle)
             let baseline = try await library.machineLearningPipeline(functionName: name, inputDimensions: dimensions)
-            let bindings = try Self.reflected(baseline.reflection?.bindings, label: name)
-            try ReflectedArguments.validateNames(arguments, reflected: bindings, label: name)
+            let bindings = try Self.reflected(baseline.reflection?.bindings)
+            try ReflectedArguments.validateNames(arguments, reflected: bindings)
             let inputShapes = bindings.compactMap { binding -> (index: Int, actual: [Int], reflected: [Int]?)? in
                 switch (binding as? any MTLTensorBinding, binding.access, arguments[binding.name]) {
                 case (let tensor?, .readOnly, .tensor(let input)): (binding.index, input.dimensions.extents, tensor.dimensions?.extents)
@@ -443,18 +442,18 @@ public final class Renderer: Sendable {
             let actual = Dictionary(uniqueKeysWithValues: inputShapes.map { ($0.index, $0.actual) })
             switch dimensions.first(where: { actual[$0.key] != $0.value }) {
             case nil: ()
-            case .some: throw .init(subject: name, reason: .invalidPassUsage("Explicit model shapes must match the tensors at those input slots"))
+            case .some: throw .init(.unmet(.parameters))
             }
             let specialized = Dictionary(uniqueKeysWithValues: inputShapes.filter { $0.reflected != $0.actual }.map { ($0.index, $0.actual) })
             let effective = specialized.merging(dimensions) { _, stated in stated }
             let pipeline = effective == dimensions ? baseline : try await library.machineLearningPipeline(functionName: name, inputDimensions: effective)
-            let reflection = try Self.reflected(pipeline.reflection?.bindings, label: name)
-            let bound = try ReflectedArguments(reflection, arguments: arguments, stages: .machineLearning, label: name, device: device)
+            let reflection = try Self.reflected(pipeline.reflection?.bindings)
+            let bound = try ReflectedArguments(reflection, arguments: arguments, stages: .machineLearning, device: device)
             return .model(name: name, pipeline: pipeline, arguments: bound)
         case .vector(let scene, let target):
-            try PassGraph.require(
-                target.device === device && target.textureType == .type2D && target.width == scene.viewportWidth && target.height == scene.viewportHeight, subject: "Vector resolve",
-                message: "Vector resolve requires a 2D texture with the scene extent on this device")
+            try RenderingError.require(target.device === device, .sameDevice)
+            try RenderingError.require(target.textureType == .type2D, .textureType(.type2D))
+            try RenderingError.require(target.width == scene.viewportWidth && target.height == scene.viewportHeight, .matchingExtent)
             let library = try pipelineLibrary()
             switch target.usage {
             case let usage where usage.contains(.shaderWrite):
@@ -462,13 +461,13 @@ public final class Renderer: Sendable {
                 let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
                 return .vector(pipeline: pipeline, buffers: buffers, target: target)
             case let usage where usage.contains(.renderTarget): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, library: library))
-            default: throw .init(subject: "Vector resolve", reason: .invalidPassUsage("Vector output requires shader-write or render-target usage"))
+            default: throw .init(.unmet(.textureUsage(.shaderWrite)))
             }
         case .native(let label, let usages, let body): return .native(label: label, usages: usages, body: body)
         }
     }
 
-    private func prepareRender(_ command: Pass.RenderCommand, attachments: RenderAttachments, label: String, bundle: Bundle?) async throws(MetalPipelineError) -> PreparedRenderCommand {
+    private func prepareRender(_ command: Pass.RenderCommand, attachments: RenderAttachments, bundle: Bundle?) async throws(RenderingError) -> PreparedRenderCommand {
         let pipeline: any MTLRenderPipelineState
         let invocation: PreparedRenderCommand.Invocation
         let stages: [Pass.RenderCommand.Stage]
@@ -476,11 +475,9 @@ public final class Renderer: Sendable {
         case .draw(let shader, let geometry):
             switch geometry {
             case .primitives(_, let count, let start, let instances, let baseInstance):
-                try PassGraph.require(
-                    start >= 0 && count >= 0 && count <= Int.max - start && baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, subject: label,
-                    message: "Invalid vertex or instance range")
+                try RenderingError.require(start >= 0 && count >= 0 && count <= Int.max - start && baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
             case .indexed(_, _, _, _, let instances, _, let baseInstance):
-                try PassGraph.require(baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, subject: label, message: "Invalid instance range")
+                try RenderingError.require(baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
             case .indirect, .indexedIndirect: ()
             }
             pipeline =
@@ -506,34 +503,32 @@ public final class Renderer: Sendable {
                 case .threads(let threads), .threadgroups(let threads): Self.positive(threads)
                 case .indirect: true
                 }
-            try PassGraph.require(
-                validGrid && objectMatches && meshMatches && Self.validGroup(objectThreads, total: max(state.maxTotalThreadsPerObjectThreadgroup, 1), limit: limit)
-                    && Self.validGroup(meshThreads, total: state.maxTotalThreadsPerMeshThreadgroup, limit: limit), subject: label, message: "Invalid mesh grid or threadgroup dimensions")
+            try RenderingError.require(validGrid && objectMatches && meshMatches && Self.validGroup(objectThreads, total: max(state.maxTotalThreadsPerObjectThreadgroup, 1), limit: limit)
+                    && Self.validGroup(meshThreads, total: state.maxTotalThreadsPerMeshThreadgroup, limit: limit), .parameters)
             pipeline = state
             invocation = .mesh(grid, meshThreads: meshThreads, objectThreads: objectThreads)
             stages = [.object, .mesh, .fragment]
         }
-        try PassGraph.require(pipeline.device === device, subject: label, message: "Render pipeline belongs to another Metal device")
-        try PassGraph.require(command.depthStencil.map { $0.device === device } ?? true, subject: label, message: "Depth/stencil state belongs to another Metal device")
-        guard let reflection = pipeline.reflection else { throw .init(subject: label, reason: .invalidPassUsage("Shader pipeline did not provide binding reflection")) }
+        try RenderingError.require(pipeline.device === device, .sameDevice)
+        try RenderingError.require(command.depthStencil.map { $0.device === device } ?? true, .sameDevice)
+        let reflection = try Self.reflection(of: pipeline)
         let reflected = stages.map { (stage: $0, bindings: $0.bindings(in: reflection)) }
-        try ReflectedArguments.validateNames(command.sharedArguments, reflected: reflected.flatMap(\.bindings), label: label)
-        let arguments = try reflected.map { stage, bindings throws(MetalPipelineError) in
-            let bound = try ReflectedArguments(bindings, arguments: command.sharedArguments, stages: stage.stages.hazards, label: label, device: device, overriding: command.stageArguments[stage])
+        try ReflectedArguments.validateNames(command.sharedArguments, reflected: reflected.flatMap(\.bindings))
+        let arguments = try reflected.map { stage, bindings throws(RenderingError) in
+            let bound = try ReflectedArguments(bindings, arguments: command.sharedArguments, stages: stage.stages.hazards, device: device, overriding: command.stageArguments[stage])
             return (stage: stage, bindings: bound)
         }
         let usages = arguments.flatMap(\.bindings.usages)
-        try PassResourceUsage.validateTextureBindings(usages, label: label)
-        try PassGraph.require(
-            !StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), usages.flatMap(\.storageRegions)), subject: label, message: "Draw resources overlap a render attachment")
+        try PassResourceUsage.validateTextureBindings(usages)
+        try RenderingError.require(!StorageIdentity.overlaps(attachments.usages.flatMap(\.storageRegions), usages.flatMap(\.storageRegions)), .disjointStorage)
         let memoryLimit = device.maxThreadgroupMemoryLength
         let objectMemory = arguments.first { $0.stage == .object }?.bindings.threadgroupMemory ?? []
         let allocated = objectMemory.reduce(0) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1 }
-        try PassGraph.require(allocated <= memoryLimit, subject: label, message: "Object threadgroup memory exceeds the device limit")
+        try RenderingError.require(allocated <= memoryLimit, .capacity(allocated, limit: memoryLimit))
         return PreparedRenderCommand(pipeline: pipeline, depthStencil: command.depthStencil, invocation: invocation, arguments: arguments)
     }
 
-    private func prepareVectorRaster(scene: VectorSceneData, target: any MTLTexture, library: PipelineLibrary) async throws(MetalPipelineError) -> VectorRasterPass {
+    private func prepareVectorRaster(scene: VectorSceneData, target: any MTLTexture, library: PipelineLibrary) async throws(RenderingError) -> VectorRasterPass {
         let label = "Vector raster"
         let winding = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: target.width, height: target.height, mipmapped: false)
         winding.storageMode = .memoryless
@@ -541,7 +536,7 @@ public final class Renderer: Sendable {
         let windingTexture: any MTLTexture =
             switch device.makeTexture(descriptor: winding) {
             case let texture?: texture
-            case nil: throw .init(subject: label, reason: .resourceCreationFailed("Winding attachment"))
+            case nil: throw .init(.unavailable(.texture(width: target.width, height: target.height)))
             }
         let background = scene.backgroundColor
         let descriptor = Pass.Render.color(
@@ -549,18 +544,18 @@ public final class Renderer: Sendable {
         descriptor.colorAttachments[1]?.texture = windingTexture
         descriptor.colorAttachments[1]?.loadAction = .clear
         descriptor.colorAttachments[1]?.storeAction = .dontCare
-        let attachments = try RenderAttachments(descriptor, device: device, label: label)
+        let attachments = try RenderAttachments(descriptor, device: device)
         let render = Pass.Render(descriptor: descriptor, label: label)
-        async let windingPipeline = Result { () async throws(MetalPipelineError) in
+        async let windingPipeline = Result { () async throws(RenderingError) in
             try await library.renderPipeline(
                 vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_winding_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount,
                 writeMasks: [[], .all])
         }
-        async let resolve = Result { () async throws(MetalPipelineError) in
+        async let resolve = Result { () async throws(RenderingError) in
             try await library.renderPipeline(
                 vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
         }
-        async let geometry = Result { () async throws(MetalPipelineError) in try await vectorPreparation.raster(for: scene) }
+        async let geometry = Result { () async throws(RenderingError) in try await vectorPreparation.raster(for: scene) }
         return VectorRasterPass(
             render: render, attachments: attachments, windingPipeline: try await windingPipeline.get(), resolvePipeline: try await resolve.get(), geometry: try await geometry.get(),
             primitiveCount: scene.primitives.count)
@@ -568,11 +563,11 @@ public final class Renderer: Sendable {
 
     private func prepareDispatch(
         _ pipeline: any MTLComputePipelineState, reflection: [any MTLBinding], name: String, arguments: [String: Pass.Argument], grid statedGrid: Pass.Grid?
-    ) throws(MetalPipelineError) -> PreparedPass {
-        try PassGraph.require(pipeline.device === device, subject: name, message: "Compute pipeline belongs to another Metal device")
-        try ReflectedArguments.validateNames(arguments, reflected: reflection, label: name)
-        let bound = try ReflectedArguments(reflection, arguments: arguments, stages: .dispatch, label: name, device: device)
-        try PassResourceUsage.validateTextureBindings(bound.usages, label: name)
+    ) throws(RenderingError) -> PreparedPass {
+        try RenderingError.require(pipeline.device === device, .sameDevice)
+        try ReflectedArguments.validateNames(arguments, reflected: reflection)
+        let bound = try ReflectedArguments(reflection, arguments: arguments, stages: .dispatch, device: device)
+        try PassResourceUsage.validateTextureBindings(bound.usages)
         let grid: Pass.Grid
         switch statedGrid {
         case let stated?: grid = stated
@@ -580,27 +575,32 @@ public final class Renderer: Sendable {
             let output = reflection.lazy.filter { $0.isUsed && $0.type == .texture && $0.access != .readOnly }.min { lhs, rhs in lhs.index < rhs.index }
             switch output.flatMap({ arguments[$0.name] }) {
             case .texture(let texture): grid = .threads(MTLSize(width: texture.width, height: texture.height, depth: texture.textureType == .type3D ? texture.depth : texture.arrayLength))
-            default: throw .init(subject: name, reason: .invalidPassUsage("Specify a grid when the shader has no writable texture"))
+            default: throw .init(.unmet(.requiredInput))
             }
         }
-        let group = try Self.threadgroupSize(for: grid, pipeline: pipeline, label: name)
+        let group = try Self.threadgroupSize(for: grid, pipeline: pipeline)
         let memoryLimit = device.maxThreadgroupMemoryLength
         let dynamicMemory = bound.threadgroupMemory.reduce(pipeline.staticThreadgroupMemoryLength) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1
         }
-        return switch dynamicMemory {
-        case 0...memoryLimit: .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: grid, group: group))
-        default: throw .init(subject: name, reason: .invalidPassUsage("Threadgroup memory exceeds the device limit"))
-        }
+        try RenderingError.require(dynamicMemory <= memoryLimit, .capacity(dynamicMemory, limit: memoryLimit))
+        return .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: grid, group: group))
     }
 
-    private static func reflected(_ bindings: [any MTLBinding]?, label: String) throws(MetalPipelineError) -> [any MTLBinding] {
+    private static func reflected(_ bindings: [any MTLBinding]?) throws(RenderingError) -> [any MTLBinding] {
         switch bindings {
         case let bindings?: bindings
-        case nil: throw .init(subject: label, reason: .invalidPassUsage("Shader pipeline did not provide binding reflection"))
+        case nil: throw .init(.unmet(.bindingReflection))
         }
     }
 
-    package static func threadgroupSize(for grid: Pass.Grid, pipeline: any MTLComputePipelineState, label: String) throws(MetalPipelineError) -> MTLSize {
+    private static func reflection(of pipeline: any MTLRenderPipelineState) throws(RenderingError) -> MTLRenderPipelineReflection {
+        switch pipeline.reflection {
+        case let reflection?: reflection
+        case nil: throw .init(.unmet(.bindingReflection))
+        }
+    }
+
+    package static func threadgroupSize(for grid: Pass.Grid, pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
         let limit = pipeline.device.maxThreadsPerThreadgroup
         let maximum = pipeline.maxTotalThreadsPerThreadgroup
         let required = pipeline.requiredThreadsPerThreadgroup
@@ -617,7 +617,7 @@ public final class Renderer: Sendable {
         let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)
         return switch group {
         case let group where matches && positive(extent) && validGroup(group, total: maximum, limit: limit): group
-        default: throw .init(subject: label, reason: .invalidPassUsage("Invalid dispatch grid or threadgroup size"))
+        default: throw .init(.unmet(.parameters))
         }
     }
 

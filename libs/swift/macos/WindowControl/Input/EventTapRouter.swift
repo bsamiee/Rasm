@@ -640,14 +640,14 @@ struct TapRouterState: Sendable {
 struct EventTapClient: Sendable {
     private static let replayMarker = Int64.random(in: 1 ... .max)
     var start:
-        @Sendable (CGEventTapLocation, CGEventMask, @escaping @Sendable (CGEventType, CGEvent) -> Bool) throws(DesktopInputError) -> (
+        @Sendable (CGEventTapLocation, CGEventMask, @escaping @Sendable (CGEventType, CGEvent) -> Bool) throws(ControlError) -> (
             stop: @Sendable () -> Void, reenable: @Sendable () -> Void, replay: @Sendable (Data) -> Void
         )
     var isSecureInputActive: @Sendable () -> Bool = { false }
 
     static let live = Self(
-        start: { location, mask, handler throws(DesktopInputError) in
-            let tap = try DesktopInputError.catching(as: DesktopInputError.Reason.windowServer) { () throws(WindowServerError) in
+        start: { location, mask, handler throws(ControlError) in
+            let tap = try ControlError.catching(as: ControlError.Reason.windowServer) { () throws(WindowServerError) in
                 try EventTap(location: location, eventsOfInterest: mask, thread: DedicatedRunLoopThread(name: String(describing: EventTapRouter.self), qualityOfService: .userInteractive)) {
                     kind, event in event.getIntegerValueField(.eventSourceUserData) == replayMarker || !handler(kind, event) || isSecureInputEnabled() ? event : nil
                 }
@@ -742,21 +742,21 @@ final class EventTapRouter: Sendable {
 
     deinit { stop() }
 
-    func start(policy: EventTapPolicy? = nil) throws(DesktopInputError) {
+    func start(policy: EventTapPolicy? = nil) throws(ControlError) {
         try install(policy ?? state.withLock { $0.machine.policy })
         refreshAdmission()
     }
 
     func stop() { try? install(nil) }
 
-    private func install(_ policy: EventTapPolicy?) throws(DesktopInputError) {
-        let retired = try state.withLock { current throws(DesktopInputError) -> (stop: (@Sendable () -> Void)?, replay: (@Sendable (Data) -> Void)?, packets: [Data])? in
+    private func install(_ policy: EventTapPolicy?) throws(ControlError) {
+        let retired = try state.withLock { current throws(ControlError) -> (stop: (@Sendable () -> Void)?, replay: (@Sendable (Data) -> Void)?, packets: [Data])? in
             switch policy {
             case current.machine.policy where current.tap != nil: return nil
             case nil where current.tap == nil && current.timer == nil: return nil
             default:
                 let nextID = UUID()
-                let tap = try policy.map { pending throws(DesktopInputError) in
+                let tap = try policy.map { pending throws(ControlError) in
                     try client.start(pending.tapLocation, pending.eventMask(keeping: current.machine.capturedButtons)) { [weak self] kind, event in
                         self?.route(.native(kind, event, source: nextID)) == .swallow
                     }

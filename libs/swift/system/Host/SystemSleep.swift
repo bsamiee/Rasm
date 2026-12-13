@@ -39,13 +39,13 @@ public struct SystemSleep: Equatable, Sendable {
                 switch timeout {
                 case nil: base
                 case let duration? where duration > .zero: base.merging([kIOPMAssertionTimeoutKey: duration / .seconds(1)]) { _, seconds in seconds }
-                case let duration?: throw .init(subject: kIOPMAssertionTimeoutKey, reason: .malformed(String(describing: duration)))
+                case let duration?: throw .init(.outOfRange(.assertion(reason), duration / .seconds(1)))
                 }
             var created = IOPMAssertionID(kIOPMNullAssertionID)
             let status: IOReturn = unsafe IOPMAssertionCreateWithProperties(properties as CFDictionary, &created)
             switch status {
             case kIOReturnSuccess: id = created
-            default: throw HostError(subject: reason, reason: .mach(MachStatus(status)))
+            default: throw HostError(.mach(.assertion(reason), MachStatus(status)))
             }
         }
 
@@ -57,10 +57,10 @@ public struct SystemSleep: Equatable, Sendable {
             case allow
             case veto
 
-            var subject: String {
+            var query: HostQuery {
                 switch self {
-                case .allow: "IOAllowPowerChange"
-                case .veto: "IOCancelPowerChange"
+                case .allow: .allowPowerChange
+                case .veto: .cancelPowerChange
                 }
             }
         }
@@ -102,10 +102,10 @@ public struct SystemSleep: Equatable, Sendable {
                     let action = response == .allow ? allow : veto
                     switch action?() {
                     case kIOReturnSuccess: state = .answered(response)
-                    case let status?: throw .init(subject: response.subject, reason: .mach(MachStatus(status)))
-                    case nil: throw .init(subject: response.subject, reason: .unsupported)
+                    case let status?: throw .init(.mach(response.query, MachStatus(status)))
+                    case nil: throw .init(.unsupported(response.query))
                     }
-                case (.informational, .veto), (.answered, _): throw .init(subject: response.subject, reason: .unsupported)
+                case (.informational, .veto), (.answered, _): throw .init(.unsupported(response.query))
                 }
             }
         }
@@ -149,7 +149,7 @@ private final class RootDomain: Sendable {
         registration = Registration(for: self)
         switch registration {
         case nil:
-            changes.yield(.failure(HostError(subject: "IORegisterForSystemPower", reason: .absent)))
+            changes.yield(.failure(HostError(.absent(.systemPowerRegistration))))
             changes.finish()
         case .some: break
         }
@@ -229,7 +229,7 @@ extension SystemSleep {
         do throws(HostError) {
             let text = try Sysctl.string("kern.wakereason")
             return text.isEmpty ? nil : text
-        } catch  where error.reason == .system(.noSuchFileOrDirectory) { return nil }
+        } catch where error.reason[case: \.system]?.1 == .noSuchFileOrDirectory { return nil }
     }
 
     public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, Never> & Sendable {
@@ -242,59 +242,59 @@ extension SystemSleep {
 
     public static func request() throws(HostError) {
         switch IOPMFindPowerManagement(kIOMainPortDefault) {
-        case IO_OBJECT_NULL: throw HostError(subject: "IOPMFindPowerManagement", reason: .absent)
+        case IO_OBJECT_NULL: throw HostError(.absent(.powerManagement))
         case let connection:
             defer { _ = IOServiceClose(connection) }
             switch IOPMSleepSystem(connection) {
             case kIOReturnSuccess: break
-            case let status: throw HostError(subject: "IOPMSleepSystem", reason: .mach(MachStatus(status)))
+            case let status: throw HostError(.mach(.sleepSystem, MachStatus(status)))
             }
         }
     }
 
     public static func assertions() throws(HostError) -> Set<String> {
-        let table = try unsafe readAssertions("IOPMCopyAssertionsStatus", IOPMCopyAssertionsStatus)
+        let table = try unsafe readAssertions(.assertionsStatus, IOPMCopyAssertionsStatus)
         return try parseAssertionsStatus(table)
     }
 
     package static func parseAssertionsStatus(_ reply: Any) throws(HostError) -> Set<String> {
         switch reply as? [String: Int] {
         case let levels?: Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys)
-        case nil: throw HostError(subject: "IOPMCopyAssertionsStatus", reason: .malformed(String(describing: reply)))
+        case nil: throw HostError(.mistyped(.assertionsStatus, CFGetTypeID(reply as CFTypeRef)))
         }
     }
 
     public static func assertions(of pid: pid_t) throws(HostError) -> [String: [String]] {
-        let process = try HostError.catching(subject: String(pid), as: HostError.Reason.system) { () throws(Errno) in try ProcessInstance(of: pid) }
+        let process = try HostError.catching(as: { code in .system(.process(pid), code) }) { () throws(Errno) in try ProcessInstance(of: pid) }
         return try assertions(of: process)
     }
 
     package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
-        try process.read(classifyingIdentityFailure: { .init(subject: process.rawValue, reason: .system($0)) }) { () throws(HostError) in
-            let table = try unsafe readAssertions("IOPMCopyAssertionsByProcess", IOPMCopyAssertionsByProcess)
+        try process.read(classifyingIdentityFailure: { code in .init(.system(.process(process.pid), code)) }) { () throws(HostError) in
+            let table = try unsafe readAssertions(.assertionsByProcess, IOPMCopyAssertionsByProcess)
             return try parseAssertionsByProcess(table, pid: process.pid)
         }
     }
 
-    private static func readAssertions(_ subject: String, _ read: (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> IOReturn) throws(HostError) -> CFDictionary {
+    private static func readAssertions(_ query: HostQuery, _ read: (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> IOReturn) throws(HostError) -> CFDictionary {
         var output: Unmanaged<CFDictionary>?
         let status = unsafe read(&output)
         let reply = unsafe output?.takeRetainedValue()
         return switch (status, reply) {
         case (kIOReturnSuccess, let table?): table
-        case (kIOReturnSuccess, nil): throw HostError(subject: subject, reason: .absent)
-        default: throw HostError(subject: subject, reason: .mach(MachStatus(status)))
+        case (kIOReturnSuccess, nil): throw HostError(.absent(query))
+        default: throw HostError(.mach(query, MachStatus(status)))
         }
     }
 
     package static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(HostError) -> [String: [String]] {
         switch reply as? [NSNumber: [[String: Any]]] {
-        case nil: throw HostError(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: reply)))
+        case nil: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(reply as CFTypeRef)))
         case let processes?:
             let held: [(type: String, name: String, level: Int)] = try (processes[NSNumber(value: pid)] ?? []).map { assertion throws(HostError) in
                 switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
                 case (.some(let type as String), .some(let name as String), .some(let level as Int)): (type, name, level)
-                default: throw HostError(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: assertion)))
+                default: throw HostError(.mistyped(.assertionsByProcess, CFGetTypeID(assertion as CFTypeRef)))
                 }
             }
             return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.type).mapValues { assertions in Set(assertions.map(\.name)).sorted() }

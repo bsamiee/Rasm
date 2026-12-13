@@ -5,6 +5,7 @@ internal import CasePathsCore
 public import CoreGraphics
 public import Foundation
 internal import Desktop
+internal import Encoding
 public import Keyboard
 public import WindowServer
 
@@ -188,14 +189,16 @@ public import WindowServer
 
     private enum CodingKeys: CodingKey { case ref, locator, kind, group, positional }
 
-    public func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(ref, forKey: .ref)
-        try fields.encode(locator, forKey: .locator)
-        try fields.encode(kind, forKey: .kind)
-        try fields.encodeIfPresent(group, forKey: .group)
-        try fields.encode(positional, forKey: .positional)
-        try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(ref, forKey: .ref)
+            try fields.encode(locator, forKey: .locator)
+            try fields.encode(kind, forKey: .kind)
+            try fields.encodeIfPresent(group, forKey: .group)
+            try fields.encode(positional, forKey: .positional)
+            try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
+        }
     }
 }
 

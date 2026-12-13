@@ -1,5 +1,6 @@
 internal import AppKit
 internal import AVFAudio
+internal import CasePathsCore
 internal import Clocks
 internal import Foundation
 internal import Interface
@@ -82,8 +83,8 @@ internal import TestingSupport
         let fitting = try #require(fittingSamples)
         let oversized = try #require(oversizedSamples)
         try await player.preload(.pcm(fitting))
-        let error = await #expect(throws: CocoaError.self) { try await player.preload(.pcm(oversized)) }
-        let isTooLarge = error?.code == .fileReadTooLarge
+        let error = await #expect(throws: InterfaceError.self) { try await player.preload(.pcm(oversized)) }
+        let isTooLarge = error?.reason[case: \.soundDuration]?.0 == .pcm(oversized)
         #expect(isTooLarge)
     }
 
@@ -105,8 +106,8 @@ internal import TestingSupport
             return .file(url)
         }
         let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
-        let oversizedFile = await #expect(throws: CocoaError.self) { try await zeroDuration.preload(sources[0]) }
-        let isFileTooLarge = oversizedFile?.code == .fileReadTooLarge
+        let oversizedFile = await #expect(throws: InterfaceError.self) { try await zeroDuration.preload(sources[0]) }
+        let isFileTooLarge = oversizedFile?.reason[case: \.soundDuration]?.0 == sources[0]
         #expect(isFileTooLarge)
         let player = SoundEffectPlayer(maximumCacheCount: 2)
         try await player.preload(sources[0])
@@ -117,8 +118,10 @@ internal import TestingSupport
         try FileManager.default.removeItem(at: directory.appending(path: "1.caf"))
         await player.stopAll()
         try await player.preload(sources[0])
-        await #expect(throws: (any Error).self) { try await player.preload(sources[1]) }
+        let evicted = await #expect(throws: InterfaceError.self) { try await player.preload(sources[1]) }
         await player.clearCache()
-        await #expect(throws: (any Error).self) { try await player.preload(sources[0]) }
+        let cleared = await #expect(throws: InterfaceError.self) { try await player.preload(sources[0]) }
+        #expect(evicted?.reason.is(\.soundFile) == true)
+        #expect(cleared?.reason.is(\.soundFile) == true)
     }
 }

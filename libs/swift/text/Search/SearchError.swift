@@ -10,9 +10,9 @@ public struct SearchError: EncodableCause, Equatable, LocalizedError {
         case missing = "Missing"
         case ambiguous = "Ambiguous"
 
-        public func encode(to encoder: any Encoder) throws {
+        public func encode(to encoder: any Encoder) throws(EncodingError) {
             var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encode(rawValue, forKey: .tag)
+            try fields.encodeField(rawValue, forKey: .tag)
         }
     }
 
@@ -66,16 +66,16 @@ public struct SearchError: EncodableCause, Equatable, LocalizedError {
         }
     }
 
-    public func encode(to encoder: any Encoder) throws { try encode(to: encoder, message: localizedDescription) }
+    public func encode(to encoder: any Encoder) throws(EncodingError) { try encode(to: encoder, message: localizedDescription) }
 
-    public func encode(to encoder: any Encoder, message: String) throws {
+    public func encode(to encoder: any Encoder, message: String) throws(EncodingError) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode("SearchError", forKey: .tag)
-        try fields.encode(reason, forKey: .reason)
-        try fields.encode(subject, forKey: .subject)
-        try fields.encodeIfPresent(query, forKey: .query)
-        try fields.encode(candidates, forKey: .candidates)
-        try fields.encode(message, forKey: .message)
+        try fields.encodeField("SearchError", forKey: .tag)
+        try fields.encodeField(reason, forKey: .reason)
+        try fields.encodeField(subject, forKey: .subject)
+        try fields.encodeField(query, forKey: .query)
+        try fields.encodeField(candidates, forKey: .candidates)
+        try fields.encodeField(message, forKey: .message)
     }
 
     public static func single<Match>(_ matches: [Match], subject: String, query: String?, candidates: @autoclosure () -> [String], named: (Match) -> String) -> Result<Match, Self> {

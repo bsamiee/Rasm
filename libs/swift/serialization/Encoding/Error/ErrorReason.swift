@@ -1,12 +1,11 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ErrorReason: Equatable {
+public protocol ErrorReason: Sendable {
     static var errorTag: String { get }
     var caseName: String { get }
     var wireCase: (label: String, words: String, values: [String]) { get }
     var underlyingErrors: [any Error] { get }
-    func errorDescription(for subject: String) -> String?
-    func recoverySuggestion(for subject: String) -> String?
+    var recoverySuggestion: String? { get }
 }
 
 extension ErrorReason {
@@ -14,16 +13,11 @@ extension ErrorReason {
 
     public var underlyingErrors: [any Error] { [] }
 
-    public func errorDescription(for _: String) -> String? { nil }
+    public var recoverySuggestion: String? { nil }
 
-    public func recoverySuggestion(for _: String) -> String? { nil }
+    public var formattedDescription: String { Self.formatted(wireCase) }
 
-    static func formatDescription(words: String, values: [String]) -> String { values.isEmpty ? words : "\(words) \(values.joined(separator: ", "))" }
-
-    public var formattedDescription: String {
-        let (_, words, values) = wireCase
-        return Self.formatDescription(words: words, values: values)
-    }
+    static func formatted(_ wire: (label: String, words: String, values: [String])) -> String { wire.values.isEmpty ? wire.words : "\(wire.words) \(wire.values.joined(separator: ", "))" }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

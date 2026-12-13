@@ -79,13 +79,12 @@ extension ApplicationSession {
         let stopped = stopping.stream()
         let process = instance.process
         let clockStart = clock.now
-        let observing = try AutomationError.catching { try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() } }
+        let observing = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try AXObserverSession(pid: source.process ?? process.pid) { _, _, _ in continuation.yield() } }
         defer {
             continuation.finish()
             observing.invalidate()
         }
         let worker = try worker(for: source)
-        let subject = notice.rawValue
         let attribute: NSAccessibility.Attribute =
             switch condition {
             case .focused: .focused
@@ -98,11 +97,11 @@ extension ApplicationSession {
             case (.value(let value), .focused): value.bool == true
             case (.value(let value), .selected(let selected)): value.bool == selected
             case (.value(let value), .value(let exact)): value.scalar == exact
-            case (.protected, _): throw .init(subject: notice.rawValue, reason: .secureField)
+            case (.protected, _): throw .init(.secureField)
             case (.refused(let raw), _):
                 switch AXError(rawValue: raw) ?? .failure {
                 case .noValue, .attributeUnsupported: false
-                case let failure: throw .init(failure, subject: notice.rawValue, process: process)
+                case let failure: throw .init(failure, process: process)
                 }
             case (_, _): false
             }
@@ -110,7 +109,7 @@ extension ApplicationSession {
         let reached: Void? = try await Task.withDeadline(clockStart.advanced(by: deadline), clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
                 let opening = await worker.access(source) { element in observing.addNotification(notice, for: element) }
-                let status = try AutomationError.catching { try opening.value(for: process.pid) }
+                let status = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try opening.value(for: process.pid) }
                 switch (try await read(), status) {
                 case (true, _): break
                 case (false, .success), (false, .notificationAlreadyRegistered):
@@ -120,36 +119,35 @@ extension ApplicationSession {
                         case let outcome: outcome
                         }
                     }.first { _ in true }
-                    _ = try (first ?? .failure(.init(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess)))).get()
-                case (false, let refused): throw .init(refused, subject: subject, process: process)
+                    _ = try (first ?? .failure(.init(Task.isCancelled ? .cancelled : .system(.noSuchProcess)))).get()
+                case (false, let refused): throw .init(refused, process: process)
                 }
             } against: { () async throws(AutomationError) in
                 _ = await stopped.first { _ in true }
-                throw .init(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+                throw .init(Task.isCancelled ? .cancelled : .system(.noSuchProcess))
             }
         }
         switch reached {
         case .some: break
-        case nil: throw .init(subject: subject, reason: .unanswered)
+        case nil: throw .init(.unanswered)
         }
     }
 
     public func text<Value: Sendable>(_ projection: TextProjection<Value>, on reference: ElementReference) async throws(AutomationError) -> Value? {
         try requireOpen()
         let target = try scopedElement(reference)
-        let subject = projection.name.rawValue
-        let result = try await AutomationError.catching {
+        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element -> Result<Value?, AutomationError> in
                 let role: (answer: AXError, value: AttributeValue?) = element.value(.subrole)
                 return switch (role.answer, role.value?.text) {
-                case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.init(subject: subject, reason: .secureField))
-                case (.success, nil): .failure(.init(subject: NSAccessibility.Attribute.subrole.rawValue, reason: .absent))
+                case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.init(.secureField))
+                case (.success, nil): .failure(.init(.absent))
                 case (.success, .some), (.noValue, _), (.attributeUnsupported, _):
                     Result { () throws(AutomationError) in
                         let shown = projection.read(element)
-                        return try element.answered(shown.answer, shown.value, reading: subject)
+                        return try element.answered(shown.answer, shown.value)
                     }
-                case (let refused, _): .failure(element.failure(refused, reading: NSAccessibility.Attribute.subrole.rawValue))
+                case (let refused, _): .failure(element.failure(refused))
                 }
             }
         }
@@ -163,7 +161,7 @@ extension ApplicationSession {
         let cell = AXParameterizedAttribute<(Int, Int), AXUIElement>(
             NSAccessibility.ParameterizedAttribute(rawValue: kAXCellForColumnAndRowParameterizedAttribute),
             encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil }, decoding: AXUIElement.decode)
-        let result = try await AutomationError.catching {
+        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element -> Result<AXUIElement?, AutomationError> in
                 Result { () throws(AutomationError) -> AXUIElement? in try element.parameterized(cell, (column, row)) }
             }

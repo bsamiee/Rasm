@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import Encoding
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -97,21 +98,22 @@ extension WindowLedger: Codable where WindowID: Codable {
     private enum CodingKeys: String, CodingKey { case entries, undoDepth, policy }
     private enum PolicyKey: String, CodingKey { case maxUndoDepth }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         let depth: Int? =
-            switch try fields.decodeIfPresent(Int.self, forKey: .undoDepth) {
+            switch try fields.decodeField(forKey: .undoDepth, as: Int?.self) {
             case let stored?: stored
-            case nil where fields.contains(.policy): try fields.nestedContainer(keyedBy: PolicyKey.self, forKey: .policy).decode(Int.self, forKey: .maxUndoDepth)
+            case nil where fields.contains(.policy):
+                try DecodingError.converting(at: fields.codingPath + [CodingKeys.policy]) { try fields.nestedContainer(keyedBy: PolicyKey.self, forKey: .policy) }.decodeField(forKey: .maxUndoDepth, as: Int.self)
             case nil: nil
             }
-        try self.init(entries: fields.decode([WindowID: LedgerEntry].self, forKey: .entries), undoDepth: depth)
+        try self.init(entries: fields.decodeField(forKey: .entries), undoDepth: depth)
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(entries, forKey: .entries)
-        try fields.encode(undoDepth, forKey: .undoDepth)
+        try fields.encodeField(entries, forKey: .entries)
+        try fields.encodeField(undoDepth, forKey: .undoDepth)
     }
 }
 

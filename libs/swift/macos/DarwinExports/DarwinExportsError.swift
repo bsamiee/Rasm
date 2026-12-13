@@ -6,9 +6,10 @@ import Foundation
 
 @ErrorStorage struct DarwinExportsError: DomainError {
     @CasePathable @ErrorReason enum Reason {
-        case malformed(NSError)
-        case unsupported(supported: [String])
+        case malformed(DecodingError)
+        case unsupported(requested: [Locale.Language], supported: [Locale.Language])
+        case cancelled
         case vision(NSError)
-        case encoding(NSError)
+        case encoding(EncodingError)
     }
 }

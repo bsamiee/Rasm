@@ -39,18 +39,18 @@ public struct GPUCommitMetrics: Identifiable, Sendable {
 public struct GPUSubmission: Sendable {
     public let id: GPUCommitMetrics.ID
     fileprivate let owner: FrameRing
-    fileprivate let result: Deferred<Result<GPUCommitMetrics, MetalPipelineError>>
+    fileprivate let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
 
-    public func completion() async throws(MetalPipelineError) -> GPUCommitMetrics {
-        let outcome = try await MetalPipelineError.catching(subject: "FrameRing", as: { (_: CancellationError) in .cancelled }, result.wait)
+    public func completion() async throws(RenderingError) -> GPUCommitMetrics {
+        let outcome = try await RenderingError.catching(as: { (_: CancellationError) in .cancelled }, result.wait)
         return try outcome.get()
     }
 
-    static func awaitSuccess(of producers: [Self]) async throws(MetalPipelineError) {
+    static func awaitSuccess(of producers: [Self]) async throws(RenderingError) {
         switch producers.count {
         case 0: ()
         case 1: _ = try await producers[0].completion()
-        case let count: _ = try await producers.concurrentMap(maxConcurrent: count) { producer throws(MetalPipelineError) in try await producer.completion() }
+        case let count: _ = try await producers.concurrentMap(maxConcurrent: count) { producer throws(RenderingError) in try await producer.completion() }
         }
     }
 }
@@ -64,17 +64,17 @@ struct FrameSlot: ~Copyable, Sendable {
     var argumentTables: ArgumentTablePool
     var fences: FencePool
 
-    fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String) throws(MetalPipelineError) {
+    fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String) throws(RenderingError) {
         let device = queue.device
         let allocator =
             switch device.makeCommandAllocator() {
             case let allocator?: allocator
-            case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTL4CommandAllocator[\(index)]"))
+            case nil: throw .init(.unavailable(.commandAllocator(index)))
             }
         let commandBuffer =
             switch device.makeCommandBuffer() {
             case let buffer?: buffer
-            case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTL4CommandBuffer[\(index)]"))
+            case nil: throw .init(.unavailable(.commandBuffer(index)))
             }
         self.init(
             index: index, owner: ObjectIdentifier(queue), allocator: allocator, commandBuffer: commandBuffer, scratch: ScratchArena(device: device), argumentTables: ArgumentTablePool(device: device),
@@ -137,7 +137,7 @@ public final class FrameRing: Sendable {
         let retentions: SubmissionRetentions
         let signals: [QueueEventSignal]
         let measurements: PassMeasurements?
-        let result: Deferred<Result<GPUCommitMetrics, MetalPipelineError>>
+        let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
         var progress = SubmissionProgress.committed
         var reportedFeedback: Feedback?
 
@@ -163,13 +163,13 @@ public final class FrameRing: Sendable {
             return nil
         }
 
-        func completion(faultedAt fault: GPUCommitMetrics.ID?) -> Result<Feedback, MetalPipelineError> {
+        func completion(faultedAt fault: GPUCommitMetrics.ID?) -> Result<Feedback, RenderingError> {
             switch progress {
             case .complete(let native):
                 let feedback = reportedFeedback ?? native
-                let error = (native.error ?? feedback.error).map { MetalPipelineError.Reason.submissionFailed(id, $0) } ?? fault.flatMap { first in id > first ? .ringFaulted(first) : nil }
+                let error = (native.error ?? feedback.error).map { RenderingError.Reason.submissionFailed(id, $0) } ?? fault.flatMap { first in id > first ? .ringFaulted(first) : nil }
                 return switch error {
-                case let error?: .failure(.init(subject: "FrameRing", reason: error))
+                case let error?: .failure(.init(error))
                 case nil: .success(feedback)
                 }
             case .committed, .signaled, .awaitingSignal: preconditionFailure("Retiring a frame before its GPU work completes")
@@ -179,7 +179,7 @@ public final class FrameRing: Sendable {
 
     private struct CapacityWaiter {
         let id: UInt64
-        let continuation: CheckedContinuation<Result<Int, MetalPipelineError>, Never>
+        let continuation: CheckedContinuation<Result<Int, RenderingError>, Never>
     }
 
     private enum SlotOffer {
@@ -193,11 +193,11 @@ public final class FrameRing: Sendable {
         }
     }
 
-    private enum SlotClaim: ~Copyable { case acquired(FrameSlot), rejected(MetalPipelineError, returning: SlotOffer) }
+    private enum SlotClaim: ~Copyable { case acquired(FrameSlot), rejected(RenderingError, returning: SlotOffer) }
 
     private struct RingFault {
         var firstSubmission: GPUCommitMetrics.ID
-        var terminalFailure: MetalPipelineError?
+        var terminalFailure: RenderingError?
         let recoveryReady = Deferred<Void>()
     }
 
@@ -225,10 +225,10 @@ public final class FrameRing: Sendable {
             }
         }
 
-        mutating func register(_ waiter: CapacityWaiter, cancelled: Bool) -> Result<Int, MetalPipelineError>? {
+        mutating func register(_ waiter: CapacityWaiter, cancelled: Bool) -> Result<Int, RenderingError>? {
             switch (fault, cancelled) {
-            case (let fault?, _): return .failure(.init(subject: "FrameRing", reason: .ringFaulted(fault.firstSubmission)))
-            case (nil, true): return .failure(.init(subject: "FrameRing", reason: .cancelled))
+            case (let fault?, _): return .failure(.init(.ringFaulted(fault.firstSubmission)))
+            case (nil, true): return .failure(.init(.cancelled))
             case (nil, false):
                 switch availableIndices.popFirst() {
                 case let index?: return .success(index)
@@ -241,17 +241,17 @@ public final class FrameRing: Sendable {
 
         mutating func claimSlot(at index: Int, cancelled: Bool) -> SlotClaim {
             switch (cancelled, fault) {
-            case (true, _): .rejected(.init(subject: "FrameRing", reason: .cancelled), returning: offerSlot(index))
-            case (false, let fault?): .rejected(.init(subject: "FrameRing", reason: .ringFaulted(fault.firstSubmission)), returning: offerSlot(index))
+            case (true, _): .rejected(.init(.cancelled), returning: offerSlot(index))
+            case (false, let fault?): .rejected(.init(.ringFaulted(fault.firstSubmission)), returning: offerSlot(index))
             case (false, nil): .acquired(takeSlot(at: index))
             }
         }
 
         mutating func fault(at ticket: GPUCommitMetrics.ID, error: NSError) -> Deque<CapacityWaiter> {
-            let terminal: MetalPipelineError? =
+            let terminal: RenderingError? =
                 switch (error as? MTL4CommandQueueError)?.code {
                 case nil, .timeout, .outOfMemory: nil
-                default: .init(subject: "FrameRing", reason: .submissionFailed(ticket, error))
+                default: .init(.submissionFailed(ticket, error))
                 }
             switch fault {
             case let fault?:
@@ -276,24 +276,24 @@ public final class FrameRing: Sendable {
     private let submissions = Mutex(BarrierTracker())
     private let state: Mutex<RingState>
 
-    public init(device: any MTLDevice, depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing") throws(MetalPipelineError) {
+    public init(device: any MTLDevice, depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing") throws(RenderingError) {
         let queueDescriptor = MTL4CommandQueueDescriptor()
         queueDescriptor.label = label
         let commandQueue: any MTL4CommandQueue =
             switch device {
             case let device where device.supportsFamily(.metal4):
-                try MetalPipelineError.catching(subject: label, as: { (error: any Error) in .resourceCreationFailed("MTL4CommandQueue", cause: error as NSError) }) {
+                try RenderingError.bridging(as: { error in .creationFailed(.commandQueue, error) }) {
                     try device.makeMTL4CommandQueue(descriptor: queueDescriptor)
                 }
-            default: throw .init(subject: label, reason: .metal4Unsupported)
+            default: throw .init(.metal4Unsupported)
             }
         let completionEvent =
             switch device.makeSharedEvent() {
             case let event?: event
-            case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLSharedEvent"))
+            case nil: throw .init(.unavailable(.sharedEvent))
             }
         let residency = try ResidencyLedger(device: device, queue: commandQueue)
-        let initialSlots = try InlineArray<3, FrameSlot?> { index throws(MetalPipelineError) in
+        let initialSlots = try InlineArray<3, FrameSlot?> { index throws(RenderingError) in
             switch index {
             case ..<depth.rawValue: try FrameSlot(index: index, queue: commandQueue, label: label)
             default: nil
@@ -315,10 +315,10 @@ public final class FrameRing: Sendable {
 
     public var faultedSubmissionID: GPUCommitMetrics.ID? { state.withLock { held in held.fault?.firstSubmission } }
 
-    func tryAcquireSlot() throws(MetalPipelineError) -> FrameSlot? {
-        var slot: FrameSlot? = try state.withLock { held throws(MetalPipelineError) in
+    func tryAcquireSlot() throws(RenderingError) -> FrameSlot? {
+        var slot: FrameSlot? = try state.withLock { held throws(RenderingError) in
             switch held.fault {
-            case let fault?: throw .init(subject: "FrameRing", reason: .ringFaulted(fault.firstSubmission))
+            case let fault?: throw .init(.ringFaulted(fault.firstSubmission))
             case nil:
                 switch held.availableIndices.popFirst() {
                 case let index?: return held.takeSlot(at: index)
@@ -330,17 +330,17 @@ public final class FrameRing: Sendable {
         return slot
     }
 
-    func acquireSlot() async throws(MetalPipelineError) -> FrameSlot {
-        try MetalPipelineError.catching(subject: "FrameRing", as: { (_: any Error) in .cancelled }, Task.checkCancellation)
+    func acquireSlot() async throws(RenderingError) -> FrameSlot {
+        try RenderingError.checkCancellation()
         return switch try tryAcquireSlot() {
         case let slot?: slot
         case nil: try await waitForSlot()
         }
     }
 
-    private func waitForSlot() async throws(MetalPipelineError) -> FrameSlot {
+    private func waitForSlot() async throws(RenderingError) -> FrameSlot {
         let waiterID = nextWaiterID.add(1, ordering: .relaxed).newValue
-        let outcome: Result<Int, MetalPipelineError> = await withTaskCancellationHandler {
+        let outcome: Result<Int, RenderingError> = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let registration = state.withLock { held in held.register(CapacityWaiter(id: waiterID, continuation: continuation), cancelled: Task.isCancelled) }
                 switch registration {
@@ -355,7 +355,7 @@ public final class FrameRing: Sendable {
                 case nil: nil
                 }
             }
-            cancelled?.continuation.resume(returning: .failure(.init(subject: "FrameRing", reason: .cancelled)))
+            cancelled?.continuation.resume(returning: .failure(.init(.cancelled)))
         }
         let index = try outcome.get()
         switch state.withLock({ held in held.claimSlot(at: index, cancelled: Task.isCancelled) }) {
@@ -379,14 +379,14 @@ public final class FrameRing: Sendable {
         offer.resumeWaiter()
     }
 
-    public func recoverFromFault() async throws(MetalPipelineError) {
+    public func recoverFromFault() async throws(RenderingError) {
         switch state.withLock({ $0.fault }) {
         case let fault?:
-            try await MetalPipelineError.catching(subject: "FrameRing", as: { (_: CancellationError) in .cancelled }, fault.recoveryReady.wait)
-            try submissions.withLock { tracker throws(MetalPipelineError) in
-                try state.withLock { held throws(MetalPipelineError) in
+            try await RenderingError.catching(as: { (_: CancellationError) in .cancelled }, fault.recoveryReady.wait)
+            try submissions.withLock { tracker throws(RenderingError) in
+                try state.withLock { held throws(RenderingError) in
                     switch (held.fault, held.fault?.terminalFailure) {
-                    case (let current?, _) where current.recoveryReady !== fault.recoveryReady: throw .init(subject: "FrameRing", reason: .ringFaulted(current.firstSubmission))
+                    case (let current?, _) where current.recoveryReady !== fault.recoveryReady: throw .init(.ringFaulted(current.firstSubmission))
                     case (_, let failure?): throw failure
                     case (.some, nil):
                         tracker.discardHistory()
@@ -405,42 +405,41 @@ public final class FrameRing: Sendable {
 
     public func submit(
         drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [],
-        signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(MetalPipelineError) -> Void
-    ) async throws(MetalPipelineError) -> GPUSubmission {
+        signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) async throws(RenderingError) -> GPUSubmission {
         try await GPUSubmission.awaitSuccess(of: producers)
         return try await submit(drawable: drawable, presentation: presentation, label: label, waitingFor: waitingFor, signaling: signaling, validate: {}, encode: encode)
     }
 
     func submit(
         drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, waitingFor: [QueueEventWait], signaling: [QueueEventSignal],
-        validate: () throws(MetalPipelineError) -> Void, encode: (inout PassGraph) throws(MetalPipelineError) -> Void
-    ) async throws(MetalPipelineError) -> GPUSubmission {
+        validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) async throws(RenderingError) -> GPUSubmission {
         try await recoverFromFault()
         try await waitForEvents(waitingFor)
         let slot = try await acquireSlot()
         return try submit(
             slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling,
-            validate: { () throws(MetalPipelineError) in
-                try MetalPipelineError.catching(subject: "FrameRing", as: { (_: any Error) in .cancelled }, Task.checkCancellation)
+            validate: { () throws(RenderingError) in
+                try RenderingError.checkCancellation()
                 try validate()
             }, encode: encode)
     }
 
-    func waitForEvents(_ waits: [QueueEventWait]) async throws(MetalPipelineError) {
+    func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { !$0.isSatisfied }
         switch pending.count {
         case 0: return
         default: break
         }
         let start = ContinuousClock.now
-        _ = try await pending.concurrentMap(maxConcurrent: pending.count) { [listener] wait throws(MetalPipelineError) in
-            let subject = wait.event.label ?? "MTLSharedEvent"
-            let expired = MetalPipelineError(subject: subject, reason: .dependencyTimedOut(wait.value))
+        _ = try await pending.concurrentMap(maxConcurrent: pending.count) { [listener] wait throws(RenderingError) in
+            let expired = RenderingError(.dependencyTimedOut(wait.value))
             switch start.advanced(by: wait.timeout) - ContinuousClock.now {
             case _ where wait.isSatisfied: ()
             case ...Duration.zero: throw expired
             case let remaining:
-                let _: Void = try await Task.withTimeout(remaining, expired: expired, cancelled: .init(subject: subject, reason: .cancelled), clock: ContinuousClock()) { finish in
+                let _: Void = try await Task.withTimeout(remaining, expired: expired, cancelled: .init(.cancelled), clock: ContinuousClock()) { finish in
                     wait.event.notify(listener, atValue: wait.value) { _, _ in finish(.success(())) }
                     return nil
                 }
@@ -450,8 +449,8 @@ public final class FrameRing: Sendable {
 
     public func trySubmit(
         drawable: (() -> (any CAMetalDrawable)?)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [],
-        encode: (inout PassGraph) throws(MetalPipelineError) -> Void
-    ) throws(MetalPipelineError) -> GPUSubmission? {
+        encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission? {
         let slot = waitingFor.allSatisfy(\.isSatisfied) ? try tryAcquireSlot() : nil
         switch consume slot {
         case nil: return nil
@@ -468,17 +467,17 @@ public final class FrameRing: Sendable {
 
     private func submit(
         _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal] = [],
-        validate: () throws(MetalPipelineError) -> Void = {}, encode: (inout PassGraph) throws(MetalPipelineError) -> Void
-    ) throws(MetalPipelineError) -> GPUSubmission {
+        validate: () throws(RenderingError) -> Void = {}, encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission {
         precondition(slot.owner == ObjectIdentifier(commandQueue), "Frame slot belongs to another ring")
         switch drawable {
         case let target? where target.texture.device !== device:
             releaseUnusedSlot(slot)
-            throw .init(subject: label ?? "FrameRing", reason: .invalidPassUsage("Drawable belongs to another Metal device"))
+            throw .init(.unmet(.sameDevice))
         default: ()
         }
         var pending: FrameSlot? = slot
-        return try submissions.withLock { tracker throws(MetalPipelineError) in
+        return try submissions.withLock { tracker throws(RenderingError) in
             switch pending.take() {
             case let slot?: try submit(slot, drawable: drawable, presentation: presentation, label: label, signaling: signaling, tracker: &tracker, validate: validate, encode: encode)
             case nil: preconditionFailure("Submission frame slot is absent")
@@ -488,8 +487,8 @@ public final class FrameRing: Sendable {
 
     private func submit(
         _ slot: consuming FrameSlot, drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, signaling: [QueueEventSignal], tracker: inout BarrierTracker,
-        validate: () throws(MetalPipelineError) -> Void, encode: (inout PassGraph) throws(MetalPipelineError) -> Void
-    ) throws(MetalPipelineError) -> GPUSubmission {
+        validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> GPUSubmission {
         let commandBuffer = slot.commandBuffer
         let allocator = slot.allocator
         let owner = slot.owner
@@ -500,7 +499,7 @@ public final class FrameRing: Sendable {
         workingTracker.beginSubmission(completedThrough: completionEvent.signaledValue)
         var graph = PassGraph(
             commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, tracker: workingTracker, history: history)
-        let recording = Result { () throws(MetalPipelineError) in
+        let recording = Result { () throws(RenderingError) in
             try validate()
             try encode(&graph)
         }
@@ -519,10 +518,10 @@ public final class FrameRing: Sendable {
         try recording.get()
         try retentions.validateDevice(device, label: label ?? "FrameRing")
         try validate()
-        let result = Deferred<Result<GPUCommitMetrics, MetalPipelineError>>()
-        let ticket: GPUCommitMetrics.ID = try state.withLock { held throws(MetalPipelineError) in
+        let result = Deferred<Result<GPUCommitMetrics, RenderingError>>()
+        let ticket: GPUCommitMetrics.ID = try state.withLock { held throws(RenderingError) in
             switch held.fault {
-            case let fault?: throw .init(subject: "FrameRing", reason: .ringFaulted(fault.firstSubmission))
+            case let fault?: throw .init(.ringFaulted(fault.firstSubmission))
             case nil:
                 switch slotToStore.take() {
                 case .some(var slot):
@@ -562,10 +561,10 @@ public final class FrameRing: Sendable {
         return GPUSubmission(id: ticket, owner: self, result: result)
     }
 
-    public func awaitCompletion(_ submission: GPUSubmission) async throws(MetalPipelineError) -> GPUCommitMetrics {
+    public func awaitCompletion(_ submission: GPUSubmission) async throws(RenderingError) -> GPUCommitMetrics {
         switch ObjectIdentifier(submission.owner) {
         case ObjectIdentifier(self): try await submission.completion()
-        default: throw .init(subject: "FrameRing", reason: .invalidPassUsage("Submission belongs to another ring"))
+        default: throw .init(.unmet(.sameRing))
         }
     }
 
@@ -578,17 +577,17 @@ public final class FrameRing: Sendable {
     private struct CompletionResolution {
         let submission: InFlightSubmission
         let releasedSlot: SlotOffer
-        let outcome: Result<Feedback, MetalPipelineError>
+        let outcome: Result<Feedback, RenderingError>
     }
 
     private func record(_ event: SubmissionEvent, for ticket: GPUCommitMetrics.ID) {
-        let batch = state.withLock { held -> (rejected: (Deque<CapacityWaiter>, MetalPipelineError)?, completed: [CompletionResolution], recoveryReady: Deferred<Void>?) in
+        let batch = state.withLock { held -> (rejected: (Deque<CapacityWaiter>, RenderingError)?, completed: [CompletionResolution], recoveryReady: Deferred<Void>?) in
             switch held.inFlight.firstIndex(where: { $0.id == ticket }) {
             case nil: return (nil, [], nil)
             case let index?:
-                let rejection: (Deque<CapacityWaiter>, MetalPipelineError)? =
+                let rejection: (Deque<CapacityWaiter>, RenderingError)? =
                     switch held.inFlight[index].receive(event) {
-                    case let error?: (held.fault(at: ticket, error: error), .init(subject: "FrameRing", reason: .submissionFailed(ticket, error)))
+                    case let error?: (held.fault(at: ticket, error: error), .init(.submissionFailed(ticket, error)))
                     case nil: nil
                     }
                 let fault = held.fault

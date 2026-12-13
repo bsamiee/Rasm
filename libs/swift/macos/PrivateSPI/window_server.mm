@@ -523,7 +523,6 @@ extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(
                 return [[SLSBridgedCopySpacesForWindowsOperation alloc] initWithOptions:options windows:windows];
             }));
         };
-        const bool use_fallback = backend == skylight_space_backend_fallback || (backend == skylight_space_backend_preferred && &SLSCopySpacesForWindows == nullptr);
-        return (__bridge_retained CFArrayRef)(use_fallback ? bridged() : (&SLSCopySpacesForWindows != nullptr ? SLSCopySpacesForWindows(connection, options, windows) : nil));
+        return (__bridge_retained CFArrayRef)(is_bridged<&SLSCopySpacesForWindows>(backend) ? bridged() : (&SLSCopySpacesForWindows != nullptr ? SLSCopySpacesForWindows(connection, options, windows) : nil));
     });
 }

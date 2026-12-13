@@ -114,10 +114,10 @@ public struct VectorSceneBuffers: Sendable {
 
     var resolveBuffers: [any MTLBuffer] { [uniformBuffer, primitiveBuffer, moleculeBuffer, tileBinBuffer, tilePrimitiveBuffer, clipSpanBuffer, clipBuffer] }
 
-    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) -> any MTL4ArgumentTable {
         switch (output.width, output.height) {
         case (viewportSize.width, viewportSize.height): try VectorGeometry.bindBuffers(resolveBuffers, into: &graph, output: output)
-        default: throw .init(subject: "VectorSceneBuffers", reason: .invalidPassUsage("Vector resolve requires the scene viewport extent"))
+        default: throw .init(.unmet(.matchingExtent))
         }
     }
 }
@@ -166,11 +166,11 @@ public struct VectorSceneData: Hashable, Sendable {
 
     public var tilesY: UInt32 { (viewportHeight - 1) / tileSize + 1 }
 
-    func makeGeometryBuffers(device: any MTLDevice) throws(MetalPipelineError) -> VectorGeometryBuffers {
+    func makeGeometryBuffers(device: any MTLDevice) throws(RenderingError) -> VectorGeometryBuffers {
         let primitiveCount: UInt32 =
             switch UInt32(exactly: primitives.count) {
             case let count?: count
-            case nil: throw .init(subject: "VectorSceneData", reason: .invalidPassUsage("Vector primitive count exceeds GPU addressable capacity"))
+            case nil: throw .init(.unmet(.capacity(primitives.count, limit: Int(UInt32.max))))
             }
         let uniforms = VectorTileUniforms(backgroundColor: backgroundColor, viewportWidth: viewportWidth, viewportHeight: viewportHeight, tileSize: tileSize, primitiveCount: primitiveCount)
         let abiPrimitives = primitives.map { descriptor in
@@ -179,10 +179,8 @@ public struct VectorSceneData: Hashable, Sendable {
                 strokeWidth: descriptor.strokeWidth, fillRule: descriptor.fillRule, blendMode: UInt16(descriptor.blendMode.rawValue))
         }
         let clipCount = primitives.reduce(0) { total, primitive in total + primitive.clips.count }
-        switch clipCount {
-        case 0...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<VectorClipRecord>.stride): ()
-        default: throw .init(subject: "VectorSceneData", reason: .invalidPassUsage("Vector clip count exceeds GPU addressable capacity"))
-        }
+        let clipLimit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<VectorClipRecord>.stride)
+        try RenderingError.require(clipCount <= clipLimit, .capacity(clipCount, limit: clipLimit))
         var spans: [VectorClipSpan] = []
         var clips: [VectorClipRecord] = []
         spans.reserveCapacity(primitives.count)
@@ -200,16 +198,15 @@ public struct VectorSceneData: Hashable, Sendable {
             clips: try VectorGeometry.makeSharedBuffer(device: device, array: clips, label: "VectorClips"))
     }
 
-    public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(MetalPipelineError) -> VectorSceneBuffers {
+    public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
         try await makeBuffers(frameRing: frameRing, pipelineLibrary: pipelineLibrary, geometry: makeGeometryBuffers(device: frameRing.device))
     }
 
-    func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(MetalPipelineError) -> VectorSceneBuffers {
+    func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(RenderingError) -> VectorSceneBuffers {
         let device = frameRing.device
         let tileCount = UInt64(tilesX) * UInt64(tilesY)
-        try PassGraph.require(
-            (1...UInt64(UInt32.max)).contains(tileCount) && tileCount <= UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride), subject: "VectorSceneData",
-            message: "Vector tile count exceeds GPU addressable capacity")
+        let tileLimit = min(UInt64(UInt32.max), UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride))
+        try RenderingError.require((1...tileLimit).contains(tileCount), .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
         let tileBinBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: Int(tileCount) * MemoryLayout<VectorTileBin>.stride, label: "VectorTileBins")
         let baseBuffers = [geometry.uniforms, geometry.primitives, geometry.molecules, tileBinBuffer]
 
@@ -218,7 +215,7 @@ public struct VectorSceneData: Hashable, Sendable {
         let countWidth = min(count.threadExecutionWidth, count.maxTotalThreadsPerThreadgroup)
         let prefixWidth = min(prefix.threadExecutionWidth, prefix.maxTotalThreadsPerThreadgroup)
         let tileGroups = MTLSize(width: Int(tileCount), height: 1, depth: 1)
-        let ticket = try await frameRing.submit(label: "VectorTileCount") { graph throws(MetalPipelineError) in
+        let ticket = try await frameRing.submit(label: "VectorTileCount") { graph throws(RenderingError) in
             let table = try VectorGeometry.bindBuffers(baseBuffers, into: &graph)
             let usages =
                 [geometry.uniforms, geometry.primitives].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [
@@ -237,18 +234,16 @@ public struct VectorSceneData: Hashable, Sendable {
         let lastBin = unsafe tileBinBuffer.contents().load(fromByteOffset: (Int(tileCount) - 1) * MemoryLayout<VectorTileBin>.stride, as: VectorTileBin.self)
         let indexCount = UInt64(lastBin.offset) + UInt64(lastBin.count)
         let stride = MemoryLayout<UInt32>.stride
-        let length: Int =
-            switch indexCount {
-            case 0..<UInt64(UInt32.max) where max(1, indexCount) <= UInt64(device.maxBufferLength / stride): max(1, Int(indexCount)) * stride
-            default: throw .init(subject: "VectorSceneData", reason: .invalidPassUsage("Compact vector index count exceeds GPU addressable capacity"))
-            }
+        let indexLimit = min(UInt64(UInt32.max) - 1, UInt64(device.maxBufferLength / stride))
+        try RenderingError.require(max(1, indexCount) <= indexLimit, .capacity(Int(clamping: indexCount), limit: Int(clamping: indexLimit)))
+        let length = max(1, Int(indexCount)) * stride
         let tilePrimitiveBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: length, label: "VectorTilePrimitives")
         switch indexCount {
         case 0: ()
         default:
             let scatter = try await pipelineLibrary.computePipeline(functionName: "vector_tile_scatter")
             let scatterWidth = min(scatter.threadExecutionWidth, scatter.maxTotalThreadsPerThreadgroup)
-            let scatterTicket = try await frameRing.submit(label: "VectorTileScatter") { graph throws(MetalPipelineError) in
+            let scatterTicket = try await frameRing.submit(label: "VectorTileScatter") { graph throws(RenderingError) in
                 let table = try VectorGeometry.bindBuffers(baseBuffers + [tilePrimitiveBuffer], into: &graph)
                 let usages =
                     [geometry.uniforms, geometry.primitives, tileBinBuffer].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [
@@ -275,11 +270,11 @@ actor VectorPreparation {
     private let device: any MTLDevice
     private var geometry = BoundedCache<VectorSceneData, VectorGeometryBuffers>(capacity: 8)
     private var bins = BoundedCache<VectorSceneData, VectorSceneBuffers>(capacity: 8)
-    private var pending: [VectorSceneData: Task<Result<VectorSceneBuffers, MetalPipelineError>, Never>] = [:]
+    private var pending: [VectorSceneData: Task<Result<VectorSceneBuffers, RenderingError>, Never>] = [:]
 
     init(device: any MTLDevice) { self.device = device }
 
-    func raster(for scene: VectorSceneData) throws(MetalPipelineError) -> VectorGeometryBuffers {
+    func raster(for scene: VectorSceneData) throws(RenderingError) -> VectorGeometryBuffers {
         switch geometry.touch(scene) {
         case let held?: return held
         case nil:
@@ -289,7 +284,7 @@ actor VectorPreparation {
         }
     }
 
-    func binned(for scene: VectorSceneData, ring: FrameRing, library: PipelineLibrary) async throws(MetalPipelineError) -> VectorSceneBuffers {
+    func binned(for scene: VectorSceneData, ring: FrameRing, library: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
         switch bins.touch(scene) {
         case let result?: return result
         case nil: break
@@ -298,7 +293,7 @@ actor VectorPreparation {
         case let task?: return try await task.value.get()
         case nil:
             let geometry = try raster(for: scene)
-            let task = Task { await Result { () async throws(MetalPipelineError) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
+            let task = Task { await Result { () async throws(RenderingError) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
             pending[scene] = task
             let outcome = await task.value
             pending[scene] = nil
@@ -538,39 +533,39 @@ public enum VectorGeometry: Sendable {
 
     private static func isFinite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }
 
-    fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(MetalPipelineError) -> any MTL4ArgumentTable {
+    fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(RenderingError) -> any MTL4ArgumentTable {
         try graph.argumentTable(buffers: buffers.map { .buffer($0) }, textures: [output])
     }
 
-    static func makeSharedBuffer(device: any MTLDevice, length: Int, label: String) throws(MetalPipelineError) -> any MTLBuffer {
+    static func makeSharedBuffer(device: any MTLDevice, length: Int, label: String) throws(RenderingError) -> any MTLBuffer {
         switch device.makeBuffer(length: length, options: .storageModeShared) {
         case let buffer?:
             buffer.label = label
             return buffer
-        case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
+        case nil: throw .init(.unavailable(.buffer(bytes: length)))
         }
     }
 
-    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, value: T, label: String) throws(MetalPipelineError) -> any MTLBuffer {
+    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, value: T, label: String) throws(RenderingError) -> any MTLBuffer {
         let buffer = try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
         withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: buffer) }
         return buffer
     }
 
-    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, array: [T], label: String) throws(MetalPipelineError) -> any MTLBuffer {
+    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, array: [T], label: String) throws(RenderingError) -> any MTLBuffer {
         switch array.count {
         case 0: return try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
         default:
-            return try array.span.withUnsafeBytes { source throws(MetalPipelineError) in
+            return try array.span.withUnsafeBytes { source throws(RenderingError) in
                 switch source.count {
                 case let length where length <= device.maxBufferLength:
                     switch unsafe source.baseAddress.flatMap({ unsafe device.makeBuffer(bytes: $0, length: length, options: .storageModeShared) }) {
                     case let buffer?:
                         buffer.label = label
                         return buffer
-                    case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
+                    case nil: throw .init(.unavailable(.buffer(bytes: length)))
                     }
-                case let length: throw .init(subject: label, reason: .invalidPassUsage("MTLBuffer (\(length) bytes) exceeds this device's maximum buffer length"))
+                case let length: throw .init(.unmet(.capacity(length, limit: device.maxBufferLength)))
                 }
             }
         }

@@ -21,10 +21,10 @@ package import Security
             }
         }
 
-        package func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet], subject: String = "access control") throws(TrustError) -> SecAccessControl {
-            switch try obtain(subject, { unsafe SecAccessControlCreateWithFlags(nil, constant, flags, $0) }) {
+        package func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet]) throws(ApplicationError) -> SecAccessControl {
+            switch try obtain({ unsafe SecAccessControlCreateWithFlags(nil, constant, flags, $0) }) {
             case let control?: control
-            case nil: throw .init(subject: subject, status: errSecParam)
+            case nil: throw .init(security: errSecParam)
             }
         }
     }
@@ -74,12 +74,6 @@ package import Security
         case genericPassword(service: String, account: String)
         case internetPassword(server: String, account: String, `protocol`: InternetProtocol? = nil, port: Int? = nil)
 
-        var subject: String {
-            switch self {
-            case .genericPassword(let owner, let account), .internetPassword(let owner, let account, _, _): "\(owner)/\(account)"
-            }
-        }
-
         var attributes: [CFString: Any?] {
             switch self {
             case .genericPassword(let service, let account): [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
@@ -101,21 +95,21 @@ package import Security
 
     // --- [OPERATIONS]
 
-    package func read(_ item: Item, context: LAContext? = nil) throws(TrustError) -> Data? {
-        try matching(item.attributes, [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne], context: context, subject: item.subject)
+    package func read(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Data? {
+        try matching(item.attributes, [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne], context: context)
     }
 
-    package func accounts(forService service: String, context: LAContext? = nil) throws(TrustError) -> [String] {
+    package func accounts(forService service: String, context: LAContext? = nil) throws(ApplicationError) -> [String] {
         let items: [[String: Any]]? = try matching(
-            [kSecClass: kSecClassGenericPassword, kSecAttrService: service], [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll], context: context, subject: service)
+            [kSecClass: kSecClassGenericPassword, kSecAttrService: service], [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll], context: context)
         return (items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }.sorted()
     }
 
     @discardableResult package func save(
         _ data: Data, for item: Item, accessibility: Accessibility = .afterFirstUnlock, accessControl flags: SecAccessControlCreateFlags? = nil, context: LAContext? = nil
-    ) throws(TrustError) -> Bool {
+    ) throws(ApplicationError) -> Bool {
         let match = query(item.attributes, context: context)
-        let changes = try protection(accessibility, accessControl: flags, subject: item.subject).merging([kSecValueData: data]) { _, value in value }
+        let changes = try protection(accessibility, accessControl: flags).merging([kSecValueData: data]) { _, value in value }
         let entry = match.merging(changes) { _, value in value } as CFDictionary
         let (status, replaced): (OSStatus, Bool) =
             switch SecItemAdd(entry, nil) {
@@ -128,15 +122,15 @@ package import Security
             }
         return switch status {
         case errSecSuccess: replaced
-        case let failure: throw .init(subject: item.subject, status: failure)
+        case let failure: throw .init(security: failure)
         }
     }
 
-    @discardableResult package func delete(_ item: Item, context: LAContext? = nil) throws(TrustError) -> Bool {
+    @discardableResult package func delete(_ item: Item, context: LAContext? = nil) throws(ApplicationError) -> Bool {
         switch SecItemDelete(query(item.attributes, context: context) as CFDictionary) {
         case errSecSuccess: true
         case errSecItemNotFound: false
-        case let status: throw .init(subject: item.subject, status: status)
+        case let status: throw .init(security: status)
         }
     }
 
@@ -149,20 +143,20 @@ package import Security
         return Dictionary((parts + [scope, [kSecUseAuthenticationContext: context]]).joined().compactMap { key, value in value.map { present in (key, present) } }) { _, value in value }
     }
 
-    func protection(_ accessibility: Accessibility, accessControl flags: SecAccessControlCreateFlags?, subject: String) throws(TrustError) -> [CFString: Any] {
+    func protection(_ accessibility: Accessibility, accessControl flags: SecAccessControlCreateFlags?) throws(ApplicationError) -> [CFString: Any] {
         switch (self, flags) {
         case (.fileBased, _): [:]
         case (.dataProtection, nil): [kSecAttrAccessible: accessibility.constant]
-        case (.dataProtection, let flags?): [kSecAttrAccessControl: try accessibility.accessControl(flags, subject: subject)]
+        case (.dataProtection, let flags?): [kSecAttrAccessControl: try accessibility.accessControl(flags)]
         }
     }
 
-    private func matching<Value>(_ attributes: [CFString: Any?], _ request: [CFString: Any?], context: LAContext?, subject: String) throws(TrustError) -> Value? {
+    private func matching<Value>(_ attributes: [CFString: Any?], _ request: [CFString: Any?], context: LAContext?) throws(ApplicationError) -> Value? {
         switch copied({ (result: UnsafeMutablePointer<CFTypeRef?>) in unsafe SecItemCopyMatching(query(attributes, request, context: context) as CFDictionary, result) }) {
         case (errSecSuccess, let value as Value): value
-        case (errSecSuccess, _): throw .init(subject: subject, reason: .invalidData)
+        case (errSecSuccess, _): throw .init(.invalidData)
         case (errSecItemNotFound, _): nil
-        case let (status, _): throw .init(subject: subject, status: status)
+        case let (status, _): throw .init(security: status)
         }
     }
 }

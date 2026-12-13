@@ -99,7 +99,7 @@ public struct Locator: Codable, Hashable, Sendable {
 
     var stored: Self { Self(steps: steps.map(\.stored)) }
 
-    private var json: String { get throws { String(decoding: try Self.encoder.encode(stored.steps), as: UTF8.self) } }
+    private var json: String { get throws(EncodingError) { String(decoding: try EncodingError.converting(stored.steps, at: []) { try Self.encoder.encode(stored.steps) }, as: UTF8.self) } }
 
     // --- [OPERATIONS]
 
@@ -107,9 +107,9 @@ public struct Locator: Codable, Hashable, Sendable {
 
     init(steps: [Step]) { self.steps = steps }
 
-    init(text: String) throws { steps = try Self.decoder.decode([Step].self, from: Data(text.utf8)) }
+    init(text: String) throws(DecodingError) { steps = try DecodingError.converting(at: []) { try Self.decoder.decode([Step].self, from: Data(text.utf8)) } }
 
-    public init(from decoder: any Decoder) throws { try self.init(text: String(from: decoder)) }
+    public init(from decoder: any Decoder) throws(DecodingError) { try self.init(text: DecodingError.converting(at: decoder.codingPath) { try String(from: decoder) }) }
 
     public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(AutomationError) -> Self {
         let key: Step.Key =
@@ -118,18 +118,18 @@ public struct Locator: Codable, Hashable, Sendable {
             case .label(let label):
                 switch Step.Key.label(folding: label) {
                 case let label?: label
-                case nil: throw .init(subject: role.rawValue, reason: .invalidValue(.text(label)))
+                case nil: throw .init(.invalidValue(.text(label)))
                 }
             case .sole: .sole
             case .occurrence(let index) where index > 0: .offset(from: nil, by: index)
-            case .occurrence(let index): throw .init(subject: role.rawValue, reason: .invalidValue(.number(Double(index))))
+            case .occurrence(let index): throw .init(.invalidValue(.number(Double(index))))
             }
         return appending(Step(role: .element(role), key: key))
     }
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
-    func text() throws(AutomationError) -> String { try AutomationError.catching(subject: String(describing: Self.self)) { try json } }
+    func text() throws(AutomationError) -> String { try AutomationError.catching(as: AutomationError.Reason.encoding) { () throws(EncodingError) in try json } }
 
-    public func encode(to encoder: any Encoder) throws { try json.encode(to: encoder) }
+    public func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(self, at: encoder.codingPath) { try json.encode(to: encoder) } }
 }

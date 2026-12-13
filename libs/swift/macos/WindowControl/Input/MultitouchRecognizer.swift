@@ -253,15 +253,15 @@ struct MultitouchStateMachine: Sendable {
 
 struct MultitouchClient: Sendable {
     var attachedDevices: @Sendable (_ builtInOnly: Bool) -> [MultitouchDevice.Attachment]? = { _ in nil }
-    var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(DesktopInputError) -> @Sendable () -> Void = { _, _ in {} }
+    var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(ControlError) -> @Sendable () -> Void = { _, _ in {} }
     var actuateHaptic: @Sendable (HapticActuation, UInt64) -> Void = { _, _ in }
     var windowDistanceAtCursor: @Sendable () -> Double? = { nil }
 
     static func live(connection: ServerConnection) -> Self {
         Self(
             attachedDevices: MultitouchDevice.attachedDevices,
-            startDevice: { attachment, handler throws(DesktopInputError) in
-                try DesktopInputError.catching(as: DesktopInputError.Reason.windowServer) { () throws(WindowServerError) in
+            startDevice: { attachment, handler throws(ControlError) in
+                try ControlError.catching(as: ControlError.Reason.windowServer) { () throws(WindowServerError) in
                     try MultitouchDevice.startStream(for: attachment) { contacts, timestamp, frameNumber in
                         handler(MultitouchFrame(deviceID: attachment.id, contacts: contacts, timestamp: timestamp, frameNumber: frameNumber))
                     }
@@ -392,9 +392,9 @@ final class MultitouchRecognizer: Sendable {
 
     // --- [LIFECYCLE]
 
-    func start() throws(DesktopInputError) { try refresh() }
+    func start() throws(ControlError) { try refresh() }
 
-    func configure(_ policy: MultitouchPolicy) throws(DesktopInputError) {
+    func configure(_ policy: MultitouchPolicy) throws(ControlError) {
         var policy = policy
         policy.clamp()
         try refresh(with: policy)
@@ -402,8 +402,8 @@ final class MultitouchRecognizer: Sendable {
 
     func stop() { state.withLock { state in retire(Set(state.streams.keys), from: &state) } }
 
-    private func refresh(with configured: MultitouchPolicy? = nil) throws(DesktopInputError) {
-        try state.withLock { state throws(DesktopInputError) in
+    private func refresh(with configured: MultitouchPolicy? = nil) throws(ControlError) {
+        try state.withLock { state throws(ControlError) in
             let previous = state.policy
             state.policy = configured ?? previous
             let builtInOnly = state.policy.builtInTrackpadOnly
@@ -425,21 +425,21 @@ final class MultitouchRecognizer: Sendable {
                 devices = Set(ordered.uniqued(on: \.id))
             case nil where builtInOnly && !previous.builtInTrackpadOnly:
                 retire(Set(state.streams.keys), from: &state)
-                throw .init(subject: "MultitouchSupport", reason: .multitouchUnavailable)
+                throw .init(.multitouchUnavailable)
             case nil:
                 state.streams.values.forEach { $0.session.update(state.policy) }
-                throw .init(subject: "MultitouchSupport", reason: .multitouchUnavailable)
+                throw .init(.multitouchUnavailable)
             }
             retire(Set(state.streams.keys).subtracting(devices), from: &state)
             switch configured {
             case let policy? where policy != previous: state.streams.values.forEach { $0.session.update(policy) }
             case .some, nil: break
             }
-            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> DesktopInputError? in
+            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> ControlError? in
                 let session = DeviceSession(attachment: attachment, policy: state.policy, client: client, broadcast: broadcast, admitting: admitting) { [weak self] frame in
                     self?.latest.withLock { $0 = frame }
                 }
-                do throws(DesktopInputError) {
+                do throws(ControlError) {
                     let close = try client.startDevice(attachment) { frame in session.process(frame) }
                     state.streams[attachment] = Stream(session: session, close: close)
                     return nil
@@ -448,7 +448,7 @@ final class MultitouchRecognizer: Sendable {
                     return error
                 }
             }
-            try failures.first.map(Result<Void, DesktopInputError>.failure)?.get()
+            try failures.first.map(Result<Void, ControlError>.failure)?.get()
         }
     }
 

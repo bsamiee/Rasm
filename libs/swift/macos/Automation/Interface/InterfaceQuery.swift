@@ -55,11 +55,13 @@ public struct InterfaceQuery: Decodable, Sendable {
             (self.role, self.identifier, self.label, self.value) = (role, identifier, label, value)
         }
 
-        public init(from decoder: any Decoder) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            try self.init(
-                role: fields.decodeIfPresent(String.self, forKey: .role).map(NSAccessibility.Role.init(rawValue:)), identifier: fields.decodeIfPresent(String.self, forKey: .identifier),
-                label: fields.decodeIfPresent(String.self, forKey: .label), value: fields.decodeIfPresent(AttributeValue.Scalar.self, forKey: .value))
+        public init(from decoder: any Decoder) throws(DecodingError) {
+            self = try DecodingError.converting(at: decoder.codingPath) {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                return try Self(
+                    role: fields.decodeIfPresent(String.self, forKey: .role).map(NSAccessibility.Role.init(rawValue:)), identifier: fields.decodeIfPresent(String.self, forKey: .identifier),
+                    label: fields.decodeIfPresent(String.self, forKey: .label), value: fields.decodeIfPresent(AttributeValue.Scalar.self, forKey: .value))
+            }
         }
     }
 
@@ -113,13 +115,15 @@ public struct InterfaceQuery: Decodable, Sendable {
 
     enum CodingKeys: CodingKey { case root, relation, order, matching, attributes, offset, limit, depth }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            root: fields.decodeIfPresent(Root.self, forKey: .root) ?? .application, relation: fields.decodeIfPresent(Relation.self, forKey: .relation),
-            order: fields.decodeIfPresent(Order.self, forKey: .order) ?? .breadthFirst, matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
-            attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [.role, .identifier, .title],
-            offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? 32, depth: fields.decodeIfPresent(Int.self, forKey: .depth))
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            return try Self(
+                root: fields.decodeIfPresent(Root.self, forKey: .root) ?? .application, relation: fields.decodeIfPresent(Relation.self, forKey: .relation),
+                order: fields.decodeIfPresent(Order.self, forKey: .order) ?? .breadthFirst, matching: fields.decodeIfPresent(Criteria.self, forKey: .matching) ?? Criteria(),
+                attributes: fields.decodeIfPresent([String].self, forKey: .attributes)?.map(NSAccessibility.Attribute.init(rawValue:)) ?? [.role, .identifier, .title],
+                offset: fields.decodeIfPresent(Int.self, forKey: .offset) ?? 0, limit: fields.decodeIfPresent(Int.self, forKey: .limit) ?? 32, depth: fields.decodeIfPresent(Int.self, forKey: .depth))
+        }
     }
 }
 
@@ -149,7 +153,7 @@ struct ScopedQueryElement: Sendable {
     private func validate(in scope: ProcessInstance) throws(WindowServerError) {
         switch element.actualProcess ?? owner.pid {
         case receiver.pid where Self.owns(owner, in: scope) && (receiver == owner || (try? receiver.presence()) == .living): return
-        default: throw .init(subject: receiver.rawValue, reason: .noSuchProcess)
+        default: throw .init(.noSuchProcess)
         }
     }
 
@@ -328,7 +332,7 @@ extension ApplicationSession {
     public func actions(for reference: ElementReference) async throws(AutomationError) -> [InterfaceAction] {
         try requireOpen()
         let target = try scopedElement(reference)
-        let read = try await AutomationError.catching {
+        let read = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element throws(WindowServerError) -> [InterfaceAction] in
                 let offered = element.actions()
                 switch offered.answer {
@@ -336,7 +340,7 @@ extension ApplicationSession {
                     let descriptions = element.actionDescriptions(for: offered.actions)
                     return offered.actions.map { action in InterfaceAction(identifier: action.rawValue, label: descriptions[action]) }
                 case .actionUnsupported, .noValue: return []
-                default: throw .init(offered.answer, subject: "AX actions", process: element.process)
+                default: throw .init(offered.answer, process: element.process)
                 }
             }
         }
@@ -347,7 +351,7 @@ extension ApplicationSession {
     func invoke(_ action: NSAccessibility.Action, on reference: ElementReference) async throws(AutomationError) -> ActionStep.StepOutcome {
         try requireOpen()
         let target = try scopedElement(reference)
-        let result = try await AutomationError.catching {
+        let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element -> (status: AXError, available: [String], disabled: Bool) in
                 let enabled: (answer: AXError, value: AttributeValue?) = element.value(.enabled)
                 let allowed = enabled.value?.bool != false
@@ -357,9 +361,9 @@ extension ApplicationSession {
         }
         return switch (result.status, result.disabled) {
         case (.success, _): ActionStep.StepOutcome(proof: .accepted)
-        case (_, true): throw .init(subject: action.rawValue, reason: .disabled)
-        case (.actionUnsupported, false): throw .init(subject: action.rawValue, reason: .unmatched(SearchError(subject: "action", query: action.rawValue, candidates: result.available)))
-        case (let refused, false): throw .init(refused, subject: action.rawValue, process: instance.process, call: .action)
+        case (_, true): throw .init(.disabled)
+        case (.actionUnsupported, false): throw .init(.unmatched(SearchError(subject: "action", query: action.rawValue, candidates: result.available)))
+        case (let refused, false): throw .init(refused, process: instance.process, call: .action)
         }
     }
 
@@ -371,11 +375,11 @@ extension ApplicationSession {
         case (0..., 1..., 0..., 1..., 1..., ...64): break
         default:
             throw .init(
-                subject: "interface query", reason: .invalidStep(field: .range, rules: ["offset and depth must be nonnegative, limit must be positive, and at most 64 attributes can be projected"]))
+                .invalidStep(field: .range, rules: ["offset and depth must be nonnegative, limit must be positive, and at most 64 attributes can be projected"]))
         }
         let root = try await queryRoot(request.root)
         let budget = min(policy.walkBudget, policy.handleLimit)
-        let found = try await AutomationError.catching { try await request.find(under: root, in: instance.process, via: axWorkers, budget: budget) }
+        let found = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in try await request.find(under: root, in: instance.process, via: axWorkers, budget: budget) }
         try requireOpen()
         let matched = found.matches.map { match in InterfaceQuery.Results.Match(reference: bind(match.target), attributes: match.attributes) }
         pruneHandles()
@@ -384,11 +388,11 @@ extension ApplicationSession {
 
     func worker(for element: AXUIElement) throws(AutomationError) -> ProcessAXWorker<ContinuousClock> {
         let pid = element.process.flatMap { pid in pid > 0 ? pid : nil } ?? instance.process.pid
-        return try AutomationError.catching { try axWorkers.worker(for: pid) }
+        return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try axWorkers.worker(for: pid) }
     }
 
     private func queryRoot(_ root: InterfaceQuery.Root) async throws(AutomationError) -> ScopedQueryElement {
-        let absent = AutomationError(subject: "interface query root of \(instance.displayName)", reason: .absent)
+        let absent = AutomationError(.absent)
         let scope = instance.process
         let reached: AXUIElement?
         switch root {
@@ -401,7 +405,7 @@ extension ApplicationSession {
                 case let app?: app
                 case nil: throw absent
                 }
-            reached = try await AutomationError.catching {
+            reached = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
                 try await app.read(in: scope, via: axWorkers) { target throws(WindowServerError) -> AXUIElement? in
                     switch root {
                     case .focused:
@@ -409,7 +413,7 @@ extension ApplicationSession {
                         return switch read.answer {
                         case .success: read.value.flatMap(AXUIElement.decode)
                         case .noValue, .attributeUnsupported: nil
-                        case let refused: throw .init(refused, subject: "focused element", process: target.process)
+                        case let refused: throw .init(refused, process: target.process)
                         }
                     case .point(let point):
                         switch (Float(point.x).isFinite, Float(point.y).isFinite) {
@@ -419,9 +423,9 @@ extension ApplicationSession {
                             switch answer {
                             case .success: return hit
                             case .noValue: return nil
-                            default: throw .init(answer, subject: "element at \(point)", process: target.process)
+                            default: throw .init(answer, process: target.process)
                             }
-                        case (_, _): throw .init(subject: "element at \(point)", reason: .absent)
+                        case (_, _): throw .init(.absent)
                         }
                     case .application, .element, .window: return nil
                     }
@@ -445,12 +449,12 @@ extension ApplicationSession {
         let (row, app) = selection
         let budget = policy.walkBudget
         let uniqueSignature = row.title != nil && records.count(where: { record in record.bounds == row.bounds && record.title == row.title && record.ownerPID == row.ownerPID }) == 1
-        let page = try await AutomationError.catching {
+        let page = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await app.read(in: scope, via: axWorkers) { target throws(WindowServerError) in
                 let page = target.elementPage(.windows, limit: budget)
                 return switch page.answer {
                 case .success, .noValue, .attributeUnsupported: page
-                case let refused: throw .init(refused, subject: "window \(number)", process: row.ownerPID)
+                case let refused: throw .init(refused, process: row.ownerPID)
                 }
             }
         }
@@ -473,7 +477,7 @@ extension ApplicationSession {
         let candidates = direct.isEmpty ? matches : direct
         return switch (candidates.count, connection.window(id: number)?.ownerPID) {
         case (1, let owner?) where owner == row.ownerPID && (try? app.owner.presence()) == .living: candidates[0].target
-        case (2..., _): throw .init(subject: "window \(number)", reason: .unmatched(SearchError(subject: "accessibility window", reason: .ambiguous)))
+        case (2..., _): throw .init(.unmatched(SearchError(subject: "accessibility window", reason: .ambiguous)))
         case (_, _): throw missing
         }
     }

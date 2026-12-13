@@ -73,7 +73,7 @@ struct WindowServerSession: Sendable {
                 try await confirmFocus(of: windowID.rawValue, pid: pid, policy: settings.policy, clock: clock)
             case .activateApplication(let pid):
                 try request(pid) { app in app.isActive || app.activate() }
-                try await confirmActivation(subject: "activate pid \(pid)", policy: settings.policy, clock: clock) { _ in await Self.isFrontmost(pid) }
+                try await confirmActivation(policy: settings.policy, clock: clock) { _ in await Self.isFrontmost(pid) }
             case .hideApplication(let pid), .performSystemCommand(_, let pid, .hide): try request(pid) { app in app.isHidden || app.hide() }
             case .quitApplication(let pid), .performSystemCommand(_, let pid, .quit): try request(pid) { app in app.terminate() }
             case .warpCursor(let point): try CursorController(connection: connection).warp(to: point)
@@ -104,8 +104,8 @@ struct WindowServerSession: Sendable {
     private func request(_ pid: pid_t, _ action: (NSRunningApplication) -> Bool) throws(WindowServerError) {
         switch NSRunningApplication(processIdentifier: pid).flatMap({ app in app.isTerminated ? nil : app }) {
         case let app? where action(app): break
-        case let app?: throw .init(subject: app.localizedName ?? "pid \(pid)", reason: .refused)
-        default: throw .init(subject: "pid \(pid)", reason: .noSuchProcess)
+        case let app?: throw .init(.refused)
+        default: throw .init(.noSuchProcess)
         }
     }
 
@@ -122,7 +122,6 @@ struct WindowServerSession: Sendable {
 
     func focusedWindow(of pid: pid_t, remaining: (@Sendable () -> Duration)? = nil) async throws(WindowServerError) -> CGWindowID? {
         let worker = try workers.worker(for: pid)
-        let subject = "focused window of pid \(pid)"
         return try await worker.perform(priority: .high) { () throws(WindowServerError) -> CGWindowID? in
             let application = worker.application
             switch remaining?() {
@@ -131,7 +130,7 @@ struct WindowServerSession: Sendable {
                 switch AXUIElementSetMessagingTimeout(application, Float(timeout / .seconds(1))) {
                 case .success: break
                 case let answer:
-                    let failure = WindowServerError(answer, subject: subject, process: pid)
+                    let failure = WindowServerError(answer, process: pid)
                     return switch failure.reason {
                     case .unanswered: nil
                     default: throw failure
@@ -145,7 +144,7 @@ struct WindowServerSession: Sendable {
             case .success: return value.flatMap(AXUIElement.decode)?.drawingWindowID
             case .noValue: return nil
             default:
-                let failure = WindowServerError(answer, subject: subject, process: pid)
+                let failure = WindowServerError(answer, process: pid)
                 return switch failure.reason {
                 case .unanswered where remaining != nil: nil
                 default: throw failure
@@ -155,11 +154,10 @@ struct WindowServerSession: Sendable {
     }
 
     private func revealWindow(_ windowID: CGWindowID, of pid: pid_t) async throws(WindowServerError) {
-        let subject = "window \(windowID)"
         switch connection.window(id: windowID) {
         case let record? where record.ownerPID == pid:
             switch NSRunningApplication(processIdentifier: pid) {
-            case let app? where app.isHidden && !app.unhide(): throw .init(subject: subject, reason: .refused)
+            case let app? where app.isHidden && !app.unhide(): throw .init(.refused)
             case .some, nil: break
             }
             let requested = record.tags.contains(.minimized) ? NSAccessibility.Attribute.minimized : nil
@@ -167,14 +165,14 @@ struct WindowServerSession: Sendable {
             case let attribute?: try await accessor.perform(pid: pid) { [accessor] () throws(WindowServerError) in try accessor.writeFrameAttribute(attribute, .bool(false), windowID, pid) }
             case nil: break
             }
-        case .some, nil: throw .init(subject: subject, reason: .absent)
+        case .some, nil: throw .init(.absent)
         }
     }
 
     @MainActor private static func isFrontmost(_ pid: pid_t) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
 
     private func confirmFocus(of windowID: CGWindowID, pid: pid_t, policy: DesktopPolicy, clock: some Clock<Duration>) async throws(WindowServerError) {
-        try await confirmActivation(subject: "focus window \(windowID)", policy: policy, clock: clock) { remaining async throws(WindowServerError) in
+        try await confirmActivation(policy: policy, clock: clock) { remaining async throws(WindowServerError) in
             switch await Self.isFrontmost(pid) {
             case true:
                 return switch try await focusedWindow(of: pid, remaining: remaining) {
@@ -187,7 +185,7 @@ struct WindowServerSession: Sendable {
     }
 
     private func confirmActivation(
-        subject: String, policy: DesktopPolicy, clock: some Clock<Duration>, confirmed: @escaping @Sendable ((@Sendable () -> Duration)?) async throws(WindowServerError) -> Bool
+        policy: DesktopPolicy, clock: some Clock<Duration>, confirmed: @escaping @Sendable ((@Sendable () -> Duration)?) async throws(WindowServerError) -> Bool
     ) async throws(WindowServerError) {
         let settled: Bool
         switch policy.focusVerificationTimeout {
@@ -200,14 +198,14 @@ struct WindowServerSession: Sendable {
                     case true: return remaining() > .zero
                     case false:
                         let attempts = AsyncTimerSequence(interval: policy.focusVerificationInterval, clock: clock)
-                        return try await WindowServerError.catching(subject: subject) { try await attempts.contains { _ in try await confirmed(remaining) && remaining() > .zero } }
+                        return try await WindowServerError.catching { try await attempts.contains { _ in try await confirmed(remaining) && remaining() > .zero } }
                     }
                 } ?? false
         default: settled = try await confirmed(nil)
         }
         switch (settled, Task.isCancelled) {
-        case (_, true): throw .init(subject: subject, reason: .cancelled)
-        case (false, false): throw .init(subject: subject, reason: .refused)
+        case (_, true): throw .init(.cancelled)
+        case (false, false): throw .init(.refused)
         case (true, false): break
         }
     }
@@ -442,7 +440,7 @@ extension WorkspaceLaunchTarget {
             case .executable(let url, let arguments): (url, [], arguments)
             }
         let application = named ?? documents.first.flatMap(workspace.urlForApplication(toOpen:))
-        let kind = try ApplicationError.catching(subject: application?.path(percentEncoded: false)) {
+        let kind = try ApplicationError.catching {
             try application?.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType
         }
         switch (application, kind) {
@@ -457,17 +455,17 @@ extension WorkspaceLaunchTarget {
             switch FilePath(executable) {
             case let path?:
                 let command = Subprocess.Configuration(executable: .path(path), arguments: Arguments(arguments))
-                return try await ApplicationError.catching(subject: path.description) { try ProcessInstance(of: await command.launch().value) }
-            case nil: throw .init(subject: executable.absoluteString, reason: .noExecutable)
+                return try await ApplicationError.catching { try ProcessInstance(of: await command.launch().value) }
+            case nil: throw .init(.noExecutable)
             }
         case (nil, _):
             switch documents.first {
             case let document?:
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.activates = false
-                let application = try await ApplicationError.catching(subject: document.absoluteString) { try await workspace.open(document, configuration: configuration) }
+                let application = try await ApplicationError.catching { try await workspace.open(document, configuration: configuration) }
                 return try RunningApplication(application).process
-            case nil: throw .init(subject: fallbackBundleID, reason: .absent)
+            case nil: throw .init(.absent)
             }
         }
     }

@@ -169,7 +169,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
                         .compute(Self.stepFunction, constants: behavior.simulationConstants),
                         .render(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, blend: .additive, vertexConstants: behavior.renderingConstants)
                     ]
-                ) { graph, drawable, _, _, liveContext, budget, session throws(MetalPipelineError) in
+                ) { graph, drawable, _, _, liveContext, budget, session throws(RenderingError) in
                     try encode(session: session, destination: drawable.texture, context: liveContext, budget: budget, into: &graph)
                 }
             ]
@@ -199,27 +199,25 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
 
     // --- [SIMULATION]
 
-    public func encode(source _: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source _: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try encode(session: nil, destination: destination, context: context, budget: budget, into: &graph)
     }
 
-    public func encode(session: ComputeEffectSession?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(session: ComputeEffectSession?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         let label = "Effects.ParticleSimulation"
         let (preset, count, gravity, damping, colorMode, seed, dynamics) =
             switch self {
             case .simulation(let preset, let count, let gravity, let damping, let colorMode, let seed, let dynamics): (preset, count, gravity, damping, colorMode, seed, dynamics)
-            case .fluidDust, .bokehParticles: throw MetalPipelineError(subject: label, reason: .invalidPassUsage("This effect has no particle simulation"))
+            case .fluidDust, .bokehParticles: throw RenderingError(.unmet(.effectCase))
             }
         let device = destination.device
         let pool = session ?? ComputeEffectSession(device: device)
         let presetParameters = preset.parameters
         let countValue = max(1, Int(count ?? presetParameters.count))
         let byteLength = countValue * MemoryLayout<ParticleState>.stride
-        switch (byteLength <= device.maxBufferLength, destination.device === graph.commandQueue.device && destination.textureType == .type2D, pool.device === device) {
-        case (true, true, true): ()
-        case (false, _, _): throw .init(subject: label, reason: .resourceCreationFailed("Particle count exceeds device buffer capacity"))
-        default: throw .init(subject: label, reason: .invalidPassUsage("Particles require resources on one Metal device"))
-        }
+        try RenderingError.require(byteLength <= device.maxBufferLength, .capacity(countValue, limit: device.maxBufferLength / MemoryLayout<ParticleState>.stride))
+        try RenderingError.require(destination.device === graph.commandQueue.device && pool.device === device, .sameDevice)
+        try RenderingError.require(destination.textureType == .type2D, .textureType(destination.textureType))
         let behavior = dynamics ?? preset.dynamics
         let stepPipeline = try EffectLibrary.computePipeline(Self.stepFunction, device: device, constants: behavior.simulationConstants)
         let renderPipeline = try EffectLibrary.additivePipeline(
@@ -227,10 +225,10 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let palette = colorMode.colors(in: context)
         let stops = palette.flatMap(\.self).map { EffectContext.convertLinearDisplayP3($0, to: context.destination) }
-        try PassGraph.require(UInt32(exactly: stops.count) != nil, subject: label, message: "Particle palette exceeds addressable stops")
+        try RenderingError.require(UInt32(exactly: stops.count) != nil, .capacity(stops.count, limit: Int(UInt32.max)))
         let offsets = palette.map(\.count).reductions(0, +)
         let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
-        let state = try pool.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset.size, seed), in: graph) { () throws(MetalPipelineError) in
+        let state = try pool.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset.size, seed), in: graph) { () throws(RenderingError) in
             let current = try pool.makeBuffer(length: byteLength, options: .storageModeShared, label: "Effects.ParticleState")
             let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, color: .zero, life: 0, size: preset.size, active: 0, seed: seed &+ UInt32(index)) }
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
@@ -251,7 +249,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         let paletteRanges = try graph.scratch.allocate(ranges.span)
         let paletteCount = try graph.scratch.allocate(UInt32(ranges.count))
         let grid = MTLSize(width: countValue, height: 1, depth: 1)
-        let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: stepPipeline, label: Self.stepFunction)
+        let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: stepPipeline)
         let step = ProceduralDispatch(
             Self.stepFunction, textures: [], buffers: [.buffer(state.previous), parameters.binding, .buffer(state.liveIndices), indirect.binding, .buffer(state.current)],
             reads: [state.previous, indirect.buffer], writes: [state.liveIndices, indirect.buffer, state.current], grid: grid)
@@ -276,7 +274,7 @@ public enum ParticleEffect: InlineSurfaceEffect, ComputeEffect {
         descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         descriptor.colorAttachments[0].storeAction = .store
         let readers = [state.liveIndices, state.current].map { PassResourceUsage(resource: $0, access: .read(stages: .vertex)) }
-        try graph.renderPass(descriptor: descriptor, label: "Effects.ParticleRender", usages: readers) { scope throws(MetalPipelineError) in
+        try graph.renderPass(descriptor: descriptor, label: "Effects.ParticleRender", usages: readers) { scope throws(RenderingError) in
             scope.setRenderPipelineState(renderPipeline)
             scope.setArgumentTable(renderTable, atStages: .vertex)
             try scope.drawPrimitives(primitiveType: .triangleStrip, indirectBuffer: indirect.buffer, indirectOffset: indirect.offset)

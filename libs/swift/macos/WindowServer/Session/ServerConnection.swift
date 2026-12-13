@@ -159,11 +159,11 @@ package struct ProcessSerial: Hashable, Sendable {
 
     // --- [QUERIES]
 
-    package static func front() throws(WindowServerError) -> Self? { try read("front process") { psn in unsafe SLPSGetFrontProcess?(&psn) } }
+    package static func front() throws(WindowServerError) -> Self? { try read { psn in unsafe SLPSGetFrontProcess?(&psn) } }
 
     package static func keyFocus() throws(WindowServerError) -> Self? {
         var flag: UInt8 = 0
-        return try read("key-focus process") { psn in unsafe SLPSGetKeyFocusProcess?(&psn, &flag) }
+        return try read { psn in unsafe SLPSGetKeyFocusProcess?(&psn, &flag) }
     }
 
     package static func frontProcess() throws(WindowServerError) -> pid_t? { try front()?.owner()?.process }
@@ -172,12 +172,12 @@ package struct ProcessSerial: Hashable, Sendable {
 
     package static func permittedFrontCount() throws(WindowServerError) -> Int {
         switch unsafe _LSCopyMetaApplicationInformationItem {
-        case nil: throw WindowServerError(subject: "permitted front list", reason: .absent)
+        case nil: throw WindowServerError(.absent)
         case let read?:
             switch unsafe read(kLSDefaultSessionID, "LSPermittedFrontASNs" as CFString)?.takeRetainedValue() {
-            case nil: throw WindowServerError(subject: "permitted front list", reason: .unanswered)
+            case nil: throw WindowServerError(.unanswered)
             case let listed as [AnyObject]: listed.count
-            case let other?: throw WindowServerError(subject: "permitted front list (\(CFCopyTypeIDDescription(CFGetTypeID(other)) as String))", reason: .refused)
+            case let other?: throw WindowServerError(.refused)
             }
         }
     }
@@ -186,53 +186,53 @@ package struct ProcessSerial: Hashable, Sendable {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
         var connection: Int32 = 0
         let status = unsafe call { psn in unsafe SLSGetConnectionIDForPSN?(resolved, psn, &connection) }
-        return try Self.present(status, connection, subject: "connection of serial \(number)").flatMap(SkyLightRegistry.connectionIdentity(of:))
+        return try Self.present(status, connection).flatMap(SkyLightRegistry.connectionIdentity(of:))
     }
 
     package func pendingEventAge(connectionID: Int32? = nil) throws(WindowServerError) -> Duration? {
         let resolved = try SkyLightRegistry.connectionID(connectionID)
         var (seconds, flags): (Double, SLSApplicationResponsiveness) = (0, [])
-        try WindowServerError.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) }, subject: "unresponsive status of serial \(number)")
+        try WindowServerError.check(unsafe call { psn in unsafe SLSEventAppUnresponsiveStatus?(resolved, psn, &seconds, &flags) })
         return flags.contains(.unresponsive) && seconds.isFinite ? .seconds(seconds) : nil
     }
 
     // --- [MUTATIONS]
 
     package func addToPermittedFront() throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) }, subject: "permitted front add of serial \(number)")
+        try WindowServerError.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) })
     }
 
     package func removeFromPermittedFront() throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) }, subject: "permitted front remove of serial \(number)")
+        try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) })
     }
 
     package func setFront(windowID: CGWindowID = kCGNullWindowID, options: UInt32 = 0x2) throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options) }, subject: "SLSSetFrontProcessWithOptions of serial \(number)")
+        try WindowServerError.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options) })
     }
 
     // --- [EVENTS]
 
-    func postFocusHandoff() throws(WindowServerError) { try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, [(0x8A, [0x01])])), subject: "focus handoff of serial \(number)") }
+    func postFocusHandoff() throws(WindowServerError) { try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, [(0x8A, [0x01])]))) }
 
     func focusKeyWindow(_ windowID: CGWindowID, options: UInt32) throws(WindowServerError) {
         let fields: [(offset: Int, bytes: [UInt8])] = [
             (0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))
         ]
         try setFront(windowID: windowID, options: options)
-        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x01, fields)), subject: "key window \(windowID) press of serial \(number)")
-        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x02, fields)), subject: "key window \(windowID) release of serial \(number)")
+        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x01, fields)))
+        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x02, fields)))
     }
 
     package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
         let record =
             switch (CGEventField.windowNumber, CGEventField.compoundSubtype, active ? CGEventType.appKitDefined : CGEventType.dockControl, CGEvent(source: nil)) {
             case let (window?, subtype?, type?, event?): (window: window, subtype: subtype, type: type, event: event)
-            case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError(subject: "window server event fields", reason: .absent)
+            case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError(.absent)
             }
         let values: [(field: CGEventField, value: Int64)] = [(record.subtype, active ? 1 : 0), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
         record.event.type = record.type
         values.forEach { entry in record.event.setIntegerValueField(entry.field, value: entry.value) }
-        try WindowServerError.check(postEventRecord(record.event), subject: "window focus \(number)")
+        try WindowServerError.check(postEventRecord(record.event))
     }
 
     package func postEventRecord(_ event: CGEvent) -> CGError {
@@ -256,16 +256,16 @@ package struct ProcessSerial: Hashable, Sendable {
 
     // --- [DECODING]
 
-    private static func read(_ subject: String, _ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
+    private static func read(_ query: (inout ProcessSerialNumber) -> CGError?) throws(WindowServerError) -> Self? {
         var psn = ProcessSerialNumber()
-        return try present(query(&psn) ?? .notImplemented, Self(psn), subject: subject)
+        return try present(query(&psn) ?? .notImplemented, Self(psn))
     }
 
-    private static func present<Value>(_ status: CGError, _ value: Value, subject: String) throws(WindowServerError) -> Value? {
+    private static func present<Value>(_ status: CGError, _ value: Value) throws(WindowServerError) -> Value? {
         switch status {
         case .success: value
         case .invalidContext: nil
-        case let failed: throw WindowServerError(failed, subject: subject)
+        case let failed: throw WindowServerError(failed)
         }
     }
 }
@@ -302,8 +302,8 @@ enum SkyLightRegistry {
 
     static func connectionID(_ given: Int32? = nil) throws(WindowServerError) -> Int32 {
         switch given ?? SLSMainConnectionID?() {
-        case nil: throw WindowServerError(subject: "SLSMainConnectionID", reason: .absent)
-        case 0: throw WindowServerError(subject: "SLSMainConnectionID", reason: .notOpen)
+        case nil: throw WindowServerError(.absent)
+        case 0: throw WindowServerError(.notOpen)
         case let resolved?: resolved
         }
     }
@@ -317,7 +317,7 @@ enum SkyLightRegistry {
         return switch unsafe SLSConnectionGetPIDAndVersion?(connection, &process, &version) ?? .notImplemented {
         case .success: (process, version)
         case .invalidContext: nil
-        case let status: throw WindowServerError(status, subject: "owner of connection \(connection)")
+        case let status: throw WindowServerError(status)
         }
     }
 
@@ -328,8 +328,8 @@ enum SkyLightRegistry {
         let status = withUnsafePointer(to: bounds) { rect in unsafe CGSNewRegionWithRect?(rect, &region) } ?? .notImplemented
         return switch (status, unsafe region?.takeRetainedValue()) {
         case (.success, let created?): created
-        case (.success, nil): throw WindowServerError(CGError.failure, subject: "CGSNewRegionWithRect")
-        case (let failed, _): throw WindowServerError(failed, subject: "CGSNewRegionWithRect")
+        case (.success, nil): throw WindowServerError(CGError.failure)
+        case (let failed, _): throw WindowServerError(failed)
         }
     }
 
@@ -337,7 +337,7 @@ enum SkyLightRegistry {
         let transaction: SLSTransaction =
             switch unsafe SLSTransactionCreate?(connection)?.takeRetainedValue() {
             case let created?: created
-            case nil: throw WindowServerError(CGError.notImplemented, subject: "SLSTransactionCreate")
+            case nil: throw WindowServerError(CGError.notImplemented)
             }
         let staged = try operations.map { operation throws(WindowServerError) -> Void? in
             switch operation {
@@ -350,7 +350,7 @@ enum SkyLightRegistry {
             }
         }
         let status = staged.contains { applied in applied == nil } ? CGError.notImplemented : SLSTransactionCommit?(transaction, synchronous ? 1 : 0) ?? .notImplemented
-        try WindowServerError.check(status, subject: "SLSTransactionCommit")
+        try WindowServerError.check(status)
     }
 
     // --- [NOTIFICATIONS]
@@ -377,7 +377,7 @@ enum SkyLightRegistry {
         let operations: (register: SLSConnectionNotifyProcRegistration, remove: SLSConnectionNotifyProcRegistration) =
             switch unsafe (SLSRegisterConnectionNotifyProc, SLSRemoveConnectionNotifyProc) {
             case let (register?, remove?): unsafe (register, remove)
-            case (nil, _), (_, nil): throw .init(subject: "SkyLight notification registration", reason: .absent)
+            case (nil, _), (_, nil): throw .init(.absent)
             }
         let registration = handlers.register(handler)
         let ordered = kinds.sorted { lhs, rhs in lhs.nativeCode < rhs.nativeCode }
@@ -391,7 +391,7 @@ enum SkyLightRegistry {
         }
         return try refusal.map { _, kind, status throws(WindowServerError) -> @Sendable () -> Void in
             stop()
-            throw .init(status, subject: "window server notification \(kind)")
+            throw .init(status)
         } ?? stop
     }
 
@@ -418,14 +418,14 @@ extension ServerTransport {
             var created: Int32 = 0
             let status = SLSReleaseConnection == nil ? CGError.notImplemented : unsafe SLSNewConnection?(0, &created) ?? .notImplemented
             return switch (status, created) {
-            case (.success, 0): throw WindowServerError(subject: "SLSNewConnection", reason: .notOpen)
+            case (.success, 0): throw WindowServerError(.notOpen)
             case (.success, _): created
-            case (let failed, _): throw WindowServerError(failed, subject: "SLSNewConnection")
+            case (let failed, _): throw WindowServerError(failed)
             }
         }, releaseConnection: { connection in _ = SLSReleaseConnection?(connection) }, connectionIdentity: SkyLightRegistry.connectionIdentity(of:),
         applyTransaction: { operations, connection, synchronous throws(WindowServerError) in try SkyLightRegistry.commit(operations, on: connection, synchronous: synchronous) },
         requestWindowNotifications: { windows, connection throws(WindowServerError) in
-            try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented, subject: "SLSRequestNotificationsForWindows")
+            try WindowServerError.check(unsafe SLSRequestNotificationsForWindows?(connection, windows, Int32(windows.count)) ?? .notImplemented)
         }, subscribeNotifications: { kinds, connection, missionControl, event throws(WindowServerError) in try SkyLightRegistry.subscribe(kinds, on: connection, (missionControl, event)) },
         isExposeShieldVisible: SkyLightRegistry.exposeShieldVisible(on:), authenticateEvent: authenticateSkyLightEvent(_:pid:version:),
         setWindowCaptureIgnored: SkyLightRegistry.ignoreCapture(_:of:on:), windows: { connection, ids, fields in SkyLightRegistry.windows(ids, reading: fields, on: connection) },
@@ -552,7 +552,7 @@ public final class ServerConnection: Sendable {
     }
 
     package func setWindowCaptureIgnored(_ ignored: Bool, for windowID: CGWindowID) throws(WindowServerError) {
-        try WindowServerError.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID), subject: "SLSSetWindowCaptureIgnore(\(windowID))")
+        try WindowServerError.check(transport.setWindowCaptureIgnored(ignored, windowID, sharedConnectionID))
     }
 
     // --- [NOTIFICATIONS]
@@ -581,7 +581,7 @@ public final class ServerConnection: Sendable {
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
-        return stream.mapError { error in error as? WindowServerError ?? WindowServerError(subject: "window server notifications", classifying: error) }
+        return stream.mapError { error in error as? WindowServerError ?? WindowServerError(classifying: error) }
     }
 
     private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) {

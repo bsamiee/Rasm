@@ -65,16 +65,22 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "custom-wm") }
 
         let wrongScheme = #expect(throws: ControlError.self) { try router("other://maximize") }
-        expectNoDifference(wrongScheme?.reason, .unsupportedScheme(expected: "custom-wm", actual: "other"))
+        let scheme: (expected: String, actual: String?)? =
+            switch wrongScheme?.reason {
+            case .unsupportedScheme(let expected, let actual)?: (expected, actual)
+            default: nil
+            }
+        expectNoDifference(scheme?.expected, "custom-wm")
+        expectNoDifference(scheme?.actual, "other")
 
         let missingParam = #expect(throws: ControlError.self) { try router("custom-wm://zone") }
-        expectNoDifference(missingParam?.reason, .missingQueryParameter("index"))
+        expectNoDifference(missingParam?.reason[case: \.missingQueryParameter], "index")
 
         let badTarget = #expect(throws: ControlError.self) { try router("custom-wm://maximize?target=window:abc") }
-        expectNoDifference(badTarget?.reason, .unknownTarget("window:abc"))
+        expectNoDifference(badTarget?.reason[case: \.unknownTarget], "window:abc")
 
         let unknownCmd = #expect(throws: ControlError.self) { try router("custom-wm://warp-drive") }
-        expectNoDifference(unknownCmd?.reason, .unknownCommand("warp-drive"))
+        expectNoDifference(unknownCmd?.reason[case: \.unknownCommand], "warp-drive")
     }
 
     // --- [KEYED_CODEC]
@@ -139,7 +145,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         #expect(recordedToasts.withLock { log in log.contains("Daily") })
 
         let missingLayout = await #expect(throws: ControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
-        expectNoDifference(missingLayout?.reason, .layoutNotFound("Nonexistent"))
+        expectNoDifference(missingLayout?.reason[case: \.layoutNotFound], "Nonexistent")
 
         _ = await controller.shutdown()
         #expect(await controller.state.stash.entries.isEmpty)

@@ -123,11 +123,11 @@ public struct PixelContract: Hashable, Sendable {
         }
     }
 
-    public func colorSpace(for role: ColorRole) throws(ImagingError) -> CGColorSpace? {
-        try colorSpaceName(for: role).map { name throws(ImagingError) in
+    public func colorSpace(for role: ColorRole) throws(RenderingError) -> CGColorSpace? {
+        try colorSpaceName(for: role).map { name throws(RenderingError) in
             switch CGColorSpace(name: name) {
             case let space?: space
-            case nil: throw .init(subject: String(name), reason: .colorSpaceUnavailable(String(name)))
+            case nil: throw .init(.colorSpaceUnavailable(name as String))
             }
         }
     }
@@ -153,7 +153,7 @@ public struct PixelContract: Hashable, Sendable {
         return dither.outputImage ?? image
     }
 
-    public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(ImagingError) {
+    public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(RenderingError) {
         destination.isFlipped = true
         destination.alphaMode = alphaMode(for: role)
         destination.colorSpace = try colorSpace(for: role)
@@ -180,15 +180,15 @@ enum ImagingContextCache {
 extension CGRect {
     var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
-    func finitePixelExtent(subject: String) throws(ImagingError) -> (integral: CGRect, width: Int, height: Int) {
+    func finitePixelExtent() throws(RenderingError) -> (integral: CGRect, width: Int, height: Int) {
         switch hasFinitePixels {
         case true: ()
-        case false: throw .init(subject: subject, reason: .invalidInput("empty or non-finite pixel extent"))
+        case false: throw .init(.unmet(.region))
         }
         let rounded = integral
         return switch (Int(exactly: rounded.width), Int(exactly: rounded.height)) {
         case let (width?, height?) where width > 0 && height > 0 && rounded.hasFinitePixels: (rounded, width, height)
-        default: throw .init(subject: subject, reason: .invalidInput("unrepresentable pixel extent \(rounded.width)x\(rounded.height)"))
+        default: throw .init(.unmet(.region))
         }
     }
 }

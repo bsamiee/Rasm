@@ -37,6 +37,25 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    public struct Denial: Hashable, Sendable {
+        public enum Access: Hashable, Sendable {
+            case denied(responsible: String?)
+            case notDetermined(responsible: String?)
+            case restricted
+        }
+
+        public let permission: Permission
+        public let access: Access
+
+        public var recoverySuggestion: String {
+            switch access {
+            case .denied(let responsible), .notDetermined(let responsible):
+                "Enable \(permission.rawValue) permission for \(responsible ?? "this app") in System Settings (\(permission.settingsURL.absoluteString))."
+            case .restricted: "\(permission.rawValue) permission is restricted by policy; inspect System Settings (\(permission.settingsURL.absoluteString))."
+            }
+        }
+    }
+
     // --- [CASES]
 
     case accessibility
@@ -142,25 +161,25 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         of target: NSAppleEventDescriptor, eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompt: Bool = false
     ) -> Status { appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight) }
 
-    package var missing: PrivacyError? { missing(for: status()) }
+    package var missing: WindowServerError? { missing(for: status()) }
 
-    package func missing(for access: Status) -> PrivacyError? {
-        let reason: PrivacyError.Reason? =
+    package func missing(for access: Status) -> WindowServerError? {
+        let reason: WindowServerError.Reason? =
             switch (access, Self.responsible) {
             case (.granted, _): nil
-            case (.restricted, _): .restricted(settings: settingsURL)
+            case (.restricted, _): .privacy(Denial(permission: self, access: .restricted))
             case (.denied, .failure(let error)), (.notDetermined, .failure(let error)): .system(error)
-            case (.denied, .success(let responsible)): .denied(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
-            case (.notDetermined, .success(let responsible)): .notDetermined(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
+            case (.denied, .success(let responsible)): .privacy(Denial(permission: self, access: .denied(responsible: ProcessInstance.name(of: responsible))))
+            case (.notDetermined, .success(let responsible)): .privacy(Denial(permission: self, access: .notDetermined(responsible: ProcessInstance.name(of: responsible))))
             }
-        return reason.map { reason in PrivacyError(subject: rawValue, reason: reason) }
+        return reason.map(WindowServerError.init)
     }
 
     // --- [REQUESTS]
 
     private static let requests = TurnQueue<ObjectIdentifier>()
 
-    @concurrent public static func request(_ permissions: [Self]) async -> [PrivacyError] {
+    @concurrent public static func request(_ permissions: [Self]) async -> [WindowServerError] {
         let requested = Set(permissions)
         let ordered = allCases.filter(requested.contains)
         _ = try? await requests.perform(for: ObjectIdentifier(Self.self), cancelled: CancellationError()) { () async throws(CancellationError) in
@@ -171,10 +190,10 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         return ordered.compactMap(\.missing)
     }
 
-    public static func changes(of permissions: [Self]) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
+    public static func changes(of permissions: [Self]) throws(WindowServerError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
         let requested = Set(permissions)
         let tracked = allCases.filter(requested.contains)
-        let names = try tracked.map { permission throws(PrivacyError) -> String in
+        let names = try tracked.map { permission throws(WindowServerError) -> String in
             let name: String? = permission.traits.service.name.flatMap { key in
                 switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
                 case let (lookup?, notification?):
@@ -194,10 +213,10 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
             }
             return switch name {
             case let name? where !name.isEmpty: name
-            case .some, nil: throw .init(subject: permission.rawValue, reason: .notificationUnavailable)
+            case .some, nil: throw .init(.notificationUnavailable(permission))
             }
         }
-        let wakes = try PrivacyError.catching(subject: String(describing: Self.self), as: PrivacyError.Reason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
+        let wakes = try WindowServerError.catching(as: WindowServerError.Reason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
         return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 }

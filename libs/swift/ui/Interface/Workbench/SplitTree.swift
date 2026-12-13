@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import Desktop
+internal import Encoding
 public import Foundation
 public import OrderedCollections
 public import SwiftUI
@@ -376,11 +377,13 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 extension SplitTree.Split: Codable where PaneID: Codable {
     private enum CodingKeys: String, CodingKey { case id, axis, ratio, first, second, collapsedBranch }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            axis: fields.decode(LayoutAxis.self, forKey: .axis), first: fields.decode(SplitTree.Node.self, forKey: .first), second: fields.decode(SplitTree.Node.self, forKey: .second),
-            ratio: fields.decode(Double.self, forKey: .ratio), id: fields.decode(UUID.self, forKey: .id), collapsedBranch: fields.decodeIfPresent(SplitTree.Branch.self, forKey: .collapsedBranch))
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            return try Self(
+                axis: fields.decode(LayoutAxis.self, forKey: .axis), first: fields.decode(SplitTree.Node.self, forKey: .first), second: fields.decode(SplitTree.Node.self, forKey: .second),
+                ratio: fields.decode(Double.self, forKey: .ratio), id: fields.decode(UUID.self, forKey: .id), collapsedBranch: fields.decodeIfPresent(SplitTree.Branch.self, forKey: .collapsedBranch))
+        }
     }
 }
 
@@ -389,13 +392,15 @@ extension SplitTree.Node: Codable where PaneID: Codable {}
 extension SplitTree: Codable where PaneID: Codable {
     private enum CodingKeys: String, CodingKey { case root, zoomedPane }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let root = try fields.decode(Node.self, forKey: .root)
-        let zoomed = try fields.decodeIfPresent(PaneID.self, forKey: .zoomedPane)
-        switch Self(root: root, zoomedPane: zoomed) {
-        case let admitted?: self = admitted
-        case nil: throw DecodingError.dataCorruptedError(forKey: .root, in: fields, debugDescription: "Split tree contains repeated pane or divider identities.")
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let root = try fields.decode(Node.self, forKey: .root)
+            let zoomed = try fields.decodeIfPresent(PaneID.self, forKey: .zoomedPane)
+            return switch Self(root: root, zoomedPane: zoomed) {
+            case let admitted?: admitted
+            case nil: throw DecodingError.dataCorruptedError(forKey: .root, in: fields, debugDescription: "Split tree contains repeated pane or divider identities.")
+            }
         }
     }
 }
@@ -422,9 +427,11 @@ public struct WorkbenchWindowState<Pane: Hashable & Sendable>: Equatable, Sendab
 extension WorkbenchWindowState: Codable where Pane: Codable {
     private enum CodingKeys: String, CodingKey { case tree, activePane }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(fields.decode(SplitTree<Pane>.self, forKey: .tree), activePane: fields.decodeIfPresent(Pane.self, forKey: .activePane))
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            return try Self(fields.decode(SplitTree<Pane>.self, forKey: .tree), activePane: fields.decodeIfPresent(Pane.self, forKey: .activePane))
+        }
     }
 }
 

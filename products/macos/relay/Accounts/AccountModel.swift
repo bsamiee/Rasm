@@ -1,10 +1,12 @@
+internal import CasePathsCore
+internal import Encoding
 internal import Foundation
 internal import Observation
 internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum StorageState: Equatable, Sendable {
+enum StorageState: Sendable {
     case loading
     case available
     case unavailable(AccountError)
@@ -37,29 +39,29 @@ enum StorageState: Equatable, Sendable {
     func update(_ current: AccountIdentity) throws(AccountError) {
         switch current {
         case _ where identity.isSameAccount(as: current): identity = identity.enrich(email: current.email, plan: current.plan, workspaceName: current.workspaceName)
-        default: throw .init(provider, .activeAccountChanged)
+        default: throw AccountError(.activeAccountChanged(provider))
         }
     }
 
-    convenience init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
-        let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
-        let isStale = (try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false) || signIn != nil
-        try self.init(
-            account: Account(from: decoder), usage: usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn: signIn,
-            credentialID: fields.decodeIfPresent(UUID.self, forKey: .credentialID))
+    convenience init(from decoder: any Decoder) throws(DecodingError) {
+        let (account, usage, signIn, credentialID) = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let signIn = try fields.decodeIfPresent(SignInCause.self, forKey: .signIn)
+            let usage = try fields.decodeIfPresent(AccountUsage.self, forKey: .usage)
+            let isStale = (try fields.decodeIfPresent(Bool.self, forKey: .usageIsStale) ?? false) || signIn != nil
+            return try (Account(from: decoder), usage.map(isStale ? UsageState.stale : UsageState.current) ?? .unavailable, signIn, fields.decodeIfPresent(UUID.self, forKey: .credentialID))
+        }
+        self.init(account: account, usage: usage, signIn: signIn, credentialID: credentialID)
     }
 
-    func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try account.encode(to: encoder)
-        try fields.encodeIfPresent(credentialID, forKey: .credentialID)
-        try fields.encodeIfPresent(signIn, forKey: .signIn)
-        try fields.encodeIfPresent(usage.usage, forKey: .usage)
-        switch usage {
-        case .stale: try fields.encode(true, forKey: .usageIsStale)
-        case .current, .unavailable: break
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try account.encode(to: encoder)
+            try fields.encodeIfPresent(credentialID, forKey: .credentialID)
+            try fields.encodeIfPresent(signIn, forKey: .signIn)
+            try fields.encodeIfPresent(usage.usage, forKey: .usage)
+            try fields.encodeIfPresent(usage.is(\.stale) ? true : nil, forKey: .usageIsStale)
         }
     }
 
@@ -98,6 +100,6 @@ struct FailureRecord {
     init(operation: AccountOperation, cause: AccountError, after previous: Self?) {
         self.operation = operation
         self.cause = cause
-        repeats = previous.map { previous in previous.operation == operation && previous.cause == cause ? previous.repeats + 1 : 0 } ?? 0
+        repeats = previous.map { previous in previous.operation == operation && previous.cause.reason.wireCase == cause.reason.wireCase ? previous.repeats + 1 : 0 } ?? 0
     }
 }

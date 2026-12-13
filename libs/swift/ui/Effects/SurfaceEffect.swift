@@ -36,7 +36,7 @@ public enum EffectPass: Sendable {
     case inline(@Sendable (CGSize) -> InlinePass)
     case surface(
         Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
-        encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(MetalPipelineError) -> Void)
+        encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void)
 }
 
 public protocol SurfaceEffect: Equatable, Sendable {
@@ -49,7 +49,7 @@ public protocol SurfaceEffect: Equatable, Sendable {
 public protocol InlineSurfaceEffect: SurfaceEffect { func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass }
 
 public protocol ComputeEffect: Equatable, Sendable {
-    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError)
+    func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError)
 }
 
 internal protocol FiniteSurfaceEffect: SurfaceEffect { func animationWindows(in size: CGSize, budget: EffectBudget) -> [Range<Double>]? }
@@ -303,10 +303,10 @@ private struct ProceduralSurface: View {
     let pipelines: Set<EffectLibrary.Pipeline>
     let context: EffectContext
     let clock: SurfaceEffectClock
-    let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(MetalPipelineError) -> Void
+    let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
 
     var body: some View {
-        let encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void = {
+        let encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void = {
             graph, drawable, size, time, frame, budget in
             let session = storage.session(for: graph)
             let rendered = context.withTime(

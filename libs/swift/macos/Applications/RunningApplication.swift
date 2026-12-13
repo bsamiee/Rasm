@@ -24,13 +24,13 @@ extension RunningApplication {
         let live: pid_t? = application.isTerminated || application.processIdentifier < 1 ? nil : application.processIdentifier
         let process: ProcessInstance =
             switch live {
-            case let pid?: try ApplicationError.catching(subject: application.displayName) { try ProcessInstance(of: pid) }
-            case nil: throw .init(subject: application.displayName, reason: .notRunning)
+            case let pid?: try ApplicationError.catching { try ProcessInstance(of: pid) }
+            case nil: throw .init(.notRunning)
             }
         self =
             switch NSRunningApplication(processIdentifier: process.pid) {
             case let current? where current.isEqual(application) && !current.isTerminated && !process.hasExited: Self(application: application, process: process)
-            default: throw .init(subject: application.displayName, reason: .notRunning)
+            default: throw .init(.notRunning)
             }
     }
 
@@ -39,7 +39,7 @@ extension RunningApplication {
         self =
             switch running {
             case let running? where running.process == process: running
-            case .some, nil: throw .init(subject: process.rawValue, reason: .notRunning)
+            case .some, nil: throw .init(.notRunning)
             }
     }
 

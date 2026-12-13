@@ -65,11 +65,10 @@ public enum FieldSimulation: Sendable {
 
     public static func fluid(
         _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try destination.validateField(inputs: [force, injection], device: graph.commandQueue.device)
-        try PassGraph.require(
-            deltaTime.isFinite && deltaTime >= 0 && fluid.damping.isFinite && fluid.dissipation.isFinite && fluid.buoyancy.isFinite && fluid.swirl.isFinite && fluid.pressureIterations > 0,
-            subject: "Fluid")
+        try RenderingError.require(
+            deltaTime.isFinite && deltaTime >= 0 && fluid.damping.isFinite && fluid.dissipation.isFinite && fluid.buoyancy.isFinite && fluid.swirl.isFinite && fluid.pressureIterations > 0, .parameters)
         let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float, .rgba16Float], session: session, in: graph)
         let velocity = field.textures[0]
         let advected = field.textures[1]
@@ -103,12 +102,12 @@ public enum FieldSimulation: Sendable {
 
     // --- [LIQUIFY]
 
-    public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
         try destination.validateField(inputs: [source], device: graph.commandQueue.device)
-        try PassGraph.require(strokes.allSatisfy(\.isValid), subject: "Liquify")
+        try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
         let field = try stored(LiquifyStroke.self, at: destination, formats: [.rg32Float, .rg32Float], session: session, in: graph)
         let maps = field.textures
-        let steps = try strokes.enumerated().map { index, stroke throws(MetalPipelineError) in
+        let steps = try strokes.enumerated().map { index, stroke throws(RenderingError) in
             let center = try graph.scratch.allocate(stroke.center).binding
             let translation = try graph.scratch.allocate(stroke.translation).binding
             let radius = try graph.scratch.allocate(stroke.radius).binding
@@ -129,10 +128,10 @@ public enum FieldSimulation: Sendable {
 
     public static func wave(
         _ wave: Wave, deltaTime: Float, initialElevation: any MTLTexture, forcing: any MTLTexture, gradient: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try gradient.validateField(inputs: [initialElevation, forcing], device: graph.commandQueue.device, formats: [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
-        try PassGraph.require(
-            wave.speed.isFinite && wave.speed >= 0 && wave.damping.isFinite && wave.gradientStrength.isFinite && wave.maximumSubsteps > 0 && deltaTime.isFinite && deltaTime >= 0, subject: "Wave")
+        try RenderingError.require(
+            wave.speed.isFinite && wave.speed >= 0 && wave.damping.isFinite && wave.gradientStrength.isFinite && wave.maximumSubsteps > 0 && deltaTime.isFinite && deltaTime >= 0, .parameters)
         let field = try stored(Wave.self, at: gradient, formats: [.rg32Float, .rg32Float], session: session, in: graph)
         let levels = field.textures
         let substeps = Int(min(max(1, (deltaTime * wave.speed / 0.7).rounded(.up)), Float(min(wave.maximumSubsteps, 1 << 20))))
@@ -153,13 +152,13 @@ public enum FieldSimulation: Sendable {
 
     private static func stored(
         _ identity: Any.Type, at texture: any MTLTexture, formats: [MTLPixelFormat], session: ComputeEffectSession, in graph: borrowing PassGraph
-    ) throws(MetalPipelineError) -> PersistentField {
+    ) throws(RenderingError) -> PersistentField {
         let width = texture.width
         let height = texture.height
-        return try session.resources(of: identity, for: (width, height), in: graph) { () throws(MetalPipelineError) in
+        return try session.resources(of: identity, for: (width, height), in: graph) { () throws(RenderingError) in
             let label = String(describing: identity)
             let marker = try session.initializationMarker(label: label)
-            let textures = try formats.map { format throws(MetalPipelineError) in try session.makeTexture(width: width, height: height, pixelFormat: format, label: label) }
+            let textures = try formats.map { format throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: format, label: label) }
             return PersistentField(initialized: marker, textures: textures)
         }
     }

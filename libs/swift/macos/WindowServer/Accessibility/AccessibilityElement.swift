@@ -373,7 +373,7 @@ extension AXUIElement {
             return switch (read?.answer, read?.value.flatMap(Self.decode)) {
             case let (.success?, parent?) where !prior.seen.contains(parent): (.success(parent), prior.seen.union([parent]))
             case (.success, _), (.attributeUnsupported, _), (.noValue, _), (nil, _): nil
-            case let (refused?, _): (.failure(WindowServerError(refused, subject: NSAccessibility.Attribute.parent.rawValue)), prior.seen)
+            case let (refused?, _): (.failure(WindowServerError(refused)), prior.seen)
             }
         }.prefix(Self.maxAncestorDepth + 1).lazy.map(\.link)
     }

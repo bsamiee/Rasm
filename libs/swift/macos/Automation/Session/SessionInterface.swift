@@ -95,7 +95,7 @@ extension ApplicationSession {
 
     func readAvailable(_ element: AXUIElement) throws(AutomationError) -> AccessibilityElement? {
         let (answer, shown) = read(element)
-        return answer == .invalidUIElement ? nil : try element.answered(answer, shown, reading: "element")
+        return answer == .invalidUIElement ? nil : try element.answered(answer, shown)
     }
 
     func application() throws(AutomationError) -> AccessibilityElement {
@@ -105,7 +105,7 @@ extension ApplicationSession {
             app.merging([
                 .windows: .list(values: OrderedSet((app.values[.windows]?.elements ?? []) + reconciliation.notifiedWindows.values.map { element in intern(element) }).map(AttributeValue.element(id:)))
             ])
-        case let refused: throw applicationElement.failure(refused, reading: "application")
+        case let refused: throw applicationElement.failure(refused)
         }
     }
 
@@ -160,7 +160,7 @@ extension ApplicationSession {
                 }
                 return switch (element, shown?.answer, grown) {
                 case _ where !room, (_, .cannotComplete, _): .success((nil, ([next] + exchange(&state.pending, with: [])).map { entry in entry.parent ?? entry.id }))
-                case let (element?, .apiDisabled?, _): .failure(element.failure(.apiDisabled, reading: "element"))
+                case let (element?, .apiDisabled?, _): .failure(element.failure(.apiDisabled))
                 case let (_, _, .failure(failure)): .failure(failure)
                 case let (_, _, .success(node)): .success((node, remote?.answer == .success && remote?.elements.count == capacity ? [next.id] : []))
                 }
@@ -270,7 +270,7 @@ extension ApplicationSession {
         let refs = Set(containers.map(\.ref))
         let front: Result<String?, AutomationError> =
             instance.isActive || refs.isEmpty
-            ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap(ServerConnection.processDisplayName(of:)) }
+            ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap(ServerConnection.processDisplayName(of:)) }
         _ = front.error.map { failure in send(.failure(failure)) }
         containers.forEach { container in emit(.closed(container: container.ref, kind: container.kind, title: container.title, front: front[case: \.success].flatMap(\.self))) }
         open.removeAll { ref, _ in refs.contains(ref) }
@@ -310,7 +310,7 @@ extension ApplicationSession {
         pruneHandles()
         return switch reference {
         case let reference?: reference
-        case nil: throw .init(subject: "locator of \(instance.displayName)", reason: .absent)
+        case nil: throw .init(.absent)
         }
     }
 
@@ -355,7 +355,7 @@ extension ApplicationSession {
             let window: Range<Int> =
                 switch (from, count, end.overflow) {
                 case (0..., 0..., false): from..<end.partialValue
-                case (_, _, _): throw .init(subject: "rows of ref \(ref)", reason: .invalidStep(field: .range, rules: ["row offset and count must describe a nonnegative range within Int"]))
+                case (_, _, _): throw .init(.invalidStep(field: .range, rules: ["row offset and count must describe a nonnegative range within Int"]))
                 }
             let (collection, element, control, container, root) = try held(ref)
             let positions: [(bar: AXUIElement, before: Double)] = try Array(
@@ -370,7 +370,7 @@ extension ApplicationSession {
             positions.compactMap { bar, before -> AutomationError? in
                 switch Result(catching: { () throws(AutomationError) -> Double? in try bar.value(.value)?.number == before ? before : bar.scroll(to: before) }) {
                 case .success(before): nil
-                case .success(let after): AutomationError(subject: "scroll bar of \(bar.diagnosticName)", reason: .readBack(after.map(AttributeValue.Scalar.number)))
+                case .success(let after): AutomationError(.readBack(after.map(AttributeValue.Scalar.number)))
                 case .failure(let failure): failure
                 }
             }.forEach { failure in send(.failure(failure)) }

@@ -165,6 +165,14 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 case .registrationFailed(let status), .removalFailed(_, let status): status
                 }
             }
+
+            func error(for shortcut: SystemShortcut) -> KeyboardError? {
+                switch self {
+                case .inactive, .registered: nil
+                case .registrationFailed(let status): KeyboardError(.hotKeyRegistration(shortcut, status))
+                case .removalFailed(_, let status): KeyboardError(.hotKeyRemoval(shortcut, status))
+                }
+            }
         }
 
         private enum Mode { case global, menu, suspended }
@@ -206,7 +214,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
 
         init() throws(KeyboardError) {
             let specs = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
-            let _: EventHandlerRef = try unsafe KeyboardError.checking(subject: "global hotkey event handler") { (installed: inout EventHandlerRef?) -> OSStatus in
+            let _: EventHandlerRef = try unsafe KeyboardError.checking(as: KeyboardError.Reason.eventHandler) { (installed: inout EventHandlerRef?) -> OSStatus in
                 unsafe InstallEventHandler(GetApplicationEventTarget(), Self.callback, specs.count, specs, nil, &installed)
             }
             let center = NotificationCenter.default
@@ -260,17 +268,16 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         func add(_ listener: Listener, to shortcut: SystemShortcut, sharing: Sharing) throws(KeyboardError) {
             let existing = registrations[shortcut]
             switch existing {
-            case let registration? where !registration.listeners.isEmpty && registration.sharing != sharing:
-                throw .init(subject: shortcut.chord.description, reason: .carbon(OSStatus(eventHotKeyExistsErr)))
+            case let registration? where !registration.listeners.isEmpty && registration.sharing != sharing: throw .init(.sharingConflict(shortcut))
             default: break
             }
             let native = reconcile(existing?.native ?? .inactive, for: shortcut, sharing: mode == .global ? sharing : nil)
             let changes = existing.map { availabilityChanges(for: shortcut, from: $0, in: mode, to: native) } ?? []
-            switch native.failure {
-            case let status?:
+            switch native.error(for: shortcut) {
+            case let failure?:
                 registrations[shortcut]?.native = native
                 emit(changes)
-                throw .init(subject: shortcut.chord.description, reason: .carbon(status))
+                throw failure
             case nil:
                 switch existing?.listeners.first {
                 case nil: registrations[shortcut] = Registration(sharing: sharing)
@@ -348,14 +355,16 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             switch UInt32(exactly: UInt64(generation) + 1) {
             case let id?:
                 generation = id
-                do throws(KeyboardError) {
-                    let reference = try unsafe KeyboardError.checking(subject: shortcut.chord.description) { (value: inout EventHotKeyRef?) in
-                        unsafe RegisterEventHotKey(
-                            UInt32(shortcut.keyCode), shortcut.modifierMask.carbonModifiers, EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(), sharing.options, &value)
-                    }
+                var reference: EventHotKeyRef?
+                let status = unsafe RegisterEventHotKey(
+                    UInt32(shortcut.keyCode), shortcut.modifierMask.carbonModifiers, EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(), sharing.options, &reference)
+                switch unsafe (status, reference) {
+                case (noErr, let reference?):
                     routes[id] = shortcut
                     return unsafe .registered(Handle(id: id, reference: reference))
-                } catch { return .registrationFailed(error.carbonStatus) }
+                case (noErr, nil): return .registrationFailed(OSStatus(paramErr))
+                case (let failure, _): return .registrationFailed(failure)
+                }
             case nil: return .registrationFailed(OSStatus(memFullErr))
             }
         }

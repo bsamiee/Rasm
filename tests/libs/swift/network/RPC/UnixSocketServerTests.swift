@@ -64,14 +64,12 @@ private enum SocketRequest: Decodable, Sendable {
         ) { client in
             var drops = dropped.makeAsyncIterator()
             let failure = try #require(await drops.next(isolation: nil))
-            let error = try #require(failure.reason[case: \.transport])
-            expectNoDifference(error.domain, NSPOSIXErrorDomain)
-            expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
+            expectNoDifference(failure.reason[case: \.peer], Darwin.geteuid())
             expectNoDifference(try client.readLine(), Data())
         }
     }
 
-    @Test func dropsLineOverflowErrorAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
+    @Test func dropsLineOverflowAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
         let directory = try #require(TemporaryDirectory.current)
         let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
         let (dropped, drop) = AsyncStream<RPCError>.makeStream()
@@ -88,9 +86,7 @@ private enum SocketRequest: Decodable, Sendable {
             try client.writeAll(Data(oversized.utf8))
             var drops = dropped.makeAsyncIterator()
             let error = try #require(await drops.next(isolation: nil))
-            #expect(error.reason.is(\.decodingFailed))
-            let underlying = try #require(error.reason[case: \.decodingFailed])
-            expectNoDifference(underlying.domain, String(reflecting: LineOverflowError.self))
+            expectNoDifference(error.reason[case: \.overflow], 32)
             expectNoDifference(try client.readLine(), Data())
         }
     }
@@ -104,7 +100,7 @@ private enum SocketRequest: Decodable, Sendable {
         let socketPath = FilePath(linkURL.path(percentEncoded: false))
 
         let error = try await #require(throws: RPCError.self) { try await RPCServer(on: .socket(URL(filePath: socketPath.string))) { (_: SocketRequest) in .value(nil) }.run() }
-        #expect(error.reason.is(\.transport))
+        #expect(error.reason.is(\.socket))
         #expect(FileManager.default.fileExists(atPath: targetURL.path(percentEncoded: false)))
         #expect(try String(contentsOf: targetURL, encoding: .utf8) == "keep")
     }
@@ -119,7 +115,7 @@ private enum SocketRequest: Decodable, Sendable {
 
         try await UnixSocket.withClient(at: socketPath, serving: { ready in try await RPCServer(on: .socket(socketURL), onReady: ready) { (_: SocketRequest) in .value("ok") }.run() }) { client in
             let conflict = try await #require(throws: RPCError.self) { try await RPCServer(on: .socket(socketURL)) { (_: SocketRequest) in .value("conflict") }.run() }
-            #expect(conflict.reason.is(\.transport))
+            #expect(conflict.reason.is(\.socket))
             try client.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8))
             let reply = try JSONDecoder().decode(JSONValue.self, from: client.readLine())
             expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(2), "result": .string("ok")]))

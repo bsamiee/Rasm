@@ -33,12 +33,14 @@ public struct SystemLoad: Encodable, Sendable {
 
         public init(since start: SystemLoad) throws(HostError) { try self.init(start: start, end: SystemLoad()) }
 
-        public func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encodeIfPresent(processorIdle, forKey: .processorIdle)
-            try container.encode(processorsIdle, forKey: .processorsIdle)
-            try container.encode(vmStatistics, forKey: .vmStatistics)
-            try container.encode(end, forKey: .end)
+        public func encode(to encoder: any Encoder) throws(EncodingError) {
+            try EncodingError.converting(self, at: encoder.codingPath) {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encodeIfPresent(processorIdle, forKey: .processorIdle)
+                try container.encode(processorsIdle, forKey: .processorsIdle)
+                try container.encode(vmStatistics, forKey: .vmStatistics)
+                try container.encode(end, forKey: .end)
+            }
         }
     }
 
@@ -65,12 +67,14 @@ public struct SystemLoad: Encodable, Sendable {
     public let memoryFreePercentage: Int
     public let loadAverage: SIMD3<Double>
 
-    public func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(Self.vmFields(of: vmStatistics), forKey: .vmStatistics)
-        try container.encode(Self.swapFields(of: swapUsage), forKey: .swapUsage)
-        try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
-        try container.encode(loadAverage, forKey: .loadAverage)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Self.vmFields(of: vmStatistics), forKey: .vmStatistics)
+            try container.encode(Self.swapFields(of: swapUsage), forKey: .swapUsage)
+            try container.encode(memoryFreePercentage, forKey: .memoryFreePercentage)
+            try container.encode(loadAverage, forKey: .loadAverage)
+        }
     }
 
     fileprivate static func vmFields(of stats: vm_statistics64) -> [String: UInt64] { Dictionary(uniqueKeysWithValues: vmDescriptors.map { key, read in (key, read(stats)) }) }
@@ -86,13 +90,13 @@ extension SystemLoad {
         let (processors, vmStatistics) = try host.withBorrowedName { name in Result { () throws(HostError) in try Self.readHostMetrics(on: name) } }.get()
         let loadAverage: SIMD3<Double> = try withUnsafeTemporaryAllocation(of: Double.self, capacity: SIMD3<Double>.scalarCount) { buffer throws(HostError) in
             switch buffer.baseAddress {
-            case nil: throw HostError(subject: "getloadavg", reason: .absent)
+            case nil: throw HostError(.absent(.loadAverage))
             case let base?:
                 let sampled: Int32 = unsafe getloadavg(base, Int32(buffer.count))
                 return switch Int(sampled) {
                 case buffer.count: unsafe SIMD3(buffer[0], buffer[1], buffer[2])
-                case ..<0: throw HostError(subject: "getloadavg", reason: .system(Errno(rawValue: errno)))
-                default: throw HostError(subject: "getloadavg", reason: .size(expected: buffer.count, read: Int(sampled)))
+                case ..<0: throw HostError(.system(.loadAverage, Errno(rawValue: errno)))
+                default: throw HostError(.size(.loadAverage, expected: buffer.count, read: Int(sampled)))
                 }
             }
         }
@@ -102,7 +106,6 @@ extension SystemLoad {
     }
 
     private static func readHostMetrics(on name: host_t) throws(HostError) -> ([SIMD4<UInt32>], vm_statistics64) {
-        let processorSubject = "host_processor_info \(processor_cpu_load_info.self)"
         var processorCount: natural_t = 0
         var loads: processor_info_array_t?
         var words: mach_msg_type_number_t = 0
@@ -118,12 +121,11 @@ extension SystemLoad {
                 processors = unsafe UnsafeRawBufferPointer(start: loads, count: bytes).withMemoryRebound(to: processor_cpu_load_info.self) { cpus in
                     unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
                 }
-            default: throw HostError(subject: processorSubject, reason: .size(expected: expected, read: Int(words)))
+            default: throw HostError(.size(.processorLoad, expected: expected, read: Int(words)))
             }
-        case (KERN_SUCCESS, nil): throw HostError(subject: processorSubject, reason: .absent)
-        default: throw HostError(subject: processorSubject, reason: .mach(MachStatus(loaded)))
+        case (KERN_SUCCESS, nil): throw HostError(.absent(.processorLoad))
+        default: throw HostError(.mach(.processorLoad, MachStatus(loaded)))
         }
-        let statisticsSubject = "host_statistics64 \(vm_statistics64.self)"
         let capacity: Int = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
         var vmStatistics = vm_statistics64()
         var count = mach_msg_type_number_t(capacity)
@@ -133,8 +135,8 @@ extension SystemLoad {
         let filled = Int(count) * MemoryLayout<integer_t>.stride
         return switch (read, filled) {
         case (KERN_SUCCESS, MemoryLayout<vm_statistics64>.size): (processors, vmStatistics)
-        case (KERN_SUCCESS, _): throw HostError(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled))
-        default: throw HostError(subject: statisticsSubject, reason: .mach(MachStatus(read)))
+        case (KERN_SUCCESS, _): throw HostError(.size(.vmStatistics, expected: MemoryLayout<vm_statistics64>.size, read: filled))
+        default: throw HostError(.mach(.vmStatistics, MachStatus(read)))
         }
     }
 }

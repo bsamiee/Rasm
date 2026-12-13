@@ -7,12 +7,14 @@ public struct FiniteFloatEncoder<Value: Encodable>: Encodable {
 
     public init(_ value: Value) { self.value = value }
 
-    public func encode(to encoder: any Encoder) throws {
-        switch nativeEncoding(of: value) {
-        case let native?:
-            var container = encoder.singleValueContainer()
-            try container.encode(native)
-        case nil: try value.encode(to: FiniteEncoder(base: encoder))
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(value, at: encoder.codingPath) {
+            switch nativeEncoding(of: value) {
+            case let native?:
+                var container = encoder.singleValueContainer()
+                try container.encode(native)
+            case nil: try value.encode(to: FiniteEncoder(base: encoder))
+            }
         }
     }
 }
@@ -33,7 +35,7 @@ private struct FinitePayload<Value: Encodable>: Encodable {
 
     static func wrapping(_ value: Value) -> any Encodable { nativeEncoding(of: value) ?? Self(value: value) }
 
-    func encode(to encoder: any Encoder) throws { try value.encode(to: FiniteEncoder(base: encoder)) }
+    func encode(to encoder: any Encoder) throws(EncodingError) { try EncodingError.converting(value, at: encoder.codingPath) { try value.encode(to: FiniteEncoder(base: encoder)) } }
 }
 
 private struct FiniteEncoder: Encoder {
@@ -53,14 +55,16 @@ private struct FiniteKeyedContainer<Key: CodingKey>: KeyedEncodingContainerProto
     var base: KeyedEncodingContainer<Key>
 
     var codingPath: [any CodingKey] { base.codingPath }
-    mutating func encodeNil(forKey key: Key) throws { try base.encodeNil(forKey: key) }
+    mutating func encodeNil(forKey key: Key) throws(EncodingError) { try EncodingError.converting(Optional<Never>.none as Any, at: codingPath + [key]) { try base.encodeNil(forKey: key) } }
 
-    mutating func encode(_ value: Double, forKey key: Key) throws { try base.encode(sanitized(value), forKey: key) }
-    mutating func encode(_ value: Float, forKey key: Key) throws { try base.encode(sanitized(value), forKey: key) }
-    mutating func encode(_ value: Int128, forKey key: Key) throws { try base.encode(value, forKey: key) }
-    mutating func encode(_ value: UInt128, forKey key: Key) throws { try base.encode(value, forKey: key) }
+    mutating func encode(_ value: Double, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(sanitized(value), forKey: key) } }
+    mutating func encode(_ value: Float, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(sanitized(value), forKey: key) } }
+    mutating func encode(_ value: Int128, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(value, forKey: key) } }
+    mutating func encode(_ value: UInt128, forKey key: Key) throws(EncodingError) { try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(value, forKey: key) } }
 
-    mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws { try base.encode(FinitePayload.wrapping(value), forKey: key) }
+    mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws(EncodingError) {
+        try EncodingError.converting(value, at: codingPath + [key]) { try base.encode(FinitePayload.wrapping(value), forKey: key) }
+    }
 
     mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
         KeyedEncodingContainer(FiniteKeyedContainer<NestedKey>(base: base.nestedContainer(keyedBy: keyType, forKey: key)))
@@ -78,13 +82,13 @@ private struct FiniteUnkeyedContainer: UnkeyedEncodingContainer {
     var codingPath: [any CodingKey] { base.codingPath }
     var count: Int { base.count }
 
-    mutating func encodeNil() throws { try base.encodeNil() }
-    mutating func encode(_ value: Double) throws { try base.encode(sanitized(value)) }
-    mutating func encode(_ value: Float) throws { try base.encode(sanitized(value)) }
-    mutating func encode(_ value: Int128) throws { try base.encode(value) }
-    mutating func encode(_ value: UInt128) throws { try base.encode(value) }
+    mutating func encodeNil() throws(EncodingError) { try EncodingError.converting(Optional<Never>.none as Any, at: codingPath) { try base.encodeNil() } }
+    mutating func encode(_ value: Double) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(sanitized(value)) } }
+    mutating func encode(_ value: Float) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(sanitized(value)) } }
+    mutating func encode(_ value: Int128) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(value) } }
+    mutating func encode(_ value: UInt128) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(value) } }
 
-    mutating func encode<T: Encodable>(_ value: T) throws { try base.encode(FinitePayload.wrapping(value)) }
+    mutating func encode<T: Encodable>(_ value: T) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(FinitePayload.wrapping(value)) } }
 
     mutating func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
         KeyedEncodingContainer(FiniteKeyedContainer<NestedKey>(base: base.nestedContainer(keyedBy: keyType)))
@@ -100,13 +104,13 @@ private struct FiniteSingleContainer: SingleValueEncodingContainer {
 
     var codingPath: [any CodingKey] { base.codingPath }
 
-    mutating func encodeNil() throws { try base.encodeNil() }
-    mutating func encode(_ value: Double) throws { try base.encode(sanitized(value)) }
-    mutating func encode(_ value: Float) throws { try base.encode(sanitized(value)) }
-    mutating func encode(_ value: Int128) throws { try base.encode(value) }
-    mutating func encode(_ value: UInt128) throws { try base.encode(value) }
+    mutating func encodeNil() throws(EncodingError) { try EncodingError.converting(Optional<Never>.none as Any, at: codingPath) { try base.encodeNil() } }
+    mutating func encode(_ value: Double) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(sanitized(value)) } }
+    mutating func encode(_ value: Float) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(sanitized(value)) } }
+    mutating func encode(_ value: Int128) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(value) } }
+    mutating func encode(_ value: UInt128) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(value) } }
 
-    mutating func encode<T: Encodable>(_ value: T) throws { try base.encode(FinitePayload.wrapping(value)) }
+    mutating func encode<T: Encodable>(_ value: T) throws(EncodingError) { try EncodingError.converting(value, at: codingPath) { try base.encode(FinitePayload.wrapping(value)) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

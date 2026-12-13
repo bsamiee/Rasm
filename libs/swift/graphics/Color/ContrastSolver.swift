@@ -1,5 +1,5 @@
 internal import Algorithms
-internal import Encoding
+public import Encoding
 internal import Foundation
 internal import simd
 
@@ -240,16 +240,18 @@ public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
         self.diverging = diverging
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let chart = try fields.decode([PerceptualColor].self, forKey: .chart)
-        let indices = try fields.decodeIfPresent([Int].self, forKey: .chartIndices) ?? Array(chart.indices)
-        switch indices.count {
-        case chart.count where Set(indices).count == chart.count && indices.allSatisfy({ (0..<Int.max).contains($0) }):
-            try self.init(
-                values: fields.decode([SchemeRoleKey: PerceptualColor].self, forKey: .values), chart: chart, chartIndices: indices,
-                sequential: fields.decode([PerceptualColor].self, forKey: .sequential), diverging: fields.decode([PerceptualColor].self, forKey: .diverging))
-        default: throw DecodingError.dataCorruptedError(forKey: .chartIndices, in: fields, debugDescription: "Chart colors require distinct nonnegative indices.")
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let chart = try fields.decode([PerceptualColor].self, forKey: .chart)
+            let indices = try fields.decodeIfPresent([Int].self, forKey: .chartIndices) ?? Array(chart.indices)
+            return switch indices.count {
+            case chart.count where Set(indices).count == chart.count && indices.allSatisfy({ (0..<Int.max).contains($0) }):
+                try Self(
+                    values: fields.decode([SchemeRoleKey: PerceptualColor].self, forKey: .values), chart: chart, chartIndices: indices,
+                    sequential: fields.decode([PerceptualColor].self, forKey: .sequential), diverging: fields.decode([PerceptualColor].self, forKey: .diverging))
+            default: throw DecodingError.dataCorruptedError(forKey: .chartIndices, in: fields, debugDescription: "Chart colors require distinct nonnegative indices.")
+            }
         }
     }
 
@@ -295,20 +297,15 @@ public enum VerificationFinding: Equatable, Hashable, Sendable {
         case .gamut(_, _, _, let excursion): 1 / (1 + excursion)
         }
     }
+}
 
-    fileprivate var reason: ColorError.Reason {
+extension VerificationFinding: ErrorFactFormattable {
+    public func formattedFact() -> String? {
         switch self {
-        case .contrast(_, _, _, _, let measured, let minimum): .unsolvedContrast(residual: minimum - measured)
-        case .distinction(_, _, _, let distance, let minimum): .unsolvedContrast(residual: minimum - distance)
-        case .gamut(_, _, let gamut, let excursion): .outOfGamut(gamut: gamut, excursion: excursion)
-        }
-    }
-
-    fileprivate var descriptionSubject: String {
-        switch self {
-        case .contrast(let mode, let target, let backdrop, let algorithm, _, _): ([mode.rawValue, target.description, "on"] + backdrop.map(\.rawValue) + [algorithm.rawValue]).joined(separator: " ")
-        case .distinction(let mode, let role, let backdrop, _, _): [mode.rawValue, role.rawValue, "from", backdrop.rawValue].joined(separator: " ")
-        case .gamut(let mode, let target, let gamut, _): [mode.rawValue, target.description, gamut.rawValue].joined(separator: " ")
+        case .contrast(let mode, let target, let backdrop, let algorithm, let measured, let minimum):
+            ([mode.rawValue, target.description, "on"] + backdrop.map(\.rawValue) + [algorithm.rawValue, "\(measured)", "below", "\(minimum)"]).joined(separator: " ")
+        case .distinction(let mode, let role, let backdrop, let distance, let minimum): [mode.rawValue, role.rawValue, "from", backdrop.rawValue, "\(distance)", "below", "\(minimum)"].joined(separator: " ")
+        case .gamut(let mode, let target, let gamut, let excursion): [mode.rawValue, target.description, "outside", gamut.rawValue, "by", "\(excursion)"].joined(separator: " ")
         }
     }
 }
@@ -447,7 +444,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
 
     private func validated() throws(ColorError) -> Self {
         switch verify().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
-        case let worst?: throw .init(subject: worst.descriptionSubject, reason: worst.reason)
+        case let worst?: throw ColorError(.unverified(worst))
         case nil: self
         }
     }

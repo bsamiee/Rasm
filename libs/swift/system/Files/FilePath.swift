@@ -59,12 +59,12 @@ private final class Copying: Sendable {
             return switch root.type {
             case .directory where options.contains(.recursive): try treeTotals()
             case .directory: Totals(bytes: 0, files: 0)
-            default: try FileError.catching(subject: source.string) { try Totals(bytes: 0, files: 0).including(size: measuresData && root.type == .regular ? root.size : 0) }
+            default: try FileError.catching(as: FileError.system(source)) { () throws(Errno) in try Totals(bytes: 0, files: 0).including(size: measuresData && root.type == .regular ? root.size : 0) }
             }
         }
     }
 
-    private func statSource() throws(FileError) -> Stat { try FileError.catching(subject: source.url.path(percentEncoded: false)) { try source.stat(followTargetSymlink: followsSourceLinks) } }
+    private func statSource() throws(FileError) -> Stat { try FileError.catching(as: FileError.system(source)) { () throws(Errno) in try source.stat(followTargetSymlink: followsSourceLinks) } }
 
     private func treeTotals() throws(FileError) -> Totals {
         let flags = FTS_NOCHDIR | FTS_PHYSICAL | (followsSourceLinks ? FTS_COMFOLLOW : 0)
@@ -73,40 +73,39 @@ private final class Copying: Sendable {
             return unsafe (opened, Errno(rawValue: errno))
         }
         switch unsafe opened {
-        case nil: throw .init(file: source.url, openError)
+        case nil: throw .init(.system(openError, at: source))
         case let tree?:
             return try AggregateError.withCleanup(
                 { () throws(FileError) -> Totals in try unsafe readTotals(tree) },
-                cleanup: { () throws(FileError) in try FileError.catching(subject: source.string) { _ = try fileCall { unsafe fts_close(tree) } } },
-                combine: { primary, closing in FileError(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+                cleanup: { () throws(FileError) in try FileError.catching(as: FileError.system(source)) { () throws(Errno) in _ = try fileCall { unsafe fts_close(tree) } } },
+                combine: FileError.combined)
         }
     }
 
     private func readTotals(_ tree: UnsafeMutablePointer<FTS>) throws(FileError) -> Totals {
-        let entries = sequence(state: ()) { [self] _ -> Result<(size: Int64, file: URL)?, FileError>? in
+        let entries = sequence(state: ()) { [self] _ -> Result<(size: Int64, file: FilePath)?, FileError>? in
             do throws(FileError) {
                 try checkCancellation()
                 errno = 0
                 return switch (unsafe fts_read(tree), errno) {
                 case (nil, 0): nil
-                case (nil, let status): .failure(.init(file: source.url, Errno(rawValue: status)))
+                case (nil, let status): .failure(.init(.system(Errno(rawValue: status), at: source)))
                 case (let node?, _):
                     switch (Int32(unsafe node.pointee.fts_info), unsafe node.pointee.fts_path) {
                     case (FTS_D, _), (FTS_DP, _): .success(nil)
-                    case (_, nil): .failure(.init(file: source.url, Errno.ioError))
+                    case (_, nil): .failure(.init(.system(.ioError, at: source)))
                     case let (kind, path?):
                         Result { () throws(FileError) in
-                            let file = unsafe FilePath(platformString: path).url
-                            let size = try FileError.catching(subject: file.path(percentEncoded: false)) { try unsafe entrySize(node: node, kind: kind, path: path) }
-                            return (size, file)
+                            let file = unsafe FilePath(platformString: path)
+                            return (try FileError.catching(as: FileError.system(file)) { () throws(Errno) in try unsafe entrySize(node: node, kind: kind, path: path) }, file)
                         }
                     }
                 }
             } catch { return .failure(error) }
         }
-        return try FileError.catching(subject: source.string) {
+        return try FileError.catching {
             try entries.reduce(Totals(bytes: 0, files: 0)) { totals, entry in
-                try entry.get().map { item in try FileError.catching(subject: item.file.path(percentEncoded: false)) { try totals.including(size: item.size) } } ?? totals
+                try entry.get().map { item in try FileError.catching(as: FileError.system(item.file)) { () throws(Errno) in try totals.including(size: item.size) } } ?? totals
             }
         }
     }
@@ -161,7 +160,7 @@ private final class Copying: Sendable {
     // --- [TRANSFER]
 
     private func checkCancellation() throws(FileError) {
-        let result: Result<Void, FileError> = cancelled.load(ordering: .relaxed) ? .failure(.init(file: source.url, reason: .cancelled)) : .success(())
+        let result: Result<Void, FileError> = cancelled.load(ordering: .relaxed) ? .failure(.init(.cancelled)) : .success(())
         try result.get()
     }
 
@@ -177,12 +176,12 @@ private final class Copying: Sendable {
         try checkCancellation()
         let allocated = unsafe copyfile_state_alloc()
         switch unsafe allocated {
-        case nil: throw .init(file: source.url, Errno(rawValue: errno))
+        case nil: throw .init(.system(Errno(rawValue: errno), at: source))
         case let state?:
             try AggregateError.withCleanup(
                 { () throws(FileError) in try unsafe executeCopy(state: state) },
-                cleanup: { () throws(FileError) in try FileError.catching(subject: destination.string) { _ = try fileCall { unsafe copyfile_state_free(state) } } },
-                combine: { primary, closing in FileError(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+                cleanup: { () throws(FileError) in try FileError.catching(as: FileError.system(destination)) { () throws(Errno) in _ = try fileCall { unsafe copyfile_state_free(state) } } },
+                combine: FileError.combined)
         }
         switch (progress, expected) {
         case let (progress?, expected?):
@@ -203,7 +202,7 @@ private final class Copying: Sendable {
             return owner.map { copying in unsafe copying.receiveCopyEvent(what, stage: stage, state: state, from: from, to: to, error: error) } ?? COPYFILE_QUIT
         }
         let callbackPointer = withUnsafeBytes(of: callback) { bytes in unsafe bytes.loadUnaligned(as: UnsafeRawPointer.self) }
-        try FileError.catching(subject: source.string) {
+        try FileError.catching(as: FileError.system(source)) { () throws(Errno) in
             _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), callbackPointer) }
             _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) }
         }
@@ -217,7 +216,7 @@ private final class Copying: Sendable {
         }
         switch (failure.withLock({ $0 }), status) {
         case (let failure?, _): throw failure
-        case (nil, ..<0): throw .init(file: source.url, reason: .copyFailed(to: destination, cause: (code == 0 ? Errno.ioError : Errno(rawValue: code)) as NSError))
+        case (nil, ..<0): throw .init(.copyFailed(from: source, to: destination, cause: code == 0 ? .ioError : Errno(rawValue: code)))
         default: break
         }
     }
@@ -242,12 +241,13 @@ private final class Copying: Sendable {
         switch (action, cancelled.load(ordering: .relaxed), what, stage) {
         case (.failure(let error), _, _, _):
             let failed = FileError(
-                file: unsafe from.map { path in unsafe FilePath(platformString: path).url } ?? source.url,
-                reason: .copyFailed(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? destination, cause: (error.rawValue == 0 ? Errno.ioError : error) as NSError))
+                .copyFailed(
+                    from: unsafe from.map { path in unsafe FilePath(platformString: path) } ?? source, to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? destination,
+                    cause: error.rawValue == 0 ? .ioError : error))
             failure.withLock { $0 = $0 ?? failed }
             return COPYFILE_QUIT
         case (.success, true, _, _):
-            failure.withLock { $0 = $0 ?? .init(file: source.url, reason: .copyInterrupted(to: destination)) }
+            failure.withLock { $0 = $0 ?? .init(.copyInterrupted(from: source, to: destination)) }
             return COPYFILE_QUIT
         case (.success(let action), false, COPYFILE_COPY_DATA, COPYFILE_PROGRESS), (.success(let action), false, COPYFILE_RECURSE_FILE, COPYFILE_FINISH):
             var copied: off_t = 0
@@ -347,7 +347,7 @@ extension FilePath {
         clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(FileError) {
         switch (ignoreExtendedAttribute, options.isDisjoint(with: [.clone, .cloneForce])) {
-        case (.some, false): throw .init(file: self.url, reason: .system(.invalidArgument))
+        case (.some, false): throw .init(.system(.invalidArgument, at: self))
         default: break
         }
         let progress: ProgressManager? =

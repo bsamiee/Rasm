@@ -72,11 +72,11 @@ public struct ScriptingDictionary: Encodable, Sendable {
         fileprivate var isDirect: Bool { code == AEKeyword(keyDirectObject) }
         fileprivate var acceptsText: Bool { types.contains(.primitive(.text)) || types.contains(.primitive(.any)) }
 
-        public func encode(to encoder: any Encoder) throws {
+        public func encode(to encoder: any Encoder) throws(EncodingError) {
             var fields = encoder.container(keyedBy: Field.self)
-            try fields.encode(name, forKey: .name)
-            try fields.encode(code.codeString, forKey: .code)
-            try fields.encodeIfPresent(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
+            try fields.encodeField(name, forKey: .name)
+            try fields.encodeField(code.codeString, forKey: .code)
+            try fields.encodeField(respondsTo.isEmpty ? nil : respondsTo, forKey: .respondsTo)
         }
     }
 
@@ -112,23 +112,25 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
         var code: UInt64 { UInt64(eventClass: eventClass, eventID: eventID) }
 
-        public func encode(to encoder: any Encoder) throws {
-            var fields = encoder.container(keyedBy: Field.self)
-            try fields.encode(name, forKey: .name)
-            try fields.encode(code.codeString, forKey: .code)
-            var listed = fields.nestedUnkeyedContainer(forKey: .parameters)
-            try parameters.forEach { parameter in
-                var row = listed.nestedContainer(keyedBy: Field.self)
-                try row.encode(parameter.name, forKey: .name)
-                try row.encode(parameter.code.codeString, forKey: .code)
-                try row.encode(parameter.types.sorted().map(\.rawValue), forKey: .types)
-                try row.encode(parameter.list, forKey: .list)
-                try row.encode(parameter.members, forKey: .enumerators)
-            }
-            _ = try result.map { reply in
-                var row = fields.nestedContainer(keyedBy: Field.self, forKey: .result)
-                try row.encode(reply.types.sorted().map(\.rawValue), forKey: .types)
-                try row.encode(reply.list, forKey: .list)
+        public func encode(to encoder: any Encoder) throws(EncodingError) {
+            try EncodingError.converting(name, at: encoder.codingPath) {
+                var fields = encoder.container(keyedBy: Field.self)
+                try fields.encode(name, forKey: .name)
+                try fields.encode(code.codeString, forKey: .code)
+                var listed = fields.nestedUnkeyedContainer(forKey: .parameters)
+                try parameters.forEach { parameter in
+                    var row = listed.nestedContainer(keyedBy: Field.self)
+                    try row.encode(parameter.name, forKey: .name)
+                    try row.encode(parameter.code.codeString, forKey: .code)
+                    try row.encode(parameter.types.sorted().map(\.rawValue), forKey: .types)
+                    try row.encode(parameter.list, forKey: .list)
+                    try row.encode(parameter.members, forKey: .enumerators)
+                }
+                _ = try result.map { reply in
+                    var row = fields.nestedContainer(keyedBy: Field.self, forKey: .result)
+                    try row.encode(reply.types.sorted().map(\.rawValue), forKey: .types)
+                    try row.encode(reply.list, forKey: .list)
+                }
             }
         }
     }
@@ -163,30 +165,26 @@ public struct ScriptingDictionary: Encodable, Sendable {
     private let scopes: [FourCharCode: (members: Scope, elements: Scope)]
     private let enumerations: [String: Scope]
 
-    public init(definition data: Data) throws(AppleEventError) {
-        try self.init(try AppleEventError.catching(subject: "scripting definition XML") { try XMLDocument(data: data, options: .documentXInclude) }, subject: "scripting definition XML")
+    public init(definition data: Data) throws(ApplicationError) {
+        try self.init(ApplicationError.catching { try XMLDocument(data: data, options: .documentXInclude) })
     }
 
-    public init(contentsOf file: URL) throws(AppleEventError) {
-        let subject = file.path(percentEncoded: false)
-        try self.init(try AppleEventError.catching(subject: subject) { try Self.document(at: file) }, subject: subject)
+    public init(contentsOf file: URL) throws(ApplicationError) {
+        try self.init(ApplicationError.catching { try XMLDocument(contentsOf: file, options: .documentXInclude) })
     }
 
-    init?(ifPresent file: URL) throws(AppleEventError) {
-        let subject = file.path(percentEncoded: false)
-        switch try AppleEventError.catching(subject: subject, { try file.ifPresent { try Self.document(at: file) } }) {
-        case let document?: try self.init(document, subject: subject)
+    init?(ifPresent file: URL) throws(ApplicationError) {
+        switch try ApplicationError.catching({ try file.ifPresent { try XMLDocument(contentsOf: file, options: .documentXInclude) } }) {
+        case let document?: try self.init(document)
         case nil: return nil
         }
     }
 
-    private static func document(at file: URL) throws -> XMLDocument { try XMLDocument(contentsOf: file, options: .documentXInclude) }
-
-    private init(_ document: XMLDocument, subject: String) throws(AppleEventError) {
+    private init(_ document: XMLDocument) throws(ApplicationError) {
         let root: XMLElement =
             switch document.rootElement() {
             case let root? where root.dictionaryKind == .dictionary: root
-            case .some, nil: throw .init(subject: subject, reason: .invalidDefinition)
+            case .some, nil: throw .init(.invalidDefinition)
             }
         let dictionaries: [[XMLElement]] = sequence(first: [root]) { (level: [XMLElement]) -> [XMLElement]? in level.flatMap { dictionary in dictionary.elements(.dictionary) } }.prefix { level in
             !level.isEmpty
@@ -248,13 +246,15 @@ public struct ScriptingDictionary: Encodable, Sendable {
         self.enumerations = enumerations
     }
 
-    public func encode(to encoder: any Encoder) throws {
-        var listing = encoder.container(keyedBy: Kind.self)
-        try listing.encode(commands.filter { command in !command.hidden }, forKey: .command)
-        try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.hidden }, forKey: kind) }
-        var derived = encoder.container(keyedBy: Field.self)
-        try derived.encodeIfPresent(command(.script)[case: \.success], forKey: .script)
-        try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(commands, at: encoder.codingPath) {
+            var listing = encoder.container(keyedBy: Kind.self)
+            try listing.encode(commands.filter { command in !command.hidden }, forKey: .command)
+            try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.hidden }, forKey: kind) }
+            var derived = encoder.container(keyedBy: Field.self)
+            try derived.encodeIfPresent(command(.script)[case: \.success], forKey: .script)
+            try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
+        }
     }
 }
 
@@ -263,40 +263,40 @@ public struct ScriptingDictionary: Encodable, Sendable {
 extension ScriptingDictionary {
     // --- [DEFINITIONS]
 
-    static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(AppleEventError) -> Data {
-        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: AEEventID(0x6773_6466), target: target), within: deadline) { reply throws(AppleEventError) in
+    static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(ApplicationError) -> Data {
+        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: AEEventID(0x6773_6466), target: target), within: deadline) { reply throws(ApplicationError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
-            case .some, nil: throw .init(subject: "application scripting definition", reason: .invalidDefinition)
+            case .some, nil: throw .init(.invalidDefinition)
             }
         }
     }
 
-    @concurrent static func definition(terminology bundle: URL) async throws(AppleEventError) -> Data? {
-        try await withTaskExecutorPreference(appleEventQueue) { () throws(AppleEventError) -> Data? in
+    @concurrent static func definition(terminology bundle: URL) async throws(ApplicationError) -> Data? {
+        try await withTaskExecutorPreference(appleEventQueue) { () throws(ApplicationError) -> Data? in
             var copied: Unmanaged<CFData>?
             let status = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
             let definition = unsafe copied?.takeRetainedValue() as Data?
             return switch status {
             case noErr: definition
             case OSStatus(resNotFound): nil
-            case let status: throw .init(file: bundle, reason: .osa(AppleEventStatus(status)))
+            case let status: throw .init(.osa(AppleEventStatus(status)))
             }
         }
     }
 
     // --- [TERMS]
 
-    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<AppleEventError>> {
+    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<ApplicationError>> {
         let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let code = FourCharCode(codeString: name)
         let terms = named.isEmpty ? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? [] : named
         return AggregateError.lift(
             SearchError.single(
-                named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements,
+                named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements, query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements,
                 named: \.codeString
             ).map { code in Term(name: name, code: code, types: Set(terms.flatMap(\.types)), list: terms.contains(where: \.list)) }
-        ) { miss in AppleEventError(subject: name, reason: .unmatched(miss)) }
+        ) { miss in ApplicationError(.unmatched(miss)) }
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
@@ -325,43 +325,41 @@ extension ScriptingDictionary {
 
     // --- [COMMANDS]
 
-    public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<AppleEventError>> {
-        let (named, kind, text): ([[Command]], String, String?) =
+    public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<ApplicationError>> {
+        let (named, text): ([[Command]], String?) =
             switch query {
-            case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
-            case .event(let eventClass, let eventID):
-                ([Command.language, commands].map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, "command", query.description)
-            case .script: (scripts, query.description, nil)
+            case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, query.description)
+            case .event(let eventClass, let eventID): ([Command.language, commands].map { $0.filter { command in command.eventClass == eventClass && command.eventID == eventID } }, query.description)
+            case .script: (scripts, nil)
             }
         let takes = { (command: Command) -> Bool in
             let parameters = Scope(command.parameters)
             return arguments.allSatisfy(parameters.contains)
         }
         let found: [Command] = named.lazy.map { tier in tier.filter(takes) }.first { taking in !taking.isEmpty } ?? []
-        let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
         return AggregateError.lift(
             SearchError.single(
-                found, subject: subject, query: text,
+                found, query: text,
                 candidates: named.joined().isEmpty
                     ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.hidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
                 named: \.code.codeString)
-        ) { miss in AppleEventError(subject: text ?? miss.subject, reason: .unmatched(miss)) }
+        ) { miss in ApplicationError(.unmatched(miss)) }
     }
 
     // --- [EVENTS]
 
     public func send(
         _ query: Command.Query, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<AppleEventError>) -> AppleEventValue {
+    ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
         try await send(command(query, taking: Set(arguments.keys)).get(), arguments: arguments, target: target, within: deadline, activation: activation)
     }
 
     public func send(
         _ resolved: Command, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<AppleEventError>) -> AppleEventValue {
+    ) async throws(AggregateError<ApplicationError>) -> AppleEventValue {
         let scopes = [Scope(resolved.parameters)]
         let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try AggregateError.traverse(arguments.sorted { left, right in left.key < right.key }) { key, value in
-            Result { () throws(AggregateError<AppleEventError>) in
+            Result { () throws(AggregateError<ApplicationError>) in
                 let term = try Self.resolve(key, in: scopes).get()
                 return (term.code, try value.descriptor(as: term.types, in: self))
             }
@@ -374,10 +372,10 @@ extension ScriptingDictionary {
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
             where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil:
-                throw AggregateError(first: AppleEventError(subject: "\(resolved.name) (\(resolved.code.codeString))", reason: .activating))
+                throw AggregateError(first: ApplicationError(.activating))
             default: event
             }
-        do throws(AppleEventError) {
+        do throws(ApplicationError) {
             return try await NSAppleEventDescriptor.send(
                 permitted, within: deadline,
                 formatOffending: { object in

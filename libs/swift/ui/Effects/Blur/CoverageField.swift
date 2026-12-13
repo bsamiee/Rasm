@@ -35,13 +35,12 @@ public struct CoverageField: Equatable, Sendable {
             self.channel = channel ?? defaultChannel
         }
 
-        internal func geometry() throws(MetalPipelineError) -> SIMD4<Float> {
+        internal func geometry() throws(RenderingError) -> SIMD4<Float> {
             let size = pixelExtent.size
             let origin = pixelExtent.origin
             let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
-            try PassGraph.require(
-                size.width > 0 && size.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), subject: "CoverageField",
-                message: "The pixel extent must be nonempty, texel-aligned and inside the texture")
+            try RenderingError.require(
+                size.width > 0 && size.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), .region)
             return SIMD4(Float(origin.x), Float(origin.y), Float(size.width), Float(size.height))
         }
     }

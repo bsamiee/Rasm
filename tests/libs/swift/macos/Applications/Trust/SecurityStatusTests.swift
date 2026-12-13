@@ -1,3 +1,4 @@
+import CasePathsCore
 import CustomDump
 import Darwin
 internal import Encoding
@@ -11,14 +12,14 @@ import TestingSupport
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let mappedStatusCases: [(status: OSStatus, expected: TrustError.Reason)] = [
+private let mappedStatusCases: [(status: OSStatus, expected: ApplicationError.Reason)] = [
     (errSecItemNotFound, .itemNotFound), (errSecDuplicateItem, .duplicateItem), (errSecAuthFailed, .authenticationFailed), (errSecUserCanceled, .userCanceled),
     (errSecInteractionNotAllowed, .interactionNotAllowed), (errSecCSStaticCodeNotFound, .security(SecurityStatus(errSecCSStaticCodeNotFound), nil))
 ]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-@Suite struct TrustErrorTests {
+@Suite struct SecurityStatusTests {
     @Test func securityStatusExposesDomainCodeAndHumanReadableName() {
         let status = SecurityStatus(errSecItemNotFound)
         expectNoDifference(SecurityStatus.errorDomain, NSOSStatusErrorDomain)
@@ -27,29 +28,36 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustError.Reason)]
         expectNoDifference(status.errorDescription, status.name)
     }
 
-    @Test(arguments: mappedStatusCases) func trustErrorMapsOSStatusIntoSpecificReason(status: OSStatus, expected: TrustError.Reason) {
-        let error = TrustError(subject: "item", status: status)
-        expectNoDifference(error.reason, expected)
+    @Test(arguments: mappedStatusCases) func securityStatusMapsIntoSpecificReason(status: OSStatus, expected: ApplicationError.Reason) {
+        let error = ApplicationError(security: status)
+        expectNoDifference(error.reason.wireCase.label, expected.wireCase.label)
+        expectNoDifference(error.reason.wireCase.values, expected.wireCase.values)
     }
 
-    @Test func trustErrorMapsCFErrorDomainsAndBridgesUnderlyingError() throws {
+    @Test func securityErrorsMapCFErrorDomainsAndBridgeUnderlyingError() throws {
         let posixError = CFErrorCreate(nil, kCFErrorDomainPOSIX, CFIndex(ENOENT), nil)
-        let mappedPosix = TrustError(subject: "path", try #require(posixError))
-        expectNoDifference(mappedPosix.reason, .system(.noSuchFileOrDirectory))
+        let mappedPosix = ApplicationError(security: try #require(posixError))
+        expectNoDifference(mappedPosix.reason[case: \.system], .noSuchFileOrDirectory)
 
         let osStatusError = CFErrorCreate(nil, kCFErrorDomainOSStatus, CFIndex(errSecCSUnsigned), nil)
-        let mappedStatus = TrustError(subject: "binary", try #require(osStatusError))
-        expectNoDifference(mappedStatus.reason, .security(SecurityStatus(errSecCSUnsigned), try #require(osStatusError) as NSError))
+        let mappedStatus = ApplicationError(security: try #require(osStatusError))
+        let security: (status: SecurityStatus, native: NSError?)? =
+            switch mappedStatus.reason {
+            case .security(let status, let native): (status, native)
+            default: nil
+            }
+        expectNoDifference(security?.status, SecurityStatus(errSecCSUnsigned))
+        expectNoDifference(security?.native, try #require(osStatusError) as NSError)
 
         let customDomainError = CFErrorCreate(nil, "com.example.custom" as CFString, 42, nil)
-        let mappedCustom = TrustError(subject: "custom", try #require(customDomainError))
-        expectNoDifference(mappedCustom.reason, .foundation(try #require(customDomainError) as NSError))
+        let mappedCustom = ApplicationError(security: try #require(customDomainError))
+        expectNoDifference(mappedCustom.reason[case: \.foundation], try #require(customDomainError) as NSError)
 
-        let selfError = TrustError(subject: "original", reason: .invalidData)
-        expectNoDifference(TrustError(subject: "ignored", selfError), selfError)
-        expectNoDifference(TrustError(subject: "posix", Errno.permissionDenied).reason, .system(.permissionDenied))
+        let selfError = ApplicationError(.invalidData)
+        #expect(ApplicationError(selfError).reason.is(\.invalidData))
+        expectNoDifference(ApplicationError(Errno.permissionDenied).reason[case: \.system], .permissionDenied)
 
-        let customError = TrustError(subject: "binary", status: errSecCSStaticCodeNotFound) as NSError
+        let customError = ApplicationError(security: errSecCSStaticCodeNotFound) as NSError
         let underlying = customError.userInfo[NSUnderlyingErrorKey] as? SecurityStatus
         expectNoDifference(underlying, SecurityStatus(errSecCSStaticCodeNotFound))
     }
@@ -69,7 +77,7 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustError.Reason)]
         expectNoDifference(entitlements.strings("com.apple.application-identifier"), nil)
 
         let decoded = try CodeSignature.decodeEntitlements(
-            ["enabled": NSNumber(value: true), "disabled": NSNumber(value: false), "count": NSNumber(value: 42), "ratio": NSNumber(value: 1.5), "groups": ["a", "b"]], subject: "test")
+            ["enabled": NSNumber(value: true), "disabled": NSNumber(value: false), "count": NSNumber(value: 42), "ratio": NSNumber(value: 1.5), "groups": ["a", "b"]])
         expectNoDifference(decoded["enabled"], .bool(true))
         expectNoDifference(decoded["disabled"], .bool(false))
         expectNoDifference(decoded["count"], .integer(42))
@@ -85,8 +93,7 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustError.Reason)]
     @Test(.temporaryDirectory) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
         let folder = try #require(TemporaryDirectory.current)
         let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
-        let thrown = #expect(throws: TrustError.self) { _ = try CodeSignature.of(missing) }
-        expectNoDifference(thrown?.subject, missing.string)
+        let thrown = #expect(throws: ApplicationError.self) { _ = try CodeSignature.of(missing) }
         let isSecurity: Bool =
             switch thrown?.reason {
             case .security: true

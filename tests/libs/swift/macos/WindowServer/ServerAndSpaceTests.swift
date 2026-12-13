@@ -87,7 +87,7 @@ private final class TestSpaceState: Sendable {
             }, owns: { [self] space in state.withLock { $0.createdSpaces.contains(space) && !$0.destroyedSpaces.contains(space.id) } },
             create: { [self] _ throws(WindowServerError) in
                 try state.withLock { current throws(WindowServerError) in
-                    try WindowServerError.check(current.createStatus, subject: "SLSSpaceCreate")
+                    try WindowServerError.check(current.createStatus)
                     let space = ParkedWindowEntry.Space(id: UInt64(900 + current.createdSpaces.count), token: UUID(), bridged: false)
                     current.createdSpaces.append(space)
                     return space
@@ -98,13 +98,13 @@ private final class TestSpaceState: Sendable {
                     switch (current.destroyedSpaces.contains(space.id), current.createdSpaces.contains(space), current.memberships.values.contains { $0.contains(space.id) }) {
                     case (true, _, _): ()
                     case (false, true, false): current.destroyedSpaces.append(space.id)
-                    default: throw .init(subject: "destroy parking Space", reason: .refused)
+                    default: throw .init(.refused)
                     }
                 }
             },
             move: { [self] windowID, spaceID, _ throws(WindowServerError) in
                 try state.withLock { current throws(WindowServerError) in
-                    try WindowServerError.check(current.moveStatus, subject: "SLSSpaceAddWindowsAndRemoveFromSpaces")
+                    try WindowServerError.check(current.moveStatus)
                     current.movedCalls.append((windowID, spaceID))
                     current.memberships[windowID] = [spaceID]
                 }

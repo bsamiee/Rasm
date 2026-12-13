@@ -26,11 +26,11 @@ extension ActionStep {
         }
 
         func timeline(for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending Input.Timeline {
-            try LoginSession.require("posting input")
+            try LoginSession.require()
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {
                 case let source?: source
-                case nil: throw .init(subject: "private event source", reason: .refused)
+                case nil: throw .init(.refused)
                 }
             let keyboardType = source.keyboardType
             let translates = inputs.contains { input in
@@ -40,12 +40,12 @@ extension ActionStep {
                 }
             }
             let points = inputs.contains { input in !input.path.isEmpty || input.contact.wheel != nil }
-            let host = try await AutomationError.catching {
-                try await MainActor.run {
+            let host = try await MainActor.run {
+                Result { () throws(KeyboardError) in
                     let keyboard = try (translates ? keyboardType : nil).flatMap { type throws(KeyboardError) -> KeyboardLayout? in
                         switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.current(keyboardType: type) }) {
                         case .success(let layout): layout
-                        case .failure(let failure) where failure.reason == .absent: nil
+                        case .failure(let failure) where failure.reason.is(\.noInputSource): nil
                         case .failure(let failure): throw failure
                         }
                     }
@@ -54,7 +54,7 @@ extension ActionStep {
                         interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: keyboard
                     )
                 }
-            }
+            }.mapError(AutomationError.init).get()
             let keyRepeat = host.delay > .zero && host.interval > .zero ? (host.delay, host.interval) : nil
             var generator = SystemRandomNumberGenerator()
             let chunks = try inputs.map { input throws(AutomationError) in
@@ -86,22 +86,20 @@ extension ActionStep {
             let at =
                 switch sample ?? cursor.cursorLocation().map({ point in SIMD2<Double>(point.x, point.y) }) {
                 case let at?: at
-                case nil: throw .init(subject: "pointer location", reason: .absent)
+                case nil: throw .init(.absent)
                 }
-            let subject = "input at \(at.coordinates)"
             let displays = try AutomationError.catching(
-                subject: subject,
                 as: { (failure: DesktopError) in
                     switch failure.reason {
-                    case .graphics(let status): .windowServer(status)
+                    case .graphics(_, let status): .windowServer(status)
                     case .size: .foundation(failure as NSError)
                     }
                 }
             ) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
             return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
-            case (nil, _): throw .init(subject: subject, reason: .outsideDisplays)
+            case (nil, _): throw .init(.outsideDisplays)
             case (_?, let refresh?): refresh
-            case (_?, nil): throw .init(subject: "frame interval of \(subject)", reason: .absent)
+            case (_?, nil): throw .init(.absent)
             }
         }
     }

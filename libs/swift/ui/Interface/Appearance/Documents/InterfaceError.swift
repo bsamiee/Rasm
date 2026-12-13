@@ -1,11 +1,13 @@
 public import CasePaths
 public import Color
 public import Encoding
+public import Files
 public import Foundation
+internal import System
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage public struct ThemeError: ClassifyingError {
+@ErrorStorage public struct InterfaceError: DomainError {
     @CasePathable @ErrorReason public enum Reason {
         case unsupportedVersion(Int)
         case invalidName(UUID)
@@ -22,13 +24,20 @@ public import Foundation
         case invalidFileURL(URL)
         case invalidDirectory(URL)
         case notRegularFile(URL)
-        case decoding(NSError)
-        case encoding(NSError)
-        case filesystem(NSError)
+        case decoding(URL, DecodingError)
+        case encoding(UUID, EncodingError)
+        case file(URL, FileError)
         case coordination(directory: URL, file: URL?, cause: NSError?)
-        case colorScheme(ColorError)
+        case colorScheme(UUID, ColorError)
+        case soundFile(URL, NSError)
+        case soundDuration(SoundSource, limit: Duration)
+        case soundBuffer(SoundSamples)
+        case audioEngine(NSError)
+        case invalidPattern(String, NSError)
+        case cancelled
+        indirect case aggregate(AggregateError<InterfaceError>)
 
-        public func recoverySuggestion(for _: String) -> String? {
+        public var recoverySuggestion: String? {
             switch self {
             case .unsupportedVersion: String(localized: "Update the theme document to schema version 1.", bundle: .module)
             case .invalidName: String(localized: "Provide a non-empty theme name.", bundle: .module)
@@ -43,22 +52,27 @@ public import Foundation
             case .invalidFileURL, .invalidDirectory, .notRegularFile: String(localized: "Choose a valid local theme file or directory.", bundle: .module)
             case .decoding: String(localized: "Verify the theme file contains valid JSON matching the theme schema.", bundle: .module)
             case .encoding: String(localized: "Ensure all theme properties can be encoded as finite JSON values.", bundle: .module)
-            case .filesystem, .coordination: String(localized: "Check file permissions and available disk space, then try again.", bundle: .module)
-            case .colorScheme(let cause): cause.recoverySuggestion
+            case .file, .coordination: String(localized: "Check file permissions and available disk space, then try again.", bundle: .module)
+            case .colorScheme(_, let cause): cause.reason.recoverySuggestion
+            case .aggregate(let failures): failures.first.reason.recoverySuggestion
+            case .soundFile, .soundDuration, .soundBuffer, .audioEngine, .invalidPattern, .cancelled: nil
             }
         }
     }
-
-    public init(subject: String, classifying error: any Error) {
-        self.subject = subject
-        self.reason =
-            switch error {
-            case let value as ColorError: .colorScheme(value)
-            case is DecodingError: .decoding(.preservingCodingContext(error))
-            case is EncodingError: .encoding(.preservingCodingContext(error))
-            default: .filesystem(error as NSError)
-            }
-    }
 }
 
-extension ThemeError { public init(document: UUID, reason: ThemeError.Reason) { self.init(subject: document.uuidString, reason: reason) } }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension InterfaceError {
+    static func filing<Value: ~Copyable>(_ file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
+        try catching(as: { failure in .file(file, failure) }) { () throws(FileError) in try FileError.catching(body) }
+    }
+
+    static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {
+        try catching(as: { failure in .decoding(file, failure) }) { () throws(DecodingError) in try DecodingError.converting(at: []) { try JSONDecoder().decode(type, from: data) } }
+    }
+
+    static func checkCancellation() throws(Self) { try catching(as: { _ in .cancelled }) { () throws(any Error) in try Task.checkCancellation() } }
+}
+
+extension InterfaceError.Reason { static func system(_ code: Errno, at file: URL) -> Self { .file(file, FileError(.system(code, at: file.filePath))) } }

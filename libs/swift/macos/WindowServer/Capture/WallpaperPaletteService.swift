@@ -166,14 +166,14 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
             case .reading, .ready, nil: break
             }
         }
-        try WindowServerError.catching(subject: "wallpaper palette") { try Task.checkCancellation() }
+        try WindowServerError.catching { try Task.checkCancellation() }
         return try result.get()
     }
 
     private func sample(_ display: DisplayFrame?) async throws(WindowServerError) -> AccentPalette {
         let shot = try await captureWallpaper(display?.bounds)
         let extracted: AccentPalette? = try shot.flatMap { shot throws(WindowServerError) -> AccentPalette? in
-            try WindowServerError.catching(subject: "wallpaper palette \(shot.windowID)", as: WindowServerError.Reason.imaging) { () throws(ImagingError) -> ImagePalette? in
+            try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> ImagePalette? in
                 try ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: imagingQueue?.ciContext)
             }.map { palette in .wallpaper(windowID: shot.windowID, palette: palette) }
         }

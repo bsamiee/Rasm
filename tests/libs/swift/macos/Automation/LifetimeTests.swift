@@ -19,7 +19,7 @@ internal import TestingSupport
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, subject: "worker", reportLookup: { nil }, clock: clock)
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: clock)
         let collected = Task { await Array(lifetime) }
         exitSink.yield(.success(.statusWithheld(detail: [.memory])))
         exitSink.finish()
@@ -39,7 +39,7 @@ internal import TestingSupport
         try CrashReportFixture(pid: 501, executable: "/Applications/Worker.app/Contents/MacOS/Worker").write(to: reportURL)
         let report: CrashReport = try #require(try CrashReport(reportURL))
         let lifetime = InstanceState.lifetime(
-            exits: exits, terminated: terminated, subject: "worker",
+            exits: exits, terminated: terminated,
             reportLookup: {
                 let attempt = polls.withLock { count -> Int in
                     count += 1
@@ -52,7 +52,7 @@ internal import TestingSupport
         exitSink.finish()
         await clock.advance(by: .milliseconds(300))
         let states = await collected.value
-        let reports: [Result<CrashReport, DiagnosticError>] = states.compactMap { state in state[case: \.exited]?.report }
+        let reports: [Result<CrashReport, HostingError>] = states.compactMap { state in state[case: \.exited]?.report }
         let matched = try #require(reports.first)
         expectNoDifference(try matched.get(), report)
     }
@@ -61,19 +61,19 @@ internal import TestingSupport
         let clock = TestClock()
         let (exits, exitSink) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, _) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, subject: "worker", reportLookup: { nil }, clock: clock)
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: clock)
         let collected = Task { await Array(lifetime) }
         exitSink.yield(.failure(.noSuchProcess))
         exitSink.finish()
         let states = await collected.value
-        expectNoDifference(states, [.failed(failure: AutomationError(subject: "worker", reason: .system(.noSuchProcess)))])
+        expectNoDifference(states, [.failed(failure: AutomationError(.system(.noSuchProcess)))])
     }
 
     @Test func fallsBackToUnobservedExitWhenTerminationArrivesBeforeExitCode() async {
         let clock = TestClock()
         let (exits, _) = AsyncStream<Result<ProcessExit, Errno>>.makeStream()
         let (terminated, termSink) = AsyncStream<Bool>.makeStream()
-        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, subject: "worker", reportLookup: { nil }, clock: clock)
+        let lifetime = InstanceState.lifetime(exits: exits, terminated: terminated, reportLookup: { nil }, clock: clock)
         let collected = Task { await Array(lifetime) }
         termSink.yield(true)
         termSink.finish()

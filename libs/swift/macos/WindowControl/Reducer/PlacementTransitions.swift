@@ -249,7 +249,7 @@ extension DesktopState {
             return refusal
         default:
             settleWorkspacePlacement(request, accepted: false)
-            return WindowServerError(subject: "window \(request.windowID) frame", reason: .cancelled)
+            return WindowServerError(.cancelled)
         }
     }
 
@@ -266,10 +266,10 @@ extension DesktopState {
                 rehome(id, to: key)
                 seed([actual], in: key)
             }
-            return reached && screen.id == target.displayID ? nil : .init(subject: "transfer window \(id.rawValue)", reason: .readBack(.rect(record.bounds)))
+            return reached && screen.id == target.displayID ? nil : .init(.readBack(.rect(record.bounds)))
         default:
             windows[id]?.nativeMembershipConfirmed = false
-            return .init(subject: "transfer window \(id.rawValue)", reason: .unansweredMayHaveRun)
+            return .init(.unansweredMayHaveRun)
         }
     }
 

@@ -50,15 +50,15 @@ public struct FinishingLight: Sendable {
         self.rim = rim
     }
 
-    fileprivate func uniforms() throws(MetalPipelineError) -> [SIMD4<Float>] {
+    fileprivate func uniforms() throws(RenderingError) -> [SIMD4<Float>] {
         let (location, positioned) =
             switch emitter {
             case .directional(let toward): (SIMD4(toward, 0), simd_length_squared(toward) > 0)
             case .point(let position, let range): (SIMD4(position, range), range > 0)
             }
-        try PassGraph.require(
+        try RenderingError.require(
             (0..<4).allSatisfy { location[$0].isFinite } && (0..<3).allSatisfy { radiance[$0].isFinite && radiance[$0] >= 0 } && positioned
-                && [angularRadius, shadowDistance, rim].allSatisfy(\.isFinite), subject: "Depth relight")
+                && [angularRadius, shadowDistance, rim].allSatisfy(\.isFinite), .parameters)
         return [location, SIMD4(radiance, simd_clamp(angularRadius, 0, 1)), SIMD4(max(0, shadowDistance), simd_clamp(rim, 0, 1), 0, 0)]
     }
 }
@@ -123,32 +123,32 @@ public enum FinishingPass: Sendable {
 
     // --- [FINISHING]
 
-    public static func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, map: FinishingGainMap, to gain: any MTLTexture, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public static func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, map: FinishingGainMap, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try encode("finishing_encode_gain", to: gain, from: [standard, hdr], uniforms: gainUniforms(map, weight: 0), into: &graph)
     }
 
     public static func gainMap(
         standard: any MTLTexture, gain: any MTLTexture, map: FinishingGainMap, displayHeadroom: Float, to output: any MTLTexture, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try validate(output: output, source: [gain], in: graph, matchingSize: false)
         let weights = gainUniforms(map, weight: map.weight(at: displayHeadroom))
         try encode("finishing_apply_gain", to: output, from: [standard, gain], uniforms: weights, into: &graph, aligned: [standard])
     }
 
-    public static func lightLeak(_ settings: FinishingLightLeak, source: any MTLTexture, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public static func lightLeak(_ settings: FinishingLightLeak, source: any MTLTexture, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph) throws(RenderingError) {
         try encode(
             "finishing_leak_image", to: output, from: [source],
             uniforms: [settings.animation(at: context.time), premultiplied(settings.color, context), SIMD4(Float(bitPattern: settings.seed), 0, 0, 0)], into: &graph)
     }
 
-    public static func deband(_ settings: FinishingDeband, source: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public static func deband(_ settings: FinishingDeband, source: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         let radius = min(settings.radius, Float(max(output.width, output.height)))
         try encode("finishing_deband_image", to: output, from: [source], uniforms: [SIMD4(radius, settings.threshold, settings.dither, 0)], into: &graph)
     }
 
     public static func edgeAntialias(
         _ settings: FinishingAntialiasing, source: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, protection: (any MTLTexture)? = nil
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try encode(
             "finishing_edge_antialias_image", to: output, from: [source, protection ?? source],
             uniforms: [SIMD4(settings.threshold, Float(settings.searchLength), protection == nil ? 0 : 1, settings.encoding == .linear ? 1 : 0)], into: &graph)
@@ -156,7 +156,7 @@ public enum FinishingPass: Sendable {
 
     public static func lineEngraving(
         _ settings: FinishingEngraving, source: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, relief: FinishingRelief<any MTLTexture>? = nil, context: EffectContext = .idle
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let input = relief?.binding
         try encode(
             "finishing_engrave_image", to: output, from: [source, input?.map ?? source],
@@ -170,14 +170,14 @@ public enum FinishingPass: Sendable {
     public static func depthRelight(
         source: any MTLTexture, depth: FinishingDepth, camera: ViewportCamera, lights: [FinishingLight], roughness: Float, priorIllumination: Float, shadowBias: Float, to output: any MTLTexture,
         into graph: inout PassGraph, normals: (any MTLTexture)? = nil, albedo: (any MTLTexture)? = nil
-    ) throws(MetalPipelineError) {
-        try PassGraph.require(
-            [roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0 && lights.count <= 128 && depth.isSupported, subject: "Depth relight")
+    ) throws(RenderingError) {
+        try RenderingError.require(
+            [roughness, priorIllumination, shadowBias].allSatisfy(\.isFinite) && priorIllumination > 0 && shadowBias >= 0 && lights.count <= 128 && depth.isSupported, .parameters)
         let metadata = [
             SIMD4(depth.discontinuity, depth.clearValue, depth.sign, shadowBias), SIMD4(simd_clamp(roughness, 0, 1), normals == nil ? 0 : 1, albedo == nil ? 0 : 1, Float(lights.count)),
             SIMD4(priorIllumination, 0, 0, 0)
         ]
-        let lighting = try lights.map { light throws(MetalPipelineError) in try light.uniforms() }
+        let lighting = try lights.map { light throws(RenderingError) in try light.uniforms() }
         try encode(
             depth.isNative ? "finishing_depth_relight_native" : "finishing_depth_relight", to: output, from: [source, depth.texture, normals ?? source, albedo ?? source],
             uniforms: camera.uniforms + metadata + Array(lighting.joined()), into: &graph)
@@ -186,9 +186,9 @@ public enum FinishingPass: Sendable {
     public static func cameraMotionBlur(
         source: any MTLTexture, depth: FinishingDepth, current: ViewportCamera, previous: ViewportCamera, shutterAngle: Angle, maximumRadius: Float, taps: UInt8, to output: any MTLTexture,
         into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try validate(output: output, source: [source, depth.texture], in: graph)
-        try PassGraph.require(shutterAngle.radians.isFinite && maximumRadius.isFinite && maximumRadius >= 0 && taps > 0 && depth.isSupported, subject: "Camera motion blur")
+        try RenderingError.require(shutterAngle.radians.isFinite && maximumRadius.isFinite && maximumRadius >= 0 && taps > 0 && depth.isSupported, .parameters)
         let allocator = ComputeEffectSession(device: output.device)
         let velocity = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocity")
         let maxima = try allocator.makeTexture(width: (output.width + 7) / 8, height: (output.height + 7) / 8, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima")
@@ -209,19 +209,19 @@ public enum FinishingPass: Sendable {
 
     public static func guidedFilter(
         source: any MTLTexture, guide: any MTLTexture, radius: UInt16, edgeTolerance: Float, to output: any MTLTexture, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try validate(output: output, source: [source, guide], in: graph)
-        try PassGraph.require(edgeTolerance.isFinite && edgeTolerance > 0 && edgeTolerance * edgeTolerance > 0 && (edgeTolerance * edgeTolerance).isFinite, subject: "Guided filter")
+        try RenderingError.require(edgeTolerance.isFinite && edgeTolerance > 0 && edgeTolerance * edgeTolerance > 0 && (edgeTolerance * edgeTolerance).isFinite, .parameters)
         let stages = try guidedStages(source, guide: guide, radius: radius, tolerance: edgeTolerance, channels: 4, output: output, into: &graph)
         try ProceduralDispatch.encode(stages, into: &graph)
     }
 
     public static func detailPyramid(
         source: any MTLTexture, gains: [Float], edgeThreshold: Float, shadows: Float, highlights: Float, to output: any MTLTexture, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try validate(output: output, source: [source], in: graph)
-        try PassGraph.require(
-            !gains.isEmpty && gains.allSatisfy { value in value.isFinite && value >= 0 } && [edgeThreshold, shadows, highlights].allSatisfy(\.isFinite) && edgeThreshold > 0, subject: "Detail pyramid")
+        try RenderingError.require(
+            !gains.isEmpty && gains.allSatisfy { value in value.isFinite && value >= 0 } && [edgeThreshold, shadows, highlights].allSatisfy(\.isFinite) && edgeThreshold > 0, .parameters)
         let maximum = max(0, Int.bitWidth - max(source.width, source.height).leadingZeroBitCount - 1)
         let count = min(gains.count, maximum)
         let pyramid = try PlatformImagePass.imagePyramid(source: source, levels: count + 1, session: ComputeEffectSession(device: source.device), into: &graph, pixelFormat: .rgba32Float)
@@ -234,16 +234,16 @@ public enum FinishingPass: Sendable {
     public static func dehaze(
         source: any MTLTexture, haze: HazeSource, air: SIMD3<Float>, strength: Float, minimumTransmission: Float, refinementRadius: UInt16, edgeTolerance: Float, to output: any MTLTexture,
         into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let inputs =
             switch haze {
             case .darkChannel: [source]
             case .depth(let depth, _): [source, depth]
             }
         try validate(output: output, source: inputs, in: graph)
-        try PassGraph.require(
+        try RenderingError.require(
             (0..<3).allSatisfy { air[$0].isFinite && air[$0] > 0 } && [strength, minimumTransmission, edgeTolerance].allSatisfy(\.isFinite) && minimumTransmission > 0 && minimumTransmission <= 1
-                && edgeTolerance > 0 && edgeTolerance * edgeTolerance > 0 && (edgeTolerance * edgeTolerance).isFinite, subject: "Dehaze")
+                && edgeTolerance > 0 && edgeTolerance * edgeTolerance > 0 && (edgeTolerance * edgeTolerance).isFinite, .parameters)
         let allocator = ComputeEffectSession(device: output.device)
         let alpha = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .r32Float, label: "Finishing.Haze")
         let refined = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .r32Float, label: "Finishing.HazeRefined")
@@ -251,13 +251,13 @@ public enum FinishingPass: Sendable {
         let estimate: [ProceduralDispatch] =
             switch haze {
             case .depth(let depth, let density):
-                try { () throws(MetalPipelineError) -> [ProceduralDispatch] in
-                    try PassGraph.require(density.isFinite && density >= 0, subject: "Depth haze")
+                try { () throws(RenderingError) -> [ProceduralDispatch] in
+                    try RenderingError.require(density.isFinite && density >= 0, .parameters)
                     let amount = try graph.scratch.allocate(density).binding
                     return [ProceduralDispatch("finishing_depth_haze", output: alpha, inputs: [depth], buffers: [amount])]
                 }()
             case .darkChannel(let radius):
-                try { () throws(MetalPipelineError) -> [ProceduralDispatch] in
+                try { () throws(RenderingError) -> [ProceduralDispatch] in
                     let horizontal = try allocator.makeTexture(width: output.width, height: output.height, pixelFormat: .r32Float, label: "Finishing.DarkHorizontal")
                     let range = Float(radius)
                     let x = try graph.scratch.allocate(SIMD4(range, 0, 0, 0)).binding
@@ -278,7 +278,7 @@ public enum FinishingPass: Sendable {
 
     private static func guidedStages(
         _ source: any MTLTexture, guide: any MTLTexture, radius: UInt16, tolerance: Float, channels: UInt32, output: any MTLTexture, into graph: inout PassGraph
-    ) throws(MetalPipelineError) -> [ProceduralDispatch] {
+    ) throws(RenderingError) -> [ProceduralDispatch] {
         switch radius {
         case 0: return [ProceduralDispatch("field_copy", output: output, inputs: [source])]
         default:
@@ -290,7 +290,7 @@ public enum FinishingPass: Sendable {
             let channelCount = try graph.scratch.allocate(channels).binding
             let span = Float((min(max(source.width, source.height), Int(radius)) + 3) / 4)
             let options = [SIMD4(span, 0, Float(channels), 0), SIMD4(span, 1, Float(channels), tolerance * tolerance), SIMD4(span, 1, Float(channels), 0)]
-            let parameters = try options.map { value throws(MetalPipelineError) in try graph.scratch.allocate(value).binding }
+            let parameters = try options.map { value throws(RenderingError) in try graph.scratch.allocate(value).binding }
             let fits = [parameters[0], parameters[1], parameters[0], parameters[2]].enumerated().map { index, settings in
                 ProceduralDispatch("finishing_guided_box", output: index.isMultiple(of: 2) ? second : first, inputs: [index.isMultiple(of: 2) ? first : second], buffers: [settings])
             }
@@ -304,16 +304,16 @@ public enum FinishingPass: Sendable {
 
     static func encode(
         _ function: String, to output: any MTLTexture, from inputs: [any MTLTexture], uniforms: [SIMD4<Float>], into graph: inout PassGraph, aligned: [any MTLTexture]? = nil
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try validate(output: output, source: aligned ?? inputs, in: graph)
         let parameters = try graph.scratch.allocate(uniforms.span).binding
         try ProceduralDispatch.encode([ProceduralDispatch(function, output: output, inputs: inputs, buffers: [parameters])], into: &graph)
     }
 
-    static func validate(output: any MTLTexture, source: [any MTLTexture], in graph: borrowing PassGraph, matchingSize: Bool = true) throws(MetalPipelineError) {
+    static func validate(output: any MTLTexture, source: [any MTLTexture], in graph: borrowing PassGraph, matchingSize: Bool = true) throws(RenderingError) {
         try output.validateField(inputs: source, device: graph.commandQueue.device, matchingSize: matchingSize)
-        try PassGraph.require(
-            output.usage.contains(.shaderWrite) && source.allSatisfy { image in image.usage == .unknown || image.usage.contains(.shaderRead) }, subject: output.label ?? "Finishing image")
+        try RenderingError.require(output.usage.contains(.shaderWrite), .textureUsage(output.usage))
+        _ = try source.map { image throws(RenderingError) in try RenderingError.require(image.usage == .unknown || image.usage.contains(.shaderRead), .textureUsage(image.usage)) }
     }
 
     static func premultiplied(_ color: Color, _ context: EffectContext) -> SIMD4<Float> {

@@ -1,5 +1,6 @@
 internal import AppKit
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import Concurrency
 internal import CustomDump
 internal import Encoding
@@ -31,10 +32,10 @@ internal import TestingSupport
                 reservedQueryCount += 1
                 return reserved
             }, runLoopMode: { [self] in runLoopMode }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
-            setSymbolicHotKey: { [self] hotKeyID, enabled throws(DesktopInputError) in
+            setSymbolicHotKey: { [self] hotKeyID, enabled throws(ControlError) in
                 symbolicUpdates.append((hotKeyID, enabled))
                 switch failingSymbolic.firstIndex(of: hotKeyID) {
-                case .some: throw .init(subject: "symbolic hotkey \(hotKeyID)", reason: .cancelled)
+                case .some: throw .init(.cancelled)
                 case nil: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
                 }
             }, keyMappings: { [self] sources in mapped.filter { entry in sources.contains(entry.key) } },
@@ -68,10 +69,12 @@ internal import TestingSupport
 
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
 
-        #expect(throws: DesktopInputError(subject: "binding \(reserved.id)", reason: .reservedShortcut(reservedShortcut))) { try registrar.reconcile([reserved]) }
+        let reservedFailure = #expect(throws: ControlError.self) { try registrar.reconcile([reserved]) }
+        expectNoDifference(reservedFailure?.reason[case: \.reservedShortcut], reservedShortcut)
 
         try registrar.reconcile([left])
-        #expect(throws: DesktopInputError(subject: "binding \(left.id)", reason: .duplicateBinding(tileLeft))) { try registrar.reconcile([left, duplicate]) }
+        let duplicateFailure = #expect(throws: ControlError.self) { try registrar.reconcile([left, duplicate]) }
+        expectNoDifference(duplicateFailure?.reason[case: \.duplicateBinding], tileLeft)
 
         try registrar.reconcile([right])
         expectNoDifference(registrar.bindings, [right])

@@ -26,14 +26,14 @@ public struct TransitionFieldGrid: Equatable, Sendable {
 
     public init?(columns: Int, rows: Int, values: [Float]) { self.init(columns: columns, rows: rows, vectors: values.map { SIMD2($0, 0) }) }
 
-    fileprivate func texture(on device: any MTLDevice) throws(MetalPipelineError) -> any MTLTexture {
+    fileprivate func texture(on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: columns, height: rows, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
         let texture: any MTLTexture =
             switch device.makeTexture(descriptor: descriptor) {
             case .some(let texture): texture
-            case .none: throw .init(subject: "TransitionFieldGrid", reason: .resourceCreationFailed("Transition field texture"))
+            case .none: throw .init(.unavailable(.texture(width: columns, height: rows)))
             }
         values.withUnsafeBytes { bytes in
             unsafe bytes.baseAddress.map { address in
@@ -180,21 +180,21 @@ public enum ImageTransition: Equatable, Sendable {
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil,
         pixels: (source: Pixels?, destination: Pixels?, output: Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let transition = budget.prefersTransitionCrossfade ? Self.linearCrossfade() : self
         let frame = transition.resolve(at: progress, size: CGSize(width: output.width, height: output.height), context: context, budget: budget)
         let bindings = Pixels.bindings(pixels, from: source, to: destination, into: output)
-        let (uniforms, input): (PairedTransitionUniforms, (any MTLTexture)?) = try { () throws(MetalPipelineError) in
+        let (uniforms, input): (PairedTransitionUniforms, (any MTLTexture)?) = try { () throws(RenderingError) in
             var uniforms = frame.uniforms
             uniforms.pixelFormats = bindings
             switch (budget.prefersTransitionCrossfade ? nil : field, transition) {
             case (.some(let texture), .mapWipe), (.some(let texture), .displaceCrossfade), (.some(let texture), .tileFlip):
                 uniforms.field = .texture
                 return (uniforms, texture)
-            case (.some, _): throw MetalPipelineError(subject: frame.name.rawValue, reason: .invalidPassUsage("This transition has no external field"))
+            case (.some, _): throw RenderingError(.unmet(.effectCase))
             case (.none, _):
                 uniforms.field = frame.field == nil ? uniforms.field : .texture
-                return (uniforms, try frame.field.map { value throws(MetalPipelineError) in try value.texture(on: output.device) })
+                return (uniforms, try frame.field.map { value throws(RenderingError) in try value.texture(on: output.device) })
             }
         }()
         try dispatchEffectKernel("pair_\(frame.name.rawValue)_kernel", uniforms: uniforms, output: output, reads: [source, destination, input, nil], graph: &graph)
@@ -369,7 +369,7 @@ public enum RenderedImageTransition: Sendable {
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         pixels: (source: ImageTransition.Pixels?, destination: ImageTransition.Pixels?, output: ImageTransition.Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let p = transitionProgress(progress)
         let formats = ImageTransition.Pixels.bindings(pixels, from: source, to: destination, into: output)
         switch self {
@@ -379,7 +379,7 @@ public enum RenderedImageTransition: Sendable {
             let reach = max(0, radius) * budget.sampleScale
             let footprint = p > 0 && p < 1 ? reach * sin(CGFloat(p) * .pi) / min(1, aperture.squeeze) : 0
             let from = try bokehPyramid(source, format: formats.x, radius: footprint, graph: &graph)
-            let to = try destination.map { image throws(MetalPipelineError) in try bokehPyramid(image, format: formats.y, radius: footprint, graph: &graph) }
+            let to = try destination.map { image throws(RenderingError) in try bokehPyramid(image, format: formats.y, radius: footprint, graph: &graph) }
             let uniforms = PairedTransitionUniforms(
                 progress: p, parameters: SIMD4(Float(reach), Float(max(0, highlightGain)), Float(aperture.roundness), Float(aperture.squeeze)),
                 timing: SIMD4(Float(aperture.rotation.radians), 0, 0, Float(aperture.obstruction)), taps: UInt32(aperture.blades), seed: seed,
@@ -413,12 +413,12 @@ extension EffectBudget {
 
 internal func transitionProgress(_ value: CGFloat) -> Float { value.isFinite ? Float(min(max(value, 0), 1)) : 0 }
 
-private func bokehPyramid(_ source: any MTLTexture, format: UInt8, radius: CGFloat, graph: inout PassGraph) throws(MetalPipelineError) -> (texture: any MTLTexture, format: UInt8) {
+private func bokehPyramid(_ source: any MTLTexture, format: UInt8, radius: CGFloat, graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, format: UInt8) {
     let footprint = min(max(1, radius / 5), CGFloat(max(source.width, source.height)))
     let levels = Int(ceil(log2(footprint))) + 1
     switch source.textureType {
     case .type2D where source.device === graph.commandQueue.device && !source.isFramebufferOnly: break
-    default: throw .init(subject: "BokehDissolve", reason: .invalidPassUsage("The source must be a readable two-dimensional texture on the graph device"))
+    default: throw .init(.unmet(.textureType(source.textureType)))
     }
     let linearize = format & 3 >= 2 || format & PairedTransitionAlpha.straight.rawValue != 0
     switch (levels, linearize) {
@@ -432,7 +432,7 @@ private func bokehPyramid(_ source: any MTLTexture, format: UInt8, radius: CGFlo
         let pyramid: any MTLTexture =
             switch source.device.makeTexture(descriptor: descriptor) {
             case .some(let texture): texture
-            case .none: throw .init(subject: "BokehDissolve", reason: .resourceCreationFailed("Bokeh mip pyramid"))
+            case .none: throw .init(.unavailable(.texture(width: source.width, height: source.height)))
             }
         graph.residency.retain(pyramid)
         let copySource = linearize ? nil : source

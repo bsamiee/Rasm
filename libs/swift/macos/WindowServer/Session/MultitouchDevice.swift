@@ -145,13 +145,12 @@ package enum MultitouchDevice {
         for attachment: Attachment, handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
     ) throws(WindowServerError) -> @Sendable () -> Void {
         let deviceID = attachment.id
-        let subject = "MultitouchSupport device \(deviceID)"
         let previous = liveDevices.withLock { devices in devices.updateValue(.leased, forKey: deviceID) }
         switch previous {
-        case .leased: throw .init(.invalidOperation, subject: subject)
+        case .leased: throw .init(.invalidOperation)
         case .unresolved(let close) where !close():
             liveDevices.withLock { devices in devices[deviceID] = .unresolved(close) }
-            throw .init(subject: subject, reason: .unansweredMayHaveRun)
+            throw .init(.unansweredMayHaveRun)
         case .unresolved, nil: break
         }
         var reservation: UInt64? = deviceID
@@ -161,15 +160,15 @@ package enum MultitouchDevice {
                 MTDeviceCreateFromDeviceID?(deviceID)?.takeRetainedValue(), MTRegisterContactFrameCallbackWithRefcon, MTUnregisterContactFrameCallback, MTDeviceStart, MTDeviceStop, MTDeviceIsRunning
             ) {
             case let (device?, register?, unregister?, start?, stop?, isRunning?): unsafe (device, register, unregister, start, stop, isRunning)
-            default: throw WindowServerError(subject: subject, reason: .absent)
+            default: throw WindowServerError(.absent)
             }
         switch attachment.registryID {
-        case let expected? where registryID(for: device) != expected: throw .init(subject: subject, reason: .absent)
+        case let expected? where registryID(for: device) != expected: throw .init(.absent)
         case .some, nil: break
         }
-        try WindowServerError.check(isRunning(device) ? .invalidOperation : .success, subject: subject)
+        try WindowServerError.check(isRunning(device) ? .invalidOperation : .success)
         let registration = frames.register(handler)
-        let registered: Result<Void, WindowServerError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(subject: subject, reason: .refused))
+        let registered: Result<Void, WindowServerError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(.refused))
         try registered.get()
         let close = { @Sendable in
             let status = stop(device)
@@ -190,7 +189,7 @@ package enum MultitouchDevice {
         case KERN_SUCCESS: return stream.close
         default:
             stream.close()
-            throw .init(subject: subject, reason: .refused)
+            throw .init(.refused)
         }
     }
 

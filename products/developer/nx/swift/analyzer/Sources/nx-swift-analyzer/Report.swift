@@ -83,56 +83,109 @@ struct Built {
     let products: [String: [String: String?]]
 }
 
-struct Reference {
+struct Reference: Hashable, CustomStringConvertible {
     let owner: String
     let setting: String
     let path: FilePath?
 
-    var missing: String? { path.map { file in exists(file) ? nil : "\(owner) \(setting): \(file.string)" } ?? "\(owner) \(setting) resolves to nothing" }
+    var resolves: Bool { path.map(exists) ?? false }
+
+    var description: String { path.map { file in "\(owner) \(setting): \(file.string)" } ?? "\(owner) \(setting) resolves to nothing" }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-struct AnalyzerError: CustomNSError, LocalizedError, Equatable {
-    enum Reason: Equatable, Sendable {
-        case unreadable(NSError)
-        case undecodable(NSError)
-        case missing([String])
-        case unresolved(String)
-        case empty
-        case rewritten
+enum AnalyzerError: CustomNSError, LocalizedError {
+    enum Origin: Hashable, CustomStringConvertible {
+        case file(FilePath)
+        case setting(String)
+        case standardInput
+
+        var description: String {
+            switch self {
+            case .file(let path): path.string
+            case .setting(let name): name
+            case .standardInput: "standard input"
+            }
+        }
     }
 
-    let subject: String
-    let reason: Reason
+    enum Decoding {
+        case project(NSError)
+        case document(NSError)
+        case value(DecodingError)
+        case text
+    }
+
+    enum Encoding {
+        case project(NSError)
+        case report(EncodingError)
+        case text
+    }
+
+    case unreadable(Origin, CocoaError)
+    case undecodable(Origin, Decoding)
+    case unencodable(Encoding)
+    case unwritable(Errno)
+    case missing(FilePath, [Reference])
+    case unresolved(Origin, setting: String)
+    case emptyInput
+    case rewrittenInput
 
     var errorDescription: String? {
-        switch reason {
-        case .unreadable(let error): "\(subject) unreadable \(describe(error))"
-        case .undecodable(let error): "\(subject) undecodable \(describe(error))"
-        case .missing(let items): items.isEmpty ? "\(subject) missing" : "\(subject) missing \(items.joined(separator: ", "))"
-        case .unresolved(let detail): detail.isEmpty ? "\(subject) unresolved" : "\(subject) unresolved \(detail)"
-        case .empty: "\(subject) empty"
-        case .rewritten: "\(subject) rewritten"
+        switch self {
+        case .unreadable(let origin, let error): "\(origin) unreadable \(Self.described(error))"
+        case .undecodable(let origin, .project(let error)), .undecodable(let origin, .document(let error)): "\(origin) undecodable \(Self.described(error))"
+        case .undecodable(let origin, .value(let error)): "\(origin) undecodable \(Self.described(error))"
+        case .undecodable(let origin, .text): "\(origin) undecodable as UTF-8"
+        case .unencodable(.project(let error)): "project unencodable \(Self.described(error))"
+        case .unencodable(.report(let error)): "report unencodable \(Self.described(error))"
+        case .unencodable(.text): "project unencodable as UTF-8"
+        case .unwritable(let code): "standard output unwritable \(Self.described(code))"
+        case .missing(let container, let references): "\(container.string) missing \(references.map(\.description).joined(separator: ", "))"
+        case .unresolved(let origin, let setting): "\(origin) unresolved \(setting)"
+        case .emptyInput: "\(Origin.standardInput) empty"
+        case .rewrittenInput: "\(Origin.standardInput) rewritten"
         }
     }
 
-    var errorUserInfo: [String: Any] {
-        switch reason {
-        case .unreadable(let error), .undecodable(let error): [NSUnderlyingErrorKey: error]
-        case .missing, .unresolved, .empty, .rewritten: [:]
+    var errorUserInfo: [String: Any] { underlying.map { error in [NSUnderlyingErrorKey: error as NSError] } ?? [:] }
+
+    private var underlying: (any Error)? {
+        switch self {
+        case .unreadable(_, let error): error
+        case .undecodable(_, .project(let error)), .undecodable(_, .document(let error)), .unencodable(.project(let error)): error
+        case .undecodable(_, .value(let error)): error
+        case .unencodable(.report(let error)): error
+        case .unwritable(let code): code
+        case .undecodable(_, .text), .unencodable(.text), .missing, .unresolved, .emptyInput, .rewrittenInput: nil
         }
     }
 
-    private func describe(_ error: NSError) -> String { [error.localizedDescription, error.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ") }
+    private static func described(_ error: any Error) -> String {
+        let bridged = error as NSError
+        return [bridged.localizedDescription, bridged.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ")
+    }
+
+    static func catching<Value>(as reason: (any Error) -> Self, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
+        do { return try body() } catch { throw reason(error) }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension CocoaError {
+    init(bridging error: any Error) { self = error as? CocoaError ?? CocoaError(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error as NSError]) }
+}
+
+extension DecodingError {
+    init(bridging error: any Error) { self = error as? DecodingError ?? .dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "", underlyingError: error)) }
+}
+
 func exists(_ path: FilePath) -> Bool { FileManager.default.fileExists(atPath: path.string) }
 
 func read(_ path: FilePath) throws(AnalyzerError) -> Data {
-    do { return try Data(contentsOf: URL(filePath: path.string)) } catch { throw AnalyzerError(subject: path.string, reason: .unreadable(error as NSError)) }
+    try AnalyzerError.catching(as: { error in .unreadable(.file(path), CocoaError(bridging: error)) }) { try Data(contentsOf: URL(filePath: path.string)) }
 }
 
 func joined(_ base: FilePath, _ relative: String) -> FilePath {
@@ -142,8 +195,8 @@ func joined(_ base: FilePath, _ relative: String) -> FilePath {
 }
 
 func checked(_ container: Container, _ references: [Reference]) throws(AnalyzerError) -> Container {
-    switch Set(references.compactMap(\.missing)).sorted() {
+    switch Set(references.filter { reference in !reference.resolves }).sorted(by: { first, second in first.description < second.description }) {
     case []: container
-    case let missing: throw AnalyzerError(subject: container.path, reason: .missing(missing))
+    case let missing: throw .missing(FilePath(container.path), missing)
     }
 }

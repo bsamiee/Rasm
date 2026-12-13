@@ -159,13 +159,14 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         }.task(id: wakeup) {
             switch wakeup {
             case let wakeup?:
-                do {
-                    try await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime())))
-                    try Task.checkCancellation()
+                try? await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime())))
+                switch Task.isCancelled {
+                case false:
                     clock.reachBoundary(wakeup)
                     let elapsed = clock.time(at: CACurrentMediaTime())
                     waves.removeAll { $0.lifetime?.contains(elapsed) != true }
-                } catch {}
+                case true: break
+                }
             case nil: break
             }
         }

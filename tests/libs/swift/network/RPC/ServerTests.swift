@@ -49,7 +49,7 @@ private struct Session: Sendable {
                     case .add(let left, let right): return .value(left - right)
                     case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
                     case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
-                    case .deep(let name): throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: RPCError(subject: name, reason: .atCapacity)))))
+                    case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: RPCError(.atCapacity)))))
                     case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                     case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
                     case .buffered(let limit):
@@ -235,7 +235,12 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         let error = failed.reasons.first?["error"]?.fields ?? [:]
         expectNoDifference(failed.id, .integer(3))
         expectNoDifference(failed.reasons.map { reason in reason["_tag"] }, [.string("Fail")])
-        expectNoDifference([error["_tag"], error["subject"], error["reason"]], [.string("RPCError"), .string("missing"), .string("malformed")])
+        let method: JSONValue? =
+            switch error["values"] {
+            case .array(let values)?: values.first
+            default: nil
+            }
+        expectNoDifference([error["_tag"], error["reason"], method], [.string("RPCError"), .string("malformed"), .string("missing")])
         expectNoDifference(failed.rest, [])
     }
 

@@ -50,7 +50,7 @@ public struct SoftwareUpdate: Service {
             let application = NSApplication.shared
             switch (driverWillShow, application.activationPolicy()) {
             case (true, .accessory):
-                do throws(ApplicationError) {
+                do throws(HostingError) {
                     try activate(.regular)
                     restore = .accessory
                     let label: String? = state.userInitiated || badge != nil || application.dockTile.badgeLabel != nil ? nil : 1.formatted()
@@ -64,7 +64,7 @@ public struct SoftwareUpdate: Service {
 
         func standardUserDriverWillFinishUpdateSession() {
             dismissBadge()
-            do throws(ApplicationError) { try exchange(&restore, with: nil).flatMap { policy in NSApplication.shared.activationPolicy() == .regular ? policy : nil }.map(activate) } catch {
+            do throws(HostingError) { try exchange(&restore, with: nil).flatMap { policy in NSApplication.shared.activationPolicy() == .regular ? policy : nil }.map(activate) } catch {
                 logger.warning("Could not restore the application activation policy after showing a software update", error: error)
             }
         }
@@ -74,9 +74,11 @@ public struct SoftwareUpdate: Service {
             exchange(&badge, with: nil).flatMap { badge in tile.badgeLabel == badge.label ? tile : nil }?.badgeLabel = nil
         }
 
-        private func activate(_ policy: NSApplication.ActivationPolicy) throws(ApplicationError) {
-            let refusal: ApplicationError? = NSApplication.shared.setActivationPolicy(policy) ? nil : .init(file: bundle.bundleURL, reason: .refused)
-            _ = try refusal.map { error throws(ApplicationError) in throw error }
+        private func activate(_ policy: NSApplication.ActivationPolicy) throws(HostingError) {
+            switch NSApplication.shared.setActivationPolicy(policy) {
+            case true: break
+            case false: throw HostingError(.activationRefused(policy))
+            }
         }
     }
 
@@ -95,7 +97,7 @@ public struct SoftwareUpdate: Service {
         (self.bundle, self.startsWithoutFeed, self.logger, self.configure) = (bundle, startsWithoutFeed, logger, configure)
     }
 
-    @MainActor public func run() async throws {
+    @MainActor public func run() async throws(HostingError) {
         let logger = logger ?? Logger(label: String(reflecting: Self.self))
         let delegate = Delegate(bundle: bundle, logger: logger)
         let updater = SPUUpdater(hostBundle: bundle, applicationBundle: .main, userDriver: SPUStandardUserDriver(hostBundle: bundle, delegate: delegate), delegate: delegate)
@@ -105,7 +107,10 @@ public struct SoftwareUpdate: Service {
         }
         configure(updater)
         let eligible = startsWithoutFeed || updater.feedURL != nil ? updater : nil
-        do { try eligible?.start() } catch { logger.error("Software update service could not start", error: ApplicationError(file: bundle.bundleURL, error)) }
-        try await gracefulShutdown()
+        switch Result(catching: { () throws(HostingError) in try HostingError.catching(at: bundle.bundleURL) { try eligible?.start() } }) {
+        case .success: break
+        case .failure(let failure): logger.error("Software update service could not start", error: failure)
+        }
+        try await HostingError.catching { try await gracefulShutdown() }
     }
 }

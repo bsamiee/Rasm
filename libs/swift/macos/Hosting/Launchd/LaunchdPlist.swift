@@ -3,7 +3,6 @@ package import Encoding
 package import Foundation
 package import System
 internal import launch
-package import Applications
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,14 +13,17 @@ private protocol LaunchdDictionary: Codable {
 }
 
 extension LaunchdDictionary {
-    init(fields decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: StringCodingKey.self)
-        self = try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
+    init(fields decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: StringCodingKey.self)
+            return try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
+        }
     }
 
-    func encode(fields encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: StringCodingKey.self)
-        try Self.keys.forEach { key in try key.encode(self, &fields) }
+    func encode(fields encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            _ = try Self.keys.reduce(into: encoder.container(keyedBy: StringCodingKey.self)) { fields, key in try key.encode(self, &fields) }
+        }
     }
 }
 
@@ -97,15 +99,19 @@ package struct LaunchdPlist: Equatable, Sendable {
             package init() {}
         }
 
-        package init(from decoder: any Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            self = try value.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(value.decode(Conditions.self))
+        package init(from decoder: any Decoder) throws(DecodingError) {
+            self = try DecodingError.converting(at: decoder.codingPath) {
+                let value = try decoder.singleValueContainer()
+                return try value.decodeIfMatching(Bool.self).map(Self.always) ?? .conditions(value.decode(Conditions.self))
+            }
         }
 
-        package func encode(to encoder: any Encoder) throws {
-            switch self {
-            case .always(let flag): try flag.encode(to: encoder)
-            case .conditions(let conditions): try conditions.encode(to: encoder)
+        package func encode(to encoder: any Encoder) throws(EncodingError) {
+            try EncodingError.converting(self, at: encoder.codingPath) {
+                switch self {
+                case .always(let flag): try flag.encode(to: encoder)
+                case .conditions(let conditions): try conditions.encode(to: encoder)
+                }
             }
         }
     }
@@ -125,15 +131,19 @@ package struct LaunchdPlist: Equatable, Sendable {
             case name(String)
             case port(Int)
 
-            package init(from decoder: any Decoder) throws {
-                let value = try decoder.singleValueContainer()
-                self = try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
+            package init(from decoder: any Decoder) throws(DecodingError) {
+                self = try DecodingError.converting(at: decoder.codingPath) {
+                    let value = try decoder.singleValueContainer()
+                    return try value.decodeIfMatching(String.self).map(Self.name) ?? .port(value.decode(Int.self))
+                }
             }
 
-            package func encode(to encoder: any Encoder) throws {
-                switch self {
-                case .name(let name): try name.encode(to: encoder)
-                case .port(let port): try port.encode(to: encoder)
+            package func encode(to encoder: any Encoder) throws(EncodingError) {
+                try EncodingError.converting(self, at: encoder.codingPath) {
+                    switch self {
+                    case .name(let name): try name.encode(to: encoder)
+                    case .port(let port): try port.encode(to: encoder)
+                    }
                 }
             }
         }
@@ -201,8 +211,8 @@ extension LaunchdPlist: LaunchdDictionary {
 
     fileprivate init() { self.init(label: "") }
 
-    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
+    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
@@ -212,8 +222,8 @@ extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_KEEPALIVE_OTHERJOBENABLED, \.otherJobEnabled)
     ]
 
-    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
+    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
@@ -222,8 +232,8 @@ extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_CAL_MONTH, \.month)
     ]
 
-    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
+    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.Socket: LaunchdDictionary {
@@ -233,26 +243,25 @@ extension LaunchdPlist.Socket: LaunchdDictionary {
         .init(LAUNCH_JOBSOCKETKEY_PROTOCOL, \.protocol), .init(LAUNCH_JOBSOCKETKEY_SECUREWITHKEY, \.secureWithKey)
     ]
 
-    package init(from decoder: any Decoder) throws { try self.init(fields: decoder) }
-    package func encode(to encoder: any Encoder) throws { try encode(fields: encoder) }
+    package init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
+    package func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdPlist {
-    package init(data: Data, subject: String = String(describing: Self.self)) throws(ApplicationError) {
-        self = try ApplicationError.catching(subject: subject) { try PropertyListDecoder().decode(Self.self, from: data) }
+    package init(data: Data) throws(HostingError) {
+        self = try HostingError.catching { try PropertyListDecoder().decode(Self.self, from: data) }
     }
 
-    package init(contentsOf url: URL) throws(ApplicationError) {
-        let path = url.path(percentEncoded: false)
-        try self.init(data: ApplicationError.catching(subject: path) { try Data(contentsOf: url) }, subject: path)
+    package init(contentsOf url: URL) throws(HostingError) {
+        self = try HostingError.catching(at: url) { try Self(data: Data(contentsOf: url)) }
     }
 
-    package func encodePropertyList() throws(ApplicationError) -> Data {
+    package func encodePropertyList() throws(HostingError) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
-        return try ApplicationError.catching(subject: label) { try encoder.encode(self) }
+        return try HostingError.catching { try encoder.encode(self) }
     }
 
     package func resolveExecutable(

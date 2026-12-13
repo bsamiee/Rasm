@@ -2,8 +2,16 @@ private import Foundation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension AsyncSequence where Failure == Never {
+    public func forEach<E: Error>(isolation _: isolated (any Actor)? = #isolation, _ operation: (Element) async throws(E) -> Void) async throws(E) {
+        for await element in self { try await operation(element) }
+    }
+}
+
 extension AsyncSequence {
-    public func forEach(isolation _: isolated (any Actor)? = #isolation, _ operation: (Element) async throws -> Void) async rethrows { for try await element in self { try await operation(element) } }
+    public func forEach(isolation _: isolated (any Actor)? = #isolation, _ operation: (Element) async throws(Failure) -> Void) async throws(Failure) {
+        for try await element in self { try await operation(element) }
+    }
 }
 
 extension Collection where Element: Sendable {

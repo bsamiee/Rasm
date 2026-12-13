@@ -26,13 +26,14 @@ internal struct ProceduralDispatch {
     static func encode(
         _ dispatches: [Self], into graph: inout PassGraph, label: String? = nil, constants: FunctionConstants = [:], marking initialized: (any MTLBuffer)? = nil,
         preserving copies: [(from: any MTLTexture, to: any MTLTexture)] = []
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let device = graph.commandQueue.device
-        try PassGraph.require(copies.allSatisfy { from, to in from.device === device && from.canCopy(to: to) }, subject: label ?? "Texture copy")
-        let prepared = try dispatches.map { dispatch throws(MetalPipelineError) in
-            try PassResourceUsage.validateTextureBindings(dispatch.usages, label: dispatch.function)
+        try RenderingError.require(copies.allSatisfy { from, _ in from.device === device }, .sameDevice)
+        try RenderingError.require(copies.allSatisfy { from, to in from.canCopy(to: to) }, .matchingExtent)
+        let prepared = try dispatches.map { dispatch throws(RenderingError) in
+            try PassResourceUsage.validateTextureBindings(dispatch.usages)
             let pipeline = try EffectLibrary.computePipeline(dispatch.function, device: device, constants: constants)
-            let group = try Renderer.threadgroupSize(for: .threads(dispatch.grid), pipeline: pipeline, label: dispatch.function)
+            let group = try Renderer.threadgroupSize(for: .threads(dispatch.grid), pipeline: pipeline)
             let table = try graph.argumentTable(buffers: dispatch.buffers, textures: dispatch.textures)
             return (pipeline, table, group)
         }
@@ -64,18 +65,18 @@ internal struct ProceduralDispatch {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLTexture {
-    internal func validateField(inputs: [any MTLTexture], device: any MTLDevice, formats: [MTLPixelFormat]? = nil, matchingSize: Bool = true) throws(MetalPipelineError) {
+    internal func validateField(inputs: [any MTLTexture], device: any MTLDevice, formats: [MTLPixelFormat]? = nil, matchingSize: Bool = true) throws(RenderingError) {
         let compatible = [self] + inputs
-        let valid =
-            device === self.device
-            && compatible.allSatisfy { texture in texture.device === device && texture.textureType == .type2D && (!matchingSize || texture.width == width && texture.height == height) }
-            && inputs.allSatisfy { input in !StorageIdentity.overlaps(input, self) } && (formats?.contains(pixelFormat) ?? true)
-        try PassGraph.require(valid, subject: label ?? "Procedural field", message: "The destination must be a distinct, compatible 2D texture on the effect's command device")
+        try RenderingError.require(compatible.allSatisfy { texture in texture.device === device }, .sameDevice)
+        _ = try compatible.map { texture throws(RenderingError) in try RenderingError.require(texture.textureType == .type2D, .textureType(texture.textureType)) }
+        try RenderingError.require(!matchingSize || compatible.allSatisfy { texture in texture.width == width && texture.height == height }, .matchingExtent)
+        try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, self) }, .disjointStorage)
+        try RenderingError.require(formats?.contains(pixelFormat) ?? true, .pixelFormat(pixelFormat))
     }
 }
 
 extension ComputeEffectSession {
-    internal func initializationMarker(label: String) throws(MetalPipelineError) -> any MTLBuffer {
+    internal func initializationMarker(label: String) throws(RenderingError) -> any MTLBuffer {
         let marker = try makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared, label: label)
         unsafe marker.contents().storeBytes(of: UInt32.zero, as: UInt32.self)
         return marker

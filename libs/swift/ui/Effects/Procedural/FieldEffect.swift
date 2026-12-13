@@ -104,7 +104,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         switch self {
         case .plasma(let frequency, let speed, let intensity, _, _):
             let uniforms = PlasmaUniforms(
@@ -116,13 +116,13 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             let uniforms = try reactionUniforms(budget: budget)
             try EffectLibrary.dispatchCompute(label: "Effects.ReactionDiffusionSim", uniforms: uniforms, steps: [("field_reaction_diffusion", source, destination)], into: &graph)
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
-            throw .init(subject: "Effects.FieldEffect", reason: .invalidPassUsage("Effect case has no compute path"))
+            throw .init(.unmet(.effectCase))
         }
     }
 
     public func encodeStep(
         session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
-    ) throws(MetalPipelineError) -> any MTLTexture {
+    ) throws(RenderingError) -> any MTLTexture {
         let label = "Effects.ReactionDiffusionSim"
         switch self {
         case .plasma:
@@ -132,7 +132,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             let fieldScale = Float(max(1, scale))
             let shape = (width, height, pixelFormat, fieldScale, seed)
-            let field = try session.resources(of: Self.self, for: shape, in: graph) { () throws(MetalPipelineError) in
+            let field = try session.resources(of: Self.self, for: shape, in: graph) { () throws(RenderingError) in
                 let current = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
                 let next = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
                 return (current: current, next: next, initialized: try session.initializationMarker(label: label))
@@ -144,19 +144,19 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             let simulate = ProceduralDispatch("field_reaction_diffusion", output: field.next, inputs: [field.current], buffers: [uniforms])
             try ProceduralDispatch.encode([initialize, simulate], into: &graph, label: label, marking: field.initialized, preserving: [(field.next, field.current)])
             return field.next
-        case .reactionDiffusion: throw .init(subject: label, reason: .invalidPassUsage("Reaction diffusion requires two floating-point channels"))
+        case .reactionDiffusion: throw .init(.unmet(.pixelFormat(pixelFormat)))
         case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
-            throw .init(subject: label, reason: .invalidPassUsage("Effect case has no evolving field"))
+            throw .init(.unmet(.effectCase))
         }
     }
 
-    private func reactionUniforms(budget: EffectBudget) throws(MetalPipelineError) -> ReactionDiffusionUniforms {
+    private func reactionUniforms(budget: EffectBudget) throws(RenderingError) -> ReactionDiffusionUniforms {
         switch self {
         case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, _, _, _):
             ReactionDiffusionUniforms(
                 feedRate: Float(min(max(feedRate, 0.01), 0.12)), killRate: Float(min(max(killRate, 0.03), 0.08)), diffusionA: Float(max(0, diffusionA)), diffusionB: Float(max(0, diffusionB)),
                 deltaTime: budget.isPaused ? 0 : 0.85, tintShift: Float(min(max(opacity, 0), 1)))
-        default: throw .init(subject: "Effects.ReactionDiffusionSim", reason: .invalidPassUsage("Effect case has no reaction state"))
+        default: throw .init(.unmet(.effectCase))
         }
     }
 }

@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Encoding
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,10 +22,11 @@ public struct StashPolicy: Hashable, Codable, Sendable {
         self.peekWidth = max(1, peekWidth ?? 24)
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let field = { (key: CodingKeys) throws -> Double? in try fields.decodeIfPresent(Double.self, forKey: key) }
-        try self.init(maxPeekFraction: field(.maxPeekFraction), coexistenceGap: field(.coexistenceGap), revealHysteresis: field(.revealHysteresis), peekWidth: field(.peekWidth))
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+        try self.init(
+            maxPeekFraction: fields.decodeField(forKey: .maxPeekFraction), coexistenceGap: fields.decodeField(forKey: .coexistenceGap),
+            revealHysteresis: fields.decodeField(forKey: .revealHysteresis), peekWidth: fields.decodeField(forKey: .peekWidth))
     }
 }
 

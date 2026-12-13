@@ -170,18 +170,24 @@ public struct SystemShortcut: Codable, Hashable, Sendable {
 
     private enum CodingKeys: CodingKey { case keyCode, modifiers, capsLock }
 
-    public init(from decoder: any Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        let modifiers = try ModifierMask(modifiers: values.decode(Set<Modifier>.self, forKey: .modifiers))
-        let capsLock = try values.decodeIfPresent(Bool.self, forKey: .capsLock) == true
-        self.init(keyCode: try values.decode(CGKeyCode.self, forKey: .keyCode), modifierMask: capsLock ? modifiers.union(.capsLock) : modifiers)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let (keyCode, modifiers, capsLock) = try DecodingError.converting(at: decoder.codingPath) {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            return (
+                try values.decode(CGKeyCode.self, forKey: .keyCode), try ModifierMask(modifiers: values.decode(Set<Modifier>.self, forKey: .modifiers)),
+                try values.decodeIfPresent(Bool.self, forKey: .capsLock) == true
+            )
+        }
+        self.init(keyCode: keyCode, modifierMask: capsLock ? modifiers.union(.capsLock) : modifiers)
     }
 
-    public func encode(to encoder: any Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(keyCode, forKey: .keyCode)
-        try values.encode(modifiers, forKey: .modifiers)
-        try values.encodeIfPresent(modifierMask.contains(.capsLock) ? true : nil, forKey: .capsLock)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(keyCode, forKey: .keyCode)
+            try values.encode(modifiers, forKey: .modifiers)
+            try values.encodeIfPresent(modifierMask.contains(.capsLock) ? true : nil, forKey: .capsLock)
+        }
     }
 }
 
@@ -308,27 +314,28 @@ public enum Key: Codable, Hashable, Sendable {
 
     // --- [CODING]
 
-    public init(from decoder: any Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        let text: String? = try value.decodeIfMatching(String.self)
-        let decoded: Self? =
-            try value.decodeIfMatching(CGKeyCode.self).map(Self.code) ?? text.flatMap(Special.init(rawValue:)).map(Self.special)
-            ?? text.flatMap { (text: String) -> Self? in text.count == 1 ? text.first.map(Self.character) : nil }
-        self =
-            switch decoded {
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let value = try decoder.singleValueContainer()
+            let text: String? = try value.decodeIfMatching(String.self)
+            let decoded: Self? =
+                try value.decodeIfMatching(CGKeyCode.self).map(Self.code) ?? text.flatMap(Special.init(rawValue:)).map(Self.special)
+                ?? text.flatMap { (text: String) -> Self? in text.count == 1 ? text.first.map(Self.character) : nil }
+            return switch decoded {
             case let key?: key
             case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "invalid key \(text ?? "")")
             }
+        }
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
         let wire: any Encodable =
             switch self {
             case .special(let special): special
             case .character(let character): String(character)
             case .code(let code): code
             }
-        try wire.encode(to: encoder)
+        try EncodingError.converting(self, at: encoder.codingPath) { try wire.encode(to: encoder) }
     }
 }
 
@@ -379,7 +386,7 @@ public struct KeyChord: Codable, Hashable, Sendable, CustomStringConvertible {
                     ?? (modifiers.isEmpty ? Stroke.typing(String(character)) : nil)
                 {
                 case let mapped?: mapped
-                case nil: throw KeyboardError(subject: description, reason: .absent)
+                case nil: throw KeyboardError(.unmapped(self))
                 }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
@@ -392,7 +399,7 @@ public struct KeyChord: Codable, Hashable, Sendable, CustomStringConvertible {
         let strokes = try strokes { character, held in layout?.stroke(forShortcut: character, holding: held).map { [$0] } }
         return switch (strokes.first, strokes.dropFirst().first) {
         case (let stroke?, nil) where stroke.code != Key.unmappedCode && stroke.text != .deadKey: SystemShortcut(keyCode: stroke.code, modifierMask: ModifierMask(flags: stroke.flags))
-        case (_?, nil), (_?, _?), (nil, _): throw KeyboardError(subject: description, reason: .absent)
+        case (_?, nil), (_?, _?), (nil, _): throw KeyboardError(.unmapped(self))
         }
     }
 }

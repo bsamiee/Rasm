@@ -111,7 +111,7 @@ internal import Testing
         expectNoDifference(scaled16.bitsPerComponent, 16)
         expectNoDifference(scaled16.width, 64)
 
-        #expect(throws: ImagingError.self) { _ = try image.scaled(longestSide: 0) }
+        #expect(throws: RenderingError.self) { _ = try image.scaled(longestSide: 0) }
     }
 
     private func makeRaw32BitImage(bytes: [UInt8], width: Int, height: Int, space: CGColorSpace, bitmapInfo: CGBitmapInfo) throws -> CGImage {

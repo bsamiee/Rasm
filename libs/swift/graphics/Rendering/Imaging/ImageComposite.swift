@@ -43,20 +43,20 @@ public struct ImageComposite: Sendable {
         self.masks = masks
     }
 
-    public func pass(backdrop: any MTLTexture, layer: any MTLTexture, into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
-        try ImageGPU.match([backdrop], target, "Image composite")
-        try PassGraph.require((0...1).contains(opacity) && UInt32(exactly: masks.count) != nil, subject: "Image composite", message: "Opacity must be in 0...1 and the mask count must fit in UInt32")
+    public func pass(backdrop: any MTLTexture, layer: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.match([backdrop], target)
+        try RenderingError.require((0...1).contains(opacity) && UInt32(exactly: masks.count) != nil, .parameters)
         let settings = CompositedParameters(mode: mode, opacity: opacity, alpha: alpha, masks: UInt32(masks.count))
         let record = ImageRecord(settings, prefixed: false, followedBy: masks.map(\.record))
-        try ImageGPU.requireDisjoint([layer] + record.reads, from: target, "Image composite")
+        try ImageGPU.requireDisjoint([layer] + record.reads, from: target)
         let buffer = try ImageGPU.buffer(record.bytes, on: target.device)
         return ImageGPU.kernel("composited", into: target, reading: [backdrop, layer], buffers: [.buffer(buffer), ImageGPU.origin], indirectReads: record.reads)
     }
 }
 
 extension ImageGlassRelief {
-    public func refract(_ source: any MTLTexture, into target: any MTLTexture, depth: SIMD2<Float>, sampling: TextureSampling = .linear) throws(MetalPipelineError) -> [Pass] {
-        try ImageGPU.match([source], target, "Glass refraction")
+    public func refract(_ source: any MTLTexture, into target: any MTLTexture, depth: SIMD2<Float>, sampling: TextureSampling = .linear) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source], target)
         let relief = try ImageGPU.surface(target, format: .rgba16Float)
         let refracted = try ImageGPU.surface(target, format: .rgba16Float)
         let gain = PackedFloat3x2(rows: (SIMD2(depth.x, 0), SIMD2(0, depth.y), .zero))

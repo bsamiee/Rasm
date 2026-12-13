@@ -28,8 +28,6 @@ constant float sqrt_three = 1.7320508075688772F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto chart_position(const float2 pixel, const float2 extent) -> float4 { return float4(pixel / extent * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F), 0.0F, 1.0F); }
-
 static inline auto hex_axial(const float2 local) -> float2 { return float2(local.x * (sqrt_three / 3.0F) - local.y / 3.0F, local.y * (2.0F / 3.0F)); }
 
 static inline auto hex_cell(const float2 local) -> float2 {
@@ -95,7 +93,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
 
 [[vertex]] auto chart_fullscreen(const uint index [[vertex_id]]) -> Chart_vertex {
     const float2 cell = float2(index & 1U, index >> 1U);
-    return {float4(cell * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F), 0.0F, 1.0F), cell, 0U};
+    return {visualization_clip(cell, float2(1.0F)), cell, 0U};
 }
 
 [[fragment]] auto series_line(const Chart_vertex input [[stage_in]],
@@ -231,7 +229,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float2 at = (data.xy - view.xy) / view.zw * extent;
     const float2 basis = float2(corner & 1U, corner >> 1U) * 2.0F - 1.0F;
     const float2 local = basis * (max(data.z, 0.5F) + config[0].z + 1.0F);
-    return {chart_position(at + local, extent), local, item};
+    return {visualization_clip(at + local, extent), local, item};
 }
 
 [[fragment]] auto scatter_marks(const Chart_vertex input [[stage_in]],
@@ -265,7 +263,7 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float4 rect = rectangles[item * 3U];
     const float2 uv = float2(corner & 1U, corner >> 1U);
     const float2 p = rect.xy + uv * rect.zw;
-    return {chart_position(p, extent), p, item};
+    return {visualization_clip(p, extent), p, item};
 }
 
 [[fragment]] auto treemap_cushion(

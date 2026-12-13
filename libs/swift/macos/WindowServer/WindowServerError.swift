@@ -4,6 +4,7 @@ public import CasePaths
 public import Desktop
 public import Encoding
 public import Foundation
+public import Host
 public import Rendering
 internal import Processes
 public import System
@@ -38,14 +39,16 @@ public enum AccessibilityCall: Sendable { case read, action }
     }
 }
 
-@ErrorStorage public struct WindowServerError: ClassifyingError {
-    @CasePathable @ErrorReason public enum Reason {
-        case privacy(PrivacyError)
+@ErrorStorage public struct WindowServerError: ClassifyingError, Equatable {
+    @CasePathable @ErrorReason public enum Reason: Equatable {
+        case privacy(Permission.Denial)
+        case notificationUnavailable(Permission)
+        case notify(NotifyStatus)
         case accessibility(AccessibilityStatus)
         case windowServer(GraphicsStatus)
         case system(Errno)
         case foundation(NSError)
-        case imaging(ImagingError)
+        case rendering(RenderingError)
         case absent
         case invalidValue(AttributeValue.Scalar)
         case unanswered
@@ -58,41 +61,54 @@ public enum AccessibilityCall: Sendable { case read, action }
         case unresponsive
         case noBackingStore
         case cancelled
+
+        public var recoverySuggestion: String? {
+            switch self {
+            case .privacy(let denial): denial.recoverySuggestion
+            case .rendering(let error): error.recoverySuggestion
+            case .notificationUnavailable, .notify, .accessibility, .windowServer, .system, .foundation, .absent, .invalidValue, .unanswered, .unansweredMayHaveRun, .notOpen, .refused, .readBack,
+                .attempts, .noSuchProcess, .unresponsive, .noBackingStore, .cancelled:
+                nil
+            }
+        }
     }
 
-    public init(subject: String, classifying error: any Error) {
-        self.subject = subject
-        self.reason =
-            switch error {
-            case is CancellationError: .cancelled
-            case let value as PrivacyError: .privacy(value)
-            case let value as AccessibilityStatus: .accessibility(value)
-            case let value as GraphicsStatus: .windowServer(value)
-            case let value as Errno: .system(value)
-            case let value as ImagingError: .imaging(value)
-            default: .foundation(error as NSError)
-            }
+    public static func reason(classifying error: any Error) -> Reason {
+        switch error {
+        case is CancellationError: .cancelled
+        case let value as AccessibilityStatus: .accessibility(value)
+        case let value as GraphicsStatus: .windowServer(value)
+        case let value as NotifyStatus: .notify(value)
+        case let value as Errno: .system(value)
+        case let value as RenderingError: .rendering(value)
+        default: .foundation(error as NSError)
+        }
     }
 }
 
 extension WindowServerError {
-    public init(_ code: CGError, subject: String) { self.init(subject: subject, reason: .windowServer(GraphicsStatus(code))) }
+    public init(_ code: CGError) { self.init(.windowServer(GraphicsStatus(code))) }
 
-    public init(_ error: AXError, subject: String, process: pid_t? = nil, call: AccessibilityCall = .read) {
+    public init(_ error: AXError, process: pid_t? = nil, call: AccessibilityCall = .read) {
         let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
         let reason: WindowServerError.Reason =
             switch (error, call) {
             case (.apiDisabled, _):
-                Permission.accessibility.missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier })).map(
-                    Self.Reason.privacy) ?? .accessibility(AccessibilityStatus(error))
+                Permission.accessibility.missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }))?.reason
+                    ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
             case (.cannotComplete, .action): .unansweredMayHaveRun
             case (.cannotComplete, .read): .unanswered
             case (.invalidUIElement, _): .notOpen
             default: .accessibility(AccessibilityStatus(error))
             }
-        self.init(subject: subject, reason: reason)
+        self.init(reason)
     }
 
-    static func check(_ code: CGError, subject: @autoclosure () -> String) throws(Self) { try (code == .success ? .success(()) : Result<Void, Self>.failure(Self(code, subject: subject()))).get() }
+    static func check(_ code: CGError) throws(Self) {
+        switch code {
+        case .success: ()
+        case let failure: throw Self(failure)
+        }
+    }
 }

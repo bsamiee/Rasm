@@ -44,16 +44,16 @@ public struct TrailAgents: Equatable, Sendable {
 
     public func encode(
         food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let width = destination.width
         let height = destination.height
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [food], device: device)
         let scalar = [sensorDistance, sensorAngle, turnRate, speed, foodWeight, depositRate, decay, diffusion, deltaTime]
-        try PassGraph.require(
+        try RenderingError.require(
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
-                && scalar.allSatisfy { value in value.isFinite && value >= 0 }, subject: "Trail agents")
-        let cache = try session.resources(of: State.self, for: (width, height, count, seed), in: graph) { () throws(MetalPipelineError) in
+                && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
+        let cache = try session.resources(of: State.self, for: (width, height, count, seed), in: graph) { () throws(RenderingError) in
             State(
                 agents: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Trails.Agents"),
                 deposits: try session.makeBuffer(length: width * height * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Trails.Deposits"),
@@ -124,19 +124,19 @@ public struct LiquidParticles: Equatable, Sendable {
     public func encode(
         source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, tint: SIMD4<Float>, refraction: Float, session: ComputeEffectSession,
         into graph: inout PassGraph, highlight: Float = 0.2
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source, container], device: device)
         let scalar = [spawnPixels.x, spawnPixels.y, spawnPixels.z, spawnPixels.w, gravity.x, gravity.y, restDensity, pressure, viscosity, restitution, maximumSpeed, deltaTime, refraction, highlight]
-        try PassGraph.require(
+        try RenderingError.require(
             cellSize > 0 && 1...min(Int(Int32.max) / 514, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0 && deltaTime >= 0 && pressure >= 0
-                && spawnPixels.z > 0 && spawnPixels.w > 0 && scalar.allSatisfy(\.isFinite), subject: "Liquid particles")
+                && spawnPixels.z > 0 && spawnPixels.w > 0 && scalar.allSatisfy(\.isFinite), .parameters)
         let width = (destination.width - 1) / cellSize + 1
         let height = (destination.height - 1) / cellSize + 1
         let gridEntries = width * height * 3
-        try PassGraph.require(gridEntries <= Int(UInt32.max), subject: "Liquid grid")
+        try RenderingError.require(gridEntries <= Int(UInt32.max), .capacity(gridEntries, limit: Int(UInt32.max)))
         let shape = (destination.width, destination.height, cellSize, count, seed, spawnPixels)
-        let cache = try session.resources(of: State.self, for: shape, in: graph) { () throws(MetalPipelineError) in
+        let cache = try session.resources(of: State.self, for: shape, in: graph) { () throws(RenderingError) in
             State(
                 particles: try session.makeBuffer(length: count * MemoryLayout<SIMD4<Float>>.stride, options: .storageModePrivate, label: "Liquid.Particles"),
                 masses: try session.makeBuffer(length: gridEntries * MemoryLayout<Int32>.stride, options: .storageModePrivate, label: "Liquid.Masses"),

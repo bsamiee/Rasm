@@ -53,8 +53,8 @@ package struct DisplayTopology: Equatable, Sendable {
     }
 
     static func changes<Triggers: AsyncSequence & Sendable>(
-        _ triggers: @escaping @Sendable () async throws -> Triggers, read: @escaping @Sendable () async throws -> Self
+        _ triggers: @escaping @Sendable () async -> Triggers, read: @escaping @Sendable () async -> Self
     ) -> some AsyncSequence<Self, any Error> & Sendable where Triggers.Element == Void {
-        [()].async.flatMap { _ in chain([()].async, try await triggers()) }.map { _ in try await read() }.removeDuplicates()
+        [()].async.flatMap { _ in chain([()].async, await triggers()) }.map { _ in await read() }.removeDuplicates()
     }
 }

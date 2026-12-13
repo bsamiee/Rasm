@@ -43,12 +43,12 @@ struct PassMeasurements: Sendable {
     let heap: any MTL4CounterHeap
     let frequency: UInt64
 
-    init(labels: [String], device: any MTLDevice) throws(MetalPipelineError) {
+    init(labels: [String], device: any MTLDevice) throws(RenderingError) {
         let descriptor = MTL4CounterHeapDescriptor()
         descriptor.type = .timestamp
         descriptor.count = labels.count * 2
         self.labels = labels
-        self.heap = try MetalPipelineError.catching(subject: "Pass timings", as: { (error: any Error) in .resourceCreationFailed(nil, cause: error as NSError) }) {
+        self.heap = try RenderingError.bridging(as: { error in .creationFailed(.counterHeap, error) }) {
             try device.makeCounterHeap(descriptor: descriptor)
         }
         self.frequency = device.queryTimestampFrequency()
@@ -134,8 +134,8 @@ public final class CounterHeapPool: Sendable {
 
     public var liveCount: Int { state.withLock { $0.liveCount } }
 
-    public func acquire() throws(MetalPipelineError) -> any MTL4CounterHeap {
-        let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(MetalPipelineError) in
+    public func acquire() throws(RenderingError) -> any MTL4CounterHeap {
+        let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(RenderingError) in
             switch held.available.popLast() {
             case let existing?:
                 held.checkedOut[ObjectIdentifier(existing)] = existing
@@ -145,7 +145,7 @@ public final class CounterHeapPool: Sendable {
                 case ..<Self.maxLiveHeaps:
                     held.allocating += 1
                     return nil
-                default: throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap pool limit (\(Self.maxLiveHeaps)) reached"))
+                case let live: throw .init(.unmet(.capacity(live + 1, limit: Self.maxLiveHeaps)))
                 }
             }
         }
@@ -156,13 +156,13 @@ public final class CounterHeapPool: Sendable {
             descriptor.type = .timestamp
             descriptor.count = slotsPerHeap
             let result = Result { try device.makeCounterHeap(descriptor: descriptor) }
-            return try state.withLock { held throws(MetalPipelineError) in
+            return try state.withLock { held throws(RenderingError) in
                 held.allocating -= 1
                 switch result {
                 case .success(let heap):
                     held.checkedOut[ObjectIdentifier(heap)] = heap
                     return heap
-                case .failure(let error): throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap", cause: error as NSError))
+                case .failure(let error): throw .init(.creationFailed(.counterHeap, error as NSError))
                 }
             }
         }

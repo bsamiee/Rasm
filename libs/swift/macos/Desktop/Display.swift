@@ -78,10 +78,10 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     package static func ids(_ scope: Scope = .active) throws(DesktopError) -> [CGDirectDisplayID] {
         switch scope {
-        case .active: try unsafe listed("CGGetActiveDisplayList", CGGetActiveDisplayList)
-        case .online: try unsafe listed("CGGetOnlineDisplayList", CGGetOnlineDisplayList)
-        case .at(let point): try unsafe listed("CGGetDisplaysWithPoint") { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
-        case .intersecting(let rect): try unsafe listed("CGGetDisplaysWithRect") { capacity, ids, count in unsafe CGGetDisplaysWithRect(rect, capacity, ids, count) }
+        case .active: try unsafe listed(.activeDisplays, CGGetActiveDisplayList)
+        case .online: try unsafe listed(.onlineDisplays, CGGetOnlineDisplayList)
+        case .at(let point): try unsafe listed(.displaysAtPoint) { capacity, ids, count in unsafe CGGetDisplaysWithPoint(point, capacity, ids, count) }
+        case .intersecting(let rect): try unsafe listed(.displaysInRect) { capacity, ids, count in unsafe CGGetDisplaysWithRect(rect, capacity, ids, count) }
         }
     }
 
@@ -95,18 +95,18 @@ public struct MenuBarClearance: Hashable, Sendable {
     }
 
     private static func listed(
-        _ subject: String, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
+        _ call: DesktopError.Call, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
     ) throws(DesktopError) -> [CGDirectDisplayID] {
         var count: UInt32 = 0
-        let capacity = try unsafe query(0, nil, &count).checked(subject) { count == .max ? count : count + 1 }
+        let capacity = try unsafe query(0, nil, &count).checked(call) { count == .max ? count : count + 1 }
         let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
             var matched: UInt32 = 0
-            written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(subject) { matched })
+            written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(call) { matched })
         }
         return switch (ids.count < Int(capacity) ? ids : nil, retries > 0 ? retries - 1 : nil) {
         case let (complete?, _): complete
-        case let (nil, remaining?): try unsafe listed(subject, retries: remaining, query)
-        case (nil, nil): throw .init(subject: subject, reason: .size(expected: Int(count), read: ids.count))
+        case let (nil, remaining?): try unsafe listed(call, retries: remaining, query)
+        case (nil, nil): throw .init(.size(call, expected: Int(count), read: ids.count))
         }
     }
 
@@ -159,7 +159,7 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     package static func changes() throws(DesktopError) -> AsyncStream<Void> {
         try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
-            try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked("CGDisplayRegisterReconfigurationCallback") {
+            try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked(.reconfigurationCallback) {
                 { @Sendable in _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil) }
             }
         }
@@ -281,10 +281,10 @@ extension NSScreen {
 }
 
 extension CGError {
-    fileprivate func checked<Value>(_ subject: String, _ value: () -> Value) throws(DesktopError) -> Value {
+    fileprivate func checked<Value>(_ call: DesktopError.Call, _ value: () -> Value) throws(DesktopError) -> Value {
         switch self {
         case .success: value()
-        case let failure: throw .init(subject: subject, reason: .graphics(GraphicsStatus(failure)))
+        case let failure: throw .init(.graphics(call, GraphicsStatus(failure)))
         }
     }
 }

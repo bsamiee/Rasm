@@ -20,7 +20,7 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
         expectNoDifference(status.errorCode, Int(CGError.cannotComplete.rawValue))
         expectNoDifference(status.name, "kCGErrorCannotComplete")
 
-        let error = DesktopError(subject: "display", reason: .graphics(status)) as NSError
+        let error = DesktopError(.graphics(.activeDisplays, status)) as NSError
         expectNoDifference(error.userInfo[NSUnderlyingErrorKey] as? GraphicsStatus, status)
     }
 

@@ -14,11 +14,15 @@ public struct WindowTags: OptionSet, Hashable, Codable, Sendable {
 
     public init(rawValue: UInt64) { self.rawValue = rawValue }
 
-    public init(from decoder: any Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(UInt64.self)) }
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self.init(rawValue: try DecodingError.converting(at: decoder.codingPath) { try decoder.singleValueContainer().decode(UInt64.self) })
+    }
 
-    public func encode(to encoder: any Encoder) throws {
-        var value = encoder.singleValueContainer()
-        try value.encode(rawValue)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(rawValue, at: encoder.codingPath) {
+            var value = encoder.singleValueContainer()
+            try value.encode(rawValue)
+        }
     }
 
     public static let document = Self(rawValue: 1 << 0)
@@ -78,7 +82,7 @@ package enum SymbolicHotKeys {
     package static func isEnabled(_ hotKeyID: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(hotKeyID) }
 
     package static func setEnabled(_ hotKeyID: UInt32, enabled: Bool) throws(WindowServerError) {
-        try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(hotKeyID, enabled) ?? .notImplemented, subject: "CGSSetSymbolicHotKeyEnabled(\(hotKeyID))")
+        try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(hotKeyID, enabled) ?? .notImplemented)
     }
 }
 
@@ -313,10 +317,10 @@ extension ServerConnection {
         let display = candidates.count == 1 ? candidates.first : nil
         return switch (display, display?.activation, display?.spaceID(for: target)) {
         case let (display?, .some(.current(current)), spaceID?): NativeSpaceSwitch(displayUUID: display.displayUUID, fromSpaceID: current, spaceID: spaceID)
-        case (_, .some(.current), _): throw WindowServerError(subject: "native Space \(target)", reason: .refused)
-        case (_, .some(.transitioning), _): throw WindowServerError(subject: "managed display is switching Spaces", reason: .refused)
-        case (_, .some(.unavailable), _): throw WindowServerError(subject: "current managed Space", reason: .unanswered)
-        case (_, nil, _): throw candidates.isEmpty ? WindowServerError(subject: "managed display", reason: .absent) : WindowServerError(subject: "ambiguous managed display", reason: .refused)
+        case (_, .some(.current), _): throw WindowServerError(.refused)
+        case (_, .some(.transitioning), _): throw WindowServerError(.refused)
+        case (_, .some(.unavailable), _): throw WindowServerError(.unanswered)
+        case (_, nil, _): throw candidates.isEmpty ? WindowServerError(.absent) : WindowServerError(.refused)
         }
     }
 
@@ -324,17 +328,16 @@ extension ServerConnection {
     @discardableResult public func switchSpace(
         to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, pollInterval: Duration = .milliseconds(32), clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> NativeSpaceSwitch {
-        let subject = "native space \(target)"
-        try WindowServerError.catching(subject: subject) { try Task.checkCancellation() }
+        try WindowServerError.catching { try Task.checkCancellation() }
         let resolved = try await destination(of: target, on: displayUUID)
-        try WindowServerError.catching(subject: subject) { try Task.checkCancellation() }
+        try WindowServerError.catching { try Task.checkCancellation() }
 
         switch resolved.spaceID {
         case resolved.fromSpaceID: return resolved
         default:
             let events = transport.spaceChanges()
             let submitted = transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
-            try WindowServerError.check(submitted ? .success : .cannotComplete, subject: subject)
+            try WindowServerError.check(submitted ? .success : .cannotComplete)
             let active: @Sendable () -> UInt64? = { [self] in managedDisplays().first { display in display.displayUUID == resolved.displayUUID }?.currentSpaceID }
             switch active() {
             case resolved.spaceID: return resolved
@@ -345,17 +348,17 @@ extension ServerConnection {
                 }
             default: break
             }
-            try WindowServerError.catching(subject: subject) { try Task.checkCancellation() }
+            try WindowServerError.catching { try Task.checkCancellation() }
             return switch active() {
             case resolved.spaceID: resolved
-            default: throw WindowServerError(subject: subject, reason: .unansweredMayHaveRun)
+            default: throw WindowServerError(.unansweredMayHaveRun)
             }
         }
     }
 
     package func submitSpaceVisibility(_ visible: Bool, spaceIDs: [UInt64]) throws(WindowServerError) {
         try WindowServerError.check(
-            spaceIDs.isEmpty || transport.setSpacesVisible(sharedConnectionID, spaceIDs, visible) ? .success : .cannotComplete, subject: visible ? "SLSShowSpaces" : "SLSHideSpaces")
+            spaceIDs.isEmpty || transport.setSpacesVisible(sharedConnectionID, spaceIDs, visible) ? .success : .cannotComplete)
     }
 }
 

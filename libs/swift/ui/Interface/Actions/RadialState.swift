@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import Desktop
+internal import Encoding
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,13 +41,15 @@ public struct RadialMetrics: Hashable, Codable, Sendable {
         self.magnifyStepThreshold = max(0.01, finite(magnifyStepThreshold, 0.15))
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let field = { (key: CodingKeys) throws -> Double? in try fields.decodeIfPresent(Double.self, forKey: key) }
-        try self.init(
-            outerRadius: field(.outerRadius), innerRadius: field(.innerRadius), deadzoneRadius: field(.deadzoneRadius), commitRadius: field(.commitRadius), cancelRadius: field(.cancelRadius),
-            ringStepWidth: field(.ringStepWidth), cardinalBiasDegrees: field(.cardinalBiasDegrees), antiSpinCutoffDegrees: field(.antiSpinCutoffDegrees),
-            originCrossingDegrees: field(.originCrossingDegrees), swipeStepThreshold: field(.swipeStepThreshold), magnifyStepThreshold: field(.magnifyStepThreshold))
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let field = { (key: CodingKeys) throws(DecodingError) -> Double? in try DecodingError.converting(at: fields.codingPath + [key]) { try fields.decodeIfPresent(Double.self, forKey: key) } }
+            return try Self(
+                outerRadius: field(.outerRadius), innerRadius: field(.innerRadius), deadzoneRadius: field(.deadzoneRadius), commitRadius: field(.commitRadius), cancelRadius: field(.cancelRadius),
+                ringStepWidth: field(.ringStepWidth), cardinalBiasDegrees: field(.cardinalBiasDegrees), antiSpinCutoffDegrees: field(.antiSpinCutoffDegrees),
+                originCrossingDegrees: field(.originCrossingDegrees), swipeStepThreshold: field(.swipeStepThreshold), magnifyStepThreshold: field(.magnifyStepThreshold))
+        }
     }
 
     // --- [GEOMETRY]

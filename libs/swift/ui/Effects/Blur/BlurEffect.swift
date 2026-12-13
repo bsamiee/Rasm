@@ -101,14 +101,14 @@ public enum BlurEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try encode(source: source, destination: destination, session: nil, budget: budget, into: &graph, context: context)
     }
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession?, budget: EffectBudget, into graph: inout PassGraph, context: EffectContext = .idle,
         sourceColorSpace: PixelColorSpace? = nil, radiusField: CoverageField.Raster? = nil, applicationMask: CoverageField.Raster? = nil, sourcePixelExtent: CGRect? = nil
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try encodeSurface(
             source: source, crop: sourcePixelExtent, availableLevel: 0, colorSpace: sourceColorSpace ?? context.destination, destination: destination, session: session, context: context,
             budget: budget, radiusField: radiusField, applicationMask: applicationMask, into: &graph)

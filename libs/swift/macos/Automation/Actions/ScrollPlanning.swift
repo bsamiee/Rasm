@@ -16,7 +16,7 @@ extension ActionStep {
     static func nearest<Found>(
         along chain: some Sequence<Result<AXUIElement, WindowServerError>>, _ select: @escaping (AXUIElement) throws(AutomationError) -> Found?
     ) throws(AutomationError) -> Found? {
-        try chain.lazy.map { link in Result { () throws(AutomationError) in try select(AutomationError.catching { try link.get() }) } }.first { found in
+        try chain.lazy.map { link in Result { () throws(AutomationError) in try select(link.mapError(AutomationError.init).get()) } }.first { found in
             switch found {
             case .success(.none): false
             case .success(.some), .failure: true
@@ -59,7 +59,7 @@ extension ActionStep {
             return switch unsafe AXUIElementCopyElementAtPosition(root, Float(sample.at.x), Float(sample.at.y), &found) {
             case .success: found
             case .noValue, .notImplemented: nil
-            case let error: throw root.failure(error, reading: "element at \(sample)")
+            case let error: throw root.failure(error)
             }
         }
     }
@@ -122,7 +122,7 @@ extension ActionStep {
                     let proof: StepOutcome.Proof? =
                         switch (pending?.count, moved) {
                         case (0, _): .scrollLimit
-                        case (_, 0): throw .init(subject: "scroll bars of \(aimed?.diagnosticName ?? "process \(process)")", reason: .readBack(nil))
+                        case (_, 0): throw .init(.readBack(nil))
                         case (_, _?): .value
                         case (_, nil): nil
                         }
@@ -149,10 +149,10 @@ extension ActionStep {
         let element =
             switch element {
             case let element?: element
-            case nil: throw AutomationError(subject: "ref \(ref)", reason: .notOpen(nearest: []))
+            case nil: throw AutomationError(.notOpen(nearest: []))
             }
-        let refusal = { (answer: AXError, subject: String, refusing: AXUIElement) -> StepOutcome.Attempt in
-            StepOutcome.Attempt(route: .accessibility, failure: AutomationError(answer, subject: subject, process: refusing.process, call: .action))
+        let refusal = { (answer: AXError, refusing: AXUIElement) -> StepOutcome.Attempt in
+            StepOutcome.Attempt(route: .accessibility, failure: AutomationError(answer, process: refusing.process, call: .action))
         }
         let revealed = try element.frame.flatMap { aimed throws(AutomationError) in
             try nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) in
@@ -166,8 +166,8 @@ extension ActionStep {
                     switch shown {
                     case .success: []
                     case .illegalArgument, .parameterizedAttributeUnsupported, .attributeUnsupported, .notImplemented:
-                        [refusal(shown, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element)]
-                    case let answer: throw refusal(answer, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element).failure
+                        [refusal(shown, area.element)]
+                    case let answer: throw refusal(answer, area.element).failure
                     }
                 let moved = try bars.indices.map { axis throws(AutomationError) in
                     try area.element.elements(bars[axis]).first.flatMap { bar throws(AutomationError) in
@@ -185,19 +185,19 @@ extension ActionStep {
         let values =
             switch element.attributes([.activationPoint, .position, .size]) {
             case (.success, let values): values
-            case (let answer, _): throw element.failure(answer, reading: "position")
+            case (let answer, _): throw element.failure(answer)
             }
         let point =
             switch values[.activationPoint]?.point ?? values.frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) {
             case let point?: point
-            case nil: throw AutomationError(subject: "position of \(element.diagnosticName)", reason: .absent)
+            case nil: throw AutomationError(.absent)
             }
         let alternate: AXError? =
             switch contact {
             case .hover: try element.offers(.showAlternateUI) ? element.performAction(.showAlternateUI) : nil
             case .button, .wheel, .key, .text, .modifiers: nil
             }
-        let refused = alternate.flatMap { answer in answer == .success ? nil : refusal(answer, "\(NSAccessibility.Action.showAlternateUI.rawValue) on \(element.diagnosticName)", element) }
+        let refused = alternate.flatMap { answer in answer == .success ? nil : refusal(answer, element) }
         return (Self.Sample(at: SIMD2(point.x, point.y)), element.drawingWindowID, (revealed?.tried ?? []) + [refused].compactMap(\.self), revealed?.scrolled)
     }
 
@@ -206,7 +206,7 @@ extension ActionStep {
         case .none: nil
         case .some((.success, let values)):
             (values.frame, values[.contentSize]?.size.flatMap { content in values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } })
-        case .some((let answer, _)): throw element.failure(answer, reading: "attributes")
+        case .some((let answer, _)): throw element.failure(answer)
         }
     }
 

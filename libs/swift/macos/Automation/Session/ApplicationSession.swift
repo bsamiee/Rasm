@@ -240,10 +240,10 @@ public actor ApplicationSession {
         send(.event(stamped(change)))
     }
 
-    func emit(_ read: Result<InstanceEvent.Change, DiagnosticError>) {
+    func emit(_ read: Result<InstanceEvent.Change, HostingError>) {
         switch read {
         case .success(let change): emit(change)
-        case .failure(let failure): send(.failure(AutomationError(subject: "Diagnostics of \(instance.displayName)", reason: .foundation(failure as NSError))))
+        case .failure(let failure): send(.failure(AutomationError(.foundation(failure as NSError))))
         }
     }
 
@@ -272,17 +272,25 @@ extension ApplicationSession {
 
         init(_ process: ProcessInstance, tables: URL) {
             let url: URL = tables.appending(component: process.rawValue)
-            let opened = Result { () throws -> (OrderedSet<Locator>, FileDescriptor) in
+            let opened = Result { () throws(AutomationError) -> (OrderedSet<Locator>, FileDescriptor) in
                 let decoder = JSONDecoder()
-                let lines: [Data] = try url.ifPresent { () throws -> Data in try Data(contentsOf: url) }?.split(separator: UInt8(ascii: "\n")) ?? []
-                let seed = OrderedSet(try lines.map { line throws -> Locator in Locator(steps: try JSONLines.decode([Locator.Step].self, from: line, using: decoder)) })
-                try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true)
-                return (seed, try FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite))
+                let lines: [Data] = try AutomationError.foundation { try url.ifPresent { try Data(contentsOf: url) } }?.split(separator: UInt8(ascii: "\n")) ?? []
+                let seed = OrderedSet(
+                    try lines.map { line throws(AutomationError) -> Locator in
+                        Locator(steps: try AutomationError.catching(as: AutomationError.Reason.coding) { () throws(CodingError) in try JSONLines.decode([Locator.Step].self, from: line, using: decoder) })
+                    })
+                try AutomationError.foundation { try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true) }
+                return (
+                    seed,
+                    try AutomationError.system {
+                        try FileDescriptor.open(FilePath(url.path(percentEncoded: false)), .writeOnly, options: [.append, .create, .closeOnExec], permissions: .ownerReadWrite)
+                    }
+                )
             }
             (locators, tableFile) =
                 switch opened {
                 case .success(let (seed, descriptor)): (seed, (url, .success(descriptor)))
-                case .failure(let error): ([], (url, .failure(AutomationError(file: url, error))))
+                case .failure(let error): ([], (url, .failure(error)))
                 }
         }
 
@@ -306,7 +314,9 @@ extension ApplicationSession {
                 ref,
                 inserted
                     ? Result { () throws(AutomationError) -> Int in
-                        try AutomationError.catching(subject: tableFile.url.path(percentEncoded: false)) { try tableFile.handle.get().writeAll(JSONLines.encode(locator.steps)) }
+                        let handle = try tableFile.handle.get()
+                        let line = try AutomationError.catching(as: AutomationError.Reason.coding) { () throws(CodingError) in try JSONLines.encode(locator.steps) }
+                        return try AutomationError.system { try handle.writeAll(line) }
                     }.error : nil
             )
         }

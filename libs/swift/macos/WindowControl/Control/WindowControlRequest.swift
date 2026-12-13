@@ -53,11 +53,11 @@ public enum WindowControlRequest: Codable, Hashable, Sendable {
 }
 
 extension KeyedDecodingContainer {
-    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws -> WindowTarget { try decodeIfPresent(WindowTarget.self, forKey: key) ?? .focused }
+    fileprivate func decode(_: WindowTarget.Type, forKey key: Key) throws(DecodingError) -> WindowTarget { try decodeField(forKey: key, as: WindowTarget?.self) ?? .focused }
 
-    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws -> ModifierMask { try decodeIfPresent(ModifierMask.self, forKey: key) ?? [] }
+    fileprivate func decode(_: ModifierMask.Type, forKey key: Key) throws(DecodingError) -> ModifierMask { try decodeField(forKey: key, as: ModifierMask?.self) ?? [] }
 
-    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws -> WindowQuery { try decodeIfPresent(WindowQuery.self, forKey: key) ?? .state }
+    fileprivate func decode(_: WindowQuery.Type, forKey key: Key) throws(DecodingError) -> WindowQuery { try decodeField(forKey: key, as: WindowQuery?.self) ?? .state }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -71,7 +71,7 @@ extension WindowController {
             }
         }
         return switch timeout {
-        case let limit? where limit > .zero: try await Task.withTimeout(limit, expired: ControlError(subject: "control request", reason: .requestTimedOut), clock: clock, dispatch)
+        case let limit? where limit > .zero: try await Task.withTimeout(limit, expired: ControlError(.requestTimedOut), clock: clock, dispatch)
         case .some, .none: try await dispatch()
         }
     }
@@ -82,8 +82,8 @@ extension WindowController {
     ) async throws(ControlError) {
         let server = RPCServer(
             on: .socket(socketPath.url), allowedUID: allowedUID, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes), onReady: onReady,
-            onDrop: { error in onDrop(ControlError(subject: error.subject, reason: .rpc(error))) }
-        ) { (request: WindowControlRequest) async throws -> RPCServer.Response in
+            onDrop: { error in onDrop(ControlError(.rpc(error))) }
+        ) { (request: WindowControlRequest) async throws(ControlError) -> RPCServer.Response in
             switch request {
             case .observe(let kind): .stream(await self.snapshots().map { snapshot in kind.reply(for: snapshot) }.removeDuplicates())
             case .execute, .query: .value(try await self.handle(request, timeout: requestTimeout))
@@ -125,7 +125,7 @@ extension WindowControlRequest {
                 switch (kind, kind.flatMap(WindowQuery.init(rawValue:))) {
                 case (_, let query?): .query(kind: query)
                 case (nil, nil): .query()
-                case (let text?, nil): throw ControlError(subject: Parameter.kind.rawValue, reason: .invalidQueryParameter(name: Parameter.kind.rawValue, value: text))
+                case (let text?, nil): throw ControlError(.invalidQueryParameter(name: Parameter.kind.rawValue, value: text))
                 }
             case (scheme, _, let name?):
                 try .execute(command: parameters.command(named: name), target: WindowTarget(text: parameters[.target] ?? path.dropFirst().first), modifiers: parameters.modifiers)
@@ -133,8 +133,8 @@ extension WindowControlRequest {
                 try .execute(
                     command: parameters.value(.command) { text in try? JSONDecoder().decode(WindowCommand.self, from: Data(text.utf8)) }, target: WindowTarget(text: parameters[.target]),
                     modifiers: parameters.modifiers)
-            case (scheme, nil, nil): throw ControlError(subject: text, reason: .invalidURL(text))
-            case (_, _, _): throw ControlError(subject: text, reason: .unsupportedScheme(expected: scheme, actual: url.scheme))
+            case (scheme, nil, nil): throw ControlError(.invalidURL(text))
+            case (_, _, _): throw ControlError(.unsupportedScheme(expected: scheme, actual: url.scheme))
             }
     }
 }
@@ -182,7 +182,7 @@ extension [Parameter: String] {
             case (let ratio?, _, _): .stripResize(size: .fraction(ratio: ratio))
             case (nil, let points?, _): .stripResize(size: .points(value: points))
             case (nil, nil, "fill"): .stripResize(size: .fillRemaining)
-            case (nil, nil, _): throw ControlError(subject: Parameter.ratio.rawValue, reason: .missingQueryParameter(Parameter.ratio.rawValue))
+            case (nil, nil, _): throw ControlError(.missingQueryParameter(Parameter.ratio.rawValue))
             }
         case "switcher-move": try .switcherMove(direction: value(.direction))
         case "switcher-action": try .switcherAction(action: value(.action))
@@ -242,7 +242,7 @@ extension [Parameter: String] {
         case let id:
             switch WindowCommandEntity.catalog.first(where: { entity in entity.id == id }) {
             case let entity?: entity.command
-            case nil: throw ControlError(subject: name, reason: .unknownCommand(name))
+            case nil: throw ControlError(.unknownCommand(name))
             }
         }
     }
@@ -262,7 +262,7 @@ extension [Parameter: String] {
         case let text? where !text.isEmpty:
             switch decode(text) {
             case let value?: value
-            case nil: throw ControlError(subject: parameter.rawValue, reason: .invalidQueryParameter(name: parameter.rawValue, value: text))
+            case nil: throw ControlError(.invalidQueryParameter(name: parameter.rawValue, value: text))
             }
         case .some, .none: nil
         }
@@ -271,7 +271,7 @@ extension [Parameter: String] {
     fileprivate func value<Decoded>(_ parameter: Parameter, default fallback: Decoded? = nil, decode: (String) -> Decoded?) throws(ControlError) -> Decoded {
         switch try optionalValue(parameter, decode: decode) ?? fallback {
         case let value?: value
-        case nil: throw ControlError(subject: parameter.rawValue, reason: .missingQueryParameter(parameter.rawValue))
+        case nil: throw ControlError(.missingQueryParameter(parameter.rawValue))
         }
     }
 
@@ -312,7 +312,7 @@ extension WindowTarget {
         self =
             switch target {
             case let target?: target
-            case nil: throw ControlError(subject: text, reason: .unknownTarget(text))
+            case nil: throw ControlError(.unknownTarget(text))
             }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Applications
+import CasePathsCore
 import Foundation
 import Testing
 import TestingSupport
@@ -59,7 +60,7 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
 
         let mismatch = NSPredicate(format: "%K == %@", NSMetadataItemCFBundleIdentifierKey, "com.other.app")
         let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle, matching: mismatch) }
-        let outsideScope = error?.reason == .outsideScope
+        let outsideScope = error?.reason.is(\.outsideScope) == true
         #expect(outsideScope)
     }
 
@@ -67,7 +68,7 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
         let bundle = try #require(TemporaryDirectory.current).appending(component: "Fixture.app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bundle.appending(component: "Contents", directoryHint: .isDirectory), withIntermediateDirectories: true)
         let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle) }
-        let absent = error?.reason == .absent
+        let absent = error?.reason.is(\.absent) == true
         #expect(absent)
     }
 }

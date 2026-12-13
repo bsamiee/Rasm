@@ -29,8 +29,10 @@ public struct GroundCover: Sendable {
 
     // --- [PIPELINE]
 
-    public init(device: any MTLDevice, pixelFormat: MTLPixelFormat, sampleCount: Int = 1, depthCompare: MTLCompareFunction = .lessEqual) throws(MetalPipelineError) {
-        try PassGraph.require(device.supportsFamily(.apple7) && pixelFormat != .invalid && sampleCount > 0 && device.supportsTextureSampleCount(sampleCount), subject: "Ground cover pipeline")
+    public init(device: any MTLDevice, pixelFormat: MTLPixelFormat, sampleCount: Int = 1, depthCompare: MTLCompareFunction = .lessEqual) throws(RenderingError) {
+        try RenderingError.require(device.supportsFamily(.apple7), .deviceFamily(.apple7))
+        try RenderingError.require(pixelFormat != .invalid, .pixelFormat(pixelFormat))
+        try RenderingError.require(sampleCount > 0 && device.supportsTextureSampleCount(sampleCount), .sampleCount(sampleCount))
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
         let mesh = MTL4LibraryFunctionDescriptor()
         mesh.library = library
@@ -53,9 +55,9 @@ public struct GroundCover: Sendable {
         self.depthState =
             switch depthState {
             case let depthState?: depthState
-            case nil: throw .init(subject: "Ground cover", reason: .resourceCreationFailed("MTLDepthStencilState"))
+            case nil: throw .init(.unavailable(.depthStencilState))
             }
-        pipeline = try MetalPipelineError.catching(subject: mesh.name, as: { (error: any Error) in .pipelineCompilationFailed(error as NSError) }) {
+        pipeline = try RenderingError.bridging(as: { error in .pipelineCompilationFailed(mesh.name ?? "ground_cover", error) }) {
             try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
         }
     }
@@ -65,24 +67,28 @@ public struct GroundCover: Sendable {
     public func encode(
         terrain: any MTLTexture, density: any MTLTexture, destination: any MTLTexture, depth: any MTLTexture, species: [Species], patches: SIMD2<UInt32>, worldBoundsXZ: SIMD4<Float>,
         clipFromWorld: simd_float4x4, camera: SIMD3<Float>, lodDistance: Float, wind: SIMD3<Float>, time: Float, into graph: inout PassGraph, bladesPerPatch: Int = 32, seed: UInt32 = 0
-    ) throws(MetalPipelineError) {
-        let validTargets =
-            [destination, depth].allSatisfy { texture in texture.device === device && texture.sampleCount == sampleCount && texture.usage.contains(.renderTarget) }
-            && destination.pixelFormat == pixelFormat && destination.width == depth.width && destination.height == depth.height && !StorageIdentity.overlaps(destination, depth)
+    ) throws(RenderingError) {
+        let targets: [any MTLTexture] = [destination, depth]
         let inputs: [any MTLTexture] = [terrain, density]
-        let validInputs = inputs.allSatisfy { texture in
-            let aliasesAttachment = StorageIdentity.overlaps(texture, destination) || StorageIdentity.overlaps(texture, depth)
-            return texture.device === device && texture.textureType == .type2D && !aliasesAttachment
+        try RenderingError.require(graph.commandQueue.device === device && (targets + inputs).allSatisfy { texture in texture.device === device }, .sameDevice)
+        _ = try targets.map { texture throws(RenderingError) in
+            try RenderingError.require(texture.sampleCount == sampleCount, .sampleCount(texture.sampleCount))
+            try RenderingError.require(texture.usage.contains(.renderTarget), .textureUsage(texture.usage))
         }
+        _ = try inputs.map { texture throws(RenderingError) in try RenderingError.require(texture.textureType == .type2D, .textureType(texture.textureType)) }
+        try RenderingError.require(destination.pixelFormat == pixelFormat, .pixelFormat(destination.pixelFormat))
+        try RenderingError.require(destination.width == depth.width && destination.height == depth.height, .matchingExtent)
+        try RenderingError.require(
+            !StorageIdentity.overlaps(destination, depth) && !inputs.contains { texture in targets.contains { target in StorageIdentity.overlaps(texture, target) } }, .disjointStorage)
         let validSpecies =
             !species.isEmpty && UInt32(exactly: species.count) != nil
             && species.allSatisfy { item in
                 item.height.lowerBound.isFinite && item.height.upperBound.isFinite && item.height.lowerBound > 0 && item.halfWidth.isFinite && item.halfWidth > 0 && item.flexibility.isFinite
             }
         let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time]
-        try PassGraph.require(
-            graph.commandQueue.device === device && validTargets && validInputs && validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32)
-                && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite) && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0, subject: "Ground cover")
+        try RenderingError.require(
+            validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32)
+                && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite) && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0, .parameters)
         let traits = species.map { item in SIMD4(item.height.lowerBound, item.height.upperBound, item.halfWidth, item.flexibility) }
         let colors = species.map { item in SIMD4(item.color.x, item.color.y, item.color.z, 1) }
         let clip = try graph.scratch.allocate(clipFromWorld).binding

@@ -18,15 +18,12 @@ public struct Bookmark: Equatable, Sendable {
             case .readWrite: [.withSecurityScope]
             case .readOnly: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
             }
-        return try FileError.catching(subject: url.path(percentEncoded: false)) { try url.bookmarkData(options: options, includingResourceValuesForKeys: keys, relativeTo: base) }
+        return try FileError.catching { try url.bookmarkData(options: options, includingResourceValuesForKeys: keys, relativeTo: base) }
     }
 
     public static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI], relativeTo base: URL? = nil) throws(FileError) -> Self {
         var isStale = false
-        return try FileError.catching(subject: "bookmark") {
-            let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: base, bookmarkDataIsStale: &isStale)
-            return Self(url: url, isStale: isStale)
-        }
+        return try FileError.catching { Self(url: try URL(resolvingBookmarkData: data, options: options, relativeTo: base, bookmarkDataIsStale: &isStale), isStale: isStale) }
     }
 
     public func withAccess<Value, Failure: Error>(_ body: (URL) throws(Failure) -> Value) throws(Failure) -> Value {

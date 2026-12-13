@@ -254,7 +254,14 @@ private final class Workspace {
     }
 
     @Test func version_refusesAProjectXcodeWouldRewrite() {
-        #expect(throws: AnalyzerError(subject: "standard input", reason: .rewritten)) { try versioned(Data(Workspace.project().utf8), to: "2.0.0") }
+        let refused = #expect(throws: AnalyzerError.self) { try versioned(Data(Workspace.project().utf8), to: "2.0.0") }
+        #expect(
+            refused.map { error in
+                switch error {
+                case .rewrittenInput: true
+                case .unreadable, .undecodable, .unencodable, .unwritable, .missing, .unresolved, .emptyInput: false
+                }
+            } == true)
     }
 
     @Test func version_readsAProjectXcodeWouldRewrite() throws { #expect(try versioned(Data(Workspace.project().utf8), to: nil).buildSettings[marketingSetting]?.text == "0.1.0") }

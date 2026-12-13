@@ -101,7 +101,7 @@ public struct SelectionAnts: Equatable, Sendable {
     public func encode(
         distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
         context: EffectContext = .idle
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try dispatchEffectKernel(
             "interface_selection_ants_kernel", uniforms: uniforms(phase: phase, pixel: 1, distance: encoding, context: context), output: output, reads: [distance, source], graph: &graph)
     }
@@ -333,16 +333,16 @@ extension VisualEffect {
     }
 }
 
-internal func dispatchEffectKernel(_ function: String, uniforms: some BitwiseCopyable, output: any MTLTexture, reads: [(any MTLTexture)?], graph: inout PassGraph) throws(MetalPipelineError) {
+internal func dispatchEffectKernel(_ function: String, uniforms: some BitwiseCopyable, output: any MTLTexture, reads: [(any MTLTexture)?], graph: inout PassGraph) throws(RenderingError) {
     let inputs = reads.compactMap(\.self)
-    let invalid = inputs.first { input in
-        input.device !== output.device || input.textureType != .type2D || input.isFramebufferOnly || (!input.usage.isEmpty && !input.usage.contains(.shaderRead))
-            || StorageIdentity.overlaps(input, output)
+    try RenderingError.require(graph.commandQueue.device === output.device && inputs.allSatisfy { input in input.device === output.device }, .sameDevice)
+    try RenderingError.require(output.textureType == .type2D, .textureType(output.textureType))
+    try RenderingError.require(!output.isFramebufferOnly && (output.usage.isEmpty || output.usage.contains(.shaderWrite)), .textureUsage(output.usage))
+    _ = try inputs.map { input throws(RenderingError) in
+        try RenderingError.require(input.textureType == .type2D, .textureType(input.textureType))
+        try RenderingError.require(!input.isFramebufferOnly && (input.usage.isEmpty || input.usage.contains(.shaderRead)), .textureUsage(input.usage))
     }
-    switch (output.textureType, invalid) {
-    case (.type2D, nil) where !output.isFramebufferOnly && (output.usage.isEmpty || output.usage.contains(.shaderWrite)) && graph.commandQueue.device === output.device: break
-    default: throw .init(subject: function, reason: .invalidPassUsage("Expected sampleable 2D inputs and a distinct writable 2D output on the graph device"))
-    }
+    try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)
     let pipeline = try EffectLibrary.computePipeline(function, device: output.device)
     let constants = try graph.scratch.allocate(uniforms)
     let table = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset)], textures: [output] + reads)

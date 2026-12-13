@@ -20,7 +20,7 @@ private struct Peer {
     var outgoing: AsyncStream<JSONValue>.Iterator
 
     static func connect<Value>(
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ in throw JSONRPCError(code: -32_601, message: method) },
+        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(RPCError) -> JSONValue = { method, _ in throw RPCError(.refused(JSONRPCError(code: -32_601, message: method))) },
         _ body: (RPCConnection<Method, RPCError>, inout Self) async throws -> Value
     ) async throws -> Value {
         let transport = LineTransport(of: JSONValue.self)
@@ -95,7 +95,7 @@ private struct Peer {
                 return try await answer
             }
         }
-        #expect(failure.reason.is(\.decodingFailed))
+        #expect(failure.reason.is(\.decoding))
     }
 
     @Test func returnsANullResultAsNull() async throws {
@@ -135,16 +135,15 @@ private struct Peer {
         }
         let pending = try #require(answer[case: \.failure])
         #expect(pending.reason.is(\.closed))
-        expectNoDifference(pending.subject, Method.sum.rawValue)
-        expectNoDifference(endings.map(\.reason), [.closed, .closed, .closed])
+        expectNoDifference(endings.map { ending in ending.reason.is(\.closed) }, [true, true, true])
     }
 
     @Test func servesPeerRequests() async throws {
         let reply = try await Peer.connect(
-            handler: { (method: String, params: JSONValue?) async throws(JSONRPCError) -> JSONValue in
+            handler: { (method: String, params: JSONValue?) async throws(RPCError) -> JSONValue in
                 switch method == Method.sum.rawValue ? Peer.total(of: params) : nil {
                 case let total?: .integer(total)
-                default: throw JSONRPCError(code: -32_601, message: method)
+                default: throw RPCError(.refused(JSONRPCError(code: -32_601, message: method)))
                 }
             },
             { _, peer in

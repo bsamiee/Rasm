@@ -7,12 +7,12 @@
 #include "overlay_frame.h"
 #include "overlays.h"
 
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
 #pragma METAL fp contract(on)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto radial_menu_morph(const thread shader_radial_menu_uniforms& uniforms) -> float2 {
+static inline auto radial_menu_morph(const shader_radial_menu_uniforms uniforms) -> float2 {
     const float entry_scale = metal::mix(metal::saturate(uniforms.entry_scale), 1.0F, metal::saturate(uniforms.progress));
     const float scale = metal::select(entry_scale, 1.0F, (uniforms.flags & shader_radial_menu_flags_reduce_motion) != 0U);
     return float2(scale, metal::smoothstep(uniforms.outer_radius * 0.5F, uniforms.outer_radius, uniforms.corner_radius));
@@ -22,8 +22,7 @@ static inline auto radial_menu_morph(const thread shader_radial_menu_uniforms& u
 
 [[vertex]] auto radial_menu_vertex(const uint vertex_id [[vertex_id]], constant shader_radial_menu_uniforms& uniforms [[buffer(0)]]) -> Overlay_vertex_out {
     const bool fill_center = (uniforms.flags & (shader_radial_menu_flags_fill_ring | shader_radial_menu_flags_center_selected)) != 0U;
-    const shader_radial_menu_uniforms pass = uniforms;
-    const auto [scale, circle_blend] = radial_menu_morph(pass);
+    const auto [scale, circle_blend] = radial_menu_morph(uniforms);
     const float aa_pad = 2.0F * uniforms.viewport.inv_pixel_scale + uniforms.border_width;
     const float outer_r = uniforms.outer_radius;
     const float squircle_radial = outer_r + (outer_r - metal::min(uniforms.corner_radius, outer_r)) * (M_SQRT2_F - 1.0F);
@@ -49,8 +48,7 @@ static inline auto radial_menu_morph(const thread shader_radial_menu_uniforms& u
     const bool fill_ring = (uniforms.flags & shader_radial_menu_flags_fill_ring) != 0U;
     const bool center_selected = (uniforms.flags & shader_radial_menu_flags_center_selected) != 0U;
 
-    const shader_radial_menu_uniforms pass = uniforms;
-    const auto [scale, circle_blend] = radial_menu_morph(pass);
+    const auto [scale, circle_blend] = radial_menu_morph(uniforms);
     const float inv_scale = 1.0F / metal::max(scale, 1e-4F);
     const float2 offset = (in.pixel - uniforms.center) * inv_scale;
     const float radial_dist = metal::fast::length(offset);

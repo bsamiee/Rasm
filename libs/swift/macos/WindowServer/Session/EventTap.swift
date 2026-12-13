@@ -78,14 +78,14 @@ package final class EventTap: Sendable {
                 }, userInfo: registration.context)
             {
             case let port?: port
-            case nil: throw WindowServerError(subject: "CGEventTapCreate", reason: .refused)
+            case nil: throw WindowServerError(.refused)
             }
         let source: RunLoopSource
         switch CFMachPortCreateRunLoopSource(nil, port, 0) {
         case let created?: source = RunLoopSource(source: created, runLoop: thread.runLoop, port: port)
         case nil:
             CFMachPortInvalidate(port)
-            throw WindowServerError(subject: "CFMachPortCreateRunLoopSource", reason: .refused)
+            throw WindowServerError(.refused)
         }
         CGEvent.tapEnable(tap: port, enable: true)
         live = Mutex(Live(port: port, source: source, registration: registration, thread: thread))

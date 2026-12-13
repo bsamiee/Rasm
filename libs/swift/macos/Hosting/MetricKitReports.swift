@@ -15,13 +15,13 @@ struct MetricKitReports: Service {
 
     init(to logger: Logging.Logger) { self.logger = logger }
 
-    func run() async throws {
+    func run() async throws(HostingError) {
         await cancelWhenGracefulShutdown {
             async let diagnostics: Void = log(manager.diagnosticReports)
             await log(manager.metricReports)
             await diagnostics
         }
-        try await gracefulShutdown()
+        try await HostingError.catching { try await gracefulShutdown() }
     }
 
     func log(_ reports: some AsyncSequence<MetricReport, Never>) async {

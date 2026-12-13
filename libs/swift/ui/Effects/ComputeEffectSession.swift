@@ -43,14 +43,14 @@ public final class ComputeEffectSession: Sendable {
     // --- [RESOURCES]
 
     internal func resources<each Key: Equatable & Sendable, Value: Sendable>(
-        of effect: Any.Type, for key: (repeat each Key), in graph: borrowing PassGraph, make: () throws(MetalPipelineError) -> Value
-    ) throws(MetalPipelineError) -> Value {
+        of effect: Any.Type, for key: (repeat each Key), in graph: borrowing PassGraph, make: () throws(RenderingError) -> Value
+    ) throws(RenderingError) -> Value {
         let queue = graph.commandQueue
         let revision = graph.historyRevision
-        return try storage.held.withLock { held throws(MetalPipelineError) in
+        return try storage.held.withLock { held throws(RenderingError) in
             switch held.queue ?? queue {
             case let bound where bound === queue && queue.device === device: break
-            default: throw .init(subject: "ComputeEffectSession", reason: .invalidPassUsage("A simulation session must use one Metal command queue"))
+            default: throw .init(.unmet(.sameRing))
             }
             switch held.revision {
             case revision: break
@@ -80,12 +80,12 @@ public final class ComputeEffectSession: Sendable {
 
     internal func pyramid(
         of effect: Any.Type, width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int, in graph: inout PassGraph
-    ) throws(MetalPipelineError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
+    ) throws(RenderingError) -> (texture: any MTLTexture, levels: [any MTLTexture]) {
         let count = min(max(levels, 1), max(1, Int.bitWidth - max(width, height).leadingZeroBitCount))
-        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { () throws(MetalPipelineError) in
+        let pyramid = try resources(of: effect, for: (width, height, pixelFormat, count), in: graph) { () throws(RenderingError) in
             let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: "Effects.Pyramid", levels: count)
-            let levels = try (0..<count).map { level throws(MetalPipelineError) in
-                try created(texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1), "Level \(level)", label: "Effects.Pyramid.\(level)")
+            let levels = try (0..<count).map { level throws(RenderingError) in
+                try created(texture.makeTextureView(pixelFormat: pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1), .texture(width: max(1, width >> level), height: max(1, height >> level)), label: "Effects.Pyramid.\(level)")
             }
             return (texture: texture, levels: levels)
         }
@@ -95,23 +95,23 @@ public final class ComputeEffectSession: Sendable {
 
     internal func makeTexture(
         width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
-    ) throws(MetalPipelineError) -> any MTLTexture {
+    ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
         descriptor.mipmapLevelCount = levels
         descriptor.usage = usage
         descriptor.storageMode = .private
-        return try created(min(width, height) > 0 ? device.makeTexture(descriptor: descriptor) : nil, "MTLTexture(\(width)x\(height))", label: label)
+        return try created(min(width, height) > 0 ? device.makeTexture(descriptor: descriptor) : nil, .texture(width: width, height: height), label: label)
     }
 
-    internal func makeBuffer(length: Int, options: MTLResourceOptions, label: String) throws(MetalPipelineError) -> any MTLBuffer {
-        try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, "MTLBuffer (\(length) bytes)", label: label)
+    internal func makeBuffer(length: Int, options: MTLResourceOptions, label: String) throws(RenderingError) -> any MTLBuffer {
+        try created(1...device.maxBufferLength ~= length ? device.makeBuffer(length: length, options: options) : nil, .buffer(bytes: length), label: label)
     }
 
-    private func created<Resource: MTLResource>(_ resource: Resource?, _ name: String, label: String) throws(MetalPipelineError) -> Resource {
+    private func created<Resource: MTLResource>(_ resource: Resource?, _ missing: RenderingError.Resource, label: String) throws(RenderingError) -> Resource {
         resource?.label = label
         return switch resource {
         case let resource?: resource
-        case nil: throw MetalPipelineError(subject: label, reason: .resourceCreationFailed(name))
+        case nil: throw RenderingError(.unavailable(missing))
         }
     }
 }

@@ -16,7 +16,7 @@ SWIFT_OPTIMIZATION_LEVEL[config=Debug] = -Onone
 
 GCC_TREAT_WARNINGS_AS_ERRORS = YES
 SWIFT_TREAT_WARNINGS_AS_ERRORS = YES
-SWIFT_WARNINGS_AS_ERRORS_GROUPS = ExplicitSendable StrictLanguageFeatures NoUseUnstructuredThrowingTask
+SWIFT_WARNINGS_AS_ERRORS_GROUPS = ExplicitSendable StrictLanguageFeatures NoUseUnstructuredThrowingTask UntypedThrows
 
 // --- [SWIFT]
 

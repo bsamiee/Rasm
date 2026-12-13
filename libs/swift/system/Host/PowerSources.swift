@@ -81,7 +81,7 @@ extension PowerSources.Source {
         func field<Value>(_ key: String) throws(HostError) -> Value {
             switch description[key] as? Value {
             case let value?: value
-            case nil: throw .init(subject: key, reason: description[key].map { value in .malformed(String(describing: value)) } ?? .absent)
+            case nil: throw .init(description[key].map { value in .mistyped(.powerSourceField(key), CFGetTypeID(value as CFTypeRef)) } ?? .absent(.powerSourceField(key)))
             }
         }
         let named: String = try field(kIOPSTypeKey)
@@ -101,7 +101,7 @@ extension PowerSources.Source {
             case kIOPSBatteryPowerValue where charging, kIOPSACPowerValue where charging:
                 .charging(timeToFullCharge: Self.time(kIOPSTimeToFullChargeKey, in: description), finishing: description[kIOPSIsFinishingChargeKey] as? Bool)
             case kIOPSACPowerValue: charged ? .charged : .acPower
-            default: throw .init(subject: kIOPSPowerSourceStateKey, reason: .malformed(reported))
+            default: throw .init(.unrecognized(.powerSourceField(kIOPSPowerSourceStateKey), reported))
             }
         try self.init(
             id: field(kIOPSPowerSourceIDKey), name: field(kIOPSNameKey), type: type, state: state, currentCapacity: field(kIOPSCurrentCapacityKey), maximumCapacity: field(kIOPSMaxCapacityKey),
@@ -118,15 +118,15 @@ extension PowerSources.Source {
 extension PowerSources {
     public init() throws(HostError) {
         switch unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() {
-        case nil: throw .init(subject: "IOPSCopyPowerSourcesInfo", reason: .absent)
+        case nil: throw .init(.absent(.powerSources))
         case let info?:
             switch unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] {
-            case nil: throw .init(subject: "IOPSCopyPowerSourcesList", reason: .absent)
+            case nil: throw .init(.absent(.powerSourceList))
             case let list?:
                 let descriptions = try list.map { source throws(HostError) in
                     switch unsafe IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] {
                     case let description?: description
-                    case nil: throw .init(subject: "IOPSGetPowerSourceDescription", reason: .absent)
+                    case nil: throw .init(.absent(.powerSourceDescription))
                     }
                 }
                 let adapter = unsafe IOPSCopyExternalPowerAdapterDetails()?.takeRetainedValue() as? [String: Any]
@@ -143,15 +143,15 @@ extension PowerSources {
             case kIOPSTimeRemainingUnlimited: .unlimited
             case kIOPSTimeRemainingUnknown: .unknown
             case 0..<Double(Int64.max): .estimate(.seconds(remainingSeconds))
-            default: throw .init(subject: "IOPSGetTimeRemainingEstimate", reason: .malformed(String(remainingSeconds)))
+            default: throw .init(.outOfRange(.timeRemaining, remainingSeconds))
             }
         let provider: Provider =
             switch providing {
             case .some(kIOPMACPowerKey): .acPower
             case .some(kIOPMBatteryPowerKey): .batteryPower
             case .some(kIOPMUPSPowerKey): .upsPower
-            case let other?: throw .init(subject: "IOPSGetProvidingPowerSourceType", reason: .malformed(other))
-            case nil: throw .init(subject: "IOPSGetProvidingPowerSourceType", reason: .absent)
+            case let other?: throw .init(.unrecognized(.providingSource, other))
+            case nil: throw .init(.absent(.providingSource))
             }
         let sources: [Source] = try descriptions.map(Source.init(description:)).compactMap(\.self)
         self.init(
@@ -162,7 +162,7 @@ extension PowerSources {
     public static func changes(triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable
     {
         let names = Trigger.allCases.filter { triggers.contains($0) }.map(\.notificationName)
-        let wakes = try HostError.catching(subject: names.joined(separator: ", "), as: HostError.Reason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
+        let wakes = try HostError.catching(as: { status in .notify(.powerSources, status) }) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
         return chain([()].async, wakes).map { _ in Result { () throws(HostError) in try Self() } }.removeDuplicates()
     }
 }

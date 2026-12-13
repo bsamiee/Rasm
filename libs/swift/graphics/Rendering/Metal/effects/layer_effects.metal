@@ -176,7 +176,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     metal::texture2d<float, metal::access::read> field [[texture(2)]],
     constant shader_layer_effect_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     const float4 base = source.read(gid);
     const float3 sample = field.read(gid).xyz;
     const float distance = boundary_distance(sample.x);

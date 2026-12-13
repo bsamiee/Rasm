@@ -16,8 +16,8 @@ final class FrameHistory: Sendable {
 
     var revision: UInt64 { state.withLock { $0.revision } }
 
-    func texture(_ key: String, like template: any MTLTexture, usage: MTLTextureUsage) throws(MetalPipelineError) -> any MTLTexture {
-        try state.withLock { state throws(MetalPipelineError) in
+    func texture(_ key: String, like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+        try state.withLock { state throws(RenderingError) in
             switch state.textures[key] {
             case let texture?
             where texture.width == template.width && texture.height == template.height && texture.depth == template.depth && texture.pixelFormat == template.pixelFormat
@@ -53,15 +53,15 @@ public struct Frame: Sendable {
         self.history = history
     }
 
-    public func texture(like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(MetalPipelineError) -> any MTLTexture {
+    public func texture(like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
         try Self.makeTexture(like: template ?? target, usage: usage)
     }
 
-    public func history(_ key: String, like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(MetalPipelineError) -> any MTLTexture {
+    public func history(_ key: String, like template: (any MTLTexture)? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]) throws(RenderingError) -> any MTLTexture {
         try history.texture(key, like: template ?? target, usage: usage)
     }
 
-    static func makeTexture(like template: any MTLTexture, usage: MTLTextureUsage) throws(MetalPipelineError) -> any MTLTexture {
+    static func makeTexture(like template: any MTLTexture, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor()
         descriptor.pixelFormat = template.pixelFormat
         descriptor.textureType = template.textureType
@@ -75,7 +75,7 @@ public struct Frame: Sendable {
         descriptor.usage = usage
         return switch template.device.makeTexture(descriptor: descriptor) {
         case let texture?: texture
-        case nil: throw .init(subject: "Frame", reason: .resourceCreationFailed("MTLTexture"))
+        case nil: throw .init(.unavailable(.texture(width: template.width, height: template.height)))
         }
     }
 }
@@ -273,7 +273,7 @@ public struct Pass: Sendable {
         case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
         case model(name: String, arguments: [String: Argument], dimensions: [Int: [Int]], library: Library?)
         case vector(VectorSceneData, target: any MTLTexture)
-        case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws -> Void)
+        case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
     }
 
     let operation: Operation
@@ -331,7 +331,7 @@ public struct Pass: Sendable {
     public static func vector(_ scene: VectorSceneData, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
 
     public static func encode(
-        label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit], _ body: @escaping @Sendable (inout ComputePassScope) throws -> Void
+        label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit], _ body: @escaping @Sendable (inout ComputePassScope) throws(RenderingError) -> Void
     ) -> Self {
         let usages = reads.map { PassResourceUsage(resource: $0, access: .read(stages: stages)) } + writes.map { PassResourceUsage(resource: $0, access: .write(stages: stages)) }
         return Self(.native(label: label, usages: usages, body: body))
@@ -383,9 +383,9 @@ struct ReflectedArguments: Sendable {
     }
 
     init(
-        _ reflection: [any MTLBinding], arguments: [String: Pass.Argument], stages: MTLStages, label: String, device: any MTLDevice, overriding overrides: [String: Pass.Argument]? = nil
-    ) throws(MetalPipelineError) {
-        _ = try overrides.map { overrides throws(MetalPipelineError) in try Self.validateNames(overrides, reflected: reflection, label: label) }
+        _ reflection: [any MTLBinding], arguments: [String: Pass.Argument], stages: MTLStages, device: any MTLDevice, overriding overrides: [String: Pass.Argument]? = nil
+    ) throws(RenderingError) {
+        _ = try overrides.map { overrides throws(RenderingError) in try Self.validateNames(overrides, reflected: reflection) }
         let active = reflection.filter { binding in
             switch binding.type {
             case .imageblockData, .imageblock, .objectPayload: false
@@ -402,36 +402,33 @@ struct ReflectedArguments: Sendable {
             }.map(\.index).max() ?? -1) + 1
         textures = active.lazy.filter { $0.type == .texture }.map { $0.index + Self.textureCount($0 as? any MTLTextureBinding) }.max() ?? 0
         samplers = (active.lazy.filter { binding in binding.type == .sampler }.map(\.index).max() ?? -1) + 1
-        bindings = try active.map { binding throws(MetalPipelineError) in
+        bindings = try active.map { binding throws(RenderingError) in
             switch overrides?[binding.name] ?? arguments[binding.name] {
-            case let argument?: try Self.bind(argument, to: binding, stages: stages, label: label, device: device)
-            case nil: throw .init(subject: label, reason: .invalidPassUsage("Missing argument '\(binding.name)'"))
+            case let argument?: try Self.bind(argument, to: binding, stages: stages, device: device)
+            case nil: throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
             }
         }
     }
 
-    static func validateNames(_ arguments: [String: Pass.Argument], reflected: [any MTLBinding], label: String) throws(MetalPipelineError) {
+    static func validateNames(_ arguments: [String: Pass.Argument], reflected: [any MTLBinding]) throws(RenderingError) {
         let names = Set(reflected.map(\.name))
         let unknown = arguments.keys.filter { !names.contains($0) }.sorted()
-        switch unknown {
-        case []: ()
-        default: throw .init(subject: label, reason: .invalidPassUsage("Unknown arguments: \(unknown.joined(separator: ", "))"))
-        }
+        try RenderingError.require(unknown.isEmpty, .argumentNames(unknown))
     }
 
-    static func named(_ arguments: [Pass.Binding: Pass.Argument], reflected: [any MTLBinding], label: String) throws(MetalPipelineError) -> [String: Pass.Argument] {
+    static func named(_ arguments: [Pass.Binding: Pass.Argument], reflected: [any MTLBinding]) throws(RenderingError) -> [String: Pass.Argument] {
         let bindings = reflected.compactMap { binding in Pass.Binding(binding).map { ($0, binding.name) } }
         let names = Dictionary(bindings, uniquingKeysWith: { first, _ in first })
         return Dictionary(
-            try arguments.map { slot, argument throws(MetalPipelineError) in
+            try arguments.map { slot, argument throws(RenderingError) in
                 switch names[slot] {
                 case let name?: (name, argument)
-                case nil: throw .init(subject: label, reason: .invalidPassUsage("No shader argument at \(slot)"))
+                case nil: throw .init(.unmet(.argument(slot)))
                 }
             }, uniquingKeysWith: { first, _ in first })
     }
 
-    func makeTable(in graph: inout PassGraph) throws(MetalPipelineError) -> (any MTL4ArgumentTable)? {
+    func makeTable(in graph: inout PassGraph) throws(RenderingError) -> (any MTL4ArgumentTable)? {
         switch (buffers, textures, samplers) {
         case (0, 0, 0): return nil
         default: break
@@ -439,7 +436,7 @@ struct ReflectedArguments: Sendable {
         var bufferValues = [BufferBinding](repeating: .address(0), count: buffers)
         var textureValues = [(any MTLTexture)?](repeating: nil, count: textures)
         var samplerValues = [(any MTLSamplerState)?](repeating: nil, count: samplers)
-        _ = try bindings.map { binding throws(MetalPipelineError) in
+        _ = try bindings.map { binding throws(RenderingError) in
             let index = binding.index
             switch binding.value {
             case .buffer(let buffer, let offset, _, _): bufferValues[index] = .buffer(buffer, offset: offset)
@@ -458,7 +455,7 @@ struct ReflectedArguments: Sendable {
         return try graph.argumentTable(buffers: bufferValues, textures: textureValues, samplers: samplerValues)
     }
 
-    private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, label: String, device: any MTLDevice) throws(MetalPipelineError) -> Binding {
+    private static func bind(_ argument: Pass.Argument, to binding: any MTLBinding, stages: MTLStages, device: any MTLDevice) throws(RenderingError) -> Binding {
         let bufferBinding = binding as? any MTLBufferBinding
         let alignment = max(bufferBinding?.bufferAlignment ?? 1, 1)
         let requiredBytes = bufferBinding?.bufferDataSize ?? 0
@@ -485,7 +482,7 @@ struct ReflectedArguments: Sendable {
                 (stages == .dispatch || stages == .object) && length >= max((binding as? any MTLThreadgroupBinding)?.threadgroupMemoryDataSize ?? 0, 1) && length <= device.maxThreadgroupMemoryLength
             default: false
             }
-        try PassGraph.require(valid, subject: label, message: "Incompatible argument '\(binding.name)' at binding \(binding.index)")
+        try RenderingError.require(valid, .binding(name: binding.name, index: binding.index))
         let references = argument.references
         let inlineBytes: [UInt8]? =
             switch argument {
@@ -495,15 +492,15 @@ struct ReflectedArguments: Sendable {
         let layout = binding.type == .buffer ? Self.references(in: bufferBinding, bytes: inlineBytes) : []
         switch layout {
         case _ where layout.contains(.allocations) && references.accesses?.isEmpty != false:
-            throw .init(subject: label, reason: .invalidPassUsage("Argument '\(binding.name)' requires a declaration of its indirect allocations"))
+            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
         case _ where layout.contains(.samplers) && references.samplers.isEmpty:
-            throw .init(subject: label, reason: .invalidPassUsage("Argument '\(binding.name)' requires a declaration of its indirect samplers"))
+            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
         case _ where layout.contains(.unreflected) && references.accesses == nil && references.samplers.isEmpty:
-            throw .init(subject: label, reason: .invalidPassUsage("Argument '\(binding.name)' requires buffer type reflection or an explicit declaration of its indirect resources"))
+            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
         case _ where binding.type == .instanceAccelerationStructure && references.accesses == nil:
-            throw .init(subject: label, reason: .invalidPassUsage("Instance acceleration structure '\(binding.name)' requires a declaration of its referenced allocations"))
+            throw .init(.unmet(.binding(name: binding.name, index: binding.index)))
         case _ where references.samplers.contains(where: { $0.device !== device }):
-            throw .init(subject: label, reason: .invalidPassUsage("Indirect sampler for argument '\(binding.name)' belongs to another Metal device"))
+            throw .init(.unmet(.sameDevice))
         default: ()
         }
         let access: ResourceAccess =
@@ -514,7 +511,7 @@ struct ReflectedArguments: Sendable {
             @unknown default: .readWrite(stages: stages)
             }
         let direct = argument.allocations.map { PassResourceUsage(resource: $0, access: access) }
-        let referenced = try (references.accesses ?? []).map { entry throws(MetalPipelineError) in
+        let referenced = try (references.accesses ?? []).map { entry throws(RenderingError) in
             let resource = entry.resource
             switch resource.owningDevice {
             case let owner? where owner === device:
@@ -527,11 +524,11 @@ struct ReflectedArguments: Sendable {
                 let textureUsage: MTLTextureUsage = [narrowed.readStages.isEmpty ? [] : .shaderRead, narrowed.writeStages.isEmpty ? [] : .shaderWrite]
                 switch resource as? any MTLTexture {
                 case let texture? where !Self.canBind(texture, for: textureUsage):
-                    throw .init(subject: label, reason: .invalidPassUsage("Incompatible indirect texture for argument '\(binding.name)'"))
+                    throw .init(.unmet(.textureUsage(textureUsage)))
                 default: ()
                 }
                 return PassResourceUsage(resource: resource, access: narrowed)
-            default: throw .init(subject: label, reason: .invalidPassUsage("Indirect argument '\(binding.name)' references resources outside the rendering device"))
+            default: throw .init(.unmet(.sameDevice))
             }
         }
         let value: Pass.Argument =

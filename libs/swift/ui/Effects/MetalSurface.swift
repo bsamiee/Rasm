@@ -18,15 +18,15 @@ public enum MetalSurfaceRenderThread: Sendable {
 public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {} }
 
 public enum MetalSurfaceScheduling<State: Equatable & Sendable>: Sendable {
-    case mainDisplayLink(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
-    case onDemand(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
-    case reflected(bundle: Bundle?, passes: @MainActor @Sendable (Frame) throws(MetalPipelineError) -> [Pass])
-    case onDemandPasses(state: State, bundle: Bundle?, revision: UInt64? = nil, passes: @MainActor @Sendable (Frame, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> [Pass])
+    case mainDisplayLink(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void)
+    case onDemand(encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void)
+    case reflected(bundle: Bundle?, passes: @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass])
+    case onDemandPasses(state: State, bundle: Bundle?, revision: UInt64? = nil, passes: @MainActor @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
     case dedicatedThread(
         stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State,
-        encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
+        encoder: @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
     case dedicatedPasses(
-        stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State, bundle: Bundle?, passes: @Sendable (Frame, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> [Pass])
+        stackSize: Int = MetalSurfaceRenderThread.defaultStackSize, state: State, bundle: Bundle?, passes: @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -227,16 +227,16 @@ private struct SurfaceTick: Sendable {
     var extent: CGSize { CGSize(width: drawable.texture.width, height: drawable.texture.height) }
     var gpuTime: TimeInterval { presentation - deadline }
 
-    func validate() throws(MetalPipelineError) {
+    func validate() throws(RenderingError) {
         switch deadline - CACurrentMediaTime() {
         case 0... where !Task.isCancelled: ()
-        default: throw .init(subject: "Effects.MetalSurface", reason: .cancelled)
+        default: throw .init(.cancelled)
         }
     }
 
-    func clear(on ring: FrameRing, validate: () throws(MetalPipelineError) -> Void, observePresentation: () -> Void) throws(MetalPipelineError) -> GPUSubmission? {
+    func clear(on ring: FrameRing, validate: () throws(RenderingError) -> Void, observePresentation: () -> Void) throws(RenderingError) -> GPUSubmission? {
         let label = "Clear drawable"
-        return try ring.trySubmit(drawable: { drawable }, label: label) { graph throws(MetalPipelineError) in
+        return try ring.trySubmit(drawable: { drawable }, label: label) { graph throws(RenderingError) in
             try validate()
             let descriptor = MTL4RenderPassDescriptor()
             descriptor.colorAttachments[0].texture = drawable.texture
@@ -296,8 +296,8 @@ private final class SurfacePresentationRequests: Sendable {
 
 private struct BackgroundRenderSnapshot<State: Equatable & Sendable>: Sendable {
     enum Program: Sendable {
-        case direct(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void)
-        case passes(Renderer, Bundle?, @Sendable (Frame, State, EffectContext, EffectBudget) throws(MetalPipelineError) -> [Pass])
+        case direct(@Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, State, EffectContext, EffectBudget) throws(RenderingError) -> Void)
+        case passes(Renderer, Bundle?, @Sendable (Frame, State, EffectContext, EffectBudget) throws(RenderingError) -> [Pass])
     }
 
     var state: State
@@ -340,7 +340,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
 
     private let circuitBreaker: Mutex<GPUCircuitBreaker>
     private let lifecycle: Mutex<Lifecycle>
-    private let failures = Mutex<(error: MetalPipelineError?, recovering: Bool)>((nil, false))
+    private let failures = Mutex<(error: RenderingError?, recovering: Bool)>((nil, false))
 
     init(snapshot: BackgroundRenderSnapshot<State>, frameRing: FrameRing, requests: SurfacePresentationRequests) {
         self.frameRing = frameRing
@@ -353,7 +353,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     func updateBudget(_ seconds: TimeInterval) { circuitBreaker.withLock { $0 = GPUCircuitBreaker(frameBudgetSeconds: seconds) } }
 
     var currentCircuitBreaker: GPUCircuitBreaker { circuitBreaker.withLock { $0 } }
-    var lastError: MetalPipelineError? { failures.withLock { $0.error } }
+    var lastError: RenderingError? { failures.withLock { $0.error } }
 
     func update(_ snapshot: BackgroundRenderSnapshot<State>) -> Bool {
         let (outdated, needsFrame) = lifecycle.withLock { current in
@@ -392,15 +392,15 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         where active.isActive && size == tick.extent && room && clock.admits(tick, configuration: active.configuration) && !failures.withLock(\.recovering)
             && reservePreparation(generation, paused: active.budget.isPaused):
             let (nextClock, context) = clock.advancing(to: tick, context: active.context, configuration: active.configuration, budget: active.budget)
-            do throws(MetalPipelineError) {
+            do throws(RenderingError) {
                 try tick.validate()
                 switch active.program {
                 case .direct(let encode):
                     defer { finishPreparation(generation) }
-                    let ticket = try frameRing.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface.Dedicated") { graph throws(MetalPipelineError) in
+                    let ticket = try frameRing.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface.Dedicated") { graph throws(RenderingError) in
                         try validate(tick, generation: generation)
                         let encoding = EffectLibrary.$prepared.withValue(active.preparedLibrary) {
-                            Result { () throws(MetalPipelineError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
+                            Result { () throws(RenderingError) in try encode(&graph, tick.drawable, tick.extent, tick.presentation, active.state, context, active.budget) }
                         }
                         try encoding.get()
                         try validate(tick, generation: generation)
@@ -434,7 +434,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
 
     private func submit(
         _ passes: [Pass], using renderer: Renderer, bundle: Bundle?, tick: SurfaceTick, active: BackgroundRenderSnapshot<State>, clock: SurfaceRenderClock, generation: UInt64, revision: UInt64
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         switch (passes.first, active.configuration.emptyFrame) {
         case (nil, .skip):
             lifecycle.withLock { current in
@@ -447,7 +447,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             }
         case (nil, .clear):
             let ticket = try tick.clear(
-                on: frameRing, validate: { () throws(MetalPipelineError) in try validate(tick, generation: generation) },
+                on: frameRing, validate: { () throws(RenderingError) in try validate(tick, generation: generation) },
                 observePresentation: { active.observePresentation?(active.state, tick.drawable) })
             commit(ticket, clock: clock, generation: generation, revision: revision, tick: tick)
             finishPreparation(generation)
@@ -457,15 +457,15 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 case generation:
                     current.preparation = Task { [weak self, frameRing] in
                         defer { self?.finishPreparation(generation) }
-                        do throws(MetalPipelineError) {
+                        do throws(RenderingError) {
                             active.observePresentation?(active.state, tick.drawable)
                             let usesTransaction = active.configuration.presentsWithTransaction
                             let ticket = try await renderer.submit(
                                 passes, on: frameRing, bundle: bundle, drawable: tick.drawable, presentation: usesTransaction ? .manual : .immediate, label: "Effects.MetalSurface.Dedicated",
-                                validate: { [weak self] () throws(MetalPipelineError) in
+                                validate: { [weak self] () throws(RenderingError) in
                                     switch self {
                                     case let owner?: try owner.validate(tick, generation: generation)
-                                    case nil: throw .init(subject: "Effects.MetalSurface.Dedicated", reason: .cancelled)
+                                    case nil: throw .init(.cancelled)
                                     }
                                 })
                             let scheduled: Bool
@@ -487,11 +487,11 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         }
     }
 
-    private func validate(_ tick: SurfaceTick, generation: UInt64) throws(MetalPipelineError) {
+    private func validate(_ tick: SurfaceTick, generation: UInt64) throws(RenderingError) {
         let admitted = lifecycle.withLock { current in current.generation == generation && requests.needsFrame(for: current.snapshot.configuration.presentation) }
         switch admitted {
         case true: try tick.validate()
-        case false: throw .init(subject: "Effects.MetalSurface.Dedicated", reason: .cancelled)
+        case false: throw .init(.cancelled)
         }
     }
 
@@ -520,14 +520,14 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 }
             }
             Task { [weak self] in
-                let result = await Result { () async throws(MetalPipelineError) in try await ticket.completion() }
+                let result = await Result { () async throws(RenderingError) in try await ticket.completion() }
                 self?.finish(result, generation: generation, revision: revision, available: available)
             }
         case nil: break
         }
     }
 
-    private func finish(_ result: Result<GPUCommitMetrics, MetalPipelineError>, generation: UInt64, revision: UInt64, available: TimeInterval) {
+    private func finish(_ result: Result<GPUCommitMetrics, RenderingError>, generation: UInt64, revision: UInt64, available: TimeInterval) {
         let activeGeneration = lifecycle.withLock { current in
             switch (current.generation, current.staticFrame?.revision, result) {
             case (generation, .some(revision), .success): current.staticFrame = (revision, .finished)
@@ -545,7 +545,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         }
     }
 
-    private func recordFailure(_ error: MetalPipelineError, budget: TimeInterval) {
+    private func recordFailure(_ error: RenderingError, budget: TimeInterval) {
         switch error.reason {
         case .cancelled: break
         default:
@@ -563,7 +563,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             case let ring?:
                 Task { [self] in
                     defer { failures.withLock { $0.recovering = false } }
-                    do throws(MetalPipelineError) {
+                    do throws(RenderingError) {
                         try await ring.recoverFromFault()
                         circuitBreaker.withLock { $0.reset() }
                     } catch { failures.withLock { $0.error = error } }
@@ -648,7 +648,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private enum Preparation {
         case pending(Task<Void, Never>)
         case ready(renderer: Renderer, library: PipelineLibrary?)
-        case failed(MetalPipelineError)
+        case failed(RenderingError)
     }
 
     // --- [STATE]
@@ -672,12 +672,12 @@ private final class DedicatedDisplayLinkRunner: Thread {
     private var recovery: Task<Void, Never>?
     private var circuitBreaker: GPUCircuitBreaker
     private var lastSubmittedSize: CGSize = .zero
-    private var pipelineError: MetalPipelineError?
+    private var pipelineError: RenderingError?
     private var presentationGeneration: UInt64 = 0
     private var lastPresentation: (order: (CFTimeInterval, Int), state: State)?
     fileprivate var onPresentation: (@MainActor @Sendable (State?) -> Void)?
     public private(set) var metalLayer: CAMetalLayer?
-    public var lastPipelineError: MetalPipelineError? {
+    public var lastPipelineError: RenderingError? {
         switch dedicated {
         case let active?: active.delegate.lastError
         case nil:
@@ -909,13 +909,13 @@ private final class DedicatedDisplayLinkRunner: Thread {
             case .display: break
             }
             let (nextClock, context) = clock.advancing(to: tick, context: drawableContext, configuration: configuration, budget: budget)
-            do throws(MetalPipelineError) {
+            do throws(RenderingError) {
                 try tick.validate()
                 switch (scheduling, prepared?.renderer) {
                 case (.mainDisplayLink(let encoder), _), (.onDemand(let encoder), _):
-                    let ticket = try ring.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface") { graph throws(MetalPipelineError) in
+                    let ticket = try ring.trySubmit(drawable: { tick.drawable }, label: "Effects.MetalSurface") { graph throws(RenderingError) in
                         let encoding = EffectLibrary.$prepared.withValue(prepared?.library) {
-                            Result { () throws(MetalPipelineError) in try encoder(&graph, tick.drawable, tick.extent, tick.presentation, context, budget) }
+                            Result { () throws(RenderingError) in try encoder(&graph, tick.drawable, tick.extent, tick.presentation, context, budget) }
                         }
                         try encoding.get()
                         try tick.validate()
@@ -954,14 +954,14 @@ private final class DedicatedDisplayLinkRunner: Thread {
         configureLayer()
         switch drawableLayer.device {
         case let device?:
-            do throws(MetalPipelineError) {
+            do throws(RenderingError) {
                 let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: "Effects.MetalSurface")
                 try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
                 layer?.addSublayer(drawableLayer)
                 frameRing = ring
                 pipelineError = nil
             } catch { pipelineError = error }
-        case nil: pipelineError = .init(subject: "Effects.MetalSurface", reason: .metal4Unsupported)
+        case nil: pipelineError = .init(.metal4Unsupported)
         }
     }
 
@@ -1047,7 +1047,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             let pipelines = pipelines
             preparation = .pending(
                 Task { @MainActor [weak self, device = ring.device] in
-                    let result = await Result { () async throws(MetalPipelineError) in try await EffectLibrary.prepare(pipelines, device: device, format: format) }
+                    let result = await Result { () async throws(RenderingError) in try await EffectLibrary.prepare(pipelines, device: device, format: format) }
                     switch (self, Task.isCancelled, result) {
                     case (let surface?, false, .success(let prepared)):
                         surface.preparation = .ready(renderer: prepared.renderer, library: prepared.library)
@@ -1189,7 +1189,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
 
     // --- [SUBMISSION]
 
-    private func submit(_ passes: [Pass], using renderer: Renderer, bundle: Bundle?, tick: SurfaceTick, on ring: FrameRing, clock: SurfaceRenderClock, state: State? = nil) throws(MetalPipelineError) {
+    private func submit(_ passes: [Pass], using renderer: Renderer, bundle: Bundle?, tick: SurfaceTick, on ring: FrameRing, clock: SurfaceRenderClock, state: State? = nil) throws(RenderingError) {
         let presentation = configuration.presentation
         let observe: () -> Void = { [self] in
             switch state {
@@ -1206,7 +1206,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             let generation = generation
             observe()
             reflectedSubmission = Task { @MainActor [weak self] in
-                let result = await Result { () async throws(MetalPipelineError) in
+                let result = await Result { () async throws(RenderingError) in
                     try await renderer.submit(passes, on: ring, bundle: bundle, drawable: tick.drawable, label: "Effects.MetalSurface", validate: tick.validate)
                 }
                 switch self {
@@ -1232,7 +1232,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             self.clock = clock
             let generation = generation
             Task { @MainActor [weak self] in
-                let result = await Result { () async throws(MetalPipelineError) in try await ticket.completion() }
+                let result = await Result { () async throws(RenderingError) in try await ticket.completion() }
                 switch self {
                 case let surface? where surface.frameRing === ring:
                     switch result {
@@ -1253,7 +1253,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         }
     }
 
-    private func recordSubmissionFailure(_ error: MetalPipelineError, on ring: FrameRing) {
+    private func recordSubmissionFailure(_ error: RenderingError, on ring: FrameRing) {
         switch error.reason {
         case .cancelled:
             pendingRedraw = mainCadence == .demand
@@ -1262,7 +1262,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
         }
     }
 
-    private func recordResult(_ result: Result<GPUCommitMetrics, MetalPipelineError>, on ring: FrameRing, available: TimeInterval? = nil) {
+    private func recordResult(_ result: Result<GPUCommitMetrics, RenderingError>, on ring: FrameRing, available: TimeInterval? = nil) {
         switch result {
         case .success(let metrics):
             pipelineError = nil
@@ -1274,7 +1274,7 @@ private final class DedicatedDisplayLinkRunner: Thread {
             case (.some, nil):
                 let generation = generation
                 recovery = Task { @MainActor [weak self] in
-                    let result = await Result { () async throws(MetalPipelineError) in try await ring.recoverFromFault() }
+                    let result = await Result { () async throws(RenderingError) in try await ring.recoverFromFault() }
                     switch self {
                     case let surface? where surface.generation == generation:
                         surface.recovery = nil
@@ -1297,12 +1297,12 @@ private final class DedicatedDisplayLinkRunner: Thread {
 extension MetalSurfaceView where State == EmptySurfaceState {
     public convenience init(
         configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), context: EffectContext = .idle, budget: EffectBudget = .full, renderActivity: RenderActivity = .active,
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
     ) { self.init(scheduling: .mainDisplayLink(encoder: encoder), configuration: configuration, context: context, budget: budget, renderActivity: renderActivity) }
 
     public func update(
         configuration: MetalSurfaceConfiguration, context: EffectContext, budget: EffectBudget, renderActivity: RenderActivity,
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
     ) { update(configuration: configuration, context: context, budget: budget, renderActivity: renderActivity, scheduling: .mainDisplayLink(encoder: encoder)) }
 }
 
@@ -1348,11 +1348,11 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
 
 extension MetalSurface where State == EmptySurfaceState {
     public init(
-        bundle: Bundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), @PassBuilder passes: @escaping @MainActor @Sendable (Frame) throws(MetalPipelineError) -> [Pass]
+        bundle: Bundle? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), @PassBuilder passes: @escaping @MainActor @Sendable (Frame) throws(RenderingError) -> [Pass]
     ) { self.init(scheduling: .reflected(bundle: bundle, passes: passes), configuration: configuration) }
 
     public init(
         configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
-        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(MetalPipelineError) -> Void
+        encoder: @escaping @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void
     ) { self.init(scheduling: .mainDisplayLink(encoder: encoder), configuration: configuration) }
 }

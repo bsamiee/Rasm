@@ -245,10 +245,7 @@ static inline auto glyph_field_sample(const texture2d<float> image, const float2
     const float2 at = crop.xy + (float2(gid) + 0.5F) * scale;
     const float px = max(scale.x, scale.y);
     const auto sample = [&](const float2 place) { return glyph_field_sample(field, place, crop) - geometry.x; };
-    const auto normal = [&](const float2 place) {
-        const float2 step = float2(px, 0.0F);
-        return float2(sample(place + step.xy) - sample(place - step.xy), sample(place + step.yx) - sample(place - step.yx)) / (2.0F * px);
-    };
+    const auto normal = [&](const float2 place) { return central_difference(sample, place, px) / (2.0F * px); };
     const float distance = sample(at);
     const float base = sdf_aa_fill(distance, px);
     const auto decoration = [&]() {

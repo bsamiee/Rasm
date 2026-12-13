@@ -34,25 +34,19 @@ private struct SampleError: ModuleError, Equatable {
         #endif
     }
 
-    let subject: String
     let reason: Reason
     let recoverySuggestion: String?
 
-    init(subject: String, reason: Reason, recoverySuggestion: String? = nil) {
-        self.subject = subject
-        self.reason = reason
-        self.recoverySuggestion = recoverySuggestion
-    }
+    init(_ reason: Reason, recoverySuggestion: String? = nil) { (self.reason, self.recoverySuggestion) = (reason, recoverySuggestion) }
 }
 
 private struct CustomOverrideError: ModuleError, Equatable {
     @ErrorReason enum Reason { case denied(Int) }
 
-    let subject: String
     let reason: Reason
     let overrideText: String
 
-    var customMessage: String? { overrideText }
+    var errorDescription: String? { overrideText }
 }
 
 @ErrorReason private enum TuplePayloadReason: Equatable {
@@ -65,10 +59,7 @@ private struct CustomOverrideError: ModuleError, Equatable {
     }
 }
 
-private struct TuplePayloadError: ModuleError, Equatable {
-    let subject: String
-    let reason: TuplePayloadReason
-}
+private struct TuplePayloadError: ModuleError, Equatable { let reason: TuplePayloadReason }
 
 @ErrorReason private enum PhantomGenericReason<Tag> { case empty }
 
@@ -97,7 +88,6 @@ package extension PackageExtensionReasonHost { @ErrorReason enum Nested { case p
 @MainActor private struct IsolatedError: ModuleError, Equatable {
     @ErrorReason enum Reason { case denied(String) }
 
-    let subject: String
     let reason: Reason
 }
 
@@ -118,14 +108,14 @@ private final class CountingFact: ErrorFactFormattable, Equatable, Sendable {
 }
 
 private struct SampledError: DomainError {
-    let subject: String
     let reason: CountingError.Reason
+
+    init(_ reason: CountingError.Reason) { self.reason = reason }
 }
 
 private struct CountingError: ModuleError, Equatable {
     @ErrorReason(tag: "CounterError") enum Reason { case sampled(CountingFact) }
 
-    let subject: String
     let reason: Reason
 }
 
@@ -136,9 +126,9 @@ private struct PlainLocalizedFailure: LocalizedError, Equatable { var errorDescr
         case refused(PlainLocalizedFailure)
         case missing
 
-        func recoverySuggestion(for subject: String) -> String? {
+        var recoverySuggestion: String? {
             switch self {
-            case .refused: "Retry \(subject)"
+            case .refused: "Retry"
             case .missing: nil
             }
         }
@@ -198,11 +188,11 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
         let waitedWithOptional = SampleError.Reason.waited(.milliseconds(250), optional: 7)
         expectNoDifference(waitedWithOptional.wireCase.values, ["250ms", "7"])
 
-        let pairWithError = SampleError(subject: "step", reason: .pairWithError("a", PlainLocalizedFailure()))
+        let pairWithError = SampleError(.pairWithError("a", PlainLocalizedFailure()))
         expectNoDifference(pairWithError.reason.wireCase.values, ["a", "localized failure"])
         expectNoDifference(pairWithError.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, PlainLocalizedFailure())
 
-        let tupleError = TuplePayloadError(subject: "step", reason: .grouped(("a", PlainLocalizedFailure())))
+        let tupleError = TuplePayloadError(reason: .grouped(("a", PlainLocalizedFailure())))
         expectNoDifference(tupleError.reason.wireCase.values, ["a", "localized failure"])
         expectNoDifference(tupleError.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, PlainLocalizedFailure())
 
@@ -230,45 +220,44 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
         let topIsolated = await MainActor.run { TopLevelIsolatedReason.denied("policy") }
         expectNoDifference(topIsolated.wireCase.values, ["policy"])
 
-        let isolated = IsolatedError(subject: "window", reason: .denied("accessibility"))
+        let isolated = IsolatedError(reason: .denied("accessibility"))
         expectNoDifference(isolated.reason.wireCase.values, ["accessibility"])
-        expectNoDifference(isolated.errorDescription, "window denied accessibility")
+        expectNoDifference(isolated.errorDescription, "denied accessibility")
     }
 
     @Test func encodesModuleErrorsHonoringOverridesAndEvaluatingReasonOnce() throws {
-        let error = SampleError(subject: "session", reason: .pair(3, "items"), recoverySuggestion: "Unlock screen")
+        let error = SampleError(.pair(3, "items"), recoverySuggestion: "Unlock screen")
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let json = String(decoding: try encoder.encode(error), as: UTF8.self)
-        expectNoDifference(json, #"{"_tag":"SampleError","message":"session pair 3, items","reason":"pair","recoverySuggestion":"Unlock screen","subject":"session","values":["3","items"]}"#)
+        expectNoDifference(json, #"{"_tag":"SampleError","message":"pair 3, items","reason":"pair","recoverySuggestion":"Unlock screen","values":["3","items"]}"#)
 
-        let overridden = CustomOverrideError(subject: "account", reason: .denied(403), overrideText: "Custom account refusal")
+        let overridden = CustomOverrideError(reason: .denied(403), overrideText: "Custom account refusal")
         expectNoDifference(overridden.errorDescription, "Custom account refusal")
         let overriddenJson = String(decoding: try encoder.encode(overridden), as: UTF8.self)
-        expectNoDifference(overriddenJson, #"{"_tag":"CustomOverrideError","message":"Custom account refusal","reason":"denied","subject":"account","values":["403"]}"#)
+        expectNoDifference(overriddenJson, #"{"_tag":"CustomOverrideError","message":"denied 403","reason":"denied","values":["403"]}"#)
 
-        let counting = CountingError(subject: "probe", reason: .sampled(CountingFact()))
+        let counting = CountingError(reason: .sampled(CountingFact()))
         let countingJson = String(decoding: try encoder.encode(counting), as: UTF8.self)
-        expectNoDifference(countingJson, #"{"_tag":"CountingError","message":"probe sampled call-1","reason":"sampled","subject":"probe","values":["call-1"]}"#)
+        expectNoDifference(countingJson, #"{"_tag":"CounterError","message":"sampled call-1","reason":"sampled","values":["call-1"]}"#)
     }
 
-    @Test func domainErrorDerivesTagAndSubjectSpecificRecoveryAndPreservesUnderlyingCause() throws {
+    @Test func domainErrorDerivesTagAndReasonRecoveryAndPreservesUnderlyingCause() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let cause = PlainLocalizedFailure()
-        let error = RecoveryError(subject: "session", reason: RecoveryError.Reason.refused(cause))
+        let error = RecoveryError(.refused(cause))
         expectNoDifference(RecoveryError.errorTag, "RecoveryError")
         expectNoDifference((error as NSError).domain, "RecoveryError")
-        expectNoDifference(error.recoverySuggestion, "Retry session")
+        expectNoDifference(error.recoverySuggestion, "Retry")
         expectNoDifference(error.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, cause)
-        expectNoDifference(formatErrorFact(error), "session refused localized failure")
+        expectNoDifference(formatErrorFact(error), "refused localized failure")
         expectNoDifference(
             String(decoding: try encoder.encode(error), as: UTF8.self),
-            #"{"_tag":"RecoveryError","cause":{"message":"localized failure","name":"\#((cause as NSError).domain)"},"message":"session refused localized failure","reason":"refused","recoverySuggestion":"Retry session","subject":"session","values":["localized failure"]}"#
+            #"{"_tag":"RecoveryError","cause":{"message":"localized failure","name":"\#((cause as NSError).domain)"},"message":"refused localized failure","reason":"refused","recoverySuggestion":"Retry","values":["localized failure"]}"#
         )
-        expectNoDifference(RecoveryError(subject: "account", reason: RecoveryError.Reason.refused(cause)).recoverySuggestion, "Retry account")
-        let missing = RecoveryError(subject: "session", reason: RecoveryError.Reason.missing)
-        expectNoDifference(String(decoding: try encoder.encode(missing), as: UTF8.self), #"{"_tag":"RecoveryError","message":"session missing","reason":"missing","subject":"session","values":[]}"#)
+        let missing = RecoveryError(.missing)
+        expectNoDifference(String(decoding: try encoder.encode(missing), as: UTF8.self), #"{"_tag":"RecoveryError","message":"missing","reason":"missing","values":[]}"#)
         expectNoDifference(UnconstrainedGenericReason<Int>.errorTag, "UnconstrainedGenericError")
         expectNoDifference(SampleError.Reason.errorTag, "SampleError")
     }
@@ -276,9 +265,9 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
     @Test func domainErrorHonorsExplicitTagAndEvaluatesReasonOnce() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let error = SampledError(subject: "probe", reason: .sampled(CountingFact()))
+        let error = SampledError(.sampled(CountingFact()))
         expectNoDifference(
-            String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"CounterError","message":"probe sampled call-1","reason":"sampled","subject":"probe","values":["call-1"]}"#)
+            String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"CounterError","message":"sampled call-1","reason":"sampled","values":["call-1"]}"#)
     }
 
     @Test func formatsFactsDeterministicallyAcrossContainersTuplesEnumsAndErrors() {
@@ -300,10 +289,10 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
 
         let search = SearchError(subject: "target", reason: .missing, query: "x", candidates: [])
         expectNoDifference(formatErrorFact(search), "No target matching x")
-        let aggregate = AggregateError(first: SampleError(subject: "a", reason: .notOnConsole), remaining: [SampleError(subject: "b", reason: .notOnConsole)])
-        expectNoDifference(formatErrorFact(aggregate), "a not on console\nb not on console")
+        let aggregate = AggregateError(first: SampleError(.notOnConsole), remaining: [SampleError(.missingASCII)])
+        expectNoDifference(formatErrorFact(aggregate), "not on console\nmissing ascii")
         expectNoDifference(formatErrorFact(SampleError.Reason.notOnConsole), "not on console")
-        expectNoDifference(formatErrorFact(SampleError(subject: "host", reason: .notOnConsole)), "host not on console")
+        expectNoDifference(formatErrorFact(SampleError(.notOnConsole)), "not on console")
     }
 
     @Test func derivesMachStatusDescriptionsFromCodes() {

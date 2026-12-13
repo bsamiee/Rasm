@@ -16,11 +16,6 @@ constexpr sampler nearest_pixel(coord::pixel, address::clamp_to_edge, filter::ne
 
 // --- [GEOMETRY]
 
-template <typename Texture>
-static inline auto dimensions(const Texture image) -> float2 {
-    return float2(image.get_width(), image.get_height());
-}
-
 static inline auto relief_gradient(const texture2d<float, access::sample> relief, const float2 p, const bool normal) -> float2 {
     const auto height = [&](const float2 at) { return relief.sample(linear_pixel, at).r; };
     return normal ? relief.sample(linear_pixel, p).rg * 2.0F - 1.0F : 0.5F * central_difference(height, p, 1.0F);
@@ -155,7 +150,7 @@ template <typename Depth>
     const uint2 id [[thread_position_in_grid]]) {
     const float weight = settings[5].x;
     const float4 base = standard.read(id);
-    const float3 gain_value = gain.sample(linear_uv, viewport::sample_position(id) / dimensions(output)).rgb;
+    const float3 gain_value = gain.sample(linear_uv, viewport::sample_position(id) / float2(viewport::extent(output))).rgb;
     const float3 sample = settings[5].y > 0.0F ? float3(gain_value.r) : gain_value;
     output.write(weight > 0.0F ? gain_applied(base, sample, gain_map(settings), weight) : base, id);
 }
@@ -164,7 +159,7 @@ template <typename Depth>
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     const constant float4* const settings [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float2 size = dimensions(output);
+    const float2 size = float2(viewport::extent(output));
     output.write(leaked(source.read(id), viewport::sample_position(id) / size, size.x / size.y, settings[0], settings[1], as_type<uint>(settings[2].x)), id);
 }
 
@@ -283,7 +278,8 @@ template <typename Depth>
                 return float(sampled.w > 0.0F) * occlusion * coverage * (1.0F - abs(2.0F * t - 1.0F) * 0.5F);
             };
             const float weight = viewport::inside(p, viewport::extent(output)) ? tap() : 0.0F;
-            return step + 1U < count ? self(self, color + source.sample(linear_pixel, p) * weight, total + weight, step + 1U) : (color + source.sample(linear_pixel, p) * weight) / (total + weight);
+            const float4 gathered = color + source.sample(linear_pixel, p) * weight;
+            return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
         };
         return accumulated(accumulated, original, 1.0F, 0U);
     };

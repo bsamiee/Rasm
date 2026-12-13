@@ -14,11 +14,13 @@ static inline auto interface_region(const float2 point, const float4 rectangle, 
     return metal::all(rectangle.zw > 0.0F) ? sdf_shape_distance(point - (rectangle.xy + 0.5F * rectangle.zw), 0.5F * rectangle.zw, radii, true) : INFINITY;
 }
 
+static inline auto interface_words(const device float* const fields, const uint slot) -> float4 {
+    const uint base = slot * 4U;
+    return float4(fields[base], fields[base + 1U], fields[base + 2U], fields[base + 3U]);
+}
+
 static inline auto interface_region(const float2 point, const device float* const fields, const uint index) -> float {
-    const uint base = index * 8U;
-    const float4 rectangle = float4(fields[base], fields[base + 1U], fields[base + 2U], fields[base + 3U]);
-    const float4 radii = float4(fields[base + 4U], fields[base + 5U], fields[base + 6U], fields[base + 7U]);
-    return interface_region(point, rectangle, radii);
+    return interface_region(point, interface_words(fields, 2U * index), interface_words(fields, 2U * index + 1U));
 }
 
 template <typename T, typename Step>
@@ -59,10 +61,8 @@ static inline auto interface_control_body(const float2 point, const shader_inter
     const float reach = u.parameters.x;
     const float pixel = u.parameters.w;
     const float nearest = interface_regions(regions, 1e10F, [&](const uint index, const float held) {
-        const uint base = index * 8U;
-        const float2 origin = float2(fields[base], fields[base + 1U]);
-        const float2 extent = float2(fields[base + 2U], fields[base + 3U]);
-        const float2 outside = metal::max(metal::max(origin - point, point - origin - extent), 0.0F);
+        const float4 rectangle = interface_words(fields, 2U * index);
+        const float2 outside = metal::max(metal::max(rectangle.xy - point, point - rectangle.xy - rectangle.zw), 0.0F);
         return metal::max(outside.x, outside.y) <= metal::max(0.0F, held) + 8.0F * reach ? metal::min(held, interface_region(point, fields, index)) : held;
     });
     const auto merge = [&] {
@@ -126,12 +126,9 @@ static inline auto interface_control_body(const float2 point, const shader_inter
     const bool encoded = working.encoded;
     const auto material = [&](const uint index, const float distance, const float2 gradient) {
         const float2 local = at - bounds.xy;
-        const uint offset = index * 8U;
-        const float2 origin = float2(fields[offset], fields[offset + 1U]);
-        const float2 extent = float2(fields[offset + 2U], fields[offset + 3U]);
-        const float2 limited = metal::clamp(local, origin, origin + extent);
+        const float4 rectangle = interface_words(fields, 2U * index);
         const float2 normal = gradient * metal::rsqrt(metal::max(1e-5F, metal::dot(gradient, gradient)));
-        const float2 anchor = distance > 0.0F ? metal::clamp(local - normal * (distance + u.parameters.w), origin, origin + extent) : limited;
+        const float2 anchor = metal::clamp(distance > 0.0F ? local - normal * (distance + u.parameters.w) : local, rectangle.xy, rectangle.xy + rectangle.zw);
         const float2 reachable = local + metal::clamp(anchor - local, -u.parameters.z, u.parameters.z);
         return pair_linearize(float4(layer.sample(bounds.xy + metal::clamp(reachable, float2(0.0F), bounds.zw))), encoded);
     };

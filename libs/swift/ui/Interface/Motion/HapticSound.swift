@@ -110,15 +110,15 @@ public actor SoundEffectPlayer {
         buffers = maximumCacheCount > 0 ? BoundedCache(capacity: maximumCacheCount) : nil
     }
 
-    public func preload(_ source: SoundSource) throws { _ = try loadBuffer(for: source) }
+    public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
 
-    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0) async throws {
-        try Task.checkCancellation()
+    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0) async throws(InterfaceError) {
+        try InterfaceError.checkCancellation()
         let buffer = try loadBuffer(for: source)
         let index = try acquireVoice(for: buffer.format)
         let node = voices[index].node
-        try (engine.isRunning ? nil : engine)?.start()
-        try Task.checkCancellation()
+        try Self.driving { try (engine.isRunning ? nil : engine)?.start() }
+        try InterfaceError.checkCancellation()
         playbackSequence &+= 1
         let id = playbackSequence
         let (completion, continuation) = AsyncStream.makeStream(of: Void.self)
@@ -126,17 +126,17 @@ public actor SoundEffectPlayer {
         defer {
             switch voices[index].playback {
             case let active? where active.id == id: voices[index].stop()
-            default: break
+            default: ()
             }
         }
 
         node.volume = volume.isFinite ? min(max(volume, 0), 1) : 1
         node.pan = pan.isFinite ? min(max(pan, -1), 1) : 0
         node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { continuation.finish() }
-        try node.playAudio()
+        try Self.driving { try node.playAudio() }
         var iterator = completion.makeAsyncIterator()
         _ = await iterator.next(isolation: self)
-        try Task.checkCancellation()
+        try InterfaceError.checkCancellation()
     }
 
     public func stopAll() {
@@ -146,7 +146,7 @@ public actor SoundEffectPlayer {
 
     public func clearCache() { buffers?.removeAll() }
 
-    private func loadBuffer(for source: SoundSource) throws -> AVReadOnlyAudioPCMBuffer {
+    private func loadBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
         switch buffers?.touch(source) {
         case let buffer?: return buffer
         case nil:
@@ -156,57 +156,67 @@ public actor SoundEffectPlayer {
         }
     }
 
-    private func readBuffer(for source: SoundSource) throws -> AVReadOnlyAudioPCMBuffer {
-        let seconds = maximumDuration / .seconds(1)
+    private func readBuffer(for source: SoundSource) throws(InterfaceError) -> AVReadOnlyAudioPCMBuffer {
+        let admits = { (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
         switch source {
         case .file(let url):
-            let file = try AVAudioFile(forReading: url)
-            let length = file.length
-            switch AVAudioFrameCount(exactly: length) {
-            case let frameCount? where Double(length) <= (seconds * file.processingFormat.sampleRate).rounded(.up): return try file.read(frameCount: frameCount)
-            default: throw CocoaError(.fileReadTooLarge)
+            let file = try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }) { () throws(any Error) in try AVAudioFile(forReading: url) }
+            return switch AVAudioFrameCount(exactly: file.length) {
+            case let frameCount? where admits(file.length, file.processingFormat.sampleRate):
+                try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }) { () throws(any Error) in try file.read(frameCount: frameCount) }
+            default: throw InterfaceError(.soundDuration(source, limit: maximumDuration))
             }
         case .pcm(let clip):
             switch AVAudioFrameCount(exactly: clip.samples.count) {
-            case let frameCount? where Double(clip.samples.count) <= (seconds * clip.sampleRate).rounded(.up):
+            case let frameCount? where admits(Int64(clip.samples.count), clip.sampleRate):
                 let audio = AVAudioFormat(standardFormatWithSampleRate: clip.sampleRate, channels: 1).flatMap { format in AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) }
                 switch audio {
                 case let audio?:
                     audio.frameLength = frameCount
                     switch unsafe audio.mutableChannelData(0) {
                     case .float(var channel): _ = channel.withUnsafeMutableBufferPointer { storage in unsafe storage.update(fromContentsOf: clip.samples) }
-                    default: throw CocoaError(.fileReadUnknown)
+                    default: throw InterfaceError(.soundBuffer(clip))
                     }
                     return unsafe AVReadOnlyAudioPCMBuffer(unsafeRetaining: audio)
-                case nil: throw CocoaError(.fileReadUnknown)
+                case nil: throw InterfaceError(.soundBuffer(clip))
                 }
-            default: throw CocoaError(.fileReadTooLarge)
+            default: throw InterfaceError(.soundDuration(source, limit: maximumDuration))
             }
         }
     }
 
-    private func acquireVoice(for format: AVAudioFormat) throws -> Int {
-        let index: Int
-        switch (voices.firstIndex { voice in voice.playback == nil }, voices.count < poolCapacity) {
-        case (let available?, _): index = available
-        case (nil, true):
-            let node = AVAudioPlayerNode()
-            engine.attach(node)
-            index = voices.count
-            voices.append(Voice(node: node))
-        case (nil, false):
-            index = voices.indices.min { lhs, rhs in (voices[lhs].playback?.id ?? 0) < (voices[rhs].playback?.id ?? 0) } ?? 0
-            voices[index].stop()
-        }
-        let voice = voices[index]
-        switch voice.format {
-        case format: break
+    private func acquireVoice(for format: AVAudioFormat) throws(InterfaceError) -> Int {
+        let index =
+            switch (voices.firstIndex { voice in voice.playback == nil }, voices.count < poolCapacity) {
+            case (let available?, _): available
+            case (nil, true): attachVoice()
+            case (nil, false): evictVoice()
+            }
+        switch voices[index].format {
+        case format: ()
         default:
             voices[index].format = nil
-            try engine.connectNode(voice.node, to: engine.mainMixerNode, format: format)
+            try Self.driving { try engine.connectNode(voices[index].node, to: engine.mainMixerNode, format: format) }
             voices[index].format = format
         }
         return index
+    }
+
+    private func attachVoice() -> Int {
+        let node = AVAudioPlayerNode()
+        engine.attach(node)
+        voices.append(Voice(node: node))
+        return voices.count - 1
+    }
+
+    private func evictVoice() -> Int {
+        let index = voices.indices.min { lhs, rhs in (voices[lhs].playback?.id ?? 0) < (voices[rhs].playback?.id ?? 0) } ?? 0
+        voices[index].stop()
+        return index
+    }
+
+    private static func driving<Value>(_ body: () throws(any Error) -> Value) throws(InterfaceError) -> Value {
+        try InterfaceError.catching(as: { failure in .audioEngine(failure as NSError) }, body)
     }
 }
 

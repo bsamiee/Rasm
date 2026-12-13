@@ -46,7 +46,7 @@ package enum AXCallOutcome<Value: Sendable>: Sendable {
     package func value(for pid: pid_t) throws(WindowServerError) -> Value {
         switch self {
         case .success(let value): value
-        case .unresponsive, .circuitOpen: throw WindowServerError(subject: "pid \(pid)", reason: .unresponsive)
+        case .unresponsive, .circuitOpen: throw WindowServerError(.unresponsive)
         case .failed(let error): throw error
         }
     }
@@ -172,7 +172,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     private let windows: AXWindowIdentityCache
     private let state: Mutex<State>
 
-    private var cancellation: WindowServerError { WindowServerError(subject: "AXWorker(\(pid))", reason: .cancelled) }
+    private var cancellation: WindowServerError { WindowServerError(.cancelled) }
 
     // --- [INITIALIZATION]
 
@@ -264,7 +264,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             let (answer, read) = target.element(0, reading: { requested, advertised in self.batch(requested, of: target, advertised: advertised, interning: intern) }, interning: intern)
             switch answer {
             case .success: return (read, handles)
-            case let refused: throw WindowServerError(refused, subject: "AX element", process: self.pid)
+            case let refused: throw WindowServerError(refused, process: self.pid)
             }
         }
     }
@@ -341,7 +341,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         let (running, circuit) = state.withLock { held in (held.live != nil, held.circuit) }
         let refusals: [() -> AXCallOutcome<Value>?] = [
             { [self] in Task.isCancelled || !running ? .failed(cancellation) : nil },
-            { [self] in identity.flatMap { expected -> AXCallOutcome<Value>? in expected.hasExited ? .failed(WindowServerError(subject: "pid \(pid)", reason: .noSuchProcess)) : nil } },
+            { [self] in identity.flatMap { expected -> AXCallOutcome<Value>? in expected.hasExited ? .failed(WindowServerError(.noSuchProcess)) : nil } },
             {
                 switch circuit {
                 case .open(let until) where now < until: .circuitOpen(retryAfter: now.duration(to: until))
@@ -381,7 +381,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             let dropped = batch.slots.filter(\.observation.isUnanswered).map(\.attribute)
             let unanswered = Set(dropped)
             return (batch.values.filter { attribute, _ in !unanswered.contains(attribute) }, dropped)
-        case let refused: throw WindowServerError(refused, subject: requested.map(\.rawValue).joined(separator: ","), process: pid)
+        case let refused: throw WindowServerError(refused, process: pid)
         }
     }
 
@@ -453,7 +453,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
                     windows.store(element, for: id)
                     return element
                 }
-            case (let refused, _): throw WindowServerError(refused, subject: "AXWindows of pid \(pid)", process: pid)
+            case (let refused, _): throw WindowServerError(refused, process: pid)
             }
         }
     }
@@ -471,23 +471,25 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }
         return switch (bar, item) {
         case (_, let item?): item
-        case (nil, nil): throw WindowServerError(subject: "AXMenuBar of pid \(pid)", reason: .absent)
-        case (.some, nil): throw WindowServerError(subject: "menu action \(identifier) for window \(window)", reason: .absent)
+        case (_, nil): throw WindowServerError(.absent)
         }
     }
 
-    fileprivate func failure(_ status: AXError, _ subject: String, window: CGWindowID, call: AccessibilityCall = .read) -> WindowServerError {
+    fileprivate func failure(_ status: AXError, window: CGWindowID, call: AccessibilityCall = .read) -> WindowServerError {
         let stale: CGWindowID? =
             switch status {
             case .invalidUIElement: window
             default: nil
             }
         _ = stale.map { stale in windows.remove(stale) }
-        return WindowServerError(status, subject: "\(subject) of window \(window)", process: pid, call: call)
+        return WindowServerError(status, process: pid, call: call)
     }
 
-    fileprivate func check(_ status: AXError, _ subject: String, window: CGWindowID, call: AccessibilityCall = .read) throws(WindowServerError) {
-        try (status == .success ? .success(()) : Result<Void, WindowServerError>.failure(failure(status, subject, window: window, call: call))).get()
+    fileprivate func check(_ status: AXError, window: CGWindowID, call: AccessibilityCall = .read) throws(WindowServerError) {
+        switch status {
+        case .success: ()
+        case let failed: throw failure(failed, window: window, call: call)
+        }
     }
 }
 
@@ -519,10 +521,10 @@ package final class ProcessAXWorkerPool: Sendable {
     package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 
     package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock> {
-        let identity = try WindowServerError.catching(subject: "pid \(pid)", as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
+        let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
         let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, [Worker]) in
             switch (table != nil, table?[identity]) {
-            case (false, _): throw .init(subject: "AX worker pool", reason: .cancelled)
+            case (false, _): throw .init(.cancelled)
             case (_, let held?): return (held, [])
             case (true, nil):
                 let retired = table?.filter { instance, _ in instance.pid == pid || instance.hasExited } ?? [:]
@@ -567,7 +569,7 @@ package struct AXWindowAccess: Sendable {
             by: { requested throws(WindowServerError) in
                 switch (worker, requested) {
                 case (let worker?, pid): worker
-                case (.some, _), (nil, _): throw WindowServerError(subject: "pid \(requested)", reason: .noSuchProcess)
+                case (.some, _), (nil, _): throw WindowServerError(.noSuchProcess)
                 }
             }, target: (element, windowID))
     }
@@ -597,7 +599,7 @@ package struct AXWindowAccess: Sendable {
         @Sendable func existing(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> AXUIElement {
             switch try window(id, of: worker) {
             case let located?: located
-            case nil: throw WindowServerError(subject: "window \(id)", reason: .absent)
+            case nil: throw WindowServerError(.absent)
             }
         }
         return Self(
@@ -608,8 +610,8 @@ package struct AXWindowAccess: Sendable {
                         let refusal = read.values.values.lazy.compactMap(\.refused).first.flatMap { refused in AXError(rawValue: refused.rawValue) } ?? .success
                         return switch (read.dropped, refusal) {
                         case ([], .success): read.values.frame
-                        case ([], let status): throw worker.failure(status, "frame", window: id)
-                        case (_, _): throw WindowServerError(subject: "frame of window \(id)", reason: .unanswered)
+                        case ([], let status): throw worker.failure(status, window: id)
+                        case (_, _): throw WindowServerError(.unanswered)
                         }
                     }
                 }
@@ -651,9 +653,9 @@ package struct AXWindowAccess: Sendable {
                     let status: AXError =
                         switch encoded {
                         case let encoded?: located.writeAttribute(attribute, value: encoded)
-                        case nil: throw WindowServerError(subject: attribute.rawValue, reason: .invalidValue(value))
+                        case nil: throw WindowServerError(.invalidValue(value))
                         }
-                    try worker.check(status, attribute.rawValue, window: id)
+                    try worker.check(status, window: id)
                 }
             },
             enhancedUserInterface: { pid throws(WindowServerError) in
@@ -661,7 +663,7 @@ package struct AXWindowAccess: Sendable {
                     let read = worker.application.value(.enhancedUserInterface)
                     return switch read.answer {
                     case .success, .attributeUnsupported, .noValue: read.value?.bool ?? false
-                    case let refused: throw WindowServerError(refused, subject: "AXEnhancedUserInterface of pid \(pid)", process: pid)
+                    case let refused: throw WindowServerError(refused, process: pid)
                     }
                 }
             },
@@ -669,7 +671,7 @@ package struct AXWindowAccess: Sendable {
                 try run(pid, .high) { worker throws(WindowServerError) -> Void in
                     switch worker.application.writeAttribute(.enhancedUserInterface, value: enabled as NSNumber) {
                     case .success: ()
-                    case let refused: throw WindowServerError(refused, subject: "AXEnhancedUserInterface of pid \(pid)", process: pid, call: .action)
+                    case let refused: throw WindowServerError(refused, process: pid, call: .action)
                     }
                 }
             },
@@ -696,7 +698,7 @@ package struct AXWindowAccess: Sendable {
                         case .attributeUnsupported, .actionUnsupported, .noValue, .notImplemented: try worker.menuItem(action.rawValue, for: id).performAction(.press)
                         case let answered: answered
                         }
-                    try worker.check(status, action.rawValue, window: id, call: .action)
+                    try worker.check(status, window: id, call: .action)
                 }
             }, workers: workers)
     }

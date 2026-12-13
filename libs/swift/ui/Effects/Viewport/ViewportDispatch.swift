@@ -19,7 +19,7 @@ struct ViewportDispatch: Sendable {
     let pipeline: any MTLComputePipelineState
     let label: String
 
-    init(_ label: String, using library: PipelineLibrary, constants: FunctionConstants = [:]) async throws(MetalPipelineError) {
+    init(_ label: String, using library: PipelineLibrary, constants: FunctionConstants = [:]) async throws(RenderingError) {
         self.label = label
         pipeline = try await library.computePipeline(functionName: label, constantValues: constants)
     }
@@ -27,20 +27,20 @@ struct ViewportDispatch: Sendable {
     func encode(
         to target: any MTLTexture, from screen: [any MTLTexture], uniforms: [SIMD4<Float>], into graph: inout PassGraph, tables: [any MTLTexture] = [], optionalScreen: [(any MTLTexture)?] = [],
         acceleration: ViewportAcceleration? = nil
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let images = screen + optionalScreen.compactMap(\.self)
         let inputs = images + tables
-        try Self.validate(target: target, inputs: inputs, label: label, device: graph.commandQueue.device, usage: .shaderWrite)
+        try Self.validate(target: target, inputs: inputs, device: graph.commandQueue.device, usage: .shaderWrite)
         switch images.first(where: { $0.width != target.width || $0.height != target.height }) {
-        case .some: throw .init(subject: label, reason: .invalidPassUsage("Screen textures must match the destination extent"))
+        case .some: throw .init(.unmet(.matchingExtent))
         case nil: break
         }
         switch (pipeline.device, acceleration?.structure.device) {
-        case (let compiled, _) where compiled !== target.device: throw .init(subject: label, reason: .invalidPassUsage("The pipeline must use the command queue device"))
-        case (_, let geometry?) where geometry !== target.device: throw .init(subject: label, reason: .invalidPassUsage("Ray tracing geometry must use the command queue device"))
+        case (let compiled, _) where compiled !== target.device: throw .init(.unmet(.sameDevice))
+        case (_, let geometry?) where geometry !== target.device: throw .init(.unmet(.sameDevice))
         default: break
         }
-        let constants = try uniforms.first.map { _ throws(MetalPipelineError) in try graph.scratch.allocate(uniforms.span) }
+        let constants = try uniforms.first.map { _ throws(RenderingError) in try graph.scratch.allocate(uniforms.span) }
         let bufferBindings: [BufferBinding] = [constants.map { .buffer($0.buffer, offset: $0.offset) }, acceleration.map { .resource($0.structure.gpuResourceID) }].compactMap(\.self)
         let textureBindings: [(any MTLTexture)?] = [target] + screen.map(Optional.some) + tables.map(Optional.some) + optionalScreen
         let table = try graph.argumentTable(buffers: bufferBindings, textures: textureBindings)
@@ -61,20 +61,23 @@ struct ViewportDispatch: Sendable {
         return MTLSize(width: width, height: rows, depth: 1)
     }
 
-    static func validate(target: any MTLTexture, inputs: [any MTLTexture], label: String, device: any MTLDevice, usage: MTLTextureUsage) throws(MetalPipelineError) {
-        let suitable = target.device === device && target.textureType == .type2D && target.usage.contains(usage)
-        let compatible = inputs.allSatisfy { input in
-            input.device === device && input.textureType == .type2D && !StorageIdentity.overlaps(input, target) && (input.usage == .unknown || input.usage.contains(.shaderRead))
+    static func validate(target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, usage: MTLTextureUsage) throws(RenderingError) {
+        try RenderingError.require(target.device === device && inputs.allSatisfy { input in input.device === device }, .sameDevice)
+        try RenderingError.require(target.textureType == .type2D, .textureType(target.textureType))
+        try RenderingError.require(target.usage.contains(usage), .textureUsage(target.usage))
+        _ = try inputs.map { input throws(RenderingError) in
+            try RenderingError.require(input.textureType == .type2D, .textureType(input.textureType))
+            try RenderingError.require(input.usage == .unknown || input.usage.contains(.shaderRead), .textureUsage(input.usage))
         }
-        try PassGraph.require(suitable && compatible, subject: label, message: "Expected distinct 2D textures on the command queue device with compatible Metal texture usage")
+        try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, target) }, .disjointStorage)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func viewportResource<Resource>(_ resource: Resource?, label: String) throws(MetalPipelineError) -> Resource {
+func viewportResource<Resource>(_ resource: Resource?, _ missing: RenderingError.Resource) throws(RenderingError) -> Resource {
     switch resource {
     case let resource?: resource
-    case nil: throw .init(subject: label, reason: .resourceCreationFailed(label))
+    case nil: throw .init(.unavailable(missing))
     }
 }

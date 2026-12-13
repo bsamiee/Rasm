@@ -1,4 +1,5 @@
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Foundation
@@ -234,15 +235,10 @@ private struct SampleError: ModuleError {
         case unmatched(SearchError)
     }
 
-    let subject: String
     let reason: Reason
     let recoverySuggestion: String?
 
-    init(subject: String, reason: Reason, recoverySuggestion: String? = nil) {
-        self.subject = subject
-        self.reason = reason
-        self.recoverySuggestion = recoverySuggestion
-    }
+    init(_ reason: Reason, recoverySuggestion: String? = nil) { (self.reason, self.recoverySuggestion) = (reason, recoverySuggestion) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -253,7 +249,7 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
     @Test func roundTrip() async {
         await propertyCheck(input: Gen<UInt8>.value().array(of: 0...64), Gen.bool) { bytes, uppercase in
             let letterCase: Hex.Case = uppercase ? .upper : .lower
-            expectNoDifference(Hex.decode(Hex.encode(bytes, letterCase: letterCase)), bytes)
+            expectNoDifference(try Hex.decode(Hex.encode(bytes, letterCase: letterCase)), bytes)
         }
     }
 
@@ -262,10 +258,19 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         expectNoDifference(Hex.encode(Array(text.utf8), letterCase: .upper), hex)
         let bytes = sequence(state: text.utf8.makeIterator()) { iterator in iterator.next() }
         expectNoDifference(Hex.encode(bytes), hex.lowercased())
-        expectNoDifference(Hex.decode(hex.lowercased()), Array(text.utf8))
+        expectNoDifference(try Hex.decode(hex.lowercased()), Array(text.utf8))
     }
 
-    @Test(arguments: ["0", "0g", "\u{FF21}\u{FF22}"]) func refusesNonHexText(text: String) { expectNoDifference(Hex.decode(text), nil) }
+    @Test func refusesNonHexText() {
+        let odd = #expect(throws: CodingError.self) { try Hex.decode("0") }
+        let stray = #expect(throws: CodingError.self) { try Hex.decode("0g") }
+        let wide = #expect(throws: CodingError.self) { try Hex.decode("\u{FF21}\u{FF22}") }
+        expectNoDifference(odd?.reason.oddLength, 1)
+        expectNoDifference(stray?.reason.unexpectedByte?.0, UInt8(ascii: "g"))
+        expectNoDifference(stray?.reason.unexpectedByte?.offset, 1)
+        expectNoDifference(wide?.reason.unexpectedByte?.0, 0xEF)
+        expectNoDifference(wide?.reason.unexpectedByte?.offset, 0)
+    }
 }
 
 @Suite struct JSONValueTests {
@@ -475,9 +480,9 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         let dateOk = try encoder.encode(EncodedResult(Result<Date, SampleError>.success(Date(timeIntervalSince1970: 0.25))))
         expectNoDifference(String(data: dateOk, encoding: .utf8), #""1970-01-01T00:00:00.250Z""#)
 
-        let failed = try encoder.encode(EncodedResult(Result<Numbered, SampleError>.failure(SampleError(subject: "item", reason: .failed(2), recoverySuggestion: "retry"))))
+        let failed = try encoder.encode(EncodedResult(Result<Numbered, SampleError>.failure(SampleError(.failed(2), recoverySuggestion: "retry"))))
         expectNoDifference(
-            String(data: failed, encoding: .utf8), #"{"$error":{"_tag":"SampleError","message":"item failed 2","reason":"failed","recoverySuggestion":"retry","subject":"item","values":["2"]}}"#)
+            String(data: failed, encoding: .utf8), #"{"$error":{"_tag":"SampleError","message":"failed 2","reason":"failed","recoverySuggestion":"retry","values":["2"]}}"#)
     }
 
     @Test func capsEncodedErrorCausesAtDepthTwoAndHoistsShallowestSearchErrorEvenAfterWideDepthOne() throws {
@@ -515,12 +520,12 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
 
     @Test func nestsSearchLeavesWithoutChangingTheStatedErrorOrItsDepthLimit() throws {
         let miss = SearchError(subject: "button", reason: .ambiguous, candidates: ["A", "B"])
-        let error = SampleError(subject: "selection", reason: .unmatched(miss), recoverySuggestion: "choose")
+        let error = SampleError(.unmatched(miss), recoverySuggestion: "choose")
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let nested = try encoder.encode(EncodedError(error: error, causes: .nest))
         expectNoDifference(
             String(decoding: nested, as: UTF8.self),
-            #"{"_tag":"SampleError","cause":{"_tag":"SearchError","candidates":["A","B"],"message":"Multiple button, candidates: A and B","reason":{"_tag":"Ambiguous"},"subject":"button"},"message":"selection unmatched Multiple button, candidates: A and B","reason":"unmatched","recoverySuggestion":"choose","subject":"selection","values":["Multiple button, candidates: A and B"]}"#
+            #"{"_tag":"SampleError","cause":{"_tag":"SearchError","candidates":["A","B"],"message":"Multiple button, candidates: A and B","reason":{"_tag":"Ambiguous"},"subject":"button"},"message":"unmatched Multiple button, candidates: A and B","reason":"unmatched","recoverySuggestion":"choose","values":["Multiple button, candidates: A and B"]}"#
         )
         let wrapped = ChainedError(label: "outer", underlying: error)
         let depthTwo = try JSONDecoder().decode(JSONValue.self, from: encoder.encode(EncodedError(error: wrapped, causes: .nest)))
@@ -538,7 +543,8 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
     }
 
     @Test func refusesLinesExceedingMaxBytes() async throws {
-        await #expect(throws: LineOverflowError(limit: 4)) { _ = try await JSONLines.chunks([Data("12345\n".utf8)].async, maxBytes: 4).reduce(0) { count, _ in count + 1 } }
+        let overflow = await #expect(throws: CodingError.self) { _ = try await JSONLines.chunks([Data("12345\n".utf8)].async, maxBytes: 4).reduce(0) { count, _ in count + 1 } }
+        expectNoDifference(overflow?.reason.lineOverflow, 4)
     }
 
     @Test func writesOneSortedLineWithFractionalSecondDatesAndRefusesPrettyPrintedAndInvalidUTF8() throws {
@@ -549,10 +555,12 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
 
         let prettyEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes)
         prettyEncoder.outputFormatting = [.prettyPrinted]
-        #expect(throws: EncodingError.self) { try JSONLines.encode(Numbered(number: 1), using: prettyEncoder) }
+        let pretty = #expect(throws: CodingError.self) { try JSONLines.encode(Numbered(number: 1), using: prettyEncoder) }
+        #expect(pretty?.reason.is(\.prettyPrinted) == true)
 
         let malformedUnreadUTF8 = Data(Array("{\"number\":1,\"unread\":\"".utf8) + [0xFF, 0xFE] + Array("\"}\n".utf8))
-        #expect(throws: DecodingError.self) { try JSONLines.decode(Numbered.self, from: malformedUnreadUTF8) }
+        let malformed = #expect(throws: CodingError.self) { try JSONLines.decode(Numbered.self, from: malformedUnreadUTF8) }
+        #expect(malformed?.reason.is(\.invalidUTF8) == true)
     }
 
     @Test func coercesNonFiniteFloatsAndDoublesToZeroAndForwardsWideIntegers() throws {

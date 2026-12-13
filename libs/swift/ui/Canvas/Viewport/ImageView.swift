@@ -30,17 +30,16 @@ public struct ThumbnailRequest: Equatable, Sendable {
         self.maximumPixelDimension = maximumPixelDimension
     }
 
-    fileprivate func image(scale: CGFloat) async throws -> Image {
-        let pixels: CGImage
-        switch source {
-        case let .encoded(thumbnail, version, index, range):
-            let decoded = try await thumbnail.decode(maximumPixelDimension: maximumPixelDimension, at: index, range: range)
-            switch thumbnail.fileVersion {
-            case version: pixels = decoded
-            default: throw CancellationError()
+    fileprivate func image(scale: CGFloat) async throws(RenderingError) -> Image {
+        let pixels: CGImage =
+            switch source {
+            case let .encoded(thumbnail, version, index, range):
+                switch (try await thumbnail.decode(maximumPixelDimension: maximumPixelDimension, at: index, range: range), thumbnail.fileVersion) {
+                case (let decoded, version): decoded
+                default: throw RenderingError(.cancelled)
+                }
+            case let .raster(revision, region): try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region)
             }
-        case let .raster(revision, region): pixels = try await revision.preview(maximumPixelDimension: maximumPixelDimension, in: region)
-        }
         let dynamicRange: Image.DynamicRange? =
             switch source {
             case .encoded(_, _, _, let range?): range.isExtended ? .high : .standard
@@ -97,22 +96,24 @@ private struct ImageLayoutInput: Equatable {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public struct FetchedImage<Request: Equatable & Sendable, Content: View>: View {
+public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Content: View>: View {
     @Environment(\.displayScale) private var displayScale
     @State private var response: ImageFetchResponse<Request>?
     @State private var operation: UUID?
     private let request: Request?
     private let retainsPreviousImage: Bool
     private let fetchScale: ImageFetchScale
-    private let fetch: @Sendable (Request, CGFloat?) async throws -> Image
+    private let fetch: @Sendable (Request, CGFloat?) async throws(Failure) -> Image
     private let content: (AsyncImagePhase) -> Content
 
-    public init(request: Request?, retainsPreviousImage: Bool = false, fetch: @escaping @Sendable (Request) async throws -> Image, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content) {
-        self.init(request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, fetch: { value, _ in try await fetch(value) }, content: content)
+    public init(
+        request: Request?, retainsPreviousImage: Bool = false, fetch: @escaping @Sendable (Request) async throws(Failure) -> Image, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
+    ) {
+        self.init(request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, fetch: { value, _ throws(Failure) in try await fetch(value) }, content: content)
     }
 
     private init(
-        request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, fetch: @escaping @Sendable (Request, CGFloat?) async throws -> Image,
+        request: Request?, retainsPreviousImage: Bool, fetchScale: ImageFetchScale, fetch: @escaping @Sendable (Request, CGFloat?) async throws(Failure) -> Image,
         @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
     ) {
         self.request = request
@@ -140,7 +141,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Content: View>: View {
             case (false, let requested?) where response?.key != requested || response?.phase.image == nil:
                 let token = UUID()
                 operation = token
-                let result = await Result { try await fetch(requested.request, requested.scale) }
+                let result = await Result { () async throws(Failure) in try await fetch(requested.request, requested.scale) }
                 let outcome: AsyncImagePhase =
                     switch result {
                     case .success(let image): .success(image)
@@ -159,7 +160,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Content: View>: View {
     }
 }
 
-extension FetchedImage where Request == ThumbnailRequest {
+extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingError {
     public init(
         thumbnail: ImageThumbnail, maximumPixelDimension: Int, at index: Int? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil, retainsPreviousImage: Bool = false,
         @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
@@ -177,7 +178,7 @@ extension FetchedImage where Request == ThumbnailRequest {
         let validOverride = scale.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.init(
             request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .display(override: validOverride),
-            fetch: { requested, effectiveScale in try await requested.image(scale: effectiveScale ?? 1) }, content: content)
+            fetch: { requested, effectiveScale throws(RenderingError) in try await requested.image(scale: effectiveScale ?? 1) }, content: content)
     }
 }
 

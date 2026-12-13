@@ -47,12 +47,12 @@ public struct Lockfile: Sendable {
     ) async throws(AggregateError<FileError>) -> (outcome: Result<Value, Failure>, released: AggregateError<FileError>?) {
         let paths = lockfiles.compactMap { lock in FilePath(lock.url) }
         switch lockfiles.first(where: { lock in lock.update <= .zero || lock.update >= lock.stale || FilePath(lock.url) == nil }) {
-        case let invalid?: throw AggregateError(first: .init(file: invalid.url, reason: .system(.invalidArgument)))
+        case let invalid?: throw AggregateError(first: .init(.invalidPath(invalid.url)))
         case nil: break
         }
         switch paths.count - Set(paths).count {
         case 0: break
-        default: throw AggregateError(first: .init(subject: String(describing: Self.self), reason: .system(.invalidArgument)))
+        default: throw AggregateError(first: .init(.system(.invalidArgument, at: nil)))
         }
         let ordered = lockfiles.sorted { first, second in first.url.filePath.string < second.url.filePath.string }
         let holder = try await acquire(ordered, until: clock.now.advanced(by: deadline), clock: clock, wallClock: wallClock, releaseEvents: releaseEvents)
@@ -76,7 +76,7 @@ public struct Lockfile: Sendable {
     private static func acquire<C: Clock<Duration> & Sendable>(
         _ lockfiles: [Self], until ends: C.Instant, clock: C, wallClock: @escaping @Sendable () -> Date, releaseEvents: @escaping @Sendable (FileDescriptor) throws(Errno) -> AsyncStream<UInt?>
     ) async throws(AggregateError<FileError>) -> Holder {
-        let cancelled = AggregateError(first: FileError(subject: String(describing: Self.self), reason: .cancelled))
+        let cancelled = AggregateError(first: FileError(.cancelled))
         let attempts = AsyncStream(unfolding: {
             await Result { () async throws(AggregateError<FileError>) -> Holder? in
                 do { try Task.checkCancellation() } catch { throw cancelled }
@@ -115,30 +115,29 @@ public struct Lockfile: Sendable {
         switch consume opened {
         case nil: break
         case let watched?:
-            try await watched.closing(
-                { descriptor async throws(FileError) in
-                    let held = try FileError.catching(subject: url.filePath.string) { try descriptor.stat() }
-                    let remaining = Duration(held.st_mtim) + stale - .seconds(wallClock().timeIntervalSince1970)
-                    switch remaining {
-                    case ...Duration.zero: break
-                    default:
-                        let wake = min(ends, clock.now.advanced(by: remaining))
-                        let events = try FileError.catching(subject: url.filePath.string) { try releaseEvents(descriptor) }
-                        try await Task.race { () async throws(FileError) in
-                            let change = await events.map { event in
-                                Result { () throws(FileError) in
-                                    switch event {
-                                    case .some: true
-                                    case nil: try Lock.read(url).map { current in current.inode != held.inode || current.deviceID != held.deviceID } ?? true
-                                    }
+            try await watched.closing(url) { descriptor async throws(FileError) in
+                let held = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try descriptor.stat() }
+                let remaining = Duration(held.st_mtim) + stale - .seconds(wallClock().timeIntervalSince1970)
+                switch remaining {
+                case ...Duration.zero: break
+                default:
+                    let wake = min(ends, clock.now.advanced(by: remaining))
+                    let events = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try releaseEvents(descriptor) }
+                    try await Task.race { () async throws(FileError) in
+                        let change = await events.map { event in
+                            Result { () throws(FileError) in
+                                switch event {
+                                case .some: true
+                                case nil: try Lock.read(url).map { current in current.inode != held.inode || current.deviceID != held.deviceID } ?? true
                                 }
-                            }.first { outcome in outcome != .success(false) }
-                            _ = try (change ?? .failure(.init(file: url, reason: .cancelled))).get()
-                        } against: { () async throws(FileError) in
-                            try await FileError.catching(subject: url.filePath.string) { try await clock.sleep(until: wake, tolerance: nil) }
-                        }
+                            }
+                        }.first { outcome in outcome[case: \.success] != false }
+                        _ = try (change ?? .failure(.init(.cancelled))).get()
+                    } against: { () async throws(FileError) in
+                        try await FileError.catching { try await clock.sleep(until: wake, tolerance: nil) }
                     }
-                }, mapClose: { error in FileError(file: url, error) }, combine: { primary, closing in FileError(file: url, AggregateError(first: primary, remaining: [closing])) })
+                }
+            }
         }
     }
 
@@ -164,7 +163,7 @@ private struct Lock: Sendable {
 
     static func acquire(_ lockfile: Lockfile, now: Date) throws(FileError) -> Self {
         let url = lockfile.url
-        do throws(FileError) { return try create(url) } catch let conflict where conflict.reason == .alreadyLocked {
+        do throws(FileError) { return try create(url) } catch where error.reason.is(\.alreadyLocked) {
             try reclaim(url, olderThan: .seconds(now.timeIntervalSince1970) - lockfile.stale)
             return try create(url)
         }
@@ -179,25 +178,25 @@ private struct Lock: Sendable {
         try FileError.ifPresent(url) { try url.filePath.stat(followTargetSymlink: false) }.map { (stat: Stat) throws(FileError) -> Stat in
             switch stat.type {
             case .directory: stat
-            default: throw .init(file: url, reason: .lockLost)
+            default: throw .init(.lockLost(url))
             }
         }
     }
 
     private static func reclaim(_ url: URL, olderThan expiration: Duration) throws(FileError) {
         let opened: OwnedFileDescriptor?
-        do throws(FileError) { opened = try open(at: url, options: [.exclusiveLock, .nonBlocking]) } catch  where error.reason == .system(.wouldBlock) {
-            throw .init(file: url, reason: .alreadyLocked)
+        do throws(FileError) { opened = try open(at: url, options: [.exclusiveLock, .nonBlocking]) } catch where error.reason[case: \.system]?.0 == .wouldBlock {
+            throw .init(.alreadyLocked(url))
         }
         switch consume opened {
         case nil: break
         case let owner?:
-            try closing(owner, at: url) { descriptor throws(FileError) in
-                let observed = try FileError.catching(subject: url.filePath.string) { try descriptor.stat() }
+            try owner.closing(url) { descriptor throws(FileError) in
+                let observed = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try descriptor.stat() }
                 switch try read(url) {
                 case nil: break
                 case let current? where current.inode == observed.inode && current.deviceID == observed.deviceID && Duration(current.st_mtim) < expiration: try remove(url)
-                default: throw .init(file: url, reason: .alreadyLocked)
+                default: throw .init(.alreadyLocked(url))
                 }
             }
         }
@@ -210,60 +209,56 @@ private struct Lock: Sendable {
                 switch try Self.read(url) {
                 case let current? where current.inode == inode && current.deviceID == device:
                     return Self(url: url, descriptor: descriptor, inode: inode, device: device, modified: Duration(current.st_mtim))
-                default: throw .init(file: url, reason: .lockLost)
+                default: throw .init(.lockLost(url))
                 }
             default:
                 let error = Errno(rawValue: errno)
-                throw .init(file: url, reason: error == .noSuchFileOrDirectory ? .lockLost : .system(error))
+                throw .init(error == .noSuchFileOrDirectory ? .lockLost(url) : .system(error, at: url.filePath))
             }
         }
     }
 
-    func release() throws(FileError) { try Self.closing(OwnedFileDescriptor(descriptor), at: url) { _ throws(FileError) in try coordinating { () throws(FileError) in try Self.remove(url) } } }
+    func release() throws(FileError) { try OwnedFileDescriptor(descriptor).closing(url) { _ throws(FileError) in try coordinating { () throws(FileError) in try Self.remove(url) } } }
 
     private func coordinating<Value>(_ operation: () throws(FileError) -> Value) throws(FileError) -> Value {
         let opened = try Self.open(at: url, options: .exclusiveLock)
         switch consume opened {
-        case nil: throw .init(file: url, reason: .lockLost)
+        case nil: throw .init(.lockLost(url))
         case let owner?:
-            return try Self.closing(owner, at: url) { locked throws(FileError) in
-                let holding = try FileError.catching(subject: url.filePath.string) { try locked.stat() }
+            return try owner.closing(url) { locked throws(FileError) in
+                let holding = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try locked.stat() }
                 return switch try Self.read(url) {
                 case let current? where holding.inode == inode && holding.deviceID == device && current.inode == inode && current.deviceID == device && Duration(current.st_mtim) == modified:
                     try operation()
-                default: throw .init(file: url, reason: .lockLost)
+                default: throw .init(.lockLost(url))
                 }
             }
         }
     }
 
-    private static func closing<Value>(_ owner: consuming OwnedFileDescriptor, at url: URL, _ operation: (FileDescriptor) throws(FileError) -> Value) throws(FileError) -> Value {
-        try owner.closing(
-            operation, mapClose: { failure in FileError(file: url, failure) }, combine: { primary, cleanup in FileError(file: url, AggregateError(first: primary, remaining: [cleanup])) })
-    }
-
     private static func create(_ url: URL) throws(FileError) -> Self {
-        let location = try FileError.catching(subject: url.path(percentEncoded: false)) {
+        let location =
             switch FilePath(url) {
             case let path? where path.lastComponent?.kind == .regular: path
-            default: throw Errno.invalidArgument
+            default: throw FileError(.invalidPath(url))
             }
-        }
         let temporary = location.removingLastComponent().appending(".\(UUID().uuidString).lock")
         let stage = temporary.url
-        _ = try FileError.catching(subject: temporary.string) { try fileCall { unsafe temporary.withPlatformString { path in unsafe mkdir(path, FilePermissions.ownerReadWriteExecute.rawValue) } } }
+        _ = try FileError.catching(as: FileError.system(temporary)) { () throws(Errno) in
+            try fileCall { unsafe temporary.withPlatformString { path in unsafe mkdir(path, FilePermissions.ownerReadWriteExecute.rawValue) } }
+        }
         do throws(FileError) {
             let opened = try open(at: stage)
             switch consume opened {
-            case nil: throw .init(file: stage, reason: .lockLost)
+            case nil: throw .init(.lockLost(stage))
             case let owner?:
-                let stated = try FileError.catching(subject: temporary.string) { try owner.descriptor.stat() }
-                do throws(Errno) { try temporary.rename(to: location, options: .exclusive) } catch { throw .init(file: url, reason: error == .fileExists ? .alreadyLocked : .system(error)) }
+                let stated = try FileError.catching(as: FileError.system(temporary)) { () throws(Errno) in try owner.descriptor.stat() }
+                do throws(Errno) { try temporary.rename(to: location, options: .exclusive) } catch { throw .init(error == .fileExists ? .alreadyLocked(url) : .system(error, at: location)) }
                 return Self(url: url, descriptor: owner.intoRaw(), inode: stated.inode, device: stated.deviceID, modified: Duration(stated.st_mtim))
             }
         } catch {
             let primary = error
-            do throws(FileError) { try remove(stage) } catch { throw .init(file: url, AggregateError(first: primary, remaining: [error])) }
+            do throws(FileError) { try remove(stage) } catch { throw .combined(primary, error) }
             throw primary
         }
     }

@@ -29,7 +29,6 @@ import Processes
         expectNoDifference(KeychainStore.dataProtection(), KeychainStore.dataProtection(accessGroup: nil, synchronizable: false))
 
         let generic = KeychainStore.Item.genericPassword(service: "com.example.service", account: "alice")
-        expectNoDifference(generic.subject, "com.example.service/alice")
         let genericQuery = KeychainStore.fileBased.query(generic.attributes, context: nil)
         expectNoDifference(genericQuery[kSecAttrService] as? String, "com.example.service")
         expectNoDifference(genericQuery[kSecAttrAccount] as? String, "alice")
@@ -39,7 +38,6 @@ import Processes
         #expect(!minimalKeys.contains(kSecAttrPort))
 
         let internet = KeychainStore.Item.internetPassword(server: "example.com", account: "bob", protocol: .https, port: 443)
-        expectNoDifference(internet.subject, "example.com/bob")
         let internetQuery = KeychainStore.fileBased.query(internet.attributes, context: nil)
         expectNoDifference(internetQuery[kSecAttrServer] as? String, "example.com")
         expectNoDifference(internetQuery[kSecAttrProtocol] as? String, kSecAttrProtocolHTTPS as String)
@@ -55,7 +53,7 @@ import Processes
         expectNoDifference(protectedQuery[kSecReturnData] as? Bool, true)
         #expect(protectedQuery[kSecUseAuthenticationContext] as? LAContext === context)
 
-        let biometric = try protected.protection(.whenUnlockedThisDeviceOnly, accessControl: [.biometryCurrentSet], subject: generic.subject)
+        let biometric = try protected.protection(.whenUnlockedThisDeviceOnly, accessControl: [.biometryCurrentSet])
         let hasAccessControl = biometric[kSecAttrAccessControl] != nil
         let hasAccessible = biometric[kSecAttrAccessible] != nil
         #expect(hasAccessControl)

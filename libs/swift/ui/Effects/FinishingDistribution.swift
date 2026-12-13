@@ -9,11 +9,11 @@ public struct FinishingColorMatch: Sendable {
     public let lattice: any MTLTexture
     public var size: Int { lattice.width }
 
-    public static func fit(source: any MTLTexture, reference: any MTLTexture, rounds: UInt8, size: UInt8, into graph: inout PassGraph, seed: UInt32 = 0) throws(MetalPipelineError) -> Self {
-        try PassGraph.require((2...128).contains(size), subject: "Color match")
+    public static func fit(source: any MTLTexture, reference: any MTLTexture, rounds: UInt8, size: UInt8, into graph: inout PassGraph, seed: UInt32 = 0) throws(RenderingError) -> Self {
+        try RenderingError.require((2...128).contains(size), .parameters)
         let side = Int(size)
         let allocator = ComputeEffectSession(device: graph.commandQueue.device)
-        let tables = try (0..<2).map { index throws(MetalPipelineError) in
+        let tables = try (0..<2).map { index throws(RenderingError) in
             try allocator.makeTexture(width: side, height: side * side, pixelFormat: .rgba32Float, label: "Finishing.ColorMatch.\(index)")
         }
         try FinishingPass.validate(output: tables[0], source: [source, reference], in: graph, matchingSize: false)
@@ -23,7 +23,7 @@ public struct FinishingColorMatch: Sendable {
         let sampleSize = SIMD2<UInt32>(UInt32(min(64, max(source.width, reference.width))), UInt32(min(64, max(source.height, reference.height))))
         let samples = MTLSize(width: Int(sampleSize.x), height: Int(sampleSize.y), depth: 1)
         let prepare = ProceduralDispatch("finishing_match_identity", output: tables[0])
-        let distributions = try (0..<Int(rounds)).map { index throws(MetalPipelineError) -> [ProceduralDispatch] in
+        let distributions = try (0..<Int(rounds)).map { index throws(RenderingError) -> [ProceduralDispatch] in
             let uniforms: [SIMD4<UInt32>] = [SIMD4(sampleSize.x, sampleSize.y, UInt32(index), seed), SIMD4(UInt32(bins), 0, 0, 0)]
             let uniformBinding = try graph.scratch.allocate(uniforms.span).binding
             let current = tables[index % 2]
@@ -42,8 +42,8 @@ public struct FinishingColorMatch: Sendable {
         return Self(lattice: filtered)
     }
 
-    public func apply(source: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, strength: Float = 1, protection: (any MTLTexture)? = nil) throws(MetalPipelineError) {
-        try PassGraph.require(strength.isFinite, subject: "Color match")
+    public func apply(source: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, strength: Float = 1, protection: (any MTLTexture)? = nil) throws(RenderingError) {
+        try RenderingError.require(strength.isFinite, .parameters)
         try FinishingPass.validate(output: output, source: [lattice], in: graph, matchingSize: false)
         let images = [source, protection ?? source]
         try FinishingPass.encode(
@@ -71,20 +71,22 @@ public struct FinishingStipple: Equatable, Sendable {
 
     // --- [ENCODING]
 
-    public func encode(source: any MTLTexture, to output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle) throws(MetalPipelineError) {
+    public func encode(source: any MTLTexture, to output: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         try FinishingPass.validate(output: output, source: [source], in: graph)
         let width = source.width
         let height = source.height
         let pixels = width * height
-        try PassGraph.require(dotCount <= pixels && pixels <= Int(UInt32.max) && session.device === source.device, subject: "Stipple")
-        let allocation = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { () throws(MetalPipelineError) in
+        try RenderingError.require(session.device === source.device, .sameDevice)
+        try RenderingError.require(pixels <= Int(UInt32.max), .capacity(pixels, limit: Int(UInt32.max)))
+        try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))
+        let allocation = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { () throws(RenderingError) in
             SeedStorage(
                 positions: try session.makeBuffer(length: dotCount * MemoryLayout<SIMD2<Float>>.stride, options: .storageModePrivate, label: "Finishing.StippleSeeds"),
                 marker: try session.initializationMarker(label: "Finishing.StippleInitialized"))
         }
         let cells = try session.makeBuffer(length: pixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleIndex")
         let sums = try session.makeBuffer(length: dotCount * 6 * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Finishing.StippleSums")
-        let labels = try (0..<2).map { index throws(MetalPipelineError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.StippleVoronoi.\(index)")
+        let labels = try (0..<2).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.StippleVoronoi.\(index)")
         }
         let columns = min(width, max((dotCount + height - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))
         let rows = (dotCount + columns - 1) / columns
@@ -104,7 +106,7 @@ public struct FinishingStipple: Equatable, Sendable {
         ]
         let exponent = Int.bitWidth - (max(width, height) - 1).leadingZeroBitCount
         let strides = (0..<exponent).reversed().map { Int32(1) << $0 } + (exponent > 0 ? [1] : [])
-        let neighbors = try strides.enumerated().map { index, stride throws(MetalPipelineError) in
+        let neighbors = try strides.enumerated().map { index, stride throws(RenderingError) in
             let step = try graph.scratch.allocate(stride).binding
             return ProceduralDispatch("field_jump_flood", output: labels[(index + 1) % 2], inputs: [labels[index % 2]], buffers: [step])
         }

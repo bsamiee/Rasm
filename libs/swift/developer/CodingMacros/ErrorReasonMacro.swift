@@ -1,4 +1,4 @@
-internal import SwiftDiagnostics
+public import SwiftDiagnostics
 internal import SwiftParser
 public import SwiftSyntax
 internal import SwiftSyntaxBuilder
@@ -12,15 +12,14 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] {
+    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
         let analysis = try requireAnnotatedEnum(macro: "@ErrorReason", declaration: declaration, in: context)
         let nodes = analysis.cases
-        let diagnostics = collisionDiagnostics(in: nodes, keyedBy: { unescape($0.name) }) { entry, name in
-            Diagnostic(node: entry.name, message: MacroExpansionErrorMessage("Duplicate or overloaded case '\(name)' is not supported by @ErrorReason"))
-        }
-        try validate(diagnostics, in: context)
+        try validate(
+            collisionDiagnostics(in: nodes, keyedBy: { unescape($0.name) }) { entry, name in
+                Diagnostic(node: entry.name, message: MacroExpansionErrorMessage("Duplicate or overloaded case '\(name)' is not supported by @ErrorReason"))
+            }, in: context)
 
-        let tag = try explicitTag(in: attribute)
         let overrides = analysis.members.flatMap { node in
             node.projecting { member -> [PatternBindingSyntax] in
                 switch member.as(VariableDeclSyntax.self) {
@@ -30,14 +29,13 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
                 }
             }
         }
-        switch (tag, overrides.first) {
-        case (.some, .some):
-            throw DiagnosticsError(diagnostics: [Diagnostic(node: attribute, message: MacroExpansionErrorMessage("Specify the error tag in @ErrorReason or with a static errorTag witness"))])
-        default: break
-        }
-        let tagValue = tag ?? defaultTag(of: analysis)
-        let tagDecl = try VariableDeclSyntax("static var errorTag: Swift::String") { ExprSyntax(literal: tagValue) }.with(\.modifiers, analysis.access + [DeclModifierSyntax(name: .keyword(.static))])
-        let tagWitness = synthesize(DeclSyntax(tagDecl), unless: overrides)
+        let tag: String =
+            switch (try explicitTag(in: attribute), overrides.first) {
+            case (.some, .some): throw DiagnosticsError(refusing: attribute, "Specify the error tag in @ErrorReason or with a static errorTag witness")
+            case (let tag?, nil): tag
+            case (nil, _): defaultTag(of: analysis)
+            }
+        let tagWitness = synthesize("\(analysis.access) static var errorTag: Swift::String { \(literal: tag) }", unless: overrides)
 
         let boundCases = nodes.flatMap { node in
             node.projecting { entry -> [(label: String, pattern: PatternSyntax, leaves: [TokenSyntax])] in
@@ -63,43 +61,46 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
                 errors
             }
         }
-        let caseName = try VariableDeclSyntax("var caseName: Swift::String") { SwitchExprSyntax(subject: ExprSyntax("self"), cases: labels) }.with(\.modifiers, analysis.access)
-        let wireDecl = try VariableDeclSyntax("var wireCase: (label: Swift::String, words: Swift::String, values: [Swift::String])") { SwitchExprSyntax(subject: ExprSyntax("self"), cases: wire) }
-            .with(\.modifiers, analysis.access)
-        let underlyingDecl = try VariableDeclSyntax("var underlyingErrors: [any Swift::Error]") { SwitchExprSyntax(subject: ExprSyntax("self"), cases: underlying) }.with(\.modifiers, analysis.access)
+        let members: [DeclSyntax] = [
+            "\(analysis.access) var caseName: Swift::String { \(SwitchExprSyntax(subject: ExprSyntax("self"), cases: labels)) }",
+            "\(analysis.access) var wireCase: (label: Swift::String, words: Swift::String, values: [Swift::String]) { \(SwitchExprSyntax(subject: ExprSyntax("self"), cases: wire)) }",
+            "\(analysis.access) var underlyingErrors: [any Swift::Error] { \(SwitchExprSyntax(subject: ExprSyntax("self"), cases: underlying)) }"
+        ]
 
-        let reasonProtocols = protocols.filter { ["ErrorReason", "Equatable"].contains(nominalName(of: $0) ?? "") }
+        let requested = Set(protocols.compactMap(nominalName))
         let payloads = guaranteedTypes(in: nodes) { ($0.parameterClause?.parameters ?? []).flatMap { tupleLeaves(of: $0.type) } }
         let equalityNames = ["Self", unescape(analysis.declaration.name)]
-        let needsEquality =
-            reasonProtocols.contains { nominalName(of: $0) == "Equatable" }
-            && !analysis.members.lazy.compactMap({ $0.unconditional?.as(FunctionDeclSyntax.self) }).contains { function in
-                let parameters = function.signature.parameterClause.parameters
-                return function.name.text == "==" && function.modifiers.contains { $0.name.tokenKind == .keyword(.static) } && parameters.count == 2
-                    && parameters.allSatisfy { nominalName(of: $0.type).map(equalityNames.contains) ?? false }
-            }
-        let equatable = needsEquality ? whereClause(for: payloads, conformingTo: "Swift::Equatable", on: analysis) : nil
-        let reason = extensionDeclaration(of: type, conformingTo: reasonProtocols, whereClause: equatable) {
-            tagWitness.map { [MemberBlockItemSyntax(decl: $0)] } ?? []
-            caseName
-            wireDecl
-            underlyingDecl
+        let customEquality = analysis.members.lazy.compactMap({ $0.unconditional?.as(FunctionDeclSyntax.self) }).contains { function in
+            let parameters = function.signature.parameterClause.parameters
+            return function.name.text == "==" && function.modifiers.contains { $0.name.tokenKind == .keyword(.static) } && parameters.count == 2
+                && parameters.allSatisfy { nominalName(of: $0.type).map(equalityNames.contains) ?? false }
         }
-        let sendableProtocols = protocols.filter { nominalName(of: $0) == "Sendable" }
-        return sendableProtocols.isEmpty
-            ? [reason] : [reason, extensionDeclaration(of: type, conformingTo: sendableProtocols, whereClause: whereClause(for: payloads, conformingTo: "Swift::Sendable", on: analysis)) {}]
+        let reason = extensionDeclaration(
+            of: type, conformingTo: protocols.filter { ["ErrorReason", "Sendable"].contains(nominalName(of: $0) ?? "") },
+            whereClause: whereClause(for: payloads, conformingTo: "Swift::Sendable", on: analysis)
+        ) {
+            tagWitness.map { [MemberBlockItemSyntax(decl: $0)] } ?? []
+            members.map { MemberBlockItemSyntax(decl: $0) }
+        }
+        let equatable: [ExtensionDeclSyntax] =
+            switch (requested.contains("Equatable"), analysis.genericNames.isEmpty, customEquality) {
+            case (true, _, true): [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"]) {}]
+            case (true, false, false): [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"], whereClause: whereClause(for: payloads, conformingTo: "Swift::Equatable", on: analysis)) {}]
+            case (false, _, _), (true, true, false): []
+            }
+        return [reason] + equatable
     }
 
     // --- [IDENTITY]
 
-    private static func explicitTag(in attribute: AttributeSyntax) throws -> String? {
+    private static func explicitTag(in attribute: AttributeSyntax) throws(DiagnosticsError) -> String? {
         switch attribute.argument(named: "tag") {
         case nil: nil
         case let argument? where argument.is(NilLiteralExprSyntax.self): nil
         case let argument?:
             switch argument.as(StringLiteralExprSyntax.self)?.representedLiteralValue {
             case let tag?: tag
-            case nil: throw DiagnosticsError(diagnostics: [Diagnostic(node: argument, message: MacroExpansionErrorMessage("The error tag must be a string literal"))])
+            case nil: throw DiagnosticsError(refusing: argument, "The error tag must be a string literal")
             }
         }
     }
@@ -110,6 +111,7 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
         case "Reason":
             analysis.owner?.asProtocol((any NamedDeclSyntax).self).map { unescape($0.name) } ?? analysis.owner?.as(ExtensionDeclSyntax.self).flatMap { nominalName(of: $0.extendedType) }
                 ?? "ReasonError"
+        case let error where error.hasSuffix("Error"): error
         default: (name.hasSuffix("Reason") ? String(name.dropLast("Reason".count)) : name) + "Error"
         }
     }

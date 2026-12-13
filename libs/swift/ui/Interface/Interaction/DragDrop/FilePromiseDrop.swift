@@ -1,5 +1,6 @@
 internal import Algorithms
 public import AppKit
+internal import CasePathsCore
 public import Foundation
 public import SwiftUI
 internal import Synchronization
@@ -89,34 +90,29 @@ public struct FileDropPolicy: Equatable, Hashable, Sendable {
 public final class FilePromise: NSFilePromiseProvider {
     private final class Writer: NSObject, NSFilePromiseProviderDelegate, Sendable {
         let fileName: String
-        let write: @Sendable (URL) throws -> Void
+        let write: @Sendable (URL) -> (any Error)?
         let queue = OperationQueue()
 
-        init(fileName: String, write: @escaping @Sendable (URL) throws -> Void) {
+        init(fileName: String, write: @escaping @Sendable (URL) -> (any Error)?) {
             self.fileName = fileName
             self.write = write
         }
 
         func filePromiseProvider(_: NSFilePromiseProvider, fileNameForType _: String) -> String { fileName }
 
-        func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: ((any Error)?) -> Void) {
-            switch Result(catching: { try write(url) }) {
-            case .success: completionHandler(nil)
-            case .failure(let error): completionHandler(error)
-            }
-        }
+        func filePromiseProvider(_: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: ((any Error)?) -> Void) { completionHandler(write(url)) }
 
         func operationQueue(for _: NSFilePromiseProvider) -> OperationQueue { queue }
     }
 
     private let writer: Writer
 
-    public init?(contentType: UTType, fileName: String, write: @escaping @Sendable (URL) throws -> Void) {
+    public init?<Failure: Error>(contentType: UTType, fileName: String, write: @escaping @Sendable (URL) throws(Failure) -> Void) {
         switch (contentType.conforms(to: .data) || contentType.conforms(to: .directory), fileName) {
         case (false, _), (_, ""), (_, "."), (_, ".."): return nil
         case (_, let name) where name.contains("/") || name.utf8.contains(0): return nil
         default:
-            writer = Writer(fileName: fileName, write: write)
+            writer = Writer(fileName: fileName) { url in Result { () throws(Failure) in try write(url) }[case: \.failure] }
             super.init()
             fileType = contentType.identifier
             delegate = writer

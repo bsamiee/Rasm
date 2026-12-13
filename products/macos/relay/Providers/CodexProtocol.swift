@@ -97,11 +97,14 @@ nonisolated enum CodexProtocol {
         let windowDurationMins: Int?
         let resetsAt: Int?
 
-        init(from decoder: any Decoder) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            usedPercent = try fields.decode(Int32.self, forKey: .usedPercent)
-            windowDurationMins = (try? fields.decodeIfPresent(Int.self, forKey: .windowDurationMins)).flatMap { $0 > 0 ? $0 : nil }
-            resetsAt = try? fields.decodeIfPresent(Int.self, forKey: .resetsAt)
+        init(from decoder: any Decoder) throws(DecodingError) {
+            (usedPercent, windowDurationMins, resetsAt) = try DecodingError.converting(at: decoder.codingPath) {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                return try (
+                    fields.decode(Int32.self, forKey: .usedPercent), (try? fields.decodeIfPresent(Int.self, forKey: .windowDurationMins)).flatMap { $0 > 0 ? $0 : nil },
+                    try? fields.decodeIfPresent(Int.self, forKey: .resetsAt)
+                )
+            }
         }
     }
 
@@ -185,7 +188,7 @@ nonisolated enum CodexProtocol {
 
         func usage(identity: AccountIdentity, observedAt: Date) throws(AccountError) -> AccountUsage {
             switch accountId {
-            case let account? where account != identity.organizationID: throw .init(.openAI, .usageWorkspaceMismatch)
+            case let account? where account != identity.organizationID: throw AccountError(.usageWorkspaceMismatch(reported: account))
             default: return try usage(observedAt: observedAt)
             }
         }
@@ -224,10 +227,10 @@ nonisolated enum CodexProtocol {
                 return rolling + [spend].compactMap(\.self)
             }
             switch (windows.isEmpty, ordinaryUsageAllowed, spendReached, restriction, unlimited) {
-            case (true, nil, nil, nil, nil): throw .init(.openAI, .usageUnavailable)
+            case (true, nil, nil, nil, nil): throw AccountError(.usageUnavailable(.openAI))
             default:
                 return try AccountUsage(
-                    windows: windows, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil, spendControlReached: spendReached,
+                    windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil, spendControlReached: spendReached,
                     restriction: restriction, unlimitedSpend: unlimited
                 ) { entry throws(AccountError) in
                     try Relay.RateLimitWindow(kind: entry.kind, percent: entry.percent, resetsAt: entry.reset.map { Date(timeIntervalSince1970: TimeInterval($0)) }, bucketName: entry.bucketName)
@@ -302,36 +305,29 @@ nonisolated enum CodexAuthFile {
     static func read(in home: URL) throws(AccountError) -> (data: Data, identity: AccountIdentity?)? {
         let url = file(in: home)
         return try url.contents().map { data throws(AccountError) in
-            let subject = "Codex \(url.lastPathComponent)"
-            let document = try AccountError.catching(subject: subject) { try decoder.decode(Document.self, from: data) }
+            let document = try AccountError.catching { try decoder.decode(Document.self, from: data) }
             switch (document.authMode, document.tokens, document.tokens?.idToken) {
             case (let mode?, _, _) where mode != CodexProtocol.authMode: return (data, nil)
             case (_, nil, _): return (data, nil)
-            case (_, _, nil): throw .init(.openAI, .identityUnconfirmed)
+            case (_, _, nil): throw AccountError(.identityUnconfirmed)
             case (_, let tokens?, let token?):
-                let claims = try decodeClaims(token, subject: subject)
+                let claims = try decodeClaims(token)
                 let auth = claims.auth
                 switch (auth?.chatgptUserId ?? auth?.userId, tokens.accountId) {
                 case (let person?, let workspace?):
                     return (data, try AccountIdentity(accountID: person, organizationID: workspace, email: claims.email ?? claims.profile?.email, plan: auth?.chatgptPlanType))
-                default: throw .init(.openAI, .identityUnconfirmed)
+                default: throw AccountError(.identityUnconfirmed)
                 }
             }
         }
     }
 
-    private static func decodeClaims(_ token: String, subject: String) throws(AccountError) -> Claims {
+    private static func decodeClaims(_ token: String) throws(AccountError) -> Claims {
         let segments = token.split(separator: ".")
-        let payloadError = AccountError(subject: "\(subject) id token payload", reason: .missing)
-        let encoded: String =
-            switch segments.count {
-            case 3: String(segments[1]).replacing("-", with: "+").replacing("_", with: "/")
-            default: throw payloadError
-            }
-        let padded: String = encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)
-        switch Data(base64Encoded: padded) {
-        case let payload? where !payload.isEmpty: return try AccountError.catching(subject: "\(subject) id token") { try decoder.decode(Claims.self, from: payload) }
-        default: throw payloadError
+        let encoded = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
+        return switch Data(base64Encoded: encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)) {
+        case let payload? where !payload.isEmpty: try AccountError.catching { try decoder.decode(Claims.self, from: payload) }
+        default: throw AccountError(.idTokenMalformed)
         }
     }
 }

@@ -470,11 +470,11 @@ public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable,
         (self.id, self.trigger, self.command, self.sequenceOriginID, self.allowsReservedShortcut) = (id, trigger, command, sequenceOriginID, allowsReservedShortcut)
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         try self.init(
-            trigger: fields.decode(Trigger.self, forKey: .trigger), command: fields.decode(WindowCommand.self, forKey: .command), id: fields.decode(UUID.self, forKey: .id),
-            sequenceOriginID: fields.decodeIfPresent(UUID.self, forKey: .sequenceOriginID), allowsReservedShortcut: fields.decodeIfPresent(Bool.self, forKey: .allowsReservedShortcut) ?? false)
+            trigger: fields.decodeField(forKey: .trigger), command: fields.decodeField(forKey: .command), id: fields.decodeField(forKey: .id), sequenceOriginID: fields.decodeField(forKey: .sequenceOriginID),
+            allowsReservedShortcut: fields.decodeField(forKey: .allowsReservedShortcut, as: Bool?.self) ?? false)
     }
 }
 
@@ -487,7 +487,9 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
 
     public init(bindings: [BindingLink<Trigger>] = []) { self.bindings = bindings.uniqued(on: \.trigger) }
 
-    public init(from decoder: any Decoder) throws { try self.init(bindings: decoder.container(keyedBy: CodingKeys.self).decode([BindingLink<Trigger>].self, forKey: .bindings)) }
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        try self.init(bindings: DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }.decodeField(forKey: .bindings))
+    }
 
     // --- [OPERATIONS]
 

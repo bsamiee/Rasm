@@ -35,7 +35,7 @@ private protocol RecognitionRequest: ImageProcessingRequest {
 
     var supportedRecognitionLanguages: [Locale.Language] { get }
 
-    init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DarwinExportsError)
+    init(_ parameters: Parameters, words: [String], correction: Bool?)
     mutating func selectLanguages(_ languages: [Locale.Language], detectsLanguage: Bool?)
 
     func outcome(of observations: Result, geometry: RecognitionGeometry) -> Outcome
@@ -51,32 +51,36 @@ private struct RecognitionOptions<Parameters: Decodable>: Decodable {
         let y: Double
         let width: Double
         let height: Double
-
-        var rect: NormalizedRect? { x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1 ? NormalizedRect(x: x, y: 1 - y - height, width: width, height: height) : nil }
     }
 
-    let languages: [String]
+    let languages: [Locale.Language]
     let words: [String]
     let automaticallyDetectsLanguage: Bool?
     let usesLanguageCorrection: Bool?
-    let regionOfInterest: Region?
+    let regionOfInterest: NormalizedRect?
     let orientation: CGImagePropertyOrientation?
     let parameters: Parameters
 
-    init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        languages = try fields.decode([String].self, forKey: .languages)
-        words = try fields.decode([String].self, forKey: .words)
-        automaticallyDetectsLanguage = try fields.decodeIfPresent(Bool.self, forKey: .automaticallyDetectsLanguage)
-        usesLanguageCorrection = try fields.decodeIfPresent(Bool.self, forKey: .usesLanguageCorrection)
-        regionOfInterest = try fields.decodeIfPresent(Region.self, forKey: .regionOfInterest)
-        orientation = try fields.decodeIfPresent(UInt32.self, forKey: .orientation).map { code in
-            switch CGImagePropertyOrientation(rawValue: code) {
-            case let orientation?: return orientation
-            case nil: throw DecodingError.dataCorruptedError(forKey: .orientation, in: fields, debugDescription: "Unsupported EXIF orientation")
+    init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+        languages = try fields.decodeField(forKey: .languages, as: [String].self).map(Locale.Language.init(identifier:))
+        words = try fields.decodeField(forKey: .words)
+        automaticallyDetectsLanguage = try fields.decodeField(forKey: .automaticallyDetectsLanguage)
+        usesLanguageCorrection = try fields.decodeField(forKey: .usesLanguageCorrection)
+        regionOfInterest =
+            switch try fields.decodeField(forKey: .regionOfInterest, as: Region?.self) {
+            case nil: nil
+            case let region? where region.x >= 0 && region.y >= 0 && region.width > 0 && region.height > 0 && region.x + region.width <= 1 && region.y + region.height <= 1:
+                NormalizedRect(x: region.x, y: 1 - region.y - region.height, width: region.width, height: region.height)
+            case _?: throw .dataCorruptedError(forKey: .regionOfInterest, in: fields, debugDescription: "Region lies outside the unit square")
             }
-        }
-        parameters = try Parameters(from: decoder)
+        orientation =
+            switch try fields.decodeField(forKey: .orientation, as: UInt32?.self).map(CGImagePropertyOrientation.init(rawValue:)) {
+            case nil: nil
+            case let orientation??: orientation
+            case .some(nil): throw .dataCorruptedError(forKey: .orientation, in: fields, debugDescription: "Unsupported EXIF orientation")
+            }
+        parameters = try DecodingError.converting(at: decoder.codingPath) { try Parameters(from: decoder) }
     }
 }
 
@@ -314,20 +318,22 @@ private final class RecognitionJob: Sendable {
 
 extension RecognitionRequest {
     private static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>) async throws(DarwinExportsError) -> Outcome {
-        var request = try Self(options.parameters, words: options.words, correction: options.usesLanguageCorrection)
+        var request = Self(options.parameters, words: options.words, correction: options.usesLanguageCorrection)
         let supported = request.supportedRecognitionLanguages
         let languages: [Locale.Language] =
-            switch matchRecognitionLanguages(options.languages.map(Locale.Language.init(identifier:)), against: supported) {
+            switch matchRecognitionLanguages(options.languages, against: supported) {
             case (let matched, []): matched
-            case (_, let unmatched): throw .init(subject: unmatched.map(\.minimalIdentifier).formatted(.list(type: .and)), reason: .unsupported(supported: supported.map(\.minimalIdentifier)))
+            case (_, let unmatched): throw .init(.unsupported(requested: unmatched, supported: supported))
             }
         request.selectLanguages(languages, detectsLanguage: options.automaticallyDetectsLanguage)
-        switch (options.regionOfInterest, options.regionOfInterest?.rect) {
-        case (_, let region?): request.regionOfInterest = region
-        case (nil, nil): break
-        case (_?, nil): throw .init(subject: "regionOfInterest", reason: .malformed(CocoaError(.coderInvalidValue) as NSError))
+        request.regionOfInterest = options.regionOfInterest ?? request.regionOfInterest
+        let classified = { (error: any Error) -> DarwinExportsError.Reason in
+            switch error {
+            case is CancellationError: .cancelled
+            default: .vision(error as NSError)
+            }
         }
-        let observations: Self.Result = try await DarwinExportsError.catching(subject: "\(image.width)x\(image.height) image", as: { .vision($0 as NSError) }) {
+        let observations: Self.Result = try await DarwinExportsError.catching(as: classified) { () async throws(any Error) in
             try Task.checkCancellation()
             return try await request.perform(on: image, orientation: options.orientation)
         }
@@ -341,10 +347,11 @@ extension RecognitionRequest {
 
     private static func response(to json: Data, image: CGImage) async -> String? {
         let outcome = await Swift.Result { () async throws(DarwinExportsError) -> Outcome in
-            let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(subject: "recognition options", as: { .malformed(.preservingCodingContext($0)) }) {
+            let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(as: DarwinExportsError.Reason.malformed) { () throws(DecodingError) in
                 switch String(data: json, encoding: .utf8) {
-                case let text? where !text.utf8.contains(0): try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json)
-                default: throw CocoaError(.coderInvalidValue)
+                case let text? where !text.utf8.contains(0):
+                    try DecodingError.converting(at: []) { try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json) }
+                default: throw .dataCorrupted(.init(codingPath: [], debugDescription: "Options are not UTF-8 text without NUL bytes"))
                 }
             }
             return try await recognize(image, options: decoded)
@@ -352,7 +359,7 @@ extension RecognitionRequest {
         let encoder = JSONEncoder()
         let encode = { (outcome: Swift.Result<Outcome, DarwinExportsError>) -> Swift.Result<Data, DarwinExportsError> in
             Swift.Result { () throws(DarwinExportsError) -> Data in
-                try DarwinExportsError.catching(subject: "\(Outcome.self)", as: { .encoding(.preservingCodingContext($0)) }) { try encoder.encode(EncodedResult(outcome)) }
+                try DarwinExportsError.catching(as: DarwinExportsError.Reason.encoding) { () throws(EncodingError) in try EncodingError.converting(outcome, at: []) { try encoder.encode(EncodedResult(outcome)) } }
             }
         }
         return encode(outcome).flatMapError { error in encode(.failure(error)) }[case: \.success].map { String(decoding: $0, as: UTF8.self) }
@@ -385,12 +392,22 @@ extension RecognizeDocumentsRequest: RecognitionRequest {
         let maximumCandidateCount: Int?
         let detectsBarcodes: Bool?
 
-        init(from decoder: any Decoder) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
+        init(from decoder: any Decoder) throws(DecodingError) {
+            let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
             minimumTextHeight =
-                try fields.contains(.minimumTextHeightFraction) ? fields.decodeIfPresent(Float.self, forKey: .minimumTextHeightFraction).map(MinimumTextHeight.fraction) ?? .visionDefault : .any
-            maximumCandidateCount = try fields.decodeIfPresent(Int.self, forKey: .maximumCandidateCount)
-            detectsBarcodes = try fields.decodeIfPresent(Bool.self, forKey: .detectsBarcodes)
+                switch (fields.contains(.minimumTextHeightFraction), try fields.decodeField(forKey: .minimumTextHeightFraction, as: Float?.self)) {
+                case (false, _): .any
+                case (true, nil): .visionDefault
+                case (true, let value?) where (0...1).contains(value): .fraction(value)
+                case (true, _?): throw .dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
+                }
+            maximumCandidateCount =
+                switch try fields.decodeField(forKey: .maximumCandidateCount, as: Int?.self) {
+                case nil: nil
+                case let count? where (1...10).contains(count): count
+                case _?: throw .dataCorruptedError(forKey: .maximumCandidateCount, in: fields, debugDescription: "Count lies outside 1...10")
+                }
+            detectsBarcodes = try fields.decodeField(forKey: .detectsBarcodes)
         }
     }
 
@@ -416,21 +433,13 @@ extension RecognizeDocumentsRequest: RecognitionRequest {
         textRecognitionOptions.minimumTextHeightFraction = minimumTextHeight.fraction ?? textRecognitionOptions.minimumTextHeightFraction
     }
 
-    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DarwinExportsError) {
+    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) {
         self.init()
         textRecognitionOptions.customWords = words
         textRecognitionOptions.useLanguageCorrection = correction ?? textRecognitionOptions.useLanguageCorrection
         barcodeDetectionOptions.enabled = parameters.detectsBarcodes ?? barcodeDetectionOptions.enabled
-        switch parameters.maximumCandidateCount {
-        case nil: break
-        case let count? where (1...10).contains(count): textRecognitionOptions.maximumCandidateCount = count
-        case _?: throw .init(subject: "maximumCandidateCount", reason: .malformed(CocoaError(.coderInvalidValue) as NSError))
-        }
-        switch parameters.minimumTextHeight.fraction {
-        case nil: break
-        case let value? where (0...1).contains(value): textRecognitionOptions.minimumTextHeightFraction = value
-        case _?: throw .init(subject: "minimumTextHeightFraction", reason: .malformed(CocoaError(.coderInvalidValue) as NSError))
-        }
+        textRecognitionOptions.maximumCandidateCount = parameters.maximumCandidateCount ?? textRecognitionOptions.maximumCandidateCount
+        textRecognitionOptions.minimumTextHeightFraction = parameters.minimumTextHeight.fraction ?? textRecognitionOptions.minimumTextHeightFraction
     }
 
     // --- [OUTCOME]
@@ -459,8 +468,21 @@ extension RecognizeTextRequest: RecognitionRequest {
             }
         }
 
+        private enum CodingKeys: CodingKey { case level, minimumTextHeightFraction }
+
         let level: Level
         let minimumTextHeightFraction: Float?
+
+        init(from decoder: any Decoder) throws(DecodingError) {
+            let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+            level = try fields.decodeField(forKey: .level)
+            minimumTextHeightFraction =
+                switch try fields.decodeField(forKey: .minimumTextHeightFraction, as: Float?.self) {
+                case nil: nil
+                case let value? where (0...1).contains(value): value
+                case _?: throw .dataCorruptedError(forKey: .minimumTextHeightFraction, in: fields, debugDescription: "Fraction lies outside 0...1")
+                }
+        }
     }
 
     // --- [LANGUAGES]
@@ -472,16 +494,12 @@ extension RecognizeTextRequest: RecognitionRequest {
 
     // --- [REQUEST]
 
-    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DarwinExportsError) {
+    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) {
         self.init()
         recognitionLevel = parameters.level.recognitionLevel
         customWords = words
         usesLanguageCorrection = correction ?? usesLanguageCorrection
-        switch parameters.minimumTextHeightFraction {
-        case nil: break
-        case let value? where (0...1).contains(value): minimumTextHeightFraction = value
-        case _?: throw .init(subject: "minimumTextHeightFraction", reason: .malformed(CocoaError(.coderInvalidValue) as NSError))
-        }
+        minimumTextHeightFraction = parameters.minimumTextHeightFraction ?? minimumTextHeightFraction
     }
 
     // --- [OUTCOME]

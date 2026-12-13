@@ -42,12 +42,10 @@ private struct RGBByteLayout {
 extension CGImage {
     // --- [SCALING]
 
-    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(ImagingError) -> CGImage {
-        let refusal = "Scale \(width)x\(height)"
+    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(RenderingError) -> CGImage {
         let longest = max(width, height)
         switch (min(width, height), longestSide) {
-        case (...0, _): throw .init(subject: refusal, reason: .invalidInput("invalid image dimensions \(width)x\(height)"))
-        case (_, ...0): throw .init(subject: refusal, reason: .invalidInput("longest side \(longestSide) must be positive"))
+        case (...0, _), (_, ...0): throw .init(.unmet(.parameters))
         case (_, let side) where side < longest: break
         default: return self
         }
@@ -73,13 +71,13 @@ extension CGImage {
             }
         return switch (context ?? ImagingContextCache.displayP3).createCGImage(scaled, from: target, format: format, colorSpace: outputSpace) {
         case let output?: output
-        case nil: throw .init(subject: refusal, reason: .renderFailed(nil))
+        case nil: throw .init(.renderFailed(nil))
         }
     }
 
     // --- [DRAW_COMPARISON]
 
-    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(ImagingError) -> Bool {
+    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(RenderingError) -> Bool {
         switch (first.width, first.height, second.width, second.height, self === second) {
         case (width, height, width, height, false) where width > 0 && height > 0:
             switch drewInProvider(after: first, second) {
@@ -137,17 +135,13 @@ extension CGImage {
         }
     }
 
-    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(ImagingError) -> Bool {
-        let subject = "Drawn \(width)x\(height)"
+    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(RenderingError) -> Bool {
         let stripHeight = min(height, 32)
         let bytesPerColumn = stripHeight * 3 * MemoryLayout<SIMD4<Float>>.stride
-        switch width {
-        case ...(Int.max / bytesPerColumn): break
-        default: throw .init(subject: subject, reason: .invalidInput("image dimensions overflow fallback buffer"))
-        }
+        try RenderingError.require(width <= Int.max / bytesPerColumn, .capacity(width, limit: Int.max / bytesPerColumn))
         let a = CIImage(cgImage: first), b = CIImage(cgImage: second), c = CIImage(cgImage: self)
         let stripPixels = width * stripHeight
-        return try ImagingError.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
+        return try RenderingError.bridging(as: { error in .renderFailed(error) }) {
             try withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: stripPixels * 3) { pixels in
                 let before = unsafe pixels.baseAddress.unsafelyUnwrapped
                 let reference = unsafe before + stripPixels
@@ -171,7 +165,7 @@ extension CGImage {
 
     // --- [CONTRAST]
 
-    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(ImagingError) -> [Float] {
+    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(RenderingError) -> [Float] {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let clipped = regions.lazy.map { bounds.intersection($0).integral }
         switch clipped.first(where: \.hasFinitePixels) {
@@ -218,8 +212,7 @@ extension CGImage {
         }
     }
 
-    private func contrastsWithCoreImage(in regions: some Sequence<CGRect>, context: CIContext) throws(ImagingError) -> [Float] {
-        let subject = "Contrast \(width)x\(height)"
+    private func contrastsWithCoreImage(in regions: some Sequence<CGRect>, context: CIContext) throws(RenderingError) -> [Float] {
         let weights = CIVector(x: CGFloat(rec709.R_Yp), y: CGFloat(rec709.G_Yp), z: CGFloat(rec709.B_Yp), w: 0)
         let matrix = CIFilter.colorMatrix()
         let options: [CIImageOption: Any] = colorSpace?.model == .rgb ? [.colorSpace: NSNull()] : [:]
@@ -227,18 +220,16 @@ extension CGImage {
         matrix.rVector = weights
         let range = CIFilter.areaMinMaxRed()
         range.inputImage = matrix.outputImage
-        return try regions.map { region throws(ImagingError) in
+        return try regions.map { region throws(RenderingError) in
             switch region {
             case let region where region.hasFinitePixels:
                 range.extent = region
                 switch range.outputImage {
                 case let output?:
-                    return try ImagingError.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
-                        var pixel = SIMD4<Float>.zero
-                        try unsafe context.renderFloatRGBA(output, into: &pixel, bounds: output.extent)
-                        return pixel.y - pixel.x
-                    }
-                case nil: throw .init(subject: subject, reason: .renderFailed(nil))
+                    var pixel = SIMD4<Float>.zero
+                    try unsafe context.renderFloatRGBA(output, into: &pixel, bounds: output.extent)
+                    return pixel.y - pixel.x
+                case nil: throw .init(.renderFailed(nil))
                 }
             default: return 0
             }
@@ -263,13 +254,13 @@ extension CGImage {
 extension CIContext {
     func renderFloatRGBA(
         _ image: CIImage, into pixels: UnsafeMutablePointer<SIMD4<Float>>, bounds: CGRect, colorSpace: CGColorSpace? = nil, alphaMode: CIRenderDestinationAlphaMode = .premultiplied
-    ) throws {
+    ) throws(RenderingError) {
         let width = Int(bounds.width)
         let destination = unsafe CIRenderDestination(
             bitmapData: UnsafeMutableRawPointer(pixels), width: width, height: Int(bounds.height), bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, format: .RGBAf)
         destination.alphaMode = alphaMode
         destination.colorSpace = colorSpace
         destination.isFlipped = true
-        _ = try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
+        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) { try startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted() }
     }
 }

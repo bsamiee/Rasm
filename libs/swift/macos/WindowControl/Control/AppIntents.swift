@@ -80,12 +80,12 @@ public struct PlaceWindowIntent: AppIntent {
 
     public init(command: WindowCommandEntity, windowID: Int? = nil) { (self.command, self.windowID) = (command, windowID) }
 
-    public func perform() async throws -> some IntentResult {
+    public func perform() async throws(ControlError) -> some IntentResult {
         let target: WindowTarget =
             try windowID.map { identifier throws(ControlError) in
                 switch WindowSnapshot.ID(exactly: identifier) {
                 case let id?: .window(id: id)
-                case nil: throw ControlError(subject: "window target", reason: .unknownTarget("window:\(identifier)"))
+                case nil: throw ControlError(.unknownTarget("window:\(identifier)"))
                 }
             } ?? .focused
         _ = try await controller.execute(command.command, target: target)
@@ -105,7 +105,7 @@ public struct ApplyWorkspaceLayoutIntent: AppIntent {
 
     public init(layoutName: String) { self.layoutName = layoutName }
 
-    public func perform() async throws -> some IntentResult {
+    public func perform() async throws(ControlError) -> some IntentResult {
         _ = try await controller.execute(.workspace(action: .applyNamed(name: layoutName)))
         return .result()
     }
@@ -122,7 +122,7 @@ public struct CaptureWorkspaceLayoutIntent: AppIntent {
 
     public init() {}
 
-    public func perform() async throws -> some IntentResult {
+    public func perform() async throws(ControlError) -> some IntentResult {
         _ = try await controller.execute(.workspace(action: .capture(named: layoutName, reviewing: review)))
         return .result()
     }
@@ -140,7 +140,7 @@ public struct SwitchWorkspaceIntent: AppIntent {
 
     public init(workspaceSlot: Int) { self.workspaceSlot = workspaceSlot }
 
-    public func perform() async throws -> some IntentResult {
+    public func perform() async throws(ControlError) -> some IntentResult {
         _ = try await controller.execute(.workspace(action: .switchTo(slot: .init(rawValue: workspaceSlot))))
         return .result()
     }

@@ -79,9 +79,8 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     const float2 hi = max(from, end) + radii;
     const float2 uv = float2(corner & 1U, corner >> 1U);
     const float2 at = mix(lo, hi, uv);
-    const float2 ndc = at / viewport.xy * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F);
     const float2 style = float2(length(end - from) / max(viewport.w, FLT_MIN), next.z < 0.0F ? 0.0F : saturate(1.0F - next.z / next.w));
-    return {float4(ndc, 0.0F, 1.0F), float4(from, end), at, style};
+    return {visualization_clip(at, viewport.xy), float4(from, end), at, style};
 }
 
 [[fragment]] auto flow_trails_fragment(

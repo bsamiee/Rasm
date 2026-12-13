@@ -123,10 +123,13 @@ template [[host_name("frame_inputs_depth")]] [[kernel]] decltype(frame_reproject
         const float4 previous = previous_position.sample(linear, p);
         const float4 world = position.read(gid);
         const float weight = temporal.x * float(previous.w > 0.0F && world.w > 0.0F) * (1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::distance(world.xyz, previous.xyz)));
-        const float3 lo = metal::min(metal::min(current.rgb, incoming.read(edge, int2(gid), int2(0, -1)).rgb),
-            metal::min3(incoming.read(edge, int2(gid), int2(-1, 0)).rgb, incoming.read(edge, int2(gid), int2(1, 0)).rgb, incoming.read(edge, int2(gid), int2(0, 1)).rgb));
-        const float3 hi = metal::max(metal::max(current.rgb, incoming.read(edge, int2(gid), int2(0, -1)).rgb),
-            metal::max3(incoming.read(edge, int2(gid), int2(-1, 0)).rgb, incoming.read(edge, int2(gid), int2(1, 0)).rgb, incoming.read(edge, int2(gid), int2(0, 1)).rgb));
+        const auto near = [&](const int2 offset) { return incoming.read(edge, int2(gid), offset).rgb; };
+        const float3 up = near(int2(0, -1));
+        const float3 left = near(int2(-1, 0));
+        const float3 right = near(int2(1, 0));
+        const float3 down = near(int2(0, 1));
+        const float3 lo = metal::min(metal::min(current.rgb, up), metal::min3(left, right, down));
+        const float3 hi = metal::max(metal::max(current.rgb, up), metal::max3(left, right, down));
         return metal::mix(current.rgb, metal::clamp(history.sample(linear, p).rgb, lo, hi), weight);
     };
     const bool reuse = initialized != 0U && metal::all(p >= 0.0F) && metal::all(p < extent);

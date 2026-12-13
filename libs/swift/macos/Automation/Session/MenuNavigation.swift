@@ -44,7 +44,7 @@ extension ApplicationSession {
 
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) throws(AutomationError) -> InterfaceTree? {
         let head = read(menu)
-        let root: AccessibilityElement? = try menu.answered(head.answer, head.element, reading: "menu").flatMap { (element: AccessibilityElement) -> AccessibilityElement? in
+        let root: AccessibilityElement? = try menu.answered(head.answer, head.element).flatMap { (element: AccessibilityElement) -> AccessibilityElement? in
             element.role == .menu ? element : nil
         }
         return try root.map { root throws(AutomationError) -> InterfaceTree in
@@ -103,7 +103,7 @@ extension ApplicationSession {
         let restoring: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> ActivationState? in
                 let activations = await self.messages()
-                let receding: RunningApplication? = try back.flatMap { back throws(AutomationError) in try AutomationError.catching { try ProcessSerial.frontProcess() } == process ? back : nil }
+                let receding: RunningApplication? = try back.flatMap { back throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? back : nil }
                 return switch (receding, receding.flatMap { back in back.application.activate() ? back : nil }) {
                 case (nil, _): nil
                 case (_?, nil): .restored(back: false)
@@ -112,10 +112,10 @@ extension ApplicationSession {
                 }
             }
         }
-        let restoration = AutomationError.joined([restoring[case: \.failure], closed[case: \.failure]], subject: instance.displayName)
-        let presented: Value = try value.mapError { failure in AutomationError.joined([failure, restoration], subject: instance.displayName) ?? failure }.get()
+        let restoration = AutomationError.joined([restoring[case: \.failure], closed[case: \.failure]])
+        let presented: Value = try value.mapError { failure in AutomationError.joined([failure, restoration]) ?? failure }.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try shown.isEmpty ? nil : AutomationError.catching { try ProcessSerial.frontProcess() }
+        let fronted: pid_t? = try shown.isEmpty ? nil : AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess)
         let stated: ActivationState? = (standing && !shown.isEmpty && front?.process.pid != process && fronted == process) || shown.contains(.foreground) ? .foreground : shown.first
         return (presented, restoring[case: \.success].flatMap(\.self) ?? stated, restoration)
     }
@@ -164,13 +164,12 @@ extension ApplicationSession {
         let shown: AccessibilityElement =
             switch read(element) {
             case (.success, let shown): shown
-            case (let answer, _): throw element.failure(answer, reading: control.named)
+            case (let answer, _): throw element.failure(answer)
             }
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
-        let subject = "\(action.rawValue) on \(element.diagnosticName)"
         let process: pid_t = instance.process.pid
         _ = try (bars.contains { bar in control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil).flatMap { application throws(AutomationError) in
-            try AutomationError.catching { try ProcessSerial.frontProcess() } == process ? nil : application
+            try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application
         }?.application.activate()
         let events = live.stream()
         let existing = Set(open.keys)
@@ -193,11 +192,11 @@ extension ApplicationSession {
                     case (.success(let opened?), _): .success(opened)
                     case (.failure(let failure), _), (.success(nil), .failure(let failure)): .failure(failure)
                     case (.success(nil), .success(let code)) where code != .success && code != .cannotComplete:
-                        .failure(AutomationError(code, subject: subject, process: self.instance.process, call: .action))
+                        .failure(AutomationError(code, process: self.instance.process, call: .action))
                     case (.success(nil), .success), (.success(nil), nil): nil
                     }
                 }.first { _ in true }
-                return try (settled ?? .failure(AutomationError(subject: subject, reason: .unanswered))).get()
+                return try (settled ?? .failure(AutomationError(.unanswered))).get()
             }
             return await (readback, pressed)
         }
@@ -214,8 +213,8 @@ extension ApplicationSession {
             case nil:
                 throw try pressed.map { answer in
                     switch answer {
-                    case .success, .cannotComplete: AutomationError(subject: subject, reason: .unansweredMayHaveRun)
-                    case let refused: AutomationError(refused, subject: subject, process: instance.process, call: .action)
+                    case .success, .cannotComplete: AutomationError(.unansweredMayHaveRun)
+                    case let refused: AutomationError(refused, process: instance.process, call: .action)
                     }
                 }.get()
             }
@@ -225,7 +224,7 @@ extension ApplicationSession {
     private func opened(by opener: Control, after existing: Set<Int>, collapsed: Bool) throws(AutomationError) -> Container? {
         let shown: AccessibilityElement? =
             switch handleStore.element(opener.ref).map({ element in (element, read(element)) }) {
-            case let (element, (.apiDisabled, _))?: throw element.failure(.apiDisabled, reading: "attributes")
+            case let (element, (.apiDisabled, _))?: throw element.failure(.apiDisabled)
             case let (_, (.success, held))?: held
             case .some, nil: nil
             }
@@ -237,7 +236,7 @@ extension ApplicationSession {
         return switch ready.count {
         case 0: nil
         case 1: ready.first
-        default: throw .init(subject: "presentation by \(opener.named)", reason: .refused)
+        default: throw .init(.refused)
         }
     }
 
@@ -267,7 +266,7 @@ extension ApplicationSession {
         return switch menu.flatMap({ menu in handleStore.element(menu).map { element in (menu, element, element.performAction(.cancel)) } }) {
         case nil: nil
         case let (menu, _, .success)?: try await next({ change in change[case: \.closed]?.container == menu ? menu : nil }, in: events, clock: clock)
-        case let (_, element, answer)?: throw .init(answer, subject: "\(NSAccessibility.Action.cancel.rawValue) on \(element.diagnosticName)", process: instance.process, call: .action)
+        case let (_, element, answer)?: throw .init(answer, process: instance.process, call: .action)
         }
     }
 
@@ -317,7 +316,7 @@ extension ApplicationSession {
             case let (nil, (index, list)?):
                 switch try list.elements(.rows, in: index..<(index + 1)).first?.performAction(.scrollToVisibleAction) {
                 case .success, nil: try await interface(.application).located[ref].flatMap { id in handleStore.handles[id] }
-                case let answer?: throw list.failure(answer, reading: "rows")
+                case let answer?: throw list.failure(answer)
                 }
             case (nil, nil): nil
             }
@@ -342,8 +341,7 @@ extension ApplicationSession {
     func stale(_ ref: Int) -> AutomationError {
         let steps: [Locator.Step] = handleStore.locator(ref)?.steps ?? []
         let reached: Container? = open.values.lazy.filter { container in steps.starts(with: container.locator.steps) }.max { first, second in first.locator.steps.count < second.locator.steps.count }
-        let subject: String = handleStore.controls[ref]?.control.named ?? (open[ref]?.title).map { title in "reference \(String(reflecting: title))" } ?? "reference"
-        return AutomationError(subject: subject, reason: .notOpen(nearest: reached.map { container in [container.title ?? container.kind.rawValue] } ?? []))
+        return AutomationError(.notOpen(nearest: reached.map { container in [container.title ?? container.kind.rawValue] } ?? []))
     }
 }
 

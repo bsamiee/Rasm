@@ -129,7 +129,7 @@ struct WindowSettingsFile: Sendable {
     // --- [PERSISTENCE]
 
     func load() throws(ControlError) -> WindowSettings? {
-        try ControlError.catching(subject: path.string, as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
+        try ControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
             let url = path.url
             return try url.ifPresent {
                 let stored = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))
@@ -149,7 +149,7 @@ struct WindowSettingsFile: Sendable {
     }
 
     func save(_ settings: WindowSettings) throws(ControlError) {
-        try ControlError.catching(subject: path.string, as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
+        try ControlError.catching(as: { .statePersistenceFailed(path: path, cause: $0 as NSError) }) {
             let base = try fields(of: defaults)
             let current = try fields(of: settings)
             let changed = Set(
@@ -172,7 +172,7 @@ struct WindowSettingsFile: Sendable {
         }
     }
 
-    private func fields(of settings: WindowSettings) throws -> [String: JSONValue] { try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(settings)) }
+    private func fields(of settings: WindowSettings) throws(any Error) -> [String: JSONValue] { try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder().encode(settings)) }
 
     private static func changes(from base: [String: JSONValue], to current: [String: JSONValue]) -> [String: JSONValue]? {
         let fields = Dictionary(

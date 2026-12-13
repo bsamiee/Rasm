@@ -74,20 +74,19 @@ package struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
         (self.id, self.placement, self.originalFrame, self.parkedAt, self.identity, self.parkingSpace, self.phase) = (id, placement, originalFrame, parkedAt, identity, parkingSpace, phase)
     }
 
-    package init(from decoder: any Decoder) throws {
-        let row = try decoder.container(keyedBy: CodingKeys.self)
-        let legacy = try decoder.container(keyedBy: LegacyKey.self)
-        let id = try row.decodeIfPresent(CGWindowID.self, forKey: .id) ?? legacy.decode(CGWindowID.self, forKey: .windowID)
+    package init(from decoder: any Decoder) throws(DecodingError) {
+        let (row, legacy) = try DecodingError.converting(at: decoder.codingPath) { try (decoder.container(keyedBy: CodingKeys.self), decoder.container(keyedBy: LegacyKey.self)) }
+        let id = try DecodingError.converting(at: decoder.codingPath) { try row.decodeField(forKey: .id, as: CGWindowID?.self) ?? legacy.decodeField(forKey: .windowID, as: CGWindowID.self) }
         let placement: Placement =
-            switch try (row.decodeIfPresent(Placement.self, forKey: .placement), legacy.decodeIfPresent(UInt64.self, forKey: .parkSpaceID)) {
+            switch try (row.decodeField(forKey: .placement, as: Placement?.self), legacy.decodeField(forKey: .parkSpaceID, as: UInt64?.self)) {
             case (let current?, _): current
-            case (nil, let space?): try .space(id: space, restore: legacy.decodeIfPresent(UInt64.self, forKey: .restoreSpaceID))
-            case (nil, nil): try .offscreen(frame: legacy.decode(CGRect.self, forKey: .parkedFrame))
+            case (nil, let space?): try .space(id: space, restore: legacy.decodeField(forKey: .restoreSpaceID))
+            case (nil, nil): try .offscreen(frame: legacy.decodeField(forKey: .parkedFrame))
             }
         self.init(
-            id: id, placement: placement, originalFrame: try row.decode(CGRect.self, forKey: .originalFrame), parkedAt: try row.decode(Date.self, forKey: .parkedAt),
-            identity: try row.decodeIfPresent(Identity.self, forKey: .identity), parkingSpace: try row.decodeIfPresent(Space.self, forKey: .parkingSpace),
-            phase: try row.decodeIfPresent(Phase.self, forKey: .phase) ?? .prepared)
+            id: id, placement: placement, originalFrame: try row.decodeField(forKey: .originalFrame), parkedAt: try row.decodeField(forKey: .parkedAt),
+            identity: try row.decodeField(forKey: .identity), parkingSpace: try row.decodeField(forKey: .parkingSpace),
+            phase: try row.decodeField(forKey: .phase, as: Phase?.self) ?? .prepared)
     }
 }
 
@@ -118,21 +117,20 @@ package struct UnmanagedSpaceClient: Sendable {
     package static func live(_ connection: ServerConnection, accessor: AXWindowAccess) -> Self {
         let writer = FrameWriter(accessor: accessor, policy: frameWritePolicy)
         let session = Result { () throws(WindowServerError) -> Int32 in
-            try WindowServerError.catching(subject: "window parking session") { try audit_token_to_asid(ProcessInstance.current().auditToken()) }
+            try WindowServerError.catching { try audit_token_to_asid(ProcessInstance.current().auditToken()) }
         }
         return Self(
             session: { () throws(WindowServerError) in try session.get() },
             window: { windowID throws(WindowServerError) in
-                let subject = "identity of window \(windowID)"
                 let record = connection.window(id: windowID, reading: [])
                 return switch (record, record?.ownerConnection) {
                 case let (record?, owner?) where owner > 0 && record.ownerPID > 0:
-                    try WindowServerError.catching(subject: subject) {
+                    try WindowServerError.catching {
                         let process = try ProcessInstance(of: record.ownerPID)
                         return Window(identity: .init(session: try session.get(), pid: process.pid, processStart: process.started, connection: owner), frame: record.bounds)
                     }
                 case (nil, _) where SkyLightRegistry.publicWindows([windowID])?.isEmpty == true: nil
-                default: throw WindowServerError(subject: subject, reason: .unanswered)
+                default: throw WindowServerError(.unanswered)
                 }
             },
             membership: { windowID, backend in
@@ -151,20 +149,17 @@ package struct UnmanagedSpaceClient: Sendable {
             },
             destroy: { space throws(WindowServerError) in
                 try WindowServerError.check(
-                    destroySkyLightParkingSpace(connection: connection.sharedConnectionID, space: space.id, backend: space.backend, recoveryName: space.token.uuidString as CFString),
-                    subject: "destroy parking Space \(space.id)")
+                    destroySkyLightParkingSpace(connection: connection.sharedConnectionID, space: space.id, backend: space.backend, recoveryName: space.token.uuidString as CFString))
             },
             move: { windowID, spaceID, backend throws(WindowServerError) in
                 try WindowServerError.check(
-                    moveSkyLightWindows(connection: connection.sharedConnectionID, to: spaceID, windows: [windowID].span, options: 0x7, backend: backend) ? .success : .cannotComplete,
-                    subject: "SLSSpaceAddWindowsAndRemoveFromSpaces(\(windowID), \(spaceID))")
+                    moveSkyLightWindows(connection: connection.sharedConnectionID, to: spaceID, windows: [windowID].span, options: 0x7, backend: backend) ? .success : .cannotComplete)
             },
             remove: { windowID, spaceID, backend throws(WindowServerError) in
                 try WindowServerError.check(
-                    removeSkyLightWindows(connection: connection.sharedConnectionID, windows: [windowID].span, from: [spaceID].span, backend: backend) ? .success : .cannotComplete,
-                    subject: "SLSRemoveWindowsFromSpaces(\(windowID), \(spaceID))")
+                    removeSkyLightWindows(connection: connection.sharedConnectionID, windows: [windowID].span, from: [spaceID].span, backend: backend) ? .success : .cannotComplete)
             }, frame: accessor.frame, write: { windowID, pid, frame throws(WindowServerError) in try writer.write(frame, to: windowID, pid: pid) },
-            displays: { () throws(WindowServerError) in try WindowServerError.catching(subject: "active displays") { try Display.ids().map(CGDisplayBounds) } })
+            displays: { () throws(WindowServerError) in try WindowServerError.catching { try Display.ids().map(CGDisplayBounds) } })
     }
 }
 
@@ -214,14 +209,14 @@ package final class UnmanagedSpaceRegistry: Sendable {
             }
             let window = try client.window(windowID)
             switch (window, current.entries[id: windowID]) {
-            case (nil, _): throw WindowServerError(subject: "window \(windowID)", reason: .absent)
+            case (nil, _): throw WindowServerError(.absent)
             case let (window?, prior?) where window.identity == prior.identity && prior.phase == .parked:
                 switch prior.placement {
-                case .offscreen where requiringSpace: throw .init(subject: "Space transfer of window \(windowID)", reason: .refused)
+                case .offscreen where requiringSpace: throw .init(.refused)
                 default: try confirmParking(prior, pid: window.identity.pid)
                 }
                 return prior
-            case (.some, .some): throw WindowServerError(subject: "pending parking recovery of window \(windowID)", reason: .refused)
+            case (.some, .some): throw WindowServerError(.refused)
             case let (window?, nil): return try park(windowID, window: window, display: displayBounds, requiringSpace: requiringSpace, in: &current)
             }
         }
@@ -232,13 +227,13 @@ package final class UnmanagedSpaceRegistry: Sendable {
             let frame =
                 switch try client.frame(id, window.identity.pid) {
                 case let observed? where observed.isFiniteNonEmpty: observed
-                default: throw .init(subject: "original frame of window \(id)", reason: .unanswered)
+                default: throw .init(.unanswered)
                 }
             return (try offscreen(frame, display: display, peek: peek), nil, frame)
         }
         let plan: (placement: ParkedWindowEntry.Placement, space: ParkedWindowEntry.Space?, original: CGRect) =
             switch policy {
-            case .offscreenCorner where requiringSpace: throw .init(subject: "Space transfer of window \(id)", reason: .refused)
+            case .offscreenCorner where requiringSpace: throw .init(.refused)
             case .offscreenCorner(let peek): try offscreenPlan(peek)
             case .unmanagedSpace(let level): try nativePlacement(of: id, frame: window.frame, level: level, in: &state)
             case .automatic(let level, let peek):
@@ -256,7 +251,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
             try client.move(id, space, owner.backend)
             try requireMembership(of: id, to: space, excluding: restore, backend: owner.backend)
         case (.offscreen(let hidden), _): entry.placement = try .offscreen(frame: client.write(id, window.identity.pid, hidden))
-        case (.space, _): throw .init(subject: "parking Space of window \(id)", reason: .unanswered)
+        case (.space, _): throw .init(.unanswered)
         }
         try requireIdentity(of: entry)
         entry.phase = .parked
@@ -268,26 +263,26 @@ package final class UnmanagedSpaceRegistry: Sendable {
         let owner =
             switch state.space {
             case .some(.owned(let owned)): owned
-            case .some(.retiring): throw WindowServerError(subject: "parking Space cleanup", reason: .refused)
+            case .some(.retiring): throw WindowServerError(.refused)
             case nil: try client.create(level)
             }
         state.space = .owned(owner)
         return switch client.membership(id, owner.backend) {
         case let spaces? where spaces.count == 1 && spaces[0] != 0 && spaces[0] != owner.id && client.owns(owner): (.space(id: owner.id, restore: spaces[0]), owner, frame)
-        default: throw .init(CGError.notImplemented, subject: "resolve unique restore Space of window \(id)")
+        default: throw .init(CGError.notImplemented)
         }
     }
 
     private func offscreen(_ frame: CGRect, display: CGRect, peek: Double) throws(WindowServerError) -> ParkedWindowEntry.Placement {
         let inset = try
             (frame.isFiniteNonEmpty && display.isFiniteNonEmpty && peek.isFinite
-            ? .success(max(0, peek)) : Result<Double, WindowServerError>.failure(.init(subject: "offscreen parking geometry", reason: .invalidValue(.rect(frame))))).get()
+            ? .success(max(0, peek)) : Result<Double, WindowServerError>.failure(.init(.invalidValue(.rect(frame))))).get()
         let others = try client.displays().filter { bounds in bounds != display }
         let corner = CGRect(origin: CGPoint(x: display.maxX - inset, y: display.maxY - inset), size: frame.size)
         let centered = CGRect(origin: CGPoint(x: display.midX - frame.width / 2, y: display.midY - frame.height / 2), size: frame.size)
         let hidden = others.contains { $0.intersects(corner) } ? centered.parked(beyond: .right, of: display, peek: inset, avoiding: others) : corner
         return switch others.first(where: { $0.intersection(hidden).isFiniteNonEmpty }) {
-        case .some: throw .init(subject: "offscreen parking overlaps another display", reason: .refused)
+        case .some: throw .init(.refused)
         case nil: .offscreen(frame: hidden)
         }
     }
@@ -296,9 +291,8 @@ package final class UnmanagedSpaceRegistry: Sendable {
 
     package func retainRestoration(windowID: CGWindowID, process: ProcessInstance, originalFrame: CGRect, expectedFrame: CGRect) throws(WindowServerError) {
         try state.withLock { current throws(WindowServerError) in
-            let subject = "retain restoration of window \(windowID)"
             switch originalFrame.isFiniteNonEmpty ? nil : originalFrame {
-            case let invalid?: throw .init(subject: subject, reason: .invalidValue(.rect(invalid)))
+            case let invalid?: throw .init(.invalidValue(.rect(invalid)))
             case nil: break
             }
             let session = try client.session()
@@ -306,21 +300,21 @@ package final class UnmanagedSpaceRegistry: Sendable {
             switch try client.window(windowID) {
             case nil: return
             case let live? where live.identity.session == session && live.identity.pid == process.pid && live.identity.processStart == process.started && live.identity.connection > 0: window = live
-            case .some: throw .init(subject: subject, reason: .refused)
+            case .some: throw .init(.refused)
             }
             let identity = window.identity
             try loadPendingJournal(in: &current)
             switch current.entries[id: windowID] {
             case let prior? where prior.phase == .restoringFrame && prior.identity == identity && prior.originalFrame == originalFrame: return
-            case .some: throw .init(subject: subject, reason: .refused)
+            case .some: throw .init(.refused)
             case nil where Self.matchesFrame(window.frame, originalFrame): return
             case nil where Self.matchesFrame(window.frame, expectedFrame):
                 try store(
                     .init(
                         id: windowID, placement: .offscreen(frame: window.frame), originalFrame: originalFrame, parkedAt: client.now(), identity: identity, parkingSpace: nil, phase: .restoringFrame),
                     in: &current)
-            case nil where !window.frame.isFiniteNonEmpty: throw .init(subject: subject, reason: .unanswered)
-            case nil: throw .init(subject: subject, reason: .readBack(.rect(window.frame)))
+            case nil where !window.frame.isFiniteNonEmpty: throw .init(.unanswered)
+            case nil: throw .init(.readBack(.rect(window.frame)))
             }
         }
     }
@@ -343,8 +337,8 @@ package final class UnmanagedSpaceRegistry: Sendable {
         let results = pending.map { entry in
             Result { () throws(WindowServerError) -> ParkedWindowEntry? in
                 switch (entry.identity, entry.phase) {
-                case (nil, _): throw .init(subject: "recovery identity of window \(entry.id)", reason: .unanswered)
-                case let (identity?, _) where identity.session != session: throw .init(subject: "recovery session of window \(entry.id)", reason: .refused)
+                case (nil, _): throw .init(.unanswered)
+                case let (identity?, _) where identity.session != session: throw .init(.refused)
                 case (.some, .cleanupPending): return nil
                 case let (identity?, _):
                     let restored = try restore(entry, identity: identity, to: destination, in: &state)
@@ -372,7 +366,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
         }
         return switch failures {
         case []: results.compactMap { try? $0.get() }
-        default: throw .init(subject: "settle parked windows", reason: .attempts(failures))
+        default: throw .init(.attempts(failures))
         }
     }
 
@@ -382,36 +376,35 @@ package final class UnmanagedSpaceRegistry: Sendable {
         case let live? where live.identity == identity: window = live
         default: return false
         }
-        let subject = "restore window \(entry.id)"
         var restoring = entry
         switch (entry.placement, entry.phase) {
         case (.offscreen(let source), .restoringFrame):
             let observed = try window.frame == source ? client.write(entry.id, identity.pid, entry.originalFrame) : window.frame
             switch observed {
             case let frame where Self.matchesFrame(frame, entry.originalFrame): break
-            case let displaced where displaced.isFiniteNonEmpty: throw .init(subject: subject, reason: .readBack(.rect(displaced)))
-            default: throw .init(subject: subject, reason: .unanswered)
+            case let displaced where displaced.isFiniteNonEmpty: throw .init(.readBack(.rect(displaced)))
+            default: throw .init(.unanswered)
             }
         case (.space(let space, let original), _):
             let backend = entry.parkingSpace?.backend ?? .preferred
             let target =
                 switch entry.phase {
                 case .restoring(let requested): requested
-                case .restoringFrame: throw .init(subject: subject, reason: .refused)
+                case .restoringFrame: throw .init(.refused)
                 case .prepared, .parked, .cleanupPending: destination ?? original
                 }
             switch (target, client.membership(entry.id, backend)) {
-            case (space, _): throw .init(subject: subject, reason: .refused)
-            case (_, nil): throw .init(subject: subject, reason: .unanswered)
+            case (space, _): throw .init(.refused)
+            case (_, nil): throw .init(.unanswered)
             case let (_, membership?) where membership.contains(space):
                 switch (entry.parkingSpace, target) {
-                case let (owner?, _) where owner.id != space || !client.owns(owner): throw .init(subject: "ownership of parking Space \(space)", reason: .refused)
+                case let (owner?, _) where owner.id != space || !client.owns(owner): throw .init(.refused)
                 case (nil, _), (.some, _): ()
                 }
                 switch target {
                 case let id? where client.spaceExists(id, backend) == true: ()
                 case nil where membership.contains(where: { $0 != space && $0 != 0 }): ()
-                default: throw .init(subject: "destination of window \(entry.id)", reason: .unanswered)
+                default: throw .init(.unanswered)
                 }
                 restoring.phase = .restoring(space: target)
                 try store(restoring, in: &state)
@@ -423,7 +416,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
                 try requireMembership(of: entry.id, to: target, excluding: space, backend: backend)
             case let (_, membership?)
             where (target.map { Set(membership) == [$0] } ?? membership.contains(where: { $0 != 0 })) && (entry.phase != .prepared || client.spaceExists(space, backend) == false): ()
-            default: throw .init(subject: subject, reason: .unansweredMayHaveRun)
+            default: throw .init(.unansweredMayHaveRun)
             }
         case (.offscreen(let hidden), _):
             switch try client.frame(entry.id, identity.pid) {
@@ -433,7 +426,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
                 try requireIdentity(of: entry)
                 _ = try client.write(entry.id, identity.pid, entry.originalFrame)
             case entry.originalFrame where entry.phase != .prepared: ()
-            default: throw .init(subject: subject, reason: .unansweredMayHaveRun)
+            default: throw .init(.unansweredMayHaveRun)
             }
         }
         try requireIdentity(of: entry)
@@ -452,7 +445,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
         case .offscreen(let hidden):
             switch try client.frame(entry.id, pid) {
             case hidden: ()
-            case let observed: throw .init(subject: "parked frame of window \(entry.id)", reason: .readBack(observed.map(AttributeValue.Scalar.rect)))
+            case let observed: throw .init(.readBack(observed.map(AttributeValue.Scalar.rect)))
             }
         }
     }
@@ -460,14 +453,14 @@ package final class UnmanagedSpaceRegistry: Sendable {
     private func requireIdentity(of entry: ParkedWindowEntry) throws(WindowServerError) {
         switch try client.window(entry.id)?.identity {
         case let live? where live == entry.identity: ()
-        default: throw .init(subject: "identity of window \(entry.id)", reason: .absent)
+        default: throw .init(.absent)
         }
     }
 
     private func requireMembership(of id: CGWindowID, to destination: UInt64?, excluding source: UInt64?, backend: SkyLightSpaceBackend) throws(WindowServerError) {
         switch client.membership(id, backend) {
         case let current? where (destination.map { Set(current) == [$0] } ?? current.contains(where: { $0 != 0 })) && (source.map { !current.contains($0) } ?? true): ()
-        default: throw .init(subject: "membership of window \(id)", reason: .unansweredMayHaveRun)
+        default: throw .init(.unansweredMayHaveRun)
         }
     }
 
@@ -494,7 +487,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
                         state.space = related.map(ParkingSpace.retiring) ?? state.space
                         try client.destroy(proof)
                     case (0, _) where client.spaceExists(id, .preferred) == false: ()
-                    default: throw .init(subject: "ownership of parking Space \(id)", reason: .refused)
+                    default: throw .init(.refused)
                     }
                     try update(in: &state) { entries in entries.removeAll { $0.placement.parkSpaceID == id } }
                     state.space = related == nil ? state.space : nil
@@ -504,7 +497,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
         }
         switch failures {
         case []: ()
-        case let errors: throw .init(subject: "release parking Spaces", reason: .attempts(errors))
+        case let errors: throw .init(.attempts(errors))
         }
     }
 
@@ -513,7 +506,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
     private func loadPendingJournal(in state: inout State, reloading: Bool = false) throws(WindowServerError) {
         switch reloading || !state.journalLoaded ? journal : nil {
         case let journal?:
-            let pending = try WindowServerError.catching(subject: journal.path.string) { try journal.load() }
+            let pending = try WindowServerError.catching { try journal.load() }
             state.entries = IdentifiedArray(state.entries.elements + pending) { existing, _ in existing }
             state.journalLoaded = true
         case nil: break
@@ -526,7 +519,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
         var updated = state.entries
         change(&updated)
         _ = try (updated == state.entries ? nil : journal).map { journal throws(WindowServerError) in
-            try WindowServerError.catching(subject: journal.path.string) { try journal.save(updated.elements) }
+            try WindowServerError.catching { try journal.save(updated.elements) }
         }
         state.entries = updated
     }
@@ -564,8 +557,8 @@ extension SkyLightUnmanagedSpace {
         let status = unsafe Self.create(connection: connection, options: options, level: level, recoveryName: recoveryName, space: &created)
         return switch (status, created.id) {
         case (.success, 1...): created
-        case (.success, _): throw WindowServerError(CGError.failure, subject: "SLSSpaceCreate")
-        case (let failed, _): throw WindowServerError(failed, subject: "SLSSpaceCreate")
+        case (.success, _): throw WindowServerError(CGError.failure)
+        case (let failed, _): throw WindowServerError(failed)
         }
     }
 }

@@ -145,11 +145,7 @@ template <bool Sky>
     const float2 uv = (float2(pixel) + 0.5F) / size;
     const float aspect = size.x / size.y;
     const float3 ray = view_ray(uv, aspect, words[3]);
-    const auto environment = [&](const float3 heading) {
-        const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;
-        const float height = 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(heading.y)), heading.y);
-        return Sky ? sky.sample(smooth, float2(azimuth, height)).rgb : studio_environment(heading, float2(domain.w, 1.0F));
-    };
+    const auto environment = [&](const float3 heading) { return Sky ? sky.sample(smooth, sky_coordinate(heading, sun)).rgb : studio_environment(heading, float2(domain.w, 1.0F)); };
     const auto surface = [&]() {
         const auto distance = [&](const float3 bearing) { return observer.z / metal::max(-bearing.y, 0.0001F); };
         const float reach = distance(ray);

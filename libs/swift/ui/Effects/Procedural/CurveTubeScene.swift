@@ -31,12 +31,14 @@ public struct CurveTubeScene: Sendable {
 
     // --- [BUILD]
 
-    public static func build(_ curves: [CubicTube], using renderer: Renderer) async throws(MetalPipelineError) -> Self {
+    public static func build(_ curves: [CubicTube], using renderer: Renderer) async throws(RenderingError) -> Self {
         let device = renderer.device
-        let valid =
-            device.supportsRaytracing && device.supportsFamily(.apple9) && !curves.isEmpty && curves.count <= min(Int(UInt32.max) / 4, device.maxBufferLength / (4 * MemoryLayout<SIMD4<Float>>.stride))
-            && curves.allSatisfy { curve in curve.controls.allSatisfy { p in p.x.isFinite && p.y.isFinite && p.z.isFinite && p.w.isFinite && p.w > 0 } }
-        try PassGraph.require(valid, subject: "Curve tubes", message: "Address-driven curve builds require Apple9 ray tracing and finite cubic controls with positive radii")
+        let limit = min(Int(UInt32.max) / 4, device.maxBufferLength / (4 * MemoryLayout<SIMD4<Float>>.stride))
+        try RenderingError.require(device.supportsRaytracing, .rayTracing)
+        try RenderingError.require(device.supportsFamily(.apple9), .deviceFamily(.apple9))
+        try RenderingError.require(curves.count <= limit, .capacity(curves.count, limit: limit))
+        try RenderingError.require(
+            !curves.isEmpty && curves.allSatisfy { curve in curve.controls.allSatisfy { p in p.x.isFinite && p.y.isFinite && p.z.isFinite && p.w.isFinite && p.w > 0 } }, .parameters)
         let controls = curves.flatMap(\.controls)
         let points = try upload(controls.flatMap { point in [point.x, point.y, point.z] }, device: device, label: "Curve.Controls")
         let radii = try upload(controls.map(\.w), device: device, label: "Curve.Radii")
@@ -60,13 +62,13 @@ public struct CurveTubeScene: Sendable {
         return Self(acceleration: acceleration, points: points, colors: colors)
     }
 
-    private static func upload<Value: BitwiseCopyable>(_ values: [Value], device: any MTLDevice, label: String) throws(MetalPipelineError) -> any MTLBuffer {
+    private static func upload<Value: BitwiseCopyable>(_ values: [Value], device: any MTLDevice, label: String) throws(RenderingError) -> any MTLBuffer {
         let buffer = values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) } }
         switch buffer {
         case let buffer?:
             buffer.label = label
             return buffer
-        case nil: throw .init(subject: label, reason: .resourceCreationFailed(label))
+        case nil: throw .init(.unavailable(.buffer(bytes: values.count * MemoryLayout<Value>.stride)))
         }
     }
 
@@ -74,13 +76,13 @@ public struct CurveTubeScene: Sendable {
 
     public func encode(
         origins: any MTLTexture, directions: any MTLTexture, destination: any MTLTexture, distances: ClosedRange<Float>, light: SIMD3<Float>, into graph: inout PassGraph, ambient: Float = 0.28
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [origins, directions], device: device)
         let validDistances = distances.lowerBound.isFinite && distances.upperBound.isFinite && distances.lowerBound >= 0 && distances.upperBound > distances.lowerBound
         let lightLengthSquared = simd_length_squared(light)
         let valid = acceleration.device === device && validDistances && ambient.isFinite && lightLengthSquared.isFinite && lightLengthSquared > 0
-        try PassGraph.require(valid, subject: "Curve tubes", message: "Incompatible curve ray distances or lighting")
+        try RenderingError.require(valid, .parameters)
         let direct = simd_normalize(light)
         let lighting = try graph.scratch.allocate(SIMD4(direct.x, direct.y, direct.z, min(max(ambient, 0), 1))).gpuAddress
         let depth = try graph.scratch.allocate(SIMD2(distances.lowerBound, distances.upperBound)).gpuAddress

@@ -1,5 +1,6 @@
 internal import Algorithms
 public import CoreGraphics
+internal import Encoding
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -704,19 +705,23 @@ extension TilingWorkspace: Codable where WindowID: Codable {
 
     private struct Policy: Decodable { let maxLeafMembers: Int }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
+        let maxLeafMembers =
+            switch try fields.decodeField(forKey: .maxLeafMembers, as: Int?.self) {
+            case let stated?: stated
+            case nil: try fields.decodeField(forKey: .policy, as: Policy?.self)?.maxLeafMembers ?? 32
+            }
         try self.init(
-            root: fields.decodeIfPresent(TilingNode<WindowID>.self, forKey: .root), floating: fields.decodeIfPresent(Set<WindowID>.self, forKey: .floating) ?? [],
-            maxLeafMembers: fields.decodeIfPresent(Int.self, forKey: .maxLeafMembers) ?? fields.decodeIfPresent(Policy.self, forKey: .policy)?.maxLeafMembers ?? 32,
-            states: fields.decodeIfPresent([WindowID: MemberState].self, forKey: .states) ?? [:], frozenFocus: fields.decodeIfPresent(WindowID.self, forKey: .frozenFocus))
+            root: fields.decodeField(forKey: .root), floating: fields.decodeField(forKey: .floating, as: Set<WindowID>?.self) ?? [], maxLeafMembers: maxLeafMembers,
+            states: fields.decodeField(forKey: .states, as: [WindowID: MemberState]?.self) ?? [:], frozenFocus: fields.decodeField(forKey: .frozenFocus))
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(root, forKey: .root)
-        try fields.encode(overrides, forKey: .states)
-        try fields.encodeIfPresent(frozenFocus, forKey: .frozenFocus)
-        try fields.encode(maxLeafMembers, forKey: .maxLeafMembers)
+        try fields.encodeField(root, forKey: .root)
+        try fields.encodeField(overrides, forKey: .states)
+        try fields.encodeField(frozenFocus, forKey: .frozenFocus)
+        try fields.encodeField(maxLeafMembers, forKey: .maxLeafMembers)
     }
 }

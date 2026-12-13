@@ -38,10 +38,12 @@ private struct ClaimedInstallation: Encodable, Sendable {
 
     init(_ installation: Installation) throws(ApplicationError) { (self.installation, claim) = try (installation, ServerClaim.declared(by: installation)) }
 
-    func encode(to encoder: any Encoder) throws {
-        try installation.encode(to: encoder)
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(claim, forKey: .claim)
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            try installation.encode(to: encoder)
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encodeIfPresent(claim, forKey: .claim)
+        }
     }
 }
 
@@ -132,21 +134,20 @@ private struct Scaled: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension AutomationRequest {
-    private var consoleSubject: String? {
+    private var requiresConsole: Bool {
         switch self {
-        case .capture(_, _, _, .still), .screen: "capture"
-        case .capture(_, _, _, .recording): "recording"
+        case .capture, .screen: true
         case .subscribe, .installations, .installation, .pasteboard, .watch, .release, .interface, .query, .actions, .intern, .installationsOpening, .launch, .act, .activate, .quit, .dictionary,
             .execute, .scale, .diagnostics:
-            nil
+            false
         }
     }
 
     fileprivate func perform(
         claim: ServerClaim?, sessions: SessionRegistry, watchTurns: TurnQueue<ProcessInstance>, listeningPortLifetime: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock()
-    ) async throws -> RPCServer.Response {
-        try Task.checkCancellation()
-        _ = try consoleSubject.map(LoginSession.require)
+    ) async throws(AutomationError) -> RPCServer.Response {
+        try AutomationError.checkCancellation()
+        _ = try requiresConsole ? LoginSession.require() : nil
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
         return switch self {
@@ -158,14 +159,15 @@ extension AutomationRequest {
                 ]), in: []
             ).first(where: { _ in true }) {
             case let found?: .value(ClaimedListing(found))
-            case nil: throw ApplicationError(subject: name, reason: .refused)
+            case nil: throw AutomationError(.refused)
             }
-        case .installation(let url): try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
+        case .installation(let url):
+            try .value(AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try ClaimedInstallation(Installation(at: url, matching: predicate)) })
         case .pasteboard(let content): try await .value(Pasteboard(reading: content))
         case .watch(let process, let mode):
             try await .value(
-                watchTurns.perform(for: process, cancellation: .shield) {
-                    let absent = AutomationError(subject: process.rawValue, reason: .absent)
+                watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) -> RunningApplication.Snapshot in
+                    let absent = AutomationError(.absent)
                     let session = try await sessions.resolve(process, matching: matching)
                     let (state, language) = await (session.state, session.language)
                     let snapshot = try process.read(exited: absent) { () throws(AutomationError) in
@@ -177,18 +179,23 @@ extension AutomationRequest {
                     return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
                 })
         case .release(let process):
-            .value(
-                try await watchTurns.perform(for: process, cancellation: .shield) { () async -> (any Encodable & Sendable)? in
-                    await sessions.release(process)
-                    return nil
-                })
+            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) -> RPCServer.Response in
+                await sessions.release(process)
+                return .value(nil)
+            }
         case .interface(let process, let scope, let known): try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
         case .query(let process, let query): try await .value(sessions.resolve(process, matching: matching).query(query))
         case .actions(let process, let ref): try await .value(sessions.resolve(process, matching: matching).actions(for: ref))
         case .intern(let process, let locators): try await .value(sessions.resolve(process, matching: matching).intern(locators))
-        case .installationsOpening(let document): try await .value(ClaimedListing(Installation.opening(document, matching: predicate)))
+        case .installationsOpening(let document):
+            try await .value(
+                ClaimedListing(AutomationError.catching(as: AutomationError.Reason.init) { () async throws(ApplicationError) in try await Installation.opening(document, matching: predicate) }))
         case .launch(let url, let documents, let arguments, let environment, let new, let opening):
-            try .stream(sessions.launch(Installation(at: url, matching: predicate), opening: documents, with: opening, arguments: arguments, environment: environment, newInstance: new).map(\.self))
+            try .stream(
+                sessions.launch(
+                    AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }, opening: documents, with: opening,
+                    arguments: arguments, environment: environment, newInstance: new
+                ).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
             try await { () async throws(AutomationError) -> RPCServer.Response in
                 var policy = ActionPolicy()
@@ -199,7 +206,10 @@ extension AutomationRequest {
             }()
         case .activate(let process): try await .value(sessions.resolve(process, matching: matching).activate())
         case .quit(let process, let mode): try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode)))
-        case .dictionary(let url): try await .value(sessions.dictionaries.dictionary(of: Installation(at: url, matching: predicate)))
+        case .dictionary(let url):
+            try await .value(
+                sessions.dictionaries.dictionary(
+                    of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }))
         case .execute(let process, let arguments): try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
             try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
@@ -208,7 +218,7 @@ extension AutomationRequest {
                 CaptureResult(
                     sessions.resolve(process, matching: matching).record(Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
                         (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
-                        try await AutomationError.catching(subject: "recording") { try await clock.sleep(for: duration.duration) }
+                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(for: duration.duration) }
                     }))
         case .screen(let longestSide): try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
         case .scale(let image, let longestSide): try await .value(Scaled(Capture.scale(image, longestSide: longestSide)))

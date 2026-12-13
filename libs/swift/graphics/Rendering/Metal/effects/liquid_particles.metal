@@ -65,16 +65,14 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
     const float4 point = points[index];
     const float2 p = point.xy;
     const float2 cell = p / scale.x;
-    const float2 pressure(grid.sample(linear, cell + float2(1.0F, 0.0F)).a - grid.sample(linear, cell - float2(1.0F, 0.0F)).a,
-        grid.sample(linear, cell + float2(0.0F, 1.0F)).a - grid.sample(linear, cell - float2(0.0F, 1.0F)).a);
+    const float2 pressure = central_difference([&](const float2 at) { return grid.sample(linear, at).a; }, cell, 1.0F);
     const float2 fluid = grid.sample(linear, cell).xy;
     const float2 velocity = limit_speed(metal::mix(point.zw, fluid, solver.z) + solver.x * (gravity - pressure * solver.y / (2.0F * scale.x)), scale.y);
     const float2 proposed = p + solver.x * velocity;
     const float2 extent(container.get_width(), container.get_height());
     const float2 clipped = metal::clamp(proposed, 0.5F, extent - 0.5F);
     const float clearance = container.sample(linear, clipped).r;
-    const float2 gradient = safe_normalize(float2(container.sample(linear, clipped + float2(1.0F, 0.0F)).r - container.sample(linear, clipped - float2(1.0F, 0.0F)).r,
-        container.sample(linear, clipped + float2(0.0F, 1.0F)).r - container.sample(linear, clipped - float2(0.0F, 1.0F)).r));
+    const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped, 1.0F));
     const float2 normal = metal::select(float2(0.0F), metal::sign(proposed - clipped), proposed != clipped);
     const float2 wall = clearance > 0.0F ? gradient : normal;
     const float2 resolved = clearance > 0.0F ? metal::clamp(clipped - clearance * gradient, 0.5F, extent - 0.5F) : clipped;
@@ -99,7 +97,7 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
                          + density.sample(linear, at + float2(-diagonal, diagonal)).b);
     };
     const float level = depth(cell);
-    const float2 slope(depth(cell + float2(0.5F, 0.0F)) - depth(cell - float2(0.5F, 0.0F)), depth(cell + float2(0.0F, 0.5F)) - depth(cell - float2(0.0F, 0.5F)));
+    const float2 slope = central_difference(depth, cell, 0.5F);
     const float area = metal::smoothstep(0.4F * surface.y, surface.y, level);
     const float2 distortion = slope * (surface.z / (level + surface.y));
     const float4 back = background.sample(linear, p + distortion);

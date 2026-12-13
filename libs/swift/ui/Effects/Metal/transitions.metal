@@ -105,7 +105,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const float p = metal::saturate(uniforms.progress);
     const float2 uv = swiftui_normalized_uv(position, bounds);
     const float along = metal::select(uv.x, 1.0F - uv.x, uniforms.rtl != 0U);
-    const float rnd = unit_draws(pcg(uint3(uint2(position * 0.5F), 37U))).x;
+    const float rnd = cell_draws(position * 0.5F, 37U).x;
     const float threshold = along * 0.7F + rnd * 0.3F;
     const float mask = transition_mask(p, metal::smoothstep(p - 0.08F, p + 0.08F, threshold));
     const half4 sampled = swiftui_sample_clamped(layer, position + float2(p * metal::select(18.0F, -18.0F, uniforms.rtl != 0U), 0.0F), bounds);
@@ -133,7 +133,7 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const float ny = gradient_noise(2, float4(uv * 5.0F + 7.3F, 0.0F, 0.0F), 97U, gradient_shift(97U));
     const float2 advected = position + float2(nx, ny) * (p * metal::max(uniforms.params.x, 4.0F));
     const half4 sampled = swiftui_sample_clamped(layer, advected, bounds);
-    const float dust = unit_draws(pcg(uint3(uint2(position), 101U))).x;
+    const float dust = cell_draws(position, 101U).x;
     const float dissolve = metal::smoothstep(p - 0.1F, p + 0.1F, dust * 0.85F + (1.0F - uv.y) * 0.15F) * (1.0F - p * 0.5F);
     return sampled * half(transition_mask(p, dissolve));
 }

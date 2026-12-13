@@ -1,3 +1,4 @@
+internal import Encoding
 internal import Foundation
 package import SwiftUI
 
@@ -31,12 +32,12 @@ public struct StripDynamicsPolicy: Hashable, Codable, Sendable {
         self.overscrollRubberBandFactor = min(max(0.05, overscrollRubberBandFactor ?? 0.55), 1)
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let field = { (key: CodingKeys) throws -> Double? in try fields.decodeIfPresent(Double.self, forKey: key) }
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         try self.init(
-            response: field(.response), dampingRatio: field(.dampingRatio), settlingThreshold: field(.settlingThreshold), decelerationRate: field(.decelerationRate),
-            velocityHistoryWindow: field(.velocityHistoryWindow), overscrollLimit: field(.overscrollLimit), overscrollRubberBandFactor: field(.overscrollRubberBandFactor))
+            response: fields.decodeField(forKey: .response), dampingRatio: fields.decodeField(forKey: .dampingRatio), settlingThreshold: fields.decodeField(forKey: .settlingThreshold),
+            decelerationRate: fields.decodeField(forKey: .decelerationRate), velocityHistoryWindow: fields.decodeField(forKey: .velocityHistoryWindow),
+            overscrollLimit: fields.decodeField(forKey: .overscrollLimit), overscrollRubberBandFactor: fields.decodeField(forKey: .overscrollRubberBandFactor))
     }
 
     // --- [SPRING]

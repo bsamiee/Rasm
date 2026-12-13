@@ -71,7 +71,7 @@ public struct Space: Encodable, Hashable, Sendable {
 
     public struct Termination: Equatable, Sendable {
         public let exit: ProcessExit
-        let report: Result<CrashReport, DiagnosticError>?
+        let report: Result<CrashReport, HostingError>?
 
         public var reportPending: Bool { report == nil && exit.producesReport != false }
     }
@@ -87,8 +87,8 @@ extension InstanceState {
     // --- [LIFETIME]
 
     static func lifetime(
-        exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable, subject: String,
-        reportLookup: @escaping @Sendable () -> Result<CrashReport, DiagnosticError>?, clock: some Clock<Duration> & Sendable
+        exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable,
+        reportLookup: @escaping @Sendable () -> Result<CrashReport, HostingError>?, clock: some Clock<Duration> & Sendable
     ) -> some AsyncSequence<Self, Never> & Sendable {
         let attempts = chain([()].async, [Duration.milliseconds(250), .milliseconds(500), .seconds(1)].async.compactMap { delay in try? await clock.sleep(for: delay) })
         let report = attempts.compactMap { _ in reportLookup() }.prefix(1)
@@ -96,7 +96,7 @@ extension InstanceState {
             let (state, exited): (Self, [ProcessExit]) =
                 switch outcome {
                 case .success(let exit): (.exited(termination: Termination(exit: exit, report: nil)), [exit])
-                case .failure(let error): (.failed(failure: .init(subject: subject, reason: .system(error))), [])
+                case .failure(let error): (.failed(failure: .init(.system(error))), [])
                 }
             return chain([state].async, exited.async.flatMap { exit in report.map { found in Self.exited(termination: Termination(exit: exit, report: found)) } })
         }
@@ -112,34 +112,38 @@ extension InstanceState.Termination: Encodable {
 
     private enum CodingKeys: CodingKey { case detail, report, reportPending }
 
-    public func encode(to encoder: any Encoder) throws {
-        let (status, detail): (Status, [ProcessExit.Detail]) =
-            switch exit {
-            case .exited(.exited(let code), let detail): (.status(status: code), detail)
-            case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
-            case .statusWithheld(let detail): (.unread(failure: AutomationError(subject: "exit status", reason: .refused)), detail)
-            case .unobserved(.exited(let code)?): (.status(status: code), [])
-            case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
-            case .unobserved(nil): (.unread(failure: AutomationError(subject: "exit status", reason: .absent)), [])
-            }
-        try status.encode(to: encoder)
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
-        try fields.encodeIfPresent(report.map(EncodedResult.init), forKey: .report)
-        try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            let (status, detail): (Status, [ProcessExit.Detail]) =
+                switch exit {
+                case .exited(.exited(let code), let detail): (.status(status: code), detail)
+                case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
+                case .statusWithheld(let detail): (.unread(failure: AutomationError(.refused)), detail)
+                case .unobserved(.exited(let code)?): (.status(status: code), [])
+                case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
+                case .unobserved(nil): (.unread(failure: AutomationError(.absent)), [])
+                }
+            try status.encode(to: encoder)
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encodeIfPresent(detail.isEmpty ? nil : detail, forKey: .detail)
+            try fields.encodeIfPresent(report.map(EncodedResult.init), forKey: .report)
+            try fields.encodeIfPresent(reportPending ? true : nil, forKey: .reportPending)
+        }
     }
 }
 
 extension InstanceState.Activity: Encodable {
     private enum CodingKeys: CodingKey { case status, active, windows, usage, statusItems }
 
-    public func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(status, forKey: .status)
-        try fields.encode(active, forKey: .active)
-        try fields.encode(windows, forKey: .windows)
-        try fields.encodeIfPresent(usage.map(EncodedResult.init), forKey: .usage)
-        try fields.encodeIfPresent(statusItems.map(EncodedResult.init), forKey: .statusItems)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(status, forKey: .status)
+            try fields.encode(active, forKey: .active)
+            try fields.encode(windows, forKey: .windows)
+            try fields.encodeIfPresent(usage.map(EncodedResult.init), forKey: .usage)
+            try fields.encodeIfPresent(statusItems.map(EncodedResult.init), forKey: .statusItems)
+        }
     }
 }
 
@@ -164,7 +168,7 @@ extension InstanceState.Window {
             switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: server) }) {
             case .success(let responsible): responsible == owner
             case .failure(.noSuchProcess): false
-            case .failure(let error): throw AutomationError(subject: "owner of process \(server)", reason: .system(error))
+            case .failure(let error): throw AutomationError(.system(error))
             }
         }
         let served = Dictionary(grouping: candidates.filter { row in servers.contains(row.owner) }, by: \.frame)
@@ -250,8 +254,8 @@ extension RunningApplication {
             (url, identifier) =
                 switch (instance.bundlePathURL, instance.bundleIdentifier) {
                 case let (url?, identifier?): (url, identifier)
-                case (nil, _): throw .init(subject: "bundle path of process \(instance.process.pid)", reason: .absent)
-                case (_, nil): throw .init(subject: "bundle identifier of process \(instance.process.pid)", reason: .absent)
+                case (nil, _): throw .init(.absent)
+                case (_, nil): throw .init(.absent)
                 }
             self.instance = instance.process
             name = instance.localizedName
@@ -277,7 +281,7 @@ extension RunningApplication {
         terminating.onTermination = { _ in NSWorkspace.shared.notificationCenter.removeObserver(token) }
         terminating.yield(application.isTerminated)
         return InstanceState.lifetime(
-            exits: process.exits(), terminated: terminated, subject: "Exit events of \(application.displayName)",
+            exits: process.exits(), terminated: terminated,
             reportLookup: { [process] in
                 let read = CrashReport.reports(limit: 1) { report in report.isWritten(by: process) }
                 return read.failures.first.map(Result.failure) ?? read.reports.first.map(Result.success)

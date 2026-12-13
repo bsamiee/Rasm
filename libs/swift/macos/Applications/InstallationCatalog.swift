@@ -60,7 +60,7 @@ extension Installation {
                 continuation.finish()
             }
             _ = await started ? gathering.next(isolation: #isolation) : nil
-            let initialFailures: [ApplicationError] = started ? [] : [.init(subject: "Spotlight application search", reason: .refused)]
+            let initialFailures: [ApplicationError] = started ? [] : [.init(.refused)]
             let refresh: @MainActor @Sendable ([URL: Held], [ApplicationError]) async -> [URL: Held] = { held, failures in
                 let indexed = await started ? indexedApplications(in: query) : applicationsOnDisk(in: roots)
                 let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
@@ -87,7 +87,7 @@ extension Installation {
                                     && (!started || roots.contains(event.url.deletingLastPathComponent()))
                         }): []
                         case .success(.events), .success(.fresh), .success(.resumed): nil
-                        case .failure(let failure): [ApplicationError(subject: failure.subject, reason: .file(failure))]
+                        case .failure(let failure): [ApplicationError(.file(failure))]
                         }
                     })
             ).reduce(into: [URL: Held]()) { @Sendable held, failures in held = await refresh(held, failures) }
@@ -104,7 +104,7 @@ extension Installation {
             case let path?: return .success(URL(filePath: path, directoryHint: .isDirectory))
             case nil:
                 let name = query.value(ofAttribute: NSMetadataItemDisplayNameKey, forResultAt: index) as? String
-                return .failure(.init(subject: name.map { "Spotlight path of \($0)" } ?? "Spotlight item path", reason: .absent))
+                return .failure(.init(.absent))
             }
         }
     }
@@ -120,24 +120,23 @@ extension Installation {
                             switch Result(catching: { try candidate.resourceValues(forKeys: Set(keys)).contentType }) {
                             case .success(let type) where type?.conforms(to: .applicationBundle) == true: .success(candidate)
                             case .success: nil
-                            case .failure(let error): .failure(ApplicationError(subject: candidate.path(percentEncoded: false), classifying: error))
+                            case .failure(let error): .failure(ApplicationError(classifying: error))
                             }
                         }
                     })
-            case nil: return [.failure(.init(subject: root.path(percentEncoded: false), reason: .refused))]
+            case nil: return [.failure(.init(.refused))]
             }
         }
     }
 
     package static func opening(_ document: URL, matching predicate: NSPredicate = NSPredicate(value: true)) async throws(ApplicationError) -> Listing {
         let file = FilePath(document)
-        let subject = file?.string ?? document.absoluteString
-        _ = try ApplicationError.catching(subject: subject) { try file.map { _ in try document.checkResourceIsReachable() } }
+        _ = try ApplicationError.catching { try file.map { _ in try document.checkResourceIsReachable() } }
         let (listing, _) = await read([NSWorkspace.shared.urlForApplication(toOpen: document)].compactMap(\.self) + NSWorkspace.shared.urlsForApplications(toOpen: document))
         let matched = listing.installations.filter { installation in installation.matches(predicate) }
         return switch matched.first {
         case .some: Listing(installations: matched, unreadable: listing.unreadable)
-        case nil: throw .init(subject: subject, reason: .unmatched(SearchError(subject: "application opening \(subject)", candidates: listing.installations.map(\.name))))
+        case nil: throw .init(.unmatched(SearchError(candidates: listing.installations.map(\.name))))
         }
     }
 
@@ -148,7 +147,7 @@ extension Installation {
             bundles.forEach { bundle in
                 group.addTask {
                     let stamp = Result { () throws(ApplicationError) in
-                        try ApplicationError.catching(subject: bundle.path(percentEncoded: false)) {
+                        try ApplicationError.catching {
                             try bundle.ifPresent {
                                 try [
                                     bundle.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate,

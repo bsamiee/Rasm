@@ -23,7 +23,7 @@
     constant float& radial_strength [[buffer(3)]],
     constant float& rotation [[buffer(4)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 p = float2(gid) + 0.5F;
     const float2 radial = p - center;
@@ -41,7 +41,7 @@
     metal::texture2d<float, metal::access::sample> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> displacement [[texture(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     output.write(source.sample(linear, float2(gid) + 0.5F + displacement.read(gid).xy), gid);
 }

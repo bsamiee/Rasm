@@ -82,7 +82,7 @@ package final class AXObserverSession: Sendable {
             let observer =
                 switch created {
                 case (.success, let observer?): observer
-                case (let status, _): throw WindowServerError(status, subject: "AXObserverCreateWithInfoCallback(\(pid))")
+                case (let status, _): throw WindowServerError(status)
                 }
             let (loop, thread): (CFRunLoop, DedicatedRunLoopThread?) =
                 switch runLoop {
@@ -251,8 +251,8 @@ package final class AXObserverSession: Sendable {
         pid: pid_t, runLoop: CFRunLoop? = nil, detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
         handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(WindowServerError) {
-        let process = try WindowServerError.catching(subject: "pid \(pid)", as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
-        let observer = try process.read(exited: WindowServerError(subject: "AX observer for \(process)", reason: .noSuchProcess)) { () throws(WindowServerError) in
+        let process = try WindowServerError.catching(as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
+        let observer = try process.read(exited: WindowServerError(.noSuchProcess)) { () throws(WindowServerError) in
             switch runLoop {
             case let runLoop?: try Shared(process: process, runLoop: runLoop)
             case nil: try Self.pooledObserver(for: process)
@@ -302,7 +302,7 @@ package final class AXObserverSession: Sendable {
         case nil: return invalidate
         case let (notification, answer)?:
             invalidate()
-            throw WindowServerError(answer, subject: "AXObserverAddNotification(\(notification.rawValue))")
+            throw WindowServerError(answer)
         }
     }
 

@@ -12,6 +12,7 @@ let swiftSettings: [SwiftSetting] = [
     .unsafeFlags(["-Xcc", "-std=\(cLanguageStandard.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
     .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
+let moduleSettings = swiftSettings + [.treatWarning("UntypedThrows", as: .error)]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("all"), .enableWarning("extra")]
 let suiteDependencies = ["TestSupport", "TestingSupport", "CustomDump", "IssueReportingTestSupport"]
@@ -71,9 +72,10 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 func library(
-    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], swift: [SwiftSetting] = [], linker: [LinkerSetting]? = nil, plugins: [Target.PluginUsage]? = nil
+    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], swift: [SwiftSetting] = moduleSettings, linker: [LinkerSetting]? = nil,
+    plugins: [Target.PluginUsage]? = nil
 ) -> Target {
-    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, swiftSettings: swiftSettings + swift, linkerSettings: linker, plugins: plugins)
+    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, swiftSettings: swift, linkerSettings: linker, plugins: plugins)
 }
 func suite(of subject: Target, _ dependencies: [String]) -> Target {
     .testTarget(
@@ -97,10 +99,10 @@ let exported: [(target: Target, suite: [String]?)] = [
 
     // --- [LIBRARIES]
 
-    (library("Pointer", "libs/swift/hid/Pointer", []), nil), (library("Keyboard", "libs/swift/hid/Keyboard", ["Caching", "Encoding", "Host", "Algorithms"]), ["Encoding"]),
+    (library("Pointer", "libs/swift/hid/Pointer", []), nil), (library("Keyboard", "libs/swift/hid/Keyboard", ["Caching", "Encoding", "Host", "Algorithms", "CasePaths"]), ["Encoding", "CasePathsCore"]),
     (library("Caching", "libs/swift/storage/Caching", ["OrderedCollections"]), nil),
     (library("Search", "libs/swift/text/Search", ["Encoding", "Algorithms", "HeapModule"]), []),
-    (library("Encoding", "libs/swift/serialization/Encoding", ["CodingMacros"]), ["Processes", "Search", "AsyncAlgorithms", "PropertyBased"]),
+    (library("Encoding", "libs/swift/serialization/Encoding", ["CodingMacros", "CasePaths"]), ["Processes", "Search", "AsyncAlgorithms", "CasePathsCore", "PropertyBased"]),
     (library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths"]), ["Encoding"]),
     (
         library(
@@ -181,7 +183,7 @@ let exported: [(target: Target, suite: [String]?)] = [
                 "ConcurrencyExtras", "IdentifiedCollections", "Logging", "OrderedCollections", "Tagged"
             ]),
         [
-            "Caching", "Color", "Desktop", "Encoding", "Keyboard", "Pointer", "Search", "AsyncAlgorithms", "CasePathsCore", "Clocks", "ConcurrencyExtras", "IdentifiedCollections",
+            "Caching", "Color", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "AsyncAlgorithms", "CasePathsCore", "Clocks", "ConcurrencyExtras", "IdentifiedCollections",
             "OrderedCollections", "SnapshotTesting"
         ]
     ),
@@ -199,14 +201,14 @@ let exported: [(target: Target, suite: [String]?)] = [
             [
                 "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "Processes", "RPC", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
                 "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
-            ], exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "RelayMain.swift", "icons"], swift: [.defaultIsolation(MainActor.self)]),
-        ["Encoding", "Interface", "IdentifiedCollections", "OrderedCollections", "SnapshotTesting"]
+            ], exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "RelayMain.swift", "icons"], swift: moduleSettings + [.defaultIsolation(MainActor.self)]),
+        ["CasePathsCore", "Encoding", "Interface", "IdentifiedCollections", "OrderedCollections", "SnapshotTesting"]
     ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"]), nil),
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"]), nil),
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"]), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"], swift: swiftSettings), nil)
 ]
 let darwinExports: (target: Target, suite: [String]?) = (
     target: library(
@@ -226,12 +228,13 @@ let unexported: [Target] = [
             ])
         ]),
     .executableTarget(
-        name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/developer/MetalCompiler", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
+        name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/developer/MetalCompiler", swiftSettings: moduleSettings,
+        linkerSettings: linkerSettings),
     .macro(
         name: "CodingMacros",
         dependencies: ["SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
-        path: "libs/swift/developer/CodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
-    library("TestingSupport", "tests/support/swift/TestingSupport", ["TestSupport", "SnapshotTesting"])
+        path: "libs/swift/developer/CodingMacros", swiftSettings: moduleSettings, linkerSettings: linkerSettings),
+    library("TestingSupport", "tests/support/swift/TestingSupport", ["TestSupport", "SnapshotTesting"], swift: swiftSettings)
 ]
 
 let package = Package(

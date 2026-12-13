@@ -23,7 +23,7 @@ nonisolated struct KeychainItem: Sendable {
     func read() async throws(AccountError) -> Data? {
         try await Self.security(["find-generic-password", "-a", account, "-s", service, "-w"]).map { printed in
             let text = printed.hasSuffix("\n") ? printed.dropLast() : printed[...]
-            return Hex.decode(text, as: Data.self) ?? Data(text.utf8)
+            return (try? Hex.decode(text, as: Data.self)) ?? Data(text.utf8)
         }
     }
 
@@ -36,7 +36,7 @@ nonisolated struct KeychainItem: Sendable {
             default: try await Self.security(Arguments(arguments))
             }
         switch result {
-        case nil: throw .init(subject: service, reason: .missing)
+        case nil: throw AccountError(.keychainItemMissing(self))
         case .some: break
         }
     }
@@ -50,15 +50,13 @@ nonisolated struct KeychainItem: Sendable {
             platformOptions: .session(shutDownWithin: .seconds(2)))
         do throws(ProcessError) {
             return try await invocation.run(
-                input: input, output: .string(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: .seconds(15),
-                subject: invocation.executable.description
+                input: input, output: .string(limit: Configuration.outputByteLimit), error: .string(limit: Configuration.outputByteLimit), within: .seconds(15)
             ) { _ in }.standardOutput
         } catch {
             return switch error.reason {
-            case .exit(.exited(code(errSecItemNotFound)), _): nil
-            case .exit(.exited(code(errSecInteractionNotAllowed)), _): throw .init(subject: "Keychain", reason: .interactionNotAllowed)
-            case .cancelled: throw .init(subject: "Keychain", reason: .cancelled)
-            default: throw .init(subject: "Keychain", reason: .process(error))
+            case .exit(_, .exited(code(errSecItemNotFound)), _): nil
+            case .exit(_, .exited(code(errSecInteractionNotAllowed)), _): throw AccountError(.keychain(errSecInteractionNotAllowed))
+            default: throw AccountError(AccountError.reason(classifying: error))
             }
         }
     }

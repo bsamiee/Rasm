@@ -153,9 +153,7 @@ template <bool Mask>
     const float3 ray = view_ray(uv, extent.x / extent.y, words[0]);
     const float4 light = words[1];
     const float3 sun = safe_normalize(light.xyz);
-    const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(ray.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;
-    const float height = 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(ray.y)), ray.y);
-    const float4 scattered = lookup.sample(interpolate, float2(azimuth, height));
+    const float4 scattered = lookup.sample(interpolate, sky_coordinate(ray, sun));
     const float angle = metal::dot(ray, sun);
     const float width = 0.8F / extent.y;
     const float sun_disc = metal::smoothstep(metal::cos(0.00465F + width), metal::cos(metal::max(0.0F, 0.00465F - width)), angle);

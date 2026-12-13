@@ -1,4 +1,5 @@
 internal import AppKit
+internal import CasePathsCore
 internal import CoreGraphics
 internal import CoreText
 internal import CustomDump
@@ -157,10 +158,10 @@ private struct PixelBuffer: Sendable {
         #expect(direct.isBlocked(at: epoch))
 
         let negative = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
-        expectNoDifference(negative?.reason, .outOfRange)
+        expectNoDifference(negative?.reason[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: -0.1])
 
         let overflow = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
-        expectNoDifference(overflow?.reason, .outOfRange)
+        expectNoDifference(overflow?.reason[case: \.outOfRange].map { kind, percent in [kind: percent] }, [.weekly: 100.1])
     }
 
     @Test func codexProtocolPreservesDurationsAndPrefersWeeklyWindowsForPresentation() throws {
@@ -247,7 +248,7 @@ private struct PixelBuffer: Sendable {
             """
         let wrongAccountLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(wrongAccountJSON.utf8))
         let mismatch = #expect(throws: AccountError.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
-        expectNoDifference(mismatch?.reason, .usageWorkspaceMismatch)
+        expectNoDifference(mismatch?.reason[case: \.usageWorkspaceMismatch], "org-other")
     }
 
     @Test func antigravityReadingOrdersBucketsFiltersDisabledAndDeduplicatesSafely() throws {
@@ -363,11 +364,11 @@ private struct PixelBuffer: Sendable {
 
         try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
         let disabled = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-        expectNoDifference(disabled?.reason, .antigravitySettingsDisabled)
+        #expect(disabled?.reason.is(\.antigravitySettingsDisabled) == true)
 
         try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
         let invalid = await #expect(throws: AccountError.self) { try await observation.track(identity) }
-        expectNoDifference(invalid?.reason, .antigravityInvalidStatusLine)
+        #expect(invalid?.reason.is(\.antigravityInvalidStatusLine) == true)
     }
 
     @MainActor @Test func statusItemGlyphRendersTemplateMarkAndAttentionDotOnPixelGrid() throws {

@@ -62,14 +62,14 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     private let isNavigationEnabled: Bool
     private let worldDamage: @Sendable (Content, Content) -> CGRect?
     private let onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)?
-    private let passes: @Sendable (CanvasFrame<Content>) throws(MetalPipelineError) -> [Pass]
+    private let passes: @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass]
     private let overlay: (CanvasPresentation<Content>) -> Overlay
 
     /// Supply a revision for captured resources outside `content`. Change it when they require a full frame.
     public init(
         viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
         bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },
-        onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(MetalPipelineError) -> [Pass],
+        onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass],
         @ContentBuilder overlay: @escaping (CanvasPresentation<Content>) -> Overlay
     ) {
         _viewport = viewport
@@ -92,7 +92,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     public init(
         viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
         bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },
-        onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(MetalPipelineError) -> [Pass]
+        onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(RenderingError) -> [Pass]
     ) where Overlay == EmptyView {
         self.init(
             viewport: viewport, content: content, revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds, isNavigationEnabled: isNavigationEnabled,
@@ -102,7 +102,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
     public init(
         viewport: Binding<CanvasViewport>, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil, bundle: Bundle? = nil,
         contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, onSelection: ((CGPoint, CanvasPresentation<EmptySurfaceState>) -> Void)? = nil,
-        @PassBuilder passes: @escaping @Sendable (CanvasFrame<EmptySurfaceState>) throws(MetalPipelineError) -> [Pass],
+        @PassBuilder passes: @escaping @Sendable (CanvasFrame<EmptySurfaceState>) throws(RenderingError) -> [Pass],
         @ContentBuilder overlay: @escaping (CanvasPresentation<EmptySurfaceState>) -> Overlay = { _ in EmptyView() }
     ) where Content == EmptySurfaceState {
         self.init(
@@ -112,7 +112,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
 
     public var body: some View {
         let (passes, worldDamage, displayed) = (passes, worldDamage, presented)
-        let build: @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(MetalPipelineError) -> [Pass] = { frame, requested, context, budget throws(MetalPipelineError) in
+        let build: @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(RenderingError) -> [Pass] = { frame, requested, context, budget throws(RenderingError) in
             let viewport = requested.viewport
             let size = viewport.viewportSize
             let scale = viewport.backingScale
@@ -123,7 +123,7 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
             case expected where expected.isPositiveFinite:
                 try passes(
                     CanvasFrame(frame: frame, viewport: viewport, content: requested.content, damage: requested.damage(from: displayed, comparing: worldDamage), context: context, budget: budget))
-            default: throw MetalPipelineError(subject: "MetalCanvasSurface", reason: .cancelled)
+            default: throw RenderingError(.cancelled)
             }
         }
         InfiniteCanvas(

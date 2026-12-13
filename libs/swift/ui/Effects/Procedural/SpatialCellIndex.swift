@@ -11,16 +11,15 @@ public struct SpatialCellIndex: Sendable {
 
     // --- [ENCODING]
 
-    public static func encode(points: any MTLBuffer, count: Int, cellSize: Float, size: SIMD2<UInt32>, into graph: inout PassGraph) throws(MetalPipelineError) -> Self {
+    public static func encode(points: any MTLBuffer, count: Int, cellSize: Float, size: SIMD2<UInt32>, into graph: inout PassGraph) throws(RenderingError) -> Self {
         let maximum = min(graph.commandQueue.device.maxBufferLength / MemoryLayout<UInt32>.stride, Int(UInt32.max))
         let product = UInt64(size.x) * UInt64(size.y)
-        let valid =
-            cellSize.isFinite && cellSize > 0 && product > 0 && product < UInt64(maximum) && count > 0 && count <= min(maximum, points.length / MemoryLayout<SIMD2<Float>>.stride)
-            && points.device === graph.commandQueue.device
-        try PassGraph.require(valid, subject: "SpatialCellIndex", message: "Invalid cell dimensions or point buffer")
+        try RenderingError.require(points.device === graph.commandQueue.device, .sameDevice)
+        try RenderingError.require(product < UInt64(maximum), .capacity(Int(clamping: product), limit: maximum))
+        try RenderingError.require(cellSize.isFinite && cellSize > 0 && product > 0 && count > 0 && count <= min(maximum, points.length / MemoryLayout<SIMD2<Float>>.stride), .parameters)
         let cells = Int(product)
         let allocator = ComputeEffectSession(device: points.device)
-        let counts = try (0..<2).map { index throws(MetalPipelineError) in
+        let counts = try (0..<2).map { index throws(RenderingError) in
             try allocator.makeBuffer(length: cells * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Cells.Counts.\(index)")
         }
         let ranks = try allocator.makeBuffer(length: count * MemoryLayout<UInt32>.stride, options: .storageModePrivate, label: "Cells.LocalRanks")
@@ -34,7 +33,7 @@ public struct SpatialCellIndex: Sendable {
         let tally = ProceduralDispatch(
             "cell_sort_count", textures: [], buffers: [.buffer(points), .buffer(counts[0]), .buffer(ranks), scale, grid], reads: [points, counts[0]], writes: [counts[0], ranks], grid: pointGrid)
         let spans = sequence(first: 1) { 2 * $0 }.prefix(while: { $0 < cells })
-        let scans = try spans.enumerated().map { index, span throws(MetalPipelineError) in
+        let scans = try spans.enumerated().map { index, span throws(RenderingError) in
             let distance = try graph.scratch.allocate(UInt32(span)).binding
             let previous = counts[index % 2]
             let next = counts[(index + 1) % 2]

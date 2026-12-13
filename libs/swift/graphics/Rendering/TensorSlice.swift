@@ -10,7 +10,7 @@ public struct TensorSlice: Sendable {
     fileprivate let type: MTLTensorDataType
     fileprivate let count: Int
 
-    public init(_ tensor: any MTLTensor, origin: MTLTensorExtents, extent: MTLTensorExtents, plane: MTLTensorPlaneType = .data) throws(MetalPipelineError) {
+    public init(_ tensor: any MTLTensor, origin: MTLTensorExtents, extent: MTLTensorExtents, plane: MTLTensorPlaneType = .data) throws(RenderingError) {
         let shape = tensor.dimensions.extents
         let (planeShape, type): ([Int], MTLTensorDataType) =
             switch plane {
@@ -18,7 +18,7 @@ public struct TensorSlice: Sendable {
             default:
                 switch tensor.auxiliaryPlanes.first(where: { $0.planeType == plane }) {
                 case let auxiliary?: (zip(shape, auxiliary.blockFactors.extents).map(/), auxiliary.dataType)
-                case nil: throw .init(subject: "TensorSlice", reason: .invalidPassUsage("Tensor does not contain the requested plane"))
+                case nil: throw .init(.unmet(.parameters))
                 }
             }
         let start = origin.extents
@@ -45,7 +45,7 @@ public struct TensorSlice: Sendable {
             self.extent = extent
             self.type = type
             self.count = count
-        default: throw .init(subject: "TensorSlice", reason: .invalidPassUsage("Slice bounds or packed byte alignment do not match the plane"))
+        default: throw .init(.unmet(.region))
         }
     }
 }
@@ -53,11 +53,10 @@ public struct TensorSlice: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    public mutating func copy(from source: TensorSlice, to target: TensorSlice) throws(MetalPipelineError) {
+    public mutating func copy(from source: TensorSlice, to target: TensorSlice) throws(RenderingError) {
         let device = commandQueue.device
-        try Self.require(
-            source.tensor.device === device && target.tensor.device === device && source.type == target.type && source.count == target.count, subject: "TensorCopy",
-            message: "Tensor slices need the queue's device, equal element counts and compatible types")
+        try RenderingError.require(source.tensor.device === device && target.tensor.device === device, .sameDevice)
+        try RenderingError.require(source.type == target.type && source.count == target.count, .parameters)
         let usages = [PassResourceUsage(resource: source.tensor, access: .read(stages: .blit)), PassResourceUsage(resource: target.tensor, access: .write(stages: .blit))]
         try computePass(label: "Tensor copy", usages: usages) { scope in
             scope.encoder.copy(

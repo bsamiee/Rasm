@@ -1,4 +1,5 @@
 public import CoreHID
+internal import Encoding
 internal import Foundation
 internal import IOKit.hid
 internal import IOKit.hidsystem
@@ -40,18 +41,21 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
-    public init(from decoder: any Decoder) throws {
-        let value = try decoder.singleValueContainer()
-        self =
-            switch Self(rawValue: try value.decode(UInt64.self)) {
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let value = try decoder.singleValueContainer()
+            return switch Self(rawValue: try value.decode(UInt64.self)) {
             case let usage?: usage
             case nil: throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected a HID usage page and usage")
             }
+        }
     }
 
-    public func encode(to encoder: any Encoder) throws {
-        var value = encoder.singleValueContainer()
-        try value.encode(rawValue)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(rawValue, at: encoder.codingPath) {
+            var value = encoder.singleValueContainer()
+            try value.encode(rawValue)
+        }
     }
 }
 
@@ -116,7 +120,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             let current = try destinations(for: Set(changes.keys), in: entries ?? [])
             let ordered = changes.sorted(using: KeyPathComparator(\.key.rawValue))
             switch ordered.first(where: { source, change in current[source, default: []] != change.expected }) {
-            case let (source, _)?: throw .init(subject: "HID usage \(source.rawValue) changed while replacing its user mapping", reason: .ioKit(OSStatus(kIOReturnBusy)))
+            case let (source, _)?: throw .init(.mappingConflict(source))
             case nil:
                 let edited = ordered.filter { _, change in change.expected != change.replacement }
                 switch edited.first {
@@ -151,7 +155,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             return switch value {
             case nil: nil
             case let entries as [Any]: entries
-            case .some: throw .init(subject: kIOHIDUserKeyUsageMapKey, reason: .ioKit(OSStatus(kIOReturnBadArgument)))
+            case .some: throw .init(.malformedMapping(nil))
             }
         }
 
@@ -159,7 +163,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             switch (previous, try read()) {
             case (nil, nil): break
             case (let previous?, let latest?) where CFEqual(previous as CFArray, latest as CFArray): break
-            default: throw .init(subject: "\(kIOHIDUserKeyUsageMapKey) changed before replacement", reason: .ioKit(OSStatus(kIOReturnBusy)))
+            default: throw .init(.mappingReplacement(OSStatus(kIOReturnBusy)))
             }
             let accepted =
                 switch self {
@@ -168,9 +172,9 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                 }
             switch (accepted, try read().map { CFEqual($0 as CFArray, replacement as CFArray) }) {
             case (true, true?): break
-            case (true, nil): throw .init(subject: "\(kIOHIDUserKeyUsageMapKey) replacement could not be read back", reason: .ioKit(OSStatus(kIOReturnNotReadable)))
-            case (true, false?), (false, true?): throw .init(subject: "\(kIOHIDUserKeyUsageMapKey) replacement and readback disagree", reason: .ioKit(OSStatus(kIOReturnBusy)))
-            case (false, nil), (false, false?): throw .init(subject: "\(kIOHIDUserKeyUsageMapKey) replacement was rejected", reason: .ioKit(OSStatus(kIOReturnError)))
+            case (true, nil): throw .init(.mappingReplacement(OSStatus(kIOReturnNotReadable)))
+            case (true, false?), (false, true?): throw .init(.mappingReplacement(OSStatus(kIOReturnBusy)))
+            case (false, nil), (false, false?): throw .init(.mappingReplacement(OSStatus(kIOReturnError)))
             }
         }
     }
@@ -182,7 +186,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         case .keyboard(let id):
             switch try keyboards(on: client).first(where: { $0.id == id }) {
             case let keyboard?: .keyboard(keyboard.service)
-            case nil: throw .init(subject: "keyboard service \(id.rawValue)", reason: .absent)
+            case nil: throw .init(.keyboardService(id))
             }
         }
     }
@@ -196,7 +200,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
                 let id = IOHIDServiceClientGetRegistryID(service) as? UInt64
                 return keyboard ? id.map { (KeyboardService.ID(rawValue: $0), service) } : nil
             }
-        case nil: throw .init(subject: "HID keyboard services", reason: .absent)
+        case nil: throw .init(.keyboardServices)
         }
     }
 
@@ -206,7 +210,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             case let source? where sources.contains(source):
                 switch ((entry as? [String: Any])?[destinationKey] as? UInt64).flatMap(HIDKeyUsage.init(rawValue:)) {
                 case let destination?: (source, destination)
-                case nil: throw .init(subject: "HID usage \(source.rawValue) has an invalid mapping destination", reason: .ioKit(OSStatus(kIOReturnBadArgument)))
+                case nil: throw .init(.malformedMapping(source))
                 }
             default: nil
             }

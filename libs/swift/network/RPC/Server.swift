@@ -16,9 +16,8 @@ private struct TraceContextCarrier: Extractor { func extract(key: String, from c
 private struct ChunkValues: Encodable, Sendable {
     let values: [any Encodable & Sendable]
 
-    func encode(to encoder: any Encoder) throws {
-        var listed = encoder.unkeyedContainer()
-        try values.forEach { value in try listed.encode(value) }
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(values, at: encoder.codingPath) { _ = try values.reduce(into: encoder.unkeyedContainer()) { listed, value in try listed.encode(value) } }
     }
 }
 
@@ -54,9 +53,9 @@ public struct RPCServer: Service {
 
     private let serve: @Sendable () async throws(RPCError) -> Void
 
-    public init<Request: Decodable & Sendable>(
+    public init<Request: Decodable & Sendable, Failure: Error>(
         on transport: RPCTransport, allowedUID: uid_t = Darwin.geteuid(), maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, onReady: @escaping @Sendable () -> Void = {},
-        onDrop: @escaping @Sendable (RPCError) -> Void = { _ in }, _ perform: @escaping @Sendable (Request) async throws -> Response
+        onDrop: @escaping @Sendable (RPCError) -> Void = { _ in }, _ perform: @escaping @Sendable (Request) async throws(Failure) -> Response
     ) {
         serve = { () async throws(RPCError) in
             let respond: @Sendable (RPCPeer) async throws(RPCError) -> Void = { peer async throws(RPCError) in
@@ -78,29 +77,34 @@ public struct RPCServer: Service {
         try result.get()
     }
 
-    public static func serve<Request: Decodable & Sendable>(
-        reading lines: some AsyncSequence<Data, some Error> & Sendable, writing write: @escaping @Sendable (Data) async throws -> Void, maxConcurrentCalls: Int? = nil,
-        onDrop: @escaping @Sendable (RPCError) -> Void, _ perform: @escaping @Sendable (Request) async throws -> Response
+    public static func serve<Request: Decodable & Sendable, Failure: Error, WriteFailure: Error>(
+        reading lines: some AsyncSequence<Data, some Error> & Sendable, writing write: @escaping @Sendable (Data) async throws(WriteFailure) -> Void, maxConcurrentCalls: Int? = nil,
+        onDrop: @escaping @Sendable (RPCError) -> Void, _ perform: @escaping @Sendable (Request) async throws(Failure) -> Response
     ) async throws(RPCError) {
         let runner = Runner(maxConcurrentCalls: maxConcurrentCalls, perform: perform, onDrop: onDrop)
         let failure: RPCError? = await withTaskGroup(of: RPCError?.self) { group in
             group.addTask {
-                do {
-                    try await runner.output.compactMap(runner.prepare).forEach { line in try await write(line) }
-                    return nil
-                } catch { return RPCError(subject: "connection", cause: error) }
+                let written = await Result { () async throws(RPCError) in
+                    try await RPCError.catching { try await runner.output.compactMap(runner.prepare).forEach { line in try await write(line) } }
+                }
+                return switch written {
+                case .success: nil
+                case .failure(let failure): failure
+                }
             }
             group.addTask {
                 defer { runner.output.finish() }
                 return await withDiscardingTaskGroup { calls in
-                    do {
-                        try await lines.forEach { line in await runner.receive(line, addingTo: &calls) }
+                    let read = await Result { () async throws(RPCError) in
+                        try await RPCError.catching { try await lines.forEach { line in await runner.receive(line, addingTo: &calls) } }
+                    }
+                    switch read {
+                    case .success:
                         runner.finishInput()
                         return nil
-                    } catch {
+                    case .failure(let failure):
                         calls.cancelAll()
-                        let classify = error is LineOverflowError ? RPCError.Reason.decodingFailed : RPCError.Reason.transport
-                        return RPCError(subject: "connection", cause: error, classifiedBy: classify)
+                        return failure
                     }
                 }
             }
@@ -111,7 +115,7 @@ public struct RPCServer: Service {
     }
 }
 
-private final class Runner<Request: Decodable & Sendable>: Sendable {
+private final class Runner<Request: Decodable & Sendable, Failure: Error>: Sendable {
     // --- [STATE]
 
     private struct Call: Sendable {
@@ -146,21 +150,21 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
     private let encoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)
     private let decoder = JSONDecoder()
     private let maxConcurrentCalls: Int?
-    private let perform: @Sendable (Request) async throws -> RPCServer.Response
+    private let perform: @Sendable (Request) async throws(Failure) -> RPCServer.Response
     private let onDrop: @Sendable (RPCError) -> Void
     private let state = Mutex<(running: [JSONValue: Call], inputEnded: Bool)>(([:], false))
 
-    init(maxConcurrentCalls: Int?, perform: @escaping @Sendable (Request) async throws -> RPCServer.Response, onDrop: @escaping @Sendable (RPCError) -> Void) {
+    init(maxConcurrentCalls: Int?, perform: @escaping @Sendable (Request) async throws(Failure) -> RPCServer.Response, onDrop: @escaping @Sendable (RPCError) -> Void) {
         (self.maxConcurrentCalls, self.perform, self.onDrop) = (maxConcurrentCalls, perform, onDrop)
     }
 
     // --- [CALLS]
 
     func receive(_ line: Data, addingTo calls: inout DiscardingTaskGroup) async {
-        do {
-            let incoming = try JSONLines.decode(Incoming<Request>.self, from: line, using: decoder)
-            await receive(incoming, addingTo: &calls)
-        } catch { onDrop(RPCError(subject: "connection", cause: error, classifiedBy: RPCError.Reason.decodingFailed)) }
+        switch Result(catching: { () throws(RPCError) in try RPCError.catching { try JSONLines.decode(Incoming<Request>.self, from: line, using: decoder) } }) {
+        case .success(let incoming): await receive(incoming, addingTo: &calls)
+        case .failure(let failure): onDrop(failure)
+        }
     }
 
     private func receive(_ incoming: Incoming<Request>, addingTo calls: inout DiscardingTaskGroup) async {
@@ -184,7 +188,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             }
             switch admission {
             case .accepted(let stop): calls.addTask { await self.answer(id, method, trace, request, stoppingOn: stop) }
-            case .full: await send(id, answering: method) { try encodeExit(id, RPCError(subject: method, reason: .atCapacity)) }
+            case .full: await send(id) { () throws(RPCError) in try encodeExit(id, RPCError(.atCapacity)) }
             case .duplicate: break
             }
         case .ignored: break
@@ -210,7 +214,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         defer { state.withLock { held in held.running[id] = nil } }
         await Task.race({ await self.respond(id, method, trace, request, ownedBy: stop) }, until: { (try? await stop.wait()).map { _ in .success(()) } })
         switch state.withLock({ held in held.running[id]?.phase }) {
-        case .interruptedCall where !Task.isCancelled: await send(id, answering: method) { try encodeExit(id, CancellationError()) }
+        case .interruptedCall where !Task.isCancelled: await send(id) { () throws(RPCError) in try encodeExit(id, CancellationError()) }
         case .interruptedCall, .interruptedStream, .handling, .streaming, .replying, nil: break
         }
     }
@@ -237,15 +241,15 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         switch (outcome, Task.isCancelled) {
         case (.success(let response), false):
             switch response.body {
-            case .value(let value): await complete(id, method: method) { try value.map { value in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
-            case .chunks(let chunks): await stream(id, method: method, chunks: chunks, ownedBy: stop)
+            case .value(let value): await complete(id) { () throws(RPCError) in try value.map { value throws(RPCError) in try encodeResult(id, value) } ?? encodeResult(id, JSONValue.null) }
+            case .chunks(let chunks): await stream(id, chunks: chunks, ownedBy: stop)
             }
-        case (.failure(let error), false): await complete(id, method: method) { try encodeExit(id, error) }
+        case (.failure(let error), false): await complete(id) { () throws(RPCError) in try encodeExit(id, error) }
         case (_, true): break
         }
     }
 
-    private func complete(_ id: JSONValue, method: String, _ encode: () throws -> Data) async {
+    private func complete(_ id: JSONValue, _ encode: () throws(RPCError) -> Data) async {
         let phase = state.withLock { held -> Call.Phase? in
             switch held.running[id]?.phase {
             case .streaming where held.inputEnded: return nil
@@ -256,7 +260,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
             }
         }
         switch phase {
-        case .replying: await send(id, answering: method, encode)
+        case .replying: await send(id, encode)
         case .handling, .streaming, .interruptedCall, .interruptedStream, nil: break
         }
     }
@@ -269,7 +273,7 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         return context
     }
 
-    private func stream(_ id: JSONValue, method: String, chunks: some AsyncSequence<ChunkValues, any Error> & Sendable, ownedBy owner: Deferred<Void>) async {
+    private func stream(_ id: JSONValue, chunks: some AsyncSequence<ChunkValues, any Error> & Sendable, ownedBy owner: Deferred<Void>) async {
         let phase = state.withLock { held -> Call.Phase? in
             switch (held.inputEnded, held.running[id]?.phase) {
             case (false, .handling):
@@ -280,17 +284,21 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         }
         switch phase {
         case .streaming:
-            do {
+            let streamed = await Result { () async throws in
                 try await chunks.filter { chunk in !chunk.values.isEmpty }.forEach { chunk in
                     try Task.checkCancellation()
-                    let encoded = Result { try self.encodeResult(id, chunk, chunk: true) }
-                    let data = try encoded.mapError { cause in self.encodingDefect(RPCError(subject: method, cause: cause, classifiedBy: RPCError.Reason.encodingFailed)) }.get()
+                    let data = try Result { () throws(RPCError) in try self.encodeResult(id, chunk, chunk: true) }.mapError(self.encodingDefect).get()
                     let acknowledgement = Deferred<Void>()
                     await self.output.send(.chunk(data, id: id, owner: owner, acknowledgement: acknowledgement))
                     try await acknowledgement.wait()
                 }
-                await complete(id, method: method) { try encodeResult(id, JSONValue.null) }
-            } catch { await complete(id, method: method) { try encodeExit(id, error) } }
+            }
+            await complete(id) { () throws(RPCError) in
+                switch streamed {
+                case .success: try encodeResult(id, JSONValue.null)
+                case .failure(let error): try encodeExit(id, error)
+                }
+            }
         case .handling, .replying, .interruptedCall, .interruptedStream, nil: break
         }
     }
@@ -310,28 +318,28 @@ private final class Runner<Request: Decodable & Sendable>: Sendable {
         }
     }
 
-    private func send(_ id: JSONValue, answering method: String, _ line: () throws -> Data) async {
+    private func send(_ id: JSONValue, _ line: () throws(RPCError) -> Data) async {
         switch Task.isCancelled ? nil : Result(catching: line) {
         case .success(let data): await output.send(.reply(data))
-        case .failure(let error): await encodeFailure(id, method: method, cause: error)
+        case .failure(let failure): await encodeFailure(id, cause: failure)
         case nil: break
         }
     }
 
-    private func encodeFailure(_ id: JSONValue, method: String, cause: any Error) async {
-        let failure = RPCError(subject: method, cause: cause, classifiedBy: RPCError.Reason.encodingFailed)
-        do { await output.send(.reply(try encodeExit(id, encodingDefect(failure)))) } catch {
-            onDrop(RPCError(subject: method, cause: AggregateError<any Error>(first: failure, remaining: [error]), classifiedBy: RPCError.Reason.encodingFailed))
+    private func encodeFailure(_ id: JSONValue, cause failure: RPCError) async {
+        switch Result(catching: { () throws(RPCError) in try encodeExit(id, encodingDefect(failure)) }) {
+        case .success(let data): await output.send(.reply(data))
+        case .failure(let error): onDrop(RPCError(.aggregate(AggregateError(first: failure, remaining: [error]))))
         }
     }
 
     private func encodingDefect(_ failure: RPCError) -> AggregateError<Reason> { AggregateError(first: .die(defect: EncodedError(error: failure))) }
 
-    private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, chunk: Bool = false) throws -> Data {
-        try JSONLines.encode(FiniteFloatEncoder(Message<_, Never>(.result(id: id, value: value, chunk: chunk))), using: encoder)
+    private func encodeResult(_ id: JSONValue, _ value: some Encodable & Sendable, chunk: Bool = false) throws(RPCError) -> Data {
+        try RPCError.catching { try JSONLines.encode(FiniteFloatEncoder(Message<_, Never>(.result(id: id, value: value, chunk: chunk))), using: encoder) }
     }
 
-    private func encodeExit(_ id: JSONValue, _ error: any Error) throws -> Data {
-        try JSONLines.encode(FiniteFloatEncoder(Message<Never, Cause>(.failure(id: id, error: Cause(error: error)))), using: encoder)
+    private func encodeExit(_ id: JSONValue, _ error: any Error) throws(RPCError) -> Data {
+        try RPCError.catching { try JSONLines.encode(FiniteFloatEncoder(Message<Never, Cause>(.failure(id: id, error: Cause(error: error)))), using: encoder) }
     }
 }

@@ -32,7 +32,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         expectNoDifference(report.launched, launch)
     }
 
-    @Test func filtersReportsByTimeAndReportsCorruptFilesAsDiagnosticError() throws {
+    @Test func filtersReportsByTimeAndReportsCorruptFilesAsHostingError() throws {
         try CrashReportFixture(pid: 101, executable: "/Applications/Probe.app/Contents/MacOS/Probe").write(to: folder.appending(component: "Valid.ips"))
         try CrashReportFixture.write(body: Data("{bad-json".utf8), to: folder.appending(component: "Corrupt.ips"))
         try CrashReportFixture(pid: 102, isSimulated: true).write(to: folder.appending(component: "Simulated.ips"))
@@ -40,15 +40,15 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         let found = CrashReport.reports(since: Date(timeIntervalSince1970: 1_796_079_000), in: [folder]) { _ in true }
         expectNoDifference(found.reports.map(\.pid), [101])
         expectNoDifference(found.failures.count, 1)
-        expectNoDifference(found.failures.first?.reason.is(\.malformed), true)
+        expectNoDifference(found.failures.first?.reason[case: \.at]?.1.reason.is(\.decoding), true)
     }
 
     @Test func firstTimesOutDeterministicallyOnImmediateClock() async throws {
         let current = try ProcessInstance.current()
         let clock = ImmediateClock()
-        let error = await #expect(throws: DiagnosticError.self) {
+        let error = await #expect(throws: HostingError.self) {
             try await CrashReport.first(writtenBy: current, since: Date(timeIntervalSinceReferenceDate: 0), within: .seconds(5), in: folder, clock: clock)
         }
-        expectNoDifference(error?.reason, .timedOut(.seconds(5)))
+        expectNoDifference(error?.reason[case: \.timedOut], .seconds(5))
     }
 }

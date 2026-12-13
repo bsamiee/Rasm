@@ -152,26 +152,25 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
 }
 
 private func feedURL(_ settings: Settings, infoPlist: FilePath?) throws(AnalyzerError) -> String? {
-    let declared: (FilePath, String)?
-    switch infoPlist {
-    case let file? where exists(file):
-        let data = try read(file)
-        do { declared = try PropertyListDecoder().decode(Updates.self, from: data).feed.map { feed in (file, feed) } } catch {
-            throw AnalyzerError(subject: file.string, reason: .undecodable(error as NSError))
+    let declared = try infoPlist.flatMap { (file: FilePath) throws(AnalyzerError) -> (FilePath, String)? in
+        let data: Data? = try exists(file) ? read(file) : nil
+        return try data.flatMap { (data: Data) throws(AnalyzerError) -> (FilePath, String)? in
+            try AnalyzerError.catching(as: { error in .undecodable(.file(file), .value(DecodingError(bridging: error))) }) {
+                try PropertyListDecoder().decode(Updates.self, from: data)
+            }.feed.map { feed in (file, feed) }
         }
-    case .some, nil: declared = nil
     }
     return switch declared {
     case let (file, feed)? where !feed.isEmpty:
         switch settings.expand(feed) {
         case let expanded? where !expanded.isEmpty: expanded
-        case .some, nil: throw AnalyzerError(subject: file.string, reason: .unresolved(feedKey))
+        case .some, nil: throw .unresolved(.file(file), setting: feedKey)
         }
     case .some, nil:
         switch settings.resolved(infoPlistFeedSetting) {
         case nil, .some(.some("")): nil
         case .some(.some(let resolved)): resolved
-        case .some(nil): throw AnalyzerError(subject: infoPlistFeedSetting, reason: .unresolved(feedKey))
+        case .some(nil): throw .unresolved(.setting(infoPlistFeedSetting), setting: feedKey)
         }
     }
 }
@@ -187,21 +186,21 @@ func project(_ analysis: Analysis, built: [String: Built]) throws(AnalyzerError)
 
 func decoded(_ container: FilePath) throws(AnalyzerError) -> XCSchema.Project {
     let data = try read(container.appending("project.xcproj"))
-    do { return try XCSchema.Project(jsonRepresentation: data) } catch { throw AnalyzerError(subject: container.string, reason: .undecodable(error as NSError)) }
+    return try AnalyzerError.catching(as: { error in .undecodable(.file(container), .project(error as NSError)) }) { try XCSchema.Project(jsonRepresentation: data) }
 }
 
 func versioned(_ data: Data, to version: String?) throws(AnalyzerError) -> XCSchema.Project {
-    let (project, written) = try Result {
+    let (project, written) = try AnalyzerError.catching(as: { error in .undecodable(.standardInput, .project(error as NSError)) }) {
         let project = try XCSchema.Project(jsonRepresentation: data)
         return (project, try project.jsonRepresentation())
-    }.mapError { AnalyzerError(subject: "standard input", reason: .undecodable($0 as NSError)) }.get()
+    }
     switch version {
     case nil: return project
     case let version? where written == data:
         var held = project
         held.buildSettings[marketingSetting] = .string(version)
         return held
-    case .some: throw AnalyzerError(subject: "standard input", reason: .rewritten)
+    case .some: throw .rewrittenInput
     }
 }
 

@@ -99,7 +99,7 @@ template <uint Taps>
     metal::texture2d<half> input [[texture(1)]],
     constant shader_blur_uniforms& uniforms [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
     const float2 texel_size = 1.0F / float2(input.get_width(), input.get_height());
     const auto sample = [&](const float2 point, const float weight) { return metal::float2x4(weight * float4(input.sample(linear_clamp, point)), float4(weight)); };
@@ -108,9 +108,9 @@ template <uint Taps>
     output.write(half4(sampled), gid);
 }
 
-template [[host_name("blur_karis_downsample")]] [[kernel]] void blur_pyramid<13U>(metal::texture2d<half, metal::access::write>, metal::texture2d<half>, constant shader_blur_uniforms&, uint2);
-template [[host_name("blur_kawase_downsample")]] [[kernel]] void blur_pyramid<5U>(metal::texture2d<half, metal::access::write>, metal::texture2d<half>, constant shader_blur_uniforms&, uint2);
-template [[host_name("blur_kawase_upsample")]] [[kernel]] void blur_pyramid<8U>(metal::texture2d<half, metal::access::write>, metal::texture2d<half>, constant shader_blur_uniforms&, uint2);
+template [[host_name("blur_karis_downsample")]] [[kernel]] decltype(blur_pyramid<13U>) blur_pyramid<13U>;
+template [[host_name("blur_kawase_downsample")]] [[kernel]] decltype(blur_pyramid<5U>) blur_pyramid<5U>;
+template [[host_name("blur_kawase_upsample")]] [[kernel]] decltype(blur_pyramid<8U>) blur_pyramid<8U>;
 
 [[kernel]] void blur_import_source(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],

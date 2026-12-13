@@ -15,12 +15,14 @@ nonisolated struct AntigravityReading: Sendable {
             let resetTime: Date?
             let resetInSeconds: TimeInterval?
 
-            init(from decoder: any Decoder) throws {
-                let fields = try decoder.container(keyedBy: CodingKeys.self)
-                remainingFraction = try fields.decodeIfPresent(Double.self, forKey: .remainingFraction).flatMap { (0...1).contains($0) ? $0 : nil }
-                disabled = try fields.decodeIfPresent(Bool.self, forKey: .disabled)
-                resetTime = try? fields.decodeIfPresent(Date.self, forKey: .resetTime)
-                resetInSeconds = try? fields.decodeIfPresent(TimeInterval.self, forKey: .resetInSeconds)
+            init(from decoder: any Decoder) throws(DecodingError) {
+                (remainingFraction, disabled, resetTime, resetInSeconds) = try DecodingError.converting(at: decoder.codingPath) {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    return try (
+                        fields.decodeIfPresent(Double.self, forKey: .remainingFraction).flatMap { (0...1).contains($0) ? $0 : nil }, fields.decodeIfPresent(Bool.self, forKey: .disabled),
+                        try? fields.decodeIfPresent(Date.self, forKey: .resetTime), try? fields.decodeIfPresent(TimeInterval.self, forKey: .resetInSeconds)
+                    )
+                }
             }
 
             func resetsAt(observedAt: Date) -> Date? {
@@ -63,7 +65,7 @@ nonisolated struct AntigravityReading: Sendable {
     let usage: AccountUsage
 
     static func decode(_ data: Data, observedAt: Date) throws(AccountError) -> Self? {
-        let status = try AccountError.catching(subject: "Antigravity status line") { try decoder.decode(StatusLine.self, from: data) }
+        let status = try AccountError.catching { try decoder.decode(StatusLine.self, from: data) }
         let email = status.email.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         return try email.flatMap { email throws(AccountError) in
             let ordered = status.quota?.value?.sorted { lhs, rhs in (KnownBucket.positions[lhs.key] ?? .max, lhs.key) < (KnownBucket.positions[rhs.key] ?? .max, rhs.key) } ?? []

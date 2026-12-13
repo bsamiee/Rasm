@@ -201,7 +201,7 @@ public struct FileEvent: Equatable, Sendable {
     private static func modifications(of document: URL) throws(FileError) -> [FilePath: FileStamp] {
         var document = document
         document.removeAllCachedResourceValues()
-        return try FileError.ifPresent(document) { () throws -> [FilePath: FileStamp] in
+        return try FileError.ifPresent(document) { () throws(any Error) -> [FilePath: FileStamp] in
             let root = try document.resourceValues(forKeys: [.isPackageKey])
             var failure: (any Error)?
             let enumerator =
@@ -286,10 +286,10 @@ public struct FileEvent: Equatable, Sendable {
                     }
                     scope = bindings.contains { $0.1 == nil } ? nil : .host(Dictionary(uniqueKeysWithValues: bindings.compactMap { path, database in database.map { (path, $0) } }))
                 case let .volume(path, mountedAt: mountURL, excluding: excluded):
-                    let mount = try FileError.catching(subject: mountURL.path(percentEncoded: false)) { try mountURL.canonical().filePath }
+                    let mount = try FileError.catching(as: FileError.system(mountURL.filePath)) { () throws(Errno) in try mountURL.canonical().filePath }
                     paths = [try Self.relativePath(path, at: mount)]
                     exclusions = try excluded.map { (path: FilePath) throws(FileError) in try Self.relativePath(path, at: mount) }
-                    let metadata = try FileError.catching(subject: mount.string) { () throws(Errno) in
+                    let metadata = try FileError.catching(as: FileError.system(mount)) { () throws(Errno) in
                         switch try VolumeInfo(at: mount).mountPoint {
                         case mount: try mount.stat(followTargetSymlink: false)
                         default: throw .invalidArgument
@@ -298,7 +298,7 @@ public struct FileEvent: Equatable, Sendable {
                     let identifier = Result(catching: { try mount.url.resourceValues(forKeys: [.volumeUUIDStringKey]) })[case: \.success]?.volumeUUIDString.flatMap(UUID.init(uuidString:))
                     let device = metadata.deviceID.rawValue
                     switch device {
-                    case 0: throw .init(subject: mount.string, reason: .watchFailed)
+                    case 0: throw .init(.watchFailed([mount]))
                     default:
                         let database = FSEventsCopyUUIDForDevice(device).map(UUID.init(_:))
                         volume = (mount, device, metadata.inode, database, identifier)
@@ -310,15 +310,15 @@ public struct FileEvent: Equatable, Sendable {
             private static func absolutePath(_ url: URL) throws(FileError) -> FilePath {
                 switch FilePath(url) {
                 case let path? where path.isAbsolute && FilePath(path.string) == path: path
-                default: throw .init(file: url, reason: .system(.invalidArgument))
+                default: throw .init(.invalidPath(url))
                 }
             }
 
             private static func relativePath(_ path: FilePath, at mount: FilePath) throws(FileError) -> FilePath {
                 switch (path.isRelative, path.isLexicallyNormal, path.components.first?.kind, FilePath(path.string)) {
-                case (_, _, .parentDirectory, _): throw .init(subject: mount.string, reason: .system(.invalidArgument))
+                case (_, _, .parentDirectory, _): throw .init(.system(.invalidArgument, at: path))
                 case (true, true, _, path): path
-                default: throw .init(subject: mount.string, reason: .system(.invalidArgument))
+                default: throw .init(.system(.invalidArgument, at: path))
                 }
             }
         }
@@ -350,7 +350,7 @@ public struct FileEvent: Equatable, Sendable {
                 self.watch = watch
                 switch (watch.paths.isEmpty, latency < .zero) {
                 case (true, _): stop()
-                case (false, true): throw .init(file: watch.rescanRoot, reason: .system(.invalidArgument))
+                case (false, true): throw .init(.system(.invalidArgument, at: watch.rescanRoot.filePath))
                 case (false, false):
                     let current: FSEventStreamEventId =
                         switch (watch.scope, watch.volume) {
@@ -368,7 +368,7 @@ public struct FileEvent: Equatable, Sendable {
                     switch (watch.volume, watch.isMounted) {
                     case (nil, _), (.some, true):
                         deliver(.success(resumed == nil ? .fresh(history.flatMap { $0.id > 0 && $0.id != FSEventStreamEventId(kFSEventStreamEventIdSinceNow) ? $0 : nil }) : .resumed))
-                    case (.some, false): throw .init(file: watch.rescanRoot, reason: .watchFailed)
+                    case (.some, false): throw .init(.watchFailed([watch.rescanRoot.filePath]))
                     }
                 }
             } catch {
@@ -484,14 +484,14 @@ public struct FileEvent: Equatable, Sendable {
                     case nil: unsafe FSEventStreamCreate(nil, callback, &context, paths, cursor, interval, options)
                     case let volume?: unsafe FSEventStreamCreateRelativeToDevice(nil, callback, &context, volume.device, paths, cursor, interval, options)
                     }
-                let watchFailure = FileError(subject: watch.volume == nil ? watch.paths.map(\.string).joined(separator: ", ") : watch.rescanRoot.path(percentEncoded: false), reason: .watchFailed)
+                let watchFailure = FileError(.watchFailed(watch.volume == nil ? watch.paths : [watch.rescanRoot.filePath]))
                 switch unsafe created {
                 case nil: throw watchFailure
                 case let created?:
                     unsafe FSEventStreamSetDispatchQueue(created, owner.queue)
                     let excluded = watch.exclusions.isEmpty || (unsafe FSEventStreamSetExclusionPaths(created, watch.exclusions.map(\.string) as CFArray))
                     let failure: FileError? =
-                        excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(subject: watch.exclusions.map(\.string).joined(separator: ", "), reason: .exclusionFailed)
+                        excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(.exclusionFailed(watch.exclusions))
                     switch failure {
                     case nil: unsafe stream = created
                     case let failure?:

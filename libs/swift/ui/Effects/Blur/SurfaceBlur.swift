@@ -78,17 +78,17 @@ extension BlurEffect {
 
     public static func prepareSource(
         _ source: any MTLTexture, colorSpace: PixelColorSpace, revision: UInt64, using ring: FrameRing, pixelExtent: CGRect? = nil, after producers: [GPUSubmission] = []
-    ) async throws(MetalPipelineError) -> PreparedSource {
+    ) async throws(RenderingError) -> PreparedSource {
         let crop = try source.blurCrop(pixelExtent, device: ring.device)
         let encoding = UInt32(colorSpace.textureEncoding(source.pixelFormat))
         let levels = Self.levelCount(width: Int(crop.z), height: Int(crop.w))
         let session = ComputeEffectSession(device: ring.device)
         let pyramid = try session.makeTexture(width: Int(crop.z), height: Int(crop.w), pixelFormat: source.pixelFormat.blurIntermediate, label: "Effects.Blur.Source", levels: levels)
-        let submission = try await ring.submit(label: "Effects.Blur.Prepare", after: producers) { graph throws(MetalPipelineError) in
-            let views = try (0..<levels).map { level throws(MetalPipelineError) in
+        let submission = try await ring.submit(label: "Effects.Blur.Prepare", after: producers) { graph throws(RenderingError) in
+            let views = try (0..<levels).map { level throws(RenderingError) in
                 switch pyramid.makeTextureView(pixelFormat: pyramid.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: 0..<1) {
                 case let view?: view
-                case nil: throw .init(subject: "Effects.Blur.Source", reason: .resourceCreationFailed("Mip level \(level)"))
+                case nil: throw .init(.unavailable(.texture(width: max(1, Int(crop.z) >> level), height: max(1, Int(crop.w) >> level))))
                 }
             }
             graph.residency.retain(pyramid)
@@ -103,7 +103,7 @@ extension BlurEffect {
     public func encode(
         source: PreparedSource, destination: any MTLTexture, budget: EffectBudget, into graph: inout PassGraph, session: ComputeEffectSession? = nil, context: EffectContext = .idle,
         radiusField: CoverageField.Raster? = nil, applicationMask: CoverageField.Raster? = nil
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         try encodeSurface(
             source: source.texture, crop: nil, availableLevel: source.texture.mipmapLevelCount - 1, colorSpace: source.colorSpace, destination: destination, session: session, context: context,
             budget: budget, radiusField: radiusField, applicationMask: applicationMask, into: &graph)
@@ -112,7 +112,7 @@ extension BlurEffect {
     internal func encodeSurface(
         source: any MTLTexture, crop sourcePixelExtent: CGRect?, availableLevel: Int, colorSpace: PixelColorSpace, destination: any MTLTexture, session: ComputeEffectSession?, context: EffectContext,
         budget: EffectBudget, radiusField: CoverageField.Raster?, applicationMask: CoverageField.Raster?, into graph: inout PassGraph
-    ) throws(MetalPipelineError) {
+    ) throws(RenderingError) {
         let label = "Effects.SurfaceBlur"
         let device = graph.commandQueue.device
         let session = session ?? ComputeEffectSession(device: device)
@@ -121,9 +121,10 @@ extension BlurEffect {
         let radiusField = recipe.isCopy ? nil : radiusField
         let applicationMask = recipe.isCopy ? nil : applicationMask
         try destination.validateField(inputs: [source] + [radiusField, applicationMask].compactMap { $0?.texture }, device: device, matchingSize: false)
-        try PassGraph.require(
-            session.device === device && destination.pixelFormat.isBlurColor && (destination.usage.isEmpty || destination.usage.contains(.shaderWrite)) && !destination.isFramebufferOnly
-                && destination.storageMode != .memoryless, subject: label, message: "Blur requires a shader-writable color destination and a session on the command-queue device")
+        try RenderingError.require(session.device === device, .sameDevice)
+        try RenderingError.require(destination.pixelFormat.isBlurColor, .pixelFormat(destination.pixelFormat))
+        try RenderingError.require(destination.storageMode != .memoryless, .storageMode(destination.storageMode))
+        try RenderingError.require((destination.usage.isEmpty || destination.usage.contains(.shaderWrite)) && !destination.isFramebufferOnly, .textureUsage(destination.usage))
         let pixelLength = Float(context.pixelLength)
         let points = SIMD2(Float(destination.width), Float(destination.height)) * pixelLength
         let sampleLengths = points / SIMD2(Float(crop.z), Float(crop.w))
@@ -133,10 +134,10 @@ extension BlurEffect {
             case (_, 1): sampleLengths.x
             default: max(sampleLengths.x, sampleLengths.y)
             }
-        try PassGraph.require(
+        try RenderingError.require(
             [points.x, points.y, sourceSampleLength].allSatisfy(\.isFinite)
                 && [recipe.parameters, recipe.geometry, recipe.coverage, recipe.tint].allSatisfy { value in value.x.isFinite && value.y.isFinite && value.z.isFinite && value.w.isFinite }
-                && pixelLength > 0 && sourceSampleLength > 0, subject: label, message: "Blur controls and texture scale must be finite")
+                && pixelLength > 0 && sourceSampleLength > 0, .parameters)
         let radiusFit: CoverageField.ImageFit? =
             switch self {
             case .variableRadius(_, let field, _):
@@ -171,7 +172,7 @@ extension BlurEffect {
         let alignedCrop = try graph.scratch.allocate(aligned ? crop : .zero).binding
         let sampledCrop = try graph.scratch.allocate(SIMD4<UInt32>.zero).binding
         let path = [working] + intermediates + [destination]
-        let filtering = try zip(stages, path.adjacentPairs()).enumerated().map { index, pair throws(MetalPipelineError) in
+        let filtering = try zip(stages, path.adjacentPairs()).enumerated().map { index, pair throws(RenderingError) in
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
             let original = final ? (aligned ? source : working) : input
@@ -199,7 +200,7 @@ extension BlurEffect {
 
     private static func sourcePasses(
         source: any MTLTexture, crop: SIMD4<UInt32>, encoding: UInt32, levels: [any MTLTexture], into graph: inout PassGraph
-    ) throws(MetalPipelineError) -> [ProceduralDispatch] {
+    ) throws(RenderingError) -> [ProceduralDispatch] {
         let transfer = try graph.scratch.allocate(SIMD4(crop.x, crop.y, encoding, 0)).binding
         let prepare = ProceduralDispatch("blur_import_source", output: levels[0], inputs: [source], buffers: [transfer])
         let reduce = try graph.scratch.allocate(PlatformImagePass.PyramidReduction.average.rawValue).binding
@@ -208,7 +209,7 @@ extension BlurEffect {
 
     private static func filterStages(
         _ recipe: SurfaceBlurRecipe, format: MTLPixelFormat, destination: any MTLTexture, pixelLength: Float, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(MetalPipelineError) -> ([SurfaceBlurStage], [any MTLTexture]) {
+    ) throws(RenderingError) -> ([SurfaceBlurStage], [any MTLTexture]) {
         let width = destination.width
         let height = destination.height
         switch recipe.passes {
@@ -237,14 +238,14 @@ extension BlurEffect {
         }
     }
 
-    private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: CoverageField.Raster?) throws(MetalPipelineError) -> SurfaceBlurRecipe {
+    private func surfaceRecipe(context: EffectContext, budget: EffectBudget, raster: CoverageField.Raster?) throws(RenderingError) -> SurfaceBlurRecipe {
         let scale = budget.sampleScale
         let taps = max(1, budget.maxBlurTaps)
         let active = budget.permitsShaders && !(context.reduceTransparency && degradesOnReduceTransparency)
         switch (self, active) {
         case (_, false): return SurfaceBlurRecipe(passes: .sample(.copy))
         case (.variableRadius, true): break
-        default: try PassGraph.require(raster == nil, subject: "Effects.SurfaceBlur", message: "A radius texture requires a variable-radius blur")
+        default: try RenderingError.require(raster == nil, .parameters)
         }
         switch self {
         case .variableRadius(let maxRadius, let field, let edge):
@@ -255,7 +256,7 @@ extension BlurEffect {
                 case (nil, .constant(let value)) where value.isFinite: (maximum * min(max(0, field.inverted ? 1 - value : value), 1), SIMD4(1, 0, 0, 0), .zero)
                 default: (maximum, shape.geometry, shape.control)
                 }
-            try PassGraph.require(reach < 0.25 || shape.image == nil || raster != nil, subject: "Effects.SurfaceBlur", message: "Image radius fields need an explicit Metal texture and pixel extent")
+            try RenderingError.require(reach < 0.25 || shape.image == nil || raster != nil, .parameters)
             return SurfaceBlurRecipe(passes: .sample(reach < 0.25 ? .copy : .field), parameters: SIMD4(reach, 0, 0, 0), geometry: geometry, coverage: control, edge: edge, taps: taps)
         case .variableMask(let maxRadius, let center, let extent, let cornerRadius, let feather, let inverted):
             let reach = Float(max(0, maxRadius) * scale)
@@ -288,32 +289,31 @@ extension BlurEffect {
 }
 
 extension MTLTexture {
-    fileprivate func blurCrop(_ pixelExtent: CGRect?, device: any MTLDevice) throws(MetalPipelineError) -> SIMD4<UInt32> {
-        try PassGraph.require(
-            self.device === device && textureType == .type2D && pixelFormat.isBlurColor && (usage.isEmpty || usage.contains(.shaderRead)) && !isFramebufferOnly && storageMode != .memoryless,
-            subject: "Effects.SurfaceBlur", message: "Blur requires a shader-readable color source on the command-queue device")
+    fileprivate func blurCrop(_ pixelExtent: CGRect?, device: any MTLDevice) throws(RenderingError) -> SIMD4<UInt32> {
+        try RenderingError.require(self.device === device, .sameDevice)
+        try RenderingError.require(textureType == .type2D, .textureType(textureType))
+        try RenderingError.require(pixelFormat.isBlurColor, .pixelFormat(pixelFormat))
+        try RenderingError.require(storageMode != .memoryless, .storageMode(storageMode))
+        try RenderingError.require((usage.isEmpty || usage.contains(.shaderRead)) && !isFramebufferOnly, .textureUsage(usage))
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let extent = pixelExtent ?? bounds
-        try PassGraph.require(
-            extent.size.width > 0 && extent.size.height > 0 && extent.integral == extent && bounds.contains(extent), subject: "Effects.SurfaceBlur",
-            message: "The source crop must be nonempty, texel-aligned and inside the source")
+        try RenderingError.require(extent.size.width > 0 && extent.size.height > 0 && extent.integral == extent && bounds.contains(extent), .region)
         return SIMD4(UInt32(extent.origin.x), UInt32(extent.origin.y), UInt32(extent.width), UInt32(extent.height))
     }
 }
 
 extension CoverageField.Raster {
-    fileprivate func shaderField(fit override: CoverageField.ImageFit? = nil) throws(MetalPipelineError) -> BlurImageField {
-        try PassGraph.require(
-            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
-            subject: "CoverageField", message: "Radius and coverage fields require floating-point or normalized texels")
-        try PassGraph.require(
-            (texture.usage.isEmpty || texture.usage.contains(.shaderRead)) && !texture.isFramebufferOnly && texture.storageMode != .memoryless, subject: "CoverageField",
-            message: "Radius and coverage fields must be shader-readable")
+    fileprivate func shaderField(fit override: CoverageField.ImageFit? = nil) throws(RenderingError) -> BlurImageField {
+        try RenderingError.require(
+            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat), .pixelFormat(texture.pixelFormat))
+        try RenderingError.require(texture.storageMode != .memoryless, .storageMode(texture.storageMode))
+        try RenderingError.require((texture.usage.isEmpty || texture.usage.contains(.shaderRead)) && !texture.isFramebufferOnly, .textureUsage(texture.usage))
         let feather: Float =
             switch values {
             case .coverage: 0
-            case .signedDistance(let width) where width.isFinite && width > 0 && [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(texture.pixelFormat): width
-            case .signedDistance: throw .init(subject: "CoverageField", reason: .invalidPassUsage("Signed distance requires a floating-point texture and a finite, positive feather width"))
+            case .signedDistance where ![.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(texture.pixelFormat): throw .init(.unmet(.pixelFormat(texture.pixelFormat)))
+            case .signedDistance(let width) where width.isFinite && width > 0: width
+            case .signedDistance: throw .init(.unmet(.parameters))
             }
         return BlurImageField(extent: try geometry(), fit: UInt32((override ?? fit).rawValue), channel: channel.rawValue, feather: feather, reserved: 0)
     }

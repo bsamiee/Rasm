@@ -50,11 +50,10 @@ extension ServerConnection {
 
     /// Returns the native read-back geometry in Quartz coordinates and any accessibility-state restoration failure.
     public func setFrame(_ requested: CGRect, for window: WindowRecord) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
-        let subject = "frame of window \(window.id)"
-        try WindowServerError.catching(subject: subject) { try Task.checkCancellation() }
+        try WindowServerError.catching { try Task.checkCancellation() }
         let target = try currentWindow(matching: window)
         switch requested {
-        case _ where !requested.isFiniteNonEmpty || !requested.size.isPositiveFinite: throw .init(subject: subject, reason: .invalidValue(.rect(requested)))
+        case _ where !requested.isFiniteNonEmpty || !requested.size.isPositiveFinite: throw .init(.invalidValue(.rect(requested)))
         case target.bounds: return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: target.bounds), nil)
         default:
             let (outcome, restorationFailure) = await frameWriter.apply(requested, to: target.id, pid: target.ownerPID)
@@ -64,23 +63,22 @@ extension ServerConnection {
                 case .failure(let error):
                     switch (error.reason, restorationFailure) {
                     case (.readBack(.some(.rect(let frame))), _): frame
-                    case (_, let restore?): throw .init(subject: subject, reason: .attempts([error, restore]))
+                    case (_, let restore?): throw .init(.attempts([error, restore]))
                     case (_, nil): throw error
                     }
-                case .skippedStale: throw .init(subject: subject, reason: .cancelled)
+                case .skippedStale: throw .init(.cancelled)
                 }
             return (WindowFrameChange(windowID: target.id, previous: target.bounds, requested: requested, achieved: achieved), restorationFailure)
         }
     }
 
     private func currentWindow(matching previous: WindowRecord) throws(WindowServerError) -> WindowRecord {
-        let subject = "identity of window \(previous.id)"
         let observed = observedWindows([previous.id], reading: [])
         let current = observed?.first { window in window.id == previous.id }
         return switch (observed, current) {
         case let (_, window?) where window.ownerPID == previous.ownerPID && (previous.ownerConnection == 0 || window.ownerConnection == previous.ownerConnection): window
-        case (nil, _): throw WindowServerError(subject: subject, reason: .unanswered)
-        case (.some, _): throw WindowServerError(subject: subject, reason: .absent)
+        case (nil, _): throw WindowServerError(.unanswered)
+        case (.some, _): throw WindowServerError(.absent)
         }
     }
 }

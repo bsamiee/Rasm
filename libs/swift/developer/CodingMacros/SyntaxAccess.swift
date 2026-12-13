@@ -17,11 +17,11 @@ struct AnnotatedEnum {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws -> AnnotatedEnum {
+func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) -> AnnotatedEnum {
     let target =
         switch declaration.as(EnumDeclSyntax.self) {
         case let target?: target
-        case nil: throw MacroExpansionErrorMessage("\(macro) can only be attached to an enum")
+        case nil: throw DiagnosticsError(refusing: declaration, "\(macro) can only be attached to an enum")
         }
     let owners = context.lexicalContext.compactMap { $0.asProtocol((any DeclGroupSyntax).self) }
     let visibilityDiagnostics: [Diagnostic] =
@@ -34,7 +34,7 @@ func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in c
     try validate(visibilityDiagnostics + packDiagnostics, in: context)
 
     let original = target.memberBlock.members
-    let regions = try context.buildConfiguration.map { configuration in
+    let regions = try context.buildConfiguration.map { configuration throws(DiagnosticsError) in
         let configured = original.configuredRegions(in: configuration)
         try validate(configured.diagnostics, in: context)
         return configured
@@ -50,6 +50,10 @@ func validate(_ diagnostics: [Diagnostic], in context: some MacroExpansionContex
     case .some: throw DiagnosticsError(diagnostics: diagnostics)
     case nil: diagnostics.forEach(context.diagnose)
     }
+}
+
+extension DiagnosticsError {
+    init(refusing node: some SyntaxProtocol, _ text: String) { self.init(diagnostics: [Diagnostic(node: node, message: MacroExpansionErrorMessage(text))]) }
 }
 
 func unescape(_ token: TokenSyntax) -> String { token.identifier?.name ?? token.trimmedDescription }

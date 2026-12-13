@@ -19,8 +19,8 @@ public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
 
     // --- [EXECUTION]
 
-    public func perform<Value>(for key: Key, cancellation: CancellationPolicy = .propagate, _ operation: () async throws -> Value) async throws -> Value {
-        try await perform(for: key, cancelled: CancellationError() as any Error, cancellation: cancellation, operation)
+    public func perform<Value>(for key: Key, cancellation: CancellationPolicy = .propagate, _ operation: () async throws(CancellationError) -> Value) async throws(CancellationError) -> Value {
+        try await perform(for: key, cancelled: CancellationError(), cancellation: cancellation, operation)
     }
 
     public func perform<Value, Failure: Error>(
@@ -35,7 +35,7 @@ public final class TurnQueue<Key: Hashable & Sendable>: Sendable {
         }
     }
 
-    public func wait(for key: Key) async throws(CancellationError) { try await perform(for: key, cancelled: CancellationError()) { () async throws(CancellationError) in } }
+    public func wait(for key: Key) async throws(CancellationError) { try await perform(for: key) {} }
 
     // --- [ADMISSION]
 

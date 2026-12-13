@@ -21,11 +21,11 @@ private struct ScratchSlab: Sendable {
     let gpuAddress: MTLGPUAddress
     var lastUsedFrame: UInt64
 
-    init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(MetalPipelineError) {
+    init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(RenderingError) {
         let buffer =
             switch device.makeBuffer(length: length, options: .storageModeShared) {
             case let allocated?: allocated
-            case nil: throw .init(subject: "ScratchSlab", reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
+            case nil: throw .init(.unavailable(.buffer(bytes: length)))
             }
         buffer.label = "\(String(reflecting: Self.self)).\(index)"
         self.buffer = buffer
@@ -70,7 +70,7 @@ public struct ScratchArena: ~Copyable, Sendable {
 
     public var buffers: [any MTLBuffer] { slabs.map(\.buffer) }
 
-    mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(MetalPipelineError) -> any MTLHeap {
+    mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(RenderingError) -> any MTLHeap {
         let requested = max(pipeline.intermediatesHeapSize, 1)
         switch modelHeap {
         case let heap? where heap.size >= requested: return heap
@@ -83,7 +83,7 @@ public struct ScratchArena: ~Copyable, Sendable {
             case let heap?:
                 modelHeap = heap
                 return heap
-            case nil: throw .init(subject: pipeline.label ?? "Model", reason: .resourceCreationFailed("Model intermediates heap"))
+            case nil: throw .init(.unavailable(.heap(bytes: requested)))
             }
         }
     }
@@ -93,17 +93,17 @@ public struct ScratchArena: ~Copyable, Sendable {
         return slabs[registered...].map(\.buffer)[...]
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(RenderingError) -> ScratchSlice {
         let slice = try reserve(byteCount: MemoryLayout<T>.stride, alignment: max(alignment, MemoryLayout<T>.alignment))
         withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
         return slice
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(RenderingError) -> ScratchSlice {
         try allocate(bytes: unsafe values.bytes, alignment: max(alignment, MemoryLayout<T>.alignment))
     }
 
-    package mutating func allocate(bytes: RawSpan, alignment: Int) throws(MetalPipelineError) -> ScratchSlice {
+    package mutating func allocate(bytes: RawSpan, alignment: Int) throws(RenderingError) -> ScratchSlice {
         let slice = try reserve(byteCount: bytes.byteCount, alignment: alignment)
         bytes.withUnsafeBytes { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
         return slice
@@ -132,12 +132,12 @@ public struct ScratchArena: ~Copyable, Sendable {
         }
     }
 
-    private mutating func reserve(byteCount: Int, alignment: Int) throws(MetalPipelineError) -> ScratchSlice {
+    private mutating func reserve(byteCount: Int, alignment: Int) throws(RenderingError) -> ScratchSlice {
         let alignedSize = max(byteCount, 1)
         let effectiveAlignment =
             switch nextPowerOfTwo(max(alignment, Self.minimumConstantBufferAlignment)) {
             case let rounded? where max(alignedSize, rounded) <= maximumCapacity: rounded
-            default: throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation exceeds supported buffer size or alignment"))
+            default: throw .init(.unmet(.capacity(max(alignedSize, alignment), limit: maximumCapacity)))
             }
         let available = slabs.indices.dropFirst(activeIndex).firstNonNil { index -> (Int, Int)? in
             let start = index == activeIndex ? activeOffset : 0
@@ -159,7 +159,7 @@ public struct ScratchArena: ~Copyable, Sendable {
             offset =
                 switch slab.offset(forByteCount: alignedSize, alignment: effectiveAlignment, startingAt: 0) {
                 case let start?: start
-                case nil: throw .init(subject: "ScratchArena", reason: .resourceCreationFailed("Scratch allocation cannot fit an aligned buffer"))
+                case nil: throw .init(.unmet(.capacity(alignedSize, limit: slab.length)))
                 }
             slabs.append(slab)
         }

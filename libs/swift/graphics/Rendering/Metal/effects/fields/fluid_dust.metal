@@ -20,9 +20,7 @@ static inline auto curl_at(const metal::texture2d<float, metal::access::sample> 
 }
 
 static inline auto confinement(const metal::texture2d<float, metal::access::sample> velocity, const float2 p) -> float2 {
-    const float2 x(1.0F, 0.0F);
-    const float2 y(0.0F, 1.0F);
-    const float2 curl_gradient(metal::abs(curl_at(velocity, p + x)) - metal::abs(curl_at(velocity, p - x)), metal::abs(curl_at(velocity, p + y)) - metal::abs(curl_at(velocity, p - y)));
+    const float2 curl_gradient = central_difference([&](const float2 at) { return metal::abs(curl_at(velocity, at)); }, p, 1.0F);
     return safe_normalize(curl_gradient).yx * float2(1.0F, -1.0F) * curl_at(velocity, p);
 }
 
@@ -101,7 +99,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::samp
     constant float& delta_time [[buffer(0)]],
     constant float& dissipation [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr metal::sampler nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
     const float dt = metal::max(delta_time, 0.0F);

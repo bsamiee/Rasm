@@ -58,8 +58,8 @@ public struct RasterRevision: Hashable, Sendable {
     let layout: StreamingPixelLayout
     private let renderRegion: @Sendable (CGRect) -> CIImage
 
-    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil) throws(ImagingError) {
-        let (bounds, _, _) = try image.extent.finitePixelExtent(subject: "RasterRevision")
+    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil) throws(RenderingError) {
+        let (bounds, _, _) = try image.extent.finitePixelExtent()
         self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) { region in
             image.cropped(to: region)
         }
@@ -154,13 +154,13 @@ public struct RasterSnapshot: Equatable, Sendable {
     private let revisionID: UUID
     private let tiles: [TileCoordinate: Tile]
 
-    public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(ImagingError) {
+    public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(RenderingError) {
         switch PixelBlock(format: pixelFormat, options: []) {
         case let layout where pixelWidth >= 0 && pixelHeight >= 0 && layout.width == 1 && layout.height == 1:
             let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
             let snapshot = Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: layout.bytes, colorSpace: space, tiles: [:])
             self = try snapshot.applying(tiles.mapValues(Patch.replace))
-        default: throw .init(subject: "RasterSnapshot", reason: .invalidInput("Invalid extent or non-linear pixel layout"))
+        default: throw .init(.unmet(.parameters))
         }
     }
 
@@ -188,7 +188,7 @@ public struct RasterSnapshot: Equatable, Sendable {
                 && left.tiles == right.tiles)
     }
 
-    public func revision(at level: UInt16 = 0) throws(ImagingError) -> RasterRevision {
+    public func revision(at level: UInt16 = 0) throws(RenderingError) -> RasterRevision {
         let format: CIFormat =
             switch pixelFormat {
             case .r8Unorm, .r8Unorm_srgb: .R8
@@ -204,10 +204,10 @@ public struct RasterSnapshot: Equatable, Sendable {
             case .rgba16Unorm: .RGBA16
             case .rgba16Float: .RGBAh
             case .rgba32Float: .RGBAf
-            default: throw .init(subject: "RasterSnapshot", reason: .invalidInput("Pixel format cannot be represented as Core Image color data"))
+            default: throw .init(.unmet(.parameters))
             }
         let size = extent(at: level)
-        let (bounds, _, _) = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent(subject: "RasterSnapshot")
+        let (bounds, _, _) = try CGRect(x: 0, y: 0, width: size.width, height: size.height).finitePixelExtent()
         let layout: StreamingPixelLayout =
             switch format {
             case .R8, .RG8, .RGBA8, .BGRA8: .rgba8
@@ -279,8 +279,8 @@ public struct RasterSnapshot: Equatable, Sendable {
         }
     }
 
-    public func applying(_ patches: [TileCoordinate: Patch]) throws(ImagingError) -> Self {
-        let replacements = try patches.map { coordinate, patch throws(ImagingError) -> (TileCoordinate, Tile?) in
+    public func applying(_ patches: [TileCoordinate: Patch]) throws(RenderingError) -> Self {
+        let replacements = try patches.map { coordinate, patch throws(RenderingError) -> (TileCoordinate, Tile?) in
             let data: Data? =
                 switch patch {
                 case .replace(let payload): payload
@@ -303,26 +303,26 @@ public struct RasterSnapshot: Equatable, Sendable {
         }
     }
 
-    public func merging(_ topLeftAligned: Self) throws(ImagingError) -> Self {
+    public func merging(_ topLeftAligned: Self) throws(RenderingError) -> Self {
         let width = max(pixelWidth, topLeftAligned.pixelWidth)
         let height = max(pixelHeight, topLeftAligned.pixelHeight)
         return switch (pixelFormat == topLeftAligned.pixelFormat, colorSpace == topLeftAligned.colorSpace) {
         case (true, true) where width == pixelWidth && height == pixelHeight && topLeftAligned.tiles.allSatisfy({ tiles[$0.key] == $0.value }): self
         case (true, true):
             Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles.merging(topLeftAligned.tiles) { _, incoming in incoming })
-        default: throw .init(subject: "RasterSnapshot", reason: .invalidInput("Snapshots use different pixel formats or color spaces"))
+        default: throw .init(.unmet(pixelFormat == topLeftAligned.pixelFormat ? .parameters : .pixelFormat(pixelFormat)))
         }
     }
 
-    private func validatedTileBounds(_ data: Data?, at coordinate: TileCoordinate) throws(ImagingError) -> CGRect {
+    private func validatedTileBounds(_ data: Data?, at coordinate: TileCoordinate) throws(RenderingError) -> CGRect {
         let dimensions = extent(at: coordinate.level)
         let (x, y) = coordinate.topLeftOrigin
         let count = data?.count ?? 0
         let capacity = Self.tileDimension * Self.tileDimension * bytesPerPixel
         return switch count {
-        case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .init(subject: "RasterSnapshot", reason: .invalidInput("Tile coordinate is outside its level"))
-        case (capacity + 1)...: throw .init(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(count) bytes exceeds \(capacity) bytes"))
-        case _ where !count.isMultiple(of: bytesPerPixel): throw .init(subject: "RasterSnapshot", reason: .invalidInput("Tile payload ends with a partial pixel"))
+        case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .init(.unmet(.region))
+        case (capacity + 1)...: throw .init(.unmet(.capacity(count, limit: capacity)))
+        case _ where !count.isMultiple(of: bytesPerPixel): throw .init(.unmet(.parameters))
         default: CGRect(x: 0, y: 0, width: min(Self.tileDimension, dimensions.width - x), height: min(Self.tileDimension, dimensions.height - y))
         }
     }
@@ -431,12 +431,12 @@ public final class RasterCache: Sendable {
         let id: UUID
         var pinned: Bool
         var publishes: Bool = true
-        let task: Task<Result<any MTLTexture, ImagingError>, Never>
+        let task: Task<Result<any MTLTexture, RenderingError>, Never>
     }
 
     private enum Preparation: Sendable {
         case cached(any MTLTexture)
-        case pending(Task<Result<any MTLTexture, ImagingError>, Never>)
+        case pending(Task<Result<any MTLTexture, RenderingError>, Never>)
     }
 
     private struct CacheState {
@@ -511,8 +511,8 @@ public final class RasterCache: Sendable {
 
     // --- [POPULATION]
 
-    public func prepare(_ key: RasterCacheKey, pinned: Bool = false, commit: @escaping @Sendable () async throws(ImagingError) -> any MTLTexture) async throws(ImagingError) -> any MTLTexture {
-        try checkImagingCancellation(subject: "RasterCache")
+    public func prepare(_ key: RasterCacheKey, pinned: Bool = false, commit: @escaping @Sendable () async throws(RenderingError) -> any MTLTexture) async throws(RenderingError) -> any MTLTexture {
+        try RenderingError.checkCancellation()
         let now = elapsed()
         let preparation: Preparation = state.withLock { held in
             switch held.touch(key, at: now, pinning: pinned) {
@@ -527,7 +527,7 @@ public final class RasterCache: Sendable {
                 case nil:
                     let id = UUID()
                     let task = Task {
-                        let outcome = await Result { () async throws(ImagingError) in
+                        let outcome = await Result { () async throws(RenderingError) in
                             let texture = try await commit()
                             try Self.validate(texture, for: key)
                             return texture
@@ -543,12 +543,12 @@ public final class RasterCache: Sendable {
         case .cached(let texture): return texture
         case .pending(let task):
             let outcome = await task.value
-            try checkImagingCancellation(subject: "RasterCache")
+            try RenderingError.checkCancellation()
             return try outcome.get()
         }
     }
 
-    private func finishPrepare(_ outcome: Result<any MTLTexture, ImagingError>, key: RasterCacheKey, id: UUID) -> Result<any MTLTexture, ImagingError> {
+    private func finishPrepare(_ outcome: Result<any MTLTexture, RenderingError>, key: RasterCacheKey, id: UUID) -> Result<any MTLTexture, RenderingError> {
         let now = elapsed()
         let cached: (any MTLTexture)? = state.withLock { held in
             switch held.inFlightPrepares[key] {
@@ -570,13 +570,13 @@ public final class RasterCache: Sendable {
         return cached.map(Result.success) ?? outcome
     }
 
-    public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(ImagingError) -> [any MTLTexture] {
+    public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(RenderingError) -> [any MTLTexture] {
         let levelCap: Int =
             switch levels {
             case 1...: min(levels, Int.bitWidth - 1)
-            default: throw .init(subject: "LanczosPyramid", reason: .invalidInput("level count \(levels) must be positive"))
+            default: throw .init(.unmet(.parameters))
             }
-        let (_, baseWidth, baseHeight) = try revision.bounds.finitePixelExtent(subject: "LanczosPyramid")
+        let (_, baseWidth, baseHeight) = try revision.bounds.finitePixelExtent()
         let source = revision.image()
         let descriptors: [(level: Int, width: Int, height: Int, scale: Double)] = (0..<levelCap).compactMap { level in
             let width = max(1, baseWidth >> level)
@@ -584,12 +584,12 @@ public final class RasterCache: Sendable {
             let divisor = Double(1 << level)
             return level == 0 || width > 1 || height > 1 ? (level, width, height, 1 / divisor) : nil
         }
-        func build(from remaining: ArraySlice<(level: Int, width: Int, height: Int, scale: Double)>, into textures: consuming [any MTLTexture]) async throws(ImagingError) -> [any MTLTexture] {
+        func build(from remaining: ArraySlice<(level: Int, width: Int, height: Int, scale: Double)>, into textures: consuming [any MTLTexture]) async throws(RenderingError) -> [any MTLTexture] {
             switch remaining.first {
             case nil: return textures
             case let descriptor?:
                 let key = RasterCacheKey(tier: .lanczosPyramid, revision: revision.id, on: queue.device, color: queue.colorContract, level: descriptor.level)
-                let texture = try await prepare(key) { () async throws(ImagingError) in
+                let texture = try await prepare(key) { () async throws(RenderingError) in
                     let scaled: CIImage
                     switch descriptor.level {
                     case 0: scaled = source
@@ -599,7 +599,7 @@ public final class RasterCache: Sendable {
                         lanczos.scale = Float(descriptor.scale)
                         switch lanczos.outputImage {
                         case let output?: scaled = output
-                        case nil: throw .init(subject: "LanczosPyramid", reason: .renderFailed(nil))
+                        case nil: throw .init(.renderFailed(nil))
                         }
                     }
                     let target = try queue.makeTexture(width: descriptor.width, height: descriptor.height, role: .working)
@@ -615,10 +615,10 @@ public final class RasterCache: Sendable {
         return try await build(from: descriptors[...], into: [])
     }
 
-    public func bakeEdit(_ revision: RasterRevision, using queue: ImagingQueue) async throws(ImagingError) -> any MTLTexture {
-        let (_, width, height) = try revision.bounds.finitePixelExtent(subject: "EditBake")
+    public func bakeEdit(_ revision: RasterRevision, using queue: ImagingQueue) async throws(RenderingError) -> any MTLTexture {
+        let (_, width, height) = try revision.bounds.finitePixelExtent()
         let key = RasterCacheKey(tier: .editBake, revision: revision, on: queue.device, color: queue.colorContract)
-        return try await prepare(key) { () async throws(ImagingError) in
+        return try await prepare(key) { () async throws(RenderingError) in
             let image = revision.image()
             let longest = max(width, height)
             let scale: CGFloat = longest > Self.maxEditBakeDimension ? CGFloat(Self.maxEditBakeDimension) / CGFloat(longest) : 1
@@ -632,7 +632,7 @@ public final class RasterCache: Sendable {
         }
     }
 
-    public func store(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool = false) throws(ImagingError) {
+    public func store(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool = false) throws(RenderingError) {
         try Self.validate(texture, for: key)
         let now = elapsed()
         state.withLock { held in held.insert(texture, for: key, pinned: pinned, at: now) }
@@ -680,11 +680,8 @@ public final class RasterCache: Sendable {
 
     // --- [CACHE_MAINTENANCE]
 
-    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(ImagingError) {
-        switch ObjectIdentifier(texture.device) {
-        case key.device: ()
-        default: throw .init(subject: "RasterCache", reason: .invalidInput("Texture belongs to another Metal device"))
-        }
+    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(RenderingError) {
+        try RenderingError.require(ObjectIdentifier(texture.device) == key.device, .sameDevice)
     }
 
     private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {

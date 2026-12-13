@@ -19,24 +19,23 @@ public enum RPCTransport: Sendable {
     ) async throws(RPCError) -> (status: TerminationStatus?, value: Value) {
         switch self {
         case .standardStreams:
-            let output = try RPCDescriptor(duplicating: .standardOutput, subject: "standard streams")
-            let value = try await output.withPeer(reading: .standardInput, maxLineBytes: maxLineBytes, body)
-            return (nil, value)
+            let output = try RPCError.catching(as: RPCError.Reason.system) { () throws(Errno) in try RPCDescriptor(duplicating: .standardOutput) }
+            return (nil, try await output.withPeer(reading: .standardInput, maxLineBytes: maxLineBytes, body))
         case .socket(let url):
             let socket = try await RPCSocket.connect(to: url, allowedUID: allowedUID)
-            let value = try await socket.withPeer(reading: socket.descriptor, maxLineBytes: maxLineBytes, body)
-            return (nil, value)
+            return (nil, try await socket.withPeer(reading: socket.descriptor, maxLineBytes: maxLineBytes, body))
         case .process(let configuration):
-            do {
+            let invoked = try await RPCError.catching {
                 try Task.checkCancellation()
                 let invoked = try await Subprocess.run(configuration, input: .inputWriter, output: .sequence, error: .discarded) { execution in
                     let input = execution.standardInputWriter
-                    let peer = RPCPeer(lines: JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes), write: { line in _ = try await input.write(line) })
-                    return try await body(peer)
+                    let lines = JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes)
+                    return try await body(RPCPeer(lines: lines, write: { line throws(RPCError) in try await RPCError.catching { _ = try await input.write(line) } }))
                 }
                 try Task.checkCancellation()
-                return (invoked.terminationStatus, invoked.closureResult)
-            } catch let failure as RPCError { throw failure } catch { throw RPCError(subject: configuration.executable.description, cause: error) }
+                return invoked
+            }
+            return (invoked.terminationStatus, invoked.closureResult)
         }
     }
 }
@@ -44,52 +43,47 @@ public enum RPCTransport: Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct RPCPeer: Sendable {
-    let lines: any AsyncSequence<Data, any Error> & Sendable
-    let write: @Sendable (Data) async throws -> Void
+    let lines: any AsyncSequence<Data, CodingError> & Sendable
+    let write: @Sendable (Data) async throws(RPCError) -> Void
 }
 
 final class RPCDescriptor: Sendable {
     private let owned: OwnedFileDescriptor
-    private let subject: String
 
     var descriptor: FileDescriptor { owned.descriptor }
 
-    init(owning descriptor: consuming OwnedFileDescriptor, subject: String) {
-        owned = descriptor
-        self.subject = subject
-    }
+    init(owning descriptor: consuming OwnedFileDescriptor) { owned = descriptor }
 
-    convenience init(duplicating source: FileDescriptor, subject: String) throws(RPCError) {
-        let descriptor = Darwin.fcntl(source.rawValue, F_DUPFD_CLOEXEC, 0)
-        let copy: OwnedFileDescriptor = try Self.owned(descriptor, subject: subject)
-        self.init(owning: copy, subject: subject)
-    }
+    convenience init(duplicating source: FileDescriptor) throws(Errno) { self.init(owning: try Self.owned(Darwin.fcntl(source.rawValue, F_DUPFD_CLOEXEC, 0))) }
 
-    static func owned(_ descriptor: Int32, subject: String) throws(RPCError) -> OwnedFileDescriptor {
+    static func owned(_ descriptor: Int32) throws(Errno) -> OwnedFileDescriptor {
         switch descriptor {
         case 0...: OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-        default: throw RPCError(subject: subject, cause: Errno(rawValue: errno))
+        default: throw Errno(rawValue: errno)
         }
     }
 
     func withPeer<Value: Sendable>(reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (RPCPeer) async throws(RPCError) -> Value) async throws(RPCError) -> Value {
-        let queue = DispatchQueue(label: "RPC \(subject)")
+        let queue = DispatchQueue(label: String(reflecting: Self.self))
         switch Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) {
-        case -1: throw RPCError(subject: subject, cause: Errno(rawValue: errno))
+        case -1: throw RPCError(.system(Errno(rawValue: errno)))
         default: break
         }
         let released = Deferred<Int32>()
         let output = DispatchIO(type: .stream, fileDescriptor: descriptor.rawValue, queue: queue) { [self] error in withExtendedLifetime(self) { _ = released.resolve(error) } }
         let chunks = input.chunks(queue: queue).map { try $0.get() }
         let result = await Result { () async throws(RPCError) in
-            try await body(RPCPeer(lines: JSONLines.chunks(chunks, maxBytes: maxLineBytes), write: { line in try await output.write(line, on: queue) }))
+            try await body(
+                RPCPeer(
+                    lines: JSONLines.chunks(chunks, maxBytes: maxLineBytes),
+                    write: { line throws(RPCError) in try await RPCError.catching(as: RPCError.Reason.system) { () async throws(Errno) in try await output.write(line, on: queue) } }))
         }
         output.close(flags: .stop)
-        let cleanup = await withTaskCancellationShield { try? await released.wait() }
+        let cleanup = await withTaskCancellationShield { await Result(catching: released.wait) }
         let value = try result.get()
         return switch cleanup {
-        case let error? where error != 0: throw RPCError(subject: subject, cause: Errno(rawValue: error))
-        default: value
+        case .success(let error) where error != 0: throw RPCError(.system(Errno(rawValue: error)))
+        case .success, .failure: value
         }
     }
 }

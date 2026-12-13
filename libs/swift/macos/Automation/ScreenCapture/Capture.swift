@@ -39,7 +39,7 @@ public struct Capture: Encodable, Sendable {
     struct Milliseconds: Decodable, Sendable {
         let duration: Duration
 
-        init(from decoder: any Decoder) throws { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
+        init(from decoder: any Decoder) throws(DecodingError) { duration = .milliseconds(try decoder.decode(within: Double.leastNonzeroMagnitude...(Duration.seconds(Int64.max) / .milliseconds(1)))) }
     }
 
     @TaggedDecodable enum Mode: Sendable {
@@ -61,41 +61,43 @@ public struct Capture: Encodable, Sendable {
 
     // --- [CODING]
 
-    public func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(Self.png(of: image), forKey: .png)
-        try fields.encode(image.width, forKey: .width)
-        try fields.encode(image.height, forKey: .height)
-        try fields.encode(frame, forKey: .frame)
-        try fields.encode(windows, forKey: .windows)
-        try fields.encode(backingStore, forKey: .backingStore)
-        try fields.encodeIfPresent(document, forKey: .document)
-        try fields.encodeIfPresent(activation, forKey: .activation)
-        try fields.encodeIfPresent(recognized?.text.nonEmpty, forKey: .text)
-        try fields.encodeIfPresent(recognized?.barcodes.nonEmpty, forKey: .barcodes)
-        try fields.encodeIfPresent(recognized?.tables.nonEmpty, forKey: .tables)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(Self.png(of: image), forKey: .png)
+            try fields.encode(image.width, forKey: .width)
+            try fields.encode(image.height, forKey: .height)
+            try fields.encode(frame, forKey: .frame)
+            try fields.encode(windows, forKey: .windows)
+            try fields.encode(backingStore, forKey: .backingStore)
+            try fields.encodeIfPresent(document, forKey: .document)
+            try fields.encodeIfPresent(activation, forKey: .activation)
+            try fields.encodeIfPresent(recognized?.text.nonEmpty, forKey: .text)
+            try fields.encodeIfPresent(recognized?.barcodes.nonEmpty, forKey: .barcodes)
+            try fields.encodeIfPresent(recognized?.tables.nonEmpty, forKey: .tables)
+        }
     }
 
     // --- [IMAGES]
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
-        try await AutomationError.catching { try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
+        try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(RenderingError) in try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
     }
 
-    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encodedData() } }
+    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.encodedData() } }
 
     // --- [SCREEN]
 
     public static func screen(longestSide: LongestSide? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
-        try LoginSession.require("capture")
-        return try await granted("screenshot") { () async throws(AutomationError) in
+        try LoginSession.require()
+        return try await granted { () async throws(AutomationError) in
             let content: SCShareableContent = try await CapturePlan.shareable()
             return await content.displays.concurrentMap { display in
                 await Result { () async throws(AutomationError) -> Self in
                     let scale = CGFloat(SCContentFilter(display: display, excludingWindows: []).pointPixelScale)
                     let windows = content.windows.filter { window in window.frame.intersects(display.frame) }.map(\.windowID)
-                    let image = try await AutomationError.catching {
-                        try await CaptureService.captureScreen(display.frame, scale: scale, longestSide: longestSide?.rawValue, subject: "display \(display.displayID)")
+                    let image = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+                        try await CaptureService.captureScreen(display.frame, scale: scale, longestSide: longestSide?.rawValue)
                     }
                     return Self(image: image, frame: display.frame, windows: windows)
                 }
@@ -103,9 +105,9 @@ public struct Capture: Encodable, Sendable {
         }
     }
 
-    static func granted<Value>(_ subject: @autoclosure () -> String, _ work: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
+    static func granted<Value>(_ work: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         switch Permission.screenCapture.missing {
-        case let missing?: throw .init(subject: subject(), reason: .privacy(missing))
+        case let missing?: throw .init(missing)
         case nil: try await work()
         }
     }
@@ -115,9 +117,8 @@ public struct Capture: Encodable, Sendable {
 
 extension ApplicationSession {
     func still(_ ref: Int) async throws(AutomationError) -> CGImage {
-        try await Capture.granted("still of element ref \(ref)") { () async throws(AutomationError) in
-            let subject = "element ref \(ref)"
-            let plan = try (await capturePlan(.element(ref: ref), showing: hasOpenMenus()).first ?? .failure(.init(subject: subject, reason: .absent))).get()
+        try await Capture.granted { () async throws(AutomationError) in
+            let plan = try (await capturePlan(.element(ref: ref), showing: hasOpenMenus()).first ?? .failure(.init(.absent))).get()
             return try await plan.capture(longestSide: nil).image
         }
     }
@@ -126,8 +127,8 @@ extension ApplicationSession {
         _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], recognizeText: Bool = false
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try requireOpen()
-        try LoginSession.require("capture")
-        return try await Capture.granted("capture of \(instance.displayName)") { () async throws(AutomationError) in
+        try LoginSession.require()
+        return try await Capture.granted { () async throws(AutomationError) in
             let reading: Locale.Language? = recognizeText ? language : nil
             let menus: Bool = hasOpenMenus()
             let (shots, activation, restored) = try await presenting(source[case: \.element].map { ref in [ref] } ?? []) { _ async throws(AutomationError) in
@@ -145,7 +146,7 @@ extension ApplicationSession {
                     let raw = captured.image
                     let sized: CGImage =
                         switch (reading, longestSide) {
-                        case (.some, let side?): try AutomationError.catching { try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
+                        case (.some, let side?): try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try raw.scaled(longestSide: side.rawValue, using: CapturePlan.imageContext) }
                         case (nil, _), (.some, nil): raw
                         }
                     let recognized: Recognition? =
@@ -168,7 +169,7 @@ extension ApplicationSession {
         let reads: [Result<[RecognizedText], AutomationError>] =
             try await windows.isEmpty
             ? []
-            : Capture.granted("recognize text in \(instance.displayName)") { () async throws(AutomationError) in
+            : Capture.granted { () async throws(AutomationError) in
                 await capturePlan(.windows(numbers: windows), showing: false).concurrentMap { entry in
                     await Result { () async throws(AutomationError) -> [RecognizedText] in
                         let plan = try entry.get()
@@ -198,6 +199,10 @@ extension ClosedRange {
     }
 }
 
-extension Decoder { func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws -> Value { try bounds.admitting(Value(from: self), at: codingPath) } }
+extension Decoder {
+    func decode<Value: Decodable & Comparable>(within bounds: ClosedRange<Value>) throws(DecodingError) -> Value {
+        try bounds.admitting(DecodingError.converting(at: codingPath) { try Value(from: self) }, at: codingPath)
+    }
+}
 
 extension Collection { fileprivate var nonEmpty: Self? { isEmpty ? nil : self } }

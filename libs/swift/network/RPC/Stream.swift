@@ -15,9 +15,6 @@ final class StreamInbox: Sendable {
     private enum Phase { case waiting, delivered, finished }
 
     private let state = Mutex<(reply: Deferred<StreamReply>, phase: Phase, following: StreamReply?)>((Deferred(), .waiting, nil))
-    let subject: String
-
-    init(subject: String) { self.subject = subject }
 
     func deliver(_ frame: StreamReply) {
         let reply = state.withLock { held -> Deferred<StreamReply>? in
@@ -29,7 +26,7 @@ final class StreamInbox: Sendable {
                 held.phase = .finished
                 return held.reply
             case (.delivered, .chunk):
-                held.following = held.following ?? .failure(Self.unexpected(subject))
+                held.following = held.following ?? .failure(RPCError(.unexpected(.chunk)))
                 return nil
             case (.delivered, .terminal), (.delivered, .failure):
                 held.following = held.following ?? frame
@@ -53,11 +50,6 @@ final class StreamInbox: Sendable {
         }
         _ = terminal.map { reply.resolve($0) }
         return (reply, acknowledging)
-    }
-
-    private static func unexpected(_ subject: String) -> RPCError {
-        let cause = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "RPC stream received another chunk before acknowledgement"))
-        return RPCError(subject: subject, cause: cause, classifiedBy: RPCError.Reason.decodingFailed)
     }
 }
 

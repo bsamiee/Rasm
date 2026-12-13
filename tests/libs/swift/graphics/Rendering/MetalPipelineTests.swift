@@ -282,7 +282,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
         let overflowLayer = CAMetalLayer()
         overflowLayer.device = oracle.device
-        #expect(throws: MetalPipelineError(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (32) exceeded"))) {
+        #expect(throws: RenderingError(.unmet(.capacity(ResidencyLedger.maximumQueueResidencySets + 1, limit: ResidencyLedger.maximumQueueResidencySets)))) {
             try ring.residency.attachLayer(overflowLayer, to: ring.commandQueue)
         }
         pinnedSets.forEach { set in ring.residency.detachSet(set, from: ring.commandQueue) }
@@ -301,8 +301,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let executor = ManualTaskExecutor()
         let (grants, grantContinuation) = AsyncStream<Int>.makeStream()
         let waiters = (0..<3).map { marker in
-            let waiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
-                do throws(MetalPipelineError) {
+            let waiter = Task<Result<Int, RenderingError>, Never>(executorPreference: executor) {
+                do throws(RenderingError) {
                     let slot = try await ring.acquireSlot()
                     let index = slot.index
                     grantContinuation.yield(marker)
@@ -319,7 +319,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         waiters[0].cancel()
         executor.drain()
         let cancelledOutcome = await waiters[0].value
-        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .cancelled)) { _ = try cancelledOutcome.get() }
+        #expect(throws: RenderingError(.cancelled)) { _ = try cancelledOutcome.get() }
         let firstGrant = try await waiters[1].value.get()
         let secondGrant = try await waiters[2].value.get()
         expectNoDifference([firstGrant, secondGrant], [0, 0])
@@ -346,9 +346,9 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         ring.recordFeedback(ticket: secondTicket.id, gpuStartTime: 1, gpuEndTime: 2, error: syntheticError)
         gate.signaledValue = 1
 
-        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .submissionFailed(secondTicket.id, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
+        await #expect(throws: RenderingError(.submissionFailed(secondTicket.id, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
         expectNoDifference(ring.faultedSubmissionID, secondTicket.id)
-        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .ringFaulted(secondTicket.id))) { _ = try ring.tryAcquireSlot() }
+        #expect(throws: RenderingError(.ringFaulted(secondTicket.id))) { _ = try ring.tryAcquireSlot() }
 
         expectNoDifference(drained.signaledValue, 0)
         try await ring.recoverFromFault()
@@ -359,7 +359,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         expectNoDifference(recoveredMetrics.error, nil)
 
         let otherRing = try FrameRing(device: oracle.device)
-        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .invalidPassUsage("Submission belongs to another ring"))) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
+        await #expect(throws: RenderingError(.unmet(.sameRing))) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
     }
 
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
@@ -378,7 +378,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         producer.encodeSignalEvent(event, value: 1)
         producer.commit()
 
-        let ticket = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(MetalPipelineError) in
+        let ticket = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(RenderingError) in
             try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4) }
         }
 
@@ -428,7 +428,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let scene = VectorGeometry.buildScene(paths: [rectPath], viewportWidth: 64, viewportHeight: 64)
         let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
 
-        let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(MetalPipelineError) in
+        let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(RenderingError) in
             let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
             try graph.computePass(label: "WarmReadPass", usages: [PassResourceUsage(resource: targetTexture, access: .read(stages: .dispatch))]) { pass in
                 primer.prime(pass.encoder)
@@ -468,9 +468,9 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         descriptor.colorAttachments[0].texture = renderTargetTexture
         descriptor.colorAttachments[0].loadAction = .dontCare
         descriptor.colorAttachments[0].storeAction = .dontCare
-        await #expect(throws: MetalPipelineError(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))) {
-            _ = try await ring.submit { graph throws(MetalPipelineError) in
-                try graph.renderPass(descriptor: descriptor) { pass throws(MetalPipelineError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
+        await #expect(throws: RenderingError(.unmet(.encoderStages([.vertex, .object, .mesh])))) {
+            _ = try await ring.submit { graph throws(RenderingError) in
+                try graph.renderPass(descriptor: descriptor) { pass throws(RenderingError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
             }
         }
         expectNoDifference(ring.inFlightCount, 0)
@@ -496,7 +496,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             ], viewportWidth: UInt32(width), viewportHeight: UInt32(height), tileSize: 8)
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
         let texture = try oracle.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
-        let ticket = try await ring.submit { graph throws(MetalPipelineError) in
+        let ticket = try await ring.submit { graph throws(RenderingError) in
             let table = try buffers.bindResolve(output: texture, into: &graph)
             try graph.computePass { pass in
                 pass.setComputePipelineState(pipeline)
@@ -580,10 +580,10 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             vertexFunction: "radial_menu_vertex", fragmentFunction: "radial_menu_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
         #expect(additiveRender !== maxBlendRender)
 
-        await #expect(throws: MetalPipelineError(subject: "missing_kernel", reason: .functionNotFound("missing_kernel"))) {
+        await #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) {
             _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel")
         }
-        await #expect(throws: MetalPipelineError(subject: "missing_ml", reason: .functionNotFound("missing_ml"))) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
+        await #expect(throws: RenderingError(.functionNotFound(["missing_ml"]))) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
         let archiveURL = try #require(TemporaryDirectory.current).appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)
@@ -603,19 +603,19 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let pool = CounterHeapPool(device: oracle.device)
         var acquired = try (0..<CounterHeapPool.maxLiveHeaps).map { _ in try pool.acquire() }
         expectNoDifference(pool.liveCount, CounterHeapPool.maxLiveHeaps)
-        #expect(throws: MetalPipelineError.self) { _ = try pool.acquire() }
+        #expect(throws: RenderingError.self) { _ = try pool.acquire() }
         let popped = acquired.popLast()
         let first = try #require(popped)
         pool.release(first)
         pool.release(first)
         let recycled = try pool.acquire()
         #expect(recycled === first)
-        #expect(throws: MetalPipelineError.self) { _ = try pool.acquire() }
+        #expect(throws: RenderingError.self) { _ = try pool.acquire() }
         pool.release(recycled)
         acquired.forEach(pool.release)
     }
 
-    @Test(.enabled(if: MTLCreateSystemDefaultDevice().map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) ?? false)) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
+    @Test(.metal(.family(.metal4), .metalFX(.spatialScaler))) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
         let oracle = try MetalOracleHarness()
         let ring = try FrameRing(device: oracle.device)
         let descriptor = MTLFXSpatialScalerDescriptor()
@@ -645,7 +645,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         scaler.inputContentWidth = 32
         scaler.inputContentHeight = 32
 
-        let ticket = try await ring.submit { graph throws(MetalPipelineError) in
+        let ticket = try await ring.submit { graph throws(RenderingError) in
             graph.residency.retain(input)
             graph.residency.retain(output)
             try graph.computePass(usages: [PassResourceUsage(resource: input, access: .write(stages: .blit))]) { pass in pass.copy(from: source, to: input) }
@@ -1066,7 +1066,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             dropShadowOffset: .zero, innerShadowOffset: .zero, dropShadowRadius: 0, innerShadowRadius: 0, outerGlowRadius: 0, innerGlowRadius: 0, strokeWidth: 4, bevelDepth: 0,
             strokePosition: .outside, flags: LayerEffectFlags(rawValue: 1 << 4))
 
-        let ticket = try await ring.submit(label: "LayerEffectsEDT") { graph throws(MetalPipelineError) in
+        let ticket = try await ring.submit(label: "LayerEffectsEDT") { graph throws(RenderingError) in
             let edtSlice = try graph.scratch.allocate(edtUniforms)
             let layerSlice = try graph.scratch.allocate(layerUniforms)
 
@@ -1173,14 +1173,14 @@ private func makeOverlayViewport(width: Int, height: Int, pixelScale: Float = 1)
 
 private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(
     ring: FrameRing, pipeline: any MTLRenderPipelineState, target: any MTLTexture, uniforms: Uniforms, instances: [Instance], texture: (any MTLTexture)?, vertexCount: Int, instanceCount: Int
-) async throws(MetalPipelineError) {
+) async throws(RenderingError) {
     let descriptor = MTL4RenderPassDescriptor()
     descriptor.colorAttachments[0].texture = target
     descriptor.colorAttachments[0].loadAction = .clear
     descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     descriptor.colorAttachments[0].storeAction = .store
 
-    let submission = try await ring.submit(label: "OverlayOracleRender") { graph throws(MetalPipelineError) in
+    let submission = try await ring.submit(label: "OverlayOracleRender") { graph throws(RenderingError) in
         let uniformSlice = try graph.scratch.allocate(uniforms)
         let instanceSlice = try graph.scratch.allocate(instances.span)
         graph.residency.retain(target)
@@ -1195,7 +1195,7 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
     }
     let metrics = try await ring.awaitCompletion(submission)
     switch metrics.error {
-    case let gpuError?: throw .init(subject: "OverlayOracleRender", reason: .submissionFailed(submission.id, gpuError))
+    case let gpuError?: throw .init(.submissionFailed(submission.id, gpuError))
     case nil: break
     }
 }

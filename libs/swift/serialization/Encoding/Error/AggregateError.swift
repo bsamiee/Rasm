@@ -34,22 +34,20 @@ extension AggregateError: ErrorFactFormattable { public func formattedFact() -> 
 extension AggregateError {
     public static func combine<each Value>(_ results: repeat Result<each Value, Self>) -> Result<(repeat each Value), Self> {
         var errors: [Element] = []
-        for case .failure(let error) in repeat each results {
-            errors.append(error.first)
-            errors.append(contentsOf: error.remaining)
-        }
+        for result in repeat each results { errors += failures(in: result) }
         return Self(errors).map(Result.failure) ?? Result { () throws(Self) in (repeat try (each results).get()) }
     }
 
     public static func traverse<Item, Value>(_ items: some Sequence<Item>, _ transform: (Item) -> Result<Value, Self>) -> Result<[Value], Self> {
         let results = items.map(transform)
-        let errors = results.flatMap { result -> [Element] in
-            switch result {
-            case .success: []
-            case .failure(let error): error.errors
-            }
+        return Self(results.flatMap(failures(in:))).map(Result.failure) ?? Result { () throws(Self) in try results.map { result throws(Self) in try result.get() } }
+    }
+
+    private static func failures<Value>(in result: Result<Value, Self>) -> [Element] {
+        switch result {
+        case .success: []
+        case .failure(let error): error.errors
         }
-        return Self(errors).map(Result.failure) ?? Result { () throws(Self) in try results.map { result throws(Self) in try result.get() } }
     }
 
     public static func lift<Success, Failure: Error>(_ result: Result<Success, Failure>, _ transform: (Failure) -> Element) -> Result<Success, Self> {
@@ -76,11 +74,11 @@ extension AggregateError where Element: Error {
 }
 
 extension AggregateError where Element == any Error {
-    public static func withCleanup<Value>(_ body: () throws -> Value, cleanup: () throws -> Void) throws -> Value {
+    public static func withCleanup<Value>(_ body: () throws(Element) -> Value, cleanup: () throws(Element) -> Void) throws(Element) -> Value {
         try withCleanup(body, cleanup: cleanup) { first, second in Self(first: first, remaining: [second]) }
     }
 
-    public static func withCleanup<Value>(_ body: () async throws -> Value, cleanup: () async throws -> Void) async throws -> Value {
+    public static func withCleanup<Value>(_ body: () async throws(Element) -> Value, cleanup: () async throws(Element) -> Void) async throws(Element) -> Value {
         try await withCleanup(body, cleanup: cleanup) { first, second in Self(first: first, remaining: [second]) }
     }
 }

@@ -54,12 +54,12 @@ package enum OverlayCapability: CaseIterable, Sendable {
         let (create, release) =
             switch (unsafe SLSNewWindow, SLSReleaseWindow) {
             case let (create?, release?): unsafe (create, release)
-            default: throw WindowServerError(CGError.notImplemented, subject: "SLSNewWindow and SLSReleaseWindow")
+            default: throw WindowServerError(CGError.notImplemented)
             }
         let context: CAContext =
             switch Self.capabilities.contains(.layerContext) ? CAContext(cgsConnection: UInt32(bitPattern: connection), options: nil) : nil {
             case let context?: context
-            case nil: throw WindowServerError(CGError.cannotComplete, subject: "CAContextCreate")
+            case nil: throw WindowServerError(CGError.cannotComplete)
             }
         var window = kCGNullWindowID
         var pendingContext: CAContext? = context
@@ -74,10 +74,10 @@ package enum OverlayCapability: CaseIterable, Sendable {
         }
         let region = try SkyLightRegistry.region(frame)
         let status = unsafe create(connection, Int32(NSWindow.BackingStoreType.buffered.rawValue), 0, 0, region, &window)
-        try WindowServerError.check(status == .success && window == kCGNullWindowID ? .failure : status, subject: "SLSNewWindow")
+        try WindowServerError.check(status == .success && window == kCGNullWindowID ? .failure : status)
         let layer = CALayer()
         (layer.frame, layer.contentsScale, context.colorSpace, context.layer) = (CGRect(origin: .zero, size: frame.size), backingScale, colorSpace, layer)
-        try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented, subject: "SLSSetWindowLayerContext")
+        try WindowServerError.check(SLSSetWindowLayerContext?(connection, window, context) ?? .notImplemented)
         _ = SkyLightRegistry.ignoreCapture(ignoreForScreenCapture, of: window, on: connection)
         (self.windowID, self.connectionID, self.frame, self.layer, self.context) = (window, connection, frame, layer, context)
         releaseWindow = release
@@ -104,7 +104,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
     }
 
     package func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) {
-        try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID), subject: "SLSSetWindowCaptureIgnore(\(windowID))")
+        try WindowServerError.check(SkyLightRegistry.ignoreCapture(ignored, of: windowID, on: connectionID))
     }
 
     package func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {

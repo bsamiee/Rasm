@@ -18,7 +18,7 @@ public struct ViewportGeometryBuffer<Element: BitwiseCopyable & Sendable>: Senda
         }
     }
 
-    public init(_ elements: [Element], device: any MTLDevice) throws(MetalPipelineError) {
+    public init(_ elements: [Element], device: any MTLDevice) throws(RenderingError) {
         let stride = MemoryLayout<Element>.stride
         let maximum = min(device.maxBufferLength / stride, Int(UInt32.max / 16))
         let uploaded: (any MTLBuffer)? =
@@ -26,9 +26,9 @@ public struct ViewportGeometryBuffer<Element: BitwiseCopyable & Sendable>: Senda
             case 0: device.makeBuffer(length: stride, options: .storageModeShared)
             case ..<(maximum + 1):
                 elements.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) } }
-            default: throw .init(subject: "Viewport.Geometry", reason: .invalidPassUsage("The geometry exceeds Metal's buffer or index limit"))
+            default: throw .init(.unmet(.capacity(elements.count, limit: maximum)))
             }
-        buffer = try viewportResource(uploaded, label: "Viewport.Geometry")
+        buffer = try viewportResource(uploaded, .buffer(bytes: max(1, elements.count) * stride))
         count = elements.count
     }
 }

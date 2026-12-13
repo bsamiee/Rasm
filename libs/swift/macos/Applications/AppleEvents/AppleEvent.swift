@@ -3,7 +3,6 @@ package import CoreServices.AE
 internal import Dispatch
 internal import Encoding
 package import Foundation
-internal import Processes
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -62,37 +61,28 @@ extension NSAppleEventDescriptor {
 
     package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor, within deadline: Duration? = nil, options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
-        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) throws(AppleEventError) -> Value
-    ) async throws(AppleEventError) -> Value {
-        let code = UInt64(eventClass: event.eventClass, eventID: event.eventID).codeString
-        let address = event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
-        let process = address.flatMap { address in
-            let data = address.data
-            let matchesPID = address.descriptorType == DescType(typeKernelProcessID) && data.count == MemoryLayout<pid_t>.size
-            return data.bytes.loadUnaligned(fromByteOffset: matchesPID ? 0 : nil, as: pid_t.self)
-        }
-        let subject = process.flatMap(ProcessInstance.name(of:)).map { name in "\(code) (\(name))" } ?? code
+        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) throws(ApplicationError) -> Value
+    ) async throws(ApplicationError) -> Value {
         let expires = deadline.map { duration in ContinuousClock.now.advanced(by: duration) }
-        try AppleEventError.catching(subject: subject) { try Task.checkCancellation() }
-        let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, AppleEventError>.self, bufferingPolicy: .bufferingOldest(1))
+        try ApplicationError.catching { try Task.checkCancellation() }
+        let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, ApplicationError>.self, bufferingPolicy: .bufferingOldest(1))
         let worker = Task(executorPreference: appleEventQueue) {
             defer { outcome.finish() }
             outcome.yield(
-                Result { () throws(AppleEventError) -> Value in
-                    try AppleEventError.catching(subject: subject) { try Task.checkCancellation() }
+                Result { () throws(ApplicationError) -> Value in
+                    try ApplicationError.catching { try Task.checkCancellation() }
                     let timeout: TimeInterval =
                         switch expires.map({ instant in ContinuousClock.now.duration(to: instant) }) {
                         case nil: NSAppleEventTimeOutDefault
                         case let remaining? where remaining > .zero: remaining / .seconds(1)
-                        case .some: throw .init(subject: subject, reason: .unanswered(AppleEventStatus(OSStatus(errAETimeout))))
+                        case .some: throw .init(.unanswered(AppleEventStatus(OSStatus(errAETimeout))))
                         }
-                    let reply = try AppleEventError.catching(subject: subject) { try event.sendEvent(options: options, timeout: timeout) }
+                    let reply = try ApplicationError.catching { try event.sendEvent(options: options, timeout: timeout) }
                     return switch reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr {
                     case noErr: try reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
                     case let status:
                         throw .init(
-                            subject: subject,
-                            reason: .replied(
+                            .replied(
                                 AppleEventStatus(status),
                                 message: (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorString)) ?? reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorBriefMessage)))?.stringValue,
                                 offending: formatOffending.flatMap { format in reply.paramDescriptor(forKeyword: AEKeyword(kOSAErrorOffendingObject)).flatMap(format) }))
@@ -100,7 +90,7 @@ extension NSAppleEventDescriptor {
                 })
         }
         outcome.onTermination = { _ in worker.cancel() }
-        return try await (outcomes.first { _ in true } ?? .failure(.init(subject: subject, reason: .cancelled))).get()
+        return try await (outcomes.first { _ in true } ?? .failure(.init(.cancelled))).get()
     }
 
     @concurrent package func consent(to eventClass: AEEventClass, _ eventID: AEEventID, asking: Bool) async -> OSStatus {

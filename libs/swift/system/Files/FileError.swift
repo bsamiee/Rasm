@@ -7,29 +7,41 @@ public import System
 
 @ErrorStorage public struct FileError: ClassifyingError {
     @CasePathable @ErrorReason public enum Reason {
-        case watchFailed
-        case exclusionFailed
-        case alreadyLocked
-        case lockLost
-        case replacementCommitted(NSError)
-        case copyFailed(to: FilePath, cause: NSError)
-        case copyInterrupted(to: FilePath)
+        case watchFailed([FilePath])
+        case exclusionFailed([FilePath])
+        case invalidPath(URL)
+        case alreadyLocked(URL)
+        case lockLost(URL)
+        case replacementCommitted(URL, Errno)
+        case copyFailed(from: FilePath, to: FilePath, cause: Errno)
+        case copyInterrupted(from: FilePath, to: FilePath)
         case cancelled
-        case system(Errno)
-        case filesystem(NSError)
+        case system(Errno, at: FilePath?)
+        case cocoa(CocoaError)
+        case decoding(DecodingError)
+        case encoding(Swift.EncodingError)
+        indirect case aggregate(AggregateError<FileError>)
+        case foundation(NSError)
     }
 
-    public init(subject: String, classifying error: any Error) {
-        self.subject = subject
-        self.reason =
-            switch error {
-            case is CancellationError: .cancelled
-            case let value as Errno: .system(value)
-            default: .filesystem(error as NSError)
-            }
+    public static func reason(classifying error: any Error) -> Reason {
+        switch error {
+        case is CancellationError: .cancelled
+        case let code as Errno: .system(code, at: nil)
+        case let posix as POSIXError: .system(Errno(rawValue: posix.code.rawValue), at: nil)
+        case let cocoa as CocoaError: .cocoa(cocoa)
+        case let decoding as DecodingError: .decoding(decoding)
+        case let encoding as Swift.EncodingError: .encoding(encoding)
+        case let failures as AggregateError<FileError>: .aggregate(failures)
+        default: .foundation(error as NSError)
+        }
     }
 }
 
 extension FileError {
-    public static func ifPresent<Value>(_ file: URL, _ read: () throws -> Value) throws(Self) -> Value? { try catching(subject: file.path(percentEncoded: false)) { try file.ifPresent(read) } }
+    public static func ifPresent<Value>(_ file: URL, _ read: () throws(any Error) -> Value) throws(Self) -> Value? { try catching { try file.ifPresent(read) } }
+
+    public static func system(_ path: FilePath) -> (Errno) -> Reason { { code in .system(code, at: path) } }
+
+    public static func combined(_ primary: Self, _ cleanup: Self) -> Self { Self(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) }
 }

@@ -86,7 +86,7 @@ extension CursorController {
             cursorLocation: { connection.withQueryConnection(readCursorLocation) },
             current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) },
             warp: { location throws(WindowServerError) in
-                try WindowServerError.check(SLSWarpCursorPosition?(connection.sharedConnectionID, location) ?? .notImplemented, subject: "SLSWarpCursorPosition")
+                try WindowServerError.check(SLSWarpCursorPosition?(connection.sharedConnectionID, location) ?? .notImplemented)
             })
     }
 }

@@ -1,3 +1,4 @@
+import CasePathsCore
 import CoreGraphics
 import CustomDump
 import Foundation
@@ -75,8 +76,7 @@ import Testing
         expectNoDifference(fallback, [Stroke(code: Key.unmappedCode, flags: [], text: .unicode("é"))])
 
         let thrown = #expect(throws: KeyboardError.self) { _ = try KeyChord(.character("é"), [.command, .shift]).strokes { _, _ in nil } }
-        expectNoDifference(thrown?.subject, "command+shift+é")
-        expectNoDifference(thrown?.reason, .absent)
+        expectNoDifference(thrown?.reason[case: \.unmapped], KeyChord(.character("é"), [.command, .shift]))
 
         expectNoDifference(Modifier.byCode.count, 9)
         expectNoDifference(Modifier.function.layoutState, 0)

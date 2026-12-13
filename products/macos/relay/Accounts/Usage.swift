@@ -77,15 +77,17 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
     init(kind: RateLimitKind, percent: Double, resetsAt: Date?, bucketName: String? = nil) throws(AccountError) {
         switch percent {
         case Self.validPercent: (self.kind, self.percent, self.resetsAt, self.bucketName) = (kind, percent, resetsAt, bucketName)
-        default: throw .init(subject: "\(kind.name) usage \(percent)%", reason: .outOfRange)
+        default: throw AccountError(.outOfRange(kind, percent: percent))
         }
     }
 
-    init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        try self.init(
-            kind: fields.decode(RateLimitKind.self, forKey: .kind), percent: fields.decode(Double.self, forKey: .percent), resetsAt: fields.decodeIfPresent(Date.self, forKey: .resetsAt),
-            bucketName: fields.decodeIfPresent(String.self, forKey: .bucketName))
+    init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            return try Self(
+                kind: fields.decode(RateLimitKind.self, forKey: .kind), percent: fields.decode(Double.self, forKey: .percent), resetsAt: fields.decodeIfPresent(Date.self, forKey: .resetsAt),
+                bucketName: fields.decodeIfPresent(String.self, forKey: .bucketName))
+        }
     }
 
     var name: String {
@@ -207,7 +209,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     }
 
     init<Item>(
-        windows source: some Sequence<Item>, subject: String, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?, spendControlReached: Bool? = nil, restriction: Restriction? = nil,
+        windows source: some Sequence<Item>, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?, spendControlReached: Bool? = nil, restriction: Restriction? = nil,
         unlimitedSpend: UnlimitedSpend? = nil, _ window: (Item) throws(AccountError) -> RateLimitWindow
     ) throws(AccountError) {
         do throws(AggregateError<AccountError>) {
@@ -215,34 +217,35 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
             self.init(
                 windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt, spendControlReached: spendControlReached,
                 restriction: restriction, unlimitedSpend: unlimitedSpend)
-        } catch { throw .init(subject: subject, reason: .invalid(error)) }
+        } catch { throw AccountError(.invalid(error)) }
     }
 
-    init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        let decodedWindows = try fields.decode([RateLimitWindow].self, forKey: .windows)
-        let ordinaryUsageAllowed = try fields.decodeIfPresent(Bool.self, forKey: .ordinaryUsageAllowed)
-        let observedAt = try fields.decode(Date.self, forKey: .observedAt)
-        let signInExpiresAt = try fields.decodeIfPresent(Date.self, forKey: .signInExpiresAt)
-        self.init(
-            windows: decodedWindows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt,
-            spendControlReached: try fields.decodeIfPresent(Bool.self, forKey: .spendControlReached), restriction: try fields.decodeIfPresent(Restriction.self, forKey: .restriction),
-            unlimitedSpend: try fields.decodeIfPresent(UnlimitedSpend.self, forKey: .unlimitedSpend),
-            retainedWindows: try fields.decodeIfPresent(Set<RateLimitKind>.self, forKey: .retainedWindows) ?? [],
-            retainedRestriction: try fields.decodeIfPresent(Restriction.self, forKey: .retainedRestriction))
+    init(from decoder: any Decoder) throws(DecodingError) {
+        self = try DecodingError.converting(at: decoder.codingPath) {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            return try Self(
+                windows: fields.decode([RateLimitWindow].self, forKey: .windows), ordinaryUsageAllowed: fields.decodeIfPresent(Bool.self, forKey: .ordinaryUsageAllowed),
+                observedAt: fields.decode(Date.self, forKey: .observedAt), signInExpiresAt: fields.decodeIfPresent(Date.self, forKey: .signInExpiresAt),
+                spendControlReached: fields.decodeIfPresent(Bool.self, forKey: .spendControlReached), restriction: fields.decodeIfPresent(Restriction.self, forKey: .restriction),
+                unlimitedSpend: fields.decodeIfPresent(UnlimitedSpend.self, forKey: .unlimitedSpend),
+                retainedWindows: fields.decodeIfPresent(Set<RateLimitKind>.self, forKey: .retainedWindows) ?? [],
+                retainedRestriction: fields.decodeIfPresent(Restriction.self, forKey: .retainedRestriction))
+        }
     }
 
-    func encode(to encoder: any Encoder) throws {
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(Array(windows.values), forKey: .windows)
-        try fields.encodeIfPresent(ordinaryUsageAllowed, forKey: .ordinaryUsageAllowed)
-        try fields.encodeIfPresent(spendControlReached, forKey: .spendControlReached)
-        try fields.encodeIfPresent(restriction, forKey: .restriction)
-        try fields.encodeIfPresent(retainedRestriction, forKey: .retainedRestriction)
-        try fields.encodeIfPresent(retainedWindows.isEmpty ? nil : Array(windows.keys.filter { retainedWindows.contains($0) }), forKey: .retainedWindows)
-        try fields.encodeIfPresent(unlimitedSpend, forKey: .unlimitedSpend)
-        try fields.encode(observedAt, forKey: .observedAt)
-        try fields.encodeIfPresent(signInExpiresAt, forKey: .signInExpiresAt)
+    func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(Array(windows.values), forKey: .windows)
+            try fields.encodeIfPresent(ordinaryUsageAllowed, forKey: .ordinaryUsageAllowed)
+            try fields.encodeIfPresent(spendControlReached, forKey: .spendControlReached)
+            try fields.encodeIfPresent(restriction, forKey: .restriction)
+            try fields.encodeIfPresent(retainedRestriction, forKey: .retainedRestriction)
+            try fields.encodeIfPresent(retainedWindows.isEmpty ? nil : Array(windows.keys.filter { retainedWindows.contains($0) }), forKey: .retainedWindows)
+            try fields.encodeIfPresent(unlimitedSpend, forKey: .unlimitedSpend)
+            try fields.encode(observedAt, forKey: .observedAt)
+            try fields.encodeIfPresent(signInExpiresAt, forKey: .signInExpiresAt)
+        }
     }
 
     var weekly: RateLimitWindow? { windows[.weekly] }

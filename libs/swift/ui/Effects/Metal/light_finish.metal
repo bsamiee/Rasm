@@ -69,7 +69,7 @@ static inline auto foil_finish(const float2 uv, const half4 current_color, const
 static inline auto glitter_finish(const float2 uv, const half4 current_color, const shader_effect_uniforms uniforms, const half4 arg_primary) -> half4 {
     const float4 primary = unpremultiply(float4(arg_primary));
     const float2 scaled = uv * uniforms.params0.x;
-    const float3 draw = unit_draws(pcg(uint3(as_type<uint2>(int2(metal::floor(scaled))), uniforms.seed + 17U)));
+    const float3 draw = cell_draws(scaled, uniforms.seed + 17U);
     const float align = metal::saturate(1.0F - metal::distance((draw.yz - 0.5F) * 2.0F, uniforms.params0.zw));
     const float sparkle = align * align * align * align * (1.0F - metal::smoothstep(0.08F, 0.45F, metal::length(metal::fract(scaled) - 0.5F)));
     const half glint = half(metal::select(sparkle, 0.0F, draw.x < uniforms.params0.y));
@@ -107,19 +107,12 @@ static inline auto glare_finish(const float2 delta, const half4 current_color, c
 
 static inline auto coated_color(
     const Surface_finish_kind kind, const float2 uv, const float2 extent, const half4 current_color, const shader_effect_uniforms uniforms, const half4 primary, const half4 secondary) -> half4 {
-    switch (kind) {
-    case Surface_finish_kind::foil:
-        return foil_finish(uv, current_color, uniforms, primary);
-    case Surface_finish_kind::glitter:
-        return glitter_finish(uv, current_color, uniforms, primary);
-    case Surface_finish_kind::coat:
-        return coat_finish(uv, current_color, uniforms, primary, secondary);
-    case Surface_finish_kind::sweep:
-        return sweep_finish(uv, current_color, uniforms, primary);
-    case Surface_finish_kind::glare:
-        return glare_finish((uv - uniforms.params0.xy) * extent, current_color, uniforms, primary);
-    }
-    return current_color;
+    return kind == Surface_finish_kind::foil      ? foil_finish(uv, current_color, uniforms, primary)
+           : kind == Surface_finish_kind::glitter ? glitter_finish(uv, current_color, uniforms, primary)
+           : kind == Surface_finish_kind::coat    ? coat_finish(uv, current_color, uniforms, primary, secondary)
+           : kind == Surface_finish_kind::sweep   ? sweep_finish(uv, current_color, uniforms, primary)
+           : kind == Surface_finish_kind::glare   ? glare_finish((uv - uniforms.params0.xy) * extent, current_color, uniforms, primary)
+                                                  : current_color;
 }
 
 static inline auto masked_finish(

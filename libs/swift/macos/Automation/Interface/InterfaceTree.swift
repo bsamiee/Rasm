@@ -32,12 +32,14 @@ public struct InterfaceTree: Encodable, Sendable {
 
         public init(build: String? = nil, containers: Set<Locator> = [], labels: Set<String> = []) { (self.build, self.containers, self.labels) = (build, Set(containers.map(\.stored)), labels) }
 
-        public init(from decoder: any Decoder) throws {
-            let fields = try decoder.container(keyedBy: CodingKeys.self)
-            let keys = try fields.decode([String].self, forKey: .containers)
-            try self.init(
-                build: fields.decodeIfPresent(String.self, forKey: .build), containers: Set(keys.compactMap { key in try? Locator(text: key) }),
-                labels: fields.decode(Set<String>.self, forKey: .labels))
+        public init(from decoder: any Decoder) throws(DecodingError) {
+            self = try DecodingError.converting(at: decoder.codingPath) {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                let keys = try fields.decode([String].self, forKey: .containers)
+                return try Self(
+                    build: fields.decodeIfPresent(String.self, forKey: .build), containers: Set(keys.compactMap { key in try? Locator(text: key) }),
+                    labels: fields.decode(Set<String>.self, forKey: .labels))
+            }
         }
     }
 
@@ -69,17 +71,19 @@ public struct InterfaceTree: Encodable, Sendable {
             return (top, Dictionary(grouping: inner) { item in item[keyPath: parent] ?? item[keyPath: ref] })
         }
 
-        func encode(to encoder: any Encoder) throws {
-            let (tag, held, children): (String, any Encodable, [Self]) =
-                switch self {
-                case .container(let container, let nodes): ("container", container, nodes)
-                case .control(let control, let nodes): ("control", control, nodes)
-                case .option(let option): ("option", option, [])
-                }
-            var fields = encoder.container(keyedBy: StringCodingKey.self)
-            try fields.encode(tag, forKey: .tag)
-            try encoder.encodeTaggedPayload(held)
-            try fields.encode(children, forKey: "children")
+        func encode(to encoder: any Encoder) throws(EncodingError) {
+            try EncodingError.converting(self, at: encoder.codingPath) {
+                let (tag, held, children): (String, any Encodable, [Self]) =
+                    switch self {
+                    case .container(let container, let nodes): ("container", container, nodes)
+                    case .control(let control, let nodes): ("control", control, nodes)
+                    case .option(let option): ("option", option, [])
+                    }
+                var fields = encoder.container(keyedBy: StringCodingKey.self)
+                try fields.encode(tag, forKey: .tag)
+                try encoder.encodeTaggedPayload(held)
+                try fields.encode(children, forKey: "children")
+            }
         }
     }
 
@@ -97,12 +101,14 @@ public struct InterfaceTree: Encodable, Sendable {
 
     // --- [OPERATIONS]
 
-    public func encode(to encoder: any Encoder) throws {
-        let (roots, nested) = Node.nest(containers, ref: \.ref, parent: \.parent)
-        var fields = encoder.container(keyedBy: CodingKeys.self)
-        try fields.encode(sequence, forKey: .sequence)
-        try fields.encode(roots.map { root in Node(root, nested: nested) }, forKey: .elements)
-        try fields.encodeIfPresent(pointer, forKey: .pointer)
+    public func encode(to encoder: any Encoder) throws(EncodingError) {
+        try EncodingError.converting(self, at: encoder.codingPath) {
+            let (roots, nested) = Node.nest(containers, ref: \.ref, parent: \.parent)
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(sequence, forKey: .sequence)
+            try fields.encode(roots.map { root in Node(root, nested: nested) }, forKey: .elements)
+            try fields.encodeIfPresent(pointer, forKey: .pointer)
+        }
     }
 }
 

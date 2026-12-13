@@ -128,54 +128,79 @@ private struct Snapshot: Codable {
 
     // --- [TRANSFER]
 
-    static func read(in folder: FileDescriptor, named name: String, decoder: JSONDecoder) throws -> Self? {
+    static func read(in folder: FileDescriptor, named name: String, decoder: JSONDecoder) throws(CaptureError) -> Self? {
         switch unsafe openat(folder.rawValue, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) {
         case let handle where handle >= 0:
             let file = FileDescriptor(rawValue: handle)
-            let data = try file.closeAfter { try FileHandle(fileDescriptor: handle, closeOnDealloc: false).readToEnd() }
+            let data = try CaptureError.catching { try file.closeAfter { try FileHandle(fileDescriptor: handle, closeOnDealloc: false).readToEnd() } }
             return data.flatMap { try? decoder.decode(Self.self, from: $0) }
         default: return nil
         }
     }
 
-    func write(in folder: FileDescriptor, named name: String) throws {
-        let encoded = try JSONEncoder().encode(self)
+    func write(in folder: FileDescriptor, named name: String) throws(CaptureError) {
+        let encoded = try CaptureError.catching { try JSONEncoder().encode(self) }
         let temporary = ".\(UUID().uuidString)"
         switch unsafe openat(folder.rawValue, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR) {
         case let handle where handle >= 0:
             defer { _ = unsafe unlinkat(folder.rawValue, temporary, 0) }
             let output = FileDescriptor(rawValue: handle)
-            try output.closeAfter { _ = try output.writeAll(encoded) }
+            try CaptureError.catching { try output.closeAfter { _ = try output.writeAll(encoded) } }
             switch unsafe renameat(folder.rawValue, temporary, folder.rawValue, name) {
             case 0: break
-            default: throw Errno(rawValue: errno)
+            default: throw .system(Errno(rawValue: errno))
             }
-        default: throw Errno(rawValue: errno)
+        default: throw .system(Errno(rawValue: errno))
+        }
+    }
+}
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+private enum CaptureError: Error {
+    case system(Errno)
+    case decoding(DecodingError)
+    case encoding(EncodingError)
+    case foundation(NSError)
+
+    static func catching<Value>(_ body: () throws -> Value) throws(Self) -> Value {
+        do { return try body() } catch {
+            let failure: Self =
+                switch error {
+                case let failure as Self: failure
+                case let code as Errno: .system(code)
+                case let failure as DecodingError: .decoding(failure)
+                case let failure as EncodingError: .encoding(failure)
+                default: .foundation(error as NSError)
+                }
+            throw failure
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func capture(_ data: Data, from source: Source, at observedAt: Date, under directory: URL) throws {
+private func capture(_ data: Data, from source: Source, at observedAt: Date, under directory: URL) throws(CaptureError) {
     let decoder = JSONDecoder()
-    let status = try decoder.decode(Status.self, from: data)
+    let status = try CaptureError.catching { try decoder.decode(Status.self, from: data) }
     switch status.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
     case let email? where !email.isEmpty && !status.quota.isEmpty:
         let account = SHA256.hash(data: Data(email.utf8)).map { byte in String(byte >> 4, radix: 16) + String(byte & 0x0F, radix: 16) }.joined()
         let folder = FilePath(directory.appending(path: account, directoryHint: .isDirectory).path(percentEncoded: false))
-        let descriptor = try FileDescriptor.open(folder, .readOnly, options: [.directory, .closeOnExec, .noFollow])
-        try descriptor.closeAfter {
-            let name = "status.json"
-            let previous = try Snapshot.read(in: descriptor, named: name, decoder: decoder)
-            switch status.update(from: source, at: observedAt, email: email, after: previous) {
-            case .some where flock(descriptor.rawValue, LOCK_EX) == 0:
-                let current = try Snapshot.read(in: descriptor, named: name, decoder: decoder)
-                switch status.update(from: source, at: observedAt, email: email, after: current) {
-                case let update?: try Snapshot.recording(update, from: source, email: email, after: current).write(in: descriptor, named: name)
-                case nil: break
+        let descriptor = try CaptureError.catching { try FileDescriptor.open(folder, .readOnly, options: [.directory, .closeOnExec, .noFollow]) }
+        try CaptureError.catching {
+            try descriptor.closeAfter {
+                let name = "status.json"
+                let previous = try Snapshot.read(in: descriptor, named: name, decoder: decoder)
+                switch status.update(from: source, at: observedAt, email: email, after: previous) {
+                case .some where flock(descriptor.rawValue, LOCK_EX) == 0:
+                    let current = try Snapshot.read(in: descriptor, named: name, decoder: decoder)
+                    switch status.update(from: source, at: observedAt, email: email, after: current) {
+                    case let update?: try Snapshot.recording(update, from: source, email: email, after: current).write(in: descriptor, named: name)
+                    case nil: break
+                    }
+                default: break
                 }
-            default: break
             }
         }
     default: break

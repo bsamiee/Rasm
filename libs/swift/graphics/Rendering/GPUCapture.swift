@@ -13,9 +13,8 @@ public enum GPUCapture: Sendable {
         return scope
     }
 
-    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(MetalPipelineError) {
+    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(RenderingError) {
         let manager = MTLCaptureManager.shared()
-        let subject = outputURL.lastPathComponent
         let destination = MTLCaptureDestination.gpuTraceDocument
         switch manager.supportsDestination(destination) ? destination : nil {
         case let supported?:
@@ -23,8 +22,8 @@ public enum GPUCapture: Sendable {
             descriptor.captureObject = scope
             descriptor.destination = supported
             descriptor.outputURL = outputURL
-            try MetalPipelineError.catching(subject: subject, as: { (error: any Error) in .captureFailed(nil, error as NSError) }) { try manager.startCapture(with: descriptor) }
-        case nil: throw .init(subject: subject, reason: .captureFailed("GPU trace destination unsupported", nil))
+            try RenderingError.bridging(as: RenderingError.Reason.captureFailed) { try manager.startCapture(with: descriptor) }
+        case nil: throw .init(.captureUnsupported(destination))
         }
     }
 

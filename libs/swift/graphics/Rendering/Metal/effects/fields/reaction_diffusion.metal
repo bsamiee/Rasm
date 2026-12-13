@@ -19,7 +19,7 @@ static inline auto stencil_sum(const metal::texture2d<float, metal::access::read
     constant float& scale [[buffer(1)]],
     const device uint& initialized [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
     if (initialized != 0U) {
         return;
     }

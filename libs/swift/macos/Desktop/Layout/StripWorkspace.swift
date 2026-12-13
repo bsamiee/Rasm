@@ -73,11 +73,11 @@ public struct StripLayoutPolicy: Codable, Hashable, Sendable {
         self.minimumMemberHeight = max(0, minimumMemberHeight)
     }
 
-    public init(from decoder: any Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
+    public init(from decoder: any Decoder) throws(DecodingError) {
+        let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         try self.init(
-            minimumColumnWidth: fields.decodeIfPresent(Double.self, forKey: .minimumColumnWidth) ?? Self.standard.minimumColumnWidth,
-            minimumMemberHeight: fields.decodeIfPresent(Double.self, forKey: .minimumMemberHeight) ?? Self.standard.minimumMemberHeight)
+            minimumColumnWidth: fields.decodeField(forKey: .minimumColumnWidth, as: Double?.self) ?? Self.standard.minimumColumnWidth,
+            minimumMemberHeight: fields.decodeField(forKey: .minimumMemberHeight, as: Double?.self) ?? Self.standard.minimumMemberHeight)
     }
 }
 

@@ -38,20 +38,21 @@ public struct ShardTransition: Equatable, Sendable {
 
         internal func encode(
             from source: any MTLTexture, to destination: (any MTLTexture)?, progress: Float, into output: any MTLTexture, pixelFormats: SIMD4<UInt8>, context: EffectContext, graph: inout PassGraph
-        ) throws(MetalPipelineError) {
+        ) throws(RenderingError) {
             let textures = [source, destination].compactMap(\.self)
             let device = graph.commandQueue.device
-            let invalid = textures.first { input in
-                input.device !== device || StorageIdentity.overlaps(input, output) || input.textureType != .type2D || input.isFramebufferOnly || input.storageMode == .memoryless
-                    || (!input.usage.isEmpty && !input.usage.contains(.shaderRead))
+            try RenderingError.require(output.device === device && vertices.device === device && textures.allSatisfy { input in input.device === device }, .sameDevice)
+            try RenderingError.require(output.textureType == .type2D, .textureType(output.textureType))
+            try RenderingError.require(output.pixelFormat == pixelFormat, .pixelFormat(output.pixelFormat))
+            try RenderingError.require(output.sampleCount == 1, .sampleCount(output.sampleCount))
+            try RenderingError.require(output.storageMode != .memoryless, .storageMode(output.storageMode))
+            try RenderingError.require(output.usage.isEmpty || output.usage.contains(.renderTarget), .textureUsage(output.usage))
+            _ = try textures.map { input throws(RenderingError) in
+                try RenderingError.require(input.textureType == .type2D, .textureType(input.textureType))
+                try RenderingError.require(input.storageMode != .memoryless, .storageMode(input.storageMode))
+                try RenderingError.require(!input.isFramebufferOnly && (input.usage.isEmpty || input.usage.contains(.shaderRead)), .textureUsage(input.usage))
             }
-            switch (output.textureType, output.pixelFormat, invalid) {
-            case (.type2D, pixelFormat, nil)
-            where output.sampleCount == 1 && output.device === device && vertices.device === device && output.storageMode != .memoryless
-                && (output.usage.isEmpty || output.usage.contains(.renderTarget)):
-                break
-            default: throw .init(subject: "ShardTransition", reason: .invalidPassUsage("Expected matching shard pipeline, distinct image inputs, and a 2D render target on the graph device"))
-            }
+            try RenderingError.require(!textures.contains { input in StorageIdentity.overlaps(input, output) }, .disjointStorage)
             let uniforms = PairedTransitionUniforms(
                 progress: progress, parameters: SIMD4(Float(settings.spin.radians), Float(max(0, settings.gravity)), Float(max(0, settings.spread)), 0),
                 fromRect: SIMD4(Float(output.width), Float(output.height), 0, 0), tint: context.resolveLinearSRGB(settings.edge), pixelFormats: pixelFormats)
@@ -62,7 +63,7 @@ public struct ShardTransition: Equatable, Sendable {
             let working: any MTLTexture =
                 switch device.makeTexture(descriptor: descriptor) {
                 case let texture?: texture
-                case nil: throw .init(subject: "ShardTransition", reason: .resourceCreationFailed("Linear shard attachment"))
+                case nil: throw .init(.unavailable(.texture(width: output.width, height: output.height)))
                 }
             let moving = progress > 0 && progress < 1
             let endpoint: (any MTLTexture)? = moving ? nil : progress <= 0 ? source : destination
@@ -95,7 +96,7 @@ public struct ShardTransition: Equatable, Sendable {
         }
     }
 
-    @concurrent public func prepare(in library: PipelineLibrary, pixelFormat: MTLPixelFormat) async throws(MetalPipelineError) -> Prepared {
+    @concurrent public func prepare(in library: PipelineLibrary, pixelFormat: MTLPixelFormat) async throws(RenderingError) -> Prepared {
         let mesh = triangulate()
         let constants: FunctionConstants = [0: .bool(!library.device.supports32BitFloatFiltering)]
         let formats = [pixelFormat, Prepared.workingFormat]
@@ -108,7 +109,7 @@ public struct ShardTransition: Equatable, Sendable {
         }
         return switch buffer {
         case .some(let buffer): Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
-        case nil: throw .init(subject: "ShardTransition", reason: .resourceCreationFailed("Shard triangle mesh"))
+        case nil: throw .init(.unavailable(.buffer(bytes: mesh.count * MemoryLayout<TransitionShard>.stride)))
         }
     }
 

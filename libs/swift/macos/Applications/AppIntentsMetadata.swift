@@ -72,7 +72,7 @@ extension Installation.AppIntent {
                 return Result { () throws(ApplicationError) -> [Self] in
                     let extracts: [Extract] = try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map {
                         file throws(ApplicationError) -> Extract? in
-                        try ApplicationError.catching(subject: file.path(percentEncoded: false)) { try file.ifPresent { try JSONDecoder().decode(Extract.self, from: Data(contentsOf: file)) } }
+                        try ApplicationError.catching { try file.ifPresent { try JSONDecoder().decode(Extract.self, from: Data(contentsOf: file)) } }
                     }.compactMap(\.self)
                     state.owners.append(
                         contentsOf: extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include in

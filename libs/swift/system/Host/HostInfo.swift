@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import Darwin
 public import Foundation
 internal import IOKit
@@ -36,7 +37,7 @@ extension HostInfo.PerformanceLevel {
         let prefix = "hw.perflevel\(level)."
         func count(_ field: String) throws(HostError) -> Int { try Int(Sysctl.value(prefix + field, as: Int32.self)) }
         func cache(_ field: String) throws(HostError) -> Int? {
-            do throws(HostError) { return try count(field) } catch  where error.reason == .system(.invalidArgument) || error.reason == .system(.noSuchFileOrDirectory) { return nil }
+            do throws(HostError) { return try count(field) } catch where error.reason[case: \.system].map({ failure in [Errno.invalidArgument, .noSuchFileOrDirectory].contains(failure.1) }) == true { return nil }
         }
         try self.init(
             name: Sysctl.string("hw.perflevel\(level).name"), physicalCPU: count("physicalcpu"), physicalCPUMax: count("physicalcpu_max"), logicalCPU: count("logicalcpu"),
@@ -62,7 +63,7 @@ extension HostInfo {
         let status: Int32 = withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) }
         return switch status {
         case 0: UUID(uuid: host)
-        default: throw HostError(subject: "gethostuuid", reason: .system(Errno(rawValue: errno)))
+        default: throw HostError(.system(.hostUUID, Errno(rawValue: errno)))
         }
     }
 
@@ -72,7 +73,7 @@ extension HostInfo {
         var system = utsname()
         return switch unsafe uname(&system) {
         case 0: withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
-        default: throw HostError(subject: "uname", reason: .system(Errno(rawValue: errno)))
+        default: throw HostError(.system(.uname, Errno(rawValue: errno)))
         }
     }
 
@@ -84,7 +85,7 @@ extension HostInfo {
         let text: String = try Sysctl.string("kern.bootsessionuuid")
         return switch UUID(uuidString: text) {
         case let session?: session
-        case nil: throw HostError(subject: "kern.bootsessionuuid", reason: .malformed(text))
+        case nil: throw HostError(.unrecognized(.sysctl("kern.bootsessionuuid"), text))
         }
     }
 
@@ -94,7 +95,7 @@ extension HostInfo {
         let count: Int32 = try Sysctl.value("hw.nperflevels")
         switch count {
         case 0...: return try (0..<count).map(PerformanceLevel.init(level:))
-        default: throw .init(subject: "hw.nperflevels", reason: .malformed(String(count)))
+        default: throw .init(.outOfRange(.sysctl("hw.nperflevels"), Double(count)))
         }
     }
 

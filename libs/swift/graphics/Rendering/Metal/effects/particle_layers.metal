@@ -279,9 +279,6 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const uint newest = head.x;
     const uint valid = head.y;
     const Layer_particle hidden{float4(2.0F, 2.0F, 2.0F, 1.0F), float2(0.0F), half4(0.0H)};
-    if (age + 1U >= valid) {
-        return hidden;
-    }
     const auto point = [&](const uint i) { return history[index * length + (newest + length - i) % length]; };
     const Ribbon_sample near = point(age);
     const Ribbon_sample far = point(age + 1U);
@@ -329,7 +326,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float4 clip = end.clip + width * offset;
         return metal::all(metal::isfinite(clip)) ? Layer_particle{clip, float2(side, shade), half4(color)} : hidden;
     };
-    return near.point.w > 0.0F ? segment() : hidden;
+    return age + 1U < valid && near.point.w > 0.0F ? segment() : hidden;
 }
 
 [[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 { return in.color * half(1.0F - metal::smoothstep(0.65F, 1.0F, metal::abs(in.local.x))); }

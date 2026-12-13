@@ -10,13 +10,13 @@ public enum JSONLines: Sendable {
 
     // --- [SEQUENCES]
 
-    public struct Chunks<Source: AsyncSequence<Data, Failure>, Failure: Error>: AsyncSequence {
+    public struct Chunks<Source: AsyncSequence>: AsyncSequence where Source.Element == Data {
         public struct AsyncIterator: AsyncIteratorProtocol {
             private var frames: AsyncCompactMapSequence<Frames, Data>.AsyncIterator
 
             fileprivate init(source: Source, maxBytes: Int) { frames = Frames(source: source, maxBytes: maxBytes).compactMap(\.self).makeAsyncIterator() }
 
-            public mutating func next(isolation actor: isolated any Actor?) async throws -> Data? { try await frames.next(isolation: actor) }
+            public mutating func next(isolation actor: isolated (any Actor)?) async throws(CodingError) -> Data? { try await frames.next(isolation: actor) }
         }
 
         fileprivate struct Frames: AsyncSequence {
@@ -26,32 +26,25 @@ public enum JSONLines: Sendable {
                 var pending: Data?
                 var partial = Data()
 
-                mutating func next(isolation actor: isolated any Actor?) async throws -> Data?? {
-                    let chunk: Data?
-                    do {
-                        chunk =
-                            switch pending.take() {
-                            case let held?: held
-                            case nil: try await source?.next(isolation: actor)
-                            }
-                    } catch {
-                        source = nil
-                        partial = Data()
-                        throw error
-                    }
+                mutating func next(isolation actor: isolated (any Actor)?) async throws(CodingError) -> Data?? {
+                    let chunk: Result<Data?, CodingError> =
+                        switch pending.take() {
+                        case let held?: .success(held)
+                        case nil: await Result { () async throws(CodingError) in try await CodingError.catching { try await source?.next(isolation: actor) } }
+                        }
                     switch chunk {
-                    case let chunk?: return try frame(in: chunk)
-                    case nil:
+                    case .success(let chunk?): return try frame(in: chunk)
+                    case .success(nil):
                         source = nil
                         let tail = exchange(&partial, with: Data())
                         return tail.isEmpty ? nil : .some(tail)
+                    case .failure(let failure): throw ended(by: failure)
                     }
                 }
 
-                private mutating func frame(in chunk: Data) throws -> Data?? {
+                private mutating func frame(in chunk: Data) throws(CodingError) -> Data?? {
                     let remaining = maxBytes - partial.count
-                    let searchLimit = remaining == Int.max ? remaining : remaining + 1
-                    switch chunk.prefix(searchLimit).firstIndex(of: newline) {
+                    switch chunk.prefix(remaining == .max ? remaining : remaining + 1).firstIndex(of: newline) {
                     case let boundary?:
                         partial.append(contentsOf: chunk[..<boundary])
                         let rest = chunk[chunk.index(after: boundary)...]
@@ -60,11 +53,14 @@ public enum JSONLines: Sendable {
                     case nil where chunk.count <= remaining:
                         partial.append(chunk)
                         return .some(nil)
-                    case nil:
-                        source = nil
-                        partial = Data()
-                        throw LineOverflowError(limit: maxBytes)
+                    case nil: throw ended(by: CodingError(.lineOverflow(limit: maxBytes)))
                     }
+                }
+
+                private mutating func ended(by failure: CodingError) -> CodingError {
+                    source = nil
+                    partial = Data()
+                    return failure
                 }
             }
 
@@ -82,30 +78,30 @@ public enum JSONLines: Sendable {
 
     // --- [CODING]
 
-    public static func encode(_ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)) throws -> Data {
+    public static func encode(_ value: some Encodable, using encoder: JSONEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601)) throws(CodingError)
+        -> Data
+    {
         switch encoder.outputFormatting.intersection(.prettyPrinted) {
-        case []:
-            var line = try encoder.encode(value)
-            line.append(newline)
-            return line
-        default: throw EncodingError.invalidValue(value, .init(codingPath: [], debugDescription: "JSON Lines requires a compact encoder"))
+        case []: try CodingError.catching { try encoder.encode(value) } + [newline]
+        default: throw CodingError(.prettyPrinted)
         }
     }
 
-    public static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)) throws -> Value {
+    public static func decode<Value: Decodable>(_ type: Value.Type, from line: Data, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601)) throws(CodingError) -> Value {
         let body = line.last == newline ? line.dropLast() : line
-        switch body.first(where: { byte in byte == 0 || byte == newline }) {
-        case let byte?: throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Unexpected byte \(byte) in a JSON line"))
-        case nil where body.starts(with: byteOrderMark): throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A JSON line cannot begin with a UTF-8 byte order mark"))
-        case nil where body.allSatisfy({ $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") || $0 == UInt8(ascii: "\r") }):
-            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "A JSON line must contain a value"))
+        return switch body.indices.first(where: { index in body[index] == 0 || body[index] == newline }) {
+        case let stray?: throw CodingError(.unexpectedByte(body[stray], offset: body.distance(from: body.startIndex, to: stray)))
+        case nil where body.starts(with: byteOrderMark): throw CodingError(.byteOrderMark)
+        case nil where body.allSatisfy({ byte in byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\r") }): throw CodingError(.blankLine)
         case nil:
-            do { _ = try UTF8Span(validating: body.span) } catch { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Invalid UTF-8", underlyingError: error)) }
-            return try decoder.decode(type, from: body)
+            try CodingError.catching {
+                _ = try UTF8Span(validating: body.span)
+                return try decoder.decode(type, from: body)
+            }
         }
     }
 
-    public static func chunks<S: AsyncSequence<Data, Failure>, Failure>(_ source: S, maxBytes: Int = .max) -> Chunks<S, Failure> { Chunks(source: source, maxBytes: max(0, maxBytes)) }
+    public static func chunks<Source: AsyncSequence>(_ source: Source, maxBytes: Int = .max) -> Chunks<Source> where Source.Element == Data { Chunks(source: source, maxBytes: max(0, maxBytes)) }
 }
 
 extension JSONLines.Chunks: Sendable where Source: Sendable {}
@@ -113,13 +109,3 @@ extension JSONLines.Chunks: Sendable where Source: Sendable {}
 extension JSONLines.Chunks.AsyncIterator: Sendable where Source.AsyncIterator: Sendable {}
 
 extension JSONLines.Chunks.Frames.AsyncIterator: Sendable where Source.AsyncIterator: Sendable {}
-
-// --- [ERRORS] --------------------------------------------------------------------------
-
-public struct LineOverflowError: Error, Equatable, Sendable, LocalizedError {
-    public let limit: Int
-
-    public init(limit: Int) { self.limit = limit }
-
-    public var errorDescription: String? { "JSON line exceeded \(limit) bytes" }
-}

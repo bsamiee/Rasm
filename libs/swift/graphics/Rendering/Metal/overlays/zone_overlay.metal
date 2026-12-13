@@ -7,7 +7,7 @@
 #include "overlay_frame.h"
 #include "overlays.h"
 
-#pragma METAL fp math_mode(fast)
+#pragma METAL fp math_mode(relaxed)
 #pragma METAL fp contract(on)
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -20,7 +20,7 @@ constexpr constant uint zone_active_flags = shader_zone_flags_hovered | shader_z
 
 namespace {
 
-static inline auto zone_distances(const thread shader_zone_instance& zone, const float2 pixel, const thread shader_zone_pass_uniforms& uniforms) -> float2 {
+static inline auto zone_distances(const shader_zone_instance zone, const float2 pixel, const shader_zone_pass_uniforms uniforms) -> float2 {
     const float2 half_size = 0.5F * zone.bounds.zw;
     const float2 local = pixel - (zone.bounds.xy + half_size);
     const bool continuous = ((zone.state_flags | uniforms.flags) & shader_zone_flags_continuous_corners) != 0U;
@@ -29,8 +29,8 @@ static inline auto zone_distances(const thread shader_zone_instance& zone, const
     return float2(d, offset_shadow ? sdf_shape_distance(local - zone.shadow_offset, half_size, zone.corner_radii, continuous) : d);
 }
 
-static inline auto shade_zone_surface(const thread shader_zone_pass_uniforms& uniforms, const float2 pixel) {
-    return [pixel, &uniforms](const thread shader_zone_instance& zone, const float3 field) __attribute__((always_inline)) -> half4 {
+static inline auto shade_zone_surface(const shader_zone_pass_uniforms uniforms, const float2 pixel) {
+    return [pixel, uniforms](const shader_zone_instance zone, const float3 field) __attribute__((always_inline)) -> half4 {
         const auto [d, shadow_d, activity] = field;
         const float2 half_size = 0.5F * zone.bounds.zw;
         const float2 local = pixel - (zone.bounds.xy + half_size);
@@ -100,8 +100,7 @@ static inline auto shade_zone_surface(const thread shader_zone_pass_uniforms& un
 [[fragment]] auto zone_overlay_fragment(
     const Overlay_vertex_out in [[stage_in]], constant shader_zone_pass_uniforms& uniforms [[buffer(0)]], const device shader_zone_instance* const instances [[buffer(1)]]) -> half4 {
     const shader_zone_instance zone = instances[in.instance_index];
-    const shader_zone_pass_uniforms pass = uniforms;
-    return shade_zone_surface(pass, in.pixel)(zone, float3(zone_distances(zone, in.pixel, pass), float((zone.state_flags & zone_active_flags) != 0U)));
+    return shade_zone_surface(uniforms, in.pixel)(zone, float3(zone_distances(zone, in.pixel, uniforms), float((zone.state_flags & zone_active_flags) != 0U)));
 }
 
 [[vertex]] auto zone_field_vertex(const uint vertex_id [[vertex_id]], constant shader_zone_pass_uniforms& uniforms [[buffer(0)]]) -> Overlay_vertex_out {
@@ -117,12 +116,11 @@ static inline auto shade_zone_surface(const thread shader_zone_pass_uniforms& un
 
 [[fragment]] auto zone_field_fragment(
     const Overlay_vertex_out in [[stage_in]], constant shader_zone_pass_uniforms& uniforms [[buffer(0)]], const device shader_zone_instance* const instances [[buffer(1)]]) -> half4 {
-    const shader_zone_pass_uniforms pass = uniforms;
-    const auto shade = shade_zone_surface(pass, in.pixel);
+    const auto shade = shade_zone_surface(uniforms, in.pixel);
     const auto folded = [&](const auto& self, const shader_zone_instance held, const float3 field, const uint index) -> half4 {
         const shader_zone_instance zone = instances[in.instance_index + index];
-        const float2 own = zone_distances(zone, in.pixel, pass);
-        const float k = metal::select(0.0F, pass.morph_k, (zone.state_flags & shader_zone_flags_spanned) != 0U);
+        const float2 own = zone_distances(zone, in.pixel, uniforms);
+        const float k = metal::select(0.0F, uniforms.morph_k, (zone.state_flags & shader_zone_flags_spanned) != 0U);
         const auto [morphed, w] = sdf_smin_cubic_blend(field.x, own.x, k);
         const shader_zone_flags flags = shader_zone_flags(metal::select(0U, uint(held.state_flags), w < 1.0F) | metal::select(0U, uint(zone.state_flags), w > 0.0F));
         const shader_zone_instance look{
@@ -140,14 +138,14 @@ static inline auto shade_zone_surface(const thread shader_zone_pass_uniforms& un
             metal::mix(held.shadow_offset, zone.shadow_offset, w),
         };
         const float3 next = float3(morphed, sdf_smin_cubic_blend(field.y, own.y, k).x, metal::mix(field.z, float((zone.state_flags & zone_active_flags) != 0U), w));
-        return index + 1U < pass.zone_count ? self(self, look, next, index + 1U) : shade(look, next);
+        return index + 1U < uniforms.zone_count ? self(self, look, next, index + 1U) : shade(look, next);
     };
     const auto rendered = [&] {
         const shader_zone_instance first = instances[in.instance_index];
-        const float3 field = float3(zone_distances(first, in.pixel, pass), float((first.state_flags & zone_active_flags) != 0U));
-        return pass.zone_count > 1U ? folded(folded, first, field, 1U) : shade(first, field);
+        const float3 field = float3(zone_distances(first, in.pixel, uniforms), float((first.state_flags & zone_active_flags) != 0U));
+        return uniforms.zone_count > 1U ? folded(folded, first, field, 1U) : shade(first, field);
     };
-    return pass.zone_count > 0U ? rendered() : half4(0.0H);
+    return uniforms.zone_count > 0U ? rendered() : half4(0.0H);
 }
 
 [[vertex]] auto tiling_guide_vertex(const uint vertex_id [[vertex_id]],
