@@ -218,7 +218,7 @@ describe('pulumi upgrade', () => {
             ['@rasm/nx-pulumi:upgrade', upgrade],
             ['@rasm/nx-docker:upgrade', upgradeImages],
         ]);
-        const succeeded = await Effect.runPromise(Effect.forEach(commands, ({ executor, options }) => Effect.promise(async () => (await executors.get(executor)?.(options, context))?.success)));
+        const succeeded = await Effect.runPromise(Effect.forEach(commands, ({ executor, options }) => Effect.promise(() => Promise.resolve(executors.get(executor)?.(options, context))).pipe(Effect.map((ran) => ran?.success))));
         const [updatedProject, updated] = ['Pulumi.json', 'package.json'].map((file) => readFileSync(join(workspace.root, 'packages/infra', file), 'utf-8'));
 
         expect({
