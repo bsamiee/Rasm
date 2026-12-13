@@ -87,11 +87,10 @@ const choose = (part: WordPart, braces: Braces): Alternatives =>
                             const to = read(end);
                             const gap = Math.abs(stride) || 1;
                             const count = Math.floor(Math.abs(to - from) / gap) + 1;
-                            if (count > limit || ![from, to, stride].every(Number.isSafeInteger)) {
-                                return Option.none();
-                            }
-                            const values = Array.makeBy(count, (index) => write(from + Math.sign(to - from || 1) * index * gap));
-                            return Option.some(dialect.zsh && stride < 0 ? Array.reverse(values) : values);
+                            return Option.liftPredicate(count, (held) => held <= limit && [from, to, stride].every(Number.isSafeInteger)).pipe(
+                                Option.map((held) => Array.makeBy(held, (index) => write(from + Math.sign(to - from || 1) * index * gap))),
+                                Option.map((values) => (dialect.zsh && stride < 0 ? Array.reverse(values) : values)),
+                            );
                         },
                     }),
                     Option.filter(() => !(dialect.zsh && step === '0' && dialect.supports('steps'))),
