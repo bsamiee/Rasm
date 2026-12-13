@@ -22,6 +22,7 @@ describe('Store', () => {
             const backing = HarnessFixture.store({ total: { value: 7, version: 1 } });
             const original = backing.noun.set;
             const attempts: number[] = [];
+            const competing = new Map([[1, (key: string) => backing.put(key, 19)]]);
             function set(key: string, value: unknown): Promise<void>;
             function set(key: string, value: unknown, options: StoreCondition): Promise<StoreSetResult>;
             function set(key: string, value: unknown, options?: StoreCondition): Promise<void | StoreSetResult> {
@@ -29,9 +30,7 @@ describe('Store', () => {
                     onUndefined: () => original(key, value),
                     onDefined: (condition) => {
                         attempts.push(condition.ifVersion);
-                        if (Option.isSome(Option.liftPredicate(attempts.length, (count) => count === 1))) {
-                            backing.put(key, 19);
-                        }
+                        competing.get(attempts.length)?.(key);
                         return original(key, value, condition);
                     },
                 });

@@ -107,11 +107,7 @@ const HarnessFixture = {
         function remove(key: string, options: StoreCondition): Promise<StoreDeleteResult>;
         function remove(key: string, options?: StoreCondition): Promise<void | StoreDeleteResult> {
             const current = read(key);
-            const isDeleted = options === undefined || current.version === options.ifVersion;
-            const target = isDeleted ? Option.some(key) : Option.none();
-            if (Option.isSome(target)) {
-                entries.delete(target.value);
-            }
+            const isDeleted = (options === undefined || current.version === options.ifVersion) && (entries.delete(key) || current.version === 0);
             return Promise.resolve(options === undefined ? undefined : { isDeleted, version: isDeleted ? 0 : current.version });
         }
         const noun = { get, set, delete: remove, keys: () => Promise.resolve([...entries.keys()]) } satisfies EngineInterface['store'];
