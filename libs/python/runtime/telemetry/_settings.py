@@ -21,7 +21,7 @@ from ._entries import formatter
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _variable[T](name: str, form: type[T], default: T, /) -> Callable[[], T]:
+def _variable[T](name: str, form: type[T], /, *, default: T) -> Callable[[], T]:
     """Returns the default factory of a field: the variable `LOG_<NAME>` converted to its form, an object or array read as JSON and any other value as its text, else a copy of the default."""
 
     def read() -> T:
@@ -47,31 +47,23 @@ class LogSettings:
     """Settings of one program's log, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default.
 
     Level names are structlog's, read in any case with surrounding space ignored, and a name no stdlib level holds reads as `NOTSET`.
-    A size, age, or count outside its bounds raises `ValueError` and an unknown field `TypeError` at construction.
-
-    Attributes:
-        level: Least severe entry the program's own loggers pass.
-        filter: Level of each named logger, over the program's level and the `warning` every other logger passes.
-        size: Bytes the log file reaches before it rotates.
-        age: Age the log file reaches before it rotates, in whole seconds.
-        files: Rotated files kept of the log file, and crash logs of exited processes holding a dump.
-        gzip: Whether each rotated log file is compressed.
+    Construction holds any size, age, and count, `refused` names each outside its bound, and an unknown field raises `TypeError`.
+    Each field's description is its metadata `doc`.
     """
 
-    level: str = field(default_factory=_variable("level", str, "info"))
-    filter: dict[str, str] = field(default_factory=_variable("filter", dict[str, str], {}))
-    size: int = field(default_factory=_variable("size", int, 8 << 20))
-    age: timedelta = field(default_factory=_variable("age", timedelta, timedelta(days=1)))
-    files: int = field(default_factory=_variable("files", int, 7))
-    gzip: bool = field(default_factory=_variable("gzip", bool, False))
+    level: str = field(default_factory=_variable("level", str, default="info"), metadata={"doc": "Least severe entry the program's own loggers pass."})
+    filter: dict[str, str] = field(
+        default_factory=_variable("filter", dict[str, str], default={}), metadata={"doc": "Level of each named logger, over the program's level and the `warning` every other logger passes."}
+    )
+    size: int = field(default_factory=_variable("size", int, default=8 << 20), metadata={"doc": "Bytes the log file reaches before it rotates, one or more."})
+    age: timedelta = field(default_factory=_variable("age", timedelta, default=timedelta(days=1)), metadata={"doc": "Age the log file reaches before it rotates, in whole seconds, one or more."})
+    files: int = field(default_factory=_variable("files", int, default=7), metadata={"doc": "Rotated files kept of the log file, and crash logs of exited processes holding a dump, one or more."})
+    gzip: bool = field(default_factory=_variable("gzip", bool, default=False), metadata={"doc": "Whether each rotated log file is compressed."})
 
-    def __post_init__(self) -> None:
-        """Refuses a size or count below one and an age below one second, naming each refused field."""
-        match tuple(name for name, refused in (("size", self.size < 1), ("files", self.files < 1), ("age", self.age < timedelta(seconds=1))) if refused):
-            case ():
-                return
-            case refused:
-                raise ValueError(f"LogSettings refuses {', '.join(refused)} below its bound")
+    @property
+    def refused(self) -> tuple[str, ...]:
+        """Name of each field outside its bound: a size or count below one, an age below one second."""
+        return tuple(name for name, outside in (("size", self.size < 1), ("files", self.files < 1), ("age", self.age < timedelta(seconds=1))) if outside)
 
     @property
     def severity(self) -> int:
@@ -100,8 +92,13 @@ class LogSettings:
             added: Processors reading each entry after its timestamp, code location, and redaction, before its fields nest under `attributes`.
             service: Service name of every line, the program or plug-in.
             version: Service version of every line.
+
+        Raises:
+            ValueError: A path sink under settings holding a field `refused` names.
         """
         match sink:
+            case Path() if refused := self.refused:
+                raise ValueError(f"LogSettings refuses {', '.join(refused)} below its bound")
             case Path():
                 sink.parent.mkdir(parents=True, exist_ok=True)
                 handler: logging.Handler = ConcurrentTimedRotatingFileHandler(

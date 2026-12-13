@@ -25,29 +25,41 @@ class Folder(StrEnum):
     RUNTIME = auto()
 
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_FLAG: Final = "log-{}".format
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _bounded(_: type, settings: Settings, /) -> None:
+    """Refuses log settings outside their bounds, from a flag, a variable, or the defaults alike, as a usage error naming each flag."""
+    if refused := settings.log.refused:
+        raise ValueError(f"{', '.join(f'--{_FLAG(name)}' for name in refused)} below its bound")
+
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-@Parameter(name="*", group=Group.create_ordered("Process"))
+@Parameter(name="*", group=Group.create_ordered("Process"), validator=_bounded)
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Settings:
     """Settings every tool reads before its command, each a flag and the variable `<TOOL>_<FLAG>` a `cyclopts.config.Env` source of the tool's meta app names, a log field left unset by both reading `LOG_<FIELD>`.
 
-    Attributes:
-        log: Levels and rotation of the log, each field the flag `--log-<field>`, one logger's level `--log-filter.<logger>`, a size, age, or count outside its bounds refused as a usage error.
-        log_target: Destination of the log: `file` for the rotated file `<log folder>/<tool>.log` every process of the tool appends to, `stderr` for the standard error a container collects.
-        output_dir: Folder of logs, images, video, and audio, each kind in its own subfolder, the tool's per-user log folder and its cache folder by kind when omitted.
-        cache_dir: Folder of files the tool can make again, the per-user cache folder when omitted.
-        state_dir: Folder of files kept between runs, the per-user state folder when omitted.
-        runtime_dir: Folder of sockets and locks of running processes, the per-user runtime folder when omitted.
+    Log fields are the flags `--log-<field>`, one logger's level `--log-filter.<logger>`, and a size, age, or count outside its bounds is refused as a usage error.
+    Each field's description is its `doc`.
     """
 
-    log: Annotated[LogSettings, Parameter(name="*", name_transform="log-{}".format)] = field(default_factory=LogSettings)
-    log_target: str = "file"
-    output_dir: Path | None = None
-    cache_dir: Path | None = None
-    state_dir: Path | None = None
-    runtime_dir: Path | None = None
+    log: Annotated[LogSettings, Parameter(name="*", name_transform=_FLAG)] = field(default_factory=LogSettings, doc="Levels and rotation of the log.")
+    log_target: str = field(
+        default="file", doc="Destination of the log: `file` for the rotated file `<log folder>/<tool>.log` every process of the tool appends to, `stderr` for the standard error a container collects."
+    )
+    output_dir: Path | None = field(
+        default=None, doc="Folder of logs, images, video, and audio, each kind in its own subfolder, the tool's per-user log folder and its cache folder by kind when omitted."
+    )
+    cache_dir: Path | None = field(default=None, doc="Folder of files the tool can make again, the per-user cache folder when omitted.")
+    state_dir: Path | None = field(default=None, doc="Folder of files kept between runs, the per-user state folder when omitted.")
+    runtime_dir: Path | None = field(default=None, doc="Folder of sockets and locks of running processes, the per-user runtime folder when omitted.")
 
     def folder(self, kind: Folder, tool: str, /) -> Path:
         """Returns the folder of a kind, not created: its flag or variable, the output kinds a subfolder of the output folder, else the tool's own per-user folder of the kind, logs in `~/Library/Logs/<tool>` on macOS."""

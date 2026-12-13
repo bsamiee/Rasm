@@ -17,7 +17,7 @@ dependencies = [
 
     # --- [COMMANDS]
 
-    "cyclopts>=5.5.1",                                                   # Settings class bound to flags and variables, bounded integer types, and meta app parsing
+    "cyclopts>=5.5.1",                                                   # Settings class bound to flags and variables, its validator refusing log bounds as usage errors, and meta app parsing
     "platformdirs>=4.14.5",                                              # Per-user cache, log, runtime, and state folders on each platform
     "sysexits>=0.5.0",                                                   # Portable process exit codes
 

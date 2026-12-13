@@ -12,7 +12,7 @@ from string import Formatter
 import sys
 import traceback
 from types import FunctionType
-from typing import Final, overload
+from typing import Final, overload, override
 
 from expression import Error, Ok, option, Result, try_downcast
 import msgspec
@@ -39,11 +39,12 @@ class Reason(StrEnum):
 
 
 class _Bounded(reprlib.Repr):
-    """`reprlib` text with its container bounds and no cut of a name or reference, a NumPy array as its `str`, matched by type name so NumPy stays unloaded."""
+    """`reprlib` text with its container bounds and no cut of a name or reference, a NumPy array or its subclass as its `str`, matched by class name so NumPy stays unloaded."""
 
-    def repr_ndarray(self, value: object, _level: int, /) -> str:
-        """Returns an array's text without its constructor."""
-        return str(value)
+    @override
+    def repr_instance(self, x: object, level: int) -> str:
+        """Returns an array's text without its constructor, and any other instance's `repr`."""
+        return str(x) if any(f"{kind.__module__}.{kind.__qualname__}" == "numpy.ndarray" for kind in type(x).__mro__) else super().repr_instance(x, level)
 
 
 class Fault(msgspec.Struct, frozen=True, kw_only=True):

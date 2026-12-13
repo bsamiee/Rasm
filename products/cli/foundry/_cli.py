@@ -10,21 +10,13 @@ lazy from rasm.cli import invoked
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-DISTRIBUTION, _CONSOLE = next(
-    (distribution, point) for distribution in metadata.distributions() for point in distribution.entry_points.select(group="console_scripts", module=__name__)
-)
+_PACKAGE = __name__.rpartition(".")[0]
+DISTRIBUTION = metadata.distribution(_PACKAGE)
+(_CONSOLE,) = DISTRIBUTION.entry_points.select(group="console_scripts", module=__name__)
 _METADATA = DISTRIBUTION.metadata
 
-app = App(
-    name=_CONSOLE.name,
-    help=_METADATA["Summary"],
-    version=_METADATA["Version"],
-    version_format="plaintext",
-    default_parameter=Parameter(negative=()),
-    error_formatter=str,
-)
+app = App(name=_CONSOLE.name, help=_METADATA["Summary"], version=_METADATA["Version"], version_format="plaintext", default_parameter=Parameter(negative=()), error_formatter=str)
 app.meta.config = config.Env(f"{_CONSOLE.name.upper()}_", command=False)
-_COMMAND_MODULE = f"{__name__.rpartition('.')[0]}._builds"
 for _command, _help in (
     ("source", "Write each selected face's UFO source from its originals."),
     ("build", "Compile each selected face whose inputs changed since its last build."),
@@ -33,7 +25,7 @@ for _command, _help in (
     ("run", "Build and verify each selected face."),
     ("publish", "Publish each selected face's verified build into a destination folder."),
 ):
-    app.command(f"{_COMMAND_MODULE}:{_command}", help=_help)
+    app.command(f"{_PACKAGE}._builds:{_command}", help=_help)
 
 
 @app.meta.default
