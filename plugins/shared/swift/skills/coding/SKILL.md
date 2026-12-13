@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Swift, covering pure expression-orie
 
 # [SWIFT_CODING]
 
-Expression-oriented Swift with algebraic value types, typed failures, and effects behind one shell. Use domain primitives from these modules before writing custom code.
+Functional, expression-oriented Swift with algebraic value types, typed failures, and effects behind one shell. Use domain primitives from these modules before writing custom code.
 
 | [INDEX] | [DOMAIN]                  | [MODULES]                                                                                  |
 | :-----: | :------------------------ | :----------------------------------------------------------------------------------------- |
@@ -13,7 +13,7 @@ Expression-oriented Swift with algebraic value types, typed failures, and effect
 |  [02]   | Collections               | `OrderedCollections`, `DequeModule`, `HeapModule`, `HashTreeCollections`, `BitCollections` |
 |  [03]   | Identifiers               | `Tagged`, `IdentifiedCollections`                                                          |
 |  [04]   | Algorithms                | `Algorithms`, `AsyncAlgorithms`                                                            |
-|  [05]   | Enum cases                | `CasePaths` for `@CasePathable`, reexporting `CasePathsCore` for path readers                 |
+|  [05]   | Enum cases                | `CasePaths` for `@CasePathable`, reexporting `CasePathsCore` for path readers              |
 |  [06]   | Files, processes, sockets | `System`, `Subprocess`, `Network`                                                          |
 |  [07]   | Settings                  | `Configuration`, `ServiceLifecycle`, `UnixSignals`                                         |
 |  [08]   | Observability             | `Logging`, `Metrics`, `Tracing`, `Instrumentation`, `OTel`, `OTelSemanticConventions`      |
@@ -22,7 +22,7 @@ Expression-oriented Swift with algebraic value types, typed failures, and effect
 
 [REFERENCES]:
 - [01]-[OWNERSHIP](references/ownership.md): `~Copyable`/`~Escapable` lifetimes, `Span`/`OutputSpan`, `borrow`/`mutate`, `Mach.Port`, `@safe`
-- [02]-[CONCURRENCY](references/concurrency.md): Custom executors, keyed task caches, replies by ID, races, shields, continuations, target settings
+- [02]-[CONCURRENCY](references/concurrency.md): Custom executors, keyed task caches, replies by ID, races, shields, callback bridges, target settings
 - [03]-[STREAMS](references/streams.md): `AsyncSequence` primitives, `Observations`, `AsyncChannel`, `AsyncAlgorithms`, replay to readers, fan-in
 - [04]-[MACROS](references/macros.md): `SwiftSyntaxMacros` roles, `SwiftDiagnostics`, case switches, tagged enum encoding, stored field tables
 - [05]-[SYSTEM](references/system.md): `FileDescriptor` locks, `Subprocess`, `kqueue` exits, `NetworkListener`, `Configuration`, `ServiceGroup`
@@ -44,15 +44,14 @@ Signatures state failure, isolation, and ownership. A function taking a closure 
 |  [05]   | `sending T`                  | Moves a non-`Sendable` value to another isolation, and a later use by its caller fails    |
 |  [06]   | `borrowing T`, `consuming T` | One reads and escapes only as `copy value`, one edits it and ends a `~Copyable` argument  |
 |  [07]   | `some P`, `any P<Item>`      | One fixes a type per call and specializes, one stores mixed types behind dynamic dispatch |
-|  [08]   | `inout T`                    | Edits uniquely held storage in place, and no `@escaping` closure captures it              |
 
 - Values a body would read from its process (`Date`, `Locale`, `Calendar`, `UUID`, clock, random generator) are parameters a composition root fills
 - Targets without `NonisolatedNonsendingByDefault` run nonisolated `async` functions off their caller's actor, as if marked `@concurrent`
 - `Dictionary` and `Set` order and `hashValue` change per process, so output and effects sort their keys or read an `OrderedDictionary`
 - Key path literals convert to `@Sendable` functions, and a stored path crossing isolation is `any KeyPath<Root, Value> & Sendable`
 - Enum constructors are functions of their associated values, so `zip(ids, dates).map(Event.placed)` builds cases without a closure
-- Function references keep every parameter, so `map(parse)` fails where `parse` defaults its second, and `mutating` methods have no reference
-- Sleeps throw at once in a cancelled task, so `try?` alone in a retry or poll loop repeats its work with no delay
+- Function references keep every parameter, so `map(parse)` fails where `parse` defaults its second
+- Sleeps throw at once in a cancelled task, so a retry wrapping its sleep in `try?` alone repeats its work with no delay
 - `do throws(E)` with a `catch where` rethrows each unmatched failure as `E`, and no final `catch` follows
 
 ### [01.1]-[GENERICS_AND_PACKS]
@@ -73,28 +72,27 @@ func gather<Root, each Value>(_ roots: [Root], _ paths: repeat KeyPath<Root, [ea
 
 - `any Store<Order, Never>` keeps both types, where `any Store` returns `[any Sendable]`, throws `any Error`, and refuses members taking an `Item`
 - `any P` values open into `<S: P>(_ value: S)`, while `[any P]` never passes to `[S]` and `any Equatable` values have no shared `==`
-- `for value in repeat each pack` allows `break`, `return`, and a typed `throw`, and packs sharing an expansion (`(each A, each B)`) take one length
+- Packs sharing an expansion (`(each A, each B)`) take one length
 - `async` closures taking a parameter pack crash the compiler under `NonisolatedNonsendingByDefault`; take the pack as one tuple parameter
 - Closure literals over a generic pack tuple (`Job { values in body(values) }`) crash it or never finish; pass the function (`Job(run: body)`)
 - Value generic parameters take `Int` alone, and a type position refuses arithmetic (`[rows * columns of T]` fails to parse)
 
 ## [02]-[EXPRESSIONS]
 
-`switch` and availability `if` expressions can be a complete `return` or `throw` operand, an assigned value, or the sole expression in a body.
+Bodies are expressions, and a `switch` expression can be a complete `return` or `throw` operand, an assigned value, or the sole expression in a body.
 
 ```swift
-func port(_ stated: String?, default fallback: Port) throws(Refused) -> Port {
+func port(_ stated: String?, default standard: Port) throws(Refused) -> Port {
     switch (stated, stated.flatMap { UInt16($0) }.flatMap(Port.init(rawValue:))) {
-    case (nil, _): fallback
+    case (nil, _): standard
     case (_, let port?): port
     case (let text?, nil): throw Refused(text: text)
     }
 }
 ```
 
-- Bind a conditional expression to a `let` before passing it as an argument. Give the binding a type when arms need context for `nil` or implicit members
-- For a host arm that needs several steps, declare `let value: T` first and initialize it in each nonthrowing arm of a statement `switch`
-- Put `try` and `await` inside the arm doing the work. An optional chain can call an async member, and an optional switch can await a fallback
+- Bind a conditional expression to a `let` before passing it as an argument, typed where arms need context for `nil` or implicit members
+- Put `try` and `await` inside the arm doing the work. An optional chain can call an async member, and a `nil` arm of an optional `switch` can await
 - `some P` needs one concrete result type across arms. Use a conforming enum for closed alternatives or `any P` for an open set
 - In an optional enum match, the case pattern can omit `?`. A binding such as `case let value?` uses `?` to unwrap the value
 
@@ -118,43 +116,36 @@ indirect enum Query: Equatable, Sendable {
 }
 
 func walk<Node>(from root: Node, children: @escaping (Node) -> [Node]) -> some Sequence<Node> {
-    sequence(state: [root]) { stack in
-        switch stack.popLast() {
-        case let node?:
-            stack.append(contentsOf: children(node).reversed())
-            return node
-        case nil: return nil
-        }
-    }
+    sequence(first: [root]) { stack in stack.last.map { Array(stack.dropLast()) + children($0).reversed() } }.lazy.compactMap(\.last)
 }
 ```
 
 - Tail calls carry no guarantee, so traversal of unbounded depth uses an explicit stack
 - Releasing a long `indirect` chain recurses too and overflows a task's stack, so deep trees store nodes in one array and link by index
-- `reduce(into:)` appends in place. Concatenating a growing array at every step copies its accumulator and turns quadratic
-- `sequence(state:next:)` values hold their state, so each `for` or `prefix` over one restarts from that state
+- Concatenating a growing array at every step copies its accumulator and turns quadratic, so growing results come from `map`, `flatMap`, or `joined()`
+- `sequence(first:next:)` values hold their seed, so each traversal of one restarts from that seed
 - `sequence(first:next:)` and `lazy` operators store closures, so a parameter passed to them is `@escaping`
 
 ### [02.2]-[ALGORITHMS]
 
 `Algorithms` members differ in laziness, order, and cost, which their names leave out:
 
-| [INDEX] | [MEMBER]                                       | [RETURNS]              | [LIMIT]                                                 |
-| :-----: | :--------------------------------------------- | :--------------------- | :------------------------------------------------------ |
-|  [01]   | `adjacentPairs()`, `windows(ofCount:)`         | Lazy view              | Windows require a positive count                         |
-|  [02]   | `chunks(ofCount:)`, `compacted()`, `uniqued()` | Lazy view              | `uniqued(on:)` returns an `Array`                       |
-|  [03]   | `chunked(by:)`, `chunked(on:)`                 | `Array` of slices      | Joins neighbors alone, so equal runs apart stay apart   |
+| [INDEX] | [MEMBER]                                       | [RETURNS]              | [LIMIT]                                                      |
+| :-----: | :--------------------------------------------- | :--------------------- | :----------------------------------------------------------- |
+|  [01]   | `adjacentPairs()`, `windows(ofCount:)`         | Lazy view              | Windows require a positive count                             |
+|  [02]   | `chunks(ofCount:)`, `compacted()`, `uniqued()` | Lazy view              | `uniqued(on:)` returns an `Array`                            |
+|  [03]   | `chunked(by:)`, `chunked(on:)`                 | `Array` of slices      | Joins neighbors alone, so equal runs apart stay apart        |
 |  [04]   | `grouped(by:)`, `keyed(by:)`                   | `Dictionary`           | `OrderedDictionary(grouping:by:)` keeps first key appearance |
-|  [05]   | `partitioned(by:)`                             | `(false, true)` arrays | Nonmatching elements come first                         |
-|  [06]   | `partitioningIndex(where:)`                    | Index in O(log n)      | Trusts a base with every `false` ahead of every `true`  |
-|  [07]   | `min(count:sortedBy:)`, `max(count:sortedBy:)` | Sorted `Array`         | Sorts whole collection once `count` passes a tenth      |
-|  [08]   | `reductions(_:_:)`, `reductions(_:)`           | Running values         | One includes its seed, one starts at the first element  |
+|  [05]   | `partitioned(by:)`                             | `(false, true)` arrays | Nonmatching elements come first                              |
+|  [06]   | `partitioningIndex(where:)`                    | Index in O(log n)      | Trusts a base with every `false` ahead of every `true`       |
+|  [07]   | `min(count:sortedBy:)`, `max(count:sortedBy:)` | Sorted `Array`         | Sorts whole collection once `count` passes a tenth           |
+|  [08]   | `reductions(_:_:)`, `reductions(_:)`           | Running values         | One includes its seed, one starts at the first element       |
 
 - `lazy` chains run their closures again on every read, each only as far as it goes, so `Array` ends a chain with a second reader
 - `lazy.filter(test)` with a nonescaping `test`, or a lazy chain assigned to `[T]`, selects the eager `Array` overload with no warning
 - `filter` and `map` ahead of `reduce` allocate an array each, and one `reduce` with a ternary allocates none
 - Slices keep base indices (`[1, 2, 3][1...].startIndex` is `1`) and hold all base storage, so a stored slice becomes an `Array`
-- `indices(where:)` returns a `RangeSet` that `removeSubranges(_:)`, `moveSubranges(_:to:)`, and a subscript take whole
+- `indices(where:)` returns a `RangeSet` that a subscript takes whole
 - `Dictionary(uniqueKeysWithValues:)` traps on a repeated key, `keyed(by:)` keeps its last element, and `resolvingConflictsWith:` picks one
 
 ### [02.3]-[TEXT_PATTERNS]
@@ -166,11 +157,10 @@ struct Version: Equatable, Sendable {
     let major: Int, minor: Int
     private nonisolated(unsafe) static let pattern = /v(\d+)\.(\d+)/
 
-    init?(tag: String) {
-        let match = unsafe tag.wholeMatch(of: Self.pattern)
-        switch (match.flatMap { Int($0.1) }, match.flatMap { Int($0.2) }) {
-        case let (major?, minor?): (self.major, self.minor) = (major, minor)
-        case (nil, _), (_, nil): return nil
+    static func parsed(_ tag: String) -> Self? {
+        switch unsafe tag.wholeMatch(of: pattern).map({ (Int($0.1), Int($0.2)) }) {
+        case let (major?, minor?)?: Self(major: major, minor: minor)
+        case (nil, _)?, (_, nil)?, nil: nil
         }
     }
 }
@@ -190,14 +180,11 @@ Enums hold alternatives with their own fields, and a `~Copyable` struct over a s
 enum Open {}
 enum Sealed {}
 
-struct Batch<Stage>: ~Copyable { private var rows: [String] }
+struct Batch<Stage>: ~Copyable { private let rows: [String] }
 
 extension Batch<Open> {
     init() { self.init(rows: []) }
-    consuming func adding(_ row: String) -> Self {
-        rows.append(row)
-        return self
-    }
+    consuming func adding(_ row: String) -> Self { Self(rows: rows + [row]) }
     consuming func sealed() -> Batch<Sealed> { Batch<Sealed>(rows: rows) }
 }
 
@@ -216,10 +203,8 @@ extension Batch<Sealed> { consuming func written<Failure: Error>(to sink: ([Stri
 
 - Stage types need `~Copyable`, as a copyable value stays usable after its transition returns
 - Dropping a stage value ahead of its last call compiles with no warning, so a stage proves order and never completion
-- Stored properties fix one stage (`Batch<Open>`), so a stage changing in storage is a `~Copyable` enum in an `Optional`, replaced through `take()`
 - `@CasePathable @dynamicMemberLookup` reads each case as an `Optional` (`load.running`, `load.loaded?.stale`)
-- `value.is(\.idle)` and `value.case` build key paths per call, orders of magnitude above `if case`, so hot loops match patterns
-- `value.modify(\.running) { $0.append(item) }` copies associated storage and reports an issue on another case; use `switch consume self`
+- `value.is(\.idle)` and `value.case` build key paths per call, costing orders of magnitude above a `switch` pattern
 - Match `Result` with a `switch` when its success type is a tuple, including `Void`. Either case-path projection can fail during code generation
 - Synthesized `Comparable` orders by case position then associated value, so a reordered case changes every sort
 - `Tagged` values over a number take arithmetic and literals (`id + 1`), so an ID that never adds tags a `UUID` or `String`
@@ -257,7 +242,7 @@ enum Wire<Known: RawRepresentable & Sendable>: Codable, Sendable where Known.Raw
 
 - `RawRepresentable` structs decode through `init?(rawValue:)` for `String`, `Bool`, integer, `Float`, and `Double` raw values alone
 - Other raw types (`UUID`, `Date`, `Decimal`) synthesize a `{"rawValue": ...}` object that skips `init?`, so each states both coder members
-- Synthesized decoding requires keys for nonoptional fields it initializes, including variables with defaults. An optional reads a missing key or `null` as `nil`
+- Synthesized decoding requires keys for nonoptional fields it initializes, defaults included, and an optional reads a missing key or `null` as `nil`
 - `container.contains(.field)` tells `null` from a missing key where both mean something
 - Enums with associated values code as `{"placed": {"at": 1}}`, an unlabeled value under `_0`, and more than one case key throws
 - Dictionaries keyed by anything but `String` or `Int` code as a flat `[key, value]` array unless the key type is `CodingKeyRepresentable`
@@ -271,7 +256,7 @@ Access pattern selects a collection beyond `Array`, `Dictionary`, and `Set`, and
 
 | [INDEX] | [ACCESS_PATTERN]              | [COLLECTION]                      | [LIMIT]                                                  |
 | :-----: | :---------------------------- | :-------------------------------- | :------------------------------------------------------- |
-|  [01]   | Uniquely owned, noncopyable   | `UniqueArray`                     | Refuses copies, no `Sequence` members beside `for`-`in`  |
+|  [01]   | Uniquely owned, noncopyable   | `UniqueArray`                     | Refuses copies, no `Sequence` members                    |
 |  [02]   | Size fixed at compile time    | `InlineArray<N, T>` (`[N of T]`)  | Copies whole, no `==`, no `Sequence` members             |
 |  [03]   | Lookup in insertion order     | `OrderedDictionary`, `OrderedSet` | Removal is O(n), and `==` compares order                 |
 |  [04]   | Elements holding their own ID | `IdentifiedArray`                 | Removal is O(n)                                          |
@@ -283,7 +268,7 @@ Access pattern selects a collection beyond `Array`, `Dictionary`, and `Set`, and
 - `IdentifiedArray(uniqueElements:)` traps on a repeated ID, `init(_:uniquingIDsWith:)` merges it, and decoding one throws `DecodingError`
 - `IdentifiedArray.append(_:)` ignores an element with a known ID, `updateOrAppend(_:)` replaces it, and changing an ID through `[id:]` traps
 - `OrderedSet.unordered` compares membership where order is incidental
-- `for`-`in` and `indices.map { array[$0] }` read an `InlineArray`, and a `borrowing` parameter passes it without its whole copy
+- `indices.map { array[$0] }` reads an `InlineArray`, and a `borrowing` parameter passes it without its whole copy
 
 ## [04]-[ERRORS]
 
@@ -306,24 +291,24 @@ func firstMatch<Element, Match, E: Error>(
 ```
 
 - Read typed values from a pack of results with `(repeat try (each results).get())`
-- Catches answering a fallback name their reason (`catch where error.isMissing`), as `try?` over an untyped body swallows `CancellationError` too
+- Catches recovering a value name their reason (`catch where error.isMissing`), as `try?` over an untyped body swallows `CancellationError` too
 
 ### [04.1]-[WIDENING]
 
 Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 
-| [INDEX] | [WIDENS]                                                             | [KEEPS]                                                     |
-| :-----: | :------------------------------------------------------------------- | :---------------------------------------------------------- |
-|  [01]   | `map { try f($0) }`                                                  | `map(f)`, `map { x throws(E) in try f(x) }`                 |
-|  [02]   | `Result { try f(x) }`                                                | `Result { () throws(E) in try f(x) }`                       |
-|  [03]   | Throwing right operand of `??`, `&&`, or `\|\|`                     | Optional `switch` or typed throwing ternary                 |
-|  [04]   | `reduce`, `flatMap`, `compactMap`, `compactMapValues`, `sorted(by:)` | `map(f)` first when every element needs evaluation           |
-|  [05]   | `first(where:)`, `contains(where:)`, `allSatisfy`, `firstIndex(where:)` | Lazy outcomes for a short-circuit search                  |
-|  [06]   | `removeAll(where:)`, `forEach`                                       | `filter` to retain elements, `_ = try items.map(effect)` for typed effects |
-|  [07]   | `do` over calls failing with different types                         | `mapError` on each `Result`, or one `do throws(E)` per call |
-|  [08]   | `async let`, `Task { }`, `withThrowingTaskGroup`                     | Children returning `Result<T, E>` in `withTaskGroup`        |
-|  [09]   | `Task.sleep(for:)`, `Task.checkCancellation()`                       | `catch` throwing a cancellation case of `E`                 |
-|  [10]   | `MainActor.run`, `TaskLocal.withValue`                               | Direct typed actor call, or store a `Result<T, E>` in the scope |
+| [INDEX] | [WIDENS]                                                                | [KEEPS]                                                      |
+| :-----: | :---------------------------------------------------------------------- | :----------------------------------------------------------- |
+|  [01]   | `map { try f($0) }`                                                     | `map(f)`, `map { x throws(E) in try f(x) }`                  |
+|  [02]   | `Result { try f(x) }`                                                   | `Result { () throws(E) in try f(x) }`                        |
+|  [03]   | Throwing right operand of `??`, `&&`, or `\|\|`                         | Optional `switch` or typed throwing ternary                  |
+|  [04]   | `reduce`, `flatMap`, `compactMap`, `compactMapValues`, `sorted(by:)`    | `map(f)` first when every element needs evaluation           |
+|  [05]   | `first(where:)`, `contains(where:)`, `allSatisfy`, `firstIndex(where:)` | Lazy outcomes for a short-circuit search                     |
+|  [06]   | `removeAll(where:)`, `forEach`                                          | `filter`, `_ = try items.map(effect)` for typed effects      |
+|  [07]   | `do` over calls failing with different types                            | `mapError` on each `Result`, or one `do throws(E)` per call  |
+|  [08]   | `async let`, `Task { }`, `withThrowingTaskGroup`                        | Children returning `Result<T, E>` in `withTaskGroup`         |
+|  [09]   | `Task.sleep(for:)`, `Task.checkCancellation()`                          | `catch` throwing a cancellation case of `E`                  |
+|  [10]   | `MainActor.run`, `TaskLocal.withValue`                                  | Direct typed actor call, or a `Result<T, E>` stored in scope |
 
 - `Task` initializers fix `Failure` at `Never` or `any Error`, so a stored handle is `Task<Result<T, E>, Never>`
 - `catch` after a body failing with `E` holds `error` as `E`, where `catch let error as E` warns and an arm per case never counts as exhaustive
@@ -341,7 +326,7 @@ struct DocumentError: LocalizedError, CustomNSError, Equatable, Sendable {
     let subject: String, reason: DocumentReason
 
     static func reading<Value>(_ subject: String, _ body: () throws(Errno) -> Value) throws(Self) -> Value {
-        do { return try body() } catch { throw Self(subject: subject, reason: .unreadable(error)) }
+        try Result(catching: body).mapError { Self(subject: subject, reason: .unreadable($0)) }.get()
     }
 
     var errorDescription: String? {
@@ -401,10 +386,9 @@ enum Upload: Equatable, Sendable {
 }
 ```
 
-- States holding collections take `mutating func apply(_ event: Event) -> [Effect]`, as `next` copies every buffer it edits
-- Nested states own their transitions, and a parent maps their effects into its own cases (`lane.apply(event).map(Effect.lane)`)
-- Effects following from state alone (a published view, the next timer) come once from comparing a projection taken before and after the edit
-- Projections hold the few `Equatable` fields compared, as a kept copy of whole state makes each edit copy its buffers
+- Nested states own their transitions, and a parent maps their effects into its own cases (`lane.next(on: event).effects.map(Effect.lane)`)
+- Effects following from state alone (a published view, the next timer) come once from comparing a projection taken before and after a transition
+- Projections hold the few `Equatable` fields compared, as comparing whole states walks every buffer
 - Give the inbox one consumer and scope concurrent effects to its child task group so cancellation reaches each effect
 - Events repeat and arrive late, so an effect needing one answer sends an attempt number or ID that its transition compares
 - Effects are `Equatable` enums with values alone, so a test compares arrays and no closure hides in one
@@ -424,7 +408,6 @@ Dependencies are values a composition root builds once and passes down, held by 
 `@Observable` tracks one class property at a time, so state shape decides how often readers run:
 - Reading `model.state.title` subscribes to `state` whole, so fields different views read are separate properties
 - Setters skip notification for an equal `Equatable` value or the same object, and every other write notifies
-- In-place mutation (`model.rows.append(row)`, `model.count += delta`) notifies always, equal result or not
 - `let` properties are never tracked, and a `var` no view reads (a task handle, a cache) takes `@ObservationIgnored`
 
 ### [05.3]-[ISOLATION_AND_TASKS]
@@ -440,7 +423,7 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 |  [05]   | Shared, updates suspend          | `actor`                                | Calls interleave at each `await`                |
 |  [06]   | Shared through a copyable struct | `OSAllocatedUnfairLock`                | Copies share one lock and its state             |
 
-- `Mutex` locked again on one thread kills the process, so `withLock { $0.apply(event) }` returns effects its caller performs unlocked
+- `Mutex` locked again on one thread kills the process, so `withLock` returns the effects of a transition for its caller to perform unlocked
 - Cancellation runs `onCancel` and `onTermination` under the task's own lock, which `yield` and `resume` take to wake that task
 - Locks a cancellation handler takes are released ahead of every `yield` and `resume`, as holding one across them deadlocks under load
 - Actor and main-actor state read ahead of an `await` is stale after it, so a decision and its write share one synchronous step
@@ -448,7 +431,7 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 - `Task { }` keeps a global actor, and an `actor` instance only where its closure uses `self`, while `Task.immediate` starts on either
 - `addTask` and `async let` children leave their creator's actor for the global executor
 - `async let` values a scope never reads are cancelled and awaited at its end, which suits a helper bound to a body and loses work meant to finish
-- `withTaskGroup` keeps every finished result until a loop reads it, so children without a result take `withDiscardingTaskGroup`
+- `withTaskGroup` keeps every finished result until read, so children without a result take `withDiscardingTaskGroup`
 - Synchronous helpers in async code still block on `DispatchSemaphore` or `flock`, and enough waits stop every task, so await a continuation
 
 ## [06]-[LIBRARIES]
@@ -457,13 +440,13 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 
 Declarations take the narrowest level that reaches their callers, as each level changes what compilers synthesize and optimize:
 
-| [INDEX] | [LEVEL]             | [REACHES]                                   | [EFFECT]                                                 |
-| :-----: | :------------------ | :------------------------------------------ | :------------------------------------------------------- |
+| [INDEX] | [LEVEL]             | [REACHES]                                   | [EFFECT]                                                           |
+| :-----: | :------------------ | :------------------------------------------ | :----------------------------------------------------------------- |
 |  [01]   | `private`           | Enclosing type and its extensions in a file | Private storage without an initial value narrows memberwise `init` |
-|  [02]   | `internal`          | Module                                      | Highest synthesized memberwise `init` access            |
-|  [03]   | `package`           | Modules built with one `-package-name`      | Construction outside the module needs a declared `init` |
-|  [04]   | `public`            | Every client                                | Public construction needs a declared `init`             |
-|  [05]   | `@usableFromInline` | Client copies of `@inlinable` bodies        | Lets such a body call an internal symbol                 |
+|  [02]   | `internal`          | Module                                      | Highest synthesized memberwise `init` access                       |
+|  [03]   | `package`           | Modules built with one `-package-name`      | Construction outside the module needs a declared `init`            |
+|  [04]   | `public`            | Every client                                | Public construction needs a declared `init`                        |
+|  [05]   | `@usableFromInline` | Client copies of `@inlinable` bodies        | Lets such a body call an internal symbol                           |
 
 - SwiftPM passes its package identity as `-package-name`, and an Xcode target joins by setting `SWIFT_PACKAGE_NAME` to the same value
 - `import` is `internal`, so a public signature naming another module's type takes `public import`, and an unused `public import` fails as a warning
@@ -497,7 +480,7 @@ public struct Session<Link: Transport>: Sendable {
 - Defaults replace overloads that add a parameter, and a public default expression names public symbols alone
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
 - Defaults fix a generic parameter (`returning _: T.Type = JSON.self`, `(some Encodable)? = Never?.none`), where a `nil` default leaves it uninferred
-- Options most callers leave alone form one struct of defaulted `var` fields that callers edit in `(inout Options) -> Void`, under an empty `init()`
+- Options most callers leave alone form one struct with a declared `init` defaulting every parameter, so a caller names only the fields it changes
 - Resources closing through an `await` open around a body (`withSession(to:) { session in ... }`), as `deinit` cannot suspend
 - Resources closing through a plain call are `~Copyable` values closing in `deinit`
 - Long-running work is `func run() async throws(E)` in a task its caller owns, where a `start()` and `stop()` pair hides one
@@ -527,7 +510,7 @@ extension Array { public init(@ListBuilder<Element> _ build: () -> Self) { self 
 ### [06.4]-[PUBLIC_COMMITMENTS]
 
 Clients compile against every public detail, so each choice fixes what a later release can change:
-- A new case breaks exhaustive switches over a frozen enum. A nonfrozen enum lets clients match known cases and handle future cases with `@unknown default`
+- New cases break exhaustive switches over a frozen enum, and a nonfrozen enum lets clients match known cases beside `@unknown default`
 - Protocol requirements bind every conformer, so a new one needs an extension default, and a protocol no client conforms to stays `package`
 - `throws(E)` commits callers to `E` and its cases, so a library failure is a struct with a `@nonexhaustive` reason
 - `some P<Item>` results hide a lazy chain or wrapper type, where a concrete return type commits to each layer
@@ -551,7 +534,7 @@ Calls cost by what the optimizer sees at the call site, listed from cheapest:
 |  [06]   | Public generic too long to inline across modules | Witness call per iterator step and member                    |
 |  [07]   | `is(_:)` and `.case` of `@CasePathable`          | Builds and compares key paths per value, costing most by far |
 
-- Release builds hand importers short public bodies by size, loops and generics included, and `@inlinable` alone hands over a long one
+- Release builds hand importers short public bodies by size, generics included, and `@inlinable` alone hands over a long one
 - `package` functions never inline across modules on their own, and `@inlinable package` does
 - `@specialized(where S == [Int])` prebuilds one version behind a type check at entry, for a body too large or private to publish
 - Library evolution and builds without whole-module optimization inline nothing but `@inlinable` members
@@ -559,36 +542,27 @@ Calls cost by what the optimizer sees at the call site, listed from cheapest:
 
 ### [07.2]-[COPIES_AND_ALLOCATION]
 
-Mutation stays in place while one reference holds a buffer, and a pattern binding is a second reference, so an enum's storage moves out before it changes:
+Storage stays unique while one reference holds a buffer, and a pattern binding is a second reference, so an enum's storage moves out through `consume` into its next case:
 
 ```swift
 enum Buffer: Sendable {
     case empty, filling([UInt8]), full([UInt8])
 
-    mutating func append(_ byte: UInt8) {
+    consuming func sealed() -> Self {
         switch consume self {
-        case .empty: self = .filling([byte])
-        case .filling(var bytes):
-            bytes.append(byte)
-            self = bytes.count < 4096 ? .filling(bytes) : .full(bytes)
-        case .full(let bytes): self = .full(bytes)
+        case .empty: .full([])
+        case .filling(let bytes), .full(let bytes): .full(bytes)
         }
     }
 }
 ```
 
-| [INDEX] | [COPIES_STORAGE]                                        | [EDITS_IN_PLACE]                                                |
-| :-----: | :------------------------------------------------------ | :-------------------------------------------------------------- |
-|  [01]   | `switch self { case .filling(var bytes): ... }`         | `switch consume self`, each path assigning `self`               |
-|  [02]   | `if var rows = table[key] { ...; table[key] = rows }`   | `table[key]?.append(row)`, `[key, default: []]`                 |
-|  [03]   | `if var list = optional { ...; optional = list }`       | `optional?.append(item)`, `optional.take()`                     |
-|  [04]   | `var next = self; next.rows.append(row); return next`   | `consuming func` editing `self` and returning it                |
-|  [05]   | `self.state = state.adding(row)` on a stored property   | `mutating` method, `exchange(&state, with: .empty).adding(row)` |
-|  [06]   | `for key in table.keys { table[key]?.append(row) }`     | `for key in Array(table.keys)`, as `keys` holds the table       |
-|  [07]   | `reserveCapacity(count + n)` ahead of each small append | One `reserveCapacity` for a known total                         |
+| [INDEX] | [COPIES_STORAGE]                                               | [KEEPS_STORAGE]                                         |
+| :-----: | :------------------------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | `switch self { case .filling(let bytes): ... }`                | `switch consume self`, each arm returning the next case |
+|  [02]   | `reduce(into: [:]) { $0[$1.key] = ($0[$1.key] ?? []) + [$1] }` | `Dictionary(grouping: items, by: \.key)`                |
+|  [03]   | `reserveCapacity` ahead of each small append                   | `map` over the source, which allocates its count once   |
 
-- `Array(capacity:initializingWith:)` writes an `OutputSpan` and skips the uniqueness check each `append` makes
-- An edit closure uses its `inout` parameter. Bind other inputs before starting a mutable access to the same storage
 - `String` stores up to 15 UTF-8 bytes inline, and one more byte allocates
 
 ### [07.3]-[TYPE_CHECKING]
@@ -596,7 +570,7 @@ enum Buffer: Sendable {
 Overload sets multiply along a chain, so one expression can cost more to compile than its file:
 - `String.init` and other names with many overloads multiply a chain's cost, and a closure (`{ String($0.id) }`) cuts it
 - Fused steps check faster than separate ones: `map { $0.value * 2 }` over `map(\.value).map { $0 * 2 }`, and one `reduce` over `map` then `reduce`
-- An overloaded operator reference (`reduce(0, +)`) can expand the search. A closure (`{ total, value in total + value }`) narrows the operation
+- Overloaded operator references (`reduce(0, +)`) can expand the search, and a closure (`{ total, value in total + value }`) narrows it
 - Split an ambiguous search at a typed `let` or give the relevant closure an explicit parameter or result type
 - `lazy` ahead of a chain adds an overload per step, and importing `Foundation` or `SwiftUI` adds operators to every search
 - `-Xfrontend -warn-long-expression-type-checking=<ms>` names each slow expression, its milliseconds moving with machine load

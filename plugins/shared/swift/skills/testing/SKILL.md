@@ -33,7 +33,7 @@ Tests use each module below before a hand-written equivalent:
 - [06]-[XCODE](references/xcode.md): `xcodebuild` selection, test plans, repetition, and result bundles
 - [07]-[HOSTS](references/hosts.md): Views under events, and tests needing an app, a signature, or a privacy grant
 
-Snippets test placeholder code: `Archive` adds files to a folder, `Ledger` parses text and throws `LedgerError` with a `line` and a `reason`, `port`, `reserve`, `retry`, and `latest(of:)` are functions, `Cache` is an actor joining fetches of one key, `Gateway` is a struct of closures `submit` sends orders through, `Hover` is an enum with a pure `next(on:)`, and `SearchModel` is a `@MainActor` observable class with a `type(_:)` that cancels its last search, sleeps on its clock, then shows what its closure finds.
+Snippets test example code: `Archive` adds files to a folder, `Ledger` parses text and throws `LedgerError` with a `line` and a `reason`, `port`, `reserve`, `retry`, and `latest(of:)` are functions, `Cache` is an actor joining fetches of one key, `Gateway` is a struct of closures `submit` sends orders through, `Hover` is an enum with a pure `next(on:)`, and `SearchModel` is a `@MainActor` observable class with a `type(_:)` that cancels its last search, sleeps on its clock, then shows what its closure finds.
 
 ## [01]-[WORTH]
 
@@ -48,7 +48,7 @@ Tests earn their place by turning red for a wrong decision. Checks of a fact tha
 |  [05]   | Expected value from the production formula  | Both hold one mistake             | Hand-worked value, inverse, or relation between inputs |
 |  [06]   | Pure function called again, value with self | Signature fixes it                | State after a sequence of events, refused ones too     |
 |  [07]   | `MemoryLayout<T>.size` against a literal    | Compiler computes both            | Offsets a shader's reflection or a C type states       |
-|  [08]   | Stub's answer read back                     | No tested code ran between        | Request it received, or decision its answer led to     |
+|  [08]   | Double's answer read back                   | No tested code ran between        | Request it received, or decision its answer led to     |
 |  [09]   | Log line, call count of a helper            | No caller reads it                | Returned value or effect at its interface              |
 |  [10]   | Not empty, above zero, no error thrown      | Many wrong outputs pass           | Exact value at an input each likely fault changes      |
 
@@ -117,9 +117,9 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 |  [02]   | `#expect(rows.filter { !$0.isValid } == [])`         | Every offending row         | `allSatisfy`, which prints `false`             |
 |  [03]   | `#expect(a.isApproximatelyEqual(to: b, ...))`        | `a` and `b`                 | `abs(a - b) < t`, which prints a difference    |
 |  [04]   | `let count = await store.add()`, then `#expect(...)` | `count → 1`                 | `await` or `try` inside, printing no value     |
-|  [05]   | `let placed = try #require(order.phase.placed)`      | `order.phase → .draft`      | `guard case ... else { Issue.record(...) }`    |
-|  [06]   | `#expect(phase.is(\.draft))`                         | Case found instead          | `if case` body, skipped on every other case    |
-|  [07]   | `#expect(throws: Refusal.empty) { ... }`             | Expected and thrown error   | `switch` over a returned error, `nil` arm dead |
+|  [05]   | `let placed = try #require(order.phase.placed)`      | `order.phase → .draft`      | `order.phase.placed!`, which traps the run     |
+|  [06]   | `#expect(phase.is(\.draft))`                         | Case found instead          | `#expect(phase.draft != nil)`, printing `nil`  |
+|  [07]   | `#expect(throws: Refusal.empty) { ... }`             | Expected and thrown error   | `(try? body()) == nil`, dropping the error     |
 |  [08]   | One `#expect` per condition                          | Operands of the failing one | `a && b`, which prints each side's truth       |
 |  [09]   | `expectNoDifference(got, want)`                      | Changed elements and fields | `==` over long arrays, which prints both whole |
 
@@ -166,7 +166,7 @@ let portCases: [(String, Result<UInt16, PortRefusal>)] = [
 ```
 
 - Failures name each parameter and value of their row (`text → "65536"`), so rows need no label
-- Loops in a test stop at the first `#require` and run in sequence, where arguments run each case in parallel and report it alone
+- Arguments run each case in parallel and report it alone, where one body over many inputs stops at its first `#require`
 - Separate collections run every combination, and `zip` drops the longer one's tail with no report, so paired values stand in one tuple
 - Empty collections skip their test and leave the run green, so a list read from disk has a test of its own that it holds entries
 - `try Test.cancel("<reason>")` ends one case without a failure, where a trait condition would end all of them
@@ -183,7 +183,7 @@ State machines take a list of events and compare the state after each in one exp
 ```
 
 - Expectations standing between events all fail after the first wrong state, and none shows which event led there
-- Effects of a `mutating` step compare as `events.map { state.apply($0) } == [[.schedule], [.cancel], []]`, an event with none included
+- Effects of each step compare as `zip(states, events).map { $0.next(on: $1).effects } == [[.schedule], [.cancel], []]`, an event with none included
 - `arguments: State.allCases, Event.allCases` runs every pair, for a rule every pair keeps (a closed state accepts no event)
 
 ## [05]-[TIME]
@@ -196,33 +196,31 @@ final class ManualExecutor: TaskExecutor {
 
     func enqueue(_ job: consuming ExecutorJob) {
         let job = UnownedJob(job)
-        if held.withLock({ $0?.append(job) }) == nil { globalConcurrentExecutor.enqueue(job) }
+        held.withLock { $0?.append(job) } ?? globalConcurrentExecutor.enqueue(job)
     }
 
-    func runUntilIdle() { while let job = held.withLock({ $0?.popFirst() }) { unsafe job.runSynchronously(on: asUnownedTaskExecutor()) } }
+    func runUntilIdle() { AnyIterator { self.held.withLock { $0?.popFirst() } }.forEach { unsafe $0.runSynchronously(on: self.asUnownedTaskExecutor()) } }
 
-    func release() { for job in held.withLock({ $0.take() }) ?? [] { globalConcurrentExecutor.enqueue(job) } }
+    func release() { (held.withLock { $0.take() } ?? []).forEach { globalConcurrentExecutor.enqueue($0) } }
 }
 
 @Test func retriesOnceTheDelayPasses() async throws {
-    let executor = ManualExecutor(), clock = TestClock(), attempts = Mutex(0)
+    let executor = ManualExecutor(), clock = TestClock(), attempts = Atomic(0)
     let work = Task(executorPreference: executor) {
         try await retry(after: .seconds(5), clock: clock) {
-            let attempt = attempts.withLock {
-                $0 += 1
-                return $0
+            switch attempts.wrappingAdd(1, ordering: .relaxed).newValue {
+            case 1: throw Refusal.offline
+            case let attempt: attempt
             }
-            if attempt == 1 { throw Refusal.offline }
-            return attempt
         }
     }
     executor.runUntilIdle()
     await clock.advance(by: .seconds(4))
     executor.runUntilIdle()
-    #expect(attempts.withLock(\.self) == 1)
+    #expect(attempts.load(ordering: .relaxed) == 1)
     await clock.advance(by: .seconds(1))
     executor.runUntilIdle()
-    try #require(attempts.withLock(\.self) == 2)
+    try #require(attempts.load(ordering: .relaxed) == 2)
     #expect(try await work.value == 2)
 }
 ```
@@ -250,15 +248,13 @@ Interleavings become cases once a test holds a dependency's reply and drives eac
         fetches.withLock { $0 += 1 }
         return await replies.first { _ in true } ?? "ended"
     }
-    let reads = (1...2).map { _ in Task(executorPreference: executor) { await cache.value(7) } }
+    let first = Task(executorPreference: executor) { await cache.value(7) }, second = Task(executorPreference: executor) { await cache.value(7) }
     executor.runUntilIdle()
     reply.yield("value")
     reply.finish()
     executor.release()
-    for read in reads {
-        let value = await read.value
-        #expect(value == "value")
-    }
+    let values = [await first.value, await second.value]
+    #expect(values == ["value", "value"])
     #expect(fetches.withLock(\.self) == 1)
 }
 
@@ -319,10 +315,9 @@ struct HeldClock: Clock {
         return [text]
     }
     ["t", "te", "tea"].forEach(model.type)
-    for await call in pauses.prefix(3) {
-        #expect(call.input == .milliseconds(300))
-        call.reply.yield()
-    }
+    let calls = await pauses.prefix(3).reduce(into: []) { $0.append($1) }
+    #expect(calls.map(\.input) == [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
+    calls.forEach { $0.reply.yield() }
     _ = await Observations { model.results }.contains(["tea"])
     #expect(model.results == ["tea"])
     #expect(searched.withLock(\.self) == ["tea"])
@@ -351,8 +346,10 @@ extension Gateway { static let uncalled = Self(send: unimplemented("Gateway.send
     let sent = Mutex<[Int]>([])
     let gateway = Gateway { order throws(Refusal) in
         sent.withLock { $0.append(order.id) }
-        if order.count == 0 { throw .empty }
-        return Receipt(id: order.id)
+        return switch order.count {
+        case 0: throw .empty
+        default: Receipt(id: order.id)
+        }
     }
     await #expect(throws: Refusal.empty) { try await submit([Order(id: 1), Order(id: 2, count: 0), Order(id: 3)], through: gateway) }
     #expect(sent.withLock(\.self) == [1, 2])

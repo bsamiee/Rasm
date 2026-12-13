@@ -1,6 +1,6 @@
 # [METAL]
 
-Kernels and render passes are tested by running them on a device and comparing their output with a plain Swift function over the same input. Use `cpp:metal` for shader code and encoding. Snippets run placeholder functions of one library, which `shaders(on:)` loads as its product does: kernel `shade` writes `input * scale + bias + tint.x` from a `Uniforms` of `scale`, `bias`, and a `float3` `tint`, vertex function `fullscreen` covers the target with one triangle, and fragment function `disc` fills a circle of `center` and `radius` in `(1, 0.5, 0, 1)` with an edge one pixel wide.
+Kernels and render passes are tested by running them on a device and comparing their output with a plain Swift function over the same input. Use `cpp:metal` for shader code and encoding. Snippets run example functions of one library, which `shaders(on:)` loads as its product does: kernel `shade` writes `input * scale + bias + tint.x` from a `Uniforms` of `scale`, `bias`, and a `float3` `tint`, vertex function `fullscreen` covers the target with one triangle, and fragment function `disc` fills a circle of `center` and `radius` in `(1, 0.5, 0, 1)` with an edge one pixel wide.
 
 ## [01]-[DISPATCH]
 
@@ -20,14 +20,14 @@ struct GPU {
         try #require(values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { unsafe device.makeBuffer(bytes: $0, length: bytes.count) } })
     }
 
-    func submit(_ buffers: [any MTLBuffer], target: (any MTLTexture)? = nil, encode: (any MTL4CommandBuffer, any MTL4ArgumentTable) throws -> Void) async throws {
+    func submit(_ buffers: [any MTLBuffer], resident textures: [any MTLTexture] = [], encode: (any MTL4CommandBuffer, any MTL4ArgumentTable) throws -> Void) async throws {
         let allocator = try #require(device.makeCommandAllocator()), commands = try #require(device.makeCommandBuffer())
         let layout = MTL4ArgumentTableDescriptor(), residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         layout.maxBufferBindCount = buffers.count
         let table = try device.makeArgumentTable(descriptor: layout)
-        for (index, buffer) in buffers.enumerated() { table.setAddress(buffer.gpuAddress, index: index) }
+        buffers.enumerated().forEach { table.setAddress($1.gpuAddress, index: $0) }
         residency.addAllocations(buffers)
-        if let target { residency.addAllocation(target) }
+        residency.addAllocations(textures)
         residency.commit()
         commands.beginCommandBuffer(allocator: allocator)
         commands.useResidencySet(residency)
@@ -109,7 +109,7 @@ extension GPU {
         state.fragmentFunction = color
         state.colorAttachments[0].pixelFormat = image.pixelFormat
         let pipeline = try await device.makeRenderPipelineState(descriptor: state)
-        try await submit(buffers, target: target) { commands, table in
+        try await submit(buffers, resident: [target]) { commands, table in
             let pass = MTL4RenderPassDescriptor()
             pass.colorAttachments[0].texture = target
             pass.colorAttachments[0].loadAction = .clear
@@ -120,12 +120,10 @@ extension GPU {
             encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
-        var pixels = [SIMD4<Float>](repeating: .zero, count: size.x * size.y)
-        pixels.withUnsafeMutableBytes { bytes in
-            let area = MTLRegionMake2D(0, 0, size.x, size.y)
-            if let base = bytes.baseAddress { unsafe target.getBytes(base, bytesPerRow: bytes.count / size.y, from: area, mipmapLevel: 0) }
+        return withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: size.x * size.y) { pixels in
+            unsafe target.getBytes(pixels.baseAddress!, bytesPerRow: size.x * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, size.x, size.y), mipmapLevel: 0)
+            return unsafe Array(pixels)
         }
-        return pixels
     }
 }
 

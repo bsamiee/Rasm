@@ -15,7 +15,7 @@ Covers memory a Swift process keeps: cycles nothing reaches, objects something s
 |  [05]   | `0 leaks`                     | `Closure context` grows by each call  | Closure in generic storage (`Mutex<Handler?>`) wrapped again    |
 |  [06]   | `0 leaks`                     | Flat, while `footprint` grows         | Memory outside `malloc`, its category named by `footprint`      |
 
-- Pools drain once per run loop turn or work item, so a loop inside one takes `autoreleasepool { }` around each iteration
+- Pools drain once per run loop turn or work item, so work calling Objective-C many times inside one wraps each step in `autoreleasepool { }`
 - `IOAccelerator (graphics)` in `footprint` counts Metal buffers and textures, whose small wrapper objects are all `heap` shows
 - Breakpoint on `<Type>.deinit` that stays unhit proves an object outlived its scope before any graph is read
 
@@ -48,8 +48,8 @@ leaks --quiet --traceTree=<address> <pid>
 |  [03]   | `<Closure context 0x...>`                      | Escaping closure, its owner one line further down                  |
 |  [04]   | `Region <binary> __DATA`, `'static <name>'`    | Static or global property of that name                             |
 
-- `Task` created in a method holds `self` until it ends, and `for await` over a stream that never finishes never ends
-- `guard let self` before a `for await` loop holds the object for that whole loop in spite of `[weak self]`, so unwrap inside each iteration
+- `Task` created in a method holds `self` until it ends, and iterating a stream that never finishes never ends
+- Unwrapping `self` once ahead of iterating a stream holds the object for the whole iteration in spite of `[weak self]`, so each element unwraps it
 - `AsyncStream.makeStream(of:bufferingPolicy:)` with `.bufferingNewest(1)` fits readers of current state, and a late reader then sees no stale element
 
 ## [04]-[GROWTH]

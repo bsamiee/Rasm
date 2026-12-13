@@ -9,7 +9,7 @@ Standard library `UniqueBox<T>` and `UniqueArray<T>` own unique heap allocations
 ```swift
 func serialized(_ counts: [UInt16]) -> Data {
     withTemporaryAllocation(byteCount: counts.count * 2, alignment: 1) { (out: inout OutputRawSpan) in
-        for count in counts { out.append(count, as: UInt16.self, .bigEndian) }
+        counts.forEach { out.append($0, as: UInt16.self, .bigEndian) }
         return out.bytes.withUnsafeBytes { bytes in unsafe Data(bytes) }
     }
 }
@@ -51,7 +51,7 @@ struct FrameSlice: ~Escapable {
 - Memberwise `init` copies each stored view's dependency, and `extracting(first:)` and `extracting(droppingFirst:)` clamp to their span's length
 - Generic helpers over `~Escapable` views constrain `where View: ~Escapable` because `Escapable` is implicit on unconstrained type parameters
 - Named views hold their owner borrowed to scope end, past their last read, so read `rows.span[0]` inline or name a view in a `do` block
-- `Ref<Value>` (`Copyable`, `~Escapable`) and `MutableRef<Value>` (`~Copyable`, `~Escapable`) bind single-value storage references across hot paths
+- `Ref<Value>` (`Copyable`, `~Escapable`) and `MutableRef<Value>` (`~Copyable`, `~Escapable`) bind single-value storage references
 
 ## [03]-[BORROWING_ITERATION_AND_INPLACE_ACCESSORS]
 
@@ -77,7 +77,7 @@ struct SegmentTable: ~Copyable {
 - `Array` and `InlineArray` elements fail as `invalid return value from a borrow accessor` at compile time, which `-typecheck` misses
 - Key paths to a `borrow`-accessor property (`\Root.value`, `map(\.value)`, `@dynamicMemberLookup`) crash the compiler; read it in a closure
 - `BorrowingIteratorProtocol.nextSpan(maxCount:)` hands a batch kernel contiguous chunks, and an empty chunk ends iteration
-- Loops and iterators over `rows.span` fail, as `lifetime-dependent variable escapes its scope`, so `let span = rows.span` comes first
+- Iterators over `rows.span` fail as `lifetime-dependent variable escapes its scope`, so `let span = rows.span` comes first
 - `extension Container: Copyable where Element: Copyable {}` restores copyability conditionally on generic `~Copyable` containers
 - Unbound method references on a `~Copyable` type (`Handle.read`) fail to compile; pass a closure (`{ $0.read() }`)
 - `Optional`, `Result`, `InlineArray`, `UniqueBox`, and `UniqueArray` hold `~Copyable` values, which `Array`, `Dictionary`, and tuples refuse
@@ -92,7 +92,7 @@ struct OwnedFileDescriptor: ~Copyable, Sendable {
     private let descriptor: FileDescriptor
 
     init(path: FilePath) throws(Errno) {
-        do { self.descriptor = try FileDescriptor.open(path, .readOnly) } catch let code as Errno { throw code } catch { throw .ioError }
+        self.descriptor = try Result { try FileDescriptor.open(path, .readOnly) }.mapError { $0 as? Errno ?? .ioError }.get()
     }
 
     consuming func intoRaw() -> FileDescriptor {
@@ -133,19 +133,19 @@ func withSendRight<Output>(to port: borrowing Mach.Port<Mach.ReceiveRight>, _ bo
 | :-----: | :----------------------------------------- | :------------------------------------------------------ |
 |  [01]   | C call over a pointer, `unsafeDowncast`    | `unsafe` ahead of its expression                        |
 |  [02]   | Closure passed to `withUnsafeMutableBytes` | `unsafe` inside its body, none ahead of the call        |
-|  [03]   | `guard` or `if` conditions                 | One `unsafe` per condition                              |
-|  [04]   | Binary operator or `??`                    | Leading `unsafe` over both sides, refused on right side |
-|  [05]   | Type storing a pointer                     | `@safe` where callers cannot misuse it, else `@unsafe`  |
+|  [03]   | Binary operator or `??`                    | Leading `unsafe` over both sides, refused on right side |
+|  [04]   | Type storing a pointer                     | `@safe` where callers cannot misuse it, else `@unsafe`  |
 
 ```swift
 @safe struct MappedFile: ~Copyable {
     private let region: UnsafeRawBufferPointer
 
     init(_ descriptor: FileDescriptor, count: Int) throws(Errno) {
-        guard let base = unsafe mmap(nil, count, PROT_READ, MAP_PRIVATE, descriptor.rawValue, 0), unsafe base != MAP_FAILED else {
-            throw Errno(rawValue: errno)
-        }
-        unsafe region = UnsafeRawBufferPointer(start: base, count: count)
+        unsafe region =
+            switch unsafe mmap(nil, count, PROT_READ, MAP_PRIVATE, descriptor.rawValue, 0) {
+            case let base? where unsafe base != MAP_FAILED: unsafe UnsafeRawBufferPointer(start: base, count: count)
+            case .some, nil: throw Errno(rawValue: errno)
+            }
     }
 
     func withBytes<Output, Failure: Error>(_ body: (RawSpan) throws(Failure) -> Output) throws(Failure) -> Output { try body(unsafe region.bytes) }

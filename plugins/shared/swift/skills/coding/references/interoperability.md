@@ -61,30 +61,28 @@ CoreFoundation `CFTypeRef` values returned from heterogeneous arrays or attribut
 enum DecodedAttribute: Equatable, Sendable {
     case flag(Bool), integer(Int), real(Double), text(String), point(CGPoint), size(CGSize), rect(CGRect), list([Self])
 
-    init?(_ value: CFTypeRef) {
+    static func decoded(_ value: CFTypeRef) -> Self? {
         switch CFGetTypeID(value) {
-        case CFBooleanGetTypeID(): self = .flag(CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
-        case CFNumberGetTypeID():
-            let num = unsafe unsafeDowncast(value, to: CFNumber.self)
-            self = CFNumberIsFloatType(num) ? .real((num as NSNumber).doubleValue) : .integer((num as NSNumber).intValue)
-        case CFStringGetTypeID(): self = .text(unsafe unsafeDowncast(value, to: CFString.self) as String)
-        case CFArrayGetTypeID(): self = .list((value as? [AnyObject] ?? []).compactMap { DecodedAttribute($0) })
-        case AXValueGetTypeID():
-            guard let parsed = Self.geometry(unsafe unsafeDowncast(value, to: AXValue.self)) else { return nil }
-            self = parsed
-        default: return nil
+        case CFBooleanGetTypeID(): .flag(CFBooleanGetValue(unsafe unsafeDowncast(value, to: CFBoolean.self)))
+        case CFNumberGetTypeID() where CFNumberIsFloatType(unsafe unsafeDowncast(value, to: CFNumber.self)): .real((unsafe unsafeDowncast(value, to: CFNumber.self) as NSNumber).doubleValue)
+        case CFNumberGetTypeID(): .integer((unsafe unsafeDowncast(value, to: CFNumber.self) as NSNumber).intValue)
+        case CFStringGetTypeID(): .text(unsafe unsafeDowncast(value, to: CFString.self) as String)
+        case CFArrayGetTypeID(): .list((value as? [AnyObject] ?? []).compactMap(Self.decoded))
+        case AXValueGetTypeID(): geometry(unsafe unsafeDowncast(value, to: AXValue.self))
+        default: nil
         }
     }
 
     private static func geometry(_ value: AXValue) -> Self? {
-        func read<Value: BitwiseCopyable>(_ initial: Value) -> Value? {
-            var result = initial
-            return unsafe AXValueGetValue(value, AXValueGetType(value), &result) ? result : nil
+        func read<Value: BitwiseCopyable>(_: Value.Type) -> Value? {
+            withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { slot in
+                unsafe AXValueGetValue(value, AXValueGetType(value), slot.baseAddress!) ? slot[0] : nil
+            }
         }
         return switch AXValueGetType(value) {
-        case .cgPoint: read(CGPoint.zero).map(Self.point)
-        case .cgSize: read(CGSize.zero).map(Self.size)
-        case .cgRect: read(CGRect.zero).map(Self.rect)
+        case .cgPoint: read(CGPoint.self).map(Self.point)
+        case .cgSize: read(CGSize.self).map(Self.size)
+        case .cgRect: read(CGRect.self).map(Self.rect)
         default: nil
         }
     }
@@ -93,7 +91,7 @@ enum DecodedAttribute: Equatable, Sendable {
 
 - Conditional `as? CFString` or `as? CFNumber` always succeeds at runtime against `CFTypeRef` and triggers compiler errors; check `CFGetTypeID` first
 - `AXUIElementCopyMultipleAttributeValues` reads attributes in one round trip, an unreadable one as an `AXValue` of type `.axError` in its slot
-- For an imported `Unmanaged<T>` result, use `takeRetainedValue()` when the function transfers ownership and `takeUnretainedValue()` when it lends the value
+- Imported `Unmanaged<T>` results take `takeRetainedValue()` when the function transfers ownership and `takeUnretainedValue()` when it lends them
 - Declare CF ownership and nullability in the header. Put `CF_SWIFT_SENDABLE` on the CF typedef when the imported reference can safely cross isolation
 
 ## [05]-[WEAK_IMPORT_AND_DLOPEN_CAPABILITIES]
@@ -113,7 +111,7 @@ struct DynamicSymbolLookup: Sendable {
 ```
 
 - Keep `dlopen` handles open for the process lifetime when caching function pointers, as a loaded library answers with the same handle
-- A C shim can expose a weak function as a nullable function pointer that Swift calls with `function?()`. Handle the imported result's ownership at that call
+- C shims expose a weak function as a nullable function pointer, called as `function?()`, and that call handles its result's ownership
 - Use `swift:debugging` to read symbol bindings and exports of a built binary
 
 ## [06]-[AUDIT_TOKENS_AND_LIBQUARANTINE]
@@ -125,15 +123,15 @@ struct ProcessAuditIdentity: Equatable, Sendable {
     let pid: pid_t, effectiveUID: uid_t, pidVersion: Int32
 
     static func currentTask() -> Self? {
-        var token = audit_token_t()
-        var count = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size)
-        let kr = withUnsafeMutablePointer(to: &token) { ptr in
-            unsafe ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                unsafe task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+        withUnsafeTemporaryAllocation(of: audit_token_t.self, capacity: 1) { token in
+            withUnsafeTemporaryAllocation(of: mach_msg_type_number_t.self, capacity: 1) { count in
+                unsafe count.initialize(repeating: mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size))
+                return switch unsafe token.withMemoryRebound(to: integer_t.self, { unsafe task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0.baseAddress, count.baseAddress) }) {
+                case KERN_SUCCESS: unsafe Self(pid: audit_token_to_pid(token[0]), effectiveUID: audit_token_to_euid(token[0]), pidVersion: audit_token_to_pidversion(token[0]))
+                default: nil
+                }
             }
         }
-        guard kr == KERN_SUCCESS else { return nil }
-        return Self(pid: audit_token_to_pid(token), effectiveUID: audit_token_to_euid(token), pidVersion: audit_token_to_pidversion(token))
     }
 }
 ```
@@ -160,9 +158,7 @@ nonisolated final class StreamContext: Sendable {
     init(_ continuation: AsyncStream<[UInt8]>.Continuation) {
         unsafe context = Unmanaged.passRetained(StreamContext(continuation)).toOpaque()
         unsafe data = { context, base, count in
-            guard let context = unsafe context, let base = unsafe base, count > 0 else { return }
-            let bytes = unsafe Array(UnsafeBufferPointer(start: base, count: count))
-            unsafe Unmanaged<StreamContext>.fromOpaque(context).takeUnretainedValue().continuation.yield(bytes)
+            _ = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeUnretainedValue().continuation.yield(Array(UnsafeBufferPointer(start: base, count: count))) }
         }
         unsafe finish = { context in
             _ = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeRetainedValue().continuation.finish() }

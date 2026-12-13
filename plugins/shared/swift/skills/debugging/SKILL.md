@@ -35,7 +35,7 @@ Exit status, standard error, and processor time split causes before a debugger s
 - Traps drop buffered standard output, so a pipe or file can lack every `print` before status 133, while status 134 keeps them
 - `NSUnbufferedIO=YES` writes each line at once in a process that loads Foundation
 - Tasks, queues, and threads hold 512 KB of stack against 8 MB of the main thread, so recursion that passes on it ends in 138 elsewhere
-- Releasing a deep `indirect enum`, tree, or nested array recurses once per level, so unlink it in a loop or hold its nodes in one array
+- Releasing a deep `indirect enum`, tree, or nested array recurses once per level, so its nodes sit in one array linked by index
 - Wrong output of a Metal kernel starts with shader validation, whose report names the Swift line that allocated the buffer
 
 ## [02]-[BUILDS]

@@ -8,11 +8,12 @@ Operating system resources and long-running processes on macOS: confined and loc
 
 ```swift
 func openConfinedLocked(relativePath: FilePath, inside rootDirectory: FileDescriptor) throws(Errno) -> FileDescriptor {
-    let raw = unsafe relativePath.withPlatformString { cName in
+    switch unsafe relativePath.withPlatformString({ cName in
         unsafe openat(rootDirectory.rawValue, cName, O_RDWR | O_CREAT | O_CLOEXEC | O_EXLOCK | O_NOFOLLOW | O_RESOLVE_BENEATH, 0o600)
+    }) {
+    case ..<0: throw Errno(rawValue: errno)
+    case let raw: FileDescriptor(rawValue: raw)
     }
-    guard raw >= 0 else { throw Errno(rawValue: errno) }
-    return FileDescriptor(rawValue: raw)
 }
 
 func isSameFile(_ descriptor: FileDescriptor, at path: FilePath) throws(Errno) -> Bool {
@@ -52,13 +53,13 @@ struct ProcessIdentity: Hashable, Sendable {
     let pid: pid_t
     let startAbsoluteTime: UInt64
 
-    init?(pid: pid_t) {
-        var usage = rusage_info_v4()
-        let rc = withUnsafeMutablePointer(to: &usage) { ptr in
-            unsafe ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { unsafe proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    static func of(_ pid: pid_t) -> Self? {
+        withUnsafeTemporaryAllocation(of: rusage_info_v4.self, capacity: 1) { usage in
+            switch unsafe usage.baseAddress!.withMemoryRebound(to: rusage_info_t?.self, capacity: 1, { unsafe proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }) {
+            case 0: unsafe Self(pid: pid, startAbsoluteTime: usage[0].ri_proc_start_abstime)
+            default: nil
+            }
         }
-        guard rc == 0 else { return nil }
-        (self.pid, self.startAbsoluteTime) = (pid, usage.ri_proc_start_abstime)
     }
 }
 ```
@@ -67,21 +68,30 @@ struct ProcessIdentity: Hashable, Sendable {
 
 ```swift
 func awaitExit(of pid: pid_t) throws(Errno) -> Int32 {
-    let queue = kqueue()
-    guard queue >= 0 else { throw Errno(rawValue: errno) }
+    switch kqueue() {
+    case ..<0: throw Errno(rawValue: errno)
+    case let queue: try exitStatus(of: pid, watchedBy: queue)
+    }
+}
+
+private func exitStatus(of pid: pid_t, watchedBy queue: Int32) throws(Errno) -> Int32 {
     defer { _ = close(queue) }
-    var change = unsafe kevent(
+    let change = unsafe kevent(
         ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_ONESHOT),
         fflags: UInt32(NOTE_EXIT) | UInt32(bitPattern: NOTE_EXITSTATUS), data: 0, udata: nil)
-    var event = unsafe kevent()
-    guard unsafe kevent(queue, &change, 1, &event, 1, nil) > 0 else { throw Errno(rawValue: errno) }
-    guard unsafe event.flags & UInt16(EV_ERROR) == 0 else { throw unsafe Errno(rawValue: Int32(event.data)) }
-    return unsafe Int32(event.data)
+    return try withUnsafeTemporaryAllocation(of: kevent.self, capacity: 1) { event throws(Errno) in
+        unsafe event.initialize(repeating: kevent())
+        return switch (withUnsafePointer(to: change) { unsafe kevent(queue, $0, 1, event.baseAddress, 1, nil) }, unsafe event[0].flags & UInt16(EV_ERROR)) {
+        case (..<1, _): throw Errno(rawValue: errno)
+        case (_, 0): unsafe Int32(event[0].data)
+        case _: throw unsafe Errno(rawValue: Int32(event[0].data))
+        }
+    }
 }
 ```
 
 - `Subprocess.run` throws on a failed launch or output past its `limit`, and a nonzero exit shows in `terminationStatus` alone
-- Cancelling a task inside `Subprocess.run` kills its child and returns a `signaled` status with no `CancellationError`, so check `Task.isCancelled`
+- Cancelling `Subprocess.run` kills its child and returns a `signaled` status with no `CancellationError`, which `Task.isCancelled` tells apart
 - `standardOutput.strings()` also splits at U+2028, which JSON text can hold, so JSON lines take `separatedBy: .unicodeScalarSequence(["\n"])`
 - Set `createSession` and `.gracefulShutDown(toProcessGroup: true, ...)` when child tools spawn grandchildren so cancellation cleans up the tree
 - `toProcessGroup: true` without `createSession` or a `processGroupID` signals the inherited group, the calling process included
@@ -98,9 +108,7 @@ func serve<Ask: Decodable & Sendable, Answer: Encodable & Sendable>(
 ) async throws {
     let messages = NWParametersBuilder.parameters { Coder(receiving: Ask.self, sending: Answer.self, using: .json) { TCP() } }
     try await NetworkListener(using: messages.localEndpoint(.unix(path: path.string))).run { connection in
-        do {
-            for try await message in connection.messages { try await connection.send(await answer(message.content)) }
-        } catch { failed(error) }
+        do { try await connection.messages.reduce(into: ()) { _, message in try await connection.send(await answer(message.content)) } } catch { failed(error) }
     }
 }
 ```
@@ -132,6 +140,6 @@ func runManagedService(config: ConfigReader, services: [any Service], logger: Lo
 - `withLogger(_:_:)` binds `Logger.current` across child tasks in place of a logger parameter, and `Task.detached` drops the binding
 - `SecretsSpecifier` names secret keys, and `AccessReporter` redacts their values in its log
 - `ReloadingFileProvider` and OTel exporters are services, so the group runs them and `SIGTERM` flushes pending spans and metrics
-- `cancelWhenGracefulShutdown` cancels work that never checks for shutdown, so a service loop ends on `SIGTERM`, while a blocking call still finishes
+- `cancelWhenGracefulShutdown` cancels work that never checks for shutdown, so a service ends on `SIGTERM`, while a blocking call still finishes
 - `CancellationError` leaving a service's `run()` fails its whole group, so `run()` catches it around `cancelWhenGracefulShutdown`
 - Child processes join a trace through `TRACEPARENT`, which an `Injector` over `[String: String]` writes to their environment and an `Extractor` reads

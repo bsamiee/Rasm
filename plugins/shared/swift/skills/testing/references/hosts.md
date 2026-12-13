@@ -29,7 +29,7 @@ Package tests host a view in a window beyond every screen, which takes events wi
     window.contentView = NSHostingView(rootView: AddButton(counter: counter))
     window.orderBack(nil)
     defer { window.close() }
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    try [NSEvent.EventType.leftMouseDown, .leftMouseUp].forEach { type in
         let click = NSEvent.mouseEvent(
             with: type, location: NSPoint(x: 40, y: 20), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
         try window.sendEvent(#require(click))

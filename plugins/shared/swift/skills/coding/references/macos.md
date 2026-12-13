@@ -14,17 +14,21 @@ func createTeamXPCListener(service: String, peerSigningID: String) throws -> XPC
 }
 
 func storeBiometricSecret(_ secret: Data, service: String, account: String, context: LAContext) throws(NSError) {
-    var cfError: Unmanaged<CFError>?
-    guard
-        let access = unsafe SecAccessControlCreateWithFlags(
-            kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.biometryCurrentSet], &cfError)
-    else { throw unsafe cfError?.takeRetainedValue() as NSError? ?? NSError(domain: NSOSStatusErrorDomain, code: Int(errSecParam)) }
+    let access = try withUnsafeTemporaryAllocation(of: Unmanaged<CFError>?.self, capacity: 1) { failure throws(NSError) in
+        unsafe failure.initialize(repeating: nil)
+        return switch unsafe SecAccessControlCreateWithFlags(kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.biometryCurrentSet], failure.baseAddress) {
+        case let access?: access
+        case nil: throw unsafe failure[0]?.takeRetainedValue() as NSError? ?? NSError(domain: NSOSStatusErrorDomain, code: Int(errSecParam))
+        }
+    }
     let query: [CFString: Any] = [
         kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account, kSecValueData: secret, kSecAttrAccessControl: access,
         kSecUseDataProtectionKeychain: true, kSecUseAuthenticationContext: context
     ]
-    let status = SecItemAdd(query as CFDictionary, nil)
-    guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+    return switch SecItemAdd(query as CFDictionary, nil) {
+    case errSecSuccess: ()
+    case let status: throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+    }
 }
 ```
 
@@ -39,15 +43,12 @@ func storeBiometricSecret(_ secret: Data, service: String, account: String, cont
 `SMAppService` registers login items, agents, and daemons embedded in an app bundle, and `AppIntents` runs `perform()` off the main actor with `@Dependency` values:
 
 ```swift
-func ensureAgentRegistered(plistName: String) throws(NSError) -> SMAppService.Status {
+func registeredAgent(plistName: String) throws(NSError) -> SMAppService.Status {
     let service = SMAppService.agent(plistName: plistName)
-    switch service.status {
-    case .notRegistered, .notFound: do { try service.register() } catch { throw error as NSError }
-    case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
-    case .enabled: break
-    @unknown default: break
+    return switch service.status {
+    case .notRegistered, .notFound: try Result { try service.register() }.mapError { $0 as NSError }.map { service.status }.get()
+    case let status: status
     }
-    return service.status
 }
 
 struct RefreshCatalogIntent: AppIntent {
@@ -58,6 +59,7 @@ struct RefreshCatalogIntent: AppIntent {
 }
 ```
 
+- `.requiresApproval` answers until a person enables the item in the Login Items pane, which `SMAppService.openSystemSettingsLoginItems()` opens
 - Declare `supportedModes: IntentModes` explicitly in place of `openAppWhenRun`, which other platforms deprecate and macOS accepts silently
 - Register `@Dependency` actors once in `AppDependencyManager.shared` at launch; attach `@Dependency` strictly to `AppIntent` or `EntityQuery`
 - Use `EntityCollection<Entity>` with `resolvedEntities()` for large stores instead of eager `[Entity]` arrays
@@ -68,14 +70,16 @@ struct RefreshCatalogIntent: AppIntent {
 `Sparkle` verifies each archive of its `SUFeedURL` feed against `SUPublicEDKey`, and `MetricManager` streams `diagnosticReports` and `metricReports`, each tagged with states its app reported under a `StateReportingDomain`:
 
 ```swift
-@MainActor final class UpdateCoordinator: NSObject, SPUUpdaterDelegate {
-    private var controller: SPUStandardUpdaterController?
-    func start() { controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil) }
+@MainActor final class ReleaseChannel: NSObject, SPUUpdaterDelegate {
     func allowedChannels(for updater: SPUUpdater) -> Set<String> { ["release"] }
 }
 
-func forwardDiagnostics(of domains: Set<StateReportingDomain>, to store: (DiagnosticReport) async -> Void) async {
-    for await report in MetricManager(enabledStateReportingDomains: domains).diagnosticReports { await store(report) }
+@MainActor func startedUpdater(channel: ReleaseChannel) -> SPUStandardUpdaterController {
+    SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: channel, userDriverDelegate: nil)
+}
+
+func diagnosticEvents<Event>(of domains: Set<StateReportingDomain>, as event: @escaping @Sendable (DiagnosticReport) -> Event) -> some AsyncSequence<Event, Never> {
+    MetricManager(enabledStateReportingDomains: domains).diagnosticReports.map(event)
 }
 ```
 

@@ -1,6 +1,6 @@
 # [CONCURRENCY]
 
-Custom executors, keyed task caches, replies matched by ID, `withTaskGroup` races, cancellation shields, continuations, priority escalation, and target isolation settings.
+Custom executors, keyed task caches, replies matched by ID, `withTaskGroup` races, cancellation shields, callback bridges, priority escalation, and target isolation settings.
 
 ## [01]-[CUSTOM_SERIAL_AND_TASK_EXECUTORS]
 
@@ -43,7 +43,11 @@ actor SharedResourceCache<Key: Hashable & Sendable, Value: Sendable, Failure: Er
             }
         inFlight[key] = (generation, entry)
         let outcome = await entry.value
-        if case .failure = outcome, inFlight[key]?.task == entry { inFlight[key] = nil }
+        inFlight[key] =
+            switch (outcome, inFlight[key]) {
+            case (.failure, let current?) where current.task == entry: nil
+            case (_, let current): current
+            }
         return try outcome.get()
     }
 }
@@ -63,19 +67,15 @@ final class Replies<ID: Hashable & Sendable, Value: Sendable, Failure: Error>: S
 
     func reply(to id: ID, ended: Failure, after send: () async throws(Failure) -> Void) async throws(Failure) -> Value {
         let (replies, reply) = AsyncStream<Result<Value, Failure>>.makeStream(bufferingPolicy: .bufferingOldest(1))
-        let isOpen = waiting.withLock { waiting in
-            waiting?[id] = reply
-            return waiting != nil
-        }
+        try (waiting.withLock { $0?[id] = reply }.map(Result<Void, Failure>.success) ?? .failure(ended)).get()
         defer { waiting.withLock { _ = $0?.removeValue(forKey: id) } }
-        guard isOpen else { throw ended }
         try await send()
         return try await (replies.first { _ in true } ?? .failure(ended)).get()
     }
 
     func resolve(_ id: ID, with outcome: Result<Value, Failure>) { waiting.withLock { $0?[id] }?.yield(outcome) }
 
-    func close() { for reply in waiting.withLock({ $0.take() ?? [:] }).values { reply.finish() } }
+    func close() { waiting.withLock { $0.take() ?? [:] }.values.forEach { $0.finish() } }
 }
 ```
 
@@ -105,7 +105,7 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 - Returning `nil` from the deadline child on cancellation guarantees a cancelled caller receives the work child's actual outcome
 - `addImmediateTask` and `addImmediateTaskUnlessCancelled` run a child to its first suspension before they return
 - `group.first(where:)` in a group closure isolated to an actor fails as a data race, so a `MainActor` default needs a `nonisolated` race function
-- Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child via `for await`
+- Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child
 
 ## [05]-[CANCELLATION_SHIELDS_AND_THROWING_TEARDOWN]
 
@@ -122,30 +122,25 @@ func withTeardown<Value: Sendable, E: Error>(body: () async throws(E) -> Value, 
 - Inside `withTaskCancellationShield`, `Task.isCancelled` reads `false` and `clock.sleep` completes normally
 - Child tasks spawned directly inside a shield begin uncancelled; `group.cancelAll()` still cancels children inside that group
 
-## [06]-[CONTINUATIONS_AND_LOCK_ISOLATION]
+## [06]-[CALLBACK_BRIDGES]
 
-Callback-based host APIs bridge into `async throws(E)` through `withContinuation(of:throwing:)`. Because `Continuation<Value, E>` is `~Copyable`, store `Optional(continuation)` in a `Mutex` so escaping or racing callbacks resume it once via `take()`:
+Callback-based host APIs bridge into `async throws(E)` through a one-element `AsyncStream`, which holds a callback arriving before the await, drops a repeated one, and ends when its task is cancelled:
 
 ```swift
 func awaitHostCallback<Value: Sendable, E: Error>(
-    errorType: E.Type = E.self, start: (@escaping @Sendable (Result<Value, E>) -> Void) -> Void, cancel: @Sendable () -> Void
+    ended: E, start: (@escaping @Sendable (Result<Value, E>) -> Void) -> Void, cancel: @escaping @Sendable () -> Void
 ) async throws(E) -> Value {
-    try await withTaskCancellationHandler(
-        operation: { () async throws(E) in
-            try await withContinuation(of: Value.self, throwing: E.self) { continuation in
-                let mailbox = Mutex<Continuation<Value, E>?>(continuation)
-                start { result in mailbox.withLock { slot in slot.take() }?.resume(with: result) }
-                if Task.isCancelled { cancel() }
-            }
-        }, onCancel: cancel)
+    let (results, sink) = AsyncStream<Result<Value, E>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    sink.onTermination = { _ in cancel() }
+    start { sink.yield($0) }
+    return try await (results.first { _ in true } ?? .failure(ended)).get()
 }
 ```
 
-- Closures refuse to consume a captured `Continuation`, so one entering `withLock` sits in a local `var` `Optional` that the body empties by `take()`
-- Delegate-based APIs hold `private let pending = Mutex<Continuation<Value, E>?>(nil)` directly on the delegate object
-- Store and register continuations before calling the asynchronous C start function so immediate synchronous callbacks never miss the slot
-- `onCancel` runs ahead of `operation` in a task already cancelled, where a host has no request to stop, so a check after `start` cancels again
-- `take()` leaves `nil`, so a late or repeated completion resumes nothing, and `cancel` can run twice
+- Delegate-based APIs hold the stream's `Continuation` as a `let` on the delegate object, which is `Sendable` and `Copyable`
+- Make the stream and set `onTermination` before calling the start function, so an immediate synchronous callback lands in its buffer
+- Awaiting the stream in a task already cancelled ends it at once, so `onTermination` cancels a host request `start` already made
+- `onTermination` runs after a completion too, so `cancel` of a finished request does nothing
 
 ## [07]-[PRIORITY_ESCALATION_AND_REGION_ISOLATION]
 
@@ -160,9 +155,12 @@ func runEscalatableWork(priorityBridge: @escaping @Sendable (TaskPriority) -> Vo
     }
 }
 
-final class MutableBuffer { var payload: [UInt8] = [] }
+final class Frame {
+    let payload: [UInt8]
+    init(payload: [UInt8]) { self.payload = payload }
+}
 
-@concurrent func processIsolated(_ buffer: sending MutableBuffer) async -> Int { buffer.payload.count }
+@concurrent func processIsolated(_ frame: sending Frame) async -> Int { frame.payload.count }
 ```
 
 - `sending` transfers a non-`Sendable` class instance when the caller performs zero reads or writes after the call

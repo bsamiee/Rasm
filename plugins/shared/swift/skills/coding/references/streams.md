@@ -12,7 +12,7 @@ Select the `AsyncSequence` primitive matching event delivery, back pressure, and
 |  [02]   | `AsyncMessage` system notifications    | `NotificationCenter.messages(of:for:bufferSize:)`    |
 |  [03]   | Producer paced by slow consumer        | `AsyncChannel` (`await send(_:)`)                    |
 |  [04]   | Stream ended by another stream's event | `merge` with that stream mapped to `nil`             |
-|  [05]   | Each request produces the next element | `AsyncStream(unfolding:onCancel:)`                  |
+|  [05]   | Each request produces the next element | `AsyncStream(unfolding:onCancel:)`                   |
 
 ```swift
 @MainActor func observeDebouncedTitles(for model: DocumentModel, clock: some Clock<Duration>) -> some AsyncSequence<String, Never> {
@@ -41,25 +41,21 @@ final class Replay<Element: Sendable>: Sendable {
         let (stream, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: .bufferingNewest(8))
         let id = UUID()
         continuation.onTermination = { [weak self] _ in self?.readers.withLock { _ = $0?.removeValue(forKey: id) } }
-        let isOpen = latest.withLock { latest in
-            if let latest { continuation.yield(latest) }
-            return readers.withLock { readers in
-                readers?[id] = continuation
-                return readers != nil
-            }
-        }
-        if !isOpen { continuation.finish() }
+        latest.withLock { latest -> Void? in
+            _ = latest.map { continuation.yield($0) }
+            return readers.withLock { $0?[id] = continuation }
+        } ?? continuation.finish()
         return stream
     }
 
     func publish(_ element: Element) {
         latest.withLock { latest in
             latest = element
-            for reader in readers.withLock({ $0 ?? [:] }).values { reader.yield(element) }
+            readers.withLock { $0 ?? [:] }.values.forEach { $0.yield(element) }
         }
     }
 
-    func finish() { for reader in readers.withLock({ $0.take() ?? [:] }).values { reader.finish() } }
+    func finish() { readers.withLock { $0.take() ?? [:] }.values.forEach { $0.finish() } }
 }
 ```
 
@@ -85,7 +81,17 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
     let (stream, continuation) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(64))
     let forwarder = Task {
         await withDiscardingTaskGroup { group in
-            for source in sources { group.addTask { for await value in source { if case .terminated = continuation.yield(value) { break } } } }
+            sources.forEach { source in
+                group.addTask {
+                    _ = await source.first {
+                        switch continuation.yield($0) {
+                        case .terminated: true
+                        case .enqueued, .dropped: false
+                        @unknown default: false
+                        }
+                    }
+                }
+            }
         }
         continuation.finish()
     }
@@ -101,30 +107,20 @@ func fanInSources<S: AsyncSequence<Int, Never> & Sendable>(_ sources: [S]) -> As
 - `makeChannel(of:backpressureStrategy: .watermark(low:high:))` gives `takeChannel()` to the consumer, which iterates `elements()`
 - Each added producer sends through `makeAdditionalSource()`, and a host callback resumes through `send(_:onProduceMore:)`
 - `share()` defaults to `.bounded(1)`, so the slowest consumer paces the source
-- `for await` over `source.share()` itself leaks its iteration task and base iterator however that loop ends, so `let shared` holds it first
-- Cancelling a last consumer waiting for an element leaks both under `.bounded`, so it ends through `break` or a finished source
+- Iterating `source.share()` in place leaks its iteration task and base iterator however that iteration ends, so `let shared` holds it first
+- Cancelling a last consumer waiting for an element leaks both under `.bounded`, so it ends through `prefix`, `first(where:)`, or a finished source
 
 ## [04]-[CONTINUOUS_OBSERVATION_AND_TOKENS]
 
-`withContinuousObservation(options:apply:)` subscribes to an `@Observable` class (`DocumentModel` with `title` and `dirty`) outside views, and its noncopyable `ObservationTracking.Token` stops tracking in `deinit`:
+`withContinuousObservation(options:apply:)` subscribes to an `@Observable` class (`DocumentModel` with `title`) outside views, and its noncopyable `ObservationTracking.Token` stops tracking in `deinit`:
 
 ```swift
-@MainActor final class DocumentObserver {
-    private var token: ObservationTracking.Token?
-
-    func startObserving(_ model: DocumentModel, onChange: @escaping @MainActor (String) -> Void) {
-        token = withContinuousObservation(options: .didSet) { [weak model] event in
-            guard let model else { return }
-            _ = (model.title, model.dirty)
-            if event.kind == .initial || event.matches(\DocumentModel.title) { onChange(model.title) }
-        }
-    }
-
-    func stop() { token = nil }
+@MainActor func observeTitle(of model: DocumentModel, onChange: @escaping @MainActor (String) -> Void) -> ObservationTracking.Token {
+    withContinuousObservation(options: .didSet) { [weak model] _ in _ = model.map { onChange($0.title) } }
 }
 ```
 
-- `ObservationTracking.Token` is `~Copyable`; assigning `nil` or replacing the stored property cancels the prior subscription
+- `ObservationTracking.Token` is `~Copyable`, and its subscription lasts until its holder drops it
 - `apply` first runs after its caller's turn with `kind` `.initial`, where `matches` answers `false` even for a write made since the subscription
 - `event.matches(\Root.property)` tells which property changed, and writes within one turn arrive as one event holding the last value
 - `Observations { ... }` (`AsyncSequence`) coalesces synchronous property writes into one emission per suspension turn
@@ -142,29 +138,30 @@ struct TypedPacketSequence<Source: AsyncIteratorProtocol<Data, E>, E: Error>: As
     func makeAsyncIterator() -> Self { self }
 
     mutating func next(isolation actor: isolated (any Actor)?) async throws(E) -> Int? {
-        guard let frame = try await source.next(isolation: actor) else { return nil }
-        guard frame.count >= 4 else { throw truncatedError }
-        return frame.count
+        switch try await source.next(isolation: actor) {
+        case let frame? where frame.count >= 4: frame.count
+        case .some: throw truncatedError
+        case nil: nil
+        }
     }
 }
 ```
 
-Protocol acknowledgements read `next(isolation: #isolation)` directly on an `AsyncIterator` inside `for await` so non-`Sendable` closures and iterators stay on caller isolation without crossing `@concurrent` `AsyncSequence` predicates:
+Protocol acknowledgements read `next(isolation: #isolation)` directly on an `AsyncIterator` the chunk predicate captures, so each ack answers its own chunk and the iterator stays on caller isolation:
 
 ```swift
 func transfer(chunks: some AsyncSequence<[UInt8], Never>, acks: some AsyncSequence<Bool, Never>, send: ([UInt8]) async -> Void) async -> Bool {
     var ackIterator = acks.makeAsyncIterator()
-    for await chunk in chunks {
+    return await chunks.allSatisfy { chunk in
         await send(chunk)
-        guard (await ackIterator.next(isolation: #isolation)) == true else { return false }
+        return await ackIterator.next(isolation: #isolation) == true
     }
-    return true
 }
 ```
 
 - `reduce`, `first(where:)`, `contains(where:)`, and `allSatisfy(_:)` rethrow a stream's `Failure` as `any Error`
-- Those members over a stream failing with `E` crash the compiler inside `throws(E)`, `try?`, and a plain `do`-`catch`, so `for try await` reads it
-- For a sendable stream consumed by an actor, `await events.reduce(into: ()) { @Sendable _, event in await self.apply(event) }` awaits each actor-owned update
+- Those members over a stream failing with `E` crash compilers under `throws(E)`, `try?`, or a plain `do`-`catch`, and compile under untyped `throws`
+- Actors consume a sendable stream through `await events.reduce(into: ()) { @Sendable _, event in await self.apply(event) }`, one update per element
 - `prefix(while:)` over a failing stream is itself a throwing call and crashes in those places, while its elements keep `Failure`
 - `map`, `filter`, `compactMap`, and `drop(while:)` keep `Failure` under a closure that never throws, and widen it to `any Error` under one that does
 - Subscribing to `acks` before calling `send` prevents missing fast synchronous or cross-task replies

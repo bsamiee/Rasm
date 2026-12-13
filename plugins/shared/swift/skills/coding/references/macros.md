@@ -22,8 +22,7 @@
 ```swift
 struct StringifyExpressionMacro: ExpressionMacro {
     static func expansion(of node: some FreestandingMacroExpansionSyntax, in context: some MacroExpansionContext) -> ExprSyntax {
-        guard let argument = node.arguments.first?.expression else { return "()" }
-        return "(\(argument), \(literal: argument.trimmedDescription))"
+        node.arguments.first.map { argument -> ExprSyntax in "(\(argument.expression), \(literal: argument.expression.trimmedDescription))" } ?? "()"
     }
 }
 
@@ -55,14 +54,17 @@ extension MacroExpansionContext {
     func require<Target: DeclSyntaxProtocol>(
         _: Target.Type, _ declaration: some DeclGroupSyntax, at node: AttributeSyntax, or issue: MacroIssue
     ) -> Target? {
-        let target = declaration.as(Target.self)
-        if target == nil { diagnose(Diagnostic(node: node, message: issue)) }
-        return target
+        declaration.as(Target.self) ?? rejected(node, issue)
+    }
+
+    func rejected<Target>(_ node: AttributeSyntax, _ issue: MacroIssue) -> Target? {
+        diagnose(Diagnostic(node: node, message: issue))
+        return nil
     }
 }
 ```
 
-- Return `[]` right after `context.diagnose(...)` on fatal input errors so Swift suppresses cascading errors in partial expansions
+- Fatal input errors expand to `[]` beside their `context.diagnose(...)`, so Swift suppresses cascading errors from a partial expansion
 - Attach `FixIt(message:changes:)` using `FixIt.Change.replace(oldNode:newNode:)` for mechanical corrections (a missing access modifier)
 - Generate collision-free temporary bindings via `context.makeUniqueName("value")` when expanding inside user functions or bodies
 - `context.lexicalContext` holds each enclosing declaration without its members, so an expansion reads an outer `@MainActor` or generic clause there
@@ -85,9 +87,10 @@ struct CaseLabelMacro: MemberMacro {
         of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        guard let target = context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum) else { return [] }
-        let arms = target.elements.map { "case .\($0.name.text): \"\($0.name.identifier?.name ?? $0.name.text)\"" }
-        return ["\(target.access)var caseLabel: String { switch self { \(raw: arms.joined(separator: "\n")) } }"]
+        context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum).map { target -> [DeclSyntax] in
+            let arms = target.elements.map { "case .\($0.name.text): \"\($0.name.identifier?.name ?? $0.name.text)\"" }
+            return ["\(target.access)var caseLabel: String { switch self { \(raw: arms.joined(separator: "\n")) } }"]
+        } ?? []
     }
 }
 ```
@@ -105,16 +108,18 @@ struct TaggedEncodableMacro: ExtensionMacro {
         of node: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol,
         conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
     ) throws -> [ExtensionDeclSyntax] {
-        guard let target = context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum), !protocols.isEmpty else { return [] }
-        let conformance: DeclSyntax = """
-            extension \(type.trimmed): Encodable {
-                \(target.access)func encode(to encoder: any Encoder) throws {
-                    var container = encoder.container(keyedBy: TagKey.self)
-                    switch self { \(raw: target.elements.map(arm).joined(separator: "\n")) }
-                }
+        try context.require(EnumDeclSyntax.self, declaration, at: node, or: .expectedEnum).map { target in
+            try protocols.map { conformance in
+                try ExtensionDeclSyntax("""
+                    extension \(type.trimmed): \(conformance.trimmed) {
+                        \(target.access)func encode(to encoder: any Encoder) throws {
+                            var container = encoder.container(keyedBy: TagKey.self)
+                            switch self { \(raw: target.elements.map(arm).joined(separator: "\n")) }
+                        }
+                    }
+                    """)
             }
-            """
-        return [conformance.cast(ExtensionDeclSyntax.self)]
+        } ?? []
     }
 
     private static func arm(_ element: EnumCaseElementSyntax) -> String {
@@ -146,11 +151,12 @@ struct StoredFieldsMacro: MemberMacro {
         of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
-        guard let target = context.require(StructDeclSyntax.self, declaration, at: node, or: .expectedStruct) else { return [] }
-        let names = target.memberBlock.members.compactMap { $0.decl.as(VariableDeclSyntax.self) }.filter {
-            !$0.modifiers.contains { $0.name.tokenKind == .keyword(.static) }
-        }.flatMap(\.bindings).filter(isStored).compactMap { $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.identifier?.name }
-        return ["\(target.access)static let storedFields: [String] = \(literal: names)"]
+        context.require(StructDeclSyntax.self, declaration, at: node, or: .expectedStruct).map { target -> [DeclSyntax] in
+            let names = target.memberBlock.members.compactMap { $0.decl.as(VariableDeclSyntax.self) }.filter {
+                !$0.modifiers.contains { $0.name.tokenKind == .keyword(.static) }
+            }.flatMap(\.bindings).filter(isStored).compactMap { $0.pattern.as(IdentifierPatternSyntax.self)?.identifier.identifier?.name }
+            return ["\(target.access)static let storedFields: [String] = \(literal: names)"]
+        } ?? []
     }
 
     private static func isStored(_ binding: PatternBindingSyntax) -> Bool {

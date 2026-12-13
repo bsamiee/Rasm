@@ -1,6 +1,6 @@
 # [GENERATED]
 
-`PropertyBased` draws inputs inside a Swift Testing test, shrinks a failing one, and prints a seed replaying it. Property checks join written rows where one sentence states a rule every output keeps, and rows stay for each limit a specification names. Snippets test placeholder code: `merged` joins overlapping ranges, and `Ring` is a fixed-capacity queue dropping its oldest element.
+`PropertyBased` draws inputs inside a Swift Testing test, shrinks a failing one, and prints a seed replaying it. Property checks join written rows where one sentence states a rule every output keeps, and rows stay for each limit a specification names. Snippets test example code: `merged` joins overlapping ranges, and `Ring` is a fixed-capacity queue value dropping its oldest element, with `pushing(_:)`, `popped()` answering its first element and the rest, and `elements`.
 
 ## [01]-[PROPERTIES]
 
@@ -76,16 +76,14 @@ enum Step: Sendable { case push(Int), pop }
 @Test func ringMatchesAnArray() async {
     let steps = Gen.frequency((2, Gen.int(in: 0...9).map(Step.push)), (1, Gen.always(Step.pop))).array(of: 0...40)
     await propertyCheck(input: steps) { steps in
-        var ring = Ring<Int>(capacity: 3), model: [Int] = []
-        for step in steps {
+        let states = steps.reductions((ring: Ring<Int>(capacity: 3), model: [Int]())) { state, step in
             switch step {
-            case .push(let value):
-                ring.push(value)
-                model = (model + [value]).suffix(3)
-            case .pop: #expect(ring.pop() == (model.isEmpty ? nil : model.removeFirst()))
+            case .push(let value): (state.ring.pushing(value), Array((state.model + [value]).suffix(3)))
+            case .pop: (state.ring.popped().rest, Array(state.model.dropFirst()))
             }
-            #expect(ring.elements == model)
         }
+        #expect(states.map(\.ring.elements) == states.map(\.model))
+        #expect(states.map { $0.ring.popped().first } == states.map(\.model.first))
     }
 }
 ```

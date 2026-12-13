@@ -1,6 +1,6 @@
 # [PERFORMANCE]
 
-Counts of work (comparisons, allocations, instructions) decide a regression on any machine, and time decides one only on a machine left alone. Snippets test placeholder code: `firstIndex(below:where:)` is a binary search, and `distinct` drops repeated values.
+Counts of work (comparisons, allocations, instructions) decide a regression on any machine, and time decides one only on a machine left alone. Snippets test example code: `firstIndex(below:where:)` is a binary search, and `distinct` drops repeated values.
 
 ## [01]-[COUNTS]
 
@@ -8,13 +8,13 @@ Functions taking a closure let an ordinary test count its calls and hold an algo
 
 ```swift
 @Test(arguments: [1, 1_000, 1_000_000]) func searchProbesOncePerHalving(count: Int) {
-    var probes = 0
+    let probes = Atomic(0)
     let index = firstIndex(below: count) {
-        probes += 1
+        probes.wrappingAdd(1, ordering: .relaxed)
         return $0 < count / 3
     }
     #expect(index == count / 3)
-    #expect(probes <= Int.bitWidth - count.leadingZeroBitCount)
+    #expect(probes.load(ordering: .relaxed) <= Int.bitWidth - count.leadingZeroBitCount)
 }
 ```
 
@@ -31,9 +31,9 @@ Functions taking a closure let an ordinary test count its calls and hold an algo
 let benchmarks: @Sendable () -> Void = {
     let thresholds: [BenchmarkMetric: BenchmarkThresholds] = [.instructions: .init(relative: [.p90: 2]), .mallocCountTotal: .strict]
     let configuration = Benchmark.Configuration(metrics: [.instructions, .mallocCountTotal], scalingFactor: .kilo, thresholds: thresholds)
-    for count in [1_000, 2_000, 4_000] {
+    [1_000, 2_000, 4_000].forEach { count in
         Benchmark("distinct-\(count)", configuration: configuration) { benchmark, values in
-            for _ in benchmark.scaledIterations { blackHole(distinct(values)) }
+            benchmark.scaledIterations.forEach { _ in blackHole(distinct(values)) }
         } setup: {
             (0..<count).map { $0 % 97 }
         }
@@ -48,7 +48,7 @@ swift package benchmark thresholds check
 
 - `setup:` runs outside the measurement and passes its value in, so a benchmark measures no input construction
 - `blackHole` keeps a result alive, and work with an unused result is optimized away
-- Sizes doubling in one loop show growth: instructions doubling are linear, and quadrupling are quadratic
+- Sizes doubling across one set of benchmarks show growth: instructions doubling are linear, and quadrupling are quadratic
 - `.scaledIterations` repeats work shorter than the cost of one measurement, and reported values are per `scalingFactor` block
 - `thresholds update` stores each `.p90` value of each metric, and `check` applies the tolerance of the code's `thresholds:` to it
 - `check` exits 1 for a regression and for an improvement past its tolerance, so a faster change updates its thresholds in the same commit
