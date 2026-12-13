@@ -1,104 +1,62 @@
-import { color } from '@csstools/css-color-parser';
-import { type ComponentValue, isTokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenDimension, isTokenIdent, isTokenNumeric, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Record, Schema } from 'effect';
+import { isTokenNode, type TokenNode } from '@csstools/css-parser-algorithms';
+import { isTokenDimension, isTokenNumeric, isTokenPercentage } from '@csstools/css-tokenizer';
+import { Array, Option, Record } from 'effect';
 import { type AtRule, type Declaration, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
-import { Values } from '#/ast/values';
-import { defineRule } from '#/define';
+import { Value } from '#/ast/value';
+import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEPENDENT_UNIT = /^(?:r?(?:em|ex|cap|ch|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/iu;
 const PERCENTAGE_SYNTAX = /<(?:length-)?percentage>/iu;
-const KEYFRAMES_VENDOR_PREFIX = /^-[a-z]+-(?=keyframes$)/u;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const shiftSpan = (offset: number, span: { readonly start: number; readonly end: number }) => ({ start: offset + span.start, end: offset + span.end });
-
-const untypedRangeFindings = (node: AtRule | Declaration, { nodes, offset, context, isTyped }: { readonly nodes: readonly ComponentValue[]; readonly offset: number; readonly context: string; readonly isTyped: (prop: string) => boolean }) =>
-    Values.styleReads(nodes, { rangeOnly: true, includeGuarded: true }).flatMap((ref) => (isTyped(ref.name) ? [] : [{ node, message: 'untyped' as const, args: [ref.name, context] as const, span: shiftSpan(offset, ref) }]));
-
-const AT_RULE_HANDLERS: Record.ReadonlyRecord<
-    string,
-    (
-        atRule: AtRule,
-        ctx: { readonly resolved: ReturnType<typeof Sheet.resolve>; readonly isTyped: (prop: string) => boolean },
-    ) => readonly { readonly node: AtRule | Declaration; readonly message: 'untyped' | 'dependentInitialValue'; readonly args: readonly [string, string]; readonly span: { readonly start: number; readonly end: number } }[]
-> = {
-    property: (atRule, { resolved }) =>
-        Option.match(
-            Option.gen(function* () {
-                const propName = yield* Sheet.propertyName(atRule);
-                const registration = yield* resolved.getTypedProperty(propName).pipe(Option.filter(({ isTyped }) => isTyped));
-                const initialDecl = yield* Array.findFirst(Sheet.ruleDeclarations(atRule), (decl) => decl.prop.toLowerCase() === 'initial-value');
-                return { propName, allowsPercentage: Option.exists(registration.syntax, (text) => PERCENTAGE_SYNTAX.test(text)), initialDecl };
-            }),
-            {
-                onNone: () => [],
-                onSome: ({ propName, allowsPercentage, initialDecl }) =>
-                    Values.collect<{ readonly token: string; readonly start: number; readonly end: number }>(Values.parseDecl(initialDecl), (node) =>
-                        Values.matchNode(node, {
-                            onFunction: (fn) => (fn.getName().toLowerCase() === 'var' ? { emit: [{ token: fn.toString(), ...Values.span(fn) }], recurse: false } : {}),
-                            onToken: (token) => ((isTokenDimension(token.value) && DEPENDENT_UNIT.test(token.value[4].unit)) || (isTokenPercentage(token.value) && !allowsPercentage) ? { emit: [{ token: token.value[1], ...Values.span(token) }], recurse: false } : {}),
-                            onOther: () => ({}),
-                        }),
-                    ).map((hit) => ({ node: initialDecl, message: 'dependentInitialValue' as const, args: [hit.token, propName] as const, span: shiftSpan(Values.declarationOffset(initialDecl), hit) })),
-            },
-        ),
-    container: (atRule, { isTyped }) =>
-        atRule.params.toLowerCase().includes('style(') && (atRule.params.includes('<') || atRule.params.includes('>')) ? untypedRangeFindings(atRule, { nodes: Values.parseParams(atRule), offset: Values.atRuleParamOffset(atRule), context: '@container style() range query', isTyped }) : [],
-    keyframes: (atRule, { isTyped }) => {
-        const customDecls = (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule).flatMap((stop) => Sheet.ruleDeclarations(stop).filter((decl) => decl.prop.startsWith('--')));
-        return Record.toEntries(Array.groupBy(customDecls, (decl) => decl.prop)).flatMap(([prop, decls]) => {
-            const [first] = decls;
-            return !isTyped(prop) && decls.length >= 2 && new Set(decls.map((decl) => decl.value.trim())).size >= 2 && decls.some((decl) => Values.parseDecl(decl).some((item) => color(item) !== false || (isTokenNode(item) && isTokenNumeric(item.value))))
-                ? [{ node: first, message: 'untyped' as const, args: [prop, '@keyframes'] as const, span: { start: 0, end: prop.length } }]
-                : [];
-        });
-    },
-};
+const STYLE_RANGE = /style\(.*[<>]/isu;
+const TRANSITION = /^transition(?:-property)?$/iu;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const requireTypedProperty = defineRule({
-    name: 'rasm/require-typed-property',
+const requireTypedProperty = LintRule.make({
+    name: 'require-typed-property',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/@property',
     messages: {
         untyped: (prop: string, context: string) => `Custom property "${prop}" used in ${context} requires a typed @property registration (syntax !== "*")`,
         dependentInitialValue: (token: string, prop: string) => `Invalid @property "${prop}" initial-value "${token}": must be computationally independent`,
     },
-    meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/@property' },
-    primary: Schema.Literal(true),
-    secondary: { registeredProperties: Values.PatternSchema.pipe(Schema.Array, Schema.optionalKey) },
-    prepare: (_primary, secondary) => ({ isExternallyRegistered: Values.compileMatcher(secondary.registeredProperties ?? []) }),
-    check: ({ root, result, config }) => {
-        const sheet = Sheet.index(root);
-        const resolved = Sheet.resolve(root, result.stylelint.referenceRoots);
-        const isTyped = (prop: string): boolean => config.isExternallyRegistered(prop) || Option.exists(resolved.getTypedProperty(prop), ({ isTyped: typed }) => typed);
-
+    options: { registeredProperties: LintRule.Patterns },
+    compile: (options) => options,
+    check: ({ sheet, resolved, options }) => {
+        const isTyped = (name: string): boolean => options.registeredProperties(name) || Option.exists(resolved.registration(name), ({ typed }) => typed);
+        const untyped =
+            (node: AtRule | Declaration, context: string) =>
+            ({ name, span }: ReturnType<typeof Value.reads>[number]) =>
+                isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, context] as const, span: Value.at(node, span) }];
         return [
-            ...sheet.atRules.flatMap((atRule) => AT_RULE_HANDLERS[atRule.name.toLowerCase().replace(KEYFRAMES_VENDOR_PREFIX, '')]?.(atRule, { resolved, isTyped }) ?? []),
-            ...sheet.declarations.flatMap((declaration) => {
-                const hasStyleRange = declaration.value.toLowerCase().includes('style(') && (declaration.value.includes('<') || declaration.value.includes('>'));
-                const lower = declaration.prop.toLowerCase();
-                const isTransition = (lower === 'transition' || lower === 'transition-property') && declaration.value.includes('--');
-                const offset = hasStyleRange || isTransition ? Values.declarationOffset(declaration) : 0;
-                const hasRuleDiscrete = isTransition && declaration.parent !== undefined && 'nodes' in declaration.parent && Values.hasAllowDiscrete(Sheet.ruleDeclarations(declaration.parent));
-                const parsed = hasStyleRange || (isTransition && !hasRuleDiscrete) ? Values.parseDecl(declaration) : [];
-                return [
-                    ...(hasStyleRange ? untypedRangeFindings(declaration, { nodes: parsed, offset, context: 'style() range query', isTyped }) : []),
-                    ...(isTransition && !hasRuleDiscrete
-                        ? Values.splitComma(parsed).flatMap((group) =>
-                              group.some((item) => isTokenNode(item) && isTokenIdent(item.value) && item.value[4].value.toLowerCase() === 'allow-discrete')
-                                  ? []
-                                  : group.flatMap((item) =>
-                                        isTokenNode(item) && isTokenIdent(item.value) && item.value[4].value.startsWith('--') && !isTyped(item.value[4].value) ? [{ node: declaration, message: 'untyped' as const, args: [item.value[4].value, declaration.prop] as const, span: shiftSpan(offset, Values.span(item)) }] : [],
-                                    ),
-                          )
-                        : []),
-                ];
-            }),
+            ...Array.fromIterable(sheet.registry.registered.values()).flatMap(({ name, syntax, initialValue, typed }) =>
+                (typed ? Option.toArray(initialValue) : []).flatMap((decl) =>
+                    Value.collect<TokenNode>(Value.of(decl), (item) =>
+                        Value.match(item, {
+                            onFunction: (fn) => ({ recurse: !Value.isCall('var')(fn) }),
+                            onToken: (token) => ((isTokenDimension(token.value) && DEPENDENT_UNIT.test(token.value[4].unit)) || (isTokenPercentage(token.value) && !Option.exists(syntax, (text) => PERCENTAGE_SYNTAX.test(text))) ? { emit: [token] } : {}),
+                            onOther: () => ({}),
+                        }),
+                    ).map((token) => ({ node: decl, message: 'dependentInitialValue' as const, args: [token.value[1], name] as const, span: Value.at(decl, Value.span(token)) })),
+                ),
+            ),
+            ...[
+                ...sheet.declarations.filter((decl) => STYLE_RANGE.test(decl.value)).map((node) => ({ node, context: 'style() range query' })),
+                ...sheet.atRules.filter((atRule) => Sheet.at('container')(atRule) && STYLE_RANGE.test(atRule.params)).map((node) => ({ node, context: '@container style() range query' })),
+            ].flatMap(({ node, context }) => Value.reads(Value.of(node), { kind: 'style', rangeOnly: true, guarded: true }).flatMap(untyped(node, context))),
+            ...sheet.declarations
+                .filter((decl) => TRANSITION.test(decl.prop) && decl.value.includes('--') && !(decl.parent !== undefined && Sheet.declarations(decl.parent).some((sibling) => sibling.prop.toLowerCase() === 'transition-behavior' && Value.idents(sibling).has('allow-discrete'))))
+                .flatMap((decl) => Value.split(Value.of(decl), 'comma').flatMap((group) => (group.some((item) => Option.exists(Value.ident(item), (name) => name === 'allow-discrete')) ? [] : Array.getSomes(group.map(Value.dashed)).flatMap(untyped(decl, decl.prop))))),
+            ...sheet.atRules
+                .filter(Sheet.isKeyframes)
+                .flatMap((atRule) => Record.values(Array.groupBy((atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule).flatMap((stop) => Sheet.declarations(stop).filter((decl) => decl.prop.startsWith('--'))), (decl) => decl.prop)))
+                .flatMap((decls) =>
+                    !isTyped(decls[0].prop) && new Set(decls.map((decl) => decl.value.trim())).size >= 2 && decls.some((decl) => Value.of(decl).some((item) => Option.isSome(Value.color(item)) || (isTokenNode(item) && isTokenNumeric(item.value))))
+                        ? [{ node: decls[0], message: 'untyped' as const, args: [decls[0].prop, '@keyframes'] as const, span: { start: 0, end: decls[0].prop.length } }]
+                        : [],
+                ),
         ];
     },
 });

@@ -26,6 +26,7 @@ testRule({
         { description: 'var() used for duration is not a transitioned property', code: '.a { transition: opacity var(--dur); }' },
         { description: 'externally registered property', code: '.a { transition: --js-registered 200ms; }' },
         { description: 'percentage initial-value allowed for <percentage>', code: '@property --ratio { syntax: "<percentage>"; inherits: false; initial-value: 50%; }' },
+        { description: 'var() initial-value and its fallback belong to projectwallace/no-invalid-property-registration', code: '@property --gap { syntax: "<length>"; inherits: false; initial-value: var(--space, 1em); }' },
     ],
     reject: [
         {

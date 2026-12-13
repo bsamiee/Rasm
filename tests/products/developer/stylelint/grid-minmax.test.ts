@@ -83,6 +83,7 @@ testRule({
         {
             description: 'unbounded fixed minimum inside auto-fill repeat',
             code: '.grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }',
+            fixed: '.grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }',
             message: `Unexpected fixed minimum in "minmax(240px, 1fr)" inside auto-fill/auto-fit repeat(). Wrap minimum in min(100%, ...) to prevent narrow-container overflow (${RULE_NAME})`,
             line: 1,
             column: 50,
@@ -92,6 +93,7 @@ testRule({
         {
             description: 'unbounded fixed minimum inside auto-fit repeat',
             code: '.grid { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }',
+            fixed: '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }',
             message: `Unexpected fixed minimum in "minmax(20rem, 1fr)" inside auto-fill/auto-fit repeat(). Wrap minimum in min(100%, ...) to prevent narrow-container overflow (${RULE_NAME})`,
             line: 1,
             column: 49,

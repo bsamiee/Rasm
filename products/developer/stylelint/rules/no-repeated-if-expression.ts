@@ -1,62 +1,44 @@
-import { ComponentValueType, isFunctionNode } from '@csstools/css-parser-algorithms';
-import { Schema } from 'effect';
-import { type Declaration, Rule } from 'postcss';
-import { Sheet } from '#/ast/sheet';
-import { Values } from '#/ast/values';
-import { defineRule } from '#/define';
+import type { ComponentValue } from '@csstools/css-parser-algorithms';
+import { Array, Effect, Function, Option, Schema } from 'effect';
+import type { Declaration } from 'postcss';
+import { Value } from '#/ast/value';
+import { LintRule } from '#/lint-rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const IF_HINT = /if\(/iu;
-const WHITESPACE = /\s+/gu;
+const isFallback = (condition: readonly ComponentValue[]): boolean =>
+    Array.match(Value.significant(condition), {
+        onEmpty: Function.constTrue,
+        onNonEmpty: ([head, ...rest]) => rest.length === 0 && Option.exists(Value.ident(head), (name) => name === 'else'),
+    });
+
+const conditions = (decl: Declaration): ReadonlySet<string> =>
+    new Set(
+        Value.collect(Value.of(decl), (node) => (Value.isCall('if')(node) ? { emit: Value.branches(node) } : {}))
+            .filter(({ condition }) => !isFallback(condition))
+            .map(({ condition }) => Value.text(condition)),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noRepeatedIfExpression = defineRule({
-    name: 'rasm/no-repeated-if-expression',
+const noRepeatedIfExpression = LintRule.make({
+    name: 'no-repeated-if-expression',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/if',
     messages: {
         rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} declarations in the same rule; consolidate into a single @media block or toggled custom property`,
     },
-    meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/if' },
-    primary: Schema.Literal(true),
-    secondary: {
-        threshold: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(2))),
+    options: {
+        threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     },
-    prepare: (_primary, secondary) => ({ threshold: secondary.threshold ?? 3 }),
-    check: ({ root, config }) => {
-        const hits = Sheet.index(root)
-            .declarations.filter((decl): decl is Declaration & { readonly parent: Rule } => decl.parent instanceof Rule && IF_HINT.test(decl.value))
-            .flatMap((decl) => {
-                const ifNodes = Values.collect(Values.parseDecl(decl), (node) => (isFunctionNode(node) && node.getName().toLowerCase() === 'if' ? { emit: [node] } : {}));
-                const conditions = new Set(
-                    ifNodes
-                        .flatMap(Values.ifClauses)
-                        .map(({ condition }) =>
-                            condition
-                                .filter((part) => part.type !== ComponentValueType.Comment)
-                                .map((part) => part.toString())
-                                .join('')
-                                .replaceAll(WHITESPACE, ' ')
-                                .trim(),
-                        )
-                        .filter((text) => text.length > 0 && text.toLowerCase() !== 'else'),
-                );
-                return [...conditions].map((condition) => ({ rule: decl.parent, condition, decl }));
-            });
-
-        return Map.groupBy(hits, ({ rule }) => rule)
+    compile: ({ threshold }) => threshold,
+    check: ({ sheet, options: threshold }) =>
+        Map.groupBy(sheet.declarations, (decl) => decl.parent)
             .values()
-            .filter((ruleHits) => ruleHits.length >= config.threshold)
-            .flatMap((ruleHits) =>
-                Map.groupBy(ruleHits, ({ condition }) => condition)
-                    .entries()
-                    .flatMap(([condition, group]) => {
-                        const [first] = group;
-                        return group.length >= config.threshold && first !== undefined ? [{ node: first.decl, message: 'rejected' as const, args: [group.length, condition] as const }] : [];
-                    }),
-            )
-            .toArray();
-    },
+            .flatMap((block) =>
+                Object.entries(Array.groupBy(block.flatMap((decl) => [...conditions(decl)].map((condition) => ({ condition, decl }))), ({ condition }) => condition))
+                    .filter(([, uses]) => uses.length >= threshold)
+                    .map(([condition, uses]) => ({ node: Array.headNonEmpty(uses).decl, message: 'rejected' as const, args: [uses.length, condition] as const })),
+            ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-stylelint",
     "private": true,
-    "description": "Stylelint 18 rule, preset, and theme reference loader test suites",
+    "description": "Stylelint 18 rule, config, and theme reference loader test suites",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

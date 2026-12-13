@@ -1,90 +1,103 @@
-import { color, SyntaxFlag } from '@csstools/css-color-parser';
-import { type ComponentValue, type FunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
-import { isTokenIdent } from '@csstools/css-tokenizer';
-import { Option, type Record, Schema, UndefinedOr } from 'effect';
-import { AtRule } from 'postcss';
+import { type ComponentValue, type FunctionNode, isFunctionNode, type TokenNode } from '@csstools/css-parser-algorithms';
+import { isTokenNumeric } from '@csstools/css-tokenizer';
+import { Array, Effect, Option, type Record, Schema } from 'effect';
+import type { PostcssResult } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
-import { Values } from '#/ast/values';
-import { defineRule } from '#/define';
+import { Value } from '#/ast/value';
+import { LintRule } from '#/lint-rule';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Kind = ReturnType<typeof Value.colorKind>;
+type Verdict = 'report' | 'descend' | 'allow';
+type Scope = { readonly result: PostcssResult; readonly colors: boolean; readonly types: readonly string[]; readonly allowRelativeColors: boolean; readonly ignored: ReadonlySet<string> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EASING_FUNCTIONS = new Set(['cubic-bezier', 'linear', 'steps']);
+const CORE_RULE = 'value-type-custom-property-required-list';
+const COLOR = 'color';
+const ORIGIN = 'from';
+const GRADIENT = /gradient$/iu;
+const PARTS: Record.ReadonlyRecord<string, (fn: FunctionNode) => readonly (readonly ComponentValue[])[]> = {
+    url: () => [],
+    attr: () => [],
+    var: (fn) => Value.args(fn).slice(1),
+    if: (fn) => Value.branches(fn).map(({ value }) => value),
+};
+const VERDICTS: { readonly [K in Kind]: (scope: Scope) => Verdict } = {
+    combinator: () => 'descend',
+    relative: ({ allowRelativeColors }) => (allowRelativeColors ? 'descend' : 'report'),
+    hex: () => 'report',
+    named: () => 'report',
+    keyword: () => 'allow',
+    literal: () => 'report',
+};
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const decodeCore = Schema.decodeUnknownOption(Schema.Struct({ rules: Schema.Struct({ [CORE_RULE]: Schema.TupleWithRest(Schema.Tuple([Schema.ArrayEnsure(Schema.String)]), [Schema.Unknown]) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const FN_HANDLERS: Record.ReadonlyRecord<string, (fn: FunctionNode, options: { readonly allowRelativeColors: boolean; readonly ignoreHex: boolean; readonly ignoreNamed: boolean }, lexer: ReturnType<typeof Values.lexer>) => readonly { readonly text: string; readonly start: number; readonly end: number }[]> = {
-    url: () => [],
-    attr: () => [],
-    if: (fn, options, lexer) => Values.ifClauses(fn).flatMap(({ value }) => findRawLiterals(value, options, lexer)),
-    var: (fn, options, lexer) => Values.args(fn).flatMap((fallback, index) => (index > 0 ? findRawLiterals(fallback, options, lexer) : [])),
-    'light-dark': (fn, options, lexer) => findRawLiterals(fn.value, options, lexer),
-};
+const kind = (node: FunctionNode | TokenNode): Option.Option<Kind> =>
+    Value.color(node).pipe(
+        Option.map(Value.colorKind),
+        Option.orElse(() =>
+            isFunctionNode(node) &&
+            !GRADIENT.test(node.getName()) &&
+            Array.head(Value.significant(node.value)).pipe(
+                Option.flatMap(Value.ident),
+                Option.exists((name) => name === ORIGIN),
+            )
+                ? Option.some('relative' as const)
+                : Option.none(),
+        ),
+    );
 
-const findRawLiterals = (nodes: readonly ComponentValue[], options: { readonly allowRelativeColors: boolean; readonly ignoreHex: boolean; readonly ignoreNamed: boolean }, lexer: ReturnType<typeof Values.lexer>): readonly { readonly text: string; readonly start: number; readonly end: number }[] =>
+const verdict = (node: FunctionNode | TokenNode, scope: Scope): Verdict =>
+    (scope.colors ? kind(node) : Option.none()).pipe(
+        Option.map((found): Verdict => (scope.ignored.has(found) ? 'allow' : VERDICTS[found](scope))),
+        Option.getOrElse((): Verdict => ((isFunctionNode(node) || isTokenNumeric(node.value)) && scope.types.some((type) => Value.matches(scope.result, type, [node])) ? 'report' : 'descend')),
+    );
+
+const literals = (nodes: readonly ComponentValue[], scope: Scope): readonly ComponentValue[] =>
     nodes.flatMap((node) =>
-        Values.matchNode(node, {
-            onFunction: (fn) => {
-                const name = fn.getName().toLowerCase();
-                return UndefinedOr.match(FN_HANDLERS[name], {
-                    onDefined: (handle) => handle(fn, options, lexer),
-                    onUndefined: () => {
-                        const parsedColor = color(fn);
-                        const isCombinator = parsedColor !== false && (parsedColor.syntaxFlags.has(SyntaxFlag.ColorMix) || parsedColor.syntaxFlags.has(SyntaxFlag.ColorMixVariadic) || parsedColor.syntaxFlags.has(SyntaxFlag.ContrastColor));
-                        const firstNonWs = fn.value.find((item) => !isWhiteSpaceOrCommentNode(item));
-                        const hasFromOrigin = parsedColor === false && firstNonWs !== undefined && isTokenNode(firstNonWs) && isTokenIdent(firstNonWs.value) && firstNonWs.value[4].value.toLowerCase() === 'from';
-                        const isRelative = parsedColor === false ? hasFromOrigin && !name.includes('gradient') : parsedColor.syntaxFlags.has(SyntaxFlag.RelativeColorSyntax) || parsedColor.syntaxFlags.has(SyntaxFlag.RelativeAlphaSyntax);
-                        const matchesType = (type: string) => Option.exists(lexer, (entry) => entry.matchType(type, fn.toString()).error === null);
-                        const isFallbackLiteral = parsedColor === false && !isRelative && (EASING_FUNCTIONS.has(name) || matchesType('easing-function') || (name !== 'color-mix' && name !== 'contrast-color' && matchesType('color')));
-                        const emitLiteral = parsedColor === false ? (isRelative && !options.allowRelativeColors) || isFallbackLiteral : !isCombinator && (!isRelative || !options.allowRelativeColors);
-                        return emitLiteral ? [{ text: fn.toString(), ...Values.span(fn) }] : findRawLiterals(fn.value, options, lexer);
-                    },
-                });
-            },
-            onBlock: (block) => findRawLiterals(block.value, options, lexer),
-            onToken: (token) => {
-                const parsedColor = color(token);
-                const rejected = parsedColor !== false && !(parsedColor.syntaxFlags.has(SyntaxFlag.ColorKeyword) && !parsedColor.syntaxFlags.has(SyntaxFlag.NamedColor)) && !(parsedColor.syntaxFlags.has(SyntaxFlag.Hex) && options.ignoreHex) && !(parsedColor.syntaxFlags.has(SyntaxFlag.NamedColor) && options.ignoreNamed);
-                return rejected ? [{ text: token.toString(), ...Values.span(token) }] : [];
-            },
-            onOther: () => [],
+        Value.match<readonly ComponentValue[]>(node, {
+            onFunction: (fn) => PARTS[fn.getName().toLowerCase()]?.(fn).flatMap((part) => literals(part, scope)) ?? OUTCOMES[verdict(fn, scope)](fn, scope),
+            onBlock: (block) => literals(block.value, scope),
+            onToken: (token) => OUTCOMES[verdict(token, scope)](token, scope),
+            onOther: Array.empty,
         }),
     );
 
+const OUTCOMES: { readonly [K in Verdict]: (node: FunctionNode | TokenNode, scope: Scope) => readonly ComponentValue[] } = {
+    report: (node) => [node],
+    descend: (node, scope) => (isFunctionNode(node) ? literals(node.value, scope) : []),
+    allow: () => [],
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noRawTokenLiterals = defineRule({
-    name: 'rasm/no-raw-token-literals',
+const noRawTokenLiterals = LintRule.make({
+    name: 'no-raw-token-literals',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/Using_CSS_custom_properties',
     messages: { rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in custom property "${prop}" outside token layers` },
-    meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/Using_CSS_custom_properties' },
-    primary: Schema.Literal(true),
-    secondary: {
-        tokenLayers: Schema.String.pipe(Schema.Array, Schema.optionalKey),
-        allowRelativeColors: Schema.optionalKey(Schema.Boolean),
-        ignoreColorSyntaxes: Schema.Literals(['hex', 'named']).pipe(Schema.Array, Schema.optionalKey),
+    options: {
+        tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
+        types: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([COLOR, 'easing-function']))),
+        allowRelativeColors: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+        ignoreColorSyntaxes: Schema.Literals(['hex', 'named']).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['hex', 'named'] as const))),
     },
-    prepare: (_primary, secondary) => {
-        const ignored = new Set(secondary.ignoreColorSyntaxes);
-        return {
-            tokenLayers: new Set((secondary.tokenLayers ?? ['tokens']).map((layer) => layer.toLowerCase())),
-            allowRelativeColors: secondary.allowRelativeColors ?? true,
-            ignoreHex: ignored.has('hex'),
-            ignoreNamed: ignored.has('named'),
-        };
-    },
-    check: ({ root, result, config }) => {
-        const lexer = Values.lexer(result);
-        return Sheet.index(root)
-            .declarations.filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, config.tokenLayers) && !(decl.parent instanceof AtRule && decl.parent.name.toLowerCase() === 'property'))
-            .flatMap((declaration) => {
-                const offset = Values.declarationOffset(declaration);
-                return findRawLiterals(Values.parseDecl(declaration), config, lexer).map((literal) => ({
-                    node: declaration,
-                    message: 'rejected' as const,
-                    args: [literal.text, declaration.prop] as const,
-                    span: { start: offset + literal.start, end: offset + literal.end },
-                }));
-            });
+    compile: ({ tokenLayers, types, allowRelativeColors, ignoreColorSyntaxes }) => ({ layers: new Set(tokenLayers.map((layer) => layer.toLowerCase())), types, allowRelativeColors, ignored: new Set<string>(ignoreColorSyntaxes) }),
+    check: ({ result, sheet, options }) => {
+        const types = decodeCore(result.stylelint.config).pipe(
+            Option.map(({ rules }) => rules[CORE_RULE][0]),
+            Option.getOrElse(() => options.types),
+        );
+        const scope = { result, colors: types.includes(COLOR), types: types.filter((type) => type !== COLOR), allowRelativeColors: options.allowRelativeColors, ignored: options.ignored };
+        return sheet.declarations
+            .filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, options.layers))
+            .flatMap((decl) => literals(Value.of(decl), scope).map((node) => ({ node: decl, message: 'rejected' as const, args: [node.toString(), decl.prop] as const, span: Value.at(decl, Value.span(node)) })));
     },
 });
 

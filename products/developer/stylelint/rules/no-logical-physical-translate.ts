@@ -1,65 +1,82 @@
-import { type ComponentValue, isFunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
-import { isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Filter, Option, Schema } from 'effect';
+import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
+import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
+import { Array, Option, Predicate, Record } from 'effect';
 import type { Declaration, Rule } from 'postcss';
+import selectorParser from 'postcss-selector-parser';
+import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
-import { Values } from '#/ast/values';
-import { defineRule } from '#/define';
+import { Value } from '#/ast/value';
+import { LintRule } from '#/lint-rule';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Translation = { readonly nodes: readonly ComponentValue[]; readonly at: ComponentValue };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INSET_INLINE_PROP = /^inset-inline(?:-(?:start|end))?$/iu;
-const SKIP_INSET_VALUE = /^(?:auto|initial|inherit|unset|revert|revert-layer)$/iu;
-const TRANSLATE_FN = /^translate(?:x|3d)?$/iu;
-const DIR_VALUE = /^(?:ltr|rtl)$/iu;
-const OVERRIDE_PROP = /^(?:translate|transform)$/iu;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hasUnguardedHorizontalPercent = (nodes: readonly ComponentValue[]): boolean => Values.collect(nodes, (node) => (isTokenNode(node) && isTokenPercentage(node.value) && node.value[4].value !== 0 ? { emit: [true], recurse: false } : {})).length > 0 && Values.varReads(nodes, { includeGuarded: true }).length === 0;
-
-const dirPseudoInRule = (rule: Rule) => Sheet.resolvedSelector(rule).pipe(Option.flatMap((ast) => Array.findFirst(Sheet.selectorNodes(ast), (node) => (node.type === 'pseudo' && node.value.toLowerCase() === ':dir' && DIR_VALUE.test(node.nodes.toString().trim()) ? Option.some([ast, node] as const) : Option.none()))));
+const INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline-end']);
+const INSET_KEYWORDS = new Set(['auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
+const INLINE_EDGE = /inline-(?:start|end)$/iu;
+const TRANSLATE_FUNCTIONS = new Set(['translate', 'translatex', 'translate3d']);
+const TRANSLATIONS: Record.ReadonlyRecord<string, (decl: Declaration) => readonly Translation[]> = {
+    translate: (decl) => Array.head(Value.significant(Value.of(decl))).pipe(Option.map((node) => ({ nodes: [node], at: node })), Option.toArray),
+    transform: (decl) =>
+        Value.collect(Value.of(decl), (node) =>
+            isFunctionNode(node) && TRANSLATE_FUNCTIONS.has(node.getName().toLowerCase()) ? { emit: Array.head(Value.args(node)).pipe(Option.map((nodes) => ({ nodes, at: node })), Option.toArray), recurse: false } : {},
+        ),
+};
+const INTENTS = [
+    {
+        holds: (rule: Rule): boolean =>
+            Option.exists(Selector.resolve(rule), (ast) => Selector.nodes(ast).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && Predicate.isString(node.value) && INLINE_EDGE.test(node.value))),
+        moves: (token: CSSToken): boolean => (isTokenDimension(token) || isTokenPercentage(token)) && token[4].value !== 0,
+        opaque: true,
+    },
+    {
+        holds: (rule: Rule): boolean =>
+            Sheet.declarations(rule).some((decl) => INSET_PROPS.has(decl.prop.toLowerCase()) && Value.significant(Value.of(decl)).some((node) => !Option.exists(Value.ident(node), (ident) => INSET_KEYWORDS.has(ident)))),
+        moves: (token: CSSToken): boolean => isTokenPercentage(token) && token[4].value !== 0,
+        opaque: false,
+    },
+] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noLogicalPhysicalTranslate = defineRule({
-    name: 'rasm/no-logical-physical-translate',
+const noLogicalPhysicalTranslate = LintRule.make({
+    name: 'no-logical-physical-translate',
+    url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values',
     messages: {
-        rejected: (selector: string) => `Rule "${selector}" combines logical inline positioning with an unguarded horizontal "%" translation; add a :dir(rtl)/:dir(ltr) override or var(--...) sign expression`,
+        rejected: (selector: string, translation: string) =>
+            `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()`,
     },
-    meta: { url: 'https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values' },
-    primary: Schema.Literal(true),
-    secondary: {},
-    prepare: () => ({}),
-    check: ({ root }) => {
-        const sheet = Sheet.index(root);
-        const candidates = sheet.rules.filter((rule) => {
-            const decls = Sheet.ruleDeclarations(rule);
-            const hasInset = decls.some((decl) => INSET_INLINE_PROP.test(decl.prop) && !SKIP_INSET_VALUE.test(decl.value.trim()));
-            const hasPhysical = (decl: Declaration): boolean => {
-                const prop = decl.prop.toLowerCase();
-                return prop === 'translate'
-                    ? hasUnguardedHorizontalPercent(Array.fromNullishOr(Values.parseDecl(decl).find((item) => !isWhiteSpaceOrCommentNode(item))))
-                    : prop === 'transform' &&
-                          Values.collect(Values.parseDecl(decl), (node) => {
-                              const firstArg = isFunctionNode(node) && TRANSLATE_FN.test(node.getName()) ? Values.args(node)[0] : undefined;
-                              return firstArg !== undefined && hasUnguardedHorizontalPercent(firstArg) ? { emit: [true], recurse: false } : {};
-                          }).length > 0;
-            };
-            return hasInset && decls.some(hasPhysical) && Option.isNone(dirPseudoInRule(rule));
-        });
-
-        const dirOverrides =
-            candidates.length === 0
-                ? []
-                : Array.filterMap(
-                      sheet.rules,
-                      Filter.fromPredicateOption((rule) => (Sheet.ruleDeclarations(rule).some((decl) => OVERRIDE_PROP.test(decl.prop)) ? dirPseudoInRule(rule).pipe(Option.map(([ast, pseudo]) => ({ rule, baseSelector: Sheet.replaceSelectorNode(ast, pseudo, '') }))) : Option.none())),
-                  );
-        const overriddenSelectors = new Set(dirOverrides.map(({ baseSelector }) => baseSelector));
-        const overriddenAncestors = new Set(dirOverrides.flatMap(({ rule }) => Sheet.ancestors(rule)));
-
-        return candidates.filter((rule) => !overriddenSelectors.has(Sheet.canonicalSelector(rule)) && !overriddenAncestors.has(rule)).map((rule) => ({ node: rule, message: 'rejected' as const, args: [rule.selector] as const }));
+    options: {},
+    compile: (options) => options,
+    check: ({ sheet, resolved }) => {
+        const overrides = sheet.rules.filter((rule) => Option.isSome(Selector.direction(rule)) && Sheet.declarations(rule).some((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase())));
+        const covered = new Set(overrides.flatMap((rule) => Sheet.related(rule).element));
+        const bases = new Set(
+            Array.getSomes(overrides.map((rule) => Selector.family(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())))).map(({ family }) => family),
+        );
+        return sheet.rules
+            .filter((rule) => !covered.has(rule) && Option.isNone(Selector.direction(rule)) && !bases.has(Selector.canonical(rule)))
+            .flatMap((rule) =>
+                Option.match(
+                    Array.findFirst(INTENTS, (intent) => intent.holds(rule)),
+                    {
+                        onNone: Array.empty,
+                        onSome: (intent) =>
+                            Sheet.declarations(rule).flatMap((decl) =>
+                                (TRANSLATIONS[decl.prop.toLowerCase()]?.(decl) ?? [])
+                                    .filter(({ nodes }) => {
+                                        const reads = Value.reads(nodes, { kind: 'var', guarded: true });
+                                        const moves = (intent.opaque && reads.length > 0) || Value.collect(nodes, (node) => (isTokenNode(node) && intent.moves(node.value) ? { emit: [node], recurse: false } : {})).length > 0;
+                                        return moves && !reads.some(({ name }) => resolved.isDirectionProperty(name));
+                                    })
+                                    .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
+                            ),
+                    },
+                ),
+            );
     },
 });
 

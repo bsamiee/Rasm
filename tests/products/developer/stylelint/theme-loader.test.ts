@@ -1,7 +1,7 @@
 import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import plugins from '@rasm/stylelint';
+import rasm from '@rasm/stylelint';
 import { themeReference } from '@rasm/stylelint/theme-loader';
 import stylelint from 'stylelint';
 import { describe, expect, it, vi } from 'vitest';
@@ -26,15 +26,13 @@ describe('@rasm/stylelint/theme-loader', () => {
         const validResult = await stylelint.lint({
             code: ['@layer components {', '    @media (--compact) {', '        .card {', '            color: var(--color-ink);', '            padding: var(--space-s);', '            --step-gap: --step(2);', '            transition: --progress 200ms var(--ease-out);', '        }', '    }', '}'].join('\n'),
             config: {
-                plugins: [...plugins],
+                plugins: [...rasm.plugins],
                 referenceFiles: [reference],
                 rules: {
                     'no-unknown-custom-media': true,
                     'value-type-custom-property-required-list': [['color', 'easing-function']],
                     'declaration-property-value-no-unknown': true,
-                    'rasm/no-unknown-custom-properties': true,
-                    'rasm/no-unknown-custom-media': true,
-                    'rasm/no-unknown-functions': true,
+                    'rasm/no-unknown-references': true,
                     'rasm/require-typed-property': true,
                 },
             },
@@ -45,17 +43,13 @@ describe('@rasm/stylelint/theme-loader', () => {
         const invalidResult = await stylelint.lint({
             code: '@layer components { @media (--missing) { .card { color: var(--missing-color); padding: --missing-fn(); } } }',
             config: {
-                plugins: [...plugins],
+                plugins: [...rasm.plugins],
                 referenceFiles: [reference],
-                rules: {
-                    'rasm/no-unknown-custom-properties': true,
-                    'rasm/no-unknown-custom-media': true,
-                    'rasm/no-unknown-functions': true,
-                },
+                rules: { 'rasm/no-unknown-references': true },
             },
         });
 
-        expect(invalidResult.results[0]?.warnings.map(({ rule }) => rule).toSorted()).toStrictEqual(['rasm/no-unknown-custom-media', 'rasm/no-unknown-custom-properties', 'rasm/no-unknown-functions']);
+        expect(invalidResult.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(['rasm/no-unknown-references', 'rasm/no-unknown-references', 'rasm/no-unknown-references']);
     });
 
     it('merges symbols across multiple referenceFiles without dropping definitions', async () => {
@@ -71,13 +65,9 @@ describe('@rasm/stylelint/theme-loader', () => {
         const result = await stylelint.lint({
             code: '@layer components { @media (--wide) { .card { color: var(--brand); z-index: --double(2); } } }',
             config: {
-                plugins: [...plugins],
+                plugins: [...rasm.plugins],
                 referenceFiles: [refA, refB],
-                rules: {
-                    'rasm/no-unknown-custom-properties': true,
-                    'rasm/no-unknown-custom-media': true,
-                    'rasm/no-unknown-functions': true,
-                },
+                rules: { 'rasm/no-unknown-references': true },
             },
         });
 
@@ -95,9 +85,9 @@ describe('@rasm/stylelint/theme-loader', () => {
             stylelint.lint({
                 code: '@layer components { .card { color: currentcolor; } }',
                 config: {
-                    plugins: [...plugins],
+                    plugins: [...rasm.plugins],
                     referenceFiles: [reference],
-                    rules: { 'rasm/no-unknown-custom-properties': true },
+                    rules: { 'rasm/no-unknown-references': true },
                 },
             }),
         ).rejects.toThrow('theme render failed');
@@ -114,9 +104,9 @@ describe('@rasm/stylelint/theme-loader', () => {
         const result = await stylelint.lint({
             files: sheets,
             config: {
-                plugins: [...plugins],
+                plugins: [...rasm.plugins],
                 referenceFiles: [themeReference(virtualTheme, render)],
-                rules: { 'rasm/no-unknown-custom-properties': true },
+                rules: { 'rasm/no-unknown-references': true },
             },
         });
 

@@ -11,13 +11,13 @@ const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
 testRuleConfig({
     description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { tokenLayers: ['tokens', 'theme'], allowRelativeColors: true, ignoreColorSyntaxes: ['hex', 'named'] }] }],
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { tokenLayers: ['tokens', 'theme'], types: ['color', 'easing-function'], allowRelativeColors: true, ignoreColorSyntaxes: ['hex', 'named'] }] }],
     reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { ignoreColorSyntaxes: ['oklch'] }] }, { config: [true, { bogus: true }] }],
 });
 
 testRule({
     description: 'rejects raw color and easing literals outside @layer tokens while permitting algebraic derivations',
-    config: true,
+    config: [true, { ignoreColorSyntaxes: [] }],
     accept: [
         { description: 'oklch inside @layer tokens', code: '@layer tokens { :root { --accent: oklch(67.75% 0.1815 288.2deg); } }' },
         { description: 'oklch inside sub-layer @layer tokens.color', code: '@layer tokens.color { :root { --accent: oklch(67.75% 0.1815 288.2deg); } }' },

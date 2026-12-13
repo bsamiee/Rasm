@@ -4,7 +4,7 @@ import { findPackageJSON } from 'node:module';
 import { basename, dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
-import modern from '@rasm/stylelint/configs/modern';
+import rasm from '@rasm/stylelint';
 import { themeReference } from '@rasm/stylelint/theme-loader';
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
@@ -97,7 +97,7 @@ const ownerThemes = (manifest: Option.Option<string>) =>
 // --- [STYLELINT] -----------------------------------------------------------------------
 
 const stylelintConfig: Config = {
-    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', modern],
+    extends: ['stylelint-config-standard', '@projectwallace/stylelint-plugin/configs/correctness', rasm],
     plugins: ['stylelint-use-nesting', 'stylelint-order', 'stylelint-declaration-block-no-ignored-properties', 'stylelint-plugin-defensive-css', 'stylelint-high-performance-animation', 'stylelint-gamut', '@double-great/stylelint-a11y'],
     ignoreDisables: true,
     ignoreFiles: IGNORE_FILES,
@@ -112,8 +112,6 @@ const stylelintConfig: Config = {
         'a11y/no-text-align-justify': true,
         'alpha-value-notation': 'number',
         'at-rule-property-required-list': { 'font-face': ['font-family', 'src'] },
-        'color-named': 'never',
-        'color-no-hex': true,
         'comment-pattern': String.raw`^--- \[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*\](?: -+(?<=^.{84}))?$`,
         'csstools/use-nesting': 'always',
         'custom-property-pattern': String.raw`^[a-z][a-z0-9]*(?:-(?:-?\d+|[a-z0-9]+))*$`,

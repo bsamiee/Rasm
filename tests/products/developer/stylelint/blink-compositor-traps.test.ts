@@ -115,7 +115,7 @@ testRule({
         {
             description: 'unbounded field-sizing: content',
             code: 'input { field-sizing: content; }',
-            message: `"field-sizing: content" without max-inline-size/max-block-size or min()/clamp() allows unbounded input expansion (${RULE_NAME})`,
+            message: `"field-sizing: content" without a definite size or max-size allows unbounded input expansion (${RULE_NAME})`,
             line: 1,
             column: 9,
             endLine: 1,

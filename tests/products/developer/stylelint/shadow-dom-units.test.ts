@@ -11,8 +11,8 @@ const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
 testRuleConfig({
     description: 'validates options schema',
-    accept: [{ config: { '/^(font|font-size|line-height)$/i': ['px'] } }, { config: [{ '/^(font|font-size)$/i': ['px'] }, { severity: 'warning' }] }, { config: [{ '/^(font|font-size)$/i': ['px'] }, { isolated: { '/.*/': ['rem', 'rlh'] }, mode: 'merge', ignoreProperties: ['--root-size'] }] }],
-    reject: [{ config: false }, { config: true }, { config: [{ '/[unclosed/': ['px'] }] }, { config: [{ '/.*/': ['px'] }, 'bad'] }, { config: [{ '/.*/': ['px'] }, { mode: 'invalid' }] }, { config: [{ '/.*/': ['px'] }, { ignoreProperties: ['/[unclosed/'] }] }, { config: [{ '/.*/': ['px'] }, { extra: true }] }],
+    accept: [{ config: true }, { config: { '/^(font|font-size|line-height)$/i': ['px'] } }, { config: [{ '/^(font|font-size)$/i': ['px'] }, { severity: 'warning' }] }, { config: [{ '/^(font|font-size)$/i': ['px'] }, { isolated: { '/.*/': ['rem', 'rlh'] }, mode: 'merge', ignoreProperties: ['--root-size'] }] }],
+    reject: [{ config: false }, { config: [{ '/[unclosed/': ['px'] }] }, { config: [{ '/.*/': ['px'] }, 'bad'] }, { config: [{ '/.*/': ['px'] }, { mode: 'invalid' }] }, { config: [{ '/.*/': ['px'] }, { ignoreProperties: ['/[unclosed/'] }] }, { config: [{ '/.*/': ['px'] }, { extra: true }] }],
 });
 
 testRule({

@@ -11,7 +11,7 @@ const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
 testRuleConfig({
     description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { noFragmentedLayers: true }] }],
+    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { noFragmentedLayers: false }] }],
     reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { noFragmentedLayers: 'yes' }] }, { config: [true, { extra: true }] }],
 });
 
@@ -56,8 +56,8 @@ testRule({
 });
 
 testRule({
-    description: 'derives layer order from @layer statements (including dotted sub-layers) and enforces noFragmentedLayers',
-    config: [true, { noFragmentedLayers: true }],
+    description: 'derives layer order from @layer statements (including dotted sub-layers) and rejects fragmented layers by default',
+    config: true,
     accept: [
         { description: 'statement declaration plus single block opening', code: '@layer tokens, components.buttons; @layer components.buttons { .a { display: block; } }' },
         { description: 'nested sub-layer under a declared dotted layer', code: '@layer tokens, components.buttons; @layer components.buttons.primary { .btn { display: inline-flex; } }' },
