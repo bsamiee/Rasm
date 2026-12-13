@@ -1,6 +1,8 @@
-"""Benchmark fixture typing, stable digests, and process memory gates."""
+"""Benchmark fixture typing, stable digests, counter, heap, allocation, and child passes outside the timed rounds, process memory gates, and the session rules of a measured run."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+__lazy_modules__ = ("memray",)
+
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 import ctypes
 from functools import cache
@@ -9,9 +11,14 @@ import hashlib
 import inspect
 import os
 from pathlib import Path
+import subprocess
 import sys
-from typing import Protocol
+import sysconfig
+from tempfile import TemporaryDirectory
+import tracemalloc
+from typing import Final, Protocol
 
+import memray
 import msgspec
 import pytest
 
@@ -55,6 +62,11 @@ class _Stack(Protocol):
     @property
     def frames(self) -> Iterable[_Frame]: ...
 
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_PCORE_SHARE: Final = 0.98
+_MAXRSS_UNIT: Final = 1 if sys.platform == "darwin" else 1024
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -126,6 +138,9 @@ class DarwinCounters(msgspec.Struct, frozen=True, kw_only=True):
     interval_max_phys_footprint: int
     instructions: int
     pinstructions: int
+    cycles: int
+    pcycles: int
+    diskio_byteswritten: int
     energy_nj: int
 
 
@@ -147,6 +162,8 @@ class _ProcessMemoryCounters(ctypes.Structure):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FIXTURES]
 
 
 def digest_bytes(data: bytes, /) -> str:
@@ -189,6 +206,9 @@ def clear_type_lookup_cache() -> None:
     gc.collect()
 
 
+# --- [COUNTERS]
+
+
 @cache
 def _proc_pid_rusage() -> Callable[[int, int, object], int]:
     fn = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True).proc_pid_rusage
@@ -214,6 +234,9 @@ def darwin_counters() -> DarwinCounters | None:
         interval_max_phys_footprint=int(info.ri_interval_max_phys_footprint),
         instructions=int(info.ri_instructions),
         pinstructions=int(info.ri_pinstructions),
+        cycles=int(info.ri_cycles),
+        pcycles=int(info.ri_pcycles),
+        diskio_byteswritten=int(info.ri_diskio_byteswritten),
         energy_nj=int(info.ri_energy_nj),
     )
 
@@ -252,6 +275,81 @@ def memory_footprint() -> int:
             raise OSError(f"Memory footprint unavailable on {sys.platform}")
 
 
+# --- [PASSES]
+
+
+def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
+    """Returns retired instructions and cycles per call across `calls` calls on Darwin, failing a pass the efficiency cores ran, and no metric elsewhere."""
+    gc.collect()
+    before, _, after = darwin_counters(), tuple(run() for _ in range(calls)), darwin_counters()
+    match before, after:
+        case DarwinCounters(), DarwinCounters() if after.pinstructions - before.pinstructions < _PCORE_SHARE * (after.instructions - before.instructions):
+            pytest.fail(f"P-core share below {_PCORE_SHARE} across {calls} calls", pytrace=False)
+        case DarwinCounters(), DarwinCounters():
+            return {"instructions": (after.instructions - before.instructions) / calls, "cycles": (after.cycles - before.cycles) / calls}
+        case _:
+            return {}
+
+
+def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
+    """Returns storage bytes written per call across `calls` calls, from `proc_pid_rusage` on Darwin and `/proc/self/io` on Linux, and no metric elsewhere."""
+    before, _, after = _bytes_written(), tuple(run() for _ in range(calls)), _bytes_written()
+    return {} if before is None or after is None else {"written_bytes": (after - before) / calls}
+
+
+def traced(run: Callable[[], object], /) -> dict[str, float]:
+    """Returns the Python heap peak of one call over its traced start and the garbage collections it ran, apart from any counter pass as tracing adds instructions to every allocation."""
+    gc.collect()
+    collections = sum(generation["collections"] for generation in gc.get_stats())
+    tracemalloc.start()
+    try:
+        run()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return {"alloc_peak_bytes": peak, "gc_collections": sum(generation["collections"] for generation in gc.get_stats()) - collections}
+
+
+def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
+    """Returns native and Python allocations per call across `calls` calls, captured by a memray tracker, and no metric on Windows, which memray lacks."""
+    match sys.platform:
+        case "win32":
+            return {}
+        case _:
+            with TemporaryDirectory(prefix="rasm-allocated-") as folder:
+                capture = Path(folder) / "capture.bin"
+                with memray.Tracker(capture, trace_python_allocators=True):
+                    tuple(run() for _ in range(calls))
+                return {"allocations": memray.FileReader(capture).metadata.total_allocations / calls}
+
+
+def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
+    """Returns the peak resident bytes and CPU nanoseconds of one child process from start to exit, read through POSIX `os.wait4`, and no metric on Windows, failing a child that exits non-zero."""
+    child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    match sys.platform:
+        case "win32":
+            child.returncode, usage = child.wait(), None
+        case _:
+            _, status, usage = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+    if child.returncode != 0:
+        pytest.fail(f"{command[0]} exited {child.returncode}", pytrace=False)
+    return {} if usage is None else {"child_maxrss_bytes": usage.ru_maxrss * _MAXRSS_UNIT, "child_cpu_ns": round((usage.ru_utime + usage.ru_stime) * 1e9)}
+
+
+def _bytes_written() -> int | None:
+    match sys.platform, darwin_counters():
+        case "darwin", DarwinCounters(diskio_byteswritten=written_bytes):
+            return written_bytes
+        case "linux", _:
+            return int(next(line.split()[1] for line in Path("/proc/self/io").read_text(encoding="utf-8").splitlines() if line.startswith("write_bytes:")))
+        case _:
+            return None
+
+
+# --- [GATES]
+
+
 @contextmanager
 def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], object] = gc.collect) -> Generator[None]:
     """Fails if a completed scope retained more resident bytes than its budget after runtime cache and garbage collection."""
@@ -282,6 +380,43 @@ def pytest_runtest_teardown() -> None:
     gc.collect()
 
 
+def pytest_benchmark_update_machine_info(machine_info: dict[str, object]) -> None:
+    """Adds the interpreter build facts a baseline key needs beside pytest-benchmark's own: free-threaded build, GIL state, and JIT state."""
+    machine_info |= {
+        "free_threaded": bool(sysconfig.get_config_var("Py_GIL_DISABLED")),
+        "gil_enabled": sys._is_gil_enabled(),
+        "jit_enabled": bool(getattr(getattr(sys, "_jit", None), "is_enabled", bool)()),
+    }
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Fails a benchmark session that skipped a case, as pytest-benchmark's JSON never records one and a skip would pass unseen."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    measured = session.config.pluginmanager.hasplugin("benchmark") and reporter is not None
+    match tuple(report.nodeid for report in (reporter.stats.get("skipped", ()) if measured else ())):
+        case ():
+            return
+        case skipped:
+            reporter.write_line(f"Benchmark session refuses skipped cases: {', '.join(skipped)}", red=True)
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BenchmarkFixture", "DarwinCounters", "clear_type_lookup_cache", "darwin_counters", "digest_bytes", "fixture_cache_filter", "fixture_word", "memory_footprint", "memory_footprint_budget"]
+__all__ = [
+    "BenchmarkFixture",
+    "DarwinCounters",
+    "allocated",
+    "clear_type_lookup_cache",
+    "counted",
+    "darwin_counters",
+    "digest_bytes",
+    "fixture_cache_filter",
+    "fixture_word",
+    "memory_footprint",
+    "memory_footprint_budget",
+    "traced",
+    "waited",
+    "written",
+]

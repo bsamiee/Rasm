@@ -187,6 +187,7 @@ def main() -> None:
         (bpy.app.online_access, "Blender launched with online access enabled"),
         (preferences is None, "Blender context holds no preferences"),
         (not raw_resource, "BLENDER_USER_RESOURCES is not set"),
+        (mode in {"bench", "viewport"} and bool(sys.flags.hash_randomization), "Measured session hashes with a random seed, launch it with --python-use-system-env and PYTHONHASHSEED=0"),
     )
     if failures := tuple(message for refused, message in pre_checks if refused):
         raise RuntimeError("\n".join(failures))
@@ -238,9 +239,6 @@ def main() -> None:
 
     import msgspec
     import pytest
-
-    if mode in {"bench", "viewport"} and sys.flags.ignore_environment and sys.flags.hash_randomization:
-        sys.stderr.write("Blender embedded Python ignores PYTHONHASHSEED; benchmarks must not depend on hash ordering.\n")
 
     full_args = [
         "-p",

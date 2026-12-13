@@ -134,8 +134,8 @@ def test_profile_sanitizes_environment_and_mode_flags_cover_all_modes(tmp_path: 
 
     assert mode_flags(RunMode.HEADLESS, None, debug_cycles=False) == ("--background",)
     assert mode_flags(RunMode.UI, GpuBackend.METAL, debug_cycles=False) == ("--enable-event-simulate", "--no-window-focus", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
-    assert mode_flags(RunMode.BENCH, GpuBackend.VULKAN, debug_cycles=True) == ("--background", "--gpu-backend", "vulkan", "--debug-gpu-backend-no-fallback", "--debug-cycles", "--verbose", "2")
-    assert mode_flags(RunMode.VIEWPORT, GpuBackend.METAL, debug_cycles=False) == ("--no-window-focus", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
+    assert mode_flags(RunMode.BENCH, GpuBackend.VULKAN, debug_cycles=True) == ("--background", "--python-use-system-env", "--gpu-backend", "vulkan", "--debug-gpu-backend-no-fallback", "--debug-cycles", "--verbose", "2")
+    assert mode_flags(RunMode.VIEWPORT, GpuBackend.METAL, debug_cycles=False) == ("--no-window-focus", "--python-use-system-env", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
 
 
 def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: Path) -> None:

@@ -49,7 +49,7 @@ _BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
 _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
 _SEVERITY_FAULT = re.compile(r'"severity_number"\s*:\s*(?:1[7-9]|2[0-4])\b')
 _STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__"})
-_BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({"PYTHONHASHSEED": "0", "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "OIIO_THREADS": "1"})
+_BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({"PYTHONHASHSEED": "0", "PYTHONNOUSERSITE": "1", "VECLIB_MAXIMUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "OIIO_THREADS": "1"})
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -130,14 +130,16 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def mode_flags(mode: RunMode, gpu_backend: GpuBackend | None, *, debug_cycles: bool) -> tuple[str, ...]:
-    """Returns the Blender CLI windowing, GPU backend, and Cycles debug flags for `mode`."""
+    """Returns the Blender CLI windowing, GPU backend, and Cycles debug flags for `mode`, measured modes reading the pinned `PYTHON*` variables Blender's interpreter ignores by default."""
     match mode:
-        case RunMode.HEADLESS | RunMode.BENCH:
-            window = ("--background",)
+        case RunMode.HEADLESS:
+            window: tuple[str, ...] = ("--background",)
+        case RunMode.BENCH:
+            window = ("--background", "--python-use-system-env")
         case RunMode.UI:
             window = ("--enable-event-simulate", "--no-window-focus")
         case RunMode.VIEWPORT:
-            window = ("--no-window-focus",)
+            window = ("--no-window-focus", "--python-use-system-env")
     gpu = ("--gpu-backend", gpu_backend.value, "--debug-gpu-backend-no-fallback") if gpu_backend is not None else ()
     cycles = ("--debug-cycles", "--verbose", "2") if debug_cycles else ()
     return (*window, *gpu, *cycles)
