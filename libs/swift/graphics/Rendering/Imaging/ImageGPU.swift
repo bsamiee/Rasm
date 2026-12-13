@@ -5,9 +5,7 @@ internal import ShadingLayout
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension MTLDevice {
-    public var maximumTexture2DExtent: Int { pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1)) }
-}
+extension MTLDevice { public var maximumTexture2DExtent: Int { pixelTransferMaximumRowBlocks(self, type: .type2D, block: PixelBlock(bytes: 1, width: 1, height: 1)) } }
 
 enum ImageGPU {
     static let origin = Pass.Argument.value(GridOrigin())

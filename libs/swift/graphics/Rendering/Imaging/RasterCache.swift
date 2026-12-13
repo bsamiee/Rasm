@@ -511,8 +511,8 @@ public final class RasterCache: Sendable {
         pressurePolicy: PressurePolicy = .manual
     ) {
         self.init(
-            configuration: Configuration(
-                frameTTL: frameTTL, idleDuration: idleDuration, maxEntriesPerTier: maxEntriesPerTier, maxBytesPerTier: maxBytesPerTier, pressurePolicy: pressurePolicy), clock: clock)
+            configuration: Configuration(frameTTL: frameTTL, idleDuration: idleDuration, maxEntriesPerTier: maxEntriesPerTier, maxBytesPerTier: maxBytesPerTier, pressurePolicy: pressurePolicy),
+            clock: clock)
     }
 
     public init<C: Clock<Duration>>(configuration: Configuration, clock: C = ContinuousClock()) {
@@ -711,9 +711,7 @@ public final class RasterCache: Sendable {
 
     // --- [CACHE_MAINTENANCE]
 
-    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(RenderingError) {
-        try RenderingError.require(ObjectIdentifier(texture.device) == key.device, .sameDevice)
-    }
+    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(RenderingError) { try RenderingError.require(ObjectIdentifier(texture.device) == key.device, .sameDevice) }
 
     private static func shouldRetain(tier: CacheTier, pinned: Bool, under level: MemoryPressure) -> Bool {
         switch level {

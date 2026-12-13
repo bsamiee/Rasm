@@ -70,6 +70,6 @@ public static class SurfaceIntersections {
             rasm_rhino_surface_crossing_kind.transverse_point or rasm_rhino_surface_crossing_kind.tangent_point =>
                 new SurfaceCrossing.Point(row.kind is rasm_rhino_surface_crossing_kind.transverse_point ? SurfaceContact.Transverse : SurfaceContact.Tangent, row.point,
                     new Point2d(row.uv_a.X, row.uv_a.Y), new Point2d(row.uv_b.X, row.uv_b.Y)),
-            _ => new SurfaceCrossing.Unknown(),
+            rasm_rhino_surface_crossing_kind.unknown => new SurfaceCrossing.Unknown(),
         };
 }

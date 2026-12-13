@@ -71,7 +71,8 @@ public enum ImageKuwahara: Sendable {
         try ImageGPU.requireDisjoint([source], from: target)
         let limit = Float(target.device.maximumTexture2DExtent)
         let stretch = 1 + eccentricity
-        try RenderingError.require(radius.isFinite && radius >= 0 && uniformity.isFinite && (0...2_730).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
+        try RenderingError.require(
+            radius.isFinite && radius >= 0 && uniformity.isFinite && (0...2_730).contains(uniformity) && sharpness.isFinite && sharpness >= 0 && stretch.isFinite && stretch > 0
                 && radius * max(stretch, 1 / stretch) <= limit, .parameters)
         let tensor = try ImageGPU.surface(target)
         let scharr = try ImageConvolution(size: SIMD2(3, 3), weights: [3, 0, -3, 10, 0, -10, 3, 0, -3].map { Float($0) / 32 })
@@ -86,8 +87,7 @@ public enum ImageKuwahara: Sendable {
         return [gradients] + smoothing.passes + [resolve]
     }
 
-    private static func blurred(_ source: any MTLTexture, sigma: Float, through row: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> (passes: [Pass], tensor: any MTLTexture)
-    {
+    private static func blurred(_ source: any MTLTexture, sigma: Float, through row: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> (passes: [Pass], tensor: any MTLTexture) {
         let reach = Int32(ceil(3 * sigma))
         let weights = (-reach...reach).map { tap in
             let t = Float(tap) / sigma

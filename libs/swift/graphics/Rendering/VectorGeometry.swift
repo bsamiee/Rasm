@@ -54,7 +54,7 @@ public struct VectorClip: Equatable, Sendable {
     }
 }
 
-fileprivate struct VectorClipDescriptor: Hashable, Sendable {
+private struct VectorClipDescriptor: Hashable, Sendable {
     let bounds: SIMD4<Float>
     let moleculeOffset: UInt32
     let quadCount: UInt32
@@ -323,8 +323,8 @@ public enum VectorGeometry: Sendable {
         public static let standard = Self()
 
         public init(
-            tileSize: UInt32 = 16, parallelPathThreshold: Int = 16, outlinerCosThreshold: Float = 0.70710678, degenerateDistanceSquared: Float = 1e-10,
-            cubicFlatnessToleranceScaled: Float = 13.5, maxCubicSubdivisionDepth: Int = 4, maxOutlinerSubdivisionDepth: Int = 3
+            tileSize: UInt32 = 16, parallelPathThreshold: Int = 16, outlinerCosThreshold: Float = 0.70710678, degenerateDistanceSquared: Float = 1e-10, cubicFlatnessToleranceScaled: Float = 13.5,
+            maxCubicSubdivisionDepth: Int = 4, maxOutlinerSubdivisionDepth: Int = 3
         ) {
             self.tileSize = max(tileSize, 1)
             self.parallelPathThreshold = max(parallelPathThreshold, 1)
@@ -358,11 +358,11 @@ public enum VectorGeometry: Sendable {
     }
 
     public static func buildScene(
-        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, tileSize: UInt32 = defaultTileSize, backgroundColor: SIMD4<Float> = .zero,
-        configuration: Configuration = .standard
+        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, tileSize: UInt32 = defaultTileSize, backgroundColor: SIMD4<Float> = .zero, configuration: Configuration = .standard
     ) -> VectorSceneData {
         let effectiveTileSize = tileSize == defaultTileSize ? configuration.tileSize : tileSize
-        let prepared = paths.count < configuration.parallelPathThreshold ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
+        let prepared =
+            paths.count < configuration.parallelPathThreshold ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
         let built = prepared.reduce(into: (primitives: [VectorPrimitiveDescriptor](), molecules: [Point16](), cache: [UInt64: [(offset: UInt32, count: UInt32, extent: SIMD2<Float>)]]())) {
             scene, item in
             func intern(_ geometry: PreparedGeometry) -> UInt32 {
@@ -458,9 +458,9 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    public static func subdivideOutliner(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, configuration: Configuration = .standard) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
-        isFinite(p0) && isFinite(p1) && isFinite(p2) ? subdivideOutliner(p0, p1, p2, depth: 0, configuration: configuration) : []
-    }
+    public static func subdivideOutliner(
+        _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, configuration: Configuration = .standard
+    ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] { isFinite(p0) && isFinite(p1) && isFinite(p2) ? subdivideOutliner(p0, p1, p2, depth: 0, configuration: configuration) : [] }
 
     public static func contentDigest(_ molecules: [Point16], bounds: SIMD4<Float>) -> UInt64 { contentDigest(molecules.span, bounds: bounds) }
 
@@ -487,7 +487,9 @@ public enum VectorGeometry: Sendable {
 
     // --- [PRIVATE]
 
-    private static func subdivideOutliner(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, depth: Int, configuration: Configuration) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
+    private static func subdivideOutliner(
+        _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, depth: Int, configuration: Configuration
+    ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
         let d0 = p1 - p0
         let d1 = p2 - p1
         switch min(simd_length_squared(d0), simd_length_squared(d1)) {
@@ -496,7 +498,8 @@ public enum VectorGeometry: Sendable {
             switch simd_dot(simd_normalize(d0), simd_normalize(d1)) {
             case -Float.greatestFiniteMagnitude...configuration.outlinerCosThreshold where depth < configuration.maxOutlinerSubdivisionDepth:
                 let (left, right) = splitQuadratic(p0, p1, p2, at: 0.5)
-                return subdivideOutliner(left.p0, left.p1, left.p2, depth: depth + 1, configuration: configuration) + subdivideOutliner(right.p0, right.p1, right.p2, depth: depth + 1, configuration: configuration)
+                return subdivideOutliner(left.p0, left.p1, left.p2, depth: depth + 1, configuration: configuration)
+                    + subdivideOutliner(right.p0, right.p1, right.p2, depth: depth + 1, configuration: configuration)
             default: return [(p0, p1, p2)]
             }
         }
@@ -517,11 +520,13 @@ public enum VectorGeometry: Sendable {
                 switch segment {
                 case .line(let a, let b): isFinite(a) && isFinite(b) && simd_length_squared(b - a) > configuration.degenerateDistanceSquared ? [(a, a * 0.5 + b * 0.5, b)] : []
                 case .quadratic(let p0, let p1, let p2): [(p0, p1, p2)]
-                case .cubic(let p0, let p1, let p2, let p3): isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3) ? approximateCubicAsQuadratics(p0, p1, p2, p3, depth: 0, configuration: configuration) : []
+                case .cubic(let p0, let p1, let p2, let p3):
+                    isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3) ? approximateCubicAsQuadratics(p0, p1, p2, p3, depth: 0, configuration: configuration) : []
                 }
             switch segment {
             case .line: return curves
-            case .quadratic, .cubic: return curves.lazy.flatMap { quad in splitQuadraticMonotonic(quad.p0, quad.p1, quad.p2) }.flatMap { quad in subdivideOutliner(quad.p0, quad.p1, quad.p2, configuration: configuration) }
+            case .quadratic, .cubic:
+                return curves.lazy.flatMap { quad in splitQuadraticMonotonic(quad.p0, quad.p1, quad.p2) }.flatMap { quad in subdivideOutliner(quad.p0, quad.p1, quad.p2, configuration: configuration) }
             }
         }
     }
@@ -539,7 +544,8 @@ public enum VectorGeometry: Sendable {
             let p012 = p01 * 0.5 + p12 * 0.5
             let p123 = p12 * 0.5 + p23 * 0.5
             let mid = p012 * 0.5 + p123 * 0.5
-            return approximateCubicAsQuadratics(p0, p01, p012, mid, depth: depth + 1, configuration: configuration) + approximateCubicAsQuadratics(mid, p123, p23, p3, depth: depth + 1, configuration: configuration)
+            return approximateCubicAsQuadratics(p0, p01, p012, mid, depth: depth + 1, configuration: configuration)
+                + approximateCubicAsQuadratics(mid, p123, p23, p3, depth: depth + 1, configuration: configuration)
         default:
             let m0 = simd_mix(p0, p1, SIMD2<Float>(repeating: 0.75))
             let m1 = simd_mix(p3, p2, SIMD2<Float>(repeating: 0.75))

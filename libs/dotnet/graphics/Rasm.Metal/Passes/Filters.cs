@@ -76,7 +76,7 @@ internal static class Filters {
                        target.Source, target.Destination),
                laplacian: static (target, _) => target.Scope.Encode(target.Scope.Encoder.MpsKernels.Get(MPSImageEdgeMode.Clamp, static d => new MPSImageLaplacian(d)), target.Source, target.Destination),
                dilate: static (target, dilate) =>
-                   (from probe in IO.lift(Odd(dilate.Width, dilate.Height, dilate.Probe.AsSpan(), float.MaxValue))
+                   (from probe in IO.lift(Odd(dilate))
                     from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
                     from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
                     select dilated).Bracket(),
@@ -139,14 +139,15 @@ internal static class Filters {
             var (width, height) => IO.fail<Unit>(Fault.Of(ImagingReason.Miscounted, (width, height, weights.Length))),
         };
 
-    private static Fin<(int Width, int Height, float[] Values)> Odd(int width, int height, ReadOnlySpan<float> values, float fill) {
-        if (width < 1 || height < 1 || (long)width * height != values.Length)
-            return Fault.Of(ImagingReason.Miscounted, (width, height, values.Length));
-        float[] odd = GC.AllocateUninitializedArray<float>((width | 1) * (height | 1));
-        odd.AsSpan().Fill(fill);
-        values.AsSpan2D(height, width).CopyTo(odd.AsSpan().AsSpan2D(height | 1, width | 1)[..height, ..width]);
-        return (width | 1, height | 1, odd);
-    }
+    private static Fin<(int Width, int Height, float[] Values)> Odd(ImageFilter.Dilate dilation)
+        => guard<Error>(dilation.Width > 0 && dilation.Height > 0 && (long)dilation.Width * dilation.Height == dilation.Probe.Length,
+            () => Fault.Of(ImagingReason.Miscounted, (dilation.Width, dilation.Height, dilation.Probe.Length))).ToFin().Map(_ => {
+                (int width, int height) = (dilation.Width | 1, dilation.Height | 1);
+                float[] odd = GC.AllocateUninitializedArray<float>(checked(width * height));
+                odd.AsSpan().Fill(float.MaxValue);
+                dilation.Probe.AsSpan().AsSpan2D(dilation.Height, dilation.Width).CopyTo(odd.AsSpan().AsSpan2D(height, width)[..dilation.Height, ..dilation.Width]);
+                return (width, height, odd);
+            });
 
     // --- [RESAMPLING]
 
