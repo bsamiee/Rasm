@@ -71,7 +71,7 @@ Match allocator lifetime to data lease length in place of fragmenting one global
 |  [03]   | Single-thread size-class pool             | `std::pmr::unsynchronized_pool_resource` with `pool_options`                         |
 |  [04]   | Subgraph or job needing bulk heap release | `mimalloc` `mi_heap_t` freed via `mi_heap_destroy`                                   |
 |  [05]   | Exclusive NUMA or pre-reserved arena      | `mi_manage_os_memory_ex` + `mi_heap_new_in_arena`                                    |
-|  [06]   | Innermost hot allocation loop             | Reused pre-sized `vector` or bounded monotonic resource                              |
+|  [06]   | Repeated per-element scratch              | Reused pre-sized `vector` or bounded monotonic resource                              |
 |  [07]   | Uninitialized buffer overwritten at once  | `std::make_unique_for_overwrite<T[]>(n)`, `string::resize_and_overwrite`             |
 
 - Destroy arena-backed containers before releasing the resource. Even after `clear()`, retained capacity can point into the arena
@@ -85,8 +85,8 @@ Match allocator lifetime to data lease length in place of fragmenting one global
 - `mi_heap_mallocn` returns null on count × size overflow. Check the byte count before `mi_heap_malloc_aligned` for over-aligned blocks
 - Use `mi_heap_alloc_new_n` only for a caller that expects new-handler semantics. After count overflow it can return null if the handler returns
 - Keep the global mimalloc override disabled when sanitizer runs need the runtime's allocation interceptors
-- Reuse scratch storage across iterations with `clear()`. Release oversized `thread_local` buffers after bursts
-- Overwrite in place when reads finish before their source elements change; otherwise keep the required input window or a separate buffer
+- Reuse scratch storage across passes with `clear()`. Release oversized `thread_local` buffers after bursts
+- Write a transform's output over its input when each element's read precedes its write, otherwise into a separate buffer or input window
 
 ## [04]-[VIEWS]
 
@@ -131,9 +131,9 @@ template <std::unsigned_integral Scalar>
     requires(!std::same_as<std::remove_cv_t<Scalar>, bool> && std::has_unique_object_representations_v<Scalar>)
 constexpr auto read_le(std::span<const std::byte, sizeof(Scalar)> bytes) noexcept -> Scalar {
     static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
-    std::array<std::byte, sizeof(Scalar)> storage;
-    std::ranges::copy(bytes, storage.begin());
-    const auto value = std::bit_cast<Scalar>(storage);
+    const auto value = [bytes]<std::size_t... Index>(std::index_sequence<Index...>) {
+        return std::bit_cast<Scalar>(std::array{bytes[Index]...});
+    }(std::make_index_sequence<sizeof(Scalar)>{});
     return std::endian::native == std::endian::little ? value : std::byteswap(value);
 }
 ```

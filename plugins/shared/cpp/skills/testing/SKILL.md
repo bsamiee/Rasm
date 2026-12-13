@@ -129,12 +129,12 @@ Load the production shader library, specialize its function constants, and dispa
 
 ## [06]-[BENCHMARKS]
 
-Use Google Benchmark to measure CPU and GPU workloads repeatedly. Validate results outside the timed interval and report invalid samples with `State::SkipWithError`. Exit the ranged-for loop on error.
+Use Google Benchmark to measure CPU and GPU workloads repeatedly. Validate results outside the timed interval and report invalid samples with `State::SkipWithError`.
 
 - Build optimized targets and measure without sanitizers, GPU validation, or debugger attachment
 - Parameterize sizes with `Arg`, `Args`, or `Range`. Report work with `SetBytesProcessed`, `SetItemsProcessed`, or `SetComplexityN`
 - Keep fixture construction outside measured iterations. Measure allocation and pipeline compilation in cases naming those costs
-- Pass a non-const local result to `benchmark::DoNotOptimize`. Vary inputs at run time to keep pure work inside the loop
+- Pass a non-const local result to `benchmark::DoNotOptimize`. Vary inputs at run time to keep pure work inside the measured iteration
 - Escape a local pointer with `benchmark::DoNotOptimize` before writing through it, then call `benchmark::ClobberMemory` to preserve the writes
 - Measure queue submission, GPU execution, and end-to-end latency in separate cases
 - Measure completed GPU workloads with `GPUEndTime - GPUStartTime`, or use resolved pass timestamps converted to seconds

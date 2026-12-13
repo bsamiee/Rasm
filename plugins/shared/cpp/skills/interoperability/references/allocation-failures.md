@@ -20,4 +20,4 @@ Parameterize cases by allocation ordinal. Each case starts from fresh state and 
 3. Refuse one ordinal per case, assert that the refusal occurred, and assert the specified status and observable state
 4. Disarm injection after the operation finishes. Run caller cleanup and check ownership releases and allocation counts against the starting state
 
-Exercise allocating fallback paths separately, including paths that succeed when an optional allocation fails. A baseline covers its observed allocation sequence. Use process leak detection (`leaks --atExit` on macOS) to supplement allocation and ownership assertions.
+Exercise allocating recovery paths separately, including paths that succeed when an optional allocation fails. A baseline covers its observed allocation sequence. Use process leak detection (`leaks --atExit` on macOS) to supplement allocation and ownership assertions.

@@ -22,12 +22,9 @@ auto histogram(std::span<const std::uint32_t> samples, std::size_t bins, std::si
         std::ranges::for_each(samples.subspan(cut(band), cut(band + 1U) - cut(band)), [row](std::uint32_t bin) { ++row[bin]; });
     };
     const auto merge = [=](const std::vector<std::uint64_t>& counts) {
-        std::vector<std::uint64_t> totals(bins);
-        std::ranges::for_each(std::views::indices(bands), [&](std::size_t band) {
-            const auto row = std::span{counts}.subspan(band * stride, bins);
-            std::ranges::transform(totals, row, totals.begin(), std::plus{});
+        return std::ranges::fold_left(counts | std::views::chunk(stride), std::vector<std::uint64_t>(bins), [bins](auto totals, auto row) {
+            return std::views::zip_transform(std::plus{}, totals, row | std::views::take(bins)) | std::ranges::to<std::vector>();
         });
-        return totals;
     };
     return stdexec::just() | stdexec::then([=] { return std::vector<std::uint64_t>(bands * stride); }) | stdexec::bulk(stdexec::par, bands, tally) | stdexec::then(merge);
 }

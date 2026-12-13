@@ -8,9 +8,8 @@ Check `MAP_FAILED` before constructing a span and capture `errno` on failure. Bo
 inline constexpr auto unmap = [](std::span<const std::byte> region) static noexcept {
     ::munmap(const_cast<std::byte*>(region.data()), region.size());
 };
-using Mapping = boost::scope::unique_resource<std::span<const std::byte>, decltype(unmap)>;
 
-auto map_file(int file) -> std::expected<Mapping, std::error_code> {
+auto map_file(int file) -> std::expected<boost::scope::unique_resource<std::span<const std::byte>, decltype(unmap)>, std::error_code> {
     struct ::stat status{};
     const auto read_status = ::fstat(file, &status) == 0 ? std::expected<void, std::error_code>{} : std::unexpected{std::error_code{errno, std::system_category()}};
     return read_status
@@ -21,10 +20,10 @@ auto map_file(int file) -> std::expected<Mapping, std::error_code> {
             return valid && fits ? std::expected<std::size_t, std::error_code>{static_cast<std::size_t>(size)}
                                  : std::unexpected{std::make_error_code(valid ? std::errc::value_too_large : std::errc::invalid_argument)};
         })
-        .and_then([file](std::size_t size) -> std::expected<Mapping, std::error_code> {
+        .and_then([file](std::size_t size) {
             void* const base = ::mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file, 0);
             return base == MAP_FAILED ? std::unexpected{std::error_code{errno, std::system_category()}}
-                                      : std::expected<Mapping, std::error_code>{std::in_place, std::span{static_cast<const std::byte*>(base), size}, unmap};
+                                      : decltype(map_file(file)){std::in_place, std::span{static_cast<const std::byte*>(base), size}, unmap};
         });
 }
 ```

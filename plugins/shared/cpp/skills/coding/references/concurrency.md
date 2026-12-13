@@ -50,17 +50,15 @@ Select sender adaptors by completion channel and scheduler transition:
 `std::jthread` requests stop and joins at destruction. A `std::stop_callback` can interrupt a blocking OS operation when the resource supports interruption:
 
 ```cpp
-using Read_result = std::expected<std::span<const std::byte>, std::error_code>;
-
 auto receive_once(int socket, auto complete) -> std::jthread
-    requires std::is_nothrow_invocable_v<const decltype(complete)&, Read_result>
+    requires std::is_nothrow_invocable_v<const decltype(complete)&, std::expected<std::span<const std::byte>, std::error_code>>
 {
     return std::jthread{[socket, complete = std::move(complete)](std::stop_token token) {
         const std::stop_callback interrupt{token, [socket] noexcept { ::shutdown(socket, SHUT_RD); }};
         std::array<std::byte, 2'048> buffer;
         const auto count = ::recv(socket, buffer.data(), buffer.size(), 0);
-        complete(count < 0 ? Read_result{std::unexpected{std::error_code{errno, std::generic_category()}}}
-                           : Read_result{std::span<const std::byte>{buffer}.first(static_cast<std::size_t>(count))});
+        complete(count < 0 ? std::unexpected{std::error_code{errno, std::generic_category()}}
+                           : std::expected<std::span<const std::byte>, std::error_code>{std::span<const std::byte>{buffer}.first(static_cast<std::size_t>(count))});
     }};
 }
 ```

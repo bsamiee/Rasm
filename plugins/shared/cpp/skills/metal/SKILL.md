@@ -66,7 +66,7 @@ Metal scalar and vector layouts map to these host types:
 
 ## [02]-[SHADING_LANGUAGE]
 
-Keep transforms in value-returning helpers and let entry points perform resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
+Shading code is functional and expression-oriented, with transforms in value-returning helpers and entry points performing resource reads, collectives, and writes. Use `[[stitchable]]` for functions that a stitching graph composes and `[[visible]]` for functions called through a `visible_function_table<Signature>`. Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy.
 
 Use generic references for helpers shared across mutable address spaces. Pass constant-buffer records by value to pure helpers or use an explicit `constant T&` parameter. Use `const device T&` when a fast rejection test needs only the first few fields of a device record.
 
@@ -126,21 +126,23 @@ blur(texture2d<half, access::read> source [[texture(0)]], texture2d<half, access
 }
 ```
 
-Appends reserve a contiguous range per SIMD-group. Initialize the counter to zero, reserve output capacity for every input, and synchronize before consuming the result. The order of SIMD-group reservations is unspecified.
+Partitions reserve a contiguous range per SIMD-group at each end of the output, so every thread writes once. Initialize both counters to zero, size the output to the exact 1D grid, and synchronize before consuming the result. The order of SIMD-group reservations is unspecified.
 
 ```metal
-[[kernel]] void append_live(const device float4* items [[buffer(0)]],
-                            device float4* live [[buffer(1)]],
-                            device atomic_uint& count [[buffer(2)]],
-                            uint index [[thread_position_in_grid]]) {
+[[kernel]] void partition_live(const device float4* items [[buffer(0)]],
+                               device float4* partitioned [[buffer(1)]],
+                               device atomic_uint* ends [[buffer(2)]],
+                               uint index [[thread_position_in_grid]],
+                               uint count [[threads_per_grid]]) {
     const float4 item = items[index];
     const bool kept = item.w > 0.0F;
-    const uint total = simd_sum(uint(kept));
-    const uint rank = simd_prefix_exclusive_sum(uint(kept));
-    const uint start = simd_broadcast_first(simd_is_first() && total != 0U ? atomic_fetch_add_explicit(&count, total, memory_order_relaxed) : 0U);
-    if (kept) {
-        live[start + rank] = item;
-    }
+    const uint2 sides = uint2(uint(kept), uint(!kept));
+    const uint2 totals = simd_sum(sides);
+    const uint2 ranks = simd_prefix_exclusive_sum(sides);
+    const uint2 starts = simd_broadcast_first(simd_is_first() ? uint2(atomic_fetch_add_explicit(&ends[0], totals.x, memory_order_relaxed),
+                                                                      atomic_fetch_add_explicit(&ends[1], totals.y, memory_order_relaxed))
+                                                              : uint2(0U));
+    partitioned[kept ? starts.x + ranks.x : count - 1U - (starts.y + ranks.y)] = item;
 }
 ```
 

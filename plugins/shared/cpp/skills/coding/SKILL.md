@@ -5,6 +5,8 @@ description: "Use when writing or reviewing C++, covering algebraic types, funct
 
 # [CPP_CODING]
 
+C++ code is functional and expression-oriented, over algebraic types, range pipelines, and typed outcomes.
+
 [REFERENCES]:
 - [01]-[CONCURRENCY](references/concurrency.md): Senders, cooperative cancellation, atomic ordering, and snapshot publication
 - [02]-[METAPROGRAMMING](references/metaprogramming.md): Concepts, structured binding packs, static reflection, and enumeration derivation
@@ -103,7 +105,7 @@ struct Overloaded : Arms... {
 - Compose predicates as values (`every = [](auto... tests) static { return [=](const auto& item) { return (std::invoke(tests, item) && ...); }; }`)
 - Store mappings on other static keys in `constexpr std::array<Row, N>` searched via `std::ranges::find(rows, key, &Row::key)`
 - Keep conditional operators for binary value choices. Use `std::ranges::min`, `max`, or `clamp` when the choice is an extremum or a bound
-- Defer expensive fallback work into the conditional arm that reads it. Function arguments, including the fallback to `value_or`, evaluate eagerly
+- Compute an expensive default through `or_else` or the conditional arm that reads it, as `value_or` evaluates its argument eagerly
 - Reserve `std::unreachable()` for paths proven impossible and use a checked failure for invalid input
 
 ### [02.2]-[OWNERSHIP_AND_RESOURCES]
@@ -121,15 +123,13 @@ Choose an RAII owner for each resource and keep cleanup in its destructor:
 
 - Keep owning handles stable by deleting copy and move operations when external state refers to their address
 - Use stateless pointer deleters so implementations can compress them. `std::unique_ptr` invokes its deleter only for non-null handles
-- Pass constructor arguments to `try_emplace`. Defer costly work until construction so a hit skips it
+- Pass constructor arguments to `try_emplace`, which constructs only on a miss
 
 ```cpp
-using Unique_file = std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>;
-
 auto write_staged(std::span<const std::byte> data, const std::filesystem::path& staged, const std::filesystem::path& target)
     -> std::expected<void, std::error_code> {
     const auto proven = [](bool holds) static { return require(holds, std::error_code{errno, std::generic_category()}); };
-    auto file = Unique_file{std::fopen(staged.c_str(), "wbx")};
+    auto file = std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>{std::fopen(staged.c_str(), "wbx")};
     const auto opened = proven(file != nullptr);
     auto discard = boost::scope::make_scope_exit([&] noexcept { std::remove(staged.c_str()); }, opened.has_value());
     return opened
@@ -144,7 +144,7 @@ Use `write_staged` with a private staging path on the target filesystem. Exclusi
 
 ## [03]-[PIPELINES]
 
-Each traversal names its intent through a range algorithm, view adaptor, `flux` combinator, or recursive fold in place of outer loop accumulators:
+Each traversal names its intent through a range algorithm, view adaptor, `flux` combinator, or recursive fold:
 
 | [INDEX] | [TRAVERSAL_SHAPE]                   | [FORM]                                                                      |
 | :-----: | :---------------------------------- | :-------------------------------------------------------------------------- |
@@ -154,7 +154,7 @@ Each traversal names its intent through a range algorithm, view adaptor, `flux` 
 |  [04]   | Batches, windows, strides, runs     | `views::chunk`, `slide`, `stride`, `chunk_by`, `concat`                     |
 |  [05]   | Early exit or search                | `views::take_while`, `ranges::find_if`, `ranges::find_last_if`, `contains`  |
 |  [06]   | Filter after a costly map           | `views::cache_latest` ahead of `views::filter`                              |
-|  [07]   | Collect into container              | `std::ranges::to<std::vector>()` or `append_range`                          |
+|  [07]   | Collect into container              | `std::ranges::to<std::vector>()`                                            |
 
 - Pass views by value or forwarding reference when the view lacks `const` iteration
 - Return a member by value when a transform projects it from a prvalue element. Returning a reference leaves it dangling
@@ -189,8 +189,7 @@ inline constexpr auto critical_path_ms = [](this const auto& self, const Stage& 
 inline constexpr auto converge = [](auto step, auto done, auto seed, std::uint32_t limit) static {
     auto states = flux::unfold(step, std::move(seed)).take(limit);
     const auto found = states.find_if(done);
-    using State = flux::value_t<decltype(states)>;
-    return states.is_last(found) ? std::optional<State>{} : std::optional<State>{states[found]};
+    return states.is_last(found) ? std::nullopt : std::optional{states[found]};
 };
 
 auto running_energy(std::span<const float> signal) -> std::vector<double> {
@@ -227,12 +226,12 @@ constexpr auto require(bool holds, Error error) -> std::expected<void, Error> {
     return holds ? std::expected<void, Error>{} : std::unexpected{std::move(error)};
 }
 
-template <typename Decode, std::ranges::input_range Range>
+template <typename Decode, std::ranges::input_range Range,
+          typename Outcome = std::remove_cvref_t<std::invoke_result_t<Decode&, std::ranges::range_reference_t<Range>>>>
     requires std::ranges::sized_range<Range>
 auto traverse(Range&& range, Decode decode) {
-    using Outcome = std::remove_cvref_t<std::invoke_result_t<Decode&, std::ranges::range_reference_t<Range>>>;
-    using Held = std::expected<immer::vector<typename Outcome::value_type>, typename Outcome::error_type>;
-    return std::ranges::fold_left(std::forward<Range>(range), Held{}, [&](Held held, auto&& element) {
+    const auto empty = std::expected<immer::vector<typename Outcome::value_type>, typename Outcome::error_type>{};
+    return std::ranges::fold_left(std::forward<Range>(range), empty, [&](auto held, auto&& element) {
         return std::move(held).and_then([&](auto values) {
             return std::invoke(decode, std::forward<decltype(element)>(element)).transform([&](auto value) {
                 return std::move(values).push_back(std::move(value));

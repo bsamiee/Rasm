@@ -3,7 +3,7 @@
 ## [01]-[HIGHWAY_KERNELS]
 
 Use Google Highway (`hwy::hwy` and `hwy::hwy_contrib`) for portable multi-target SIMD kernels dispatching among supported CPU targets for one architecture (NEON/SVE on ARM64, AVX2/AVX-512/AVX10 on x86-64):
-- Call `HWY_DYNAMIC_DISPATCH` at batch entries. After target selection, cache `HWY_DYNAMIC_POINTER` across a loop of small batches
+- Call `HWY_DYNAMIC_DISPATCH` at batch entries. After target selection, cache `HWY_DYNAMIC_POINTER` across repeated small batches
 - Pick `ScalableTag<T>` for native width, `CappedTag<T, Max>` for bounded scratch, or `FixedTag<T, N>` when every compiled target supports that width
 - Use `Rebind` for another element type at the same lane count
 - Map and combine arrays with `hn::Generate`, `hn::Foreach`, `hn::Transform`, `Transform1`, and `Transform2`, which handle tails

@@ -10,17 +10,16 @@ Open an autorelease pool on entry from threads that lack one. Catch exceptions i
 extern "C" auto document_create(const char* path, document** out, CFErrorRef* error) noexcept -> document_status {
     @autoreleasepool {
         return boundary([&] {
-            if (error != nullptr) {
-                *error = nullptr;
-            }
+            const auto reported = error != nullptr ? std::optional<CFErrorRef&>{*error} : std::nullopt;
             return require(path != nullptr && out != nullptr, document_status_invalid_argument).and_then([&] {
                 NSError* failure = nil;
                 NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
                 NSData* const data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:&failure];
-                if (error != nullptr && data == nil) {
-                    *error = (__bridge_retained CFErrorRef)failure;
-                }
-                return require(data != nil, document_status_unreadable).transform([&] { *out = std::make_unique<document>(data).release(); });
+                return require(data != nil, document_status_unreadable)
+                    .transform([&] { *out = std::make_unique<document>(data).release(); })
+                    .transform_error([&](document_status status) {
+                        return reported.transform([&](CFErrorRef& slot) { slot = (__bridge_retained CFErrorRef)failure; return status; }).value_or(status);
+                    });
             });
         });
     }
@@ -29,7 +28,7 @@ extern "C" auto document_create(const char* path, document** out, CFErrorRef* er
 
 - Release a `__bridge_retained` result with `CFRelease` or transfer it back to ARC with `CFBridgingRelease`
 - Annotate functions returning an owned Core Foundation object with `CF_RETURNS_RETAINED`
-- Use inner pools for high-volume loops when autoreleased temporaries accumulate between drains
+- Open inner pools around high-volume traversals when autoreleased temporaries accumulate between drains
 - `OBJC_DEBUG_MISSING_POOLS=YES` logs autoreleases outside active pools
 - On macOS, .NET's `<AutoreleasePoolSupport>true</AutoreleasePoolSupport>` drains a pool after each thread pool work item
 

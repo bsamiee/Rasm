@@ -21,15 +21,17 @@ Create queues, command storage, and binding tables on the device that executes t
 Commit residency set membership before submitting its users. Use queue-level sets for persistent allocations and `useResidencySet:` for submission-local allocations.
 
 ```objcpp
-auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> allocations, NSError** error) -> id<MTLResidencySet> {
+auto resident(id<MTL4CommandQueue> queue, std::span<const id<MTLAllocation>> allocations) -> std::expected<id<MTLResidencySet>, NSError*> {
     MTLResidencySetDescriptor* const descriptor = [MTLResidencySetDescriptor new];
     descriptor.initialCapacity = allocations.size();
-    const id<MTLResidencySet> set = [queue.device newResidencySetWithDescriptor:descriptor error:error];
-    if (set == nil) return nil;
-    [set addAllocations:allocations.data() count:allocations.size()];
-    [set commit];
-    [queue addResidencySet:set];
-    return set;
+    NSError* failure = nil;
+    const id<MTLResidencySet> set = [queue.device newResidencySetWithDescriptor:descriptor error:&failure];
+    return (set != nil ? std::expected<id<MTLResidencySet>, NSError*>{set} : std::unexpected{failure}).transform([&](id<MTLResidencySet> created) {
+        [created addAllocations:allocations.data() count:allocations.size()];
+        [created commit];
+        [queue addResidencySet:created];
+        return created;
+    });
 }
 ```
 
@@ -51,12 +53,14 @@ On tile-based deferred renderers, use a separate render pass and interpass synch
 Frame `ticket` takes the allocator at `ticket % ring.size()` after completion of its previous use. The ring is nonempty and tickets start at 1:
 
 ```objcpp
-auto acquire(std::span<const id<MTL4CommandAllocator>> ring, id<MTLSharedEvent> finished, uint64_t ticket, uint64_t timeout_ms) -> id<MTL4CommandAllocator> {
+auto acquire(std::span<const id<MTL4CommandAllocator>> ring, id<MTLSharedEvent> finished, uint64_t ticket, uint64_t timeout_ms)
+    -> std::optional<id<MTL4CommandAllocator>> {
     const uint64_t previous = std::sub_sat(ticket, uint64_t{ring.size()});
-    if (finished.signaledValue < previous && ![finished waitUntilSignaledValue:previous timeoutMS:timeout_ms]) return nil;
-    const id<MTL4CommandAllocator> allocator = ring[ticket % ring.size()];
-    [allocator reset];
-    return allocator;
+    const bool reusable = finished.signaledValue >= previous || [finished waitUntilSignaledValue:previous timeoutMS:timeout_ms];
+    return (reusable ? std::optional{ring[ticket % ring.size()]} : std::nullopt).transform([](id<MTL4CommandAllocator> allocator) {
+        [allocator reset];
+        return allocator;
+    });
 }
 
 auto present(id<MTL4CommandQueue> queue, id<MTL4CommandBuffer> commands, id<CAMetalDrawable> drawable, MTL4CommitOptions* options) -> void {
@@ -85,7 +89,7 @@ Execute indirect commands with `executeCommandsInBuffer:withRange:` on an `MTL4C
 
 ```objcpp
 auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, MTLSize grid, id<MTLResidencySet> set)
-    -> id<MTLIndirectCommandBuffer> {
+    -> std::optional<id<MTLIndirectCommandBuffer>> {
     MTLIndirectCommandBufferDescriptor* const descriptor = [MTLIndirectCommandBufferDescriptor new];
     descriptor.commandTypes = MTLIndirectCommandTypeConcurrentDispatchThreads;
     descriptor.inheritBuffers = NO;
@@ -94,15 +98,16 @@ auto make_indirect(id<MTLComputePipelineState> pipeline, id<MTLBuffer> output, M
     const id<MTLIndirectCommandBuffer> commands = [pipeline.device newIndirectCommandBufferWithDescriptor:descriptor
                                                                                           maxCommandCount:1
                                                                                                   options:MTLResourceStorageModeShared];
-    if (commands == nil) return nil;
-    const id<MTLIndirectComputeCommand> command = [commands indirectComputeCommandAtIndex:0];
-    [command setComputePipelineState:pipeline];
-    [command setKernelBuffer:output offset:0 atIndex:0];
-    [command concurrentDispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 1, 1)];
-    const std::array<id<MTLAllocation>, 3> allocations{commands, pipeline, output};
-    [set addAllocations:allocations.data() count:allocations.size()];
-    [set commit];
-    return commands;
+    return (commands != nil ? std::optional{commands} : std::nullopt).transform([&](id<MTLIndirectCommandBuffer> created) {
+        const id<MTLIndirectComputeCommand> command = [created indirectComputeCommandAtIndex:0];
+        [command setComputePipelineState:pipeline];
+        [command setKernelBuffer:output offset:0 atIndex:0];
+        [command concurrentDispatchThreads:grid threadsPerThreadgroup:MTLSizeMake(pipeline.threadExecutionWidth, 1, 1)];
+        const std::array<id<MTLAllocation>, 3> allocations{created, pipeline, output};
+        [set addAllocations:allocations.data() count:allocations.size()];
+        [set commit];
+        return created;
+    });
 }
 ```
 

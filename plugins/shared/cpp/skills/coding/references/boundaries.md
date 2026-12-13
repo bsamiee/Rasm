@@ -87,8 +87,8 @@ struct Setting_rule {
 
 auto parse_setting(std::string_view line, auto errors) {
     auto parsed = lexy::parse<Setting_rule>(lexy::string_input{line}, std::move(errors));
-    using Result = std::expected<Setting_entry, typename decltype(parsed)::error_type>;
-    return parsed.is_success() ? Result{std::move(parsed).value()} : Result{std::unexpect, std::move(parsed).errors()};
+    return parsed.is_success() ? std::expected<Setting_entry, typename decltype(parsed)::error_type>{std::move(parsed).value()}
+                               : std::unexpected{std::move(parsed).errors()};
 }
 ```
 

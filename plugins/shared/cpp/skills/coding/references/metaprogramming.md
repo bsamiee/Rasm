@@ -20,7 +20,7 @@ constexpr auto all_fields(const Record& record, auto test) -> bool {
 ```
 
 - Structured binding packs use the same array, member, or tuple-protocol decomposition as other structured bindings
-- Use `template for` when each expansion needs declarations or statements of its own
+- Use `template for` when each expansion needs declarations of its own
 
 ## [03]-[STATIC_REFLECTION]
 
