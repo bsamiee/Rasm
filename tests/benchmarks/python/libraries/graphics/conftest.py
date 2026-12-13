@@ -1,8 +1,5 @@
 """Faces the typography benchmarks shape, draw, rebuild, and verify: a Text Naskh original of the declared font set with the set's shaping corpus, and a probe font of every letter the probe draws with its contextual forms and lam-alef ligature, the Persian corpus spelled in those letters, and the face constructed from it."""
 
-from collections.abc import Generator
-
-from expression import Ok
 import msgspec
 import pytest
 
@@ -73,16 +70,8 @@ def probe(face: Face) -> tuple[bytes, Joinings, Corpus]:
     return data, frozendict({code: (Joining(kind), group) for code, (kind, group) in joinings.items()}), corpus
 
 
-@pytest.fixture(scope="session", autouse=True)
-def fetched(probe: tuple[bytes, Joinings, Corpus]) -> Generator[None]:
-    """Answers construction's read of the pinned Unicode joining table with the probe's joining rows, as benchmarks run without network."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("rasm.typography.builds.fetched", lambda _cache: Ok(probe[1]))
-        yield
-
-
 @pytest.fixture(scope="session")
-def built(face: Face, probe: tuple[bytes, Joinings, Corpus], tmp_path_factory: pytest.TempPathFactory) -> Construction:
+def built(face: Face, probe: tuple[bytes, Joinings, Corpus]) -> Construction:
     """Returns the probe face constructed through every rule of its plan, the build the metrics, construction, and requirement cases read."""
-    data, _, corpus = probe
-    return settled(constructed(Binary(data=data), face, corpus, cache=tmp_path_factory.mktemp("unicode")))
+    data, joinings, corpus = probe
+    return settled(constructed(Binary(data=data), face, corpus, joinings=joinings))

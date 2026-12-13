@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import UTC
 lazy from functools import partial, reduce
 lazy from io import BytesIO
-lazy from pathlib import Path
 
 from fontTools.ttLib import TTFont
 import msgspec
@@ -25,7 +24,7 @@ lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
 lazy from rasm.records import Fault, Faults, Outcome, Reason
 
-from .faces.glyphs import fetched, Ligature, Mark, Source, VerticalMetrics
+from .faces.glyphs import Joinings, Ligature, Mark, Source, VerticalMetrics
 lazy from .faces.declaration import Face, Faces
 lazy from .faces.importing import imported
 lazy from .rules.emission import FeatureWriter
@@ -149,26 +148,24 @@ def metered(font: TTFont, info: ufoLib2.objects.Info, metrics: VerticalMetrics, 
     vars(font["OS/2"]).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
 
 
-def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, cache: Path) -> Outcome[Construction]:
+def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: Joinings) -> Outcome[Construction]:
     """Imports an original under a face's design record, folds the face's drawing rules over it, and constructs its UFO and ufo2ft font with metrics measured on its own layout.
 
     Args:
         original: Font the face is rebuilt from.
         face: Design record whose plan the rules execute.
         corpus: Runs the rules and metrics measure.
-        cache: Folder holding the pinned Unicode joining table, downloaded where it lacks a copy.
+        joinings: Unicode joining type and group of each code point.
 
     Returns:
         Ok(construction), the faults of the import and of the first refused rule, its name leading each fault's member, and `FAILED` for an outline operation the native boolean refuses or feature code the compiler refuses.
     """
     plan = planned(face)
     try:
-        executed: Outcome[Source] = fetched(cache).bind(
-            lambda joinings: reduce(
-                lambda held, rule: held.bind(lambda source: rule.applied(source, original=original, corpus=corpus, joinings=joinings).map_error(partial(_named, type(rule).__name__.lower()))),
-                (rule for rule in plan if not isinstance(rule, Metrics)),
-                imported(original.data, face, joinings),
-            )
+        executed: Outcome[Source] = reduce(
+            lambda held, rule: held.bind(lambda source: rule.applied(source, original=original, corpus=corpus, joinings=joinings).map_error(partial(_named, type(rule).__name__.lower()))),
+            (rule for rule in plan if not isinstance(rule, Metrics)),
+            imported(original.data, face, joinings),
         )
         return executed.map(partial(_built, next(rule for rule in plan if isinstance(rule, Metrics)), corpus))
     except (PathOpsError, FeatureLibError) as error:

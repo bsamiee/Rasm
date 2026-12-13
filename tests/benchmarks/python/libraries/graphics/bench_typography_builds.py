@@ -1,7 +1,6 @@
 """`rasm.typography.builds`: a face constructed from its original through every rule of its plan, its UFO, and ufo2ft compilation into bytes."""
 
 from io import BytesIO
-from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
@@ -18,12 +17,12 @@ from rasm.typography.shaping.runs import Binary
 # --- [TIMING]
 
 
-def test_constructed(benchmark: BenchmarkFixture, tmp_path: Path, face: Face, probe: tuple[bytes, Joinings, Corpus], built: Construction) -> None:
+def test_constructed(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Joinings, Corpus], built: Construction) -> None:
     """Constructs the probe face from a fresh original through import, every plan rule, its UFO, and ufo2ft compilation to bytes, equal inputs giving the session construction's bytes."""
     data, joinings, corpus = probe
 
     def build() -> bytes:
-        return settled(constructed(Binary(data=data), face, corpus, cache=tmp_path).bind(Construction.compiled))
+        return settled(constructed(Binary(data=data), face, corpus, joinings=joinings).bind(Construction.compiled))
 
     compiled = benchmark(build)
     assert compiled == settled(built.compiled())

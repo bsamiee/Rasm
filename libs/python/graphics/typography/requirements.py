@@ -7,7 +7,6 @@ lazy from heapq import nlargest
 lazy from itertools import combinations, pairwise, zip_longest
 lazy import math
 lazy from operator import gt, lt
-lazy from pathlib import Path
 
 import msgspec
 lazy from expression import Option
@@ -20,7 +19,7 @@ lazy from rasm.records import Fault, Outcome, reached, Reason
 
 from .faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
 lazy from .faces import coverage
-lazy from .faces.glyphs import fetched, Joining, Joinings, Point, Side
+lazy from .faces.glyphs import Joining, Joinings, Point, Side
 lazy from .faces.importing import subtables
 lazy from .faces.names import GlyphName
 lazy from .outlines import measure, paths
@@ -456,7 +455,7 @@ def requirements(face: Faces, /) -> tuple[Requirements, ...]:
             return (Covered(), LineMetrics())
 
 
-def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, original: Binary, corpus: Corpus, approved: Option[Expected], cache: Path) -> Outcome[tuple[Finding, ...]]:
+def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, original: Binary, corpus: Corpus, approved: Option[Expected], joinings: Joinings) -> Outcome[tuple[Finding, ...]]:
     """Measures every requirement of a face's build independently and accumulates their findings, an empty tuple passing.
 
     Args:
@@ -466,18 +465,16 @@ def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, ori
         original: Font the source was imported from.
         corpus: Runs every shaping measure reads.
         approved: Approved shaping of the face, `NOTHING` before its first approval.
-        cache: Folder holding the pinned Unicode joining table, downloaded where it lacks a copy.
+        joinings: Unicode joining type and group of each code point.
 
     Returns:
-        Ok(findings) in requirement order, `FAILED` for a measure the native boolean refuses, and the faults of holding the pinned Unicode joining table.
+        Ok(findings) in requirement order, `FAILED` for a measure the native boolean refuses.
     """
-    return fetched(cache).bind(
-        lambda joinings: catch(tuple[Finding, ...], exception=PathOpsError)(
-            Finding(requirement=str(type(requirement).__struct_config__.tag), subject=subject, measured=measured, bound=bound)
-            for requirement in requirements(face)
-            for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
-        ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
-    )
+    return catch(tuple[Finding, ...], exception=PathOpsError)(
+        Finding(requirement=str(type(requirement).__struct_config__.tag), subject=subject, measured=measured, bound=bound)
+        for requirement in requirements(face)
+        for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
+    ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

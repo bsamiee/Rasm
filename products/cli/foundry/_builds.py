@@ -37,6 +37,7 @@ lazy from rasm.records import accumulated, committed, Fault, Outcome, paired, re
 lazy from rasm.typography.builds import compressed, constructed, Construction, metered
 lazy from rasm.typography.faces.coverage import Coverage
 lazy from rasm.typography.faces.declaration import Face, OrnamentFace
+lazy from rasm.typography.faces.glyphs import fetched
 lazy from rasm.typography.requirements import Expectations, Finding, requirements, verified
 lazy from rasm.typography.rules.metrics import Metrics
 lazy from rasm.typography.rules.plans import planned, Rules
@@ -164,7 +165,7 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
     def made(self, face: Faces, original: Binary, /) -> Outcome[Construction]:
         """Constructs a face from its original and writes its UFO source through ufoLib2, replacing the held source in one atomic step."""
         path = self.declaration.source(face)
-        return constructed(original, face, self.texts, cache=self.cache).bind(
+        return fetched(self.cache).bind(lambda joinings: constructed(original, face, self.texts, joinings=joinings)).bind(
             lambda made: committed(path, lambda stage: catch(made.ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).map(lambda _: made)
         )
 
@@ -305,8 +306,9 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
                 read(self.declaration.original(face)).bind(Binary.of),
                 self.covering(face),
                 RecordFile(path=self.declaration.approved(face), decoder=_EXPECTED_DECODER).found(),
+                fetched(self.cache),
             )
-            .bind(lambda held: verified(held[0], face, original=held[1], coverage=held[2], approved=held[3], corpus=self.texts, cache=self.cache))
+            .bind(lambda held: verified(held[0], face, original=held[1], coverage=held[2], approved=held[3], corpus=self.texts, joinings=held[4]))
             .map(lambda findings: _Verdict(identity=identity, findings=(*refused, *profile, *findings)))
             .bind(lambda verdict: committed(self.declaration.check(face), msgspec.json.format(msgspec.json.encode(verdict))).map(lambda _: verdict))
             .bind(lambda verdict: self.met(face, verdict, report.extended(started)))

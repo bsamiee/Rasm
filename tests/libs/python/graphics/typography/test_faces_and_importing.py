@@ -12,14 +12,11 @@ import pytest
 from rasm.records import Reason
 from rasm.testing import refused, settled
 from rasm.testing.fonts import draw_ttf
-from rasm.typography.builds import constructed
 from rasm.typography.faces.coverage import Coverage
 from rasm.typography.faces.declaration import Face, OrnamentFace, TextNaskh
-from rasm.typography.faces.glyphs import Control, Digit, Glyph, Joining, Letter, Ligature, Mark, Ornament, Sign, Space
+from rasm.typography.faces.glyphs import Control, Digit, fetched, Glyph, Joining, Letter, Ligature, Mark, Ornament, Sign, Space
 from rasm.typography.faces.importing import imported
 from rasm.typography.faces.layout import Contextual, Ligatures, Single
-from rasm.typography.shaping.corpus import Corpus
-from rasm.typography.shaping.runs import Binary
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -273,15 +270,12 @@ def test_imported_ornament_face_preserves_drawn_names_maps_spaces_and_drops_blan
 # --- [FETCHED]
 
 
-def test_fetched_refuses_checksum_mismatch_and_transport_error_offline(corpus: Corpus, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetched_refuses_checksum_mismatch_and_transport_error_offline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Downloading bytes with a mismatched SHA-256 fails with `Reason.OUTSIDE` without writing to cache, and a transport error fails with `Reason.FAILED`."""
-    data = draw_ttf({"uniE000": (500, ((0, 0, 400, 400),))}, {0xE000: "uniE000"})
-    face = OrnamentFace(family="Probe", style="Regular")
-
     bad_response = httpx2.Response(200, content=b"corrupt arabic shaping data", request=httpx2.Request("GET", "https://example.invalid"))
     monkeypatch.setattr("httpx2.get", lambda *_args, **_kwargs: bad_response)
-    refused(constructed(Binary(data=data), face, corpus, cache=tmp_path), Reason.OUTSIDE)
+    refused(fetched(tmp_path), Reason.OUTSIDE)
     assert not any(tmp_path.rglob("*"))
 
     monkeypatch.setattr("httpx2.get", lambda *_args, **_kwargs: (_ for _ in ()).throw(httpx2.ConnectError("offline")))
-    refused(constructed(Binary(data=data), face, corpus, cache=tmp_path), Reason.FAILED)
+    refused(fetched(tmp_path), Reason.FAILED)
