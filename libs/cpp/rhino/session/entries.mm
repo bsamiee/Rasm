@@ -33,7 +33,10 @@ namespace rasm::rhino {
 extern "C" rasm_rhino_status rasm_rhino_input_pick_filter_register(
     rasm_rhino_session* session, const rasm_rhino_pick_filter* description, rasm_rhino_pick_filter_callbacks callbacks, rasm_rhino_handle* filter) noexcept {
     return entry(
-        session_key_of(session), borrowed(filter), [callbacks](rasm_rhino_session& held, const rasm_rhino_pick_filter& spec) { return held.document->register_pick_filter(spec, callbacks); }, borrowed(description));
+        session_key_of(session),
+        borrowed(filter),
+        [callbacks](rasm_rhino_session& held, const rasm_rhino_pick_filter& spec) { return held.document->register_pick_filter(spec, callbacks); },
+        borrowed(description));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_document_snapshot_hold(rasm_rhino_session* session, uint32_t document, rasm_rhino_handle* handle) noexcept {
@@ -52,8 +55,9 @@ extern "C" rasm_rhino_status rasm_rhino_document_history_pause_add(rasm_rhino_se
 
 extern "C" rasm_rhino_status rasm_rhino_events_watcher_register(
     rasm_rhino_session* session, uint64_t kinds, rasm_rhino_headless_flags headless, rasm_rhino_uuid subject, rasm_rhino_event_watcher_callbacks callbacks, rasm_rhino_handle* handle) noexcept {
-    return entry(
-        session_key_of(session), borrowed(handle), [kinds, headless, subject, callbacks](rasm_rhino_session& held) { return held.events->watch(kinds, headless, std::bit_cast<ON_UUID>(subject), callbacks); });
+    return entry(session_key_of(session), borrowed(handle), [kinds, headless, subject, callbacks](rasm_rhino_session& held) {
+        return held.events->watch(kinds, headless, std::bit_cast<ON_UUID>(subject), callbacks);
+    });
 }
 
 // --- [RENDERING]
@@ -65,7 +69,11 @@ extern "C" rasm_rhino_status rasm_rhino_content_pause_add(rasm_rhino_session* se
 // --- [IMAGES]
 
 extern "C" rasm_rhino_status rasm_rhino_display_image_define(rasm_rhino_session* session, const rasm_rhino_image_definition* definition, rasm_rhino_handle* image) noexcept {
-    return entry(session_key_of(session), borrowed(image), [](rasm_rhino_session& held, const rasm_rhino_image_definition& spec) static { return viewport::define_image(*held.viewport, spec); }, borrowed(definition));
+    return entry(
+        session_key_of(session),
+        borrowed(image),
+        [](rasm_rhino_session& held, const rasm_rhino_image_definition& spec) static { return viewport::define_image(*held.viewport, spec); },
+        borrowed(definition));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_display_image_draw(rasm_rhino_session* session, void* pipeline, rasm_rhino_handle image, rasm_rhino_viewport_rectangle destination) noexcept {

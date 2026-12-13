@@ -255,7 +255,9 @@ auto timing_of(const Session& session) -> std::expected<Queue_timing, std::strin
                               [&](Queue_timing held, NSUInteger index) {
                                   const auto command = commands[index];
                                   return Queue_timing{
-                                      .gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime), .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime),};
+                                      .gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime),
+                                      .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime),
+                                  };
                               })}
                         : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
     });

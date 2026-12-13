@@ -93,14 +93,20 @@ inline auto sector_of(Deterministic_lcg& lcg) -> rasm_rhino_primitive {
     const double angle = lcg.next_unit() * ON_2PI;
     const double sweep = 0.5 + (lcg.next_unit() * (ON_2PI - 0.6));
     return {
-        .data = {.sector = {.plane = world_plane(angle),
-                     .origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)},
-                     .inner = scalar(0.5 * outer),
-                     .outer = scalar(outer),
-                     .from = scalar(0.0),
-                     .to = scalar(sweep),
-                     .start_arrow = 0,
-                     .end_arrow = 0,},},
+        .data =
+            {
+                .sector =
+                    {
+                        .plane = world_plane(angle),
+                        .origin = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)},
+                        .inner = scalar(0.5 * outer),
+                        .outer = scalar(outer),
+                        .from = scalar(0.0),
+                        .to = scalar(sweep),
+                        .start_arrow = 0,
+                        .end_arrow = 0,
+                    },
+            },
         .fill = {},
         .kind = rasm_rhino_primitive_kind_sector,
         .reserved = 0U,
@@ -163,13 +169,16 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
         .components = std::vector<rasm_rhino_component>(components),
         .values = std::views::iota(0U, components) | std::views::transform([&lcg](std::uint32_t) { return 1.5 + (lcg.next_unit() * 6.0); }) | std::ranges::to<std::vector>(),
         .formats = {format},
-        .fonts = {rasm_rhino_font{
-            .family = {.first = 0U, .count = static_cast<std::uint32_t>(font_family.size())},
-            .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
-            .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
-            .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
-            .reserved = 0U,
-        },},
+        .fonts =
+            {
+                rasm_rhino_font{
+                    .family = {.first = 0U, .count = static_cast<std::uint32_t>(font_family.size())},
+                    .weight = static_cast<rasm_rhino_font_weight>(ON_Font::Weight::Normal),
+                    .style = static_cast<rasm_rhino_font_style>(ON_Font::Style::Upright),
+                    .stretch = static_cast<rasm_rhino_font_stretch>(ON_Font::Stretch::Medium),
+                    .reserved = 0U,
+                },
+            },
         .styles = {style},
     };
 }

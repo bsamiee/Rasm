@@ -232,7 +232,7 @@ internal static partial class Dispatch {
         from started in IO.lift(Unit () => ignore(Session.StartOperationAsync($"{nameof(Dispatch)}.{nameof(Job)}", Launched(
             from exited in parent.Traverse(static id =>
                 use(Products.Of(() => Process.GetProcessById(id)))
-                    .Bind(process => IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())).Bracket()
+                    .Bind(static process => IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())).Bracket()
                     | @catch(static error => error.HasException<ArgumentException>(), IO.pure(unit))).As()
             from context in QueueContext.Open
             from finished in QueueRuns.Run(context, IO.pure(loaded))

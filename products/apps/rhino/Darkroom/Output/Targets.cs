@@ -11,6 +11,7 @@ using Rasm.Metal;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
+using Rasm.Rhino.Render.Sessions;
 using Rasm.Rhino.Render.Settings;
 using Rhino;
 
@@ -98,18 +99,16 @@ internal sealed partial class TargetFile {
         => (doc, source, target, metadata, output) => still(doc, source, target, metadata).Bind(file => output.Encoded(stream => file.Write(metadata, stream)));
 
     private static IO<Unit> Windowed(RhinoDoc doc, SaveSource source, OutputTarget target, FileMetadata metadata, OutputWrite output)
-        => output.Switch((source.Rendering, target.Alpha),
+        => output.Switch((Window: RenderWindowScope.Borrow(source.Rendering), target.Alpha),
             published: static (held, path) =>
-                IO.lift(() => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(path.Path)}")).Bind(scratch =>
-                    (SaveWindow(held.Rendering, held.Alpha, scratch) >> path.Encoded(stream =>
+                IO.lift(() => OutputPath.Of(Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}{Path.GetExtension(path.Path)}"))).Bind(scratch =>
+                    (SaveWindow(held.Window, held.Alpha, scratch) >> path.Encoded(stream =>
                         use(() => File.OpenRead(scratch)).Bind(read => IO.liftAsync(env => read.CopyToAsync(stream, env.Token).ToUnit())).Bracket()))
                     .Finally(IO.lift(() => File.Delete(scratch)))),
-            staged: static (held, path) => SaveWindow(held.Rendering, held.Alpha, path.Path));
+            staged: static (held, path) => SaveWindow(held.Window, held.Alpha, path.Path));
 
-    private static IO<Unit> SaveWindow(Rhino.Render.RenderWindow window, bool alpha, string path)
-        => IO.lift(() => Fault.Unless(!Path.Exists(path), RhinoReason.Taken, path))
-            >> IO.lift(() => window.SaveRenderImageAs(path, alpha))
-            >> IO.lift(() => Fault.Unless(new FileInfo(path) is { Exists: true, Length: > 0 }, RhinoReason.Unwritable, path));
+    private static IO<Unit> SaveWindow(RenderWindowScope window, bool alpha, OutputPath path)
+        => IO.lift(() => Fault.Unless(!Path.Exists(path), RhinoReason.Taken, path)) >> window.Save(path, alpha);
 
     // --- [LAYERS]
 
