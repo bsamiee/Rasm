@@ -1,4 +1,4 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
+import { Array, Equal, Filter, Function, Match, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
 import { Feature } from 'harfbuzzjs';
 import type { JoiningGroup } from 'icu';
 import type { Justification } from '#/composition/justification';
@@ -33,7 +33,7 @@ const extender = ({ face, font, style, script }: Pick<Justification, 'face' | 'f
     );
 };
 const elongationOf = (paragraph: Pick<ParagraphStyle, 'kashida'>) => Option.liftPredicate(paragraph.kashida, ParagraphStyle.fields.kashida.schema.elongated);
-const members = Function.memoize((set: Option.Option.Value<Elongation['places'][number]['before']>) => new Set(Array.getSomes(set.groups.map((name) => Schema.decodeOption(Joining.Group)(name))).map((group) => group.toIntegerValue())));
+const members = Function.memoize((set: Option.Option.Value<Elongation['places'][number]['before']>) => new Set(Array.filterMap(set.groups, Filter.fromPredicateOption(Schema.decodeOption(Joining.Group))).map((group) => group.toIntegerValue())));
 const matchesGroups = (groups: Elongation['places'][number]['before']) => (group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => members(set).has(group.toIntegerValue()) !== set.except });
 const lengthen = ({ run, words }: Pick<Justification, 'run' | 'words'>, chosen: readonly number[], inserted: string) => {
     const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + inserted.length * chosen.filter((cluster) => precedes(cluster, offset)).length;

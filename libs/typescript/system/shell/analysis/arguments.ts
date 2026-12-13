@@ -1,4 +1,4 @@
-import { Array, Data, Function, Match, Option, Predicate, Record, String, Struct } from 'effect';
+import { Array, Data, Function, Match, Option, Predicate, Record, Result, String, Struct } from 'effect';
 import type { Word } from 'sh-syntax';
 import { Binding } from '#/evaluation/binding';
 import { Field } from '#/evaluation/field';
@@ -189,7 +189,7 @@ class Arguments extends Data.Class<{
         const named = [
             ...placeholders.flatMap(({ slot }) => Option.toArray(slot.holes)).map(({ source }) => source),
             ...placeholders
-                .flatMap(({ words }) => Array.getSomes(words.map(({ text }) => text)))
+                .flatMap(({ words }) => Array.filterMap(words, ({ text }) => Result.fromOption(text, Function.constVoid)))
                 .filter(String.isNonEmpty)
                 .map(RegExp.escape),
         ];

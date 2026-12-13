@@ -3,7 +3,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { type EnvConfig, transformSync } from '@swc/wasm';
 import { type AnyNode, parse, type Token, tokTypes } from 'acorn';
 import { full } from 'acorn-walk';
-import { Array, Effect, Match, Option, Order, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Effect, Match, MutableRef, Option, Order, Result, Schema, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -49,11 +49,9 @@ const ExtendScript = {
                     const edits = Array.window(tokens, 2).flatMap(([dot, member]) =>
                         dot.type === tokTypes.dot && (member.type === tokTypes.name || member.type.keyword !== undefined) && isReserved(output.code.slice(member.start, member.end)) ? [{ at: dot.start, end: dot.end, text: '[', opens: true, span: dot.start - member.end }, ...pair(member, '"', '"]')] : [],
                     );
-                    const nodes: AnyNode[] = [];
-                    full(tree, (node) => {
-                        nodes.push(node);
-                    });
-                    const nested = nodes.flatMap((node) =>
+                    const walked = MutableRef.make(Chunk.empty<AnyNode>());
+                    full(tree, (node) => MutableRef.update(walked, Chunk.append(node)));
+                    const nested = Chunk.toReadonlyArray(MutableRef.get(walked)).flatMap((node) =>
                         Match.value(node).pipe(
                             Match.when({ type: 'LogicalExpression', operator: '||', right: { type: 'LogicalExpression', operator: '&&' } }, ({ right }) => pair(right, '(', ')')),
                             Match.when({ type: 'ConditionalExpression' }, ({ consequent, alternate }) => [consequent, alternate].filter(({ type }) => type === 'ConditionalExpression').flatMap((branch) => pair(branch, '(', ')'))),

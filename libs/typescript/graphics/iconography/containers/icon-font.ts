@@ -25,12 +25,11 @@ const COMPONENTS = 64;
 const Entry = Data.taggedEnum<Entry>();
 const Name = Theme.Finding.cases.Contrast.fields.part.value;
 const Codepoint = Schema.Int.check(Schema.makeFilter((point: number) => Option.exists(Option.liftThrowable(String.fromCodePoint)(point), (text) => /^\p{Co}$/u.test(text)), { expected: 'Private Use Area code point' }));
-const Scheme = Schema.Literals(Struct.keys(Theme.Schemes.fields));
 
 class IconFont extends Schema.Class<IconFont, { readonly brand: unique symbol }>('IconFont')({
     bytes: Schema.Uint8Array,
     glyphs: Schema.Record(Name, Schema.Option(Codepoint)),
-    palettes: Schema.Array(Scheme),
+    palettes: Schema.Array(Schema.Literals(Struct.keys(Theme.Schemes.fields))),
 }) {
     // --- [CONSTRUCTORS]
 

@@ -77,7 +77,7 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
             Effect.updateContext((current: Context.Context<never>) => Context.merge(current, services)),
             Effect.map((rows): readonly Application[] => {
-                const byPrefix = Array.getSomes([...base, ...found].map(Struct.get('claim'))).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
+                const byPrefix = Array.filterMap([...base, ...found], ({ claim }) => Result.fromOption(claim, Function.constVoid)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
                 return rows.map((row) => ({
                     ...row,
                     drivenBy: Option.map(

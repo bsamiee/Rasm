@@ -5,7 +5,7 @@ import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, type Cause, Effect, Equal, Equivalence, Filter, Function, Number, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, type Cause, Effect, Equal, Equivalence, Filter, Function, Number, Option, Order, Predicate, pipe, Record, Result, Schema, SchemaGetter, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { DisplayList, PDFDocument } from 'mupdf';
 import { Document } from '#/document';
@@ -277,7 +277,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                 .map(Struct.get('text'))
                 .join('')
                 .matchAll(pattern)
-                .map((match) => Array.getSomes(units.filter(({ start, end }) => start < match.index + match[0].length && end > match.index).map(Struct.get('place'))))
+                .map((match) => Array.filterMap(units, ({ start, end, place }) => (start < match.index + match[0].length && end > match.index ? Result.fromOption(place, Function.constVoid) : Result.failVoid)))
                 .filter((places) => Array.isArrayNonEmpty(places))
                 .map((places) =>
                     Array.map(

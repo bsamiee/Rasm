@@ -1,4 +1,4 @@
-import { Array, HashSet, Option } from 'effect';
+import { Array, Chunk, HashSet, MutableRef, Option } from 'effect';
 import type { PDFObject } from 'mupdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -10,11 +10,9 @@ const elements = (array: PDFObject): readonly PDFObject[] =>
         .toArray();
 
 const pairs = (container: PDFObject): readonly (readonly [string | number, PDFObject])[] => {
-    const held: (readonly [string | number, PDFObject])[] = [];
-    container.forEach((value, key) => {
-        held.push([key, value]);
-    });
-    return held;
+    const held = MutableRef.make(Chunk.empty<readonly [string | number, PDFObject]>());
+    container.forEach((value, key) => MutableRef.update(held, Chunk.append([key, value] as const)));
+    return Chunk.toReadonlyArray(MutableRef.get(held));
 };
 
 const present = (value: PDFObject): Option.Option<PDFObject> => Option.liftPredicate(value, (held) => !held.isNull());

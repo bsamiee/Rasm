@@ -1,5 +1,5 @@
 import type { PDF, SignOptions, SignResult, SubFilter as Format, TimestampOptions, ValidationDataOptions } from '@libpdf/core';
-import { Array, Bytes, Cause, DateTime, Effect, Equal, flow, HashSet, Option, Order, Record, Schema, Struct } from 'effect';
+import { Array, Bytes, Cause, DateTime, Effect, Equal, Function, flow, HashSet, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Hex } from 'effect/encoding';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import type { Certificate, CertificateChainValidationEngine, SignedData } from 'pkijs';
@@ -116,7 +116,7 @@ const listed = Effect.fnUntraced(function* (bytes: Uint8Array) {
             Effect.map((dictionary) => ({ field, signature: dictionary })),
         ),
     );
-    return { document, fields, signed: Array.getSomes(fields.map(Struct.get('signature'))) };
+    return { document, fields, signed: Array.filterMap(fields, ({ signature }) => Result.fromOption(signature, Function.constVoid)) };
 });
 
 const examine = (engine: Effect.Success<typeof pkijs>, { cms, data, subject }: { readonly cms: SignedData; readonly data: ArrayBuffer; readonly subject: string }) =>

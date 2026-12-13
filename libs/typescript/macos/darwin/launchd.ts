@@ -138,7 +138,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input)).pipe(Effect.mapError((cause) => failInvalid({ method: 'make', pathOrDescriptor: bundle, description: cause.message, cause })))),
                 Effect.transposeOption,
             ),
-            socketPaths: Array.getSomes(Array.map(sockets, Struct.get('path'))),
+            socketPaths: Array.filterMap(sockets, ({ path }) => Result.fromOption(path, Function.constVoid)),
             descriptors: yield* agent.sockets.pipe(
                 Option.map(Record.keys),
                 Option.filter(Array.isReadonlyArrayNonEmpty<string>),

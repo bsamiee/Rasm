@@ -1,5 +1,5 @@
 import { Element } from '@rasm/macos-automation/interface/element';
-import { Array, Option, Record, Schema, SchemaGetter } from 'effect';
+import { Array, Filter, Option, Record, Schema, SchemaGetter } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ const ShortcutNotation = Schema.String.pipe(
             const { modifiers = '', key = '' } = SHORTCUT.exec(text)?.groups ?? {};
             return {
                 key: Option.getOrElse(Record.get(KEYS, key), () => key.toLowerCase()),
-                modifiers: Array.getSomes(modifiers.split('+').map((name) => Record.get(MODIFIERS, name))),
+                modifiers: Array.filterMap(modifiers.split('+'), Filter.fromPredicateOption((name: string) => Record.get(MODIFIERS, name))),
             };
         }),
         encode: SchemaGetter.forbiddenEncoding,

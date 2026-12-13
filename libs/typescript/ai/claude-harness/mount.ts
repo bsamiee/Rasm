@@ -79,17 +79,15 @@ type HookEventName =
     | 'classic.Notification'
     | 'classic.StopFailure'
     | 'classic.PostCompact';
-type MatcherOf<N extends NonStreamingEvent> = Matcher<Args<N>>;
 type HostNext<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Promise<EventResult<N>>) & Pick<Next<N>, Meta | 'event'>;
 type Proceed<N extends NonStreamingEvent> = ((input: Frozen<Args<N>>) => Effect.Effect<EventResult<N>, HarnessError>) & Pick<Next<N>, Meta>;
 type HookHandler<N extends NonStreamingEvent, R> = (e: Frozen<Args<N>>, next: Proceed<N>) => Effect.Effect<EventResult<N>, Failure, R>;
 type HookSpec<N extends NonStreamingEvent, R> = {
-    readonly match?: MatcherOf<N>;
+    readonly match?: Matcher<Args<N>>;
     readonly onError?: 'open' | ((e: Frozen<Args<N>>, error: HarnessError) => EventResult<N>);
     readonly run: HookHandler<N, R>;
 };
-type HookEntry<N extends NonStreamingEvent, R> = HookHandler<N, R> | HookSpec<N, R>;
-type Hooks<R, E extends NonStreamingEvent = HookEventName> = { readonly [N in E]?: HookEntry<N, R> | undefined };
+type Hooks<R, E extends NonStreamingEvent = HookEventName> = { readonly [N in E]?: HookHandler<N, R> | HookSpec<N, R> | undefined };
 type TurnStepNext = ((input: Frozen<Args<'turn.step'>>) => Channel.Channel<Chunk<'turn.step'>, Cause.UnknownError, EventResult<'turn.step'>>) & Pick<StreamNext<'turn.step'>, Meta> & { readonly reply: (result: Pick<TurnStepResult, 'answer' | 'toolUses'>) => Channel.Channel<Chunk<'turn.step'>, never, TurnStepResult> };
 type ToolsFor<A> = Record.ReadonlyRecord<string, Schema.Decoder<unknown, NoInfer<A> | Provided>>;
 interface Mod<A = never, S = never, T extends ToolsFor<A> = ToolsFor<A>> {
@@ -179,7 +177,6 @@ const findDeclared = <A>(named: Record.ReadonlyRecord<string, string>, declarati
         Record.findFirst(named, (name) => name === full),
         ([key]) => Option.map(Record.get(declarations, key), (declaration) => [key, declaration] as const),
     );
-const findDeclaredCommand = <R>(named: Record.ReadonlyRecord<string, string>, commands: Record.ReadonlyRecord<string, CompiledCommand<R>>, input: string) => Option.orElse(findDeclared(named, commands, input), () => Record.findFirst(commands, ({ spec }) => spec.aliases?.includes(input) === true));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -580,7 +577,7 @@ function mountWith<L extends LayerInput = Layer.Layer<never>, L2 extends LayerIn
                             entry: {
                                 run: Effect.fnUntraced(function* (input, onward) {
                                     const { plugin } = yield* Engine;
-                                    return yield* Option.match(findDeclaredCommand(plugin.commands, state.commands, input.command), {
+                                    return yield* Option.match(Option.orElse(findDeclared(plugin.commands, state.commands, input.command), () => Record.findFirst(state.commands, ({ spec }) => spec.aliases?.includes(input.command) === true)), {
                                         onNone: () => onward(input),
                                         onSome: ([key, command]) =>
                                             Effect.catchCause(command.run(input, onward), (cause) => {

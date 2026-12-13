@@ -6,13 +6,12 @@ import { Ghostscript } from '#/prepress/ghostscript';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INKS = ['Cyan', 'Magenta', 'Yellow', 'Black'] as const;
 const FILE = { prefix: 'page-', suffix: '.tif' } as const;
 const SAMPLE_MAX = 0xff;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Plate = Schema.TaggedUnion({ Process: { ink: Schema.Literals(INKS) }, Spot: { name: Schema.String } });
+const Plate = Schema.TaggedUnion({ Process: { ink: Schema.Literals(['Cyan', 'Magenta', 'Yellow', 'Black']) }, Spot: { name: Schema.String } });
 
 const Colorant = Schema.String.pipe(
     Schema.decodeTo(Plate, {

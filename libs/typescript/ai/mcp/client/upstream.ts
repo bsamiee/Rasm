@@ -193,17 +193,6 @@ const completionHandler =
     <P>(forward: Forward<P>, { at, given, ref, name }: { readonly at: string; readonly given: Record.ReadonlyRecord<string, unknown>; readonly ref: (typeof McpSchema.Complete.payloadSchema.Type)['ref']; readonly name: string }) =>
     (value: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
         Server.orInternalError(forward(at, given, (source) => source.complete({ ref, argument: { name, value }, context })));
-const forwardToSource = <P>(route: Route<P>, routes: Ref.Ref<Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Upstream<P>>>>): Forward<P> =>
-    Effect.fnUntraced(function* (at, given, use) {
-        const rows = yield* Effect.fromOption(Record.get(yield* Ref.get(routes), at), () => McpSchema.InternalError.make({ message: `${at}: no upstream serving, call again after its application launches` }));
-        const peers = Array.map(rows, Struct.get('peer'));
-        const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
-        const source = yield* Effect.fromOption(
-            Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
-            () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
-        );
-        return yield* use(source);
-    });
 const register = Effect.fnUntraced(function* <A, P>(
     route: Route<P>,
     {
@@ -219,7 +208,16 @@ const register = Effect.fnUntraced(function* <A, P>(
     },
 ) {
     const [entries, routes] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, { readonly item: A; readonly annotations: Context.Context<never> }>>({}), Ref.make<Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Upstream<P>>>>({})]);
-    const forward = forwardToSource(route, routes);
+    const forward: Forward<P> = Effect.fnUntraced(function* (at, given, use) {
+        const rows = yield* Effect.fromOption(Record.get(yield* Ref.get(routes), at), () => McpSchema.InternalError.make({ message: `${at}: no upstream serving, call again after its application launches` }));
+        const peers = Array.map(rows, Struct.get('peer'));
+        const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
+        const source = yield* Effect.fromOption(
+            Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
+            () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
+        );
+        return yield* use(source);
+    });
     return Effect.fnUntraced(function* (sources: readonly Upstream<P>[]) {
         const previous = yield* Ref.get(entries);
         const localKeys = new Set(Array.filterMap(current(), ([at, annotations]) => (previous[at]?.annotations === annotations ? Result.failVoid : Result.succeed(at))));

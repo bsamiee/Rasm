@@ -1,4 +1,4 @@
-import { Array, Cause, Clock, Deferred, Duration, Effect, flow, Function, Latch, Match, MutableRef, Option, Predicate, Queue, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Chunk, Clock, Deferred, Duration, Effect, flow, Function, Latch, Match, MutableRef, Option, Predicate, Queue, Record, Result, Schedule, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 
@@ -171,11 +171,9 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
 
     const runOnce: Effect.Effect<void, Socket.SocketError> = Effect.gen(function* () {
         MutableRef.set(connected, false);
-        const decodeErrors: unknown[] = [];
+        const decodeErrors = MutableRef.make(Chunk.empty<unknown>());
         const parser = serialization.makeUnsafe({
-            onDecodeError: (error) => {
-                decodeErrors.push(error);
-            },
+            onDecodeError: (error) => MutableRef.update(decodeErrors, Chunk.append(error)),
         });
         MutableRef.set(parserRef, parser);
         const { pull } = yield* socket.reader;
@@ -195,7 +193,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
                     Result.match({
                         onFailure: (error) => receive(Result.fail(error)),
                         onSuccess: (messages) =>
-                            Effect.forEach(decodeErrors.splice(0), writeDefect, { discard: true }).pipe(
+                            Effect.forEach(MutableRef.getAndSet(decodeErrors, Chunk.empty()), writeDefect, { discard: true }).pipe(
                                 Effect.andThen(Array.isReadonlyArrayNonEmpty(messages) ? received : Effect.void),
                                 Effect.andThen(
                                     Effect.forEach([...messages.map(Result.succeed), ...(Array.isReadonlyArrayNonEmpty(messages) && serialization.includesFraming ? [Result.try({ try: () => parser.decode(new Uint8Array()), catch: Function.identity })] : []).filter(Result.isFailure)], receive, { discard: true }),

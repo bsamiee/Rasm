@@ -135,10 +135,8 @@ const messages = Messages.make(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Fit = Schema.Literals(fits);
-const isFit = Schema.is(Fit);
-const Tool = Schema.Literals(Struct.keys(tools));
-const isTool = Schema.is(Tool);
+const isFit = Schema.is(Schema.Literals(fits));
+const isTool = Schema.is(Schema.Literals(Struct.keys(tools)));
 const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
 const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures) } });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });

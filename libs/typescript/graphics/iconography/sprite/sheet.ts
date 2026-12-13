@@ -1,5 +1,5 @@
 import { aria } from 'aria-query';
-import { Array, Effect, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Filter, Match, Option, Order, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { _collections } from 'svgo/browser';
 import { IconographyError } from '#/errors';
@@ -65,7 +65,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                         const hoistedElements = hoistedChildren.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)));
                         const descendants = [...hoistedElements, ...retained.flatMap((child) => (Predicate.isString(child) ? [] : Master.descendants(child)))];
                         const rootId = Option.toArray(idOf(root));
-                        const descendantIds = Array.getSomes(descendants.map(idOf));
+                        const descendantIds = Array.filterMap(descendants, Filter.fromPredicateOption(idOf));
                         const taken = [...symbolIds, ...rootId, ...descendantIds];
                         const internalPrefix = uniqueString(
                             (salt) => `_s${index}${salt}_`,
@@ -80,7 +80,7 @@ class SpriteSheet extends Schema.Class<SpriteSheet, { readonly brand: unique sym
                             symbol: symbolId,
                             prefix: internalPrefix,
                             idMap,
-                            hoistedIds: new Set(Array.getSomes(hoistedElements.map(idOf))),
+                            hoistedIds: new Set(Array.filterMap(hoistedElements, Filter.fromPredicateOption(idOf))),
                             hoistedTags: new Set(hoistedElements.flatMap((element) => ['*', unprefixSvg(element).toLowerCase()])),
                             hoistedClasses: new Set(hoistedElements.flatMap((element) => Option.toArray(Xml.attribute(element, '', 'class')).flatMap(tokensOf))),
                             hoistedGroup: uniqueString(

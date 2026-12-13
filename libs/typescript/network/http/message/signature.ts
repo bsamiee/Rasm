@@ -288,16 +288,19 @@ const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOpti
 const bridge = Effect.fnUntraced(function* <A, EEffect>(operation: (run: <B>(effect: Effect.Effect<B, EEffect>) => Promise<B>) => Promise<A>): Effect.fn.Return<A, EEffect | SignatureError> {
     const runExit = Effect.runPromiseExitWith(yield* Effect.context<never>());
     const failed: { cause?: Cause.Cause<EEffect> } = {};
-    const unwrap = <B>(exit: Exit.Exit<B, EEffect>) =>
-        Exit.match(exit, {
-            onSuccess: Function.identity,
-            onFailure: (cause) => {
-                failed.cause ??= cause;
-                return Promise.reject(new Cause.UnknownError(cause));
-            },
-        });
     return yield* Effect.tryPromise({
-        try: (signal) => operation((effect) => runExit(effect, { signal }).then(unwrap)),
+        try: (signal) =>
+            operation((effect) =>
+                runExit(effect, { signal }).then((exit) =>
+                    Exit.match(exit, {
+                        onSuccess: Function.identity,
+                        onFailure: (cause) => {
+                            failed.cause ??= cause;
+                            return Promise.reject(new Cause.UnknownError(cause));
+                        },
+                    }),
+                ),
+            ),
         catch: (thrown) => new Cause.UnknownError(thrown),
     }).pipe(Effect.catch(({ cause }): Effect.Effect<never, EEffect | SignatureError> => UndefinedOr.match(failed.cause, { onDefined: Effect.failCause, onUndefined: () => (isSignatureError(cause) ? Effect.fail(cause) : Effect.die(cause)) })));
 });

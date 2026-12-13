@@ -100,8 +100,6 @@ const buildFixedRedial = <X>(delayInput: Duration.Input) => {
     };
 };
 
-const buildRedialSchedule = <X>(redial: Duration.Input | Schedule.Schedule<unknown, Socket.SocketError>) => (Schedule.isSchedule(redial) ? buildScheduleRedial<X>(redial) : buildFixedRedial<X>(redial));
-
 const connect = Effect.fnUntraced(
     function* <A, X, Y>(href: string, options: NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>, handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
         const { reader, writer } = yield* Socket.makeWebSocket(href, options);
@@ -317,7 +315,7 @@ const Peer = {
         const run = Effect.fnUntraced(
             function* <A, X, Y>(handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
                 const superseded = yield* Ref.make(false);
-                const { label, schedule } = buildRedialSchedule<X>(redial);
+                const { label, schedule } = Schedule.isSchedule(redial) ? buildScheduleRedial<X>(redial) : buildFixedRedial<X>(redial);
                 const isSuperseded = (exit: Exit.Exit<boolean, X | Socket.SocketError>) => Exit.isSuccess(exit) && exit.value;
                 yield* Stream.fromEffectSchedule(
                     Effect.flatMap(target, (href) => connect(href, socketOptions, handler)),

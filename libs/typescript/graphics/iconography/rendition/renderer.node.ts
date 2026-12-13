@@ -2,7 +2,7 @@ import { Color } from '@rasm/color/color';
 import { Raster } from '@rasm/color/image/raster';
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Layer, Match, Option, Path, Record, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 import { fontdb, type usvg } from 'resvg-napi';
 import { nodeExtent, type Parsed, type ParseOptions, parse, parseAsync, renderPngAsync, renderRawAsync, systemFontsAsync } from 'resvg-napi/helpers';
@@ -242,14 +242,15 @@ const solids = (group: usvg.Group): readonly number[] =>
                 group: ({ value }) => solids(value),
                 image: () => [],
                 path: ({ value }) =>
-                    Array.getSomes(
-                        [value.fill(), value.stroke()].map((style) =>
+                    Array.filterMap([value.fill(), value.stroke()], (style) =>
+                        Result.fromOption(
                             Option.flatMap(Option.fromNullOr(style), ({ paint }) =>
                                 Match.value(paint).pipe(
                                     Match.discriminator('type')('color', ({ value: color }) => keyOf(color)),
                                     Match.option,
                                 ),
                             ),
+                            Function.constVoid,
                         ),
                     ),
                 text: ({ value }) => solids(value.flattened()),

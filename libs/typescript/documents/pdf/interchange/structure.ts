@@ -2,7 +2,7 @@ import type { ContentOperation, Op } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Equal, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, Function, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { Text } from '#/content/text';
@@ -382,7 +382,7 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
     const { structure, placed } = yield* Effect.try({
         try: () => {
             const namespaces = new Map(
-                Array.dedupe(Array.getSomes(elements.map((node) => node.namespace))).map(
+                Array.dedupe(Array.filterMap(elements, ({ namespace }) => Result.fromOption(namespace, Function.constVoid))).map(
                     (uri) =>
                         [
                             uri,

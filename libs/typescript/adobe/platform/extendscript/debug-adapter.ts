@@ -425,11 +425,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
                 }, withFrameLock),
             ),
         };
-        const runTyped =
-            <K extends keyof typeof Arguments>(key: K) =>
-            (args: unknown) =>
-                Effect.flatMap(Schema.decodeUnknownEffect(Arguments[key])(args), (decoded) => typed[key](decoded));
-        const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<unknown, Error>> = { ...Record.map(parameterless, Function.constant), ...Record.map(typed, (_handler, key) => runTyped(key)) };
+        const handlers: Record.ReadonlyRecord<string, (args: unknown) => Effect.Effect<unknown, Error>> = { ...Record.map(parameterless, Function.constant), ...Record.map(typed, <K extends keyof typeof Arguments>(_handler: unknown, key: K) => (args: unknown) => Effect.flatMap(Schema.decodeUnknownEffect(Arguments[key])(args), (decoded) => typed[key](decoded))) };
         return {
             dispatch: (request: DebugProtocol.Request) =>
                 Effect.fromOption(Record.get(handlers, request.command), () => SearchError.of({ subject: 'debug request', query: Option.some(request.command), candidates: Record.keys(handlers) })).pipe(

@@ -1,6 +1,6 @@
 import { Shell } from '@rasm/shell/shell';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Array, Context, Data, DateTime, Effect, HashMap, Layer, Match, Option, Ref, Schema, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Data, DateTime, Effect, Function, HashMap, Layer, Match, Option, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
 import { Bash } from '#/session/bash';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -52,10 +52,10 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                               const script = yield* reached.shell.read(reached.text, yield* environment);
                                               const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                               return {
-                                                  programs: Array.getSomes(invocations.map((invocation) => Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.getSomes(invocation.arguments.operands.map(Struct.get('word')).map(Struct.get('text'))), cwd: invocation.cwd })))),
+                                                  programs: Array.filterMap(invocations, (invocation) => Result.fromOption(Option.map(invocation.name, (program) => ({ program, path: invocation.path, operands: Array.filterMap(invocation.arguments.operands, ({ word }) => Result.fromOption(word.text, Function.constVoid)), cwd: invocation.cwd })), Function.constVoid)),
                                                   changes: invocations.flatMap((invocation) => [
-                                                      ...Array.getSomes(invocation.writes.map(Struct.get('text'))).map((written) => ({ path: written, removed: false })),
-                                                      ...Array.getSomes(invocation.deletes.map(Struct.get('text'))).map((deleted) => ({ path: deleted, removed: true })),
+                                                      ...Array.filterMap(invocation.writes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((written) => ({ path: written, removed: false })),
+                                                      ...Array.filterMap(invocation.deletes, ({ text }) => Result.fromOption(text, Function.constVoid)).map((deleted) => ({ path: deleted, removed: true })),
                                                   ]),
                                               };
                                           },

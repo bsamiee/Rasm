@@ -1,4 +1,4 @@
-import { Array, ByteSize, Duration, ErrorReporter, Formatter, flow, type LogLevel, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, ByteSize, Duration, ErrorReporter, Formatter, Function, flow, type LogLevel, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const renderValue = (value: unknown, describe: typeof ReasonError.describe): Opt
                 Match.when(Duration.isDuration, flow(Duration.format, Option.some)),
                 Match.when(ByteSize.isByteSize, (bytes) => Option.some(ByteSize.format(bytes))),
                 Match.when(Option.isOption, (option) => Option.flatMap(option, (inner) => renderValue(inner, describe))),
-                Match.when(isArray, (items) => Option.liftPredicate(Array.getSomes(items.map((item) => renderValue(item, describe))).join(', '), String.isNonEmpty)),
+                Match.when(isArray, (items) => Option.liftPredicate(Array.filterMap(items, (item) => Result.fromOption(renderValue(item, describe), Function.constVoid)).join(', '), String.isNonEmpty)),
                 Match.when(Predicate.isString, Option.liftPredicate(String.isNonEmpty)),
                 Match.when(Predicate.or(Predicate.isNumber, Predicate.or(Predicate.isBoolean, Predicate.isBigInt)), (primitive) => Option.some(`${primitive}`)),
                 Match.orElse((other) => Option.liftPredicate(Formatter.format(other), String.isNonEmpty)),
@@ -71,7 +71,7 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     static format(reason: ReasonError['reason'], subject: string, describe = ReasonError.describe): string {
         const summary = `${subject}: ${String.noCase(reason._tag)}`;
-        const entries = Array.getSomes(Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])).map(([field, value]) => Option.map(renderValue(value, describe), (text) => [field, text] as const)));
+        const entries = Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(reason, ['_tag'])), ([field, value]) => Result.fromOption(Option.map(renderValue(value, describe), (text) => [field, text] as const), Function.constVoid));
         return Array.matchLeft(entries, {
             onEmpty: () => summary,
             onNonEmpty: ([, first], rest) => (Array.isReadonlyArrayEmpty(rest) ? `${summary} (${first})` : `${summary} (${entries.map(([field, text]) => `${String.noCase(field)} ${text}`).join(', ')})`),
@@ -83,12 +83,10 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
     static attributes(error: Pick<ReasonError, 'reason' | 'subject'>): Record.ReadonlyRecord<string, AttributePrimitive | readonly AttributePrimitive[]> {
         return {
             ...Record.fromEntries(
-                Array.getSomes(
-                    Record.toEntries<string, unknown>(Struct.omit(error.reason, ['_tag'])).map(([field, value]) => {
-                        const entry = (attribute: AttributePrimitive | readonly AttributePrimitive[]) => [field, attribute] as const;
-                        return isArray(value) ? Option.liftPredicate(Array.getSomes(value.map(toPrimitiveAttribute)), (items) => items.length === value.length).pipe(Option.map(entry)) : Option.map(toPrimitiveAttribute(value), entry);
-                    }),
-                ),
+                Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(error.reason, ['_tag'])), ([field, value]) => {
+                    const entry = (attribute: AttributePrimitive | readonly AttributePrimitive[]) => [field, attribute] as const;
+                    return Result.fromOption(isArray(value) ? Option.map(Option.all(value.map(toPrimitiveAttribute)), entry) : Option.map(toPrimitiveAttribute(value), entry), Function.constVoid);
+                }),
             ),
             subject: error.subject,
             reason: error.reason._tag,

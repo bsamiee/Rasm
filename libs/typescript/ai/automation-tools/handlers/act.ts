@@ -219,7 +219,7 @@ const Act = {
                 outcome: Result.map(outcome, (step) => UndefinedOr.match(step.blockedBy, { onUndefined: () => step, onDefined: (blockedBy) => ({ ...step, blockedBy: entries[blockedBy]?.index ?? blockedBy }) })),
             })),
         );
-        const acted = Array.getSomes(runs.map(Struct.get('acted')));
+        const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
         yield* responding(state) && ran.some(({ outcome }) => Result.isSuccess(outcome)) ? Effect.ignore(InterfaceIndex.read(target)) : Effect.void;
         yield* maps.use(live, ({ prove }) => prove(ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome }))))));

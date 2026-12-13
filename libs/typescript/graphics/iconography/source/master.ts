@@ -20,7 +20,7 @@ type Declaration = { readonly property: string; readonly value: Value; readonly 
 const ENCODER = new TextEncoder();
 const CURRENT_COLOR = 'currentColor';
 const CURRENT: Identifier = { type: 'Identifier', name: CURRENT_COLOR };
-const EVENT_ATTRIBUTES = new Set(Array.getSomes(['animationEvent', 'documentEvent', 'documentElementEvent', 'globalEvent', 'graphicalEvent'].map((group) => Record.get(_collections.attrsGroups, group))).flatMap((attributes) => [...attributes]));
+const EVENT_ATTRIBUTES = new Set(Array.filterMap(['animationEvent', 'documentEvent', 'documentElementEvent', 'globalEvent', 'graphicalEvent'], Filter.fromPredicateOption((group: string) => Record.get(_collections.attrsGroups, group))).flatMap((attributes) => [...attributes]));
 const ACTIVE = { javascript: Function.constTrue, vbscript: Function.constTrue, data: ({ pathname }: URL) => Option.exists(Option.fromNullOr(MIMEType.parse(Array.headNonEmpty(String.split(pathname, ',')))), (media) => media.isHTML() || media.isXML()) } as const;
 const URI_ESCAPE = /[\t\r\n%#<>"{}|\\^`]/gu;
 

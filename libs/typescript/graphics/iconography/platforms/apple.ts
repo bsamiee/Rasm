@@ -55,8 +55,7 @@ const Tone = Schema.Union([
     ),
 ]);
 const Appearance = Schema.Literals(['light', 'dark', 'tinted']);
-const Platform = Schema.Literals(Record.values(SHAPES).flat());
-const Idiom = Schema.Literals(['square', ...Platform.literals]);
+const Idiom = Schema.Literals(['square', ...Record.values(SHAPES).flat()]);
 const Fill = Schema.Union([
     Schema.Literals(['automatic', 'none', 'system-light', 'system-dark']),
     Schema.Struct({ solid: Tone }),

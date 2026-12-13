@@ -1,6 +1,6 @@
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { AxisFlags, type BaselineTag, Buffer, type Direction, Font, shape, StyleTag, Variation } from 'harfbuzzjs';
 import { CodePointSetData } from 'icu';
@@ -121,7 +121,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             onSome: () =>
                 named.pipe(
                     Option.orElse(Function.constant(generated)),
-                    Effect.fromOption(() => SearchError.of({ subject: 'face or instance', query: selection, candidates: Array.getSomes(rows.map((row) => row.names.postscriptName)) })),
+                    Effect.fromOption(() => SearchError.of({ subject: 'face or instance', query: selection, candidates: Array.filterMap(rows, (row) => Result.fromOption(row.names.postscriptName, Function.constVoid)) })),
                 ),
         });
         const tables = yield* Tables.of(member.handle, subject);

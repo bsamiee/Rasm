@@ -503,10 +503,9 @@ const cascade = Function.memoize((scheme: ColorScheme) =>
         Result.all,
         Result.map((variants) => {
             const lengths = Record.map(Struct.pick(scheme.light, ROLES.series), (_, role) => Number.ReducerMin.combineAll(variants.flatMap(({ variant }) => MODES.map((mode) => variant[mode][role].length))));
-            const alignedRoles = (roles: Roles) => tokens({ ...roles, ...Record.map(lengths, (length, role) => Array.take(roles[role], length)) });
             const [, blocks] = Array.mapAccum(variants, Array.empty<{ readonly queries: ReadonlySet<string>; readonly values: ReadonlyMap<string, Toned> }>(), (earlier, { queries, variant }) => {
                 const prior = new Map(earlier.filter((block) => block.queries.isSubsetOf(queries)).flatMap(({ values }) => [...values]));
-                const sides = Record.map(ROOM, (_, mode) => alignedRoles(variant[mode]));
+                const sides = Record.map(ROOM, (_, mode) => tokens({ ...variant[mode], ...Record.map(lengths, (length, role) => Array.take(variant[mode][role], length)) }));
                 const emitted = sides.light.map(({ name }, index) => [`--color-${name}`, Record.map(sides, (side) => Array.getUnsafe(side, index).color.to(spaces.OKLCH).round())] as const).filter(([prop, toned]) => !MODES.every((mode) => prior.get(prop)?.[mode].equals(toned[mode]) === true));
                 const block = { queries, values: new Map(emitted) };
                 return [Array.append(earlier, block), block] as const;

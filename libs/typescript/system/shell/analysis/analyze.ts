@@ -1,4 +1,4 @@
-import { Array, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, Number, Option, Predicate, Record, Ref, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Combiner, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, MutableRef, Number, Option, Predicate, Record, Ref, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 import { BinCmdOperator, CaseOperator, type Command, type Lit, type Node, RedirOperator, type Stmt, walk, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { Invocation } from '#/analysis/invocation';
@@ -243,12 +243,12 @@ class SimpleCommand extends Data.Class<{
 // --- [TRAVERSAL]
 
 const descend = (nodes: readonly Node[]): readonly Visit[] => {
-    const visits: Visit[] = [];
+    const visits = MutableRef.make(Chunk.empty<Visit>());
     walk(nodes, (node, parent, prop) => {
-        visits.push({ node, parent, prop });
+        MutableRef.update(visits, Chunk.append({ node, parent, prop }));
         return node.type !== 'CmdSubst' && node.type !== 'ProcSubst';
     });
-    return visits;
+    return Chunk.toReadonlyArray(MutableRef.get(visits));
 };
 const lex = ({ node, parent, prop }: Visit): readonly string[] =>
     node.type === 'Word' && (arithmetic.has(parent?.type) || subscripts.has(prop)) ? node.parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts : [part])).flatMap((part) => (part.type === 'Lit' || part.type === 'SglQuoted' ? (part.value.match(identifier) ?? []) : [])) : [];
@@ -366,7 +366,7 @@ const nest = Effect.fnUntraced(function* (simple: SimpleCommand, invocation: Inv
     const assignedEnv = simple.assigns.reduce((held, assigned) => held.assign(assigned.name, HashSet.make(assigned.value.binding), true), state);
     const unsetEnv = invocation.arguments
         .collect('unset')
-        .flatMap(({ words }) => Array.getSomes(words.map(({ text }) => text)))
+        .flatMap(({ words }) => Array.filterMap(words, ({ text }) => Result.fromOption(text, Function.constVoid)))
         .reduce((held, key) => held.bind(key, Binding.Unset()), assignedEnv);
     const environment = invocation.arguments
         .collect('assignment')

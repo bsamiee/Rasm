@@ -7,14 +7,10 @@ import type { ColorSampler } from 'photoshop/dom/ColorSampler';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 import type { Document } from 'photoshop/dom/Document';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const REJECTIONS = { Cancelled: 2, Unavailable: 9 } as const;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Identified = Schema.Struct({ id: Schema.Int });
-const Rejected = Schema.Struct({ _tag: Schema.Union(Record.collect(REJECTIONS, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' }));
+const Rejected = Schema.Struct({ _tag: Schema.Union(Record.collect({ Cancelled: 2, Unavailable: 9 } as const, (tag, code) => Schema.Literal(code).transform(tag))) }).pipe(Schema.encodeKeys({ _tag: 'number' }));
 const Refusal = Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int });
 const Hosted = Schema.Struct({ hostName: Schema.NonEmptyString });
 const ActiveTool = Schema.Struct({ key: Schema.String, title: Schema.String, classId: Schema.String });

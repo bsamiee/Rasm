@@ -1,5 +1,5 @@
 import { run } from '@rasm/process/child/run';
-import { Array, Data, type Duration, Effect, Function, Match, Option, pipe, Predicate, Record, String, Struct } from 'effect';
+import { Array, Chunk, Data, type Duration, Effect, Function, Match, MutableRef, Option, pipe, Predicate, Record, String, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
 import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
 import { ShellError } from '#/errors';
@@ -237,13 +237,13 @@ const expose = (parts: readonly WordPart[], dialect: Dialect): ReturnType<Dialec
         Match.type<WordPart>().pipe(
             Match.when({ type: 'ParamExp' }, (exp) => (dialect.supports('parameterQuotes') ? [] : [exp.exp?.word, exp.repl?.orig, exp.repl?.with].flatMap((word) => word?.parts ?? []).flatMap((inner) => (inner.type === 'DblQuoted' ? [{ quoted: inner, within: exp.type }] : expose([inner], dialect))))),
             Match.when({ type: 'CmdSubst' }, (command) => {
-                const found: { readonly quoted: DblQuoted; readonly within: CmdSubst['type'] }[] = [];
+                const found = MutableRef.make(Chunk.empty<{ readonly quoted: DblQuoted; readonly within: CmdSubst['type'] }>());
                 walk(command, (node) => {
                     const quoted = node.type === 'DblQuoted';
-                    found.push(...(quoted ? [{ quoted: node, within: command.type }] : []));
+                    MutableRef.update(found, quoted ? Chunk.append({ quoted: node, within: command.type }) : Function.identity);
                     return !quoted && !dialect.supports('commandQuotes');
                 });
-                return found;
+                return Chunk.toReadonlyArray(MutableRef.get(found));
             }),
             Match.orElse(() => []),
         ),

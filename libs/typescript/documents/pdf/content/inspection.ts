@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
-import { Array, Cause, Data, Effect, Filter, HashSet, Match, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Cause, Chunk, Data, Effect, Filter, HashSet, Match, MutableRef, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
 import type { BlendMode, ColorSpace, ColorSpaceType, Image, Matrix, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Rect } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
@@ -237,12 +237,10 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
     const mupdf = yield* Document.mupdf;
     const loaded = yield* Document.page(document, index);
     const read = yield* Effect.try({ try: () => readPageFacts(loaded), catch: engine });
-    const marks: Mark[] = [];
-    const clips: Option.Option<Box>[] = [Option.some(read.boundaries.MediaBox)];
-    const tiles: Rect[] = [];
-    const masks: Rect[] = [];
-    const region = (rect: Rect): Option.Option<Box> =>
-        Array.last(clips).pipe(
+    const drawn = MutableRef.make({ marks: Chunk.empty<Mark>(), clips: [Option.some(read.boundaries.MediaBox)], tiles: Array.empty<Rect>(), masks: Array.empty<Rect>() });
+    const region = (rect: Rect): Option.Option<Box> => {
+        const { clips, tiles } = MutableRef.get(drawn);
+        return Array.last(clips).pipe(
             Option.flatten,
             Option.flatMap((clip) =>
                 Array.last(tiles).pipe(
@@ -259,16 +257,11 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                 ),
             ),
         );
-    const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(mupdf.Rect.transform(UNIT, placed))));
-    const record = (visible: Option.Option<Box>, mark: (bounds: Box) => Mark) => {
-        marks.push(
-            ...visible.pipe(
-                Option.filter(() => Array.isReadonlyArrayEmpty(masks)),
-                Option.map(mark),
-                Option.toArray,
-            ),
-        );
     };
+    const placement = (ctm: Matrix): Option.Option<Box> => Option.liftPredicate(ctm, (placed) => expansion(placed) > 0).pipe(Option.flatMap((placed) => region(mupdf.Rect.transform(UNIT, placed))));
+    const record = (visible: Option.Option<Box>, mark: (bounds: Box) => Mark) =>
+        MutableRef.update(drawn, (held) => ({ ...held, marks: Array.isReadonlyArrayEmpty(held.masks) ? Option.match(visible, { onNone: () => held.marks, onSome: (bounds) => Chunk.append(held.marks, mark(bounds)) }) : held.marks }));
+    const clipTo = (visible: Option.Option<Box>) => MutableRef.update(drawn, (held) => ({ ...held, clips: Array.append(held.clips, visible) }));
     const sample = ({ image, colorSpace, ctm, alpha }: { readonly image: Image; readonly colorSpace: Option.Option<typeof Space.Type>; readonly ctm: Matrix; readonly alpha: number }) =>
         record(placement(ctm), (bounds) => Mark.Image({ bounds, alpha, image, facts: picture(image, colorSpace), resolution: { x: (image.getWidth() * POINTS_PER_INCH) / Math.hypot(ctm[0], ctm[1]), y: (image.getHeight() * POINTS_PER_INCH) / Math.hypot(ctm[2], ctm[3]) } }));
     const device = yield* Document.acquire(
@@ -281,40 +274,23 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
                 fillShade: (shade, ctm, alpha) => record(region(mupdf.Rect.transform(shade.getBounds(), ctm)), (bounds) => Mark.Paint({ bounds, space: Option.none(), alpha, width: Option.none() })),
                 fillImage: (image, ctm, alpha) => sample({ image, colorSpace: family(mupdf, image.getColorSpace()), ctm, alpha }),
                 fillImageMask: (image, ctm, colorSpace, _color, alpha) => sample({ image, colorSpace: family(mupdf, colorSpace), ctm, alpha }),
-                clipPath: (path, _evenOdd, ctm) => {
-                    clips.push(region(path.getBounds(null, ctm)));
-                },
-                clipStrokePath: (path, state, ctm) => {
-                    clips.push(region(path.getBounds(state, ctm)));
-                },
-                clipText: (text, ctm) => {
-                    clips.push(region(text.getBounds(null, ctm)));
-                },
-                clipStrokeText: (text, state, ctm) => {
-                    clips.push(region(text.getBounds(state, ctm)));
-                },
-                clipImageMask: (_image, ctm) => {
-                    clips.push(placement(ctm));
-                },
-                popClip: () => {
-                    clips.pop();
-                },
+                clipPath: (path, _evenOdd, ctm) => clipTo(region(path.getBounds(null, ctm))),
+                clipStrokePath: (path, state, ctm) => clipTo(region(path.getBounds(state, ctm))),
+                clipText: (text, ctm) => clipTo(region(text.getBounds(null, ctm))),
+                clipStrokeText: (text, state, ctm) => clipTo(region(text.getBounds(state, ctm))),
+                clipImageMask: (_image, ctm) => clipTo(placement(ctm)),
+                popClip: () => MutableRef.update(drawn, (held) => ({ ...held, clips: Array.dropRight(held.clips, 1) })),
                 beginMask: (area) => {
                     record(region(area), (bounds) => Mark.Mask({ bounds }));
-                    masks.push(area);
+                    MutableRef.update(drawn, (held) => ({ ...held, masks: Array.append(held.masks, area) }));
                 },
-                endMask: () => {
-                    masks.pop();
-                    clips.push(Array.last(clips).pipe(Option.flatten));
-                },
+                endMask: () => MutableRef.update(drawn, (held) => ({ ...held, masks: Array.dropRight(held.masks, 1), clips: Array.append(held.clips, Array.last(held.clips).pipe(Option.flatten)) })),
                 beginGroup: (area, _colorSpace, isolated, knockout, blend, alpha) => record(region(area), (bounds) => Mark.Group({ bounds, isolated, knockout, blend, alpha })),
                 beginTile: (area) => {
-                    tiles.push(area);
+                    MutableRef.update(drawn, (held) => ({ ...held, tiles: Array.append(held.tiles, area) }));
                     return 0;
                 },
-                endTile: () => {
-                    tiles.pop();
-                },
+                endTile: () => MutableRef.update(drawn, (held) => ({ ...held, tiles: Array.dropRight(held.tiles, 1) })),
             }),
         `${subject} contents`,
     );
@@ -325,6 +301,7 @@ const inventory = Effect.fn('Inspection.inventory')(function* (document: PDFDocu
         },
         catch: engine,
     });
+    const marks = Chunk.toReadonlyArray(MutableRef.get(drawn).marks);
     const paints = Array.filterMap(marks, Filter.tagged('Paint'));
     const placed = Array.filterMap(marks, Filter.tagged('Image'));
     const groups = Array.filterMap(marks, Filter.tagged('Group'));

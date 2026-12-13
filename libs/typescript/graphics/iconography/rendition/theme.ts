@@ -66,7 +66,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 [{ property: 'color-scheme', value: Struct.keys(Schemes.fields).join(' ') }],
             ),
             ...rules(schemes, painted),
-            ...media('color-gamut', 'p3', rules(schemes, wide)),
+            ...media('color-gamut', 'p3', rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss())))),
         ]);
 
     toCss(): string {
@@ -112,8 +112,6 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : Theme.paint(value));
-
-const wide: Serialize = (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss()));
 
 const shade = (serialize: Serialize, light: Color | undefined, dark: Color | undefined): Option.Option<string> =>
     dark === undefined || light?.equals(dark) === true

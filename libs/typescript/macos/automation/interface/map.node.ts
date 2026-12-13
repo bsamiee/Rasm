@@ -102,7 +102,7 @@ const Interned = Schema.Struct({ conditions: Schema.Array(Element.Condition), ..
             );
         }),
         encode: SchemaGetter.transform(({ container, controls }) => {
-            const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Array.getSomes(Record.values(controls).map(Struct.get('presence'))).flatMap(({ present, absent }) => [...present, ...absent])]);
+            const conditions = Array.dedupe([...container.scopes.flatMap(Struct.get('atoms')), ...Array.filterMap(Record.values(controls), ({ presence }) => Result.fromOption(presence, Function.constVoid)).flatMap(({ present, absent }) => [...present, ...absent])]);
             const positions = HashMap.fromIterable(conditions.map((atom, at) => [atom, at] as const));
             const place = Array.map((atom: typeof Element.Condition.Type) => HashMap.getUnsafe(positions, atom));
             return {

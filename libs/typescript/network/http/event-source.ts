@@ -1,4 +1,4 @@
-import { Duration, Effect, Match, Option, Record, Ref, Result, Schedule, Stream, String } from 'effect';
+import { Chunk, Duration, Effect, Match, MutableRef, Option, Record, Ref, Result, Schedule, Stream, String } from 'effect';
 import { Sse } from 'effect/encoding';
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
@@ -8,13 +8,11 @@ import { MIMEType } from 'whatwg-mimetype';
 const EventSource = {
     parse: <E, R>(chunks: Stream.Stream<string, E, R>, options?: Sse.DecodeOptions): Stream.Stream<Sse.AnyEvent, E | Sse.SseError, R> =>
         Stream.suspend(() => {
-            const parsed: Sse.AnyEvent[] = [];
-            const parser = Sse.makeParser((event) => {
-                parsed.push(event);
-            }, options);
+            const parsed = MutableRef.make(Chunk.empty<Sse.AnyEvent>());
+            const parser = Sse.makeParser((event) => MutableRef.update(parsed, Chunk.append(event)), options);
             return Stream.flatMap(chunks, (chunk) => {
                 const failure = parser.feed(chunk);
-                const fed = Stream.fromIterable(parsed.splice(0));
+                const fed = Stream.fromIterable(MutableRef.getAndSet(parsed, Chunk.empty()));
                 return failure === undefined ? fed : Stream.concat(fed, Stream.fail(failure));
             });
         }),

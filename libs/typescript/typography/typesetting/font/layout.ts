@@ -1,4 +1,4 @@
-import { Array, Function, Number, Option, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Function, Number, Option, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Direction, Face, Feature, type FeatureNameIds, type Font, otTagsFromScriptAndLanguage } from 'harfbuzzjs';
 import type { Names } from '#/font/names';
 import type { Tables } from '#/font/tables';
@@ -75,7 +75,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                     tag,
                     labels: Option.map(ids, (named) => ({
                         ...Record.map(LABELS, (key) => names.findById(named[key])),
-                        parameters: Array.getSomes(named.paramUiLabelNameIds.map((id) => names.findById(id))),
+                        parameters: Array.filterMap(named.paramUiLabelNameIds, (id) => Result.fromOption(names.findById(id), Function.constVoid)),
                         characters: Array.fromIterable(handle.featureCharacters(table, at)).map((point) => String.fromCodePoint(point)),
                     })),
                 })),

@@ -14,11 +14,9 @@ const ATTRIBUTE = new RegExp(String.raw`^\s*(?:defer\s+)?(?:none|x(${Struct.keys
 
 const Align = Schema.Literals(Struct.keys(ALIGN));
 
-const Fit = Schema.Literals(Struct.keys(FIT));
-
 const Alignment = Schema.TaggedUnion({
     None: {},
-    Uniform: { x: Align, y: Align, fit: Fit },
+    Uniform: { x: Align, y: Align, fit: Schema.Literals(Struct.keys(FIT)) },
 });
 
 class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')({

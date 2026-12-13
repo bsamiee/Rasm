@@ -1,6 +1,6 @@
 import { AVRO_TYPE, AvroDeserializer, type AvroSerdeConfig, AvroSerializer } from '@confluentinc/schemaregistry';
 import avro, { type ForSchemaOptions } from 'avsc';
-import { Array, Effect, Formatter, Option, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Array, Chunk, Effect, Formatter, MutableRef, Option, Result, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import { ConfluentCodec } from '#/formats/confluent-codec';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,15 +25,13 @@ const AvroFormat = {
             Schema.decodeTo(Schema.Unknown, {
                 decode: ConfluentCodec.tryTransform((bytes: Uint8Array): unknown => reader.fromBuffer(bytes, resolver)),
                 encode: SchemaGetter.transformEffect((value: unknown, parseOptions) => {
-                    const issues: SchemaIssue.Issue[] = [];
+                    const issues = MutableRef.make(Chunk.empty<SchemaIssue.Issue>());
                     return Effect.try({
                         try: () => {
                             reader.isValid(value, {
-                                errorHook: (path, invalid, type) => {
-                                    issues.push(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions)));
-                                },
+                                errorHook: (path, invalid, type) => MutableRef.update(issues, Chunk.append(new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected: type.toString() }, invalid, parseOptions)))),
                             });
-                            return Array.match(issues, {
+                            return Array.match(Chunk.toReadonlyArray(MutableRef.get(issues)), {
                                 onEmpty: () => Result.succeed(reader.toBuffer(value)),
                                 onNonEmpty: (all) => Result.fail(all.length === 1 ? all[0] : new SchemaIssue.Composite(Schema.Unknown.ast, all, value, parseOptions)),
                             });
