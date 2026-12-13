@@ -247,7 +247,8 @@ public enum PanelPlacement: Equatable, Sendable {
         let screen: NSScreen? =
             switch placement {
             case .frame(let rect), .anchored(let rect, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
-            case .cursor: cursorLocation.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? referenceScreen ?? NSScreen.main
+            case .cursor:
+                cursorLocation.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: referenceScreen)
             case .center(let id), .screenEdge(_, _, let id), .corner(_, _, _, let id): matchedScreen(uuid: nil, displayID: id, in: screens, fallback: referenceScreen)
             case .notch: nil
             }

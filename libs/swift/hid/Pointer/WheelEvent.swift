@@ -79,10 +79,10 @@ public struct WheelTiming: Equatable, Sendable {
         switch phase {
         case let phase where phase.contains(.cancelled): isMomentum ? .momentumCancel : .cancel
         case let phase where phase.contains(.ended): isMomentum ? .momentumEnd : .release
-        case let phase where !isMomentum && phase.contains(.mayBegin): .preview
         case []: .impulse
         case let phase where phase.contains(.began): isMomentum ? .momentumBegin : .begin
         case let phase where !phase.isDisjoint(with: [.changed, .stationary]): isMomentum ? .momentumUpdate : .update
+        case let phase where !isMomentum && phase.contains(.mayBegin): .preview
         default: .ignored
         }
     }

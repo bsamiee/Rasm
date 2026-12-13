@@ -219,6 +219,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
     private let selection: ListSelection<SelectionID>
     private let selectionKey: KeyPath<Item, SelectionID>
     private let onActivate: (@MainActor (Item) -> Void)?
+    private let onSelectAll: (@MainActor () -> Bool)?
     private let onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)?
     private let onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)?
     private let canMove: (Item, Item.ID?, Item.ID?) -> Bool
@@ -251,7 +252,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         visibleItems: [Item]? = nil, query: String = "",
         candidate: ((Item) -> SearchableCandidate?)? = nil, isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true },
         scrollIndicators: ScrollIndicatorVisibility = .automatic, maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil, viewport: Binding<ScrollPosition>? = nil,
-        sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil,
+        sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectAll: (@MainActor () -> Bool)? = nil,
+        onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil,
         onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)? = nil, canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true },
         onMove: (@MainActor ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool)? = nil,
         @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent, @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search }
@@ -275,6 +277,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         self.viewport = viewport
         self.sectionsByItem = sectionsByItem
         self.onActivate = onActivate
+        self.onSelectAll = onSelectAll
         self.onSelectionChange = onSelectionChange
         self.onVisibleItemsChange = onVisibleItemsChange
         self.canMove = canMove
@@ -466,13 +469,13 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
             case (true, nil, true): return activeID.map { toggle($0, filtered: included) } == true ? .handled : .ignored
             default: return .ignored
             }
-        }.onKeyPress(characters: .init(charactersIn: "aA"), phases: .down) { press in
-            switch (selection, isEnabled && isFocused, press.modifiers) {
-            case (.managed(let model), true, .command) where model.allowsMultipleSelection:
-                changingSelection(model) { model.selectAll(in: Array(projected.visible.values)) }
-                return .handled
-            default: return .ignored
-            }
+        }.onKeyPress(keys: [Self.selectAllShortcut.key], phases: .down) { press in
+            press.modifiers == Self.selectAllShortcut.modifiers && selectAll(in: projected.visible.values.elements, responder: NSApp.keyWindow?.firstResponder) ? .handled : .ignored
+        }.windowShortcutPriority { event, responder in
+            let shortcut = Self.selectAllShortcut
+            let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
+            return event.charactersIgnoringModifiers?.lowercased().first == shortcut.key.character && modifiers == shortcut.modifiers
+                && selectAll(in: projected.visible.values.elements, responder: responder)
         }.onChange(of: projected.valid, initial: true) { _, ids in
             switch selection {
             case .managed(let model): changingSelection(model) { model.reconcile(validIDs: ids.elements) }
@@ -563,6 +566,20 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
             isFocused = highlightedID == nil || isFocused
             let plain = modifiers.isDisjoint(with: [.shift, .command, .control, .option])
             (disposition == .activate && plain ? onActivate : nil)?(item)
+        }
+    }
+
+    private static var selectAllShortcut: KeyboardShortcut { KeyboardShortcut("a") }
+
+    private func selectAll(in keys: [SelectionID], responder: NSResponder?) -> Bool {
+        let selectsText = (responder as? NSTextView)?.isSelectable == true || (responder as? any NSTextInputClient)?.hasMarkedText() == true
+        switch (isEnabled && isFocused && !selectsText, selection) {
+        case (true, .managed(let model)) where model.allowsMultipleSelection:
+            let selected = model.selectedIDs
+            changingSelection(model) { model.selectAll(in: keys) }
+            return selected != model.selectedIDs
+        case (true, .activation): return onSelectAll?() == true
+        default: return false
         }
     }
 

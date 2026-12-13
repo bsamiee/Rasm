@@ -218,6 +218,7 @@
             ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc);
           cppLlvm = with pkgs; [
             local.llvm23-sysroot
+            (lib.getBin llvm.llvm)
             sqlite
           ];
           cppTools = [ pkgs.local.vcpkg ] ++ lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
@@ -552,7 +553,7 @@
                 pkgs.zsh
               ];
 
-              pulumi.packages = [ pkgs.pulumi ];
+              pulumi.packages = [ (pkgs.pulumi.withPackages (plugins: [ plugins.pulumi-nodejs ])) ];
 
               deploy.packages = [
                 pkgs.jq

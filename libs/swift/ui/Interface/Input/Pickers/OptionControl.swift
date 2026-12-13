@@ -489,10 +489,14 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
     // --- [LIST]
 
+    private func bulkOptionIDs(matching matches: [OptionItem<ID>]?) -> [ID] {
+        selection.allowsMultiple ? (matches ?? hierarchy.visible(expanded: expanded).map(\.item)).lazy.filter(isAvailable).map(\.id) : []
+    }
+
     private func list(searchable: Bool, maxHeight: CGFloat, dismiss: Bool, showsTokens: Bool = true) -> some View {
         let query = Binding(get: { draft ?? "" }, set: { draft = $0 })
         let matches = matching(query.wrappedValue)
-        let available = selection.allowsMultiple ? (matches ?? hierarchy.visible(expanded: expanded).map(\.item)).lazy.filter(isAvailable).map(\.id) : []
+        let available = bulkOptionIDs(matching: matches)
         let bulk = selection.bulkSelection(in: available)
         let selected = selection.selectedIDs
         let clearLabel = selection.allowsEmpty && !selected.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil
@@ -508,7 +512,8 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
 
             SelectableList(
                 matches ?? items, selection: .activation(selected: selected), selectionKey: \.id, children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
-                isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) }
+                isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) },
+                onSelectAll: selection.allowsMultiple ? { selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil
             ) { item, selected, highlighted in
                 CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted) {
                     HStack(spacing: theme.spacing.xs) {
@@ -518,8 +523,6 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                 } accessory: {
                     accessory(item)
                 }
-            }.onKeyPress(characters: CharacterSet(charactersIn: "aA"), phases: .down) { press in
-                isEnabled && press.modifiers == .command && !fieldHasMarkedText && selection.applyBulkSelection(in: available, selectOnly: true) ? .handled : .ignored
             }
 
             switch (bulk, clearLabel) {

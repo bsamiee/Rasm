@@ -71,7 +71,7 @@ public enum WheelOwnership<Owner> {
         case (.impulse, _):
             let owner = admit()
             return (active, owner, owner != nil)
-        case (_, _) where previous.map({ now < $0 }) == true: return (active, nil, false)
+        case (_, _) where previous.map({ now >= $0 }) == false: return (active, nil, false)
         case (.begin, _), (.update, .idle):
             active.owner.map(interrupt)
             let canAdmit = timing.stage == .begin || (policy.admitsOrphanChange && timing.phase.contains(.changed))

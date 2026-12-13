@@ -42,6 +42,7 @@ public enum EffectLibrary: Sendable {
                 FinishingEffect.edgeAntialias(antialiasing), FinishingEffect.edgeAntialias(antialiasing, protection: image), FinishingEffect.lineEngraving(engraving),
                 FinishingEffect.lineEngraving(engraving, relief: .height(image)), FlutedGlassEffect(pitch: 12, depth: 4), MaterialEffect(pattern: .lit()),
                 MaterialEffect(pattern: .lit()).masked(by: CoverageField(.image(image))), InterfaceEffect.controlMerge([.init(region)]), InterfaceEffect.mergedContent([region]),
+                SurfaceFinishEffect.pointGlare(radius: 24), SurfaceFinishEffect.foil().masked(by: CoverageField(.image(image))),
                 InterfaceEffect.pointerLight(.init(at: CGPoint(x: 80, y: 60))), InterfaceEffect.contrastVeil(text: .white), InterfaceEffect.contrastVeil(text: .white, luminance: image),
                 InterfaceEffect.spotlight([region]), InterfaceEffect.spotlight([region], source: .layer), InterfaceEffect.selectionAnts(distance: image, range: 16), InterfaceEffect.voiceOrb(.init()),
                 InterfaceEffect.pixelLoupe(center: CGPoint(x: 80, y: 60), zoom: 2), InterfaceEffect.liquidLevel(value: 0.5), InterfaceEffect.holdFill(progress: 0.5, press: CGPoint(x: 80, y: 60)),

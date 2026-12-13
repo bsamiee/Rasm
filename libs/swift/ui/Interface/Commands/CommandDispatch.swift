@@ -51,13 +51,15 @@ extension EnvironmentValues {
 
     private struct ShortcutPriority {
         weak var view: NSView?
+        let overlayID: UUID?
+        let scopeDepth: Int
         let handle: @MainActor (NSEvent, NSResponder?) -> Bool
     }
 
     fileprivate private(set) var sections: [Section] = []
     private(set) var inventory = CommandInventory([])
     private(set) var recent: [CommandID] = []
-    private(set) var shortcutSuspensions: Set<ObjectIdentifier> = []
+    fileprivate private(set) var shortcutSuspensions: Set<ObjectIdentifier> = []
     fileprivate weak var windowCommands: WindowCommands?
     fileprivate var windowAdmission = WindowCommandAdmission.inactive
     @ObservationIgnored fileprivate weak var windowProbe: NSView?
@@ -165,22 +167,23 @@ extension EnvironmentValues {
     func setShortcutSuspended(_ suspended: Bool, by owner: AnyObject) {
         let id = ObjectIdentifier(owner)
         switch (suspended, windowCommands) {
-        case (true, .some): shortcutSuspensions.insert(id)
+        case (true, .some): _ = shortcutSuspensions.insert(id)
         case (true, nil): break
-        case (false, _): shortcutSuspensions.remove(id)
+        case (false, _): _ = shortcutSuspensions.remove(id)
         }
     }
 
-    fileprivate func configureShortcutPriority(_ view: NSView, handle: @escaping @MainActor (NSEvent, NSResponder?) -> Bool) {
-        shortcutPriorities[ObjectIdentifier(view)] = ShortcutPriority(view: view, handle: handle)
+    fileprivate func configureShortcutPriority(_ view: NSView, overlayID: UUID?, depth: Int?, handle: @escaping @MainActor (NSEvent, NSResponder?) -> Bool) {
+        shortcutPriorities[ObjectIdentifier(view)] = depth.map { ShortcutPriority(view: view, overlayID: overlayID, scopeDepth: $0, handle: handle) }
     }
 
     fileprivate func removeShortcutPriority(_ view: NSView) { shortcutPriorities.removeValue(forKey: ObjectIdentifier(view)) }
 
-    fileprivate func handleShortcutPriority(_ event: NSEvent, in window: NSWindow) -> Bool {
-        let responder = window.firstResponder
-        return shortcutPriorities.values.reversed().contains { priority in
-            priority.view.map { view in (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && priority.handle(event, responder) } == true
+    fileprivate func handleShortcutPriority(_ event: NSEvent, in window: NSWindow, firstResponder: NSResponder?) -> Bool {
+        shortcutPriorities.values.reversed().sorted { $0.scopeDepth > $1.scopeDepth }.contains { priority in
+            allowsWindowRoute(overlay: priority.overlayID) && priority.view.map { view in
+                (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && priority.handle(event, firstResponder)
+            } == true
         }
     }
 
@@ -527,13 +530,24 @@ enum WindowCommandAdmission: Equatable {
         case (true, let code): return keys.hardwareKey(for: code).map(consumedKeys.contains) ?? false
         case (false, let code):
             let inserted = keys.press(code)
+            let responder = window.firstResponder
             let accepted =
-                inserted && (centers.first?.handleShortcutPriority(event, in: window) == true
-                    || submit(in: centers) { inventory in
-                        physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: window.firstResponder)
-                    })
+                inserted && (handleTextSelection(event, responder: responder)
+                    || centers.first?.handleShortcutPriority(event, in: window, firstResponder: responder) == true
+                    || submit(in: centers) { inventory in physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: responder) })
             _ = (accepted ? code : nil).map { consumedKeys.insert($0) }
             return accepted
+        }
+    }
+
+    private func handleTextSelection(_ event: NSEvent, responder: NSResponder?) -> Bool {
+        let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
+        let key = event.charactersIgnoringModifiers?.lowercased().first
+        switch (modifiers, key, responder) {
+        case (.command, "a"?, let text as NSTextView) where text.isSelectable:
+            text.selectAll(nil)
+            return true
+        default: return false
         }
     }
 
@@ -549,8 +563,7 @@ enum WindowCommandAdmission: Equatable {
     }
 
     private func logicalCommand(matching event: NSEvent, in inventory: CommandInventory, firstResponder: NSResponder?) -> CommandID? {
-        let modifierPairs: [(NSEvent.ModifierFlags, EventModifiers)] = [(.command, .command), (.control, .control), (.option, .option), (.shift, .shift), (.numericPad, .numericPad)]
-        let modifiers = EventModifiers(modifierPairs.compactMap { appKit, swiftUI in event.modifierFlags.contains(appKit) ? swiftUI : nil })
+        let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
         let isEditing = (firstResponder as? NSTextView)?.isEditable == true
         let acceptsTextInput = isEditing && modifiers.isDisjoint(with: [.command, .control])
         let characters = acceptsTextInput ? nil : event.charactersIgnoringModifiers
@@ -618,6 +631,9 @@ extension View {
 private struct WindowShortcutPriorityProbe: NSViewRepresentable {
     let handle: @MainActor (NSEvent, NSResponder?) -> Bool
     @Environment(\.commandCenter) private var center
+    @Environment(\.commandScopeDepth) private var depth
+    @Environment(OverlayController.self) private var overlays: OverlayController?
+    @Environment(\.overlayContext) private var overlayContext
 
     func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
 
@@ -627,7 +643,7 @@ private struct WindowShortcutPriorityProbe: NSViewRepresentable {
         default: break
         }
         view.center = center
-        center?.configureShortcutPriority(view, handle: handle)
+        center?.configureShortcutPriority(view, overlayID: overlayContext?.parentID(for: overlays), depth: depth, handle: handle)
     }
 
     static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.center?.removeShortcutPriority(view) }

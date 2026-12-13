@@ -398,9 +398,9 @@ private struct SurfacePanelRootView<Content: View>: View {
             case (false, _, let notch?): Color.clear.surface(.notchBezel(box.notchKeepsContentVisible ? .expanded : .compact), in: notch).allowsHitTesting(false)
             default: EmptyView()
             }
-        }.clipShape(outline).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
-            \.windowState, windowObserver.state
-        ).environment(\.panelAvailableSize, availableSize).onGeometryChange(for: CGSize.self, of: \.size) { _ in onFittingSizeChange() }.onChange(of: direction) { _, _ in onFittingSizeChange() }
+        }.clipShape(outline).motionPolicy(box.profile.motionPolicy).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }
+            .environment(\.renderActivity, sleepGate.activity).environment(\.windowState, windowObserver.state).environment(\.panelAvailableSize, availableSize)
+            .onGeometryChange(for: CGSize.self, of: \.size) { _ in onFittingSizeChange() }.onChange(of: direction) { _, _ in onFittingSizeChange() }
             .inheritedWindowScope(scope)
     }
 

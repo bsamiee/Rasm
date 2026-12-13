@@ -106,7 +106,7 @@ extension GlobalHotKey {
         }
     }
 
-    /// Reserves buffer space for the terminal edge of each admitted press. Repeats may be coalesced by dropping them under backpressure.
+    /// Reserves buffer space for the terminal edge of each admitted press. Repeats may be omitted under backpressure.
     public static func events(
         for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, capacity: Int = 64
     ) throws(KeyboardError) -> Events {
