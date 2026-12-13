@@ -14,7 +14,7 @@ Handlers receive what they draw and draw over editor state they restore:
 - Handlers read their editor as `context.area`, and Blender refuses none of their data writes
 - `args` holds batches built from a timer or operator in a GUI session, and a drawn data change replaces the handler with new batches
 - `partial(<handler>, <keyword>=<value>)` registers keyword values, `args` passing positional values alone
-- Handlers draw while overlays are off, and overlay handlers return early on a false `space.overlay.show_overlays`
+- Handlers draw while overlays are off, and overlay handlers draw under a true `space.overlay.show_overlays` alone
 - `preferences.system.use_region_overlap` lays toolbar, sidebar, asset shelf, and tool header over 3D View, Image Editor, and node `WINDOW` regions
 - Drawings in an overlapped `WINDOW` region inset by each overlapping region
 - Blending restores the mode `gpu.state.blend_get()` read on entry
@@ -97,14 +97,17 @@ def blended(mode: Blend, /) -> Generator[None]:
         yield
 
 
-def stroked(batch: gpu.types.GPUBatch, /, *, width: float, alpha: float = 1.0, color: Callable[[bpy.types.ThemeUserInterface], Color]) -> None:
+def painted(batch: gpu.types.GPUBatch, preferences: bpy.types.Preferences, /, *, width: float, alpha: float, color: Callable[[bpy.types.ThemeUserInterface], Color]) -> None:
     shader = gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR")
-    for preferences in option.of_optional(bpy.context.preferences).to_list():
-        with blended("ALPHA"):
-            shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
-            shader.uniform_float("lineWidth", width * preferences.system.pixel_size)
-            shader.uniform_float("color", (*np.asarray(color(preferences.themes[0].user_interface)), alpha))
-            batch.draw(shader)
+    with blended("ALPHA"):
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("lineWidth", width * preferences.system.pixel_size)
+        shader.uniform_float("color", (*np.asarray(color(preferences.themes[0].user_interface)), alpha))
+        batch.draw(shader)
+
+
+def stroked(batch: gpu.types.GPUBatch, /, *, width: float, alpha: float = 1.0, color: Callable[[bpy.types.ThemeUserInterface], Color]) -> None:
+    seq.iter(option.of_optional(bpy.context.preferences).to_list(), partial(painted, batch, width=width, alpha=alpha, color=color))
 ```
 
 `SpaceView3D.draw_handler_add(partial(stroked, width=<pixels>, color=lambda ui: ui.<member>), (batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": points}),), "WINDOW", "POST_VIEW")` draws a world-space line at a caller's interface-pixel width in a theme color. `blended` restores the entry blend mode after a raise.
@@ -139,10 +142,10 @@ def boxed() -> gpu.types.GPUShader:
     stage = gpu.types.GPUStageInterfaceInfo("box_interface")
     stage.smooth("VEC2", "local")
     info = gpu.types.GPUShaderCreateInfo()
+    declared = tuple((slot, ("FLOAT", "VEC2", "VEC3", "VEC4")[width - 1], name) for slot, (name, width) in enumerate(WIDTHS.items(), start=1))
     info.vertex_in(0, "VEC2", "corner")
-    for slot, (name, width) in enumerate(WIDTHS.items(), start=1):
-        info.vertex_in(slot, kind := ("FLOAT", "VEC2", "VEC3", "VEC4")[width - 1], name)
-        stage.flat(kind, f"box_{name}")
+    seq.iter(declared, lambda attribute: info.vertex_in(*attribute))
+    seq.iter(((kind, f"box_{name}") for _, kind, name in declared), lambda member: stage.flat(*member))
     info.vertex_out(stage)
     info.push_constant("MAT4", "ModelViewProjectionMatrix")
     info.push_constant("BOOL", "srgbTarget")

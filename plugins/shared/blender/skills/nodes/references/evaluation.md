@@ -26,28 +26,38 @@ def sampled(context: bpy.types.Context, points: NDArray[np.float32], field: Call
         match bpy.data.node_groups.new(name, "GeometryNodeTree"), holder.modifiers.new(name, "NODES"), context.scene:
             case bpy.types.NodeTree(interface=bpy.types.NodeTreeInterface() as interface) as tree, bpy.types.NodesModifier() as modifier, bpy.types.Scene() as scene:
                 scratch.callback(bpy.data.node_groups.remove, tree)
+                cloud.resize(len(points))
+                cloud.points.foreach_set("co", points.reshape(-1))
+                return attached(tree, interface, modifier, field, name).bind(lambda _: measured(context, scene, holder, name))
             case _:
                 return NOTHING
-        cloud.resize(len(points))
-        cloud.points.foreach_set("co", points.reshape(-1))
-        side = partial(Socket, name=name, socket_type=bpy.types.NodeSocketGeometry)
-        interfaced(tree, (side(in_out="INPUT"), side(in_out="OUTPUT")))
-        source, sink = (tree.nodes.new(kind.__name__) for kind in (bpy.types.NodeGroupInput, bpy.types.NodeGroupOutput))
-        tree.links.new(source.outputs[0], sink.inputs[0])
-        match tree.links.new(field(tree), sink.inputs[-1], handle_dynamic_sockets=True):
-            case bpy.types.NodeLink(to_socket=bpy.types.NodeSocket(identifier=identifier)) if isinstance(item := interface.items_tree[identifier], bpy.types.NodeTreeInterfaceSocket):
-                item.default_attribute_name = name
-            case _:
-                return NOTHING
-        modifier.node_group = tree
-        scene.collection.objects.link(holder)
-        geometry = holder.evaluated_get(context.evaluated_depsgraph_get()).evaluated_geometry()
-        stored = option.of_optional(geometry.pointcloud).bind(lambda held: option.of_optional(try_downcast(bpy.types.Attribute, held.attributes.get(name))))
-        match stored.map(lambda held: (held.bl_rna.properties["data"], held.path_resolve("data"))).to_optional():
-            case bpy.types.CollectionProperty(fixed_type=bpy.types.bpy_struct() as described), bpy.types.bpy_prop_collection() as values:
-                return Some(column(values, type(described), next(prop.identifier for prop in described.properties if not prop.is_readonly)))
-            case _:
-                return NOTHING
+
+
+def attached(
+    tree: bpy.types.NodeTree, interface: bpy.types.NodeTreeInterface, modifier: bpy.types.NodesModifier, field: Callable[[bpy.types.NodeTree], bpy.types.NodeSocket], name: str, /
+) -> Option[bpy.types.NodeTreeInterfaceSocket]:
+    side = partial(Socket, name=name, socket_type=bpy.types.NodeSocketGeometry)
+    interfaced(tree, (side(in_out="INPUT"), side(in_out="OUTPUT")))
+    source, sink = (tree.nodes.new(kind.__name__) for kind in (bpy.types.NodeGroupInput, bpy.types.NodeGroupOutput))
+    tree.links.new(source.outputs[0], sink.inputs[0])
+    match tree.links.new(field(tree), sink.inputs[-1], handle_dynamic_sockets=True):
+        case bpy.types.NodeLink(to_socket=bpy.types.NodeSocket(identifier=identifier)) if isinstance(item := interface.items_tree[identifier], bpy.types.NodeTreeInterfaceSocket):
+            item.default_attribute_name = name
+            modifier.node_group = tree
+            return Some(item)
+        case _:
+            return NOTHING
+
+
+def measured(context: bpy.types.Context, scene: bpy.types.Scene, holder: bpy.types.Object, name: str, /) -> Option[NDArray[np.bool | np.int32 | np.float32]]:
+    scene.collection.objects.link(holder)
+    geometry = holder.evaluated_get(context.evaluated_depsgraph_get()).evaluated_geometry()
+    stored = option.of_optional(geometry.pointcloud).bind(lambda held: option.of_optional(try_downcast(bpy.types.Attribute, held.attributes.get(name))))
+    match stored.map(lambda held: (held.bl_rna.properties["data"], held.path_resolve("data"))).to_optional():
+        case bpy.types.CollectionProperty(fixed_type=bpy.types.bpy_struct() as described), bpy.types.bpy_prop_collection() as values:
+            return Some(column(values, type(described), next(prop.identifier for prop in described.properties if not prop.is_readonly)))
+        case _:
+            return NOTHING
 ```
 
 `sampled(context, points, lambda tree: tree.nodes.new(bpy.types.ShaderNodeTexNoise.__name__).outputs["Fac"])` returns each point's noise factor, and a Noise to Map Range to Color Ramp `field` returns ramp colors in one pass:

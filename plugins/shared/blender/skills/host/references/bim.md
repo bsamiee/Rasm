@@ -110,14 +110,14 @@ from itertools import pairwise
 
 import bmesh
 import bpy
+from expression.collections import seq
 
 bpy.context.view_layer.objects.active = <slab object>
 bpy.ops.bim.enable_editing_extrusion_profile()
 bm = bmesh.from_edit_mesh(<slab object>.data)
 bmesh.ops.delete(bm, geom=list(bm.verts), context="VERTS")
 ring = [bm.verts.new((x, y, 0.0)) for x, y in <outline>]
-for ends in pairwise((*ring, ring[0])):
-    bm.edges.new(ends)
+seq.iter(pairwise((*ring, ring[0])), bm.edges.new)
 bmesh.update_edit_mesh(<slab object>.data)
 bpy.ops.bim.edit_extrusion_profile()
 ```
@@ -246,7 +246,16 @@ bpy.ops.bim.create_drawing()
 Sheets follow saved drawings:
 
 ```python
+from functools import partial
+
 import bpy
+from expression.collections import seq
+
+
+def placed(docs: bpy.types.PropertyGroup, index: int, /) -> None:
+    docs.active_drawing_index = index
+    bpy.ops.bim.add_drawing_to_sheet()
+
 
 docs = bpy.context.scene.DocProperties
 bpy.ops.bim.save_project()
@@ -255,9 +264,7 @@ bpy.ops.bim.toggle_target_view(toggle_all=True, option="EXPAND")
 bpy.ops.bim.add_sheet()
 bpy.ops.bim.load_sheets()
 docs.active_sheet_index = next(i for i, item in enumerate(docs.sheets) if item.is_sheet)
-for index in [i for i, item in enumerate(docs.drawings) if item.is_drawing]:
-    docs.active_drawing_index = index
-    bpy.ops.bim.add_drawing_to_sheet()
+seq.iter([i for i, item in enumerate(docs.drawings) if item.is_drawing], partial(placed, docs))
 bpy.ops.bim.create_sheets()
 ```
 

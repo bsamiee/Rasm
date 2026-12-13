@@ -99,22 +99,29 @@ class Surface(msgspec.Struct, frozen=True, eq=False):
     corners: NDArray[np.int32]
     starts: NDArray[np.int32]
 
+    @classmethod
+    def of(cls, mesh: bpy.types.Mesh, /) -> Surface:
+        match mesh.attributes["position"], mesh.attributes[".corner_vert"]:
+            case bpy.types.FloatVectorAttribute(data=placed), bpy.types.IntAttribute(data=cornered):
+                return cls(
+                    np.asarray(column(placed, bpy.types.FloatVectorAttributeValue, "vector"), np.float32),
+                    np.asarray(column(cornered, bpy.types.IntAttributeValue, "value"), np.int32),
+                    np.asarray(column(mesh.polygons, bpy.types.MeshPolygon, "loop_start"), np.int32),
+                )
+            case held:
+                raise TypeError(held)
+
 
 def surface(source: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /) -> Option[Surface]:
     evaluated: bpy.types.Object = source.evaluated_get(depsgraph)
     with ExitStack() as scope:
         scope.callback(evaluated.to_mesh_clear)
-        if (mesh := evaluated.to_mesh()) is None:
-            return NOTHING
-        mesh.transform(evaluated.matrix_world)
-        match mesh.attributes["position"], mesh.attributes[".corner_vert"]:
-            case bpy.types.FloatVectorAttribute(data=placed), bpy.types.IntAttribute(data=cornered):
-                positions = np.asarray(column(placed, bpy.types.FloatVectorAttributeValue, "vector"), np.float32)
-                corners = np.asarray(column(cornered, bpy.types.IntAttributeValue, "value"), np.int32)
-                starts = np.asarray(column(mesh.polygons, bpy.types.MeshPolygon, "loop_start"), np.int32)
-                return Some(Surface(positions, corners, starts))
-            case held:
-                raise TypeError(held)
+        match evaluated.to_mesh():
+            case bpy.types.Mesh() as mesh:
+                mesh.transform(evaluated.matrix_world)
+                return Some(Surface.of(mesh))
+            case None:
+                return NOTHING
 ```
 
 `to_mesh()` returns `None` for geometry evaluating to no mesh (an empty curve) and raises `RuntimeError` on a camera, empty, or point cloud.
@@ -153,18 +160,20 @@ Channels follow the layered action model:
 Keys replace a channel's keys through one `keyframe_points.add(count)`, `foreach_set` on `co` and `interpolation`, then `fcurve.update()`:
 
 ```python
-def keyed(action: bpy.types.Action, owner: bpy.types.ID, path: str, points: NDArray[np.float32], interpolation: "rna_enums.BeztripleInterpolationModeItems", /, *, index: int = 0) -> Result[bpy.types.FCurve, RuntimeError]:
-    match bpy.types.Keyframe.bl_rna.properties["interpolation"]:
-        case bpy.types.EnumProperty(enum_items=modes):
-            mode = modes[interpolation].value
+def enum_value(kind: type["bpy.types.bpy_struct[object]"], member: str, identifier: str, /) -> int:
+    match kind.bl_rna.properties[member]:
+        case bpy.types.EnumProperty(enum_items=items):
+            return items[identifier].value
         case described:
             raise TypeError(described)
 
+
+def keyed(action: bpy.types.Action, owner: bpy.types.ID, path: str, points: NDArray[np.float32], interpolation: "rna_enums.BeztripleInterpolationModeItems", /, *, index: int = 0) -> Result[bpy.types.FCurve, RuntimeError]:
     def filled(curve: bpy.types.FCurve) -> bpy.types.FCurve:
         curve.keyframe_points.clear()
         curve.keyframe_points.add(len(points))
         curve.keyframe_points.foreach_set("co", points.reshape(-1))
-        curve.keyframe_points.foreach_set("interpolation", np.full(len(points), mode, np.int32))
+        curve.keyframe_points.foreach_set("interpolation", np.full(len(points), enum_value(bpy.types.Keyframe, "interpolation", interpolation), np.int32))
         curve.update()
         return curve
 
@@ -184,6 +193,10 @@ Bones hold one representation per mode:
 Bones build in one Edit Mode scope that returns their names:
 
 ```python
+def jointed(bone: bpy.types.EditBone, parent: bpy.types.EditBone | None, span: tuple[Vector, Vector], /) -> None:
+    bone.head, bone.tail, bone.parent, bone.use_connect = *span, parent, parent is not None
+
+
 def chained(layer: bpy.types.ViewLayer, rig: bpy.types.Object, joints: Sequence[Vector], /) -> tuple[str, ...]:
     armatures = option.of_optional(try_downcast(bpy.types.Armature, rig.data)).to_list()
     layer.objects.active = rig
@@ -191,8 +204,7 @@ def chained(layer: bpy.types.ViewLayer, rig: bpy.types.Object, joints: Sequence[
         bpy.ops.object.mode_set(mode="EDIT")
         scope.callback(bpy.ops.object.mode_set, mode="OBJECT")
         made = tuple(armature.edit_bones.new(rig.name) for armature in armatures for _ in joints[1:])
-        for bone, parent, (head, tail) in zip(made, (None, *made[:-1]), pairwise(joints), strict=True):
-            bone.head, bone.tail, bone.parent, bone.use_connect = head, tail, parent, parent is not None
+        seq.iter(zip(made, (None, *made[:-1]), pairwise(joints), strict=True), lambda joint: jointed(*joint))
         return tuple(bone.name for bone in made)
 ```
 

@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python that builds Blender's interfa
 
 # [BLENDER_INTERFACE]
 
-Covers `bpy` code that builds Blender's interface and draws in its editors.
+Covers functional, expression-oriented `bpy` code that builds Blender's interface and draws in its editors.
 
 [REFERENCES]:
 - [01]-[DRAWING](references/drawing.md): Pixels code draws itself, for what layout elements cannot show
@@ -109,14 +109,13 @@ def drawn(layout: bpy.types.UILayout, struct: "bpy.types.bpy_struct[object]", /,
     inherited = frozenset(prop.identifier for base in bases for prop in base.properties)
     declared = tuple(prop.identifier for prop in rna.properties if prop.identifier not in inherited and not prop.is_hidden)
     companions = frozenset((*map(switch.format, declared), *map(index.format, declared)))
-    layout.use_property_split = True
-    for name in filterfalse(companions.__contains__, declared):
+
+    def entry(name: str, /) -> None:
         match getattr(struct, name):
             case bpy.types.PropertyGroup() as group:
                 header, body = layout.panel(name)
                 header.label(text=rna.properties[name].name)
-                if body:
-                    drawn(body, group, switch=switch, index=index, listtype_name=listtype_name)
+                seq.iter(option.of_optional(body).to_list(), lambda inner: drawn(inner, group, switch=switch, index=index, listtype_name=listtype_name))
             case bpy.types.bpy_prop_collection():
                 layout.template_list(listtype_name, name, struct, name, struct, index.format(name))
             case _ if switch.format(name) in declared:
@@ -127,6 +126,9 @@ def drawn(layout: bpy.types.UILayout, struct: "bpy.types.bpy_struct[object]", /,
                 value.prop(struct, name, text="")
             case _:
                 layout.prop(struct, name)
+
+    layout.use_property_split = True
+    seq.iter(filterfalse(companions.__contains__, declared), entry)
 ```
 
 `drawn(self.layout, <group>)` draws a panel, `drawn(self.layout, self.properties)` an operator dialog, and `drawn(layout, window_manager.operator_properties_last(<idname>))` the settings an operator's next run takes:
@@ -332,6 +334,14 @@ Gizmo members refuse or forward by kind:
 Groups take theme colors in `setup`, rebind in `refresh`, and place in `draw_prepare`, each called only while `poll` passes. `bl_idname = __qualname__` states the group's identifier once:
 
 ```python
+def themed(gizmo: bpy.types.Gizmo, ui: bpy.types.ThemeUserInterface, /) -> None:
+    gizmo.color, gizmo.color_highlight = ui.gizmo_primary, ui.gizmo_hi
+
+
+def placed(gizmo: bpy.types.Gizmo, holder: bpy.types.Object, /) -> None:
+    gizmo.matrix_basis = holder.matrix_world.normalized()
+
+
 class LightEnergy(bpy.types.GizmoGroup):
     bl_idname = __qualname__
     bl_label = "Light Energy"
@@ -350,19 +360,16 @@ class LightEnergy(bpy.types.GizmoGroup):
     @override
     def setup(self, context: bpy.types.Context) -> None:
         arrow = self.gizmos.new("GIZMO_GT_arrow_3d")
-        for ui in option.of_optional(context.preferences).map(lambda preferences: preferences.themes[0].user_interface).to_list():
-            arrow.color, arrow.color_highlight = ui.gizmo_primary, ui.gizmo_hi
+        seq.iter(option.of_optional(context.preferences).map(lambda preferences: preferences.themes[0].user_interface).to_list(), partial(themed, arrow))
         arrow.use_draw_value = True
 
     @override
     def refresh(self, context: bpy.types.Context) -> None:
-        for light in option.of_optional(context.object).to_list():
-            self.gizmos[0].target_set_prop("offset", light.data, "energy")
+        seq.iter(option.of_optional(context.object).to_list(), lambda light: self.gizmos[0].target_set_prop("offset", light.data, "energy"))
 
     @override
     def draw_prepare(self, context: bpy.types.Context) -> None:
-        for light in option.of_optional(context.object).to_list():
-            self.gizmos[0].matrix_basis = light.matrix_world.normalized()
+        seq.iter(option.of_optional(context.object).to_list(), partial(placed, self.gizmos[0]))
 
 
 light_energy = type(LightEnergy.__name__, (LightEnergy,), {"bl_options": {"3D", "PERSISTENT"}})

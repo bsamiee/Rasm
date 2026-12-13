@@ -53,18 +53,21 @@ class ItemPreferences(bpy.types.AddonPreferences):
         match option.of_optional(context.window_manager).map(lambda manager: manager.keyconfigs):
             case Some(bpy.types.KeyConfigurations(addon=bpy.types.KeyConfig() as addon, user=bpy.types.KeyConfig() as user)):
                 owned = frozenset(getattr(cls, "bl_idname", cls.__name__) for cls in CLASSES)
-            case _:
-                return
-        for owner, entry in (
-            (user_keymap, user_item)
-            for keymap in addon.keymaps
-            if (user_keymap := user.keymaps.find_match(keymap))
-            for item in keymap.keymap_items
-            if {item.idname, item.properties and item.properties.get("name")} & owned
-            if (user_item := user_keymap.keymap_items.find_match(keymap, item))
-        ):
-            self.layout.context_pointer_set("keymap", owner)
-            rna_keymap_ui.draw_kmi([], user, owner, entry, self.layout, 0)
+                seq.iter(
+                    (
+                        (user_keymap, user_item)
+                        for keymap in addon.keymaps
+                        if (user_keymap := user.keymaps.find_match(keymap))
+                        for item in keymap.keymap_items
+                        if {item.idname, item.properties and item.properties.get("name")} & owned
+                        if (user_item := user_keymap.keymap_items.find_match(keymap, item))
+                    ),
+                    lambda pair: self.drawn(user, *pair),
+                )
+
+    def drawn(self, user: bpy.types.KeyConfig, owner: bpy.types.KeyMap, entry: bpy.types.KeyMapItem, /) -> None:
+        self.layout.context_pointer_set("keymap", owner)
+        rna_keymap_ui.draw_kmi([], user, owner, entry, self.layout, 0)
 ```
 
 `owned` names the classes `CLASSES` lists, matching items that call the extension's operators or open its menus and panels through `wm.call_menu`, `wm.call_menu_pie`, and `wm.call_panel`.

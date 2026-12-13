@@ -29,10 +29,11 @@ var doc = __rhino_doc__;
 var all = new Rhino.DocObjects.ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true };
 var parameters = doc.GetMeshingParameters(doc.MeshingParameterStyle);
 var members = doc.InstanceDefinitions.Where(d => !d.IsDeleted).SelectMany(d => d.GetObjects());
-foreach (var obj in doc.Objects.GetObjectList(all).Concat(members))
-    obj.CreateMeshes(Rhino.Geometry.MeshType.Render, parameters, false);
-foreach (var obj in doc.Objects.GetObjectList(all).Where(o => o.Geometry is Rhino.Geometry.PolyCurve { IsClosed: true }).ToList())
-    doc.Objects.Replace(obj.Id, ((Rhino.Geometry.Curve)obj.Geometry).ToNurbsCurve());
+doc.Objects.GetObjectList(all).Concat(members).ToList().ForEach(obj => obj.CreateMeshes(Rhino.Geometry.MeshType.Render, parameters, false));
+doc.Objects.GetObjectList(all)
+    .Where(o => o.Geometry is Rhino.Geometry.PolyCurve { IsClosed: true })
+    .ToList()
+    .ForEach(obj => doc.Objects.Replace(obj.Id, ((Rhino.Geometry.Curve)obj.Geometry).ToNurbsCurve()));
 ```
 
 Blender imports in Object Mode:
@@ -84,14 +85,19 @@ import ezdxf
 from ezdxf.enums import InsertUnits
 from ezdxf.units import conversion_factor
 
-match InsertUnits(ezdxf.readfile("<file>.dxf").units):
-    case InsertUnits.Unitless:
-        scale = <meters per the drawing's stated unit>
-    case InsertUnits.USSurveyFeet:
-        scale = 1200 / 3937
-    case units:
-        scale = conversion_factor(units, InsertUnits.Meters)
-bpy.ops.import_scene.cad2cube_dxf(filepath="<file>.dxf", units_mode="MANUAL", manual_scale=scale, recenter_mode="NONE", frame_after_import=False, color_by_layer=False, import_text=True)
+
+def metered(units: InsertUnits, /) -> float:
+    match units:
+        case InsertUnits.Unitless:
+            return <meters per the drawing's stated unit>
+        case InsertUnits.USSurveyFeet:
+            return 1200 / 3937
+        case _:
+            return conversion_factor(units, InsertUnits.Meters)
+
+
+drawing = InsertUnits(ezdxf.readfile("<file>.dxf").units)
+bpy.ops.import_scene.cad2cube_dxf(filepath="<file>.dxf", units_mode="MANUAL", manual_scale=metered(drawing), recenter_mode="NONE", frame_after_import=False, color_by_layer=False, import_text=True)
 ```
 
 - `conversion_factor` raises `TypeError` for units with no meter factor in `ezdxf.units.METER_FACTOR` (US survey units, microinches, mils)
@@ -156,21 +162,30 @@ Rhino exports differ by format:
 With `import_curve.svg` multiplying a `viewBox` document by its root unit in millimeters and reading pixels at 90 per inch, added objects take the inverse factor:
 
 ```python
+from functools import partial
 from xml.etree import ElementTree
 
 import bpy
+from expression.collections import seq
 from io_curve_svg.svg_util import units
 from mathutils import Matrix
 
-match ElementTree.parse("<file>.svg").getroot().get("height", "").lstrip("0123456789. "):
-    case "mm" | "cm" | "in" | "pt" | "pc" as unit:
-        factor = units["mm"] / units[unit]
-    case _:
-        factor = units["in"] / 96
+
+def factor(height: str, /) -> float:
+    match height.lstrip("0123456789. "):
+        case "mm" | "cm" | "in" | "pt" | "pc" as unit:
+            return units["mm"] / units[unit]
+        case _:
+            return units["in"] / 96
+
+
+def scaled(scale: Matrix, obj: bpy.types.Object, /) -> None:
+    obj.matrix_world = scale @ obj.matrix_world
+
+
 before = set(bpy.data.objects)
 bpy.ops.import_curve.svg(filepath="<file>.svg")
-for obj in set(bpy.data.objects) - before:
-    obj.matrix_world = Matrix.Scale(factor, 4) @ obj.matrix_world
+seq.iter(set(bpy.data.objects) - before, partial(scaled, Matrix.Scale(factor(ElementTree.parse("<file>.svg").getroot().get("height", "")), 4)))
 ```
 
 - Objects take the element `id`, SVG Y flips with the `viewBox` bottom on Y 0, and filled shapes become filled 2D curves
@@ -219,12 +234,16 @@ Mesh-only exchanges take GLB once each mesh holds a material and mesh data holds
 
 ```python
 import bpy
+from expression.collections import seq
+
+
+def named(obj: bpy.types.Object, /) -> None:
+    obj.data.name = obj.name
+
 
 objects, grey = bpy.context.scene.objects, bpy.data.materials.new("<Default>")
-for mesh in {obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh) and not obj.data.materials}:
-    mesh.materials.append(grey)
-for obj in (obj for obj in objects if obj.data and obj.data.users == 1):
-    obj.data.name = obj.name
+seq.iter({obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh) and not obj.data.materials}, lambda mesh: mesh.materials.append(grey))
+seq.iter([obj for obj in objects if obj.data and obj.data.users == 1], named)
 bpy.ops.export_scene.gltf(filepath="<file>.glb", export_format="GLB", export_hierarchy_full_collections=True, export_apply=True, use_visible=True)
 ```
 
@@ -236,6 +255,12 @@ Attrio CSV writes the active object's evaluated point attributes per frame, sett
 
 ```python
 import bpy
+from expression.collections import seq
+
+
+def chosen(item: bpy.types.PropertyGroup, /) -> None:
+    item.use = not item.name.startswith(".")
+
 
 settings = bpy.context.scene.attrio_csv_settings
 settings.export_path, settings.subfolder, settings.base_filename = "<dir>", "<subfolder>", "<name>"
@@ -243,8 +268,7 @@ settings.multi_frame = False
 bpy.context.view_layer.objects.active = <object>
 settings.domain = "POINT"
 bpy.ops.attrio.refresh_attributes()
-for item in settings.attribute_list:
-    item.use = not item.name.startswith(".")
+seq.iter(settings.attribute_list, chosen)
 bpy.ops.export.attrio_csv()
 ```
 
@@ -256,6 +280,14 @@ With Attrio's import operators loading nothing on macOS, tables come in through 
 
 ```python
 import bpy
+from expression.collections import seq
+
+
+def column(nodes: bpy.types.Nodes, links: bpy.types.NodeLinks, axis: str, socket: bpy.types.NodeSocket, /) -> None:
+    attribute = nodes.new("GeometryNodeInputNamedAttribute")
+    attribute.inputs["Name"].default_value = f"<prefix>_{axis}"
+    links.new(attribute.outputs["Attribute"], socket)
+
 
 group = bpy.data.node_groups.new("<CSV Points>", "GeometryNodeTree")
 group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -263,10 +295,7 @@ nodes, links = group.nodes, group.links
 reader = nodes.new("GeometryNodeImportCSV")
 reader.inputs["Path"].default_value = "<file>.csv"
 combine = nodes.new("ShaderNodeCombineXYZ")
-for axis, socket in zip("xyz", combine.inputs, strict=True):
-    column = nodes.new("GeometryNodeInputNamedAttribute")
-    column.inputs["Name"].default_value = f"<prefix>_{axis}"
-    links.new(column.outputs["Attribute"], socket)
+seq.iter(zip("xyz", combine.inputs, strict=True), lambda pair: column(nodes, links, *pair))
 place = nodes.new("GeometryNodeSetPosition")
 links.new(reader.outputs[0], place.inputs["Geometry"])
 links.new(combine.outputs[0], place.inputs["Position"])

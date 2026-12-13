@@ -35,6 +35,10 @@ Popups read operator members:
 Modal gestures capture prior values in `invoke`, write properties and run `execute` at each step, and roll back in `cancel`:
 
 ```python
+def scaled(obj: bpy.types.Object, scale: mathutils.Vector, /) -> None:
+    obj.delta_scale = scale
+
+
 class Shrink(bpy.types.Operator):
     bl_idname = "object.shrink"
     bl_label = "Shrink"
@@ -44,8 +48,9 @@ class Shrink(bpy.types.Operator):
 
     @override
     def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-        if self.properties.is_property_set("factor"):
-            return self.execute(context)
+        return self.execute(context) if self.properties.is_property_set("factor") else self.started(context)
+
+    def started(self, context: bpy.types.Context, /) -> set["rna_enums.OperatorReturnItems"]:
         self.before = {obj.session_uid: obj.delta_scale.copy() for obj in context.selected_editable_objects}
         bpy.types.WindowManager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
@@ -67,13 +72,11 @@ class Shrink(bpy.types.Operator):
 
     @override
     def cancel(self, context: bpy.types.Context) -> None:
-        for obj in filter(lambda held: held.session_uid in self.before, bpy.data.objects):
-            obj.delta_scale = self.before[obj.session_uid]
+        seq.iter(filter(lambda held: held.session_uid in self.before, bpy.data.objects), lambda obj: scaled(obj, self.before[obj.session_uid]))
 
     @override
     def execute(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-        for obj in context.selected_editable_objects:
-            obj.delta_scale = mathutils.Vector.Fill(3, self.factor)
+        seq.iter(context.selected_editable_objects, lambda obj: scaled(obj, mathutils.Vector.Fill(3, self.factor)))
         return {"FINISHED"}
 
 

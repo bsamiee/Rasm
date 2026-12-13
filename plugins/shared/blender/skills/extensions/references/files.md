@@ -55,9 +55,7 @@ class Import(bpy.types.Operator, ImportHelper):
     def execute(self, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
         paths = tuple(Path(self.directory, file.name) for file in self.files) or (Path(self.filepath),)
         created = tuple(data.objects.new(path.stem, None) for data in option.of_optional(context.blend_data).to_list() for path in paths)
-        if context.scene and (collection := context.collection):
-            for obj in created:
-                collection.objects.link(obj)
+        seq.iter(option.of_optional(context.collection).filter(lambda _: context.scene is not None).to_list(), lambda collection: seq.iter(created, collection.objects.link))
         return {"FINISHED"}
 
 

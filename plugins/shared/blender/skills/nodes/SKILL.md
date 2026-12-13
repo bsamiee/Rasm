@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python over a Blender node tree, cov
 
 # [BLENDER_NODES]
 
-Covers `bpy` code over node trees.
+Covers functional, expression-oriented `bpy` code over node trees.
 
 [REFERENCES]:
 - [01]-[EXPRESSIONS](references/expressions.md): Node graphs as expression records built into trees by content hash
@@ -98,25 +98,24 @@ Multi-input sockets order their links by `multi_input_sort_id`, each new link ad
 `NodeSocket.links` scans `tree.links` on each read and lists muted links. Graph walks index one `tree.links` pass by target node:
 
 ```python
+def reached[T: Hashable](feeding: Callable[[T], Iterable[T]], graph: Mapping[T, tuple[T, ...]], frontier: Iterable[T], /) -> Mapping[T, tuple[T, ...]]:
+    layer = {node: tuple(feeding(node)) for node in dict.fromkeys(frontier) if node not in graph}
+    return reached(feeding, {**graph, **layer}, chain.from_iterable(layer.values())) if layer else graph
+
+
 def ordered[T: Hashable](roots: Iterable[T], feeding: Callable[[T], Iterable[T]], /) -> tuple[T, ...]:
-    graph: dict[T, tuple[T, ...]] = {}
-    for node in (pending := list(roots)):
-        if node not in graph:
-            graph[node] = tuple(feeding(node))
-            pending.extend(graph[node])
-    return tuple(TopologicalSorter(graph).static_order())
+    return tuple(TopologicalSorter(reached(feeding, {}, roots)).static_order())
 
 
 def upstream(tree: bpy.types.NodeTree, root: bpy.types.Node, /, *, kept: Callable[[bpy.types.NodeLink], bool] = lambda link: link.is_valid and not link.is_muted) -> tuple[bpy.types.Node, ...]:
-    feeding: defaultdict[bpy.types.Node, list[bpy.types.Node]] = defaultdict(list)
-    for target, source in ((target, source) for link in tree.links if kept(link) and (target := link.to_node) and (source := link.from_node)):
-        feeding[target].append(source)
-    return ordered((root,), feeding.__getitem__)
+    pairs = sorted(((target, source) for link in tree.links if kept(link) and (target := link.to_node) and (source := link.from_node)), key=lambda pair: pair[0].name)
+    feeding = {target: tuple(source for _, source in group) for target, group in groupby(pairs, key=lambda pair: pair[0])}
+    return ordered((root,), lambda node: feeding.get(node, ()))
 ```
 
 `upstream` returns sources first and `root` last over links `kept` passes:
 - `kept=lambda link: link.is_valid` follows muted links
-- `ordered` visits each node the roots reach once and sorts those alone, so cycles in disconnected nodes raise nothing
+- `reached` reads each node the roots reach once, one layer per call, and `ordered` sorts those alone, so cycles in disconnected nodes raise nothing
 
 Geometry and compositor trees convert link values by type pair:
 - Floats, integers, and booleans convert among each other and into vectors and colors, a scalar filling every channel and color alpha reading 1
@@ -266,23 +265,28 @@ def agreed(held: object, value: object, /) -> bool:
             return held == value
 
 
+def written(interface: bpy.types.NodeTreeInterface, identifier: str | None, socket: Socket, /) -> None:
+    held = identifier or interface.new_socket(socket.name, in_out=socket.in_out).identifier
+    seq.iter(
+        ((member, value) for member, value in msgspec.to_builtins(socket, enc_hook=lambda kind: kind.__name__).items() if not agreed(getattr(interface.items_tree[held], member), value)),
+        lambda change: setattr(interface.items_tree[held], *change),
+    )
+
+
+def reconciled(interface: bpy.types.NodeTreeInterface, wanted: Mapping[tuple[str, str], Socket], /) -> None:
+    live = tuple(item for item in interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket))
+    held = {(item.name, item.in_out): item.identifier for item in reversed(live)}
+    kept = frozenset(held[key] for key in held.keys() & wanted.keys())
+    seq.iter((item for item in live if item.identifier not in kept), interface.remove)
+    seq.iter(wanted.items(), lambda entry: written(interface, held.get(entry[0]), entry[1]))
+
+
 def interfaced(tree: bpy.types.NodeTree, sockets: Iterable[Socket], /) -> None:
     match tree.interface:
         case bpy.types.NodeTreeInterface() as interface:
-            live = tuple(item for item in interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket))
+            reconciled(interface, {(socket.name, socket.in_out): socket for socket in sockets})
         case _:
             raise TypeError(tree)
-    held = {(item.name, item.in_out): item.identifier for item in reversed(live)}
-    wanted = {(socket.name, socket.in_out): socket for socket in sockets}
-    kept = {held[key] for key in held.keys() & wanted.keys()}
-    for item in live:
-        if item.identifier not in kept:
-            interface.remove(item)
-    for key, socket in wanted.items():
-        identifier = held.get(key) or interface.new_socket(socket.name, in_out=socket.in_out).identifier
-        for member, value in msgspec.to_builtins(socket, enc_hook=lambda kind: kind.__name__).items():
-            if not agreed(getattr(current := interface.items_tree[identifier], member), value):
-                setattr(current, member, value)
 ```
 
 Repeat `interfaced` calls with the same sockets write and tag nothing:
@@ -328,27 +332,35 @@ def pasted(context: bpy.types.Context, area: bpy.types.Area, nodes: tuple[bpy.ty
     match nodes[0].id_data:
         case bpy.types.NodeTree() as source:
             before = frozenset(target.nodes)
+            with ExitStack() as scope:
+                scope.callback(setattr, area, "ui_type", area.ui_type)
+                area.ui_type = source.bl_idname
+                answer = transferred(context, area, nodes, source, target)
+            created = frozenset(target.nodes) - before
+            seq.iter(created if answer.is_error() else (), target.nodes.remove)
+            return answer.map(lambda _: created)
         case _:
             return Error(Fault.of(Reason.ABSENT, repr(nodes[0]), member=bpy.types.NodeTree))
-    with ExitStack() as scope:
-        scope.callback(setattr, area, "ui_type", area.ui_type)
-        area.ui_type = source.bl_idname
-        match area.spaces.active:
-            case bpy.types.SpaceNodeEditor() as space:
-                space.node_tree = source
-            case held:
-                return Error(Fault.of(Reason.OUTSIDE, repr(area), held, member=bpy.types.SpaceNodeEditor))
-        for node in source.nodes:
-            node.select = node in nodes
-        with context.temp_override(area=area):
-            copied = catch(bpy.ops.node.clipboard_copy, exception=RuntimeError)()
-        area.ui_type, space.node_tree = target.bl_idname, target
-        with context.temp_override(area=area):
-            answer = copied.bind(lambda _: catch(bpy.ops.node.clipboard_paste, exception=RuntimeError)())
-    created = frozenset(target.nodes) - before
-    for node in created if answer.is_error() else ():
-        target.nodes.remove(node)
-    return answer.map(lambda _: created).map_error(partial(Fault.of, Reason.FAILED, target.name_full))
+
+
+def transferred(
+    context: bpy.types.Context, area: bpy.types.Area, nodes: tuple[bpy.types.Node, ...], source: bpy.types.NodeTree, target: bpy.types.NodeTree, /
+) -> Result[set["rna_enums.OperatorReturnItems"], Faults]:
+    match area.spaces.active:
+        case bpy.types.SpaceNodeEditor() as space:
+            space.node_tree = source
+            seq.iter(source.nodes, partial(selected, nodes))
+            with context.temp_override(area=area):
+                copied = catch(bpy.ops.node.clipboard_copy, exception=RuntimeError)()
+            area.ui_type, space.node_tree = target.bl_idname, target
+            with context.temp_override(area=area):
+                return copied.bind(lambda _: catch(bpy.ops.node.clipboard_paste, exception=RuntimeError)()).map_error(partial(Fault.of, Reason.FAILED, target.name_full))
+        case held:
+            return Error(Fault.of(Reason.OUTSIDE, repr(area), held, member=bpy.types.SpaceNodeEditor))
+
+
+def selected(chosen: tuple[bpy.types.Node, ...], node: bpy.types.Node, /) -> None:
+    node.select = node in chosen
 ```
 
 `pasted(context, context.screen.areas[0], (ramp, noise), material.node_tree)` copies geometry tree nodes into an embedded shader tree:

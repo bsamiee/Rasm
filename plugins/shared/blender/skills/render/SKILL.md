@@ -83,12 +83,11 @@ Colors in code follow the working space and config names:
 ```python
 def displayed(config: PyOpenColorIO.Config, pixels: NDArray[np.float32], /, *, display: str, view: str) -> Result[NDArray[np.float32], Faults]:
     def encoded(processor: PyOpenColorIO.Processor) -> NDArray[np.float32]:
-        buffer, alpha = np.array(pixels, np.float32, order="C"), pixels[..., 3:]
-        nonzero = alpha != 0
-        np.divide(buffer[..., :3], alpha, out=buffer[..., :3], where=nonzero)
+        alpha = pixels[..., 3:]
+        scale = np.where(alpha != 0, alpha, 1)
+        buffer = np.concatenate((pixels[..., :3] / scale, alpha), axis=-1, dtype=np.float32)
         processor.getDefaultCPUProcessor().applyRGBA(buffer)
-        np.multiply(buffer[..., :3], alpha, out=buffer[..., :3], where=nonzero)
-        return buffer
+        return np.concatenate((buffer[..., :3] * scale, alpha), axis=-1)
 
     transform = PyOpenColorIO.DisplayViewTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, display=display, view=view)
     return catch(config.getProcessor, exception=PyOpenColorIO.Exception)(transform).map(encoded).map_error(partial(Fault.of, Reason.INVALID, view))
@@ -182,17 +181,21 @@ Light linking on an emitter names `light_linking.receiver_collection` and `block
 Stacks reconcile in place, keeping each surviving effect's input values and keys. `bpy.ops.scene.move_compositor_effect_to_index` moves an effect by name within `context.scene`, raising `RuntimeError` at its current index:
 
 ```python
+def grouped(effects: bpy.types.SceneCompositorEffects, group: bpy.types.CompositorNodeTree, /) -> None:
+    (effects.get(group.name) or effects.new(name=group.name)).node_group = group
+
+
+def moved(index: int, group: bpy.types.CompositorNodeTree, /) -> None:
+    bpy.ops.scene.move_compositor_effect_to_index(name=group.name, index=index)
+
+
 def stacked(context: bpy.types.Context, scene: bpy.types.Scene, groups: Sequence[bpy.types.CompositorNodeTree], /) -> None:
     effects = scene.compositor_effects
     names = frozenset(group.name for group in groups)
-    for stale in [effect for effect in effects if effect.name not in names]:
-        effects.remove(stale)
+    seq.iter([effect for effect in effects if effect.name not in names], effects.remove)
+    seq.iter((group for group in groups if (effect := effects.get(group.name)) is None or effect.node_group != group), partial(grouped, effects))
     with context.temp_override(scene=scene):
-        for index, group in enumerate(groups):
-            if (effect := effects.get(group.name) or effects.new(name=group.name)).node_group != group:
-                effect.node_group = group
-            if effects.find(group.name) != index:
-                bpy.ops.scene.move_compositor_effect_to_index(name=group.name, index=index)
+        seq.iter(((index, group) for index, group in enumerate(groups) if effects.find(group.name) != index), lambda entry: moved(*entry))
 ```
 
 `stacked(context, scene, (grade, bloom))` names each effect after its group, and `new` on a taken name suffixes it (`Grade.001`).
@@ -291,13 +294,21 @@ Multi-view renders follow `render.use_multiview` and `render.views`, each view w
 One scope adds a target node to every material, makes it active, and removes it after the bake on every path:
 
 ```python
+def activated(nodes: bpy.types.Nodes, node: bpy.types.Node | None, /) -> None:
+    nodes.active = node
+
+
+def targeted(scope: ExitStack, image: bpy.types.Image, tree: bpy.types.NodeTree, /) -> None:
+    match tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__):
+        case bpy.types.ShaderNodeTexImage() as target:
+            scope.callback(activated, tree.nodes, tree.nodes.active)
+            scope.callback(tree.nodes.remove, target)
+            target.image, tree.nodes.active = image, target
+
+
 def baked(context: bpy.types.Context, item: bpy.types.Object, image: bpy.types.Image, /, *, kind: "rna_enums.BakePassTypeItems") -> Result[bpy.types.Image, Faults]:
     with ExitStack() as scope:
-        for tree in {tree for slot in item.material_slots if slot.material is not None and (tree := slot.material.node_tree) is not None}:
-            if isinstance(target := tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__), bpy.types.ShaderNodeTexImage):
-                scope.callback(setattr, tree.nodes, "active", tree.nodes.active)
-                scope.callback(tree.nodes.remove, target)
-                target.image, tree.nodes.active = image, target
+        seq.iter({tree for slot in item.material_slots if slot.material is not None and (tree := slot.material.node_tree) is not None}, partial(targeted, scope, image))
         with context.temp_override(active_object=item, selected_objects=[item]):
             return catch(bpy.ops.object.bake, exception=RuntimeError)(type=kind, target="IMAGE_TEXTURES", save_mode="INTERNAL").map(lambda _: image).map_error(partial(Fault.of, Reason.FAILED, item.name))
 ```

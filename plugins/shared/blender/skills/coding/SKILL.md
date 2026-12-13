@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python that runs inside Blender, cov
 
 # [BLENDER_CODING]
 
-Code runs on Blender's bundled Python 3.13: imports are eager, frozen mappings are `types.MappingProxyType`, `TypeForm` imports from `typing_extensions`, comprehensions flatten through a second `for` clause, and text another program parses escapes each value at its format site (`shlex.join`). A package entry that also runs on 3.15 names its private modules in `__lazy_modules__`, which 3.13 ignores.
+Code is functional and expression-oriented and runs on Blender's bundled Python 3.13: imports are eager, frozen mappings are `types.MappingProxyType`, `TypeForm` imports from `typing_extensions`, comprehensions flatten through a second `for` clause, and text another program parses escapes each value at its format site (`shlex.join`). A package entry that also runs on 3.15 names its private modules in `__lazy_modules__`, which 3.13 ignores.
 
 - Kinds, keys, and states are Blender's own values (`rna_enums` literals, `<Class>.bl_idname`)
 
@@ -75,8 +75,8 @@ Identity and lookup follow host keys:
 - `bpy.data.<collection>[(name, None)]` reads local data alone, `(name, <library path>)` linked data
 - Name, index, `in`, and `get` lookups on `bpy.data` collections scan linearly, and operations resolving many build one `{session_uid: id}` map
 - `bpy.data.all_ids` iterates every ID except embedded data (material, world, light, and scene node trees, each `Scene.collection`)
-- `bpy.data.<collection>` iterates in name order, and loops that rename iterate `bpy.data.<collection>[:]`
-- Loops writing object visibility iterate `Collection.all_objects[:]`
+- `bpy.data.<collection>` iterates in name order, and a pass renaming its members reads `bpy.data.<collection>[:]`
+- Passes writing object visibility read `Collection.all_objects[:]`
 - Default names (`"Material Output"`) translate with the interface language, and code holds the returned reference or matches `type`
 - Embedded node trees sit outside `bpy.data.node_groups` with `id_data` naming each tree, and keys over them take the holding ID
 - Struct wrappers rebuild per access and ID wrappers per class refinement, and structs compare with `==`
@@ -93,7 +93,7 @@ Identity and lookup follow host keys:
 
 ## [02]-[OPERATORS]
 
-Per-object operator loops compound edits and costs, each call acting on the whole selection. Calls pay a context resolve, a view-layer update before the call and after `FINISHED`, and undo bookkeeping. Work takes a data API member where one does it, else a built-in operator, `bpy_extras`, `_bpy_internal`, or bundled add-on member Blender includes:
+Per-object operator calls compound edits and costs, each call acting on the whole selection. Calls pay a context resolve, a view-layer update before the call and after `FINISHED`, and undo bookkeeping. Work takes a data API member where one does it, else a built-in operator, `bpy_extras`, `_bpy_internal`, or bundled add-on member Blender includes:
 
 | [INDEX] | [WORK]                      | [FORM]                                                       |
 | :-----: | :-------------------------- | :----------------------------------------------------------- |
@@ -122,11 +122,11 @@ Operator calls fail by raising (`RuntimeError`, `TypeError`) or by a return set 
 
 ```python
 def called[**P, R](operator: Callable[Concatenate["rna_enums.OperatorContextItems", P], set[R]], subject: str, /, *args: P.args, **keywords: P.kwargs) -> Result[set[R], Faults]:
-    try:
-        answer = operator("EXEC_DEFAULT", *args, **keywords)
-    except (RuntimeError, TypeError) as error:
-        return Error(Fault.of(Reason.FAILED, subject, error))
-    return Ok(answer).filter_with(lambda held: not held.isdisjoint({"FINISHED", "RUNNING_MODAL", "INTERFACE"}), partial(Fault.of, Reason.FAILED, subject))
+    return (
+        catch(catch(operator, exception=RuntimeError), exception=TypeError)("EXEC_DEFAULT", *args, **keywords)
+        .map_error(partial(Fault.of, Reason.FAILED, subject))
+        .filter_with(lambda held: not held.isdisjoint({"FINISHED", "RUNNING_MODAL", "INTERFACE"}), partial(Fault.of, Reason.FAILED, subject))
+    )
 
 
 def merged(context: bpy.types.Context, target: bpy.types.Object, items: Sequence[bpy.types.Object], /) -> Result[bpy.types.Object, Faults]:
@@ -167,15 +167,14 @@ def imported[**P, R](importer: Callable[Concatenate["rna_enums.OperatorContextIt
 Settings, operator properties, and preferences are `bpy.props` annotations on `PropertyGroup`, `Operator`, and `AddonPreferences` classes. Properties take Blender's keywords (`min`, `max`, `soft_min`, `soft_max`, `step`, `precision`, `subtype`), a `use_<name>` `BoolProperty` beside each value it switches. Copies of an RNA member take every keyword its RNA states, enum items as 5-tuples keeping each item's RNA `value` and floats their `unit` in place of `subtype`. Update callbacks act on the owning ID through `id_data` in place of the active item:
 
 ```python
-def copied(owner: type["bpy.types.bpy_struct[object]"], member: str, /, *, update: Callable[[bpy.types.PropertyGroup, bpy.types.Context], None] | None = None) -> bpy.props._PropertyDeferred:
-    described = owner.bl_rna.properties[member]
+def _definition(subject: str, described: bpy.types.Property, /) -> partial[bpy.props._PropertyDeferred]:
     match described:
         case bpy.types.EnumProperty(enum_items=items, default=default):
-            definition = partial(bpy.props.EnumProperty, items=tuple((item.identifier, item.name, item.description, item.icon, item.value) for item in items), default=default)
+            return partial(bpy.props.EnumProperty, items=tuple((item.identifier, item.name, item.description, item.icon, item.value) for item in items), default=default)
         case bpy.types.BoolProperty(array_length=0, default=default):
-            definition = partial(bpy.props.BoolProperty, default=default)
+            return partial(bpy.props.BoolProperty, default=default)
         case bpy.types.FloatProperty(array_length=0) as real:
-            definition = partial(
+            return partial(
                 bpy.props.FloatProperty,
                 unit=real.unit,
                 min=real.hard_min,
@@ -187,13 +186,16 @@ def copied(owner: type["bpy.types.bpy_struct[object]"], member: str, /, *, updat
                 default=real.default,
             )
         case _:
-            raise TypeError(f"{owner.__name__}.{member} is a {described.type} property")
-    return definition(name=described.name, description=described.description, update=update)
+            raise TypeError(f"{subject} is a {described.type} property")
+
+
+def copied(owner: type["bpy.types.bpy_struct[object]"], member: str, /, *, update: Callable[[bpy.types.PropertyGroup, bpy.types.Context], None] | None = None) -> bpy.props._PropertyDeferred:
+    described = owner.bl_rna.properties[member]
+    return _definition(f"{owner.__name__}.{member}", described)(name=described.name, description=described.description, update=update)
 
 
 def retagged(self: bpy.types.PropertyGroup, _context: bpy.types.Context, /) -> None:
-    for owner in option.of_optional(self.id_data).to_list():
-        owner.update_tag()
+    seq.iter(option.of_optional(self.id_data).to_list(), bpy.types.ID.update_tag)
 
 
 light = partial(copied, bpy.types.Light, update=retagged)
@@ -247,7 +249,7 @@ Undo restores `bpy.data` outside window manager and screen data, and each change
 |  [04]   | Window manager, screen, preference write | None                                            | `bl_options` without `UNDO`                |
 |  [05]   | Steps the operator names itself          | One per `ed.undo_push(message=...)`             | `REGISTER` without `UNDO`                  |
 |  [06]   | Repeated calls collapsing into one step  | One across consecutive calls of a group         | `UNDO_GROUPED`, no `UNDO`, `bl_undo_group` |
-|  [07]   | Deferred callback write                  | One per write that changed data                 | Write, then `ed.undo_push(message=<step>)` |
+|  [07]   | Scheduled callback write                 | One per write that changed data                 | Write, then `ed.undo_push(message=<step>)` |
 |  [08]   | Background run                           | None until a script's `ed.undo_push()`          | `ExitStack` of restores and inverse writes |
 
 Undo steps act on held state:
@@ -295,12 +297,10 @@ Helpers below an operator body return faults as the error and skipped-item fault
 def answered(operator: bpy.types.Operator, outcome: Result[tuple[Fault, ...], Faults], /) -> set["rna_enums.OperatorReturnItems"]:
     match outcome:
         case Ok(skipped):
-            for fault in skipped:
-                operator.report({"WARNING"}, fault.message)
+            seq.iter((fault.message for fault in skipped), partial(operator.report, {"WARNING"}))
             return {"FINISHED"}
         case Error(faults):
-            for fault in faults:
-                operator.report({"ERROR"}, fault.message)
+            seq.iter((fault.message for fault in faults), partial(operator.report, {"ERROR"}))
             return {"CANCELLED"}
 ```
 

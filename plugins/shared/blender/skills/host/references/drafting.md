@@ -30,11 +30,23 @@ from itertools import batched, pairwise
 
 from bl_ext.user_default.CAD_Sketcher.curve_solver import solve_system
 from bl_ext.user_default.CAD_Sketcher.model.curve_ref import LineRef, PointRef
+from bl_ext.user_default.CAD_Sketcher.model.group_constraints import SlvsConstraints
 from bl_ext.user_default.CAD_Sketcher.operators.add_sketch import build_sketch_on_workplane
 from bl_ext.user_default.CAD_Sketcher.utilities.body import body_of
 from bl_ext.user_default.CAD_Sketcher.utilities.curve_data import read_uuid_list
 from bl_ext.user_default.CAD_Sketcher.utilities.workplane import ensure_origin_workplane_empties
 import bpy
+from expression.collections import seq
+
+
+def squared(constraints: SlvsConstraints, level: LineRef, plumb: LineRef, /) -> None:
+    constraints.add_horizontal(level.curve_id)
+    constraints.add_vertical(plumb.curve_id)
+
+
+def spanned(constraints: SlvsConstraints, side: LineRef, length: float, /) -> None:
+    constraints.add_distance(curve_id_1=side.p1.curve_id, curve_id_2=side.p2.curve_id, value=length)
+
 
 context = bpy.context
 ensure_origin_workplane_empties(context)
@@ -46,11 +58,8 @@ corners = [PointRef.create(sketch, co) for co in ((0, 0), (w, 0), (w, d), (0, d)
 sides = [LineRef.create(sketch, *ends) for ends in pairwise((*corners, corners[0]))]
 constraints = sketch.constraints
 constraints.add_coincident(corners[0].curve_id, origin)
-for level, plumb in batched(sides, 2):
-    constraints.add_horizontal(level.curve_id)
-    constraints.add_vertical(plumb.curve_id)
-for side, length in zip(sides, (w, d)):
-    constraints.add_distance(curve_id_1=side.p1.curve_id, curve_id_2=side.p2.curve_id, value=length)
+seq.iter(batched(sides, 2), lambda pair: squared(constraints, *pair))
+seq.iter(zip(sides, (w, d)), lambda entry: spanned(constraints, *entry))
 solved = solve_system(context, sketch=sketch)
 result = {"solved": solved, "dof": sketch.dof, "state": sketch.solver_state, "body": body_of(sketch.target_object).name}
 ```
@@ -101,11 +110,11 @@ Measure and Scale's confirm step scales a selection from a measured world distan
 
 ```python
 import bpy
+from expression.collections import seq
 
 objects = [bpy.data.objects[name] for name in ("<Object>", "<Other>")]
 a, b = (objects[0].matrix_world @ objects[0].data.vertices[index].co for index in (<i>, <j>))
-for obj in bpy.context.view_layer.objects:
-    obj.select_set(obj in objects)
+seq.iter(bpy.context.view_layer.objects, lambda obj: obj.select_set(obj in objects))
 bpy.context.view_layer.objects.active = objects[0]
 bpy.ops.object.scale_confirm_dialog(measured_distance=(b - a).length, selected_object_names=",".join(o.name for o in objects), target_dimension=<target>)
 ```
@@ -307,13 +316,19 @@ bpy.ops.dimensions.export_pdf(filepath="<annotations>.pdf")
 Raster sheets render per camera, each camera's paper applying:
 
 ```python
-import bpy
+from functools import partial
 
-scene = bpy.context.scene
-for camera in <cameras>:
+import bpy
+from expression.collections import seq
+
+
+def rendered(scene: bpy.types.Scene, camera: bpy.types.Object, /) -> None:
     scene.camera = camera
     scene.render.filepath = f"<folder>/{camera.name}.png"
     bpy.ops.render.render(write_still=True)
+
+
+seq.iter(<cameras>, partial(rendered, bpy.context.scene))
 ```
 
 Batch Render Cameras queues the same renders as one GUI job:
@@ -338,7 +353,6 @@ style = bpy.context.scene.MeasureItArchProps.default_dimension_style
 dimension.style, dimension.uses_style = style, bool(style)
 wrapper = generator.wrapper.add()
 wrapper.itemType, wrapper.itemIndex = "alignedDimensions", len(generator.alignedDimensions) - 1
-generator.measureit_arch_num += 1
 ```
 
 - Output runs from `scene.ViewGenerator.views[scene.ViewGenerator.active_index]` under a `VIEW_3D` override

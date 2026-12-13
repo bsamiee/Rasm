@@ -57,14 +57,17 @@ def registered[T: bpy.types.Operator | bpy.types.PropertyGroup](stack: ExitStack
     return kind
 
 
+def keyed(stack: ExitStack, idname: str, addon: bpy.types.KeyConfig, /) -> None:
+    keymap = addon.keymaps.new(name="Object Mode")
+    stack.callback(keymap.keymap_items.remove, keymap.keymap_items.new(idname, type="J", value="PRESS", ctrl=1))
+
+
 def register() -> None:
     with ExitStack() as stack:
         setattr(bpy.types.Scene, "<id>_item", bpy.props.PointerProperty(type=registered(stack, settings)))
         stack.callback(delattr, bpy.types.Scene, "<id>_item")
         operator = registered(stack, run_item)
-        for addon in option.of_optional(bpy.context.window_manager).bind(lambda manager: option.of_optional(manager.keyconfigs.addon)).to_list():
-            keymap = addon.keymaps.new(name="Object Mode")
-            stack.callback(keymap.keymap_items.remove, keymap.keymap_items.new(operator.bl_idname, type="J", value="PRESS", ctrl=1))
+        seq.iter(option.of_optional(bpy.context.window_manager).bind(lambda manager: option.of_optional(manager.keyconfigs.addon)).to_list(), partial(keyed, stack, operator.bl_idname))
         bpy.app.handlers.load_post.append(loaded)
         stack.callback(bpy.app.handlers.load_post.remove, loaded)
         HELD.push(stack.pop_all())
@@ -72,8 +75,7 @@ def register() -> None:
 
 def unregister() -> None:
     HELD.close()
-    for manager in option.of_optional(bpy.context.window_manager).to_list():
-        manager.keyconfigs.update(keep_properties=True)
+    seq.iter(option.of_optional(bpy.context.window_manager).to_list(), lambda manager: manager.keyconfigs.update(keep_properties=True))
 ```
 
 `annotated` comes from `blender:coding` typing, and `loaded` is a `persistent` `load_post` handler. A raise inside the `with` block leaves the stack unpopped, releasing every earlier acquisition before the raise reaches Blender.

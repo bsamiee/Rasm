@@ -5,9 +5,6 @@
 Each node is a frozen record of class, operands over enabled inputs, mode settings, and enabled output. Python operators build Math records, and lowering derives content keys in dependency order:
 
 ```python
-if TYPE_CHECKING:
-    from bpy.stub_internal.rna_enums import NodeMathItems
-
 type Value = bool | int | float | str | tuple[float, ...] | bpy.types.ID
 type Operand = Expr | Value | None
 
@@ -18,7 +15,7 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     settings: tuple[tuple[str, Value], ...] = ()
     output: int = 0
 
-    def _math(self, operation: "NodeMathItems", *others: Operand, reflected: bool = False) -> Self:
+    def _math(self, operation: "rna_enums.NodeMathItems", *others: Operand, reflected: bool = False) -> Self:
         return type(self)(kind=bpy.types.ShaderNodeMath, inputs=(*others, self) if reflected else (self, *others), settings=(("operation", operation),))
 
     __add__ = partialmethod(_math, "ADD")
@@ -70,12 +67,24 @@ def lowered(tree: bpy.types.NodeTree, roots: Mapping[bpy.types.NodeSocket, Expr]
     def cells(operand: bpy.types.NodeSocket | Operand) -> NDArray[np.object_]:
         return np.array(operand.path_resolve("default_value") if isinstance(operand, bpy.types.NodeSocket) else operand, dtype=object)
 
-    def created(key: str, kind: type[bpy.types.Node], settings: Iterable[tuple[str, Value]]) -> bpy.types.Node:
+    def created(key: str, kind: type[bpy.types.Node], settings: tuple[tuple[str, Value], ...]) -> bpy.types.Node:
         node = tree.nodes.new(kind.__name__)
-        for member, value in settings:
-            setattr(node, member, value)
+        seq.iter(settings, lambda setting: setattr(node, *setting))
         node[mark] = key
         return node
+
+    @cache
+    def placed(key: str, kind: type[bpy.types.Node], settings: tuple[tuple[str, Value], ...]) -> bpy.types.Node:
+        return held.get(key) or created(key, kind, settings)
+
+    @cache
+    def built(expr: Expr) -> tuple[bpy.types.Node, tuple[bpy.types.NodeSocket | Operand, ...]]:
+        operands = tuple(output(operand) if isinstance(operand, Expr) else operand for operand in expr.inputs)
+        kind = bpy.types.ShaderNodeVectorMath if expr.kind is bpy.types.ShaderNodeMath and any(cells(operand).ndim for operand in operands) else expr.kind
+        return placed(blake2b(msgspec.msgpack.encode((kind.__name__, operands, expr.settings), enc_hook=encoded)).hexdigest(), kind, expr.settings), operands
+
+    def output(expr: Expr) -> bpy.types.NodeSocket:
+        return tuple(socket for socket in built(expr)[0].outputs if socket.enabled)[expr.output]
 
     def stored(socket: bpy.types.NodeSocket, operand: Operand) -> Result[None, Faults]:
         value = np.broadcast_to(cells(operand), cells(socket).shape).tolist()
@@ -84,25 +93,14 @@ def lowered(tree: bpy.types.NodeTree, roots: Mapping[bpy.types.NodeSocket, Expr]
     marked = tuple(node for node in tree.nodes if isinstance(node.get(mark), str))
     held = {node[mark]: node for node in reversed(marked)}
     linked = frozenset((link.from_socket, link.to_socket) for link in tree.links)
-    reached: dict[str, bpy.types.Node] = {}
-    sources: dict[Operand, bpy.types.NodeSocket] = {}
-    inputs: dict[bpy.types.NodeSocket, bpy.types.NodeSocket | Operand] = {}
-
-    for expr in ordered(roots.values(), lambda expr: (operand for operand in expr.inputs if isinstance(operand, Expr))):
-        operands = tuple(sources.get(operand, operand) for operand in expr.inputs)
-        kind = bpy.types.ShaderNodeVectorMath if expr.kind is bpy.types.ShaderNodeMath and any(cells(operand).ndim for operand in operands) else expr.kind
-        key = blake2b(msgspec.msgpack.encode((kind.__name__, operands, expr.settings), enc_hook=encoded)).hexdigest()
-        node = reached[key] = reached.get(key) or held.get(key) or created(key, kind, expr.settings)
-        inputs |= zip((socket for socket in node.inputs if socket.enabled), operands, strict=False)
-        sources[expr] = tuple(socket for socket in node.outputs if socket.enabled)[expr.output]
-
-    inputs |= {target: sources[expr] for target, expr in roots.items()}
-    for target, source in inputs.items():
-        if isinstance(source, bpy.types.NodeSocket) and (source, target) not in linked:
-            tree.links.new(source, target)
-    for node in frozenset(marked).difference(reached.values()):
-        tree.nodes.remove(node)
-    fresh = dict.fromkeys(node for key, node in reached.items() if key not in held)
+    lowering = {expr: built(expr) for expr in ordered(roots.values(), lambda expr: (operand for operand in expr.inputs if isinstance(operand, Expr)))}
+    inputs = {
+        **{socket: operand for node, operands in lowering.values() for socket, operand in zip((entry for entry in node.inputs if entry.enabled), operands, strict=False)},
+        **{target: output(expr) for target, expr in roots.items()},
+    }
+    seq.iter(((source, target) for target, source in inputs.items() if isinstance(source, bpy.types.NodeSocket) and (source, target) not in linked), lambda pair: tree.links.new(*pair))
+    seq.iter(frozenset(marked).difference(node for node, _ in lowering.values()), tree.nodes.remove)
+    fresh = dict.fromkeys(node for node, _ in lowering.values() if node[mark] not in held)
     constants = ((socket, operand) for socket, operand in inputs.items() if socket.node in fresh and operand is not None and not isinstance(operand, bpy.types.NodeSocket))
     return accumulated(starmap(stored, constants)).map(lambda _: tuple(fresh))
 ```

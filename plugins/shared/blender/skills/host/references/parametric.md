@@ -22,16 +22,20 @@ Sverchok queues one task per tree on each node addition, link, and property writ
 
 ```python
 import bpy
+from expression.collections import seq
 from sverchok.core.tasks import tasks
+
+
+def linked(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, /) -> None:
+    tree.links.new(source, target)
+
 
 tree = bpy.data.node_groups.new("<Tree>", "SverchCustomTreeType")
 tree.use_fake_user = True
 box, viewer = tree.nodes.new("SvBoxNodeMk2"), tree.nodes.new("SvMeshViewer")
 box.Size = <meters>
-for source, target in (("Vers", "vertices"), ("Edgs", "edges"), ("Pols", "faces")):
-    tree.links.new(box.outputs[source], viewer.inputs[target])
-while tasks:
-    tasks.run()
+seq.iter(((box.outputs[source], viewer.inputs[target]) for source, target in (("Vers", "vertices"), ("Edgs", "edges"), ("Pols", "faces"))), lambda pair: linked(tree, *pair))
+seq.iter(iter(lambda: bool(tasks), False), lambda _: tasks.run())
 bpy.context.view_layer.update()
 result = {"object": viewer.base_data_name, "errors": {node.name: node["US_error"] for node in tree.nodes if node.get("US_error")}}
 ```
@@ -93,9 +97,10 @@ ComposeShaderMathNodes(socket_type="GROUP").execute(expression, ShaderMathOperat
 Tree code comes from an RNA walk that writes each node's settings and socket values that differ from a fresh node of the same `bl_idname`:
 
 ```python
-from collections.abc import Iterator, Mapping, Sequence, Sized
+from collections.abc import Mapping, Sequence, Sized
 
 import bpy
+from expression.collections import seq
 
 SHARED = {*bpy.types.Node.bl_rna.properties.keys()} - {"label", "mute"} | {"active_index", "active_item"}
 
@@ -116,20 +121,22 @@ def changed[K](held: Mapping[K, object], fresh: Mapping[K, object]) -> dict[K, o
     return {key: value for key, value in held.items() if key not in fresh or fresh[key] != value}
 
 
-def node_code(node: bpy.types.Node, fresh: bpy.types.Node) -> Iterator[str]:
-    yield f"node = tree.nodes.new({node.bl_idname!r})"
-    yield f"node.name, node.location = {node.name!r}, {tuple(node.location)!r}"
-    for key, value in changed(settings(node), settings(fresh)).items():
-        setattr(fresh, key, value)
-        yield f"node.{key} = {value!r}"
-    for index, value in changed(defaults(node.inputs), defaults(fresh.inputs)).items():
-        yield f"node.inputs[{index}].default_value = {value!r}"
+def node_code(node: bpy.types.Node, fresh: bpy.types.Node) -> tuple[str, ...]:
+    written = changed(settings(node), settings(fresh))
+    seq.iter(written.items(), lambda item: setattr(fresh, *item))
+    return (
+        f"node = tree.nodes.new({node.bl_idname!r})",
+        f"node.name, node.location = {node.name!r}, {tuple(node.location)!r}",
+        *(f"node.{key} = {value!r}" for key, value in written.items()),
+        *(f"node.inputs[{index}].default_value = {value!r}" for index, value in changed(defaults(node.inputs), defaults(fresh.inputs)).items()),
+    )
 
 
-def socket_code(socket: bpy.types.NodeTreeInterfaceSocket) -> Iterator[str]:
-    yield f"socket = tree.interface.new_socket({socket.name!r}, in_out={socket.in_out!r}, socket_type={socket.socket_type!r})"
-    if "default_value" in socket.bl_rna.properties:
-        yield f"socket.default_value = {literal(socket.default_value)!r}"
+def socket_code(socket: bpy.types.NodeTreeInterfaceSocket) -> tuple[str, ...]:
+    return (
+        f"socket = tree.interface.new_socket({socket.name!r}, in_out={socket.in_out!r}, socket_type={socket.socket_type!r})",
+        *((f"socket.default_value = {literal(socket.default_value)!r}",) if "default_value" in socket.bl_rna.properties else ()),
+    )
 
 
 def tree_code(tree: bpy.types.NodeTree) -> str:

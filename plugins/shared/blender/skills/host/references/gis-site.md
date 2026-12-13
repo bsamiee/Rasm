@@ -32,6 +32,13 @@ from BlenderGIS.geoscene import GeoScene
 import bpy
 from pyproj import Proj
 
+
+def projected(geo: GeoScene, /) -> dict[str, object]:
+    projection = Proj(geo.crs)
+    x, y = projection(geo.lon, geo.lat)
+    return {"projected_drift": [x - geo.crsx, y - geo.crsy], "grid_north": -projection.get_factors(geo.lon, geo.lat).meridian_convergence}
+
+
 scene = bpy.context.scene
 geo, sun = GeoScene(scene), scene.sun_pos_properties
 result = {
@@ -39,12 +46,8 @@ result = {
     "blosm": [scene.get("lat"), scene.get("lon")],
     "sun_site": [sun.latitude, sun.longitude, math.degrees(sun.north_offset)],
     "sun_bound": [sun.sun_object and sun.sun_object.name, sun.sky_texture],
+    **(projected(geo) if geo.isFullyGeoref else {}),
 }
-if geo.isFullyGeoref:
-    projection = Proj(geo.crs)
-    x, y = projection(geo.lon, geo.lat)
-    result["projected_drift"] = [x - geo.crsx, y - geo.crsy]
-    result["grid_north"] = -projection.get_factors(geo.lon, geo.lat).meridian_convergence
 ```
 
 | [INDEX] | [READING]                                                     | [NEXT_STEP]                   |
@@ -201,10 +204,19 @@ result = {collection.name: len(collection.objects) for collection in bpy.data.co
 Blosm builds roof shapes and `building:part` stacks in a spherical transverse Mercator about `scene["lat"]` and `scene["lon"]` that turns and stretches against UTM. Terrain enters Blosm's frame through inverse frame matrix, and frame matrix places the result:
 
 ```python
+from functools import partial
+
 from BlenderGIS.core.proj import reprojPt
 from BlenderGIS.geoscene import GeoScene
 import bpy
+from expression.collections import seq
+from mathutils import Matrix
 from util.transverse_mercator import TransverseMercator
+
+
+def reframed(frame: Matrix, obj: bpy.types.Object, /) -> None:
+    obj.matrix_world = frame @ obj.matrix_world
+
 
 scene = bpy.context.scene
 geo = GeoScene(scene)
@@ -225,8 +237,7 @@ before = set(bpy.data.objects)
 bpy.ops.blosm.import_data()
 added = set(bpy.data.objects) - before
 envelopes = {obj for obj in added if obj.name.endswith("_envelope")}
-for obj in {obj for obj in added - envelopes if obj.parent is None}:
-    obj.matrix_world = frame @ obj.matrix_world
+seq.iter({obj for obj in added - envelopes if obj.parent is None}, partial(reframed, frame))
 bpy.data.batch_remove(ids=(terrain, mesh, *envelopes, *(obj.data for obj in envelopes)))
 ```
 
@@ -241,19 +252,21 @@ bpy.data.batch_remove(ids=(terrain, mesh, *envelopes, *(obj.data for obj in enve
 LandXML TINs import with minimum easting and northing subtracted and stored per surface in double precision, and the object matrix places them:
 
 ```python
+from functools import partial
+
 from BlenderGIS.core.proj import reprojPt
 from BlenderGIS.geoscene import GeoScene
 import bpy
+from expression.collections import seq
 
 
-def placed(geo: GeoScene, tin: bpy.types.Object) -> Matrix:
+def placed(geo: GeoScene, tin: bpy.types.Object, /) -> None:
     unit, east, north, height = (tin[f"landxml_{key}"] for key in ("unit_to_meters", "origin_easting", "origin_northing", "origin_elevation"))
-    return framed(geo, lambda x, y: reprojPt("<source EPSG>", geo.crs, east + x / unit, north + y / unit), height * unit - <site elevation>)
+    tin.matrix_world = framed(geo, lambda x, y: reprojPt("<source EPSG>", geo.crs, east + x / unit, north + y / unit), height * unit - <site elevation>)
 
 
 bpy.ops.import_scene.landxml_tin(filepath="<file>.xml", source_units="<units>")
-for tin in (obj for obj in bpy.context.selected_objects if "landxml_source" in obj):
-    tin.matrix_world = placed(GeoScene(bpy.context.scene), tin)
+seq.iter([obj for obj in bpy.context.selected_objects if "landxml_source" in obj], partial(placed, GeoScene(bpy.context.scene)))
 ```
 
 - `source_units` names file's `<Units>` element on every call (`METERS`, `US_SURVEY_FEET`, `INTERNATIONAL_FEET`), default US survey feet
@@ -282,16 +295,21 @@ E57 scans import in each scanner's frame, linked in file order without empty sca
 
 ```python
 import bpy
+from expression.collections import seq
 from mathutils import Matrix
 import pye57
+
+
+def posed(scan: bpy.types.Object, header: pye57.ScanHeader, /) -> None:
+    scan.matrix_world = Matrix.Translation(header.translation) @ Matrix(header.rotation_matrix).to_4x4()
+
 
 before = set(bpy.data.objects)
 bpy.ops.import_scene.point_cloud_e57(filepath="<file>.e57", merge_scans=False)
 reader = pye57.E57("<file>.e57")
 scans = [obj for obj in bpy.context.collection.objects if obj not in before]
 headers = [header for header in map(reader.get_header, range(reader.scan_count)) if header.point_count]
-for scan, header in zip(scans, headers, strict=True):
-    scan.matrix_world = Matrix.Translation(header.translation) @ Matrix(header.rotation_matrix).to_4x4()
+seq.iter(zip(scans, headers, strict=True), lambda pair: posed(*pair))
 ```
 
 - With `merge_scans` joining scans before any pose applies, posed E57 files import per scan
@@ -305,8 +323,7 @@ XYZ, PTS, PLY, and PCD imports cast coordinates to float32 uncentered, and proje
 import numpy as np
 
 cloud = np.loadtxt("<cloud>", skiprows=<header lines>)
-cloud[:, :3] -= <crs x>, <crs y>, <site elevation>
-np.savetxt("<local cloud>", cloud, fmt="%.4f", header="<PTS point count, empty for XYZ>", comments="")
+np.savetxt("<local cloud>", np.column_stack((cloud[:, :3] - (<crs x>, <crs y>, <site elevation>), cloud[:, 3:])), fmt="%.4f", header="<PTS point count, empty for XYZ>", comments="")
 ```
 
 ## [11]-[SHAPEFILE]
@@ -335,15 +352,20 @@ Sun Position places bound lamp and sky node of the context scene from every fiel
 ```python
 import bpy
 
+
+def added(scene: bpy.types.Scene, /) -> bpy.types.Object:
+    light = bpy.data.objects.new("<Sun>", bpy.data.lights.new("<Sun>", "SUN"))
+    scene.collection.objects.link(light)
+    return light
+
+
 scene = bpy.context.scene
 scene.world = scene.world or bpy.data.worlds.new("<World>")
 nodes, links = scene.world.node_tree.nodes, scene.world.node_tree.links
 sky = next((node for node in nodes if isinstance(node, bpy.types.ShaderNodeTexSky)), None) or nodes.new("ShaderNodeTexSky")
 background = next(node for node in nodes if isinstance(node, bpy.types.ShaderNodeBackground))
 links.new(sky.outputs["Color"], background.inputs["Color"])
-if (light := next((obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)), None)) is None:
-    light = bpy.data.objects.new("<Sun>", bpy.data.lights.new("<Sun>", "SUN"))
-    scene.collection.objects.link(light)
+light = next((obj for obj in scene.objects if isinstance(obj.data, bpy.types.SunLight)), None) or added(scene)
 sun = scene.sun_pos_properties
 sun.sun_object, sun.sky_texture = light, sky.name
 ```

@@ -68,14 +68,13 @@ class Engine(bpy.types.RenderEngine):
         "Coverage": ("X", "VALUE", lambda uv: uv[..., :1]),
     })
 
-    def filled(self, target: bpy.types.RenderPass, uv: NDArray[np.float32], /) -> None:
+    def filled(self, uv: NDArray[np.float32], target: bpy.types.RenderPass, /) -> None:
         *_, fill = self.passes[target.name]
         target.rect.foreach_set(np.ascontiguousarray(fill(uv), np.float32).ravel())
 
     @override
     def update_render_passes(self, scene: bpy.types.Scene | None = None, renderlayer: bpy.types.ViewLayer | None = None) -> None:
-        for name, (chanid, kind, _) in self.passes.items():
-            self.register_pass(scene, renderlayer, name, len(chanid), chanid, kind)
+        seq.iter(((scene, renderlayer, name, len(chanid), chanid, kind) for name, (chanid, kind, _) in self.passes.items()), lambda arguments: self.register_pass(*arguments))
 
     @override
     def render(self, depsgraph: bpy.types.Depsgraph | None) -> None:
@@ -86,8 +85,7 @@ class Engine(bpy.types.RenderEngine):
                 frame = np.array((self.resolution_x, self.resolution_y), np.float32)
                 origin = np.floor(np.array((settings.border_min_x, settings.border_min_y), np.float32) * frame) * settings.use_border
                 uv = np.moveaxis(np.indices((result.resolution_y, result.resolution_x), np.float32)[::-1] + (origin + 0.5)[:, None, None], 0, -1) / frame
-                for target in result.layers[0].passes:
-                    self.filled(target, uv)
+                seq.iter(result.layers[0].passes, partial(self.filled, uv))
                 self.end_result(result, cancel=self.test_break())
             case _:
                 self.report({"ERROR"}, f"{self.bl_label} allocated no render result")
@@ -106,7 +104,7 @@ class Engine(bpy.types.RenderEngine):
             case bpy.types.Depsgraph(view_layer=bpy.types.ViewLayer(name=name)), int(), int() if result := self.begin_result(0, 0, width, height, layer=name):
                 held = result.layers[0].passes
                 held["BakePrimitive"].rect.foreach_get(primitive := np.empty(width * height * 3, np.float32))
-                self.filled(held["Combined"], primitive.reshape(-1, 3)[:, :2])
+                self.filled(primitive.reshape(-1, 3)[:, :2], held["Combined"])
                 self.end_result(result)
             case _:
                 self.report({"ERROR"}, f"{self.bl_label} allocated no bake result")

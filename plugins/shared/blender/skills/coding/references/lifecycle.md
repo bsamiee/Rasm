@@ -27,7 +27,7 @@ File loads drop non-`persistent` handlers and timers, msgbus subscriptions, and 
 - `Image.update()` and `pixels.foreach_set` expose no complete pixel revision; content snapshots reuse buffers within one operation
 - Join retained ID state to native data stores once per operation, keeping live undisplayed IDs despite incomplete deletion notifications
 
-## [03]-[DEFERRED_WORK]
+## [03]-[SCHEDULED_WRITES]
 
 Handler, msgbus, update, and render-thread bodies hand ID writes to a main-thread timer step polling every `interval` seconds for an unlocked interface and a ready predicate. Steps push an undo step named for a write that changed data, unpushed timer writes leaving `is_dirty` false and dropping at the next undo. Background runs hold no event loop and write at the call with no undo step:
 
@@ -39,19 +39,16 @@ class Write[**P](Protocol):
 
 
 def scheduled[**P](live: threading.Event, ready: Callable[[], bool], interval: float, write: Write[P], /, *args: P.args, **kwargs: P.kwargs) -> None:
-    def step() -> float | None:
-        if not live.is_set():
-            return None
-        if any(manager.is_interface_locked for manager in option.of_optional(bpy.context.window_manager).to_list()) or not ready():
-            return interval
-        if write(*args, **kwargs):
-            bpy.ops.ed.undo_push(message=bpy.path.display_name(write.__name__))
-        return None
+    def pending() -> bool:
+        return any(manager.is_interface_locked for manager in option.of_optional(bpy.context.window_manager).to_list()) or not ready()
 
-    if bpy.app.background:
-        write(*args, **kwargs)
-    else:
-        bpy.app.timers.register(step)
+    def committed() -> None:
+        seq.iter(compress((bpy.path.display_name(write.__name__),), (write(*args, **kwargs),)), lambda message: bpy.ops.ed.undo_push(message=message))
+
+    def step() -> float | None:
+        return (interval if pending() else committed()) if live.is_set() else None
+
+    (partial(write, *args, **kwargs) if bpy.app.background else partial(bpy.app.timers.register, step))()
 ```
 
 `depsgraph_update_post` handlers copy each transformed original's `session_uid` and call `scheduled(live, lambda: True, interval, grounded, uids)`. The step pushes a `Grounded` undo step when `grounded` lifts a sunk object to `z = 0` and returns `True`. `register()` sets `live` and `unregister()` clears it, and steps queued before `unregister()` return without writing through unloaded code.
