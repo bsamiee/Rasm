@@ -5,12 +5,13 @@ import module java.base;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 
+import headless.Fault;
 import headless.Result;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public record Plan(Long steps, Map<String, String> stubs, List<Plan.Run> runs) {
-    public static final long STEPS = 100_000;
+    private static final long STEPS = 100_000;
 
     public Plan {
         stubs = Objects.requireNonNullElse(stubs, Map.of());
@@ -37,26 +38,17 @@ public record Plan(Long steps, Map<String, String> stubs, List<Plan.Run> runs) {
     // --- [READING]
 
     public static Result<Plan> read(Path file) {
-        try {
-            return switch (new Gson().fromJson(Files.readString(file), Plan.class)) {
-                case null -> new Result.Failure<>("Plan `%s` is empty".formatted(file));
-                case Plan plan when plan.budget() < 1 ->
-                        new Result.Failure<>("Plan `%s` sets no positive steps".formatted(file));
-                case Plan plan -> new Result.Success<>(plan);
-            };
-        } catch (IOException | JsonParseException exception) {
-            return new Result.Failure<>(
-                    "Plan `%s` is unreadable, %s".formatted(file, Result.cause(exception)));
-        }
+        return Result.<Plan>attempt(
+                        () -> new Gson().fromJson(Files.readString(file), Plan.class),
+                        IOException.class,
+                        JsonParseException.class)
+                .flatMap(plan -> Result.ofNullable(plan, () -> new Fault.Refused("holds no plan")))
+                .mapFaults(fault -> new Fault.Within("Plan", file, fault));
     }
 
     // --- [BUDGETS]
 
-    public long budget() {
-        return Objects.requireNonNullElse(steps, STEPS);
-    }
-
     public long budget(Run run) {
-        return Objects.requireNonNullElse(run.steps(), budget());
+        return Objects.requireNonNullElse(run.steps(), Objects.requireNonNullElse(steps, STEPS));
     }
 }

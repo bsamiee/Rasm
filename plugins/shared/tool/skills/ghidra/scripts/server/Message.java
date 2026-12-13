@@ -2,6 +2,7 @@ package server;
 
 import module java.base;
 
+import headless.Fault;
 import headless.Result;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,13 +19,18 @@ public sealed interface Message {
                 Arrays.stream(line.strip().split("\t"))
                         .filter(Predicate.not(String::isEmpty))
                         .toList();
-        return cells.size() > 1
-                ? new Result.Success<>(
-                        new Run(cells.getFirst(), cells.get(1), cells.subList(2, cells.size())))
-                : List.of("stop").equals(cells)
-                        ? new Result.Success<>(new Stop())
-                        : new Result.Failure<>(
-                                "Request `%s` matches no form <program> <script> <argument>... | stop"
-                                        .formatted(line));
+        return switch (cells) {
+            case List<String> run when run.size() > 1 ->
+                    new Result.Success<>(
+                            new Run(run.getFirst(), run.get(1), run.subList(2, run.size())));
+            case List<String> stop when stop.equals(List.of("stop")) ->
+                    new Result.Success<>(new Stop());
+            case List<String> _ ->
+                    new Result.Failure<>(
+                            new Fault.Invalid(
+                                    "Request",
+                                    line,
+                                    "matches no form <program> <script> <argument>... | stop"));
+        };
     }
 }

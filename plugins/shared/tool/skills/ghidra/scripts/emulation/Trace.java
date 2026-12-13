@@ -3,37 +3,29 @@ package emulation;
 import module java.base;
 
 import ghidra.program.model.address.Address;
+import ghidra.program.model.lang.Register;
+import ghidra.util.NumericUtilities;
+
+import headless.Fault;
+
+import util.CollectionUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public record Trace(
-        String run,
-        List<String> calls,
-        List<String> reads,
-        List<String> executed,
-        List<String> uninitialized,
-        List<String> userops) {
+        String id,
+        Trace.Stop stop,
+        long steps,
+        Address counter,
+        Map<Register, BigInteger> results,
+        Map<Address, byte[]> reads,
+        Recorder.Run activity) {
+    public sealed interface Stop {
+        record Returned() implements Stop {}
 
-    // --- [OUTCOMES]
+        record Exhausted() implements Stop {}
 
-    public enum Stop {
-        RETURNED,
-        EXHAUSTED,
-        FAULTED
-    }
-
-    public record Outcome(Stop stop, long steps, Address counter, Optional<String> cause) {
-        String text() {
-            return Stream.concat(
-                            Stream.of(
-                                    "%s steps=%s pc=%s"
-                                            .formatted(
-                                                    stop.name().toLowerCase(Locale.ROOT),
-                                                    steps,
-                                                    counter)),
-                            cause.stream())
-                    .collect(Collectors.joining(": "));
-        }
+        record Faulted(Fault fault) implements Stop {}
     }
 
     // --- [SECTIONS]
@@ -44,17 +36,45 @@ public record Trace(
         READS,
         EXECUTED,
         UNINITIALIZED,
-        USEROPS;
+        USEROPS
+    }
 
-        public List<String> of(Trace trace) {
-            return switch (this) {
-                case RUNS -> List.of(trace.run());
-                case CALLS -> trace.calls();
-                case READS -> trace.reads();
-                case EXECUTED -> trace.executed();
-                case UNINITIALIZED -> trace.uninitialized();
-                case USEROPS -> trace.userops();
-            };
-        }
+    public Stream<String> rows(Column column) {
+        return switch (column) {
+            case RUNS -> Stream.of(run());
+            case CALLS ->
+                    activity.calls().stream()
+                            .map(call -> "%s %s %s from %s".formatted(id, call.step(), call.stub(), call.from()));
+            case READS ->
+                    reads.entrySet().stream()
+                            .map(read ->
+                                    "%s %s %s"
+                                            .formatted(
+                                                    id,
+                                                    read.getKey(),
+                                                    NumericUtilities.convertBytesToString(read.getValue())));
+            case EXECUTED -> CollectionUtils.asStream(activity.executed()).map(range -> id + " " + range);
+            case UNINITIALIZED ->
+                    CollectionUtils.asStream(activity.uninitialized()).map(range -> id + " " + range);
+            case USEROPS ->
+                    activity.userops().entrySet().stream()
+                            .map(userop ->
+                                    "%s %s count=%s".formatted(id, userop.getElement(), userop.getCount()));
+        };
+    }
+
+    private String run() {
+        String where = "steps=%s pc=%s".formatted(steps, counter);
+        String outcome =
+                switch (stop) {
+                    case Stop.Returned _ -> "returned " + where;
+                    case Stop.Exhausted _ -> "exhausted " + where;
+                    case Stop.Faulted(var fault) -> "faulted %s: %s".formatted(where, fault.text());
+                };
+        return Stream.concat(
+                        Stream.of(id, outcome),
+                        results.entrySet().stream()
+                                .map(result -> "%s=%#x".formatted(result.getKey().getName(), result.getValue())))
+                .collect(Collectors.joining(" "));
     }
 }

@@ -6,7 +6,9 @@ import ghidra.util.exception.CancelledException;
 import ghidra.util.task.CancelledListener;
 import ghidra.util.task.TaskMonitor;
 
+import headless.Fault;
 import headless.Result;
+import headless.Script;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.io.function.Uncheck;
@@ -21,18 +23,23 @@ public record Server(Path socket, Function<Message.Run, Reply> handler, Consumer
 
     sealed interface Event {
         record Received(SocketChannel channel, Result<Message> message) implements Event {}
-
-        record Closed(IOException cause) implements Event {}
-
-        record Cancelled() implements Event {}
     }
+
+    sealed interface Ending {
+        record Stopped() implements Ending {}
+    }
+
+    record Closed(IOException cause) implements Event, Ending {}
+
+    record Cancelled() implements Event, Ending {}
 
     // --- [LISTENING]
 
-    public void listen(TaskMonitor monitor) throws IOException, CancelledException {
+    public void listen() throws IOException, CancelledException {
+        TaskMonitor monitor = Script.MONITOR.get();
         Files.deleteIfExists(socket);
         BlockingQueue<Event> events = new LinkedBlockingQueue<>();
-        CancelledListener cancelled = () -> events.add(new Event.Cancelled());
+        CancelledListener cancelled = () -> events.add(new Cancelled());
         monitor.addCancelledListener(cancelled);
         try (ExecutorService transfers = Executors.newVirtualThreadPerTaskExecutor();
                 ServerSocketChannel server =
@@ -42,13 +49,16 @@ public record Server(Path socket, Function<Message.Run, Reply> handler, Consumer
                     "Listening on %s, process %s".formatted(socket, ProcessHandle.current().pid()));
             transfers.execute(() -> accept(server, transfers, events));
             monitor.checkCancelled();
-            switch (Stream.generate(() -> next(events))
-                    .dropWhile(event -> serve(event, transfers))
-                    .findFirst()
-                    .orElseThrow()) {
-                case Event.Received _ -> {}
-                case Event.Closed(var cause) -> throw cause;
-                case Event.Cancelled _ -> throw new CancelledException();
+            Ending ending =
+                    Stream.generate(() -> next(events))
+                            .map(event -> serve(event, transfers))
+                            .flatMap(Optional::stream)
+                            .findFirst()
+                            .orElseThrow();
+            switch (ending) {
+                case Ending.Stopped _ -> {}
+                case Closed(var cause) -> throw cause;
+                case Cancelled _ -> throw new CancelledException();
             }
         } finally {
             monitor.removeCancelledListener(cancelled);
@@ -61,7 +71,7 @@ public record Server(Path socket, Function<Message.Run, Reply> handler, Consumer
             return events.take();
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
-            return new Event.Cancelled();
+            return new Cancelled();
         }
     }
 
@@ -73,65 +83,66 @@ public record Server(Path socket, Function<Message.Run, Reply> handler, Consumer
             Stream.generate(() -> Uncheck.get(server::accept))
                     .forEach(channel ->
                             CompletableFuture.supplyAsync(() -> read(channel), transfers)
-                                    .orTimeout(TRANSFER.toSeconds(), TimeUnit.SECONDS)
-                                    .whenComplete((message, failure) ->
-                                            Optional.ofNullable(failure)
-                                                    .ifPresentOrElse(
-                                                            cause -> {
-                                                                log.accept(
-                                                                        "Request intake failed, "
-                                                                                + cause);
-                                                                close(channel);
-                                                            },
-                                                            () ->
-                                                                    events.add(
-                                                                            new Event.Received(
-                                                                                    channel,
-                                                                                    message)))));
+                                    .orTimeout(TRANSFER.toMillis(), TimeUnit.MILLISECONDS)
+                                    .handle((message, failure) ->
+                                            new Event.Received(
+                                                    channel,
+                                                    failure == null
+                                                            ? message
+                                                            : new Result.Failure<>(new Fault.Thrown(failure))))
+                                    .thenAccept(events::add));
         } catch (UncheckedIOException exception) {
-            events.add(new Event.Closed(exception.getCause()));
+            events.add(new Closed(exception.getCause()));
         }
     }
 
     private static Result<Message> read(SocketChannel channel) {
-        try (BoundedInputStream input =
-                        BoundedInputStream.builder()
-                                .setInputStream(Channels.newInputStream(channel))
-                                .setMaxCount(REQUEST_BYTES + 1L)
-                                .setPropagateClose(false)
-                                .get();
-                var reader =
-                        new BufferedReader(
-                                new InputStreamReader(
-                                        input, StandardCharsets.UTF_8.newDecoder()))) {
-            return switch (reader.readLine()) {
-                case null -> new Result.Failure<>("Request closed before a line");
-                case String _ when input.getCount() > REQUEST_BYTES ->
-                        new Result.Failure<>("Request exceeds %s bytes".formatted(REQUEST_BYTES));
-                case String line -> Message.parse(line);
-            };
-        } catch (IOException exception) {
-            return new Result.Failure<>(Result.cause(exception));
-        }
+        return Result.<Result<Message>>attempt(
+                        () -> {
+                            try (BoundedInputStream input =
+                                            BoundedInputStream.builder()
+                                                    .setInputStream(Channels.newInputStream(channel))
+                                                    .setMaxCount(REQUEST_BYTES + 1L)
+                                                    .setPropagateClose(false)
+                                                    .get();
+                                    var reader =
+                                            new BufferedReader(
+                                                    new InputStreamReader(
+                                                            input, StandardCharsets.UTF_8.newDecoder()))) {
+                                return switch (reader.readLine()) {
+                                    case null ->
+                                            new Result.Failure<>(
+                                                    new Fault.Refused("request closed before a line"));
+                                    case String _ when input.getCount() > REQUEST_BYTES ->
+                                            new Result.Failure<>(
+                                                    new Fault.Refused(
+                                                            "request exceeds %s bytes".formatted(REQUEST_BYTES)));
+                                    case String line -> Message.parse(line);
+                                };
+                            }
+                        },
+                        IOException.class)
+                .flatMap(Function.identity());
     }
 
     // --- [REPLIES]
 
-    private boolean serve(Event event, ExecutorService transfers) {
+    private Optional<Ending> serve(Event event, ExecutorService transfers) {
         return switch (event) {
             case Event.Received(var channel, Result.Success(Message.Stop _)) -> {
                 close(channel);
-                yield false;
+                yield Optional.of(new Ending.Stopped());
             }
             case Event.Received(var channel, Result.Success(Message.Run run)) -> {
                 reply(channel, handler.apply(run), transfers);
-                yield true;
+                yield Optional.empty();
             }
-            case Event.Received(var channel, Result.Failure(var cause)) -> {
-                reply(channel, new Reply.Failed(Duration.ZERO, cause), transfers);
-                yield true;
+            case Event.Received(var channel, Result.Failure(var faults)) -> {
+                reply(channel, new Reply.Failed(Duration.ZERO, faults), transfers);
+                yield Optional.empty();
             }
-            case Event.Closed _, Event.Cancelled _ -> false;
+            case Closed closed -> Optional.of(closed);
+            case Cancelled cancelled -> Optional.of(cancelled);
         };
     }
 
@@ -141,7 +152,7 @@ public record Server(Path socket, Function<Message.Run, Reply> handler, Consumer
             CompletableFuture.runAsync(
                             () -> Uncheck.accept(Channels.newOutputStream(channel)::write, bytes),
                             transfers)
-                    .orTimeout(TRANSFER.toSeconds(), TimeUnit.SECONDS)
+                    .orTimeout(TRANSFER.toMillis(), TimeUnit.MILLISECONDS)
                     .join();
         } catch (CompletionException exception) {
             log.accept("Request reply failed, " + exception.getCause());

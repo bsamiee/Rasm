@@ -1,10 +1,10 @@
 import module java.base;
 
-import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 
 import headless.Report;
 import headless.Result;
+import headless.Script;
 import headless.Usage;
 
 import rtti.Itanium;
@@ -13,11 +13,11 @@ import rtti.Vtable;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Rtti extends GhidraScript {
+public class Rtti extends Script {
     @Override
-    public void run() throws Exception {
-        Path out = new Usage(getScriptName(), "<out>").only(getScriptArgs());
-        var abi = Itanium.of(currentProgram);
+    protected String body() throws IOException {
+        Path out = new Usage(getScriptName(), "out", "").only(getScriptArgs());
+        var abi = new Itanium(currentProgram);
         List<Result<TypeInfo>> parsed = abi.typeinfos();
         List<TypeInfo> types =
                 parsed.stream()
@@ -36,22 +36,17 @@ public class Rtti extends GhidraScript {
                         currentProgram,
                         List.of(
                                 Report.Section.rows(
-                                        "TYPEINFO",
-                                        types.stream().map(type -> type.row(names)).toList()),
+                                        "TYPEINFO", types.stream().map(type -> type.row(names)).toList()),
+                                Report.Section.rows("VTABLES", vtables.stream().map(Vtable::row).toList()),
                                 Report.Section.rows(
-                                        "VTABLES", vtables.stream().map(Vtable::row).toList()),
-                                Report.Section.rows(
-                                        "SLOTS",
-                                        vtables.stream().flatMap(Vtable::slotRows).toList()),
+                                        "SLOTS", vtables.stream().flatMap(Vtable::rows).toList()),
                                 Report.Section.rows(
                                         "USERS", vtables.stream().flatMap(abi::users).toList()),
-                                Report.Section.rows(
+                                Report.Section.faults(
                                         "FAILED",
                                         Stream.concat(
-                                                        parsed.stream().flatMap(Result::failures),
-                                                        read.stream().flatMap(Result::failures))
-                                                .toList())),
-                        List.of());
-        println(report.write(out));
+                                                parsed.stream().flatMap(Result::faults),
+                                                read.stream().flatMap(Result::faults)))));
+        return report.write(out);
     }
 }

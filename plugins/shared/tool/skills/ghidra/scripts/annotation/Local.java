@@ -2,7 +2,10 @@ package annotation;
 
 import module java.base;
 
+import headless.Fault;
 import headless.Result;
+
+import org.apache.commons.lang3.StringUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,37 +22,36 @@ public sealed interface Local {
 
     // --- [PARSING]
 
-    static Result<Local> of(String at, String entry) {
-        int split = entry.lastIndexOf('=');
-        return split < 0
-                ? new Result.Failure<>("%s local `%s` holds no `=`".formatted(at, entry.strip()))
-                : of(at, entry.substring(0, split).strip(), entry.substring(split + 1).strip());
+    static Result<Local> of(String entry) {
+        return entry.contains("=")
+                ? of(
+                        StringUtils.substringBeforeLast(entry, "=").strip(),
+                        StringUtils.substringAfterLast(entry, "=").strip())
+                : new Result.Failure<>(new Fault.Invalid("Local", entry.strip(), "holds no `=`"));
     }
 
-    private static Result<Local> of(String at, String local, String target) {
-        try {
-            Predicate<String> matcher =
-                    local.startsWith("re:")
-                            ? Pattern.compile(local.substring("re:".length())).asMatchPredicate()
-                            : local::equals;
-            var parts = List.of(target.split(":", 2));
-            return new Result.Success<>(
-                    switch (parts.getFirst().strip()) {
-                        case "" -> new Removal(local, matcher);
-                        case String name ->
-                                new Rename(
-                                        local,
-                                        name,
-                                        parts.stream()
-                                                .skip(1)
-                                                .map(String::strip)
-                                                .filter(Predicate.not(String::isEmpty))
-                                                .findFirst());
-                    });
-        } catch (PatternSyntaxException exception) {
-            return new Result.Failure<>(
-                    "%s locals regex `%s` did not parse (%s)"
-                            .formatted(at, local, exception.getDescription()));
-        }
+    private static Result<Local> of(String local, String target) {
+        String name = StringUtils.substringBefore(target, ":").strip();
+        return switch (name) {
+            case "" ->
+                    (local.startsWith("re:")
+                                    ? Result.<Predicate<String>>attempt(
+                                                    () -> Pattern.compile(local.substring("re:".length()))
+                                                            .asMatchPredicate(),
+                                                    PatternSyntaxException.class)
+                                            .mapFaults(fault -> new Fault.Within("Local", local, fault))
+                                    : new Result.Success<Predicate<String>>(local::equals))
+                            .map(matcher -> new Removal(local, matcher));
+            case String _ when local.startsWith("re:") ->
+                    new Result.Failure<>(
+                            new Fault.Invalid("Local", local, "renames by regex, which names no single local"));
+            case String _ ->
+                    new Result.Success<>(
+                            new Rename(
+                                    local,
+                                    name,
+                                    Optional.of(StringUtils.substringAfter(target, ":").strip())
+                                            .filter(Predicate.not(String::isEmpty))));
+        };
     }
 }

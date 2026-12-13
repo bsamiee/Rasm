@@ -9,7 +9,7 @@ import ghidra.program.model.lang.RegisterValue;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public final class InstructionCache {
+final class InstructionCache {
     private final Map<Key, InstructionBlock> blocks = new HashMap<>();
     private final AddressSet decoded = new AddressSet();
 
@@ -17,8 +17,8 @@ public final class InstructionCache {
 
     // --- [ENTRIES]
 
-    Optional<InstructionBlock> find(Address address, RegisterValue context) {
-        return Optional.ofNullable(blocks.get(new Key(address, context)));
+    InstructionBlock get(Address address, RegisterValue context) {
+        return blocks.get(new Key(address, context));
     }
 
     void put(Address address, RegisterValue context, InstructionBlock block) {
@@ -27,12 +27,10 @@ public final class InstructionCache {
     }
 
     void written(Address address, int length) {
-        Optional.of(address)
-                .filter(Address::isMemoryAddress)
-                .filter(start -> decoded.intersects(start, start.addWrap(Math.max(length, 1) - 1L)))
-                .ifPresent(_ -> {
-                    blocks.clear();
-                    decoded.clear();
-                });
+        if (address.isMemoryAddress()
+                && decoded.intersects(address, address.addWrap(Math.max(length, 1) - 1L))) {
+            blocks.clear();
+            decoded.clear();
+        }
     }
 }

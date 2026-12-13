@@ -5,8 +5,10 @@ import module java.base;
 import ghidra.app.util.bin.format.objc.objc1.Objc1Constants;
 import ghidra.app.util.bin.format.objc.objc2.Objc2Constants;
 import ghidra.app.util.sourcelanguage.ObjcSourceLanguageSpecExtension;
-import ghidra.program.model.data.PointerDataType;
+import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.DataTypeManager;
 import ghidra.program.model.data.StringDataInstance;
+import ghidra.program.model.lang.CompilerSpec;
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Function.FunctionUpdateType;
@@ -17,9 +19,10 @@ import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.ReferenceManager;
 import ghidra.program.model.symbol.SourceType;
-import ghidra.util.exception.DuplicateNameException;
-import ghidra.util.exception.InvalidInputException;
+import ghidra.util.exception.UsrException;
 
+import headless.Fault;
+import headless.Outcome;
 import headless.Result;
 
 import util.CollectionUtils;
@@ -29,14 +32,19 @@ import util.CollectionUtils;
 public final class MessageStubs {
     private MessageStubs() {}
 
+    public enum Status {
+        RENAMED,
+        UNCHANGED,
+        UNRESOLVED,
+        REJECTED
+    }
+
     // --- [RECOGNITION]
 
     public static boolean isStub(Function function) {
-        return Optional.ofNullable(
-                        function.getProgram().getMemory().getBlock(function.getEntryPoint()))
-                .map(MemoryBlock::getName)
-                .filter(Objc2Constants.OBJC2_STUBS::equals)
-                .isPresent();
+        return function.getProgram().getMemory().getBlock(function.getEntryPoint())
+                        instanceof MemoryBlock block
+                && Objc2Constants.OBJC2_STUBS.equals(block.getName());
     }
 
     public static Optional<String> selector(Function stub) {
@@ -56,48 +64,59 @@ public final class MessageStubs {
 
     // --- [NAMING]
 
-    public enum Status {
-        RENAMED,
-        UNCHANGED,
-        UNRESOLVED,
-        REJECTED
-    }
-
-    public record Renaming(Status status, String row) {}
-
-    public static Renaming rename(Function stub) {
+    public static Outcome<Status> rename(Function stub) {
         String row = stub.getEntryPoint() + " " + stub.getName(true);
-        return selector(stub)
+        DataTypeManager types = stub.getProgram().getDataTypeManager();
+        String convention =
+                types.getCallingConvention(ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS) == null
+                        ? CompilerSpec.CALLING_CONVENTION_unknown
+                        : ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS;
+        return switch (selector(stub)
                 .map(selector -> Objc1Constants.OBJC_MSG_SEND + "$" + selector)
-                .map(name ->
-                        name.equals(stub.getName())
-                                        && ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS
-                                                .equals(stub.getCallingConventionName())
-                                ? new Renaming(Status.UNCHANGED, row)
-                                : switch (retype(stub, name)) {
-                                    case Result.Success(var renamed) ->
-                                            new Renaming(Status.RENAMED, row + " -> " + renamed);
-                                    case Result.Failure(var cause) ->
-                                            new Renaming(Status.REJECTED, row + ": " + cause);
-                                })
-                .orElseGet(() -> new Renaming(Status.UNRESOLVED, row));
+                .orElse(null)) {
+            case null -> new Outcome<>(Status.UNRESOLVED, row);
+            case String name
+            when name.equals(stub.getName())
+                    && convention.equals(stub.getCallingConventionName()) ->
+                    new Outcome<>(Status.UNCHANGED, row);
+            case String name ->
+                    switch (Result.ofNullable(
+                                    types.getDataType(Objc2Constants.CATEGORY_PATH, "ID"),
+                                    () -> new Fault.Invalid(
+                                            "Objective-C type",
+                                            "ID",
+                                            "is absent from the program's data types"))
+                            .flatMap(id -> retype(stub, name, convention, id))) {
+                        case Result.Success(var renamed) ->
+                                new Outcome<>(Status.RENAMED, row + " -> " + renamed);
+                        case Result.Failure(var faults) ->
+                                new Outcome<>(
+                                        Status.REJECTED,
+                                        row
+                                                + ": "
+                                                + faults.stream()
+                                                        .map(Fault::text)
+                                                        .collect(Collectors.joining("; ")));
+                    };
+        };
     }
 
-    private static Result<String> retype(Function stub, String name) {
+    private static Result<String> retype(
+            Function stub, String name, String convention, DataType id) {
         Program program = stub.getProgram();
-        try {
-            stub.updateFunction(
-                    ObjcSourceLanguageSpecExtension.OBJC_MSGSEND_STUBS,
-                    new ReturnParameterImpl(PointerDataType.dataType, program),
-                    List.of(new ParameterImpl("self", PointerDataType.dataType, program)),
-                    FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS,
-                    true,
-                    SourceType.ANALYSIS);
-            stub.setVarArgs(true);
-            stub.setName(name, SourceType.ANALYSIS);
-            return new Result.Success<>(stub.getName(true));
-        } catch (DuplicateNameException | InvalidInputException exception) {
-            return new Result.Failure<>(Result.cause(exception));
-        }
+        return Result.attempt(
+                () -> {
+                    stub.updateFunction(
+                            convention,
+                            new ReturnParameterImpl(id, program),
+                            List.of(new ParameterImpl("self", id, program)),
+                            FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS,
+                            true,
+                            SourceType.ANALYSIS);
+                    stub.setVarArgs(true);
+                    stub.setName(name, SourceType.ANALYSIS);
+                    return stub.getName(true);
+                },
+                UsrException.class);
     }
 }

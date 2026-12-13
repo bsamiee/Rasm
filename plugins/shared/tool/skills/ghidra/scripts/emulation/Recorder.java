@@ -30,72 +30,58 @@ import ghidra.program.model.pcode.PcodeOp;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
+    public record Call(long step, String stub, Address from) {}
+
+    public record Run(
+            long budget,
+            List<Call> calls,
+            AddressSet executed,
+            AddressSet uninitialized,
+            Multiset<String> userops) {
+        Run(long budget) {
+            this(budget, new ArrayList<>(), new AddressSet(), new AddressSet(), TreeMultiset.create());
+        }
+    }
+
     private final Memory memory;
     private final AddressSetView loaded;
     private final Map<Address, Stub> stubs;
     private final PcodeExpression target;
-    private final InstructionCache cache;
-    private final List<String> calls = new ArrayList<>();
-    private final AddressSet executed = new AddressSet();
-    private final AddressSet uninitialized = new AddressSet();
-    private final Multiset<String> userops = TreeMultiset.create();
-    private long budget;
+    private final InstructionCache cache = new InstructionCache();
+    private Run run = new Run(0);
     private long steps;
 
-    Recorder(
-            Program program,
-            Map<Address, Stub> stubs,
-            Convention convention,
-            InstructionCache cache) {
+    Recorder(Program program, Map<Address, Stub> stubs, Convention convention) {
         this.memory = program.getMemory();
         this.loaded = memory.getLoadedAndInitializedAddressSet();
         this.stubs = stubs;
         this.target =
                 SleighProgramCompiler.compileExpression(
                         (SleighLanguage) program.getLanguage(), convention.target());
-        this.cache = cache;
     }
 
     // --- [RUNS]
 
-    void begin(long limit) {
-        budget = limit;
+    InstructionCache cache() {
+        return cache;
+    }
+
+    void begin(long budget) {
+        run = new Run(budget);
         steps = 0;
-        calls.clear();
-        executed.clear();
-        uninitialized.clear();
-        userops.clear();
+    }
+
+    Run run() {
+        return run;
     }
 
     long steps() {
         return steps;
     }
 
-    List<String> calls() {
-        return List.copyOf(calls);
-    }
-
-    AddressSetView executed() {
-        return new AddressSet(executed);
-    }
-
-    AddressSetView uninitialized() {
-        return new AddressSet(uninitialized);
-    }
-
-    Map<String, Integer> userops() {
-        return userops.entrySet().stream()
-                .collect(
-                        Collectors.toMap(
-                                Multiset.Entry::getElement,
-                                Multiset.Entry::getCount,
-                                Integer::sum,
-                                LinkedHashMap::new));
-    }
-
     private void step(PcodeThread<byte[]> thread) {
         steps++;
-        thread.setSuspended(steps >= budget);
+        thread.setSuspended(steps >= run.budget());
     }
 
     // --- [CALLBACKS]
@@ -124,15 +110,12 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
                 throw new IllegalStateException(exception);
             }
             bytes.setVarInternal(
-                    range.getAddressSpace(),
-                    range.getMinAddress().getOffset(),
-                    buffer.length,
-                    buffer);
+                    range.getAddressSpace(), range.getMinAddress().getOffset(), buffer.length, buffer);
         });
         AddressSetView missing = image.isEmpty() ? set : set.subtract(image);
-        Optional.of(reason)
-                .filter(Reason.EXECUTE_READ::equals)
-                .ifPresent(_ -> uninitialized.add(missing));
+        if (reason == Reason.EXECUTE_READ) {
+            run.uninitialized().add(missing);
+        }
         return missing;
     }
 
@@ -162,19 +145,17 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
     @Override
     public void beforeExecuteInject(
             PcodeThread<byte[]> thread, Address address, PcodeProgram program) {
-        Optional.ofNullable(stubs.get(address))
-                .ifPresent(stub ->
-                        calls.add(
-                                "%s %s from %s"
-                                        .formatted(
-                                                steps,
-                                                stub.name(),
-                                                thread.getArithmetic()
-                                                        .toAddress(
-                                                                target.evaluate(
-                                                                        thread.getExecutor()),
-                                                                address.getAddressSpace(),
-                                                                Purpose.INSPECT))));
+        if (stubs.get(address) instanceof Stub stub) {
+            run.calls()
+                    .add(new Call(
+                            steps,
+                            stub.name(),
+                            thread.getArithmetic()
+                                    .toAddress(
+                                            target.evaluate(thread.getExecutor()),
+                                            address.getAddressSpace(),
+                                            Purpose.INSPECT)));
+        }
     }
 
     @Override
@@ -184,7 +165,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
 
     @Override
     public void afterExecuteInstruction(PcodeThread<byte[]> thread, Instruction instruction) {
-        executed.add(instruction.getMinAddress(), instruction.getMaxAddress());
+        run.executed().add(instruction.getMinAddress(), instruction.getMaxAddress());
         step(thread);
     }
 
@@ -195,7 +176,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
             PcodeFrame frame,
             String opName,
             PcodeUseropLibrary<byte[]> library) {
-        userops.add(opName);
+        run.userops().add(opName);
         return true;
     }
 }

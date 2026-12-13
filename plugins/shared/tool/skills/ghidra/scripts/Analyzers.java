@@ -1,42 +1,49 @@
 import module java.base;
 
-import ghidra.app.script.GhidraScript;
+import com.google.common.collect.Maps;
+
 import ghidra.app.services.Analyzer;
 import ghidra.util.classfinder.ClassSearcher;
 
+import headless.Fault;
+import headless.Result;
+import headless.Script;
 import headless.Usage;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Analyzers extends GhidraScript {
+public class Analyzers extends Script {
     @Override
-    public void run() {
+    protected String body() {
         var usage = new Usage(getScriptName(), "<analyzer>...");
-        List<String> names = Arrays.stream(getScriptArgs()).distinct().toList();
-        Set<String> analyzers =
+        Set<String> known =
                 ClassSearcher.getInstances(Analyzer.class).stream()
                         .map(Analyzer::getName)
                         .collect(Collectors.toUnmodifiableSet());
-        usage.reject(
-                Stream.concat(
-                        Stream.of("Arguments name no analyzer").filter(_ -> names.isEmpty()),
-                        names.stream()
-                                .filter(Predicate.not(analyzers::contains))
-                                .map("Argument `%s` names no analyzer"::formatted)));
+        List<String> names =
+                usage.value(
+                        Usage.nonEmpty(Arrays.stream(getScriptArgs()).distinct().toList(), "analyzer")
+                                .flatMap(requested ->
+                                        Result.all(
+                                                requested.stream()
+                                                        .map(name ->
+                                                                Result.cond(
+                                                                        known.contains(name),
+                                                                        () -> name,
+                                                                        () -> new Fault.Invalid(
+                                                                                "Argument",
+                                                                                name,
+                                                                                "names no analyzer"))))));
         Map<Boolean, List<String>> registered =
                 names.stream()
                         .collect(
                                 Collectors.partitioningBy(
-                                        getCurrentAnalysisOptionsAndValues(currentProgram).keySet()
-                                                ::contains));
-        setAnalysisOptions(
-                currentProgram,
-                registered.get(true).stream()
-                        .collect(Collectors.toMap(name -> name, _ -> "false")));
-        registered.get(true).forEach(name -> println(name + " disabled"));
-        registered
-                .get(false)
-                .forEach(name ->
-                        println(name + " registers no option on " + currentProgram.getName()));
+                                        getCurrentAnalysisOptionsAndValues(currentProgram)::containsKey));
+        setAnalysisOptions(currentProgram, Maps.toMap(registered.get(true), _ -> "false"));
+        return Stream.concat(
+                        registered.get(true).stream().map(name -> name + " disabled"),
+                        registered.get(false).stream()
+                                .map(name -> name + " registers no option on " + currentProgram.getName()))
+                .collect(Collectors.joining("\n"));
     }
 }

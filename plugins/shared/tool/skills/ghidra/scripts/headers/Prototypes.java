@@ -5,6 +5,7 @@ import module java.base;
 import callgraph.Functions;
 
 import ghidra.app.cmd.function.ApplyFunctionDataTypesCmd;
+import ghidra.app.util.opinion.MachoLoader;
 import ghidra.program.model.data.CategoryPath;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinition;
@@ -13,9 +14,10 @@ import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.SourceType;
 import ghidra.program.model.symbol.Symbol;
-import ghidra.util.task.TaskMonitor;
 
+import headless.Fault;
 import headless.Result;
+import headless.Script;
 
 import util.CollectionUtils;
 
@@ -26,8 +28,7 @@ public final class Prototypes {
 
     // --- [APPLICATION]
 
-    public static List<Result<String>> apply(
-            Program program, List<FunctionDefinition> definitions, TaskMonitor monitor) {
+    public static List<Result<String>> apply(Program program, List<FunctionDefinition> definitions) {
         definitions.stream()
                 .map(DataType::getCategoryPath)
                 .distinct()
@@ -36,12 +37,17 @@ public final class Prototypes {
                 .forEach(category ->
                         new ApplyFunctionDataTypesCmd(
                                         category, null, SourceType.USER_DEFINED, true, false)
-                                .applyTo(program, monitor));
-        return definitions.stream().flatMap(definition -> compare(program, definition)).toList();
+                                .applyTo(program, Script.MONITOR.get()));
+        boolean underscored = MachoLoader.MACH_O_NAME.equals(program.getExecutableFormat());
+        return definitions.stream()
+                .flatMap(definition -> compare(program, definition, underscored))
+                .toList();
     }
 
-    private static Stream<Result<String>> compare(Program program, FunctionDefinition definition) {
-        return Stream.of(definition.getName(), "_" + definition.getName())
+    private static Stream<Result<String>> compare(
+            Program program, FunctionDefinition definition, boolean underscored) {
+        String name = definition.getName();
+        return Stream.concat(Stream.of(name), underscored ? Stream.of("_" + name) : Stream.empty())
                 .map(program.getSymbolTable()::getSymbols)
                 .flatMap(CollectionUtils::asStream)
                 .map(Symbol::getObject)
@@ -51,21 +57,20 @@ public final class Prototypes {
                 .distinct()
                 .sorted(Functions.BY_ENTRY)
                 .map(function ->
-                        definition.isEquivalentSignature(
+                        Result.cond(
+                                definition.isEquivalentSignature(
                                         new FunctionDefinitionDataType(
-                                                CategoryPath.ROOT,
-                                                definition.getName(),
-                                                function.getSignature(true)))
-                                ? new Result.Success<>(
-                                        "%s %s"
-                                                .formatted(
-                                                        function.getEntryPoint(),
-                                                        function.getPrototypeString(true, false)))
-                                : new Result.Failure<>(
-                                        "%s %s keeps %s"
-                                                .formatted(
-                                                        function.getEntryPoint(),
-                                                        definition.getPrototypeString(),
-                                                        function.getPrototypeString(true, false))));
+                                                CategoryPath.ROOT, name, function.getSignature(true))),
+                                () -> "%s %s"
+                                        .formatted(
+                                                function.getEntryPoint(),
+                                                function.getPrototypeString(true, false)),
+                                () -> new Fault.AtAddress(
+                                        function.getEntryPoint(),
+                                        definition.getPrototypeString(),
+                                        new Fault.Invalid(
+                                                "Function",
+                                                function.getPrototypeString(true, false),
+                                                "keeps its prototype"))));
     }
 }

@@ -13,14 +13,12 @@ import ghidra.pcode.exec.PcodeExecutionException;
 import ghidra.pcode.exec.PcodeExecutorState;
 import ghidra.pcode.exec.SuspendedPcodeExecutionException;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.lang.InstructionBlock;
 import ghidra.program.model.lang.Language;
 import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.Program;
-import ghidra.util.NumericUtilities;
 
-import headless.Result;
-
-import util.CollectionUtils;
+import headless.Fault;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -29,51 +27,30 @@ public final class Machine extends PcodeEmulator {
     private final Layout layout;
     private final Convention convention;
     private final Recorder recorder;
-    private final InstructionCache cache;
 
-    private Machine(
-            Program program,
-            Layout layout,
-            Convention convention,
-            Recorder recorder,
-            InstructionCache cache) {
-        super(program.getLanguage(), recorder);
-        this.program = program;
-        this.layout = layout;
-        this.convention = convention;
-        this.recorder = recorder;
-        this.cache = cache;
-    }
-
-    public static Machine start(
+    public Machine(
             Program program,
             Layout layout,
             Convention convention,
             List<Stub> stubs,
             Map<String, String> effects) {
-        var cache = new InstructionCache();
-        var machine =
-                new Machine(
-                        program,
-                        layout,
-                        convention,
-                        new Recorder(
-                                program, Maps.uniqueIndex(stubs, Stub::address), convention, cache),
-                        cache);
+        var recorder = new Recorder(program, Maps.uniqueIndex(stubs, Stub::address), convention);
+        this.program = program;
+        this.layout = layout;
+        this.convention = convention;
+        this.recorder = recorder;
+        super(program.getLanguage(), recorder);
         stubs.forEach(stub -> {
-            machine.inject(
-                    stub.address(),
-                    convention.stub(effects.getOrDefault(stub.name(), convention.fallback())));
+            inject(stub.address(), convention.stub(Optional.ofNullable(effects.get(stub.name()))));
             stub.slots()
                     .forEach(slot ->
-                            machine.getSharedState()
+                            getSharedState()
                                     .setBigInteger(
                                             slot,
                                             program.getDefaultPointerSize(),
                                             stub.address().getOffsetAsBigInteger()));
         });
-        machine.addBreakpoint(layout.sentinel(), "1:1");
-        return machine;
+        addBreakpoint(layout.sentinel(), "1:1");
     }
 
     // --- [DECODING]
@@ -85,7 +62,7 @@ public final class Machine extends PcodeEmulator {
             protected SleighInstructionDecoder createInstructionDecoder(
                     PcodeExecutorState<byte[]> sharedState) {
                 return new CachingDecoder(
-                        Machine.this.getLanguage(), sharedState, Machine.this.cache);
+                        Machine.this.getLanguage(), sharedState, recorder.cache());
             }
         };
     }
@@ -100,13 +77,11 @@ public final class Machine extends PcodeEmulator {
 
         @Override
         protected boolean useCachedInstruction(Address address, RegisterValue context) {
-            return super.useCachedInstruction(address, context)
-                    || cache.find(address, context)
-                            .map(found -> {
-                                block = found;
-                                return super.useCachedInstruction(address, context);
-                            })
-                            .orElse(false);
+            if (!super.useCachedInstruction(address, context)
+                    && cache.get(address, context) instanceof InstructionBlock found) {
+                block = found;
+            }
+            return super.useCachedInstruction(address, context);
         }
 
         @Override
@@ -119,9 +94,8 @@ public final class Machine extends PcodeEmulator {
     // --- [RUNS]
 
     public Trace run(Launch launch) {
-        String id = launch.id();
         Address entry = launch.target().entry();
-        PcodeThread<byte[]> thread = newThread(id);
+        PcodeThread<byte[]> thread = newThread(launch.id());
         thread.getExecutor().executeSleigh(convention.enter(layout));
         launch.state()
                 .registers()
@@ -131,65 +105,35 @@ public final class Machine extends PcodeEmulator {
         thread.overrideCounter(entry);
         thread.overrideContext(program.getProgramContext().getDisassemblyContext(entry));
         recorder.begin(launch.target().steps());
-        Trace.Outcome outcome = execute(thread);
+        Trace.Stop stop = execute(thread);
         return new Trace(
-                Stream.concat(
-                                Stream.of(id, outcome.text()),
-                                launch.probe().results().stream()
-                                        .map(register ->
-                                                String.format(
-                                                        Locale.ROOT,
-                                                        "%s=%#x",
-                                                        register.getName(),
-                                                        thread.getState()
-                                                                .inspectRegisterValue(register)
-                                                                .getUnsignedValue())))
-                        .collect(Collectors.joining(" ")),
-                recorder.calls().stream().map(call -> id + " " + call).toList(),
-                launch.probe().reads().entrySet().stream()
-                        .map(read ->
-                                "%s %s %s"
-                                        .formatted(
-                                                id,
-                                                read.getKey(),
-                                                NumericUtilities.convertBytesToString(
-                                                        getSharedState()
-                                                                .inspectConcrete(
-                                                                        read.getKey(),
-                                                                        read.getValue()))))
-                        .toList(),
-                CollectionUtils.asStream(recorder.executed())
-                        .map(range -> id + " " + range)
-                        .toList(),
-                CollectionUtils.asStream(recorder.uninitialized())
-                        .map(range -> id + " " + range)
-                        .toList(),
-                recorder.userops().entrySet().stream()
-                        .map(userop ->
-                                "%s %s count=%s".formatted(id, userop.getKey(), userop.getValue()))
-                        .toList());
+                launch.id(),
+                stop,
+                recorder.steps(),
+                thread.getCounter(),
+                Maps.toMap(
+                        launch.probe().results(),
+                        register -> thread.getState().inspectRegisterValue(register).getUnsignedValue()),
+                Maps.toMap(
+                        launch.probe().reads().keySet(),
+                        address ->
+                                getSharedState()
+                                        .inspectConcrete(address, launch.probe().reads().get(address))),
+                recorder.run());
     }
 
-    private Trace.Outcome execute(PcodeThread<byte[]> thread) {
+    private Trace.Stop execute(PcodeThread<byte[]> thread) {
         try {
             thread.run();
             throw new IllegalStateException("Thread " + thread.getName() + " ran past its stops");
         } catch (InterruptPcodeExecutionException _) {
-            return outcome(Trace.Stop.RETURNED, thread, Optional.empty());
+            return new Trace.Stop.Returned();
         } catch (SuspendedPcodeExecutionException _) {
-            return outcome(
-                    thread.getCounter().equals(layout.sentinel())
-                            ? Trace.Stop.RETURNED
-                            : Trace.Stop.EXHAUSTED,
-                    thread,
-                    Optional.empty());
+            return thread.getCounter().equals(layout.sentinel())
+                    ? new Trace.Stop.Returned()
+                    : new Trace.Stop.Exhausted();
         } catch (PcodeExecutionException exception) {
-            return outcome(Trace.Stop.FAULTED, thread, Optional.of(Result.cause(exception)));
+            return new Trace.Stop.Faulted(new Fault.Thrown(exception));
         }
-    }
-
-    private Trace.Outcome outcome(
-            Trace.Stop stop, PcodeThread<byte[]> thread, Optional<String> cause) {
-        return new Trace.Outcome(stop, recorder.steps(), thread.getCounter(), cause);
     }
 }

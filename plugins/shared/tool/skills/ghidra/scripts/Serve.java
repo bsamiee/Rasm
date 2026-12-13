@@ -1,13 +1,14 @@
 import module java.base;
 
-import ghidra.app.script.GhidraScript;
 import ghidra.app.script.GhidraState;
 import ghidra.framework.model.DomainFile;
 import ghidra.framework.model.ProjectLocator;
 import ghidra.program.model.listing.Program;
 import ghidra.util.exception.CancelledException;
 
+import headless.Fault;
 import headless.Result;
+import headless.Script;
 import headless.Usage;
 
 import server.Message;
@@ -17,21 +18,20 @@ import server.Server;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Serve extends GhidraScript {
+public class Serve extends Script {
     @Override
-    public void run() throws Exception {
+    protected String body() throws Exception {
         new Usage(getScriptName(), "").none(getScriptArgs());
         ProjectLocator locator = state.getProject().getProjectLocator();
         end(true);
-        try (var programs = new Programs(state.getProject(), this, currentProgram, monitor)) {
+        try (var programs = new Programs(state.getProject(), this, currentProgram)) {
             new Server(
-                            locator.getMarkerFile()
-                                    .toPath()
-                                    .resolveSibling(locator.getName() + ".sock"),
+                            locator.getMarkerFile().toPath().resolveSibling(locator.getName() + ".sock"),
                             request -> answer(programs, request),
                             this::println)
-                    .listen(monitor);
+                    .listen();
         }
+        return "Stopped serving " + locator.getName();
     }
 
     // --- [REQUESTS]
@@ -39,44 +39,44 @@ public class Serve extends GhidraScript {
     private Reply answer(Programs programs, Message.Run request) {
         long start = System.nanoTime();
         Result<Optional<DomainFile>> outcome =
-                programs.open(request.program()).flatMap(program -> execute(request, program));
+                programs.open(request.program()).flatMap(program -> perform(request, program));
         Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
         return switch (outcome) {
-            case Result.Success(var saved) ->
-                    new Reply.Ok(elapsed, saved.map(DomainFile::getPathname));
-            case Result.Failure(var cause) -> new Reply.Failed(elapsed, cause);
+            case Result.Success(var saved) -> new Reply.Ok(elapsed, saved.map(DomainFile::getPathname));
+            case Result.Failure(var faults)
+            when faults.stream().anyMatch(fault -> fault instanceof Fault.Thrown(CancelledException _)) ->
+                    new Reply.Cancelled(elapsed);
+            case Result.Failure(var faults) -> new Reply.Failed(elapsed, faults);
         };
     }
 
-    private Result<Optional<DomainFile>> execute(Message.Run request, Program program) {
-        try {
-            program.withTransaction(
-                    request.script(),
-                    () ->
-                            runScript(
+    private Result<Optional<DomainFile>> perform(Message.Run request, Program program) {
+        return Result.<Boolean>attempt(
+                        () -> {
+                            program.withTransaction(
                                     request.script(),
-                                    request.arguments().toArray(String[]::new),
-                                    new GhidraState(
-                                            state.getTool(),
-                                            state.getProject(),
-                                            program,
-                                            null,
-                                            null,
-                                            null)));
-            return program.isChanged()
-                    ? save(request, program)
-                    : new Result.Success<>(Optional.empty());
-        } catch (Exception exception) {
-            return new Result.Failure<>(Result.cause(exception));
-        }
-    }
-
-    private Result<Optional<DomainFile>> save(Message.Run request, Program program)
-            throws IOException, CancelledException {
-        program.save(
-                Stream.concat(Stream.of(request.script()), request.arguments().stream())
-                        .collect(Collectors.joining(" ")),
-                monitor);
-        return new Result.Success<>(Optional.of(program.getDomainFile()));
+                                    () -> runScript(
+                                            request.script(),
+                                            request.arguments().toArray(String[]::new),
+                                            new GhidraState(
+                                                    state.getTool(), state.getProject(), program, null, null, null)));
+                            return program.isChanged();
+                        },
+                        Exception.class)
+                .flatMap(changed ->
+                        changed
+                                ? Result.<Optional<DomainFile>>attempt(
+                                        () -> {
+                                            program.save(
+                                                    Stream.concat(
+                                                                    Stream.of(request.script()),
+                                                                    request.arguments().stream())
+                                                            .collect(Collectors.joining(" ")),
+                                                    Script.MONITOR.get());
+                                            return Optional.of(program.getDomainFile());
+                                        },
+                                        IOException.class,
+                                        CancelledException.class)
+                                : new Result.Success<>(Optional.empty()));
     }
 }

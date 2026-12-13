@@ -3,6 +3,7 @@ package decompiler;
 import module java.base;
 
 import com.google.common.collect.Iterators;
+import com.google.common.collect.ListMultimap;
 import com.google.common.collect.Streams;
 
 import ghidra.app.decompiler.ClangBreak;
@@ -12,18 +13,29 @@ import ghidra.app.decompiler.ClangToken;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.pcode.PcodeOp;
 
+import headless.Fault;
 import headless.Result;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public record Call(Call.Callee callee, Function caller, Address address, String arguments) {
-    public record Callee(Function function, Function target, Optional<String> selector) {}
+    public sealed interface Callee {
+        Function function();
+
+        Function target();
+
+        record Direct(Function function, Function target) implements Callee {}
+
+        record Stub(Function function, Function target, Optional<String> selector)
+                implements Callee {}
+    }
 
     // --- [READING]
 
     public static List<Result<Call>> read(
-            DecompileResults results, Map<Address, List<Callee>> callees) {
+            DecompileResults results, ListMultimap<Address, Callee> callees) {
         Function caller = results.getFunction();
         return Streams.stream(
                         Iterators.filter(
@@ -31,50 +43,57 @@ public record Call(Call.Callee callee, Function caller, Address address, String 
                                 ClangFuncNameToken.class))
                 .flatMap(name ->
                         Stream.ofNullable(name.getPcodeOp())
-                                .map(op -> op.getInput(0).getAddress())
-                                .flatMap(target -> callees.getOrDefault(target, List.of()).stream())
-                                .map(callee -> of(callee, caller, name)))
+                                .flatMap(op ->
+                                        callees.get(op.getInput(0).getAddress()).stream()
+                                                .map(callee -> of(callee, caller, name, op))))
                 .toList();
     }
 
-    private static Result<Call> of(Callee callee, Function caller, ClangFuncNameToken name) {
-        Address address = name.getPcodeOp().getSeqnum().getTarget();
-        return Streams.stream(Iterators.filter(name.iterator(true), ClangSyntaxToken.class))
-                .filter(token -> token.getOpen() >= 0)
-                .findFirst()
-                .<Result<Call>>map(open ->
-                        new Result.Success<>(
-                                new Call(callee, caller, address, arguments(name, open))))
-                .orElseGet(() ->
-                        new Result.Failure<>(
-                                "%s at %s: call to `%s` holds no argument list"
-                                        .formatted(
-                                                caller.getName(true),
-                                                address,
-                                                callee.function().getName(true))));
+    private static Result<Call> of(
+            Callee callee, Function caller, ClangFuncNameToken name, PcodeOp op) {
+        Address address = op.getSeqnum().getTarget();
+        return Result.of(
+                        Streams.stream(Iterators.filter(name.iterator(true), ClangSyntaxToken.class))
+                                .filter(token -> token.getOpen() >= 0)
+                                .findFirst(),
+                        () -> new Fault.AtAddress(
+                                address,
+                                caller.getName(true),
+                                new Fault.Invalid(
+                                        "Call to",
+                                        callee.function().getName(true),
+                                        "holds no argument list")))
+                .map(open -> new Call(callee, caller, address, arguments(name, open)));
     }
 
     private static String arguments(ClangFuncNameToken name, ClangSyntaxToken open) {
-        List<ClangToken> tokens =
-                Streams.stream(open.iterator(true))
-                        .skip(1)
-                        .takeWhile(token ->
-                                !(token instanceof ClangSyntaxToken close
-                                        && close.getClose() == open.getOpen()))
-                        .toList();
-        IntStream commas =
-                IntStream.range(0, tokens.size())
-                        .filter(index -> ",".equals(tokens.get(index).getText()))
-                        .filter(index -> name.Parent().equals(tokens.get(index).Parent()));
-        return IntStream.concat(
-                        IntStream.concat(IntStream.of(-1), commas), IntStream.of(tokens.size()))
-                .boxed()
-                .gather(Gatherers.windowSliding(2))
-                .map(cut ->
-                        tokens.subList(cut.getFirst() + 1, cut.getLast()).stream()
-                                .map(token -> token instanceof ClangBreak ? " " : token.getText())
-                                .collect(Collectors.joining())
-                                .strip())
+        return Streams.stream(open.iterator(true))
+                .skip(1)
+                .takeWhile(token ->
+                        !(token instanceof ClangSyntaxToken close
+                                && close.getClose() == open.getOpen()))
+                .gather(
+                        Gatherer.<ClangToken, StringBuilder, String>ofSequential(
+                                StringBuilder::new,
+                                Gatherer.Integrator.ofGreedy((text, token, sink) ->
+                                        switch (token) {
+                                            case ClangToken comma
+                                            when ",".equals(comma.getText())
+                                                    && name.Parent().equals(comma.Parent()) -> {
+                                                String argument = text.toString().strip();
+                                                text.setLength(0);
+                                                yield sink.push(argument);
+                                            }
+                                            case ClangBreak _ -> {
+                                                text.append(' ');
+                                                yield true;
+                                            }
+                                            case ClangToken other -> {
+                                                text.append(other.getText());
+                                                yield true;
+                                            }
+                                        }),
+                                (text, sink) -> sink.push(text.toString().strip())))
                 .collect(Collectors.joining(","));
     }
 
@@ -85,8 +104,10 @@ public record Call(Call.Callee callee, Function caller, Address address, String 
                 .formatted(
                         address,
                         caller.getName(true),
-                        callee.selector()
-                                .map(selector -> "$%s %s".formatted(selector, arguments))
-                                .orElse(arguments));
+                        switch (callee) {
+                            case Callee.Direct _ -> arguments;
+                            case Callee.Stub(var _, var _, var selector) ->
+                                    "$%s %s".formatted(selector.orElse("?"), arguments);
+                        });
     }
 }

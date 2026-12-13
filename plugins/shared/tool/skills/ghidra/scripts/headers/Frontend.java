@@ -4,20 +4,22 @@ import module java.base;
 
 import ghidra.app.util.cparser.C.CParser;
 import ghidra.app.util.cparser.C.ParseException;
+import ghidra.app.util.cparser.C.TokenMgrError;
 import ghidra.app.util.cparser.CPP.PreProcessor;
-import ghidra.app.util.cparser.CPP.TokenMgrError;
 import ghidra.program.model.data.DataTypeManager;
 import ghidra.program.model.data.FunctionDefinition;
-import ghidra.util.task.TaskMonitor;
 
+import headless.Fault;
 import headless.Result;
+import headless.Script;
 
 import org.apache.commons.lang3.reflect.FieldUtils;
+import org.apache.commons.lang3.stream.Streams;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public record Frontend(PreProcessor preprocessor, CParser parser) {
-    private static final List<String> PRELUDE =
+public final class Frontend {
+    private static final List<String> BUILTINS =
             List.of(
                     "__has_cpp_attribute(x) 0",
                     "__has_builtin(x) 0",
@@ -41,27 +43,27 @@ public record Frontend(PreProcessor preprocessor, CParser parser) {
             Pattern.compile(
                     "(?<![\\w.])((?:\\d+\\.\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?|\\d+[eE][-+]?\\d+)(?:[lL]|[fF]16)(?!\\w)");
 
-    public static Frontend open(
-            DataTypeManager types,
-            Stream<Path> searchPath,
-            List<String> defines,
-            List<String> macros,
-            TaskMonitor monitor)
+    private final DataTypeManager types;
+    private final PreProcessor preprocessor;
+    private final CParser parser;
+
+    public Frontend(
+            DataTypeManager types, Stream<Path> searchPath, List<String> defines, List<String> macros)
             throws ghidra.app.util.cparser.CPP.ParseException, IllegalAccessException {
-        var preprocessor = new PreProcessor(InputStream.nullInputStream());
+        this.types = types;
+        this.preprocessor = new PreProcessor(InputStream.nullInputStream());
         FieldUtils.writeField(preprocessor, "defs", new MacroTable(), true);
         preprocessor.setArgs(defines.toArray(String[]::new));
         searchPath.map(Path::toString).forEach(preprocessor::addIncludePath);
-        preprocessor.setMonitor(monitor);
+        preprocessor.setMonitor(Script.MONITOR.get());
         preprocessor.setOutputStream(OutputStream.nullOutputStream());
         preprocessor.ReInit(
-                new StringReader(
-                        Stream.concat(macros.stream(), PRELUDE.stream().map("#define "::concat))
+                Reader.of(
+                        Stream.concat(macros.stream(), BUILTINS.stream().map("#define "::concat))
                                 .collect(Collectors.joining("\n", "", "\n"))));
         preprocessor.Input();
-        var parser = new CParser(types, true, null);
-        parser.setMonitor(monitor);
-        return new Frontend(preprocessor, parser);
+        this.parser = new CParser(types, true, null);
+        parser.setMonitor(Script.MONITOR.get());
     }
 
     // --- [PARSING]
@@ -69,36 +71,35 @@ public record Frontend(PreProcessor preprocessor, CParser parser) {
     public Result<String> parse(Path header, Path source) {
         var output = new ByteArrayOutputStream();
         preprocessor.setOutputStream(output);
-        try {
-            return preprocessor.parse(source.toString())
-                    ? declare(header, output.toString(Charset.defaultCharset()))
-                    : new Result.Failure<>("%s\nFile is unreadable".formatted(header));
-        } catch (ghidra.app.util.cparser.CPP.ParseException | TokenMgrError exception) {
-            return new Result.Failure<>(header + "\n" + Result.cause(exception));
-        }
+        return Result.<Boolean>attempt(
+                        () -> preprocessor.parse(source.toString()),
+                        ghidra.app.util.cparser.CPP.ParseException.class,
+                        ghidra.app.util.cparser.CPP.TokenMgrError.class)
+                .flatMap(read ->
+                        Result.cond(
+                                read,
+                                () -> output.toString(Charset.defaultCharset()),
+                                () -> new Fault.Refused("file is unreadable")))
+                .flatMap(text -> declare(header, text))
+                .mapFaults(fault -> new Fault.Within("Header", header, fault));
     }
 
     private Result<String> declare(Path header, String text) {
         parser.setParseFileName(header.toString());
-        try {
-            parser.parse(
-                    FLOAT_SUFFIX
-                            .matcher(ARRAY_PARAMETER.matcher(text).replaceAll("$1 *"))
-                            .replaceAll("$1"));
-            return new Result.Success<>(header.toString());
-        } catch (ParseException | ghidra.app.util.cparser.C.TokenMgrError exception) {
-            return new Result.Failure<>(header + "\n" + Result.cause(exception));
-        }
+        return Result.attempt(
+                        () -> parser.parse(
+                                FLOAT_SUFFIX
+                                        .matcher(ARRAY_PARAMETER.matcher(text).replaceAll("$1 *"))
+                                        .replaceAll("$1")),
+                        ParseException.class,
+                        TokenMgrError.class)
+                .map(_ -> header.toString());
     }
 
     // --- [RESULTS]
 
     public List<FunctionDefinition> functions() {
-        return parser.getFunctions().values().stream()
-                .flatMap(type ->
-                        type instanceof FunctionDefinition definition
-                                ? Stream.of(definition)
-                                : Stream.empty())
+        return Streams.instancesOf(FunctionDefinition.class, parser.getFunctions().values())
                 .sorted(Comparator.comparing(FunctionDefinition::getName))
                 .toList();
     }
@@ -111,7 +112,7 @@ public record Frontend(PreProcessor preprocessor, CParser parser) {
         return parser.getParseMessages().lines().toList();
     }
 
-    public void equate(DataTypeManager types) {
+    public void equate() {
         preprocessor.getDefinitions().populateDefineEquates(null, types);
     }
 }

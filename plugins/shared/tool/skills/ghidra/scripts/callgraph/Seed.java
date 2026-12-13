@@ -2,13 +2,12 @@ package callgraph;
 
 import module java.base;
 
-import ghidra.program.model.address.Address;
 import ghidra.program.model.data.StringDataInstance;
 import ghidra.program.model.listing.Function;
-import ghidra.program.model.listing.FunctionTag;
 import ghidra.program.model.listing.Program;
 import ghidra.program.util.DefinedDataIterator;
 
+import headless.Fault;
 import headless.Result;
 
 import org.apache.commons.lang3.Strings;
@@ -32,6 +31,21 @@ public enum Seed {
         this.placeholder = placeholder;
     }
 
+    public record Query(Seed seed, String operand) {
+        public String text() {
+            return seed.prefix + operand;
+        }
+
+        public Result<List<Function>> functions(Program program) {
+            return seed.find(this, program)
+                    .flatMap(found ->
+                            Result.cond(
+                                    !found.isEmpty(),
+                                    () -> found,
+                                    () -> new Fault.Invalid("Seed", text(), "matches no function")));
+        }
+    }
+
     // --- [FORMS]
 
     static String usage() {
@@ -40,46 +54,35 @@ public enum Seed {
                 .collect(Collectors.joining(" | "));
     }
 
-    public static Seed of(String text) {
-        return Arrays.stream(values())
-                .filter(seed -> text.startsWith(seed.prefix))
-                .findFirst()
-                .orElse(NAME);
+    public static Query parse(String text) {
+        Seed seed =
+                Arrays.stream(values())
+                        .filter(each -> text.startsWith(each.prefix))
+                        .findFirst()
+                        .orElseThrow();
+        return new Query(seed, text.substring(seed.prefix.length()));
     }
 
     // --- [RESOLUTION]
 
-    public static Result<List<Function>> functions(String text, Program program) {
-        Seed seed = of(text);
-        return seed.find(text.substring(seed.prefix.length()), program)
-                .mapFailure(cause -> "Seed `%s` %s".formatted(text, cause))
-                .flatMap(found ->
-                        found.isEmpty()
-                                ? new Result.Failure<>(
-                                        "Seed `%s` matches no function".formatted(text))
-                                : new Result.Success<>(found));
-    }
-
-    private Result<List<Function>> find(String text, Program program) {
+    private Result<List<Function>> find(Query query, Program program) {
+        String operand = query.operand();
         return switch (this) {
             case ADDRESS ->
-                    switch (program.getAddressFactory().getAddress(text)) {
-                        case null -> new Result.Failure<>("names no address");
-                        case Address address ->
-                                new Result.Success<>(
-                                        Stream.ofNullable(
-                                                        program.getFunctionManager()
-                                                                .getFunctionContaining(address))
-                                                .toList());
-                    };
-            case REGEX -> {
-                try {
-                    yield new Result.Success<>(named(Pattern.compile(text).asPredicate(), program));
-                } catch (PatternSyntaxException exception) {
-                    yield new Result.Failure<>(
-                            "did not parse (%s)".formatted(exception.getDescription()));
-                }
-            }
+                    Result.ofNullable(
+                                    program.getAddressFactory().getAddress(operand),
+                                    () -> new Fault.Invalid("Seed", query.text(), "names no address"))
+                            .map(address ->
+                                    Stream.ofNullable(
+                                                    program.getFunctionManager()
+                                                            .getFunctionContaining(address))
+                                            .toList());
+            case REGEX ->
+                    Result.attempt(
+                                    () -> Pattern.compile(operand).asPredicate(),
+                                    PatternSyntaxException.class)
+                            .mapFaults(fault -> new Fault.Within("Seed", query.text(), fault))
+                            .map(test -> named(test, program));
             case STRING ->
                     new Result.Success<>(
                             CollectionUtils.asStream(
@@ -87,23 +90,21 @@ public enum Seed {
                                                     program, StringDataInstance::isString))
                                     .filter(data ->
                                             data.getValue() instanceof String value
-                                                    && Strings.CI.contains(value, text))
+                                                    && Strings.CI.contains(value, operand))
                                     .flatMap(Functions::referrers)
                                     .distinct()
                                     .toList());
             case TAG ->
-                    switch (program.getFunctionManager()
-                            .getFunctionTagManager()
-                            .getFunctionTag(text)) {
-                        case null -> new Result.Failure<>("names no function tag");
-                        case FunctionTag tag ->
-                                new Result.Success<>(
-                                        Functions.internal(program)
-                                                .filter(function ->
-                                                        function.getTags().contains(tag))
-                                                .toList());
-                    };
-            case NAME -> new Result.Success<>(named(text::equals, program));
+                    Result.ofNullable(
+                                    program.getFunctionManager()
+                                            .getFunctionTagManager()
+                                            .getFunctionTag(operand),
+                                    () -> new Fault.Invalid("Seed", query.text(), "names no function tag"))
+                            .map(tag ->
+                                    Functions.internal(program)
+                                            .filter(function -> function.getTags().contains(tag))
+                                            .toList());
+            case NAME -> new Result.Success<>(named(operand::equals, program));
         };
     }
 

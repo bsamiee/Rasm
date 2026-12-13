@@ -2,32 +2,54 @@ package annotation;
 
 import module java.base;
 
+import com.google.common.collect.Streams;
+
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.SymbolUtilities;
 
+import headless.Fault;
 import headless.Result;
 
 import org.apache.commons.lang3.EnumUtils;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record Row(
-        Address address,
-        Optional<String> namespace,
-        Optional<String> name,
-        Optional<String> prototype,
-        Optional<String> comment,
-        List<Local> locals,
-        Row.Kind kind) {
-    public enum Kind {
+public sealed interface Row {
+    Address address();
+
+    Optional<String> namespace();
+
+    record Procedure(
+            Address address,
+            Optional<String> namespace,
+            Optional<String> name,
+            Optional<String> prototype,
+            Optional<String> comment,
+            List<Local> locals)
+            implements Row {
+        public Stream<Local.Removal> removals() {
+            return org.apache.commons.lang3.stream.Streams.instancesOf(Local.Removal.class, locals);
+        }
+
+        public Stream<Local.Rename> renames() {
+            return org.apache.commons.lang3.stream.Streams.instancesOf(Local.Rename.class, locals);
+        }
+    }
+
+    record Label(Address address, Optional<String> namespace, String name, Optional<String> comment)
+            implements Row {}
+
+    enum Kind {
         FUNCTION,
         LABEL
     }
 
-    public static String form() {
+    // --- [PARSING]
+
+    static String form() {
         return """
-        <report> <rows>...
+        <rows>...
         row: <address> <namespace> <name> <prototype> <comment> <locals> <kind> by tab
         local: <local>=<name>[:<type>] | <local>= | re:<regex>=
         kind: %s\
@@ -38,77 +60,74 @@ public record Row(
                                 .collect(Collectors.joining(" | ")));
     }
 
-    // --- [PARSING]
-
-    public static Stream<Result<Row>> read(Path file, Program program) {
-        try {
-            List<String> lines = Files.readAllLines(file);
-            return IntStream.range(0, lines.size())
-                    .filter(index ->
-                            !lines.get(index).isBlank() && !lines.get(index).startsWith("#"))
-                    .mapToObj(index -> parse(file + ":" + (index + 1), lines.get(index), program));
-        } catch (IOException exception) {
-            return Stream.of(
-                    new Result.Failure<>(
-                            "Rows file `%s` is unreadable, %s"
-                                    .formatted(file, Result.cause(exception))));
-        }
+    static Stream<Result<Row>> read(Path file, Program program) {
+        return switch (Result.<List<String>>attempt(() -> Files.readAllLines(file), IOException.class)) {
+            case Result.Success(var lines) ->
+                    Streams.mapWithIndex(
+                                    lines.stream(),
+                                    (text, index) ->
+                                            text.isBlank() || text.startsWith("#")
+                                                    ? Stream.<Result<Row>>empty()
+                                                    : Stream.of(
+                                                            parse(text, program)
+                                                                    .mapFaults(fault ->
+                                                                            new Fault.AtLine(
+                                                                                    file, index + 1, fault))))
+                            .flatMap(Function.identity());
+            case Result.Failure(var faults) ->
+                    Stream.of(
+                            new Result.Failure<Row>(faults)
+                                    .mapFaults(fault -> new Fault.Within("Rows file", file, fault)));
+        };
     }
 
-    private static Result<Row> parse(String at, String line, Program program) {
-        List<String> cells = Arrays.stream(line.split("\t", -1)).map(String::strip).toList();
-        IntFunction<Optional<String>> cell =
-                index ->
-                        cells.stream()
-                                .skip(index)
-                                .findFirst()
-                                .filter(text -> !text.isEmpty() && !"-".equals(text));
-        IntFunction<Optional<String>> symbol =
-                index ->
-                        cell.apply(index)
-                                .map(text ->
-                                        SymbolUtilities.replaceInvalidChars(
-                                                text, SymbolUtilities.USE_UNDERSCORES));
+    private static Result<Row> parse(String text, Program program) {
+        List<String> raw = Arrays.stream(text.split("\t", -1)).map(String::strip).toList();
+        List<Optional<String>> cells =
+                IntStream.range(0, 7)
+                        .mapToObj(index ->
+                                raw.stream()
+                                        .skip(index)
+                                        .findFirst()
+                                        .filter(cell -> !cell.isEmpty() && !"-".equals(cell)))
+                        .toList();
+        Optional<String> namespace = symbol(cells.get(1));
+        Optional<String> name = symbol(cells.get(2));
         Result<Address> address =
-                switch (program.getAddressFactory().getAddress(cells.getFirst())) {
-                    case null ->
-                            new Result.Failure<>(
-                                    "%s `%s` names no address".formatted(at, cells.getFirst()));
-                    case Address start -> new Result.Success<>(start);
-                };
-        String named = cell.apply(6).orElseGet(Kind.FUNCTION::name);
-        Result<Kind> kind =
-                switch (EnumUtils.getEnumIgnoreCase(Kind.class, named)) {
-                    case null -> new Result.Failure<>("%s `%s` names no kind".formatted(at, named));
-                    case Kind known -> new Result.Success<>(known);
-                };
-        Result<List<Local>> locals =
-                Result.all(
-                        cell.apply(5).stream()
-                                .flatMap(text -> Arrays.stream(text.split(";")))
-                                .filter(Predicate.not(String::isBlank))
-                                .map(entry -> Local.of(at, entry)));
-        return address.zip(
-                        kind,
-                        (start, known) ->
-                                (Function<List<Local>, Row>)
-                                        parsed ->
-                                                new Row(
-                                                        start,
-                                                        symbol.apply(1),
-                                                        symbol.apply(2),
-                                                        cell.apply(3),
-                                                        cell.apply(4),
-                                                        parsed,
-                                                        known))
-                .zip(locals, Function::apply);
+                Result.ofNullable(
+                        program.getAddressFactory().getAddress(raw.getFirst()),
+                        () -> new Fault.Invalid("Address", raw.getFirst(), "names no address"));
+        String kind = cells.get(6).orElseGet(Kind.FUNCTION::name);
+        return Result.ofNullable(
+                        EnumUtils.getEnumIgnoreCase(Kind.class, kind),
+                        () -> new Fault.Invalid("Kind", kind, "names no kind"))
+                .flatMap(known ->
+                        switch (known) {
+                            case FUNCTION ->
+                                    address.zip(
+                                            Result.all(
+                                                    cells.get(5).stream()
+                                                            .flatMap(locals -> Arrays.stream(locals.split(";")))
+                                                            .filter(Predicate.not(String::isBlank))
+                                                            .map(Local::of)),
+                                            (start, locals) ->
+                                                    new Procedure(
+                                                            start,
+                                                            namespace,
+                                                            name,
+                                                            cells.get(3),
+                                                            cells.get(4),
+                                                            locals));
+                            case LABEL ->
+                                    address.zip(
+                                            Result.of(name, () -> new Fault.Refused("label row names no label")),
+                                            (start, label) ->
+                                                    new Label(start, namespace, label, cells.get(4)));
+                        });
     }
 
-    // --- [LOCALS]
-
-    public <T extends Local> Stream<T> locals(Class<T> type) {
-        return locals.stream()
-                .flatMap(local ->
-                        type.isInstance(local) ? Stream.of(type.cast(local)) : Stream.empty());
+    private static Optional<String> symbol(Optional<String> cell) {
+        return cell.map(text ->
+                SymbolUtilities.replaceInvalidChars(text, SymbolUtilities.USE_UNDERSCORES));
     }
 }

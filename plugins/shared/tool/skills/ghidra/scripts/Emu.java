@@ -1,5 +1,7 @@
 import module java.base;
 
+import com.google.common.collect.ImmutableMultiset;
+import com.google.common.collect.Multiset;
 import com.google.common.collect.Streams;
 
 import emulation.Convention;
@@ -10,104 +12,94 @@ import emulation.Plan;
 import emulation.Stub;
 import emulation.Trace;
 
-import ghidra.app.script.GhidraScript;
-
+import headless.Fault;
 import headless.Report;
 import headless.Result;
+import headless.Script;
 import headless.Usage;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Emu extends GhidraScript {
+public class Emu extends Script {
     @Override
-    public void run() throws Exception {
-        var usage = new Usage(getScriptName(), "<out> <plan>");
-        String[] args = getScriptArgs();
-        Path out = usage.out(args);
-        List<String> operands = usage.operands(args);
-        usage.reject(
-                Stream.of("Arguments name %s plans".formatted(operands.size()))
-                        .filter(_ -> operands.size() != 1));
-        Plan plan = usage.values(Stream.of(Plan.read(Path.of(operands.getFirst())))).getFirst();
-        var layout = Layout.of(currentProgram);
-        Convention convention = usage.values(Stream.of(Convention.of(currentProgram))).getFirst();
+    protected String body() throws Exception {
+        var usage = new Usage(getScriptName(), "out", "<plan>");
+        Usage.Operands operands = usage.split(getScriptArgs());
+        String file =
+                usage.value(
+                        Result.cond(
+                                operands.rest().size() == 1,
+                                operands.rest()::getFirst,
+                                () -> new Fault.Refused(
+                                        "Arguments name %s plans".formatted(operands.rest().size()))));
+        Plan plan = usage.value(Plan.read(Path.of(file)));
+        Layout layout = usage.value(Layout.of(currentProgram));
+        Convention convention = usage.value(Convention.of(currentProgram));
         List<Stub> stubs = Stub.of(currentProgram, layout);
         Set<String> names = stubs.stream().map(Stub::name).collect(Collectors.toUnmodifiableSet());
-        Set<String> repeated =
-                plan.runs().stream()
-                        .map(Plan.Run::id)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.groupingBy(id -> id, Collectors.counting()))
-                        .entrySet()
-                        .stream()
-                        .filter(entry -> entry.getValue() > 1)
-                        .map(Map.Entry::getKey)
-                        .collect(Collectors.toUnmodifiableSet());
         List<Launch> launches =
                 usage.values(
-                        Stream.concat(
+                        Streams.<Result<Launch>>concat(
                                 plan.stubs().keySet().stream()
                                         .filter(Predicate.not(names::contains))
-                                        .map(name ->
-                                                new Result.Failure<Launch>(
-                                                        "Stub `%s` names no external function"
-                                                                .formatted(name))),
+                                        .<Result<Launch>>map(name ->
+                                                new Result.Failure<>(
+                                                        new Fault.Invalid(
+                                                                "Stub", name, "names no external function"))),
+                                ImmutableMultiset.copyOf(
+                                                plan.runs().stream()
+                                                        .map(Plan.Run::id)
+                                                        .filter(Objects::nonNull)
+                                                        .iterator())
+                                        .entrySet()
+                                        .stream()
+                                        .filter(entry -> entry.getCount() > 1)
+                                        .map(Multiset.Entry::getElement)
+                                        .<Result<Launch>>map(id ->
+                                                new Result.Failure<>(
+                                                        new Fault.Invalid("Id", id, "repeats in another run"))),
                                 Streams.mapWithIndex(
                                         plan.runs().stream(),
                                         (run, index) ->
-                                                Launch.prepare(
-                                                        currentProgram,
-                                                        plan,
-                                                        run,
-                                                        index,
-                                                        repeated,
-                                                        convention))));
-        List<Trace> traces =
+                                                Launch.prepare(currentProgram, run, plan.budget(run), convention)
+                                                        .mapFaults(fault ->
+                                                                new Fault.Within("Run", index, fault)))));
+        Stream<Machine> machines =
                 launches.stream()
-                        .takeWhile(_ -> !monitor.isCancelled())
                         .gather(
-                                Gatherer.<Launch, AtomicReference<Machine>, Trace>ofSequential(
-                                        AtomicReference::new,
-                                        Gatherer.Integrator.ofGreedy((current, launch, sink) ->
-                                                sink.push(
-                                                        current.updateAndGet(previous ->
-                                                                        launch.keep()
-                                                                                        && previous
-                                                                                                != null
-                                                                                ? previous
-                                                                                : Machine.start(
-                                                                                        currentProgram,
-                                                                                        layout,
-                                                                                        convention,
-                                                                                        stubs,
-                                                                                        plan
-                                                                                                .stubs()))
-                                                                .run(launch)))))
+                                Gatherers.<Launch, Machine>scan(
+                                        () -> null,
+                                        (previous, launch) ->
+                                                launch.machines() == Launch.Machines.KEPT && previous != null
+                                                        ? previous
+                                                        : new Machine(
+                                                                currentProgram,
+                                                                layout,
+                                                                convention,
+                                                                stubs,
+                                                                plan.stubs())));
+        List<Trace> traces =
+                Streams.zip(
+                                launches.stream().takeWhile(_ -> !Script.MONITOR.get().isCancelled()),
+                                machines,
+                                (launch, machine) -> machine.run(launch))
                         .toList();
-        monitor.checkCancelled();
-        var report =
-                new Report(
-                        currentProgram,
-                        Stream.concat(
-                                        Stream.of(
-                                                Report.Section.rows("LAYOUT", layout.rows()),
+        Script.MONITOR.get().checkCancelled();
+        List<Report.Section> sections =
+                Stream.concat(
+                                Stream.of(
+                                        Report.Section.rows("LAYOUT", layout.rows()),
+                                        Report.Section.rows(
+                                                "STUBS",
+                                                stubs.stream().map(stub -> stub.row(plan.stubs())).toList())),
+                                Arrays.stream(Trace.Column.values())
+                                        .map(column ->
                                                 Report.Section.rows(
-                                                        "STUBS",
-                                                        stubs.stream()
-                                                                .map(stub -> stub.row(plan.stubs()))
-                                                                .toList())),
-                                        Arrays.stream(Trace.Column.values())
-                                                .map(column ->
-                                                        Report.Section.rows(
-                                                                column.name(),
-                                                                traces.stream()
-                                                                        .flatMap(trace ->
-                                                                                column
-                                                                                        .of(trace)
-                                                                                        .stream())
-                                                                        .toList())))
-                                .toList(),
-                        operands);
-        println(report.write(out));
+                                                        column.name(),
+                                                        traces.stream()
+                                                                .flatMap(trace -> trace.rows(column))
+                                                                .toList())))
+                        .toList();
+        return new Report(currentProgram, sections, operands.rest()).write(operands.out());
     }
 }

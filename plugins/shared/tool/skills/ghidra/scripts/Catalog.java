@@ -2,23 +2,75 @@ import module java.base;
 
 import callgraph.Functions;
 
-import ghidra.app.script.GhidraScript;
+import com.google.common.collect.ImmutableSetMultimap;
+
 import ghidra.program.model.data.StringDataInstance;
 import ghidra.program.model.listing.Function;
 import ghidra.program.util.DefinedDataIterator;
 
 import headless.Report;
+import headless.Script;
 import headless.Usage;
+
+import org.apache.commons.io.FilenameUtils;
 
 import util.CollectionUtils;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Catalog extends GhidraScript {
+public class Catalog extends Script {
+    @Override
+    protected String body() throws IOException {
+        Path out = new Usage(getScriptName(), "out", "").only(getScriptArgs());
+        List<Function> functions =
+                Functions.internal(currentProgram).filter(Functions::isDecompilable).toList();
+        ImmutableSetMultimap<Function, Function> calls = Functions.calls(functions);
+        ImmutableSetMultimap<Function, Function> callers = calls.inverse();
+        Stream<Row> strings =
+                CollectionUtils.asStream(
+                                DefinedDataIterator.byDataInstance(
+                                        currentProgram, StringDataInstance::isString))
+                        .map(data ->
+                                Row.named(
+                                        data.getAddress() + " " + data.getDefaultValueRepresentation(),
+                                        "functions",
+                                        Functions.referrers(data)));
+        Stream<Row> imports =
+                CollectionUtils.asStream(currentProgram.getFunctionManager().getExternalFunctions())
+                        .map(function ->
+                                Row.named(
+                                        FilenameUtils.getName(
+                                                        function.getExternalLocation().getLibraryName())
+                                                + " "
+                                                + function.getPrototypeString(false, false),
+                                        "callers",
+                                        callers.get(function).stream()));
+        Stream<Row> sized =
+                functions.stream()
+                        .map(function ->
+                                new Row(
+                                        function.getBody().getNumAddresses(),
+                                        "%s %s size=%s callers=%s callees=%s source=%s"
+                                                .formatted(
+                                                        function.getEntryPoint(),
+                                                        function.getName(true),
+                                                        function.getBody().getNumAddresses(),
+                                                        callers.get(function).size(),
+                                                        calls.get(function).size(),
+                                                        function.getSymbol().getSource())));
+        var report =
+                new Report(
+                        currentProgram,
+                        List.of(
+                                Row.section("STRINGS", strings),
+                                Row.section("IMPORTS", imports),
+                                Row.section("FUNCTIONS", sized)));
+        return report.write(out);
+    }
 
     // --- [ROWS]
 
-    record Row(long rank, String text) {
+    private record Row(long rank, String text) {
         static final Comparator<Row> ORDER =
                 Comparator.comparingLong(Row::rank).reversed().thenComparing(Row::text);
 
@@ -37,62 +89,5 @@ public class Catalog extends GhidraScript {
         static Report.Section section(String name, Stream<Row> rows) {
             return Report.Section.rows(name, rows.sorted(ORDER).map(Row::text).toList());
         }
-    }
-
-    // --- [SECTIONS]
-
-    private Stream<Row> strings() {
-        return CollectionUtils.asStream(
-                        DefinedDataIterator.byDataInstance(
-                                currentProgram, StringDataInstance::isString))
-                .map(data ->
-                        Row.named(
-                                data.getAddress() + " " + data.getDefaultValueRepresentation(),
-                                "functions",
-                                Functions.referrers(data)));
-    }
-
-    private Stream<Row> imports() {
-        return CollectionUtils.asStream(currentProgram.getFunctionManager().getExternalFunctions())
-                .map(function ->
-                        Row.named(
-                                Path.of(function.getExternalLocation().getLibraryName())
-                                                .getFileName()
-                                        + " "
-                                        + function.getPrototypeString(false, false),
-                                "callers",
-                                Functions.callers(function, monitor)));
-    }
-
-    private Stream<Row> functions() {
-        return Functions.internal(currentProgram)
-                .filter(Functions::isDecompilable)
-                .map(function -> {
-                    long size = function.getBody().getNumAddresses();
-                    return new Row(
-                            size,
-                            "%s %s size=%s callers=%s callees=%s source=%s"
-                                    .formatted(
-                                            function.getEntryPoint(),
-                                            function.getName(true),
-                                            size,
-                                            Functions.callers(function, monitor).count(),
-                                            Functions.callees(function, monitor).count(),
-                                            function.getSymbol().getSource()));
-                });
-    }
-
-    @Override
-    public void run() throws Exception {
-        Path out = new Usage(getScriptName(), "<out>").only(getScriptArgs());
-        var report =
-                new Report(
-                        currentProgram,
-                        List.of(
-                                Row.section("STRINGS", strings()),
-                                Row.section("IMPORTS", imports()),
-                                Row.section("FUNCTIONS", functions())),
-                        List.of());
-        println(report.write(out));
     }
 }

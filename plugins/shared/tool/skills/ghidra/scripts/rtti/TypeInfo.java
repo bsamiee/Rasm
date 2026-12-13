@@ -18,36 +18,63 @@ public record TypeInfo(
         VMI("21__vmi_class_type_infoE");
 
         private final String suffix;
+        private final String label = name().toLowerCase(Locale.ROOT);
 
         Kind(String suffix) {
             this.suffix = suffix;
         }
 
-        static Optional<Kind> of(Symbol symbol) {
-            return Arrays.stream(values())
-                    .filter(kind -> symbol.getName().endsWith(kind.suffix))
-                    .findFirst();
+        boolean names(Symbol symbol) {
+            return symbol.getName().endsWith(suffix);
         }
 
         String label() {
-            return name().toLowerCase(Locale.ROOT);
+            return label;
         }
     }
 
-    public record Base(Address address, long offsetFlags) {}
+    // --- [BASES]
+
+    public enum Flag {
+        VIRTUAL(1),
+        PUBLIC(2);
+
+        private final long mask;
+
+        Flag(long mask) {
+            this.mask = mask;
+        }
+    }
+
+    public record Base(Address address, long offset, Set<Flag> flags) {
+        static Base decode(Address address, long offsetFlags) {
+            return new Base(
+                    address,
+                    offsetFlags >> 8,
+                    Arrays.stream(Flag.values())
+                            .filter(flag -> (offsetFlags & flag.mask) != 0)
+                            .collect(Collectors.toCollection(() -> EnumSet.noneOf(Flag.class))));
+        }
+
+        String text(Function<Address, String> names) {
+            return "%s@%s/%s"
+                    .formatted(
+                            names.apply(address),
+                            offset,
+                            flags.isEmpty()
+                                    ? "-"
+                                    : flags.stream()
+                                            .map(flag -> flag.name().toLowerCase(Locale.ROOT))
+                                            .collect(Collectors.joining(",")));
+        }
+    }
 
     // --- [ROWS]
 
     public String row(Function<Address, String> names) {
         return Stream.concat(
                         Stream.of(address.toString(), kind.label(), name),
-                        bases.stream()
-                                .map(base ->
-                                        "%s@%s/%s"
-                                                .formatted(
-                                                        names.apply(base.address()),
-                                                        base.offsetFlags() >> 8,
-                                                        base.offsetFlags() & 0xff)))
+                        bases.stream().map(base -> base.text(names)))
                 .collect(Collectors.joining(" "));
     }
 }

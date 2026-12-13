@@ -125,15 +125,17 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 - Seed: `<name>` or `<namespace>::<name>` names functions by plain or qualified name, `re:<regex>` those with a matching plain or qualified name
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
 - Seed: `tag:<tag>` names functions with the tag
-- Setting: Both raise `timeout=<seconds>` from 30 and `payload=<megabytes>` from 50, `Decompile.java` alone `callers=<depth>` and `callees=<depth>`
+- Setting: Both replace the program's stored decompiler `timeout=<seconds>` and `payload=<megabytes>` (30 and 50 by default)
+- Setting: `Decompile.java` alone takes `callers=<depth>` and `callees=<depth>`, and a repeated setting is refused
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
+- Neighbors: Callees expand before callers, so a function reached both ways keeps its callee role
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
 
 ## [02]-[SERVE]
 
 Repeated reads and edits on one project run through one `Serve.java` process, as each headless run pays a JVM start, bundle load, and project open:
 1. Process in the background on any program of the project
-2. One request per connection, the reply printing `ok <seconds>s[ saved <program>]` or `failed <seconds>s <cause>`, seconds to the nanosecond
+2. One request per connection, the reply printing `ok <seconds>s[ saved <program>]`, `failed <seconds>s <cause>`, or `cancelled <seconds>s`
 3. Stop, then the headless run saves and releases the project
 
 ```bash
@@ -172,6 +174,7 @@ Edits from row files, one row per line with tabs between cells, apply names firs
 - Prototype: C declaration parsed against the program's types, its function name ignored, an absent type name rejects the row
 - Prototype: `struct <name> *` declares an absent struct
 - Locals: `<local>=<name>[:<type>]` renames and retypes a local or parameter, `<local>=` or `re:<regex>=` removes stored ones, `;` between entries
+- Locals: `re:<regex>=<name>` is refused, as a rename names one local
 
 Types and prototypes absent from `mac_osx.gdt`, from C headers:
 1. Predefined macros of the target from clang without blocks, one file of `#define` lines
@@ -187,7 +190,8 @@ clang -dM -E -x c /dev/null -target <triple> -fno-blocks -o <macros>
 - Defines: CParser rejects the `^` block pointers `__BLOCKS__` enables, `-fno-blocks` keeps the macro out of `<macros>`
 - Include: CoreFoundation and C library headers parse under `-I` framework `Headers`, `usr/include`, and clang's `include`
 - Include: `__has_include` and `::` conditions are rewritten in headers a literal `#include` reaches, a macro-named `#include` skips the rewrite
-- Prototypes: Definitions apply to functions named with and without a leading underscore and follow a thunk to the thunked function
+- Include: Headers a rewritten header quote-includes from its own folder, and headers quote-including it, are copied beside it
+- Prototypes: Definitions apply to functions of their name, on Mach-O with a leading underscore too, and follow a thunk to the thunked function
 
 Types removed by path:
 
@@ -229,6 +233,7 @@ Types removed by path:
 - Entry: Seed matching one function or an address, `keep` runs on memory the previous run left
 - Steps: Plan `steps` caps each run at 100000 instructions and stub calls by default, a run's `steps` replaces it
 - Steps: Every step pays Ghidra's p-code interpreter, so a run raises its `steps` only after an `exhausted` stop
+- Steps: The budget suspends between p-code ops, so instructions with no p-code ops run past it
 - Stubs: Thunks and pointer slots of an external function run the plan's Sleigh for its name or zero the return register, then return
 - Stubs: Sleigh writes registers and memory (`x0 = *[ram]:8 0x<hex>:8;`), a heap is a cell the stub advances
 - Layout: Sentinel return address, stub traps, and stack sit above the program's last block, inputs go outside program blocks and layout
@@ -258,11 +263,12 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 - CallSites: `// --- [<target>]` over `// <name> @ <address> callers=<count> calls=<count>`
 - CallSites: Rows `<address> <caller>: [$<selector> ]<arguments>` sorted by caller entry then address
 - CallSites: Stub call arguments open with the receiver, `$?` marks a stub with no selector string resolved
-- CallSites: `[FAILED]` lists each caller the decompiler failed on and each call holding no argument list, with the cause
+- CallSites: `[FAILED]` rows `// <address> <caller>: <cause>` per caller the decompiler failed on and per call holding no argument list
 - Rtti: `[TYPEINFO]` rows `<address> class|si|vmi <type> [<base>@<offset>/<flags>...]`, types in Itanium encoding `c++filt _ZTS<type>` reads
+- Rtti: `<flags>` is `virtual`, `public`, both joined by `,`, or `-`
 - Rtti: `[VTABLES]` rows `<vtable> <typeinfo> <type> offset=<offset-to-top> slots=<count>`
 - Rtti: `[SLOTS]` rows `<vtable> <slot> <target> function|import|code <name>`, `[USERS]` rows `<vtable> <from> <function>|-`
-- Rtti: `[FAILED]` rows `<address> class|si|vmi|vtable|slot reads unmapped memory: <message>`
+- Rtti: `[FAILED]` rows `// <address> class|si|vmi|vtable|slot: <message>` per unreadable read
 - Emu: `[LAYOUT]` rows `sentinel|traps|stack <address>`, `[STUBS]` rows `<address> <name> requested|fallback[ slot=<address>...]`
 - Emu: `[RUNS]` rows `<id> <stop> steps=<count> pc=<address>[: <cause>] <register>=0x<hex>...`, `[CALLS]` rows `<id> <step> <name> from <address>`
 - Emu: `[READS]` rows `<id> <address> <hex>`, `[USEROPS]` rows `<id> <name> count=<count>`
@@ -270,16 +276,23 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 - Apply: `[NAMED]`, `[LABELED]`, `[TYPED]`, `[REMOVED]`, and `[RENAMED]` rows `<address> <result>`, `[REJECTED]` rows `<address> <step>: <cause>`
 - Headers: `[PARSED]` and `[FAILED]` per header, `[PREPROCESSOR]` and `[PARSER]` messages, `[APPLIED]` and `[REJECTED]` per function
 - Stubs: `[RENAMED]` rows `<address> <old> -> <new>`, `[UNCHANGED]`, `[UNRESOLVED]`, and `[REJECTED]` rows `<address> <name>[: <message>]`
-- Drop: `[REMOVED]` and `[ABSENT]` rows per path
+- Stubs: Renamed stubs take the `__objc_msgSend_stubs` convention where the program declares it, `unknown` elsewhere, and `ID` as `self` and return
+- Drop: `[REMOVED]`, `[KEPT]`, and `[ABSENT]` rows per path, `[KEPT]` naming a type the manager refused to remove
 
 ## [08]-[EXTEND]
 
-Each new postscript is one `GhidraScript` file at the bundle root composing a named package that holds its logic, arguments through `Usage` or `Selection.parse`, lines through `Report.write`:
+Each new postscript is one `headless.Script` file at the bundle root composing a named package that holds its logic, arguments through `Usage` or `Selection.parse`, lines through `Report.write`:
 - Layout: `-postScript <Script>.java` resolves at a `-scriptPath` root alone, so entry scripts stay unpackaged and logic goes in a package
 - Layout: Package classes compile on the plain classpath of Ghidra's jars too, where JMH and JFR method timing reach them
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
 - Build: Bundles compile without `--enable-preview`, so a preview language feature or API fails the file and every file referencing it
 - Profiles: JFR method timing aborts on a bundle class, as the OSGi loader resolves no `jdk.jfr.tracing`, and JFR sampling reaches it
 - Source: `lib/<module>-src.zip` beside each module jar under `$GHIDRA_INSTALL_DIR/Ghidra` holds the installed API's source
-- Carriers: `Result` holds expected failures, `Result.zip` and `Result.all` collect every one
+- Script: `body` returns the run's log line, and `Script.MONITOR` binds the run's task monitor for every package member
+- Carriers: `Result` holds expected failures as `Fault` cases, `attempt` converts named exceptions, `zip` and `all` collect every fault
 - Libraries: Guava, Gson, commons-lang3, and commons-io are on the script classpath
+- Serve: `end(true)` commits the headless transaction, so each request's `withTransaction` owns its commit
+- Emulation: A write over decoded bytes drops every cached decode, as self-modifying code can rewrite any block
+- Headers: CParser takes `f` and `d` float suffixes alone and no unnamed array parameter, so `Frontend` drops `L` and `f16` and reads `*[]` as `**`
+- Headers: `DefineTable.getParams` stops a `__VA_ARGS__` read at a nested call's `)`, so `MacroTable` returns every argument after a `,` or the start
+- Headers: `MacroTable` tokens split on `(`, `)`, and `,`, which holds for the `,` and end delimiters `DefineTable` passes

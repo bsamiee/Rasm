@@ -2,11 +2,14 @@ package callgraph;
 
 import module java.base;
 
+import com.google.common.collect.ImmutableSetMultimap;
+
 import ghidra.program.model.listing.Data;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.Reference;
-import ghidra.util.task.TaskMonitor;
+
+import headless.Script;
 
 import objc.MessageStubs;
 
@@ -41,23 +44,12 @@ public final class Functions {
     }
 
     public static Function target(Function function) {
-        Set<Function> seen = new HashSet<>();
         return thunked(
-                Stream.iterate(
-                                Optional.of(function),
-                                Optional::isPresent,
-                                current ->
-                                        current.filter(each ->
-                                                        MessageStubs.isStub(each) && seen.add(each))
-                                                .flatMap(stub ->
-                                                        stub
-                                                                .getCalledFunctions(
-                                                                        TaskMonitor.DUMMY)
-                                                                .stream()
-                                                                .min(BY_ENTRY)))
-                        .map(Optional::orElseThrow)
-                        .reduce((_, next) -> next)
-                        .orElse(function));
+                MessageStubs.isStub(function)
+                        ? function.getCalledFunctions(Script.MONITOR.get()).stream()
+                                .min(BY_ENTRY)
+                                .orElse(function)
+                        : function);
     }
 
     public static Stream<Function> thunks(Function function) {
@@ -69,28 +61,36 @@ public final class Functions {
 
     // --- [NEIGHBORS]
 
-    public static Stream<Function> callers(Function function, TaskMonitor monitor) {
+    public static Stream<Function> callers(Function function) {
         Set<Function> seen = new HashSet<>();
-        UnaryOperator<List<Function>> calling =
-                frontier ->
-                        frontier.stream()
-                                .flatMap(each -> Stream.concat(Stream.of(each), thunks(each)))
-                                .filter(seen::add)
-                                .flatMap(each -> each.getCallingFunctions(monitor).stream())
-                                .toList();
         return Stream.iterate(
-                        calling.apply(List.of(function)),
+                        List.of(function),
                         Predicate.not(List::isEmpty),
                         level ->
-                                calling.apply(
-                                        level.stream().filter(Functions::isForwarder).toList()))
+                                level.stream()
+                                        .filter(each -> each.equals(function) || isForwarder(each))
+                                        .flatMap(each -> Stream.concat(Stream.of(each), thunks(each)))
+                                        .filter(seen::add)
+                                        .flatMap(each ->
+                                                each.getCallingFunctions(Script.MONITOR.get()).stream())
+                                        .toList())
+                .skip(1)
                 .flatMap(List::stream)
                 .filter(Predicate.not(Functions::isForwarder))
                 .distinct();
     }
 
-    public static Stream<Function> callees(Function function, TaskMonitor monitor) {
-        return function.getCalledFunctions(monitor).stream().map(Functions::target).distinct();
+    public static Stream<Function> callees(Function function) {
+        return function.getCalledFunctions(Script.MONITOR.get()).stream()
+                .map(Functions::target)
+                .distinct();
+    }
+
+    public static ImmutableSetMultimap<Function, Function> calls(Collection<Function> callers) {
+        return callers.stream()
+                .collect(
+                        ImmutableSetMultimap.flatteningToImmutableSetMultimap(
+                                caller -> caller, Functions::callees));
     }
 
     // --- [REFERRERS]

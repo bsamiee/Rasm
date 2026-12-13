@@ -5,57 +5,58 @@ import module java.base;
 import com.google.common.collect.Streams;
 
 import ghidra.program.model.listing.Function;
-import ghidra.util.task.TaskMonitor;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record Neighbor(Function function, String role) {
+public record Neighbor(Function function, Neighbor.Role role) {
+    public sealed interface Role {
+        record Seed() implements Role {}
+
+        record Reached(Direction direction, long depth) implements Role {}
+
+        default String text() {
+            return switch (this) {
+                case Seed _ -> "seed";
+                case Reached(var direction, var depth) ->
+                        direction.name().toLowerCase(Locale.ROOT) + ":" + depth;
+            };
+        }
+    }
 
     // --- [DIRECTIONS]
 
-    enum Direction {
+    public enum Direction {
         CALLEE,
         CALLER;
 
-        Stream<Function> of(Function function, TaskMonitor monitor) {
+        Stream<Function> of(Function function) {
             return switch (this) {
-                case CALLEE -> Functions.callees(function, monitor);
-                case CALLER -> Functions.callers(function, monitor);
+                case CALLEE -> Functions.callees(function);
+                case CALLER -> Functions.callers(function);
             };
-        }
-
-        String role(long depth) {
-            return name().toLowerCase(Locale.ROOT) + ":" + depth;
         }
     }
 
     // --- [NEIGHBORHOODS]
 
-    public static List<Neighbor> around(
-            List<Function> seeds, int callees, int callers, TaskMonitor monitor) {
+    public static List<Neighbor> around(List<Function> seeds, int callees, int callers) {
         Set<Function> seen = new HashSet<>(seeds);
-        return Stream.of(
-                        seeds.stream().map(seed -> new Neighbor(seed, "seed")),
-                        expand(seeds, Direction.CALLEE, callees, seen, monitor),
-                        expand(seeds, Direction.CALLER, callers, seen, monitor))
-                .flatMap(stream -> stream)
+        return Streams.concat(
+                        seeds.stream().map(seed -> new Neighbor(seed, new Role.Seed())),
+                        expand(seeds, Direction.CALLEE, callees, seen),
+                        expand(seeds, Direction.CALLER, callers, seen))
                 .toList();
     }
 
     private static Stream<Neighbor> expand(
-            List<Function> seeds,
-            Direction direction,
-            int depth,
-            Set<Function> seen,
-            TaskMonitor monitor) {
+            List<Function> seeds, Direction direction, int depth, Set<Function> seen) {
         return Streams.mapWithIndex(
                         Stream.iterate(
                                         seeds,
                                         Predicate.not(List::isEmpty),
                                         frontier ->
                                                 frontier.stream()
-                                                        .flatMap(
-                                                                each -> direction.of(each, monitor))
+                                                        .flatMap(direction::of)
                                                         .filter(seen::add)
                                                         .filter(Functions::isDecompilable)
                                                         .sorted(Functions.BY_ENTRY)
@@ -63,8 +64,10 @@ public record Neighbor(Function function, String role) {
                                 .limit(depth + 1L),
                         (frontier, level) ->
                                 frontier.stream()
-                                        .map(each -> new Neighbor(each, direction.role(level))))
+                                        .map(each ->
+                                                new Neighbor(each, new Role.Reached(direction, level)))
+                                        .toList())
                 .skip(1)
-                .flatMap(stream -> stream);
+                .flatMap(List::stream);
     }
 }

@@ -1,6 +1,5 @@
 import module java.base;
 
-import ghidra.app.script.GhidraScript;
 import ghidra.framework.Application;
 
 import headers.Argument;
@@ -10,46 +9,37 @@ import headers.Prototypes;
 
 import headless.Report;
 import headless.Result;
+import headless.Script;
 import headless.Usage;
 
-import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.file.TempDirectory;
 import org.apache.commons.lang3.stream.Streams;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Headers extends GhidraScript {
+public class Headers extends Script {
     @Override
-    public void run() throws Exception {
-        var usage = new Usage(getScriptName(), Argument.FORM);
-        String[] args = getScriptArgs();
-        Path out = usage.out(args);
-        List<String> tokens = usage.operands(args);
-        List<Result<Argument>> parsed = Argument.parse(tokens).toList();
-        List<Argument> arguments =
-                usage.values(
-                        Stream.concat(
-                                parsed.stream(),
-                                usage.<Argument>require(
-                                        parsed.stream()
-                                                .flatMap(Result::values)
-                                                .anyMatch(Argument.Header.class::isInstance),
-                                        "header")));
-        Path overlay =
-                Files.createTempDirectory(Application.getUserTempDirectory().toPath(), "headers");
-        try {
+    protected String body() throws Exception {
+        var usage = new Usage(getScriptName(), "report", Argument.FORM);
+        Usage.Operands operands = usage.split(getScriptArgs());
+        List<Argument> arguments = usage.values(Argument.parse(operands.rest()));
+        List<Path> headers =
+                usage.value(
+                        Usage.nonEmpty(
+                                Streams.instancesOf(Argument.Header.class, arguments)
+                                        .map(Argument.Header::file)
+                                        .toList(),
+                                "header"));
+        try (var overlay = TempDirectory.create(Application.getUserTempDirectory().toPath(), "headers")) {
             var tree =
                     new IncludeTree(
                             Streams.instancesOf(Argument.Include.class, arguments)
                                     .map(Argument.Include::directory)
                                     .toList(),
-                            overlay);
-            Map<Path, Path> sources =
-                    tree.write(
-                            Streams.instancesOf(Argument.Header.class, arguments)
-                                    .map(Argument.Header::file)
-                                    .toList());
+                            overlay.get());
+            IncludeTree.Overlay written = tree.write(headers);
             var frontend =
-                    Frontend.open(
+                    new Frontend(
                             currentProgram.getDataTypeManager(),
                             tree.searchPath(),
                             Streams.instancesOf(Argument.Define.class, arguments)
@@ -57,44 +47,33 @@ public class Headers extends GhidraScript {
                                     .toList(),
                             Streams.instancesOf(Argument.Macros.class, arguments)
                                     .map(Argument.Macros::defines)
-                                    .toList(),
-                            monitor);
-            List<Result<String>> headers =
-                    sources.entrySet().stream()
+                                    .toList());
+            List<Result<String>> parsed =
+                    written.sources().entrySet().stream()
                             .map(entry -> frontend.parse(entry.getKey(), entry.getValue()))
                             .toList();
-            frontend.equate(currentProgram.getDataTypeManager());
-            List<Result<String>> applied =
-                    Prototypes.apply(currentProgram, frontend.functions(), monitor);
+            frontend.equate();
+            List<Result<String>> applied = Prototypes.apply(currentProgram, frontend.functions());
             var report =
                     new Report(
                             currentProgram,
-                            Stream.of(
-                                            Report.Section.outcomes("PARSED", "FAILED", headers)
-                                                    .stream(),
-                                            Stream.of(
-                                                    Report.Section.comments(
-                                                            "PREPROCESSOR",
-                                                            frontend.preprocessorMessages()),
-                                                    Report.Section.comments(
-                                                            "PARSER", frontend.parserMessages())),
-                                            Stream.of(
-                                                    Report.Section.rows(
-                                                            "APPLIED",
-                                                            applied.stream()
-                                                                    .flatMap(Result::values)
-                                                                    .toList()),
-                                                    Report.Section.rows(
-                                                            "REJECTED",
-                                                            applied.stream()
-                                                                    .flatMap(Result::failures)
-                                                                    .toList())))
-                                    .flatMap(stream -> stream)
-                                    .toList(),
-                            tokens);
-            println(report.write(out));
-        } finally {
-            FileUtils.deleteQuietly(overlay.toFile());
+                            List.of(
+                                    Report.Section.rows(
+                                            "PARSED", parsed.stream().flatMap(Result::values).toList()),
+                                    Report.Section.faults(
+                                            "FAILED",
+                                            Stream.concat(
+                                                    written.faults().stream(),
+                                                    parsed.stream().flatMap(Result::faults))),
+                                    Report.Section.comments(
+                                            "PREPROCESSOR", frontend.preprocessorMessages()),
+                                    Report.Section.comments("PARSER", frontend.parserMessages()),
+                                    Report.Section.rows(
+                                            "APPLIED", applied.stream().flatMap(Result::values).toList()),
+                                    Report.Section.faults(
+                                            "REJECTED", applied.stream().flatMap(Result::faults))),
+                            operands.rest());
+            return report.write(operands.out());
         }
     }
 }

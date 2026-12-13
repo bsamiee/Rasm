@@ -2,6 +2,10 @@ package decompiler;
 
 import module java.base;
 
+import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.Maps;
+
+import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.decompiler.DecompileOptions;
 import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.decompiler.parallel.DecompilerCallback;
@@ -10,77 +14,79 @@ import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 import ghidra.util.task.TaskMonitor;
 
+import headless.Fault;
 import headless.Result;
-import headless.Setting;
+import headless.Script;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public final class Decompilation {
     private Decompilation() {}
 
+    private record Decompiled<T>(Function function, Result<T> result) {}
+
     // --- [RUNS]
 
-    public static <T> SequencedMap<Function, Result<T>> run(
+    public static <T> Result<ImmutableMap<Function, Result<T>>> run(
             Program program,
             List<Function> functions,
-            Map<Setting, Integer> settings,
-            java.util.function.Function<DecompileResults, T> reader,
-            TaskMonitor monitor)
+            Limits limits,
+            java.util.function.Function<DecompileResults, T> reader)
             throws Exception {
-        int timeout = Setting.TIMEOUT.read(settings);
         var options = new DecompileOptions();
         options.grabFromProgram(program);
-        options.setMaxPayloadMBytes(Setting.PAYLOAD.read(settings));
+        limits.apply(options);
+        var probe = new DecompInterface();
+        probe.setOptions(options);
+        try {
+            if (!probe.openProgram(program)) {
+                return new Result.Failure<>(
+                        new Fault.Invalid(
+                                "Program",
+                                program.getName(),
+                                "does not open in the decompiler: " + probe.getLastMessage().strip()));
+            }
+        } finally {
+            probe.dispose();
+        }
         var callback =
-                new DecompilerCallback<Map.Entry<Function, Result<T>>>(
-                        program,
-                        decompiler -> {
-                            decompiler.setOptions(options);
-                            if (!decompiler.openProgram(program)) {
-                                throw new IllegalStateException(
-                                        "Decompiler failed to open %s, %s"
-                                                .formatted(
-                                                        program.getName(),
-                                                        decompiler.getLastMessage()));
-                            }
-                        }) {
+                new DecompilerCallback<Decompiled<T>>(
+                        program, decompiler -> decompiler.setOptions(options)) {
                     @Override
-                    public Map.Entry<Function, Result<T>> process(
-                            DecompileResults results, TaskMonitor taskMonitor) {
-                        return Map.entry(
+                    public Decompiled<T> process(DecompileResults results, TaskMonitor monitor) {
+                        return new Decompiled<T>(
                                 results.getFunction(),
                                 results.decompileCompleted()
                                         ? new Result.Success<>(reader.apply(results))
                                         : new Result.Failure<>(
-                                                results.isTimedOut()
-                                                        ? "Decompile timed out after %s s"
-                                                                .formatted(timeout)
-                                                        : results.getErrorMessage().strip()));
+                                                new Fault.Refused(
+                                                        results.isTimedOut()
+                                                                ? "decompile timed out after %s s"
+                                                                        .formatted(
+                                                                                options.getDefaultTimeout())
+                                                                : results.getErrorMessage().strip())));
                     }
                 };
-        callback.setTimeout(timeout);
+        callback.setTimeout(options.getDefaultTimeout());
         Map<Function, Result<T>> completed = new ConcurrentHashMap<>();
         try {
             ParallelDecompiler.decompileFunctions(
                     callback,
                     program,
                     functions.iterator(),
-                    entry -> completed.put(entry.getKey(), entry.getValue()),
-                    monitor);
+                    decompiled -> completed.put(decompiled.function(), decompiled.result()),
+                    Script.MONITOR.get());
         } finally {
             callback.dispose();
         }
-        monitor.checkCancelled();
-        return functions.stream()
-                .collect(
-                        LinkedHashMap::new,
-                        (outcomes, function) ->
-                                outcomes.put(
+        Script.MONITOR.get().checkCancelled();
+        return new Result.Success<>(
+                Maps.toMap(
+                        functions,
+                        function ->
+                                completed.getOrDefault(
                                         function,
-                                        completed.getOrDefault(
-                                                function,
-                                                new Result.Failure<>(
-                                                        "Decompiler returned no result"))),
-                        Map::putAll);
+                                        new Result.Failure<>(
+                                                new Fault.Refused("decompiler returned no result")))));
     }
 }

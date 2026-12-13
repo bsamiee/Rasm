@@ -1,36 +1,41 @@
 import module java.base;
 
-import ghidra.app.script.GhidraScript;
+import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.DataTypeManager;
 
+import headless.Outcome;
 import headless.Report;
+import headless.Script;
 import headless.Usage;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public class Drop extends GhidraScript {
+public class Drop extends Script {
+    enum Removal {
+        REMOVED,
+        KEPT,
+        ABSENT
+    }
+
     @Override
-    public void run() throws Exception {
-        var usage = new Usage(getScriptName(), "<report> <path>...");
-        String[] args = getScriptArgs();
-        Path out = usage.out(args);
-        List<String> paths = usage.operands(args);
-        usage.reject(Stream.of("Arguments name no data type path").filter(_ -> paths.isEmpty()));
+    protected String body() throws IOException {
+        var usage = new Usage(getScriptName(), "report", "<path>...");
+        Usage.Operands operands = usage.split(getScriptArgs());
+        List<String> paths = usage.value(Usage.nonEmpty(operands.rest(), "data type path"));
         DataTypeManager types = currentProgram.getDataTypeManager();
-        Map<Boolean, List<String>> removed =
-                paths.stream()
-                        .collect(
-                                Collectors.partitioningBy(path ->
-                                        Optional.ofNullable(types.getDataType(path))
-                                                .map(types::remove)
-                                                .orElse(false)));
-        var report =
-                new Report(
-                        currentProgram,
-                        List.of(
-                                Report.Section.rows("REMOVED", removed.get(true)),
-                                Report.Section.rows("ABSENT", removed.get(false))),
-                        paths);
-        println(report.write(out));
+        List<Outcome<Removal>> removals = paths.stream().map(path -> drop(types, path)).toList();
+        return new Report(currentProgram, Report.Section.byStatus(Removal.class, removals), paths)
+                .write(operands.out());
+    }
+
+    // --- [REMOVALS]
+
+    private static Outcome<Removal> drop(DataTypeManager types, String path) {
+        return new Outcome<>(
+                switch (types.getDataType(path)) {
+                    case null -> Removal.ABSENT;
+                    case DataType type -> types.remove(type) ? Removal.REMOVED : Removal.KEPT;
+                },
+                path);
     }
 }

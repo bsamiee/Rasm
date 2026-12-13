@@ -2,14 +2,17 @@ package headers;
 
 import module java.base;
 
+import headless.Fault;
 import headless.Result;
+
+import org.apache.commons.lang3.mutable.MutableBoolean;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed interface Argument {
-    String FORM = "<report> <header>... [-I<dir>]... [-D<name>[=<value>]]... [-imacros <file>]...";
+    String FORM = "<header>... [-I<dir>]... [-D<name>[=<value>]]... [-imacros <file>]...";
 
-    Pattern DEFINE = Pattern.compile("-D[A-Za-z_]\\w*(=.*)?");
+    String MACROS = "-imacros";
 
     record Header(Path file) implements Argument {}
 
@@ -19,56 +22,84 @@ public sealed interface Argument {
 
     record Macros(String defines) implements Argument {}
 
+    enum Form {
+        INCLUDE("-I"),
+        DEFINE("-D"),
+        OPTION("-"),
+        HEADER("");
+
+        private static final Pattern NAME = Pattern.compile("[A-Za-z_]\\w*(=.*)?");
+
+        private final String prefix;
+
+        Form(String prefix) {
+            this.prefix = prefix;
+        }
+
+        static Result<Argument> read(String token) {
+            Form form =
+                    Arrays.stream(values())
+                            .filter(each -> token.startsWith(each.prefix))
+                            .findFirst()
+                            .orElseThrow();
+            String operand = token.substring(form.prefix.length());
+            return switch (form) {
+                case INCLUDE ->
+                        existing(operand, Files::isDirectory, "Include", token, "names no directory")
+                                .map(Include::new);
+                case DEFINE ->
+                        Result.cond(
+                                NAME.matcher(operand).matches(),
+                                () -> new Define(token),
+                                () -> new Fault.Invalid("Define", token, "names no macro"));
+                case OPTION ->
+                        new Result.Failure<>(
+                                new Fault.Invalid("Argument", token, "matches no usage form"));
+                case HEADER ->
+                        existing(operand, Files::isRegularFile, "Header", token, "names no file")
+                                .map(Header::new);
+            };
+        }
+
+        private static Result<Path> existing(
+                String operand, Predicate<Path> test, String noun, String token, String reason) {
+            Path path = Path.of(operand).toAbsolutePath().normalize();
+            return Result.cond(
+                    test.test(path), () -> path, () -> new Fault.Invalid(noun, token, reason));
+        }
+    }
+
     // --- [PARSING]
 
     static Stream<Result<Argument>> parse(List<String> tokens) {
         return tokens.stream()
                 .gather(
-                        Gatherer.<String, Deque<String>, Result<Argument>>ofSequential(
-                                ArrayDeque::new,
-                                Gatherer.Integrator.ofGreedy((pending, token, sink) ->
-                                        switch (pending.poll()) {
-                                            case null ->
-                                                    "-imacros".equals(token)
-                                                            ? pending.add(token)
-                                                            : sink.push(of(token));
-                                            case String _ -> sink.push(macros(token));
-                                        }),
-                                (pending, sink) ->
-                                        pending.stream().map(Argument::of).forEach(sink::push)));
-    }
-
-    private static Result<Argument> of(String token) {
-        return switch (token) {
-            case String _ when token.startsWith("-I") ->
-                    existing(Path.of(token.substring(2)), Files::isDirectory)
-                            .<Result<Argument>>map(path -> new Result.Success<>(new Include(path)))
-                            .orElseGet(() ->
-                                    new Result.Failure<>(
-                                            "Include `%s` names no directory".formatted(token)));
-            case String _ when DEFINE.matcher(token).matches() ->
-                    new Result.Success<>(new Define(token));
-            case String _ when !token.startsWith("-") ->
-                    existing(Path.of(token), Files::isRegularFile)
-                            .<Result<Argument>>map(path -> new Result.Success<>(new Header(path)))
-                            .orElseGet(() ->
-                                    new Result.Failure<>(
-                                            "Header `%s` names no file".formatted(token)));
-            case String _ ->
-                    new Result.Failure<>("Argument `%s` matches no usage form".formatted(token));
-        };
-    }
-
-    private static Optional<Path> existing(Path path, Predicate<Path> test) {
-        return Optional.of(path.toAbsolutePath().normalize()).filter(test);
+                        Gatherer.<String, MutableBoolean, Result<Argument>>ofSequential(
+                                MutableBoolean::new,
+                                Gatherer.Integrator.ofGreedy((pending, token, sink) -> {
+                                    if (pending.isTrue()) {
+                                        pending.setFalse();
+                                        return sink.push(macros(token));
+                                    }
+                                    if (MACROS.equals(token)) {
+                                        pending.setTrue();
+                                        return true;
+                                    }
+                                    return sink.push(Form.read(token));
+                                }),
+                                (pending, sink) -> {
+                                    if (pending.isTrue()) {
+                                        sink.push(
+                                                new Result.Failure<>(
+                                                        new Fault.Invalid(
+                                                                "Argument", MACROS, "names no file")));
+                                    }
+                                }));
     }
 
     private static Result<Argument> macros(String file) {
-        try {
-            return new Result.Success<>(new Macros(Files.readString(Path.of(file))));
-        } catch (IOException exception) {
-            return new Result.Failure<>(
-                    "Macros file `%s` is unreadable, %s".formatted(file, Result.cause(exception)));
-        }
+        return Result.<Argument>attempt(
+                        () -> new Macros(Files.readString(Path.of(file))), IOException.class)
+                .mapFaults(fault -> new Fault.Within("Macros file", file, fault));
     }
 }
