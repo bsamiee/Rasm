@@ -10,11 +10,11 @@ import which from 'which';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const Payload = <S extends Schema.Top>(value: S) => Schema.optionalKey(Schema.Struct({ value }).pipe(Schema.encodeKeys({ value: '_0' })));
+const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
 const Setting = Schema.Struct({
     tool: Schema.String,
     condition: Schema.optionalKey(Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings })),
-    kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), linkedFramework: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
+    kind: Schema.Struct({ ...Struct.Record(['define', 'headerSearchPath', 'linkedFramework'], SettingValue), unsafeFlags: Schema.Struct({ value: Strings }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey) }),
 });
 const Dumped = Schema.Struct({
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
@@ -38,6 +38,7 @@ const Dumped = Schema.Struct({
         }),
     ),
 }).pipe(Schema.fromJsonString);
+const decodeDumped = Schema.decodeEffect(Dumped);
 
 class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
     Schema.Struct({
@@ -123,7 +124,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             installed,
             read: Effect.fnUntraced(function* (file: string) {
                 const dumped = yield* dump(file);
-                const { targets } = yield* Schema.decodeEffect(Dumped)(dumped);
+                const { targets } = yield* decodeDumped(dumped);
                 const folder = dirname(file);
                 const roots = Array.dedupe(targets.flatMap(({ path }) => (path === undefined || path === null ? ['Sources', 'Source', 'src', 'srcs', 'Tests', 'Plugins'] : [path])));
                 const listings = roots.map((at) => join(escapeGlob(join(folder, at)), '**/*'));

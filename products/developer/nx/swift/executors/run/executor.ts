@@ -6,7 +6,7 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CrossDeviceCause = Schema.Struct({ code: Schema.Literal('EXDEV') });
+const isCrossDevice = Schema.is(Schema.Struct({ code: Schema.Literal('EXDEV') }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -143,7 +143,7 @@ const run = executor(
                               fs.makeDirectory(dirname(kept), { recursive: true }).pipe(
                                   Effect.andThen(fs.rename(written, kept)),
                                   Effect.catchIf(
-                                      ({ reason }) => reason._tag === 'Unknown' && Schema.is(CrossDeviceCause)(reason.cause),
+                                      ({ reason }) => reason._tag === 'Unknown' && isCrossDevice(reason.cause),
                                       () => fs.copy(written, kept).pipe(Effect.andThen(fs.remove(written, { recursive: true, force: true }))),
                                   ),
                                   Effect.when(fs.exists(written)),

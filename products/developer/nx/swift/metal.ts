@@ -32,6 +32,8 @@ const debug = debuglog('metal');
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Index = Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, headers: Schema.Array(Schema.String) })).pipe(Schema.fromJsonString);
+const decodeIndex = Schema.decodeOption(Index);
+const encodeIndex = Schema.encodeEffect(Index);
 const encodeInputs = Schema.encodeSync(Schema.String.pipe(Schema.NullOr, Schema.Array, Schema.fromJsonString));
 const encodeOverlay = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -215,7 +217,7 @@ if (import.meta.main) {
                     const contents = (at: string) => hashes.getOrInsertComputed(at, (file) => (existsSync(file) ? hash('sha256', readFileSync(file)) : undefined));
                     const context = fingerprint([process.cwd(), ...ENVIRONMENT.map((name) => environment[name]), ...inputs, contents(Metal.file), ...toolchain]);
                     const path = join(directory, 'metal', fingerprint(args));
-                    const cached = (existsSync(path) ? Option.getOrUndefined(Schema.decodeOption(Index)(readFileSync(path, 'utf-8'))) : undefined) ?? {};
+                    const cached = (existsSync(path) ? Option.getOrUndefined(decodeIndex(readFileSync(path, 'utf-8'))) : undefined) ?? {};
                     const digest = (unit: string, entries: readonly string[]) => fingerprint([context, contents(unit), ...options.map(contents), ...entries.flatMap((at) => [at, contents(at)])]);
                     return {
                         previous: (unit: string) => cached[unit]?.headers,
@@ -227,7 +229,7 @@ if (import.meta.main) {
                             const index = Record.fromEntries(updates.map(([file, edges]) => [file, { digest: digest(file, edges), headers: edges }] as const));
                             const staging = `${path}.${process.pid}`;
                             return Record.toEntries(index).some(([file, entry]) => cached[file]?.digest !== entry.digest)
-                                ? Schema.encodeEffect(Index)({ ...Record.filter(cached, (_, file) => existsSync(file)), ...index }).pipe(
+                                ? encodeIndex({ ...Record.filter(cached, (_, file) => existsSync(file)), ...index }).pipe(
                                       Effect.flatMap((encoded) =>
                                           Effect.sync(() => {
                                               mkdirSync(dirname(path), { recursive: true });

@@ -51,6 +51,7 @@ const Templated = Schema.Struct({ id: Schema.String, templateTest: Schema.Litera
 const Valued = Schema.Struct({ value: Schema.String });
 const Echoing = Schema.Struct({ echoed: Schema.String });
 const Lined = Schema.Struct({ type: Schema.Literal('text'), text: Schema.String });
+const readLine = Schema.decodeUnknownOption(Lined);
 const Block = Schema.Struct({ type: Schema.String, text: Schema.optionalKey(Schema.String) });
 const Called = Schema.Struct({ result: Schema.Struct({ content: Schema.Array(Block), isError: Schema.optionalKey(Schema.Boolean), structuredContent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) }) });
 const StaleCall = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('tools/call'), params: Schema.Struct({ name: Schema.Literal('ephemeral') }) });
@@ -210,7 +211,7 @@ const Fixtures = {
     hosted,
     INSTRUCTIONS,
     issued: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),
-    lines: ({ content }: { readonly content: readonly unknown[] }) => Array.flatMap(Array.getSomes(Array.map(content, (block) => Schema.decodeUnknownOption(Lined)(block))), ({ text }) => text.split('\n')),
+    lines: ({ content }: { readonly content: readonly unknown[] }) => Iterator.from(content).flatMap((block) => Option.match(readLine(block), { onNone: Array.empty, onSome: ({ text }) => text.split('\n') })).toArray(),
     names,
     opened: Effect.fnUntraced(function* (protocol: McpProtocol.ProtocolAdapter, { handshake: connect = true }: { readonly handshake?: boolean } = {}) {
         const hosting = yield* hosted('192.0.2.10:7000');

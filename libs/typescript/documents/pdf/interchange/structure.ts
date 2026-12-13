@@ -140,14 +140,8 @@ const written = (document: PDFDocument, item: Value): Written =>
             (entry: Value): entry is readonly Value[] => Array.isArray(entry),
             (array): Written => array.map((entry) => written(document, entry)),
         ),
-        Match.when(
-            (entry: Value): entry is Name => isName(entry),
-            ({ name }): Written => document.newName(name),
-        ),
-        Match.when(
-            (entry: Value): entry is Dictionary => isDictionary(entry),
-            ({ entries }): Written => Record.map(entries, (entry) => written(document, entry)),
-        ),
+        Match.when(isName, ({ name }): Written => document.newName(name)),
+        Match.when(isDictionary, ({ entries }): Written => Record.map(entries, (entry) => written(document, entry))),
         Match.orElse((scalar): Written => scalar),
     );
 
@@ -156,8 +150,7 @@ const role = (structure: PDFObject, visit: { readonly name: string; readonly nam
     const standard = visit.namespace.pipe(Option.match({ onNone: () => true, onSome: (namespace) => PdfObject.text(namespace.get('NS')).pipe(Option.exists((uri) => STANDARD.has(uri))) }));
     return Array.contains(seen, key)
         ? Option.none()
-        : typed(visit.name).pipe(
-              Option.filter(() => standard),
+        : (standard ? typed(visit.name) : Option.none()).pipe(
               Option.orElse(() =>
                   Match.value(visit.namespace.pipe(Option.match({ onNone: () => structure.get('RoleMap', visit.name), onSome: (namespace) => namespace.get('RoleMapNS', visit.name) }))).pipe(
                       Match.when(
@@ -178,25 +171,33 @@ const references = {
     MCR: (tree, parent, reference) => {
         const number = reference.isInteger() ? reference : reference.get('MCID');
         const mcid = number.asNumber();
-        return page(tree, reference.get('Pg')).pipe(
-            Option.orElse(() => parent.page),
-            Option.orElse(() =>
-                Option.fromUndefinedOr(tree.marks.get(parent.object.asIndirect())).pipe(
-                    Option.flatMap(Array.findFirst((mark) => mark.mcid === mcid)),
-                    Option.map((mark) => mark.page),
-                ),
-            ),
-            Option.filter(() => number.isInteger() && mcid >= 0),
+        const at =
+            number.isInteger() && mcid >= 0
+                ? page(tree, reference.get('Pg')).pipe(
+                      Option.orElse(() => parent.page),
+                      Option.orElse(() =>
+                          Option.fromUndefinedOr(tree.marks.get(parent.object.asIndirect())).pipe(
+                              Option.flatMap(Array.findFirst((mark) => mark.mcid === mcid)),
+                              Option.map((mark) => mark.page),
+                          ),
+                      ),
+                  )
+                : Option.none();
+        return at.pipe(
             Option.map((at) => Option.some<Node>(Content.make({ page: at, mcid, stream: Option.liftPredicate(reference.get('Stm'), (stream) => stream.isIndirect()).pipe(Option.map((stream) => stream.asIndirect())) }))),
             Result.fromOption(() => PdfError.of(MALFORMED, `structure marked content ${mcid}`)),
         );
     },
     OBJR: (tree, parent, reference) => {
         const object = reference.get('Obj').asIndirect();
-        return page(tree, reference.get('Pg')).pipe(
-            Option.orElse(() => Option.fromUndefinedOr(tree.annotations.get(object))),
-            Option.orElse(() => parent.page),
-            Option.filter(() => object > 0),
+        const at =
+            object > 0
+                ? page(tree, reference.get('Pg')).pipe(
+                      Option.orElse(() => Option.fromUndefinedOr(tree.annotations.get(object))),
+                      Option.orElse(() => parent.page),
+                  )
+                : Option.none();
+        return at.pipe(
             Option.map((at) => Option.some<Node>(Referenced.make({ page: at, object }))),
             Result.fromOption(() => PdfError.of(MALFORMED, `structure object ${object}`)),
         );
@@ -374,12 +375,7 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
     );
     const mappings = Array.dedupe(
         elements.flatMap(({ name, namespace, role: resolved }) =>
-            resolved.pipe(
-                Option.filter(() => Option.isNone(typed(name))),
-                Option.flatMap(tryEncodeRoleName),
-                Option.map((target) => ({ name, namespace, target })),
-                Option.toArray,
-            ),
+            Option.isSome(typed(name)) ? [] : resolved.pipe(Option.flatMap(tryEncodeRoleName), Option.map((target) => ({ name, namespace, target })), Option.toArray),
         ),
     );
     yield* Array.findFirst(mappings, (entry, index) => mappings.some((other, at) => at !== index && other.name === entry.name && Equal.equals(other.namespace, entry.namespace))).pipe(
@@ -514,17 +510,17 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
 
 const opened: Step = (walk, operation) => [{ ...walk, depth: walk.depth + 1, sequence: walk.depth === 0 ? walk.cursor : walk.sequence, tagged: walk.tagged || ('operands' in operation && operation.operands.some((token) => Predicate.hasProperty(token, 'entries') && token.entries.has('MCID'))) }, Option.none()];
 
-const begun: Step = (walk) => [{ ...walk, path: Option.orElse(walk.path, () => Option.some(walk.cursor).pipe(Option.filter(() => walk.depth === 0))) }, Option.none()];
+const begun: Step = (walk) => [{ ...walk, path: walk.depth === 0 ? Option.orElse(walk.path, () => Option.some(walk.cursor)) : walk.path }, Option.none()];
 
 const painted: Step = (walk, _, end) => [{ ...walk, path: Option.none() }, Option.map(walk.path, (start) => ({ start, end }))];
 
-const drawn: Step = (walk, _, end) => [walk, Option.some({ start: walk.cursor, end }).pipe(Option.filter(() => walk.depth === 0))];
+const drawn: Step = (walk, _, end) => [walk, walk.depth === 0 ? Option.some({ start: walk.cursor, end }) : Option.none()];
 
 const STEPS = new Map<string, Step>(
     Record.toEntries({
         BMC: opened,
         BDC: opened,
-        EMC: (walk, _, end) => [{ ...walk, depth: walk.depth - 1, unbalanced: walk.unbalanced || walk.depth === 0 }, Option.some({ start: walk.sequence, end }).pipe(Option.filter(() => walk.depth === 1))],
+        EMC: (walk, _, end) => [{ ...walk, depth: walk.depth - 1, unbalanced: walk.unbalanced || walk.depth === 0 }, walk.depth === 1 ? Option.some({ start: walk.sequence, end }) : Option.none()],
         m: begun,
         re: begun,
         S: painted,
@@ -763,7 +759,7 @@ const Structure = {
                                                             attributes: [
                                                                 Attribute.make({
                                                                     owner: 'Table',
-                                                                    values: Record.getSomes<string, Value>({ Scope: Option.some(Name.make({ name: 'Column' })).pipe(Option.filter(() => header)), RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1), ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1) }),
+                                                                    values: Record.getSomes<string, Value>({ Scope: header ? Option.some(Name.make({ name: 'Column' })) : Option.none(), RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1), ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1) }),
                                                                 }),
                                                             ].filter(({ values }) => !Record.isEmptyRecord(values)),
                                                         }),

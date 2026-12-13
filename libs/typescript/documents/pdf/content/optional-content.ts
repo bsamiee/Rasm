@@ -37,7 +37,7 @@ const choices = (document: PDFDocument): readonly { readonly number: number; rea
 ];
 
 const pick = <A>(items: readonly A[], index: number, kind: string): Effect.Effect<A, Cause.NoSuchElementError> =>
-    Effect.fromOption(Array.get(items, index).pipe(Option.filter(() => Number.Number.isInteger(index))), () => new Cause.NoSuchElementError(items.length === 0 ? `${kind} ${index} absent` : `${kind} ${index} outside 0..${items.length - 1}`));
+    Effect.fromOption(Number.Number.isInteger(index) ? Array.get(items, index) : Option.none(), () => new Cause.NoSuchElementError(items.length === 0 ? `${kind} ${index} absent` : `${kind} ${index} outside 0..${items.length - 1}`));
 
 const layer = (document: PDFDocument, groups: readonly PDFObject[], group: PDFObject): Option.Option<number> => {
     const loaded = document.countLayers();

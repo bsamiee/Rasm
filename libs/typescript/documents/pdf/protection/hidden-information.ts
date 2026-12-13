@@ -62,10 +62,7 @@ const located = (holder: () => PDFObject, at: string, name: string): readonly En
                         subtype,
                         owner: Option.firstSomeOf([
                             Option.map(PdfObject.present(base.object.get('FS')), (file) => identity(file, base.at, 'FS')),
-                            PdfObject.present(base.object.get('Parent')).pipe(
-                                Option.filter(() => !has(base.object, 'T')),
-                                Option.map((field) => identity(field, base.at, 'Parent')),
-                            ),
+                            has(base.object, 'T') ? Option.none() : Option.map(PdfObject.present(base.object.get('Parent')), (field) => identity(field, base.at, 'Parent')),
                         ]).pipe(Option.getOrElse(() => base.at)),
                     })),
                 ),

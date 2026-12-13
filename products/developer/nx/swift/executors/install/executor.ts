@@ -24,6 +24,10 @@ const Settings = Schema.Struct({
     }),
 }).pipe(Schema.Array, Schema.fromJsonString);
 const Agent = Schema.Struct({ Label: Schema.NonEmptyString, BundleProgram: Schema.NonEmptyString });
+const decodeArchive = Schema.decodeUnknownEffect(Archive);
+const decodeSettings = Schema.decodeEffect(Settings);
+const decodeAgent = Schema.decodeUnknownEffect(Agent);
+const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -73,14 +77,14 @@ const install = executor(
                           const archive = join(stage, `${index}.xcarchive`);
                           yield* runSanitized([...argv, '-archivePath', archive, ...words], shell);
                           const manifest = yield* plist(join(archive, 'Info.plist')).pipe(
-                              Effect.flatMap(Schema.decodeUnknownEffect(Archive)),
+                              Effect.flatMap(decodeArchive),
                               Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
                           );
                           return yield* UndefinedOr.match(manifest?.ApplicationProperties?.ApplicationPath, {
                               onDefined: (application) => Effect.succeed([{ source: join(archive, 'Products', application), destination: join('/', application), debug: join(archive, 'dSYMs', `${basename(application)}.dSYM`) }]),
                               onUndefined: () =>
                                   runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root }).pipe(
-                                      Effect.flatMap(({ stdout }) => Schema.decodeEffect(Settings)(stdout)),
+                                      Effect.flatMap(({ stdout }) => decodeSettings(stdout)),
                                       Effect.map((rows) => rows.filter(({ buildSettings }) => buildSettings.PRODUCT_TYPE === 'com.apple.product-type.application' && buildSettings.SKIP_INSTALL !== 'YES')),
                                       Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
                                       Effect.map((apps) =>
@@ -112,7 +116,7 @@ const install = executor(
                               (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')),
                               Effect.fnUntraced(function* (name) {
                                   const { Label, BundleProgram } = yield* plist(join(directory, name)).pipe(
-                                      Effect.flatMap(Schema.decodeUnknownEffect(Agent)),
+                                      Effect.flatMap(decodeAgent),
                                       Effect.filterOrFail(
                                           (agent) => NxWorkspace.isContained(normalize(agent.BundleProgram)),
                                           (agent) => new Cause.UnknownError(agent.BundleProgram, `Invalid program path for ${agent.Label}`),
@@ -139,7 +143,7 @@ const install = executor(
                               Effect.fnUntraced(function* ({ label, program }) {
                                   const activate = Effect.fnUntraced(function* (...flags: readonly string[]) {
                                       const { stdout } = yield* run(['launchctl', 'kickstart', ...flags, '-p', `gui/${userInfo().uid}/${label}`], { cwd: root });
-                                      return yield* processes.instance(yield* Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()))(stdout.trim()));
+                                      return yield* processes.instance(yield* decodePid(stdout.trim()));
                                   });
                                   const current = yield* activate();
                                   const { pid, executable, started } = Equal.equals(prior.get(current.pid), current.started) ? yield* activate('-k') : current;

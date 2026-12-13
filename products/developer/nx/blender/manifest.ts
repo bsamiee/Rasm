@@ -18,13 +18,7 @@ const MACHINES = { arm64: ARM64, aarch64: ARM64, x86_64: X64, AMD64: X64 } as co
 const System = Schema.Literals(Struct.keys(SYSTEMS));
 const isSystem = Schema.is(System);
 const target = (system: (typeof SYSTEMS)[keyof typeof SYSTEMS], machine: (typeof MACHINES)[keyof typeof MACHINES]) => ({ platform: `${system.blender}-${machine.blender}`, triple: `${machine.triple}-${system.triple}` });
-const Target = Schema.TemplateLiteralParser([
-    "platform_machine == '",
-    Schema.Literals(Struct.keys(MACHINES)),
-    Schema.Literals(["' and platform_python_implementation == 'CPython' and sys_platform == '", "' and sys_platform == '"]),
-    System,
-    "'",
-]).pipe(
+const Target = Schema.TemplateLiteralParser(["platform_machine == '", Schema.Literals(Struct.keys(MACHINES)), Schema.Literals(["' and platform_python_implementation == 'CPython' and sys_platform == '", "' and sys_platform == '"]), System, "'"]).pipe(
     Schema.decodeTo(Schema.Struct({ platform: Schema.NonEmptyString, triple: Schema.NonEmptyString }), {
         decode: SchemaGetter.transform(([, machine, , system]) => target(SYSTEMS[system], MACHINES[machine])),
         encode: SchemaGetter.forbiddenEncoding,

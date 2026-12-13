@@ -127,7 +127,7 @@ const examine = (engine: Effect.Success<typeof pkijs>, { cms, data, subject }: {
         Effect.map(({ signatureVerified, signerCertificate, date }) => ({
             intact: signatureVerified === true,
             certificate: Option.fromNullishOr(signerCertificate),
-            signedAt: Option.filter(Option.fromUndefinedOr(date), () => signatureVerified === true),
+            signedAt: signatureVerified === true ? Option.fromUndefinedOr(date) : Option.none(),
         })),
     );
 

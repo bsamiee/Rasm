@@ -24,6 +24,11 @@ const HooksManifest = Schema.fromJsonString(HooksManifestJson);
 const HooksImport = Schema.Struct({ default: HooksManifestJson });
 const PluginManifest = Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.NonEmptyString) }));
 const PackageManifest = Schema.fromJsonString(Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey) }));
+const decodeHooksImport = Schema.decodeUnknownEffect(HooksImport);
+const decodeHooksManifest = Schema.decodeEffect(HooksManifest);
+const encodeHooksManifest = Schema.encodeEffect(HooksManifest);
+const decodePluginManifest = Schema.decodeEffect(PluginManifest);
+const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -41,13 +46,13 @@ const modules = (root: string) => {
                 ...(Predicate.hasProperty(cause, 'code') && (cause.code === 'ERR_MODULE_NOT_FOUND' || cause.code === 'MODULE_NOT_FOUND' || cause.code === 'ENOENT') ? { code: 'ENOENT' as const } : {}),
             }),
     }).pipe(
-        Effect.flatMap(Schema.decodeUnknownEffect(HooksImport)),
+        Effect.flatMap(decodeHooksImport),
         Effect.map(({ default: manifest }) => Record.fromIterableWith(manifest.modules, (module) => [stem(module), join(root, posix.dirname(Mod.hooks), module)])),
     );
 };
 const files = (root: string) =>
     Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(join(root, 'package.json'))).pipe(
-        Effect.flatMap(Schema.decodeEffect(PackageManifest)),
+        Effect.flatMap(decodePackageManifest),
         Effect.map((manifest) => manifest.files ?? Array.empty<string>()),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())),
     );
@@ -97,8 +102,8 @@ const claudeCodePlugin = Object.assign(
                     const read = (file: string) => Effect.sync(() => this.addWatchFile(file)).pipe(Effect.andThen(Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file))));
                     return Effect.gen({ self: this }, function* () {
                         const path = yield* Path.Path;
-                        const [hooks, manifest] = yield* Effect.all([read(join(root, Mod.hooks)).pipe(Effect.flatMap(Schema.decodeEffect(HooksManifest))), read(join(root, Mod.manifest))], { concurrency: 'unbounded' });
-                        const { types } = yield* Schema.decodeEffect(PluginManifest)(manifest);
+                        const [hooks, manifest] = yield* Effect.all([read(join(root, Mod.hooks)).pipe(Effect.flatMap(decodeHooksManifest)), read(join(root, Mod.manifest))], { concurrency: 'unbounded' });
+                        const { types } = yield* decodePluginManifest(manifest);
                         const contract = yield* Effect.forEach(Option.fromUndefinedOr(types).pipe(Option.toArray), (declared) =>
                             path.resolveWithin(root, declared).pipe(
                                 Option.getOrElse(() => this.error(`types ${declared} resolves outside the plugin root ${root}`)),
@@ -107,7 +112,7 @@ const claudeCodePlugin = Object.assign(
                             ),
                         );
                         const assets = {
-                            [Mod.hooks]: yield* Schema.encodeEffect(HooksManifest)({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }),
+                            [Mod.hooks]: yield* encodeHooksManifest({ ...hooks, modules: Array.map(hooks.modules, (module) => `./${stem(module)}.js`) }),
                             [Mod.manifest]: manifest,
                             ...Record.fromEntries(contract),
                         };

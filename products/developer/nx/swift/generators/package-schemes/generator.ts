@@ -115,8 +115,8 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
               ]);
               const schemed = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
               const planned = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
-              const located = Array.filterMap(planned, decodeTestPlanReference).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
-              const read = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson(tree, at)));
+              const located = Array.filterMap(planned, (reference) => decodeTestPlanReference(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
+              const read = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson<object>(tree, at)));
               const plans = Iterator.zip([located, read])
                   .map(([{ at, primary }, { testTargets }]) => {
                       const owned = testTargets.map((entry) => ({ entry, tested: Option.getOrUndefined(decodeTestTarget(entry))?.target }));
@@ -179,7 +179,7 @@ const generate = (tree: Tree) =>
                     (result) => ({ ...result, workspace: join(file, '..', '..', '..') }),
                 ),
             );
-            const projects = yield* Effect.forEach(projectFiles.toSorted(Order.String), (at) => Effect.map(decodeProject(readJson(tree, at)), ({ packages }) => ({ at: dirname(at), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((held) => join(dirname(dirname(at)), held))) })));
+            const projects = yield* Effect.forEach(projectFiles.toSorted(Order.String), (at) => Effect.map(decodeProject(readJson<object>(tree, at)), ({ packages }) => ({ at: dirname(at), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((held) => join(dirname(dirname(at)), held))) })));
             const linked = yield* Effect.forEach(
                 Record.toEntries(
                     Array.groupBy(

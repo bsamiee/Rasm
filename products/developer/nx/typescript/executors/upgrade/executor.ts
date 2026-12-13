@@ -165,62 +165,64 @@ const upgrade = executor(
                 { concurrency: 16 },
             );
             const moves = moved.flat();
-            const edits = [...new Map(
-                [
-                    ...moves.map(([pin, head]) => ({ ...pin, value: `${pin.spelled}${SemVer.format(head.version)}`, context: {}, renamed: undefined })),
-                    ...moves.flatMap(([pin, { version }]) => {
-                        const current = SemVer.format(pin.version);
-                        const next = SemVer.format(version);
-                        const before = `${pin.registry}@${current}`;
-                        const after = `${pin.registry}@${next}`;
-                        return rows.flatMap((row) =>
-                            Match.value(row.kind).pipe(
-                                Match.withReturnType<readonly ((typeof rows)[number] & { readonly value: string; readonly context: Parameters<typeof CST.setScalarValue>[2]; readonly renamed?: { readonly from: string; readonly to: string } })[]>(),
-                                Match.when('catalog', () =>
-                                    pin.kind === 'catalog' && row.name === pin.name && row.token !== pin.token
-                                        ? scalar(row.token).pipe(
-                                              Option.flatMap((value) => parse(row.name, value)),
-                                              Option.filter(({ registry, type, range }) => registry === pin.registry && type === 'range' && range.startsWith('^')),
-                                              Option.map(({ spelled }) => ({ ...row, value: `${spelled}^${SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : next}`, context: {} })),
-                                              Option.toArray,
-                                          )
-                                        : [],
-                                ),
-                                Match.when('dependency', () =>
-                                    pin.kind === 'catalog' && row.outside && row.name === pin.name
-                                        ? scalar(row.token).pipe(
-                                              Option.flatMap((value) => exact(row.name, value)),
-                                              Option.filter(({ registry, version: held }) => registry === pin.registry && Order.isLessThan(SemVer.Order)(held, version)),
-                                              Option.map(({ spelled }) => ({ ...row, value: `${spelled}${next}`, context: {} })),
-                                              Option.toArray,
-                                          )
-                                        : [],
-                                ),
-                                Match.when('override', () => {
-                                    const segments = row.name.split('>');
-                                    const parents = segments.slice(0, -1);
-                                    return parents.includes(before) ? [{ ...row, token: row.key, value: [...parents.map((segment) => (segment === before ? after : segment)), ...segments.slice(-1)].join('>'), context: { implicitKey: true } }] : [];
-                                }),
-                                Match.when('patch', () =>
-                                    row.name === before
-                                        ? [
-                                              { ...row, token: row.key, value: after, context: { implicitKey: true } },
-                                              ...scalar(row.token).pipe(
-                                                  Option.map((held) => ({ held, at: held.lastIndexOf(`@${current}`) })),
-                                                  Option.filter(({ at }) => at >= 0),
-                                                  Option.map(({ held, at }) => ({ held, value: `${held.slice(0, at)}@${next}${held.slice(at + current.length + 1)}` })),
-                                                  Option.map(({ held, value }) => ({ ...row, value, context: {}, renamed: { from: resolve(root, posix.dirname(row.file), held), to: resolve(root, posix.dirname(row.file), value) } })),
+            const edits = [
+                ...new Map(
+                    [
+                        ...moves.map(([pin, head]) => ({ ...pin, value: `${pin.spelled}${SemVer.format(head.version)}`, context: {}, renamed: undefined })),
+                        ...moves.flatMap(([pin, { version }]) => {
+                            const current = SemVer.format(pin.version);
+                            const next = SemVer.format(version);
+                            const before = `${pin.registry}@${current}`;
+                            const after = `${pin.registry}@${next}`;
+                            return rows.flatMap((row) =>
+                                Match.value(row.kind).pipe(
+                                    Match.withReturnType<readonly ((typeof rows)[number] & { readonly value: string; readonly context: Parameters<typeof CST.setScalarValue>[2]; readonly renamed?: { readonly from: string; readonly to: string } })[]>(),
+                                    Match.when('catalog', () =>
+                                        pin.kind === 'catalog' && row.name === pin.name && row.token !== pin.token
+                                            ? scalar(row.token).pipe(
+                                                  Option.flatMap((value) => parse(row.name, value)),
+                                                  Option.filter(({ registry, type, range }) => registry === pin.registry && type === 'range' && range.startsWith('^')),
+                                                  Option.map(({ spelled }) => ({ ...row, value: `${spelled}^${SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : next}`, context: {} })),
                                                   Option.toArray,
-                                              ),
-                                          ]
-                                        : [],
+                                              )
+                                            : [],
+                                    ),
+                                    Match.when('dependency', () =>
+                                        pin.kind === 'catalog' && row.outside && row.name === pin.name
+                                            ? scalar(row.token).pipe(
+                                                  Option.flatMap((value) => exact(row.name, value)),
+                                                  Option.filter(({ registry, version: held }) => registry === pin.registry && Order.isLessThan(SemVer.Order)(held, version)),
+                                                  Option.map(({ spelled }) => ({ ...row, value: `${spelled}${next}`, context: {} })),
+                                                  Option.toArray,
+                                              )
+                                            : [],
+                                    ),
+                                    Match.when('override', () => {
+                                        const segments = row.name.split('>');
+                                        const parents = segments.slice(0, -1);
+                                        return parents.includes(before) ? [{ ...row, token: row.key, value: [...parents.map((segment) => (segment === before ? after : segment)), ...segments.slice(-1)].join('>'), context: { implicitKey: true } }] : [];
+                                    }),
+                                    Match.when('patch', () =>
+                                        row.name === before
+                                            ? [
+                                                  { ...row, token: row.key, value: after, context: { implicitKey: true } },
+                                                  ...scalar(row.token).pipe(
+                                                      Option.map((held) => ({ held, at: held.lastIndexOf(`@${current}`) })),
+                                                      Option.filter(({ at }) => at >= 0),
+                                                      Option.map(({ held, at }) => ({ held, value: `${held.slice(0, at)}@${next}${held.slice(at + current.length + 1)}` })),
+                                                      Option.map(({ held, value }) => ({ ...row, value, context: {}, renamed: { from: resolve(root, posix.dirname(row.file), held), to: resolve(root, posix.dirname(row.file), value) } })),
+                                                      Option.toArray,
+                                                  ),
+                                              ]
+                                            : [],
+                                    ),
+                                    Match.orElse(() => []),
                                 ),
-                                Match.orElse(() => []),
-                            ),
-                        );
-                    }),
-                ].map((edit) => [edit.token, edit] as const),
-            ).values()];
+                            );
+                        }),
+                    ].map((edit) => [edit.token, edit] as const),
+                ).values(),
+            ];
             yield* Effect.forEach(moves, ([pin, head]) => Console.log(`${pin.name} ${SemVer.format(pin.version)} -> ${SemVer.format(head.version)} (${head.tag}, published ${DateTime.formatIso(head.published)}) in ${pin.file}`), { discard: true });
             yield* Effect.forEach(
                 edits.flatMap((edit) =>

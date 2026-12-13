@@ -18,7 +18,8 @@ const ClaudeCodeVersionActions = versionActions({
 })({
     readVersion: ({ manifest, file }) => Effect.fromNullishOr(manifest.version).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'version' }, file))),
     writeVersion: ({ text, file }, next) => Effect.map(versionActions.requireStableSemver(next, file), (version) => NxWorkspace.editJson(text, [[['version'], version]])),
-    updateVersion: Effect.fnUntraced(function* ({ actions: { projectGraphNode, releaseGroup }, tree, options: { marketplace }, read }, version) {
+    updateVersion: Effect.fnUntraced(
+        function* ({ actions: { projectGraphNode, releaseGroup }, tree, options: { marketplace }, read }, version) {
             const [
                 text,
                 {
@@ -32,12 +33,20 @@ const ClaudeCodeVersionActions = versionActions({
             );
             const { gitTag } = new ReleaseVersion({ version, releaseTagPattern: releaseGroup.releaseTag.pattern, projectName: projectGraphNode.name, releaseGroupName: releaseGroup.name });
             const url = `https://${hostname}/${slug}/releases/download/${gitTag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(`${name}.zip`)}`;
-            return [{ file: marketplace, text: NxWorkspace.editJson(text, [
-                [['plugins', index, 'source', 'url'], url],
-                [['plugins', index, 'source', 'sha256'], undefined],
-                [['plugins', index, 'version'], undefined],
-            ]) }];
-        }, Effect.catchNoSuchElement, Effect.map(Option.getOrElse(Array.empty))),
+            return [
+                {
+                    file: marketplace,
+                    text: NxWorkspace.editJson(text, [
+                        [['plugins', index, 'source', 'url'], url],
+                        [['plugins', index, 'source', 'sha256'], undefined],
+                        [['plugins', index, 'version'], undefined],
+                    ]),
+                },
+            ];
+        },
+        Effect.catchNoSuchElement,
+        Effect.map(Option.getOrElse(Array.empty)),
+    ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

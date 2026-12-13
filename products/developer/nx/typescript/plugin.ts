@@ -411,47 +411,47 @@ const plugin = Plugin({
         const execWords = context.execWords();
         const emptyStylelint = { check: Option.none(), fix: Option.none(), sources: Array.empty<string>(), installed: Array.empty<string>() };
         const stylelintTargets = (root: string) =>
-                Option.match(root !== '.' && cssRoots.has(root) ? stylelintData : Option.none(), {
-                    onNone: () => ({ ...emptyStylelint, sources: Option.isSome(stylelintData) && root !== '.' ? [posix.join(escapeGlob(root), STYLESHEETS)] : Array.empty<string>() }),
-                    onSome: (stylelint) => {
-                        const { config, staticInputs, staticSources, staticExternal, dynamic, installed } = stylelint;
-                        const nested = projectAncestors.filter(([, ancestors]) => ancestors.has(root)).map(([child]) => posix.relative(root, child));
-                        const themeConfig = posix.join(root, THEME_CONFIG);
-                        const hasThemeConfig = existsSync(join(workspaceRoot, themeConfig));
-                        const manifest = manifestRoots.has(root) ? manifestOf(root) : undefined;
-                        const declared = new Set([...Array.fromNullishOr(manifest?.name), ...(manifest === undefined ? [] : decodeDependencies(manifest).pipe(Option.map(NxWorkspace.Dependencies.names), Option.getOrElse(Array.empty)))]);
-                        const matched = dynamic.filter(({ name }) => declared.has(name));
-                        const extra = hasThemeConfig ? NxWorkspace.imports({ workspaceRoot, file: themeConfig }).static : { workspace: matched.flatMap(Struct.get('workspace')), packages: matched.flatMap(Struct.get('packages')), installed: matched.flatMap(Struct.get('installed')) };
-                        const extraRoots = Array.dedupe(extra.workspace.map(Struct.get('root')));
-                        const inputs = NxWorkspace.joinInputs([
-                            posix.join('{projectRoot}', STYLESHEETS),
-                            ...nested.map((child) => `!${posix.join('{projectRoot}', escapeGlob(child), '**')}`),
-                            `^${posix.join('{projectRoot}', STYLESHEETS)}`,
-                            ...(hasThemeConfig ? [posix.join('{projectRoot}', THEME_CONFIG)] : []),
-                            ...staticInputs,
-                            ...extraRoots.map((depRoot) => NxWorkspace.fileset(depRoot, WORKSPACE_SOURCES)),
-                            { externalDependencies: [...staticExternal, ...extra.packages] },
-                        ]);
-                        const baseArgs = ['stylelint', '--config', posix.relative(root, config), ...nested.flatMap((child) => ['--ignore-pattern', `${child}/**`])];
-                        const env = { NODE_OPTIONS: '--throw-deprecation' };
-                        return {
-                            check: Option.some({ tool: 'stylelint' as const, options: { stylelint: { command: [...baseArgs, STYLESHEETS], cwd: root, env } }, inputs, help: stylelint.help }),
-                            fix: Option.some({
-                                verb: 'fix',
-                                merge: true,
-                                technology: 'stylelint',
-                                target: {
-                                    executor: nxExecutor('run'),
-                                    options: { commands: [{ command: [...execWords, ...baseArgs, '--fix', STYLESHEETS], cwd: root, env }] },
-                                    inputs,
-                                    metadata: { description: 'Applies Stylelint fixes to project stylesheets', help: stylelint.help },
-                                } satisfies TargetConfiguration,
-                            }),
-                            sources: [posix.join(escapeGlob(root), STYLESHEETS), escapeGlob(themeConfig), ...staticSources, ...extraRoots.map((depRoot) => posix.join(escapeGlob(depRoot), WORKSPACE_SOURCES))],
-                            installed: Array.dedupe([...installed, ...extra.installed]),
-                        };
-                    },
-                });
+            Option.match(root !== '.' && cssRoots.has(root) ? stylelintData : Option.none(), {
+                onNone: () => ({ ...emptyStylelint, sources: Option.isSome(stylelintData) && root !== '.' ? [posix.join(escapeGlob(root), STYLESHEETS)] : Array.empty<string>() }),
+                onSome: (stylelint) => {
+                    const { config, staticInputs, staticSources, staticExternal, dynamic, installed } = stylelint;
+                    const nested = projectAncestors.filter(([, ancestors]) => ancestors.has(root)).map(([child]) => posix.relative(root, child));
+                    const themeConfig = posix.join(root, THEME_CONFIG);
+                    const hasThemeConfig = existsSync(join(workspaceRoot, themeConfig));
+                    const manifest = manifestRoots.has(root) ? manifestOf(root) : undefined;
+                    const declared = new Set([...Array.fromNullishOr(manifest?.name), ...(manifest === undefined ? [] : decodeDependencies(manifest).pipe(Option.map(NxWorkspace.Dependencies.names), Option.getOrElse(Array.empty)))]);
+                    const matched = dynamic.filter(({ name }) => declared.has(name));
+                    const extra = hasThemeConfig ? NxWorkspace.imports({ workspaceRoot, file: themeConfig }).static : { workspace: matched.flatMap(Struct.get('workspace')), packages: matched.flatMap(Struct.get('packages')), installed: matched.flatMap(Struct.get('installed')) };
+                    const extraRoots = Array.dedupe(extra.workspace.map(Struct.get('root')));
+                    const inputs = NxWorkspace.joinInputs([
+                        posix.join('{projectRoot}', STYLESHEETS),
+                        ...nested.map((child) => `!${posix.join('{projectRoot}', escapeGlob(child), '**')}`),
+                        `^${posix.join('{projectRoot}', STYLESHEETS)}`,
+                        ...(hasThemeConfig ? [posix.join('{projectRoot}', THEME_CONFIG)] : []),
+                        ...staticInputs,
+                        ...extraRoots.map((depRoot) => NxWorkspace.fileset(depRoot, WORKSPACE_SOURCES)),
+                        { externalDependencies: [...staticExternal, ...extra.packages] },
+                    ]);
+                    const baseArgs = ['stylelint', '--config', posix.relative(root, config), ...nested.flatMap((child) => ['--ignore-pattern', `${child}/**`])];
+                    const env = { NODE_OPTIONS: '--throw-deprecation' };
+                    return {
+                        check: Option.some({ tool: 'stylelint' as const, options: { stylelint: { command: [...baseArgs, STYLESHEETS], cwd: root, env } }, inputs, help: stylelint.help }),
+                        fix: Option.some({
+                            verb: 'fix',
+                            merge: true,
+                            technology: 'stylelint',
+                            target: {
+                                executor: nxExecutor('run'),
+                                options: { commands: [{ command: [...execWords, ...baseArgs, '--fix', STYLESHEETS], cwd: root, env }] },
+                                inputs,
+                                metadata: { description: 'Applies Stylelint fixes to project stylesheets', help: stylelint.help },
+                            } satisfies TargetConfiguration,
+                        }),
+                        sources: [posix.join(escapeGlob(root), STYLESHEETS), escapeGlob(themeConfig), ...staticSources, ...extraRoots.map((depRoot) => posix.join(escapeGlob(depRoot), WORKSPACE_SOURCES))],
+                        installed: Array.dedupe([...installed, ...extra.installed]),
+                    };
+                },
+            });
         const ancestorsByMember = members.map((at) => [at, new Set(NxWorkspace.ancestors(at))] as const);
         const linter = Option.map(oxlintManifest, (manifest) => {
             const backends = ['tsrs', 'oxlint-tsgolint'].filter((name) => NxWorkspace.findManifest(name, base) !== undefined);

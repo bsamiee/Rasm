@@ -38,6 +38,10 @@ const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*'
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Listing extends Schema.Opaque<Listing>()(Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), templates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) })) {}
+const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
+const isInvalidParams = Schema.is(McpSchema.InvalidParams);
+const isMcpError = Schema.is(McpSchema.McpError);
+const isRpcError = Schema.is(RpcClientError.RpcClientError);
 
 class Upstream<P = unknown> extends Data.Class<
     Listing & {
@@ -111,7 +115,7 @@ class Upstream<P = unknown> extends Data.Class<
             return Stream.merge(Stream.fromQueue(stale), Stream.fromSchedule(Schedule.spaced(refresh))).pipe(
                 Stream.prepend([undefined]),
                 Stream.mapEffect(() => run(list).pipe(Effect.sandbox, Effect.result)),
-                Stream.changesWith(Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue)),
+                Stream.changesWith(equivalentResultListings),
                 Stream.flatMap(
                     Result.match({
                         onFailure: (cause) => Stream.fromEffectDrain(Effect.logWarning(`${key}: no answer, last listing stays`, cause)),
@@ -167,8 +171,8 @@ const refuse =
     (fallback: string) =>
     (error: { readonly message: string }): McpSchema.InvalidParams | McpSchema.InternalError =>
         Match.value(error).pipe(
-            Match.when(Schema.is(McpSchema.InvalidParams), (invalid) => invalid),
-            Match.when(Schema.is(McpSchema.McpError), ({ message }) => McpSchema.InternalError.make({ message })),
+            Match.when(isInvalidParams, Function.identity),
+            Match.when(isMcpError, ({ message }) => McpSchema.InternalError.make({ message })),
             Match.when(McpClientError.isMcpClientError, ({ reason }) =>
                 Match.value(reason).pipe(
                     Match.when({ code: McpSchema.INVALID_PARAMS_ERROR_CODE }, ({ description, message }) => McpSchema.InvalidParams.make({ message: description ?? message })),
@@ -339,7 +343,7 @@ const connectPeer = <Session extends ToolPeer<unknown>>(options: { readonly labe
         const peerLabel = options.label(peer);
         const { tools } = yield* peer.serves(PeerTools.Rpcs) ? peer.client['tools/list'](undefined) : Effect.succeed(McpSchema.ListToolsResult.make({ tools: [] }));
         const unsupported = () => McpSchema.InternalError.make({ message: `${peerLabel}: serves only tools` });
-        const events = options.events === undefined ? Stream.empty : options.events(peer).pipe(Stream.catchIf(Schema.is(RpcClientError.RpcClientError), (error) => Stream.fromEffectDrain(Effect.logInfo(`${peer.key}: events ended`, error))));
+        const events = options.events === undefined ? Stream.empty : options.events(peer).pipe(Stream.catchIf(isRpcError, (error) => Stream.fromEffectDrain(Effect.logInfo(`${peer.key}: events ended`, error))));
         return Tuple.make(
             peer,
             new Upstream<Session['identity']>({

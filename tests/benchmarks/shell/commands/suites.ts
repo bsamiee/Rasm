@@ -74,6 +74,7 @@ const suites = {
                         ({ initial }) => initial === invocation.modelName,
                         ({ initial }) => NxError.of({ _tag: 'Mismatch', field: 'initial model', expected: invocation.modelName, actual: initial }, name),
                     ),
+                    Effect.asVoid,
                 ),
         };
         return yield* session.measure(
@@ -102,7 +103,7 @@ const suites = {
                                 Array.match(
                                     commands.filter((command) => !output.includes(command)),
                                     {
-                                        onEmpty: () => commands.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `rows of ${COMMANDS}` }, name)),
+                                        onEmpty: () => (commands.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `rows of ${COMMANDS}` }, name))),
                                         onNonEmpty: (missing) => Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'commands', expected: commands.join(', '), actual: `missing ${missing.join(', ')}` }, name)),
                                     },
                                 ),
@@ -178,19 +179,30 @@ const suites = {
                     variables: { NX_PLAN: text, RUNNER_OS: 'Linux', RUNNER_TEMP: session.scratch },
                     runs: RUNS.long,
                     oracle: (expansions: Expansions, name: string) =>
-                        Effect.forEach(expansions, ({ values, output }) => Schema.decodeUnknownEffect(Scanned)(values).pipe(Effect.map(({ copies }) => {
-                            const batches = output.split('\n').flatMap((line) => Array.fromNullishOr(PROJECTS.exec(line)?.groups?.['projects']).map((listed) => listed.split(',')));
-                            return { copies, projects: new Set(batches.flat()).size, repeats: batches.some((batch) => new Set(batch).size !== batch.length) };
-                        }))).pipe(
+                        Effect.forEach(expansions, ({ values, output }) =>
+                            Schema.decodeUnknownEffect(Scanned)(values).pipe(
+                                Effect.map(({ copies }) => {
+                                    const batches = output.split('\n').flatMap((line) => Array.fromNullishOr(PROJECTS.exec(line)?.groups?.['projects']).map((listed) => listed.split(',')));
+                                    return { copies, projects: new Set(batches.flat()).size, repeats: batches.some((batch) => new Set(batch).size !== batch.length) };
+                                }),
+                            ),
+                        ).pipe(
                             Effect.mapError(NxError.from({ _tag: 'Undecodable' }, name)),
                             Effect.flatMap((counted) => {
                                 const base = Array.headNonEmpty(counted);
                                 return Effect.forEach(
                                     counted,
-                                    ({ copies, projects, repeats }) => Effect.succeed(projects).pipe(
-                                        Effect.filterOrFail(() => !repeats, () => NxError.of({ _tag: 'Mismatch', field: `batches at copies ${copies}`, expected: 'each project once per batch', actual: 'a repeated project' }, name)),
-                                        Effect.filterOrFail((count) => base.projects > 0 && count * base.copies === base.projects * copies, (count) => NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${count}` }, name)),
-                                    ),
+                                    ({ copies, projects, repeats }) =>
+                                        Effect.succeed(projects).pipe(
+                                            Effect.filterOrFail(
+                                                () => !repeats,
+                                                () => NxError.of({ _tag: 'Mismatch', field: `batches at copies ${copies}`, expected: 'each project once per batch', actual: 'a repeated project' }, name),
+                                            ),
+                                            Effect.filterOrFail(
+                                                (count) => base.projects > 0 && count * base.copies === base.projects * copies,
+                                                (count) => NxError.of({ _tag: 'Mismatch', field: `projects at copies ${copies}`, expected: `${(base.projects / base.copies) * copies}`, actual: `${count}` }, name),
+                                            ),
+                                        ),
                                     { discard: true },
                                 );
                             }),

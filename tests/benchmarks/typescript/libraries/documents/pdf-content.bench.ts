@@ -14,24 +14,6 @@ const TAGGED_PAGES = 10;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const extractAndInspect = (bytes: Uint8Array) =>
-    Document.open(bytes).pipe(
-        Effect.flatMap((document) =>
-            Effect.forEach(Document.indices(document), (index) =>
-                Effect.all([Text.extract({ document, index }, { order: 'Geometric' }), Inspection.inventory(document, index)]).pipe(
-                    Effect.map(([layout, inventory]) => ({
-                        text: layout.text(),
-                        bounds: layout.blocks.filter(Text.Layout.Block.guards.Text).flatMap(({ lines }) => lines.map(({ bounds }) => bounds.width * bounds.height)),
-                        strokes: inventory.strokes.length,
-                        transparent: inventory.transparent(),
-                        painted: Option.isSome(inventory.painted),
-                    })),
-                ),
-            ),
-        ),
-        Effect.scoped,
-    );
-
 const element = (name: string, kids: readonly (typeof Structure.Node.Type)[]) => Structure.Element.make({ role: Option.none(), name, namespace: Option.none(), ...Struct.Record(['title', 'alt', 'actualText', 'expansion', 'language', 'id'], Option.none<string>()), attributes: [], kids });
 
 const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (string | number)[] =>
@@ -46,12 +28,30 @@ const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (str
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/pdf', () => {
-    it('geometric text and painted-object inventory over content streams', async ({ bench, random }) => {
-        const rows = await Effect.runPromise(
-            Effect.forEach(Array.make(1, 50), (pages) =>
+    it('geometric text and painted-object inventory over content streams', ({ bench, random }) =>
+        Effect.gen(function* () {
+            const run = Effect.runPromiseWith(yield* Effect.context());
+            const rows = yield* Effect.forEach(Array.make(1, 50), (pages) =>
                 Effect.map(SpecSheets.build(pages, random), ({ bytes, text }) => [
                     BenchmarkCase.async(bench, `text.extract+inspection.inventory ${pages} pages`, {
-                        work: () => Effect.runPromise(extractAndInspect(bytes)),
+                        work: () =>
+                            Document.open(bytes).pipe(
+                                Effect.flatMap((document) =>
+                                    Effect.forEach(Document.indices(document), (index) =>
+                                        Effect.all([Text.extract({ document, index }, { order: 'Geometric' }), Inspection.inventory(document, index)]).pipe(
+                                            Effect.map(([layout, inventory]) => ({
+                                                text: layout.text(),
+                                                bounds: layout.blocks.filter(Text.Layout.Block.guards.Text).flatMap(({ lines }) => lines.map(({ bounds }) => bounds.width * bounds.height)),
+                                                strokes: inventory.strokes.length,
+                                                transparent: inventory.transparent(),
+                                                painted: Option.isSome(inventory.painted),
+                                            })),
+                                        ),
+                                    ),
+                                ),
+                                Effect.scoped,
+                                run,
+                            ),
                         validate: (inspected) => {
                             assert.isTrue(inspected.every(({ bounds }) => bounds.length >= 8 && bounds.every((area) => area > 0 && globalThis.Number.isFinite(area))));
                             assert.isTrue(inspected.every(({ strokes, painted, transparent }) => strokes >= 9 && painted && transparent));
@@ -63,10 +63,9 @@ describe('@rasm/pdf', () => {
                         fingerprint: (inspected) => inspected.map((page) => [page.text, Number.sumAll(page.bounds), page.strokes, page.painted, page.transparent]),
                     }),
                 ]),
-            ),
-        );
-        await Oracle.scale(bench, rows);
-    });
+            );
+            yield* Effect.promise(() => Oracle.scale(bench, rows));
+        }).pipe(Effect.runPromise));
 
     it('tagged structure tree write with marked-content references and read back', async ({ bench, random }) => {
         const { bytes } = await Effect.runPromise(SpecSheets.build(TAGGED_PAGES, random));

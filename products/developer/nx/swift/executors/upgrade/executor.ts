@@ -9,7 +9,7 @@ import { SwiftPackage } from '#/swift-package';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Tag = Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString });
+const decodeTag = Schema.decodeUnknownResult(Schema.Struct({ tag: Schema.String, version: Schema.SemVerFromString, published: Schema.DateTimeUtcFromString }));
 
 const Requirement = Schema.Struct({
     package: Schema.String,
@@ -47,7 +47,7 @@ const upgrade = executor(
                 yield* run(['git', 'init', '--quiet', '--bare', bare], { cwd: root });
                 yield* run(['git', '-C', bare, 'fetch', '--quiet', '--depth=1', '--filter=tree:0', '--no-tags', url, 'refs/tags/*:refs/tags/*'], { cwd: root });
                 const { stdout } = yield* run(['git', '-C', bare, 'for-each-ref', '--format=%(refname:strip=2)%09%(creatordate:iso-strict)', 'refs/tags'], { cwd: root });
-                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => Schema.decodeUnknownResult(Tag)(groups));
+                return Array.filterMap(stdout.matchAll(/^(?<tag>v?(?<version>\S+))\t(?<published>\S+)$/gmu), ({ groups }) => decodeTag(groups));
             }, Effect.scoped),
         });
         const moves = yield* Effect.filterMapEffect(

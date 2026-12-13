@@ -63,7 +63,7 @@ const run = Effect.fn('Qpdf.run')(function* (job: { readonly mode: keyof typeof 
 const Qpdf = {
     run,
     linearize: (bytes: Uint8Array): Effect.Effect<Uint8Array, PdfError> =>
-        run({ mode: 'Write', arguments: ['--linearize'], input: bytes }).pipe(Effect.flatMap(({ output, code, stderr }) => Option.filter(output, () => code !== EXIT.Errors).pipe(Effect.fromOption(() => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code }, '--linearize', stderr))))),
+        run({ mode: 'Write', arguments: ['--linearize'], input: bytes }).pipe(Effect.flatMap(({ output, code, stderr }) => Effect.fromOption(code === EXIT.Errors ? Option.none() : output, () => PdfError.of({ _tag: 'Exit', engine: 'qpdf', code }, '--linearize', stderr)))),
     check: Effect.fn('Qpdf.check')(function* (bytes: Uint8Array) {
         const checked = yield* run({ mode: 'Inspect', arguments: ['--check'], input: bytes });
         const dumped = yield* run({ mode: 'Inspect', arguments: ['--json=2', '--json-key=qpdf'], input: bytes });

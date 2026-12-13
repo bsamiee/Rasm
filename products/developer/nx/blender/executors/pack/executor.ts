@@ -19,17 +19,19 @@ const VENDORED = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const decodeLocked = Schema.decodeUnknownEffect(Schema.Struct({
-    'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
-    packages: Schema.Array(
-        Schema.Struct({
-            name: Schema.String,
-            version: Schema.optionalKey(Schema.String),
-            directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })),
-            wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey),
-        }),
-    ),
-}));
+const decodeLocked = Schema.decodeUnknownEffect(
+    Schema.Struct({
+        'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/u, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
+        packages: Schema.Array(
+            Schema.Struct({
+                name: Schema.String,
+                version: Schema.optionalKey(Schema.String),
+                directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })),
+                wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey),
+            }),
+        ),
+    }),
+);
 
 const VendoredProject = Schema.decodeUnknownEffect(
     Schema.Struct({
@@ -91,10 +93,7 @@ const pack = executor(
         const derived = declared.locked(Option.getOrUndefined(python)?.lock);
         const platforms = yield* UndefinedOr.match(platform, {
             onUndefined: () => Effect.succeed(derived),
-            onDefined: (requested) =>
-                derived?.includes(requested) === true
-                    ? Effect.succeed([requested])
-                    : Effect.fail(NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: requested }, manifest)),
+            onDefined: (requested) => (derived?.includes(requested) === true ? Effect.succeed([requested]) : Effect.fail(NxError.of({ _tag: 'Unsupported', expected: `one of ${derived?.join(', ') ?? 'no platform the extension declares'}`, actual: requested }, manifest))),
         });
         const archivePattern = `${Glob.escape(declared.id)}-*.zip`;
         yield* fs.makeDirectory(output, { recursive: true });

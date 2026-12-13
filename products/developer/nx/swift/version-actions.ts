@@ -19,8 +19,8 @@ const Options = Schema.Struct({
     feed: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-const FeedMetadata = Schema.Struct({ feed: Schema.NonEmptyString });
-const ProjectVersion = Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), project: Schema.String }));
+const decodeFeedMetadata = Schema.decodeUnknownOption(Schema.Struct({ feed: Schema.NonEmptyString }));
+const decodeProjectVersion = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String), project: Schema.String })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const describeCause = (cause: unknown): string => (Error.isError(cause) ? cause.
 
 const runWithInput = (argv: Array.NonEmptyReadonlyArray<string>, input: string) => Effect.map(run(argv, { stdin: Stream.encodeText(Stream.make(input)) }), Struct.get('stdout'));
 
-const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(Analyzer(), ({ binary }) => runWithInput([binary, 'version', ...args], text)).pipe(Effect.flatMap(Schema.decodeEffect(ProjectVersion)));
+const invokeVersion = (text: string, args: readonly string[]) => Effect.flatMap(Analyzer(), ({ binary }) => runWithInput([binary, 'version', ...args], text)).pipe(Effect.flatMap(decodeProjectVersion));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const SwiftVersionActions = versionActions({
             Effect.mapError((cause) => new Cause.UnknownError(cause, `Cannot update ${file}: ${describeCause(cause)}`)),
         ),
     readRegistry: Effect.fnUntraced(function* ({ options }, metadata) {
-        const feed = Schema.decodeUnknownOption(FeedMetadata)(metadata).pipe(
+        const feed = decodeFeedMetadata(metadata).pipe(
             Option.map(Struct.get('feed')),
             Option.orElse(() => Option.fromUndefinedOr(options.feed)),
         );

@@ -43,7 +43,7 @@ const readReleases = Effect.fnUntraced(function* (name: string, { registry, cwd 
         451: unlisted,
         orElse: flow(HttpClientResponse.filterStatusOk, Effect.flatMap(Struct.get('text'))),
     });
-    return Array.filterMap(String.split(text, '\n'), decodeRelease).toSorted(Order.flip(Order.mapInput(SemVer.Order, Struct.get('version'))));
+    return Array.filterMap(String.split(text, '\n'), (row) => decodeRelease(row)).toSorted(Order.flip(Order.mapInput(SemVer.Order, Struct.get('version'))));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -69,10 +69,10 @@ const Literals = Schema.Literals<[Levels, (typeof levels)[number]] extends [(typ
 const designation = (standard: typeof Literals.Type) => {
     const { family, part, conformance } = facts[standard];
     const name = `PDF/${family}-${part}${Option.getOrElse(conformance, () => '')}`;
-    return Option.fromUndefinedOr(FAMILIES[family].editions.get(part)).pipe(
-        Option.filter(() => !Record.values<string, keyof typeof ROLES>(FAMILIES[family].properties).includes('Revision')),
-        Option.match({ onNone: () => name, onSome: (year) => `${name}:${year}` }),
-    );
+    const { editions, properties } = FAMILIES[family];
+    return Record.values<string, keyof typeof ROLES>(properties).includes('Revision')
+        ? name
+        : Option.match(Option.fromUndefinedOr(editions.get(part)), { onNone: () => name, onSome: (year) => `${name}:${year}` });
 };
 
 const identification = (standard: typeof Literals.Type) => {

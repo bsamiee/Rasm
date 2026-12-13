@@ -50,12 +50,14 @@ const pack = executor(
                   const staging = yield* fs.makeTempDirectoryScoped();
                   const keyPath = join(staging, 'AuthKey.p8');
                   const generated = join(staging, 'ExportOptions.plist');
-                  const submitArgs = yield* Effect.transposeOption(
-                      Option.map(
-                          Option.filter(Option.all(credentials), () => release),
-                          ({ ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID }) => Effect.as(fs.writeFileString(keyPath, ASC_API_KEY_P8, { mode: 0o600 }), ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const),
-                      ),
-                  );
+                  const submitArgs = yield* release
+                      ? Option.all(credentials).pipe(
+                            Option.map(({ ASC_API_KEY_P8, ASC_API_KEY_ID, ASC_API_ISSUER_ID }) =>
+                                Effect.as(fs.writeFileString(keyPath, ASC_API_KEY_P8, { mode: 0o600 }), ['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', ASC_API_KEY_ID, '--issuer', ASC_API_ISSUER_ID] as const),
+                            ),
+                            Effect.transposeOption,
+                        )
+                      : Effect.succeedNone;
                   const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
                   const exportPlist = yield* release && exports.length > 0
                       ? Effect.asSome(exportOptions === undefined ? Effect.as(fs.writeFileString(generated, '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>'), generated) : Effect.succeed(resolve(root, exportOptions)))

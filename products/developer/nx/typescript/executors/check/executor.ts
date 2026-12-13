@@ -90,12 +90,13 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                         ];
                         const outcomes = yield* Effect.forEach(
                             lanes,
-                            (lane) => Effect.forEach(lane, ({ command, cwd, env }) =>
-                                run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...env } }).pipe(
-                                    Effect.catchTag('ExitError', Effect.succeed),
-                                    Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
+                            (lane) =>
+                                Effect.forEach(lane, ({ command, cwd, env }) =>
+                                    run(Array.appendAll(command, passthrough), { cwd, env: { ...npmRunPathEnv({ cwd }), ...env } }).pipe(
+                                        Effect.catchTag('ExitError', Effect.succeed),
+                                        Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
+                                    ),
                                 ),
-                            ),
                             { concurrency: 'unbounded' },
                         );
                         return { outcomes: outcomes.flat(), startTime, endTime: yield* Clock.currentTimeMillis };
