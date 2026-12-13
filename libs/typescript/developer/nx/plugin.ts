@@ -197,11 +197,12 @@ const resolveImports: (files: readonly string[], follow: (at: string) => boolean
         return fresh ? read() : fileImports.getOrInsertComputed(file, read);
     });
     const resolutions = pairs.map(([specifier, file]) => {
-        if (isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(manifestMemo(specifier, file)), (manifest) => follow(manifest) || follow(realpathMemo(manifest))))) {
-            return Result.fail(undefined);
-        }
         const resolveTarget = () => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => manifestMemo(specifier.startsWith('#') ? pathToFileURL(file).href : specifier, file) });
-        return fresh ? resolveTarget() : resolvedTargets.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, resolveTarget);
+        return isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(manifestMemo(specifier, file)), (manifest) => follow(manifest) || follow(realpathMemo(manifest))))
+            ? Result.fail(undefined)
+            : fresh
+              ? resolveTarget()
+              : resolvedTargets.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, resolveTarget);
     });
     const [modules, unresolved] = Array.partition(resolutions, (entry) => entry);
     const next = Array.dedupe(modules).filter((at) => isAbsolute(at) && follow(at) && !seen.has(at));
