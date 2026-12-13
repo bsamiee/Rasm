@@ -11,7 +11,7 @@ const YAK_ARCHIVES = PathFilter.select('[!.]*.yak');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const packageName = (archive: string) => /^([A-Za-z0-9_-]+)-\d+\./u.exec(archive)?.[1]?.toLowerCase();
+const packageName = (archive: string) => /^(?<name>[A-Za-z0-9_-]+)-\d+\./u.exec(archive)?.groups?.['name']?.toLowerCase();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
