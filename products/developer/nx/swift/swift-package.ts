@@ -14,7 +14,7 @@ const Payload = <S extends Schema.Top>(value: S) => Schema.optionalKey(Schema.St
 const Setting = Schema.Struct({
     tool: Schema.String,
     condition: Schema.optionalKey(Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings })),
-    kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
+    kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), linkedFramework: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
 });
 const Dumped = Schema.Struct({
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),

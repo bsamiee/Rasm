@@ -1,5 +1,5 @@
 {
-  "originHash" : "3d98b964ae997810d5fd4de3919c2be8fecabb05025a2e33ee3ed55693a71630",
+  "originHash" : "f34ed20b84e3ae38484d23e12e59c91b1b71df1160ab27779ee64e8e9caf78f1",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -107,15 +107,6 @@
       "state" : {
         "revision" : "64101f4859486cba9480e325a1faeac9343a1300",
         "version" : "1.22.0"
-      }
-    },
-    {
-      "identity" : "swift-clocks",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/pointfreeco/swift-clocks",
-      "state" : {
-        "revision" : "82440fa0a8b1c381a6d1e8e0fc7bbba53ec63204",
-        "version" : "1.1.1"
       }
     },
     {

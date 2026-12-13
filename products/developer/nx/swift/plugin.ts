@@ -36,11 +36,13 @@ interface ProjectPart {
     readonly targets: readonly TargetPart[];
     readonly clean: CleanPart | undefined;
     readonly hosted: { readonly host: typeof METAL_HOST; readonly runner: string } | undefined;
+    readonly bench: { readonly host: typeof METAL_HOST | undefined } | undefined;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const METAL_HOST = 'metal';
+const BENCH_HOSTS: Record.ReadonlyRecord<string, typeof METAL_HOST> = { Metal: METAL_HOST, MetalFX: METAL_HOST };
 const XCODE_GLOB = '**/{*.xcodeproj/project.xcproj,*.xcodeproj/project.pbxproj,*.xcworkspace/contents.xcworkspacedata}';
 const XCODE_AUX_GLOB = '**/*.{xcscheme,xcconfig,xctestplan,entitlements,plist}';
 const SWIFT_RUNTIME = { runtime: 'xcrun swift-frontend -print-target-info | plutil -extract compilerVersion raw - && xcrun --sdk macosx --show-sdk-build-version && uname -sm' } as const;
@@ -152,7 +154,9 @@ const describePackage = ({
     const { name, root } = builder ?? { name: described.name, root: folder };
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
     const standards = { c: dumped.cLanguageStandard, cxx: dumped.cxxLanguageStandard };
-    const isBenchmarkPackage = dumped.targets.some(({ pluginUsages }) => usesBenchmarkPlugin(pluginUsages));
+    const benchmarked = dumped.targets.filter(({ pluginUsages }) => usesBenchmarkPlugin(pluginUsages));
+    const isBenchmarkPackage = Array.isReadonlyArrayNonEmpty(benchmarked);
+    const benchHost = benchmarked.flatMap(({ settings }) => settings.flatMap(({ tool, kind: { linkedFramework } }) => (tool === 'linker' ? Array.fromNullishOr(linkedFramework).flatMap(({ value }) => Array.fromNullishOr(BENCH_HOSTS[value])) : [])))[0];
     const shading = described.targets.filter(({ path }) => metal.some((group) => group.root === join(folder, path) && group.units.length > 0)).map(Struct.get('name'));
     const targets = described.targets.map(({ resources = [], ...target }) => {
         const at = join(folder, target.path);
@@ -221,7 +225,7 @@ const describePackage = ({
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }));
     const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
-    return { file, folder, name, root, title: described.name, built: builder !== undefined, isBenchmarkPackage, platforms: described.platforms, products: described.products, published: files, packageManifest, targets, requirements, locals, inputs };
+    return { file, folder, name, root, title: described.name, built: builder !== undefined, isBenchmarkPackage, benchHost, platforms: described.platforms, products: described.products, published: files, packageManifest, targets, requirements, locals, inputs };
 };
 
 const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
@@ -503,7 +507,7 @@ const plugin = Plugin({
                   };
                   const allParts = [
                       ...describedPackages.flatMap((local) => {
-                          const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements, inputs } = local;
+                          const { file, folder, name, root, title, built, isBenchmarkPackage, benchHost, platforms, products, published, targets, requirements, inputs } = local;
                           const shipped = products.filter((product) => published.some((entry) => Glob.match(Glob.make(entry), join(SwiftPackage.products(join(folder, '.build'), 'Release'), product.name)))).map(Struct.get('name'));
                           const scratch = relativize(resolve(workspaceRoot, Array.isReadonlyArrayEmpty(shipped) ? scratchOf(folder) : join(folder, '.build')));
                           const debugProducts = SwiftPackage.products(scratch, 'Debug');
@@ -687,6 +691,7 @@ const plugin = Plugin({
                                           buildFiles: [],
                                           clean: undefined,
                                           hosted: { host: held, runner: root },
+                                          bench: undefined,
                                           targets: [
                                               {
                                                   verb: 'test-host',
@@ -710,7 +715,7 @@ const plugin = Plugin({
                               const product = isBenchmarkPackage ? undefined : target?.product;
                               const plist = target?.plist;
                               const entitlements = target?.entitlements ?? [];
-                              const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, feed: undefined, buildFiles: [], clean, hosted: undefined };
+                              const shared = { file, name: part.name, root: part.root, technology: 'swift' as const, feed: undefined, buildFiles: [], clean, hosted: undefined, bench: isBenchmarkPackage ? { host: benchHost } : undefined };
                               return UndefinedOr.match(product, {
                                   onUndefined: () => ({ ...shared, manifest: undefined, targets: rows }),
                                   onDefined: (productName) => {
@@ -1076,7 +1081,7 @@ const plugin = Plugin({
                           const compiled = [...generating, ...(released ? [buildTarget] : [])];
                           const hostedOutputs = resolvedOutput !== undefined && defaults.length > 0 && { outputs: Array.makeBy(defaults.length, (index) => `{options.results.${index}}`) };
                           return [
-                              { file, root, name, technology: 'xcode', manifest: released && archived.length > 0 ? relative(root, file) : undefined, feed: feeds[0], buildFiles, targets, clean, hosted: undefined },
+                              { file, root, name, technology: 'xcode', manifest: released && archived.length > 0 ? relative(root, file) : undefined, feed: feeds[0], buildFiles, targets, clean, hosted: undefined, bench: undefined },
                               ...hostedSuites.map(({ name: suite, at, host }): ProjectPart => ({
                                   file,
                                   root: at,
@@ -1087,6 +1092,7 @@ const plugin = Plugin({
                                   buildFiles: [],
                                   clean: undefined,
                                   hosted: { host, runner: root },
+                                  bench: undefined,
                                   targets: [
                                       {
                                           verb: 'test-host',
@@ -1156,7 +1162,8 @@ const plugin = Plugin({
                           owner,
                           project: {
                               name: owner.name,
-                              metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: ['darwin'], ...(buildFiles.length > 0 && { buildFiles }), ...(owner.hosted !== undefined && { host: owner.hosted.host }) },
+                              metadata: { technologies: Array.dedupe(group.map(Struct.get('technology'))), platforms: ['darwin'], ...(buildFiles.length > 0 && { buildFiles }), ...UndefinedOr.match(owner.hosted?.host ?? owner.bench?.host, { onUndefined: Record.empty, onDefined: (host) => ({ host }) }) },
+                              ...(owner.bench !== undefined && { tags: [owner.bench.host === undefined ? 'bench:headless' : 'bench:host'] }),
                               ...(manifest !== undefined && { release: { version: { versionActionsOptions: { manifest, ...(feed !== undefined && { feed }) } } } }),
                               targets: group.flatMap(({ targets }) =>
                                   targets.map((row) => {
