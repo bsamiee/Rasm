@@ -72,7 +72,7 @@ Files with no place in the project set:
 
 - `GlobalPackageReference` restores in every project with `PrivateAssets=all` and no compile asset, its `Version` sits on the element
 - Packages released in lockstep share one element, `Include="Contoso.Common;Contoso.Core;Contoso.Workspaces"`, so one edit moves the family
-- `Version` takes a property `Directory.Build.props` sets (`Version="$(HostSdkLine)"` with a range `[9.2.0, 9.3)`), as `NuGet.props` imports the catalog after it
+- `Version` reads a `Directory.Build.props` property (`$(HostSdkLine)` holding `[9.2.0, 9.3)`), as the catalog imports after it
 
 | [INDEX] | [PROPERTY]                               | [DEFAULT] | [MEANING]                                                              |
 | :-----: | :--------------------------------------- | :-------- | :--------------------------------------------------------------------- |
@@ -165,7 +165,7 @@ Restore resolves requested ranges through NuGet's lowest applicable version and 
 - `globalPackagesFolder` in a repository `<config>` splits its packages from outside restores
 - Relative `globalPackagesFolder` and `repositoryPath` values resolve against the directory of the `NuGet.config` that sets them
 - `globalPackagesFolder` applies to `PackageReference`, `repositoryPath` applies to `packages.config`
-- `NUGET_PACKAGES` wins over every `globalPackagesFolder`, so a repository folder applies only in a shell with the variable unset, a relative value fails restore
+- `NUGET_PACKAGES` wins over `globalPackagesFolder`, a repository folder applies only with the variable unset, a relative value fails restore
 - `RestoreSources` replaces the configured sources for one restore, `RestoreAdditionalProjectSources` adds to them
 - `RestoreIgnoreFailedSources` turns an unreachable source into a warning
 - `RestoreUseStaticGraphEvaluation` in `Directory.Build.props` applies to a project restore
@@ -297,7 +297,7 @@ Properties that decide outputs sit unconditioned in root `Directory.Build.props`
 ```
 
 - `ContinuousIntegrationBuild` enables `DeterministicSourcePaths`, every PDB names `/_/` in place of the checkout path, and `SourceRoot` items map it
-- `SuppressImplicitGitSourceLink` stops the SDK's Git and Source Link imports in place of `EnableSourceLink` and `EnableSourceControlManagerQueries`, so no output reads the commit
+- `SuppressImplicitGitSourceLink` stops the Git and Source Link imports in place of `EnableSourceLink` and `EnableSourceControlManagerQueries`
 - `EmbedAllSources` with an embedded PDB lets a debugger read sources with no Source Link URL, the form for outputs a task cache restores
 - `CI`-conditioned groups make pipeline outputs differ from local ones, a shared task cache then serves neither
 - `TreatWarningsAsErrors` covers compiler and NuGet warnings, `MSBuildTreatWarningsAsErrors` covers warnings MSBuild tasks and BuildCheck log
@@ -322,7 +322,7 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [05]   | `-p:UseSharedCompilation=false` | `csc` runs as a child process, the Roslyn server otherwise idles 10 minutes past a build |
 |  [06]   | `-check`                        | BuildCheck reports as build diagnostics, no property enables it                          |
 |  [07]   | `-mt`                           | Projects build on threads of one process, tasks without the opt-in run in a TaskHost     |
-|  [08]   | `-bl:<file>.binlog`             | Binary log, a task runner keeps a failed run's log under `<ArtifactsPath>/logs/`        |
+|  [08]   | `-bl:<file>.binlog`             | Binary log, a task runner keeps a failed run's log under `<ArtifactsPath>/logs/`         |
 
 | [INDEX] | [VARIABLE]                             | [EFFECT]                                                                 |
 | :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
@@ -347,5 +347,5 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [08]   | Packed `build/` props setting a property unconditionally    | `Condition="'$(Name)' == ''"`, the consumer keeps its own value          |
 |  [09]   | Native libraries under `contentFiles`                       | `runtimes/<rid>/native/`, the one layout with RID selection              |
 |  [10]   | `SuppressDependenciesWhenPacking` with a `lib/<tfm>/` entry | Dependency group stays                                                   |
-|  [11]   | `-warnaserror` or `--locked-mode` on a pipeline step        | `TreatWarningsAsErrors` and `RestoreLockedMode` in `Directory.Build.props` |
-|  [12]   | One `PackageVersion` element per member of a lockstep family | One element with every id in `Include` and one `Version`                 |
+|  [11]   | `-warnaserror` or `--locked-mode` on a pipeline step        | `TreatWarningsAsErrors` and `RestoreLockedMode` properties               |
+|  [12]   | Lockstep family split across `PackageVersion` rows          | One row, every id in `Include`                                           |

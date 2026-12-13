@@ -52,7 +52,7 @@ Import rules:
 
 Files outside the chain:
 - SDK comes from the environment's locked toolchain, and `global.json` holds only `test.runner`, which `dotnet test` reads
-- `global.json` `msbuild-sdks` versions project SDKs (`Microsoft.Build.NoTargets`) for every project below it, a second version source beside the package catalog
+- `global.json` `msbuild-sdks` versions project SDKs (`Microsoft.Build.NoTargets`), a version source beside the package catalog
 - Solution builds, `.slnx` included, evaluate a generated project importing `Directory.Solution.props` first and `Directory.Solution.targets` last
 - Generated solution projects import no `Directory.Build.*` file and pass no `Directory.Solution.props` property to the projects they build
 - `$(MSBuildProjectFullPath).user` imports when it exists, after the project body and before `Directory.Build.targets`, in inner and outer builds
@@ -212,10 +212,15 @@ Each declaration has one owning file, chosen by what it reads and who overrides 
 - MSBuild imports the nearest `Directory.Build.props` and `.targets` above a project, a nested file imports the outer one
 - Nested `.props` files set a property the outer `.props` reads during its own evaluation before the import, every other property after it
 - Flags only `.targets` files read (an opt-in a root `Directory.Build.targets` keys on) sit after the import with the rest
-- Project-specific defaults the SDK reads before the body (`Configuration`) go in a `Directory.Build.props` beside the project, which imports its parent first
+- Project defaults the SDK reads before the body (`Configuration`) go in a `Directory.Build.props` beside the project, after its parent import
 - Shared harness `.props` files join the same way, the project folder's `Directory.Build.props` imports its parent, then the harness
 - Core targets discover every `.globalconfig` in the source files' folders and above, at `global_level` 100, other global config names default to 0
-- Generated projects below the tree take a guard keyed on their folder (`$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))))` equal to `.bdn`), set right after the parent import
+
+Generated projects below the tree take a guard property set after the parent import, keyed on the generated folder's name, and the folder's shared references and settings skip under it:
+
+```xml
+<GeneratedBenchmark>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))).Equals('.bdn'))</GeneratedBenchmark>
+```
 
 ## [06]-[TROUBLESHOOTING]
 

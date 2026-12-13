@@ -170,7 +170,7 @@ OK in `Directory.Packages.props`:
     - `BaseIntermediateOutputPath` warns `MSB3539` after restore used the default
     - `MSBuildProjectExtensionsPath` fails `MSB3540`, the top import read the default and the bottom import reads the body value
     - `ArtifactsProjectName` reaches `bin/` and `publish/` while `obj/` keeps the project name
-    - `Microsoft.NET.Sdk.props` derives `Optimize` and `DebugSymbols` from the `Configuration` it sees, a body default renames the configuration and keeps the `Debug` settings
+    - `Microsoft.NET.Sdk.props` derives `Optimize` and `DebugSymbols` from the `Configuration` it sees, a body default keeps the `Debug` values
 - RULE:
     - Set them in `Directory.Build.props`, a project-specific default in a `Directory.Build.props` beside the project that imports its parent first
     - `ArtifactsPivots` and output name properties stay project-level
@@ -224,15 +224,15 @@ GOOD in a `netstandard2.0` analyzer project:
 
 - SMELL:
     - `-p:Name=Value` on a task runner's or pipeline's argv for a value every build of the project needs
-    - A switch restating a property the project states (`-warnaserror` beside `TreatWarningsAsErrors`, `--locked-mode` beside `RestoreLockedMode`)
+    - Switches restating a project property (`-warnaserror` for `TreatWarningsAsErrors`, `--locked-mode` for `RestoreLockedMode`)
     - Any `.rsp` file, or a project value in a solution-level props file
 - WHY:
-    - `-p:` values are global properties that win over every project assignment, and editors, design-time builds, and a bare `dotnet build` never pass them
+    - `-p:` values are global properties that win over every assignment, and editors, design-time builds, and a bare `dotnet build` lack them
     - Response files load silently into command-line builds alone, so the same project evaluates differently in each entry point
     - Solution-level props import into the generated solution project, which passes none of its properties to the projects it builds
 - RULE:
     - Project values go in `Directory.Build.props` or the project, where every entry point evaluates them
-    - Engine switches with no property form (`-check`, `-mt`, `-bl`, `-nodeReuse`) go on the invoking tool's argv, a task runner's executor or a pipeline step
+    - Engine switches with no property form (`-check`, `-mt`, `-bl`, `-nodeReuse`) go on the argv of a task runner's executor or a pipeline step
 
 BAD on a pipeline step:
 
