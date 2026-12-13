@@ -261,13 +261,14 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             const scale = Point.scale(size, segment.scale);
             const { x, y } = Record.map(scale, (factor) => (value: number) => precise.em(value) * factor);
             BUFFER.reset();
-            if (Array.isReadonlyArrayNonEmpty(segment.points)) {
-                BUFFER.addText(text, segment.span.start, 0);
-                segment.points.forEach(({ point, cluster }) => BUFFER.add(point, cluster));
-                BUFFER.addText(text, segment.span.end, 0);
-            } else {
-                BUFFER.addText(text, segment.span.start, segment.span.length);
-            }
+            Array.match(segment.points, {
+                onEmpty: () => BUFFER.addText(text, segment.span.start, segment.span.length),
+                onNonEmpty: (points) => {
+                    BUFFER.addText(text, segment.span.start, 0);
+                    points.forEach(({ point, cluster }) => BUFFER.add(point, cluster));
+                    BUFFER.addText(text, segment.span.end, 0);
+                },
+            });
             BUFFER.setClusterLevel(ClusterLevel[clusterLevel]);
             BUFFER.setFlags(Number.sumAll(flags.map((flag) => BufferFlag[flag])));
             BUFFER.setLanguage(Option.getOrElse(style.language, () => ''));
