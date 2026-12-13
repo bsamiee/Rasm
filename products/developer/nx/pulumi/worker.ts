@@ -173,8 +173,7 @@ const handle = ({
                               ),
                           ),
                   });
-              const { loaded, packages, needsSelfBuild, needsDepBuild } = walk({ loaded: new Set([start]), discovered: [start], packages: new Set(), needsSelfBuild: false, needsDepBuild: false });
-              return { needsSelfBuild, needsDepBuild, packages: [...packages].toSorted(), loaded: [...loaded] };
+              return Struct.evolve(Struct.omit(walk({ loaded: new Set([start]), discovered: [start], packages: new Set(), needsSelfBuild: false, needsDepBuild: false }), ['discovered']), { packages: (held) => [...held].toSorted(), loaded: (held) => [...held] });
           }).pipe(Effect.scoped)
         : Effect.succeed({ needsSelfBuild: true, needsDepBuild: false, packages: Array.empty<string>(), loaded: Array.empty<string>() });
 
