@@ -442,14 +442,7 @@ const plugin = Plugin({
                             context.options.oxlintConfig === undefined
                                 ? Array.match(
                                       held.filter(({ config }) => above.includes(posix.dirname(config))),
-                                      {
-                                          onEmpty: () => undefined,
-                                          onNonEmpty: (candidates) =>
-                                              Array.max(
-                                                  candidates,
-                                                  Order.mapInput(Order.Number, ({ config }) => config.length),
-                                              ),
-                                      },
+                                      { onEmpty: Function.constUndefined, onNonEmpty: Array.max(Order.mapInput(Order.Number, ({ config }: (typeof held)[number]) => config.length)) },
                                   )
                                 : held[0];
                         const nestedProjectRoots = root === '.' ? [] : ancestorsByMember.filter(([, ancestors]) => ancestors.has(root)).map(([at]) => at);
