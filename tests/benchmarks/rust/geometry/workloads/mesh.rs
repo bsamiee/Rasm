@@ -88,7 +88,7 @@ impl Body {
         let grown = 1.0 + TOOL;
         match self {
             Self::Convex => (2.0 + TOOL) * (1.5 + TOOL) * grown,
-            Self::Concave => 2.0 * (2.0 + TOOL) * grown * grown - grown * grown * grown,
+            Self::Concave => (3.0 + TOOL) * grown * grown,
         }
     }
 
@@ -97,6 +97,7 @@ impl Body {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const SPHERE_AREA: f64 = 4.0 * PI;
 const DIVISIONS: [u16; 2] = [6, 64];
 const SPHERES: [[u32; 2]; 2] = [[50, 50], [500, 500]];
 const DECIMATED: [[u32; 2]; 2] = [[125, 200], [1_250, 2_000]];
@@ -169,7 +170,7 @@ fn faces([rings, longitude]: [u32; 2]) -> u64 { 2 * u64::from(rings) * u64::from
 
 fn sphere([rings, longitude]: [u32; 2], seam: Option<f64>) -> TriMesh {
     let columns = longitude + u32::from(seam.is_some());
-    let azimuth = |column: u32| seam.filter(|_| column == longitude).map_or(TAU * f64::from(column) / f64::from(longitude), |gap| TAU - gap);
+    let azimuth = |column: u32| seam.filter(|_| column == longitude).map_or_else(|| TAU * f64::from(column) / f64::from(longitude), |gap| TAU - gap);
     let next = |column: u32| match seam {
         Some(_) => column + 1,
         None => (column + 1) % longitude,
@@ -267,7 +268,7 @@ fn checked_refinement(input: &Subdivision, output: &Result<Option<Solid>, MeshEr
     let (mesh, _) = export(output.as_ref().or_refuse("refinement refused")?.as_ref().or_refuse("refinement collapsed")?).or_refuse("export refused")?;
     Refused::equal(mesh.indices().len(), input.faces, "refined face count")?;
     Refused::equal(closed_euler(&mesh)?, 2, "refined Euler characteristic")?;
-    Refused::unless((surface_area(&mesh) - 4.0 * PI).abs() < input.deficit, "smoothed refinement area moves away from the sphere's")?;
+    Refused::unless((surface_area(&mesh) - SPHERE_AREA).abs() < input.deficit, "smoothed refinement area moves away from the sphere's")?;
     Ok(digest([mesh.indices().len().strict_cast::<u64>().to_le_bytes()]))
 }
 
@@ -401,7 +402,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                     solid: imported(&mesh),
                     divisions: must(BoundedU16::new(divisions).ok_or("refinement below two divisions")),
                     faces: count.strict_cast::<usize>(),
-                    deficit: (surface_area(&mesh) - 4.0 * PI).abs(),
+                    deficit: (surface_area(&mesh) - SPHERE_AREA).abs(),
                 }
             },
             |input| refine(&input.solid, Refinement::Divisions(input.divisions, Some(Smoothing { .. })), None),

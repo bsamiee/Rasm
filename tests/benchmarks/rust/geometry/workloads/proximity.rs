@@ -120,7 +120,7 @@ const INJECTOR_BLOCK: usize = size_of::<[[usize; 3]; 63]>() + size_of::<usize>()
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Elements {
+struct Hierarchy {
     strategy: BvhBuildStrategy,
     elements: Vec<(Isometry3<f64>, SharedShape)>,
     side: u32,
@@ -133,7 +133,7 @@ struct Refit {
     side: u32,
 }
 
-struct Rays {
+struct Casting {
     assembly: Assembly,
     rays: Vec<(Point3<f64>, Unit<Vector3<f64>>, RangeFull)>,
     expected: Vec<Option<u32>>,
@@ -196,7 +196,7 @@ fn refit(side: u32) -> Refit {
     Refit { assembly: assembly(&grid(side)), moves, side }
 }
 
-fn ray_batch(count: u32, stride: u32) -> Rays {
+fn ray_batch(count: u32, stride: u32) -> Casting {
     let (rays, expected) = (0..count)
         .map(|index| (u64::from(index) * u64::from(stride) % u64::from(count)).strict_cast::<u32>())
         .map(|index| {
@@ -206,7 +206,7 @@ fn ray_batch(count: u32, stride: u32) -> Rays {
             ((origin, -Vector3::z_axis(), ..), (!miss).then_some(element))
         })
         .unzip();
-    Rays { assembly: assembly(&grid(SIDE)), rays, expected }
+    Casting { assembly: assembly(&grid(SIDE)), rays, expected }
 }
 
 fn clusters(count: u32, members: u32) -> Clusters {
@@ -312,7 +312,7 @@ fn checked_refit(input: &Refit, output: &Result<(), NEVec<ProximityError>>) -> R
     Ok(digest(hits.iter().flatten().map(|hit| hit.element.strict_cast::<u64>().to_le_bytes())))
 }
 
-fn checked_hits(input: &Rays, output: &Result<Vec<Option<Hit>>, ProximityError>) -> Result<u64, Refused> {
+fn checked_hits(input: &Casting, output: &Result<Vec<Option<Hit>>, ProximityError>) -> Result<u64, Refused> {
     let hits = output.as_ref().or_refuse("ray batch refused")?;
     Refused::equal(hits.len(), input.expected.len(), "one answer per ray")?;
     iter::zip(hits, &input.expected).try_for_each(|pair| match pair {
@@ -330,7 +330,7 @@ fn checked_hits(input: &Rays, output: &Result<Vec<Option<Hit>>, ProximityError>)
     Ok(digest(hits.iter().map(|hit| hit.as_ref().map_or(u64::MAX, |hit| hit.element.strict_cast::<u64>()).to_le_bytes())))
 }
 
-fn checked_occlusion(input: &Rays, output: &Result<Vec<bool>, ProximityError>) -> Result<u64, Refused> {
+fn checked_occlusion(input: &Casting, output: &Result<Vec<bool>, ProximityError>) -> Result<u64, Refused> {
     let blocked = output.as_ref().or_refuse("ray batch refused")?;
     Refused::equal(blocked.len(), input.expected.len(), "one answer per ray")?;
     Refused::unless(iter::zip(blocked, &input.expected).all(|(&blocked, expected)| blocked == expected.is_some()), "occlusion differs from the grid's")?;
@@ -345,7 +345,7 @@ fn checked_clashes(input: &Clusters, output: &Result<Vec<Clash>, NEVec<Proximity
     })?;
     let pairs = found.iter().map(|clash| (clash.left, clash.right)).sorted_unstable().collect_vec();
     Refused::unless(pairs == input.pairs, "clash pairs differ from the within-cluster pairs")?;
-    Ok(digest(pairs.iter().flat_map(|&(left, right)| [left, right]).map(|index| index.strict_cast::<u64>().to_le_bytes())))
+    Ok(digest(pairs.iter().flat_map(|&pair| <[usize; 2]>::from(pair)).map(|index| index.strict_cast::<u64>().to_le_bytes())))
 }
 
 fn checked_projection(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<(), Refused> {
@@ -368,8 +368,8 @@ fn checked_containment(input: &Probes, output: &Result<Vec<Vec<Projection>>, Pro
     Ok(digest(found.iter().flatten().map(|found| found.element.strict_cast::<u64>().to_le_bytes())))
 }
 
-fn checked_cloud(input: &[Point3<f64>], output: &Option<Result<Cloud, ProximityError>>) -> Result<u64, Refused> {
-    let tree = output.as_ref().or_refuse("empty point cloud")?.as_ref().or_refuse("cloud refused")?.as_ref();
+fn checked_cloud(input: &[Point3<f64>], output: Option<&Result<Cloud, ProximityError>>) -> Result<u64, Refused> {
+    let tree = output.or_refuse("empty point cloud")?.as_ref().or_refuse("cloud refused")?.as_ref();
     Refused::equal(tree.size(), input.len(), "indexed point count")?;
     let found = tree.iter().sorted_unstable_by_key(|(item, _)| item.index).collect_vec();
     Refused::unless(
@@ -396,8 +396,8 @@ fn checked_normals(input: &Orientation, output: &Result<Vec<Option<Unit<Vector3<
     Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
 }
 
-fn checked_registration(input: &Alignment, output: &Option<Result<Option<Registration>, NEVec<ProximityError>>>) -> Result<u64, Refused> {
-    let registration = output.as_ref().or_refuse("empty registration source")?.as_ref().map_err(|errors| Refused::joined("registration refused", errors))?.as_ref().or_refuse("registration ran no iteration")?;
+fn checked_registration(input: &Alignment, output: Option<&Result<Option<Registration>, NEVec<ProximityError>>>) -> Result<u64, Refused> {
+    let registration = output.or_refuse("empty registration source")?.as_ref().map_err(|errors| Refused::joined("registration refused", errors))?.as_ref().or_refuse("registration ran no iteration")?;
     Refused::equal(registration.matched.get(), input.source.len(), "matched source points")?;
     Refused::unless(registration.converged, "registration stopped unconverged")?;
     Refused::near(registration.rms, 0.0, 1.0e-8, "registration residual")?;
@@ -414,7 +414,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(
             Id::new("bvh-build", strategy.into(), Size::new(count, "boxes")),
             Throughput::Elements(count),
-            move || Elements { strategy: strategy.build(), elements: grid(side), side },
+            move || Hierarchy { strategy: strategy.build(), elements: grid(side), side },
             |input| Assembly::new(input.strategy, input.elements.iter().cloned()),
             |input, output| checked_hierarchy(output.as_ref().map_err(|errors| Refused::joined("assembly refused", errors))?.as_ref(), input.side),
         )
@@ -492,7 +492,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 iter::repeat_with(|| Point3::from(Vector3::from_fn(|_, _| rng.random::<f64>()))).take(count.strict_cast::<usize>()).collect_vec()
             },
             |points| NESlice::try_from_slice(points).map(|points| Cloud::new(&points)),
-            |points, output| checked_cloud(points, output),
+            |points, output| checked_cloud(points, output.as_ref()),
         )
         .pooled()
     });
@@ -520,7 +520,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 NESlice::try_from_slice(&input.source)
                     .map(|source| register(Target::Cloud(&input.cloud), source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some)))
             },
-            checked_registration,
+            |input, output| checked_registration(input, output.as_ref()),
         )
         .pooled()
     });

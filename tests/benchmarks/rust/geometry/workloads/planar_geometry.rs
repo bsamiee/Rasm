@@ -36,7 +36,7 @@ impl Overlap {
             Self::Overlapping => {
                 let teeth = f64::from(vertices / 4);
                 let single = teeth.mul_add(TEETH, 2.0_f64.mul_add(teeth, -1.0));
-                let shared = 0.5 * (2.0_f64.mul_add(teeth, -1.5) + (teeth - 0.5) + teeth * (TEETH - 0.5));
+                let shared = 0.5 * teeth.mul_add(TEETH + 2.5, -2.0);
                 Union { left: closed(comb(vertices / 4, [0.0, 0.0])), right: closed(comb(vertices / 4, [0.5, 0.5])), area: 2.0_f64.mul_add(single, -shared) }
             }
         }
@@ -232,7 +232,7 @@ fn cells(count: u32) -> Cells {
     Cells {
         boundary: must(Region::new([(square(0.0, side), [square(side / 3.0, 2.0 * side / 3.0)])], TOLERANCE)),
         sites: iter::repeat_with(|| Point2::new(rng.random_range(0.0..side), rng.random_range(0.0..side))).take(count.strict_cast::<usize>()).collect(),
-        area: side.powi(2) - (side / 3.0).powi(2),
+        area: f64::from(count) * 8.0 / 9.0,
     }
 }
 
