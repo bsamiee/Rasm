@@ -154,12 +154,13 @@ Close-out and an owner's stop end every task, shell, check, server, probe, monit
 | :-----: | :------------------------------------- | :------------------------------------------------- | :---------------------------------------- |
 |  [01]   | `pkill -f <text>`, `killall <name>`    | Hits every session, each shell call holds `pwd -P` | `kill <pid>` from rows you read           |
 |  [02]   | `pkill -f <text> -P <pid>`             | Options after a pattern read as patterns           | `kill <pid>` from rows you read           |
-|  [03]   | Kill or restart of a held process      | Loses unsent drafts and running agents             | `held` row with PID and cost              |
-|  [04]   | Kill to cure an owner app's load       | Load returns with the behavior driving it          | Fix of the agent behavior or config       |
-|  [05]   | Zombie, orphan, or dead server report  | Leaves the machine as found                        | Removal, or the reason no call removes it |
-|  [06]   | Hook rule blocking a frozen app's kill | Keeps the hang                                     | Hang and crash facts reaching the agent   |
-|  [07]   | Cap on agents, jobs, heap, or run time | Hides the producer                                 | Tool's own sharing setting                |
-|  [08]   | Reaper, watchdog, lease, or timer job  | Adds a process to reap                             | Tool's own lifecycle setting              |
+|  [03]   | `kill $(pgrep -f <text>)`, or its PPID | Takes the call's shell, its parent is the agent    | `kill <pid>` from rows you read           |
+|  [04]   | Kill or restart of a held process      | Loses unsent drafts and running agents             | `held` row with PID and cost              |
+|  [05]   | Kill to cure an owner app's load       | Load returns with the behavior driving it          | Fix of the agent behavior or config       |
+|  [06]   | Zombie, orphan, or dead server report  | Leaves the machine as found                        | Removal, or the reason no call removes it |
+|  [07]   | Hook rule blocking a frozen app's kill | Keeps the hang                                     | Hang and crash facts reaching the agent   |
+|  [08]   | Cap on agents, jobs, heap, or run time | Hides the producer                                 | Tool's own sharing setting                |
+|  [09]   | Reaper, watchdog, lease, or timer job  | Adds a process to reap                             | Tool's own lifecycle setting              |
 
 Producers take the fix, as a stop or delete returns with the next run:
 - Fixes go into config, flags, logic, or install at the owning level: machine config for user homes and daemons, the project for its state
