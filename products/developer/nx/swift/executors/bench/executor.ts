@@ -44,22 +44,25 @@ const Values = Schema.NonEmptyArray(Schema.FiniteFromString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeExport = Effect.fnUntraced(function* (folder: string, file: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = join(folder, file);
-    const { target, name, metric } = yield* Schema.decodeUnknownEffect(ExportName)(EXPORT_NAME.exec(file)?.groups);
-    const [header = '', ...lines] = (yield* fs.readFileString(path)).split('\n');
-    const scale = yield* Effect.fromOption(Record.get(LABELS, UNIT_LABEL.exec(header)?.groups?.['label'] ?? '#'));
-    const { budget, unit } = Option.getOrElse(Record.get(METRICS, metric), () => ({ budget: 'latency', unit: undefined }) as const);
-    const samples = Array.map(yield* Schema.decodeUnknownEffect(Values)(lines.filter(String.isNonEmpty)), (value) => value * scale.factor);
-    const measured = scale.timed ? 'ns' : unit;
-    return {
-        target,
-        name,
-        metric,
-        series: { samples, polarity: Suite.inferPolarity(metric), budget: budget === 'ceiling' && samples.every((value) => value === 0) ? ('zero-tolerance' as const) : budget, ...(measured !== undefined && { unit: measured }) },
-    };
-}, (effect, folder, file) => Effect.mapError(effect, NxError.from({ _tag: 'Undecodable', files: [join(folder, file)] }, file)));
+const decodeExport = Effect.fnUntraced(
+    function* (folder: string, file: string) {
+        const fs = yield* FileSystem.FileSystem;
+        const path = join(folder, file);
+        const { target, name, metric } = yield* Schema.decodeUnknownEffect(ExportName)(EXPORT_NAME.exec(file)?.groups);
+        const [header = '', ...lines] = (yield* fs.readFileString(path)).split('\n');
+        const scale = yield* Effect.fromOption(Record.get(LABELS, UNIT_LABEL.exec(header)?.groups?.['label'] ?? '#'));
+        const { budget, unit } = Option.getOrElse(Record.get(METRICS, metric), () => ({ budget: 'latency', unit: undefined }) as const);
+        const samples = Array.map(yield* Schema.decodeUnknownEffect(Values)(lines.filter(String.isNonEmpty)), (value) => value * scale.factor);
+        const measured = scale.timed ? 'ns' : unit;
+        return {
+            target,
+            name,
+            metric,
+            series: { samples, polarity: Suite.inferPolarity(metric), budget: budget === 'ceiling' && samples.every((value) => value === 0) ? ('zero-tolerance' as const) : budget, ...(measured !== undefined && { unit: measured }) },
+        };
+    },
+    (effect, folder, file) => Effect.mapError(effect, NxError.from({ _tag: 'Undecodable', files: [join(folder, file)] }, file)),
+);
 
 const decodeSuites = Effect.fnUntraced(function* (folder: string) {
     const files = yield* NxWorkspace.list(folder).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'histogramSamples exports' }, folder)));

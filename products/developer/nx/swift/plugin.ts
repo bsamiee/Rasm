@@ -63,7 +63,7 @@ const CLANG_HEADER_GLOB = `**/*{.h,${CXX_HEADERS.join(',')}}`;
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...Struct.Record(['outputPath', 'exportOptions', 'metalConfig', 'swiftlintConfig', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
-        ...Struct.Record(['metalIncludes', 'metalHeaders', 'metalChecks', 'metalCheckHeaders'], Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
+        ...Struct.Record(['metalIncludes', 'metalHeaders', 'metalChecks'], Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)),
     }),
 ) {}
 
@@ -399,7 +399,7 @@ const plugin = Plugin({
                           : Metal.groups(
                                 workspaceRoot,
                                 packageEntries.flatMap(([, result]) => Result.match(result, { onFailure: () => [], onSuccess: (entry) => [entry] })),
-                                { probes: validationFiles, includes: options.metalIncludes ?? [], headers: [...(options.metalHeaders ?? []), ...(options.metalCheckHeaders ?? [])] },
+                                { probes: validationFiles, includes: options.metalIncludes ?? [], headers: options.metalHeaders ?? [] },
                             );
                   const [describedPackages, packageFailures] = Array.partition(packageEntries, ([file, result]) =>
                       Result.match(result, {
