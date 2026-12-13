@@ -175,6 +175,7 @@ pub(crate) struct Environment {
     pub(crate) folder: Utf8PathBuf,
     pub(crate) variables: BTreeMap<OsString, OsString>,
     pub(crate) root: Utf8PathBuf,
+    profile: Option<fs_err::tokio::File>,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -344,15 +345,18 @@ impl Environment {
             None if folder != caller => find_ancestor(caller, ".git").await?.unwrap_or_else(|| folder.clone()),
             None => folder.clone(),
         };
-        let mut held = Self { folder, variables: env::vars_os().collect(), root };
+        let mut held = Self { folder, variables: env::vars_os().collect(), root, profile: None };
         match held.find_program("flakenv").await? {
             Ok(program) => {
-                let flakenv = Invocation::new(program.as_str(), ["export", "json", "--clean"]);
+                let flakenv = Invocation::new(program.as_str(), ["export", "json"]);
                 let overlay = flakenv.decode(&held.folder, &flakenv.run(&held).await?)?;
                 held.apply_overlay(overlay);
+                // Keep the selected toolchain alive while the session owns this adapter.
+                let profile = held.variables.remove(OsStr::new("_FLAKENV_GCROOT"));
+                held.profile = OptionFuture::from(profile.map(fs_err::tokio::File::open)).await.transpose()?;
             }
             Err(source) => {
-                let locked = cfg!(unix) && held.folder.ancestors().any(|root| root.join("flake.nix").is_file() && root.join("flake.lock").is_file());
+                let locked = cfg!(unix) && held.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file());
                 if locked || !matches!(source, which::Error::CannotFindBinaryPath) {
                     return Err(Fault::Missing { name: "flakenv", folder: held.folder, source }.into());
                 }
@@ -379,7 +383,7 @@ impl Environment {
         let path = if cfg!(windows) { self.variables.iter().find_map(|(key, value)| key.eq_ignore_ascii_case(OsStr::new("PATH")).then_some(value)) } else { self.variables.get(OsStr::new("PATH")) };
         let (search, folder) = (path.cloned(), self.folder.clone());
         match task::spawn_blocking(move || which::which_in(name, search, folder)).await.map_err(io::Error::from)? {
-            Ok(path) => Ok(Ok(Utf8PathBuf::try_from(path).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?)),
+            Ok(found) => Ok(Ok(Utf8PathBuf::try_from(found).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?)),
             Err(source) => Ok(Err(source)),
         }
     }
@@ -541,7 +545,7 @@ impl Environment {
         let Some(commit) = search_image(binary, rustc_commit).await? else { return Ok((None, None)) };
         let matches_commit = |described: &str| described.lines().any(|line| line.strip_prefix("commit-hash: ") == Some(commit.as_str()));
         let rustup = self.has_program("rustup").await?;
-        let current = match OptionFuture::from(self.has_program("rustc").await?.then(|| async { Invocation::new("rustc", ["-vV"]).run(self).await })).await.transpose() {
+        let current = match OptionFuture::from(self.has_program("rustc").await?.then_some(Invocation::new("rustc", ["-vV"]).run(self))).await.transpose() {
             Err(DerangError::Fault(Fault::Exit { .. })) if rustup => None,
             outcome => outcome?,
         };

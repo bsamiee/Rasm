@@ -496,8 +496,8 @@
                   pkgs.local.ruff
                   pkgs.local.ty
                   pkgs.local.blender-ext
-                  (lib.lowPrio pkgs.stdenv.cc)
-                ];
+                ]
+                ++ lib.optional isLinux (lib.lowPrio pkgs.stdenv.cc);
                 variables.HDF5_DIR = "@native@";
               };
 
