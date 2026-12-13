@@ -1,5 +1,6 @@
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
+using MathNet.Numerics.Distributions;
 using MathNet.Numerics.LinearAlgebra;
 using SuperLinq;
 
@@ -70,14 +71,35 @@ public sealed partial class HomogeneousGrid {
            from valid in Fault.Unless(shapes.Distinct() is [( >= 2, >= 2)], GeometryRule.Shape, shapes)
            select new HomogeneousGrid(components.Map(static component => component.Clone()).Strict());
 
-    internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v) {
-        (Matrix<double> rows, Matrix<double> columns) = (Basis(_components[0].RowCount, u), Basis(_components[0].ColumnCount, v));
-        return new(_components.Map(component => rows * component.TransposeAndMultiply(columns)).Strict());
-    }
+    internal HomogeneousGrid Bernstein(ParameterSpan u, ParameterSpan v)
+        => new(_components.Map(component => Bernstein(component, u, v)).Strict());
 
-    private static Matrix<double> Basis(int order, ParameterSpan span)
-        => Matrix<double>.Build.Dense(order, order, (row, power) => SpecialFunctions.Binomial(row, power) / SpecialFunctions.Binomial(order - 1, power))
-        * Matrix<double>.Build.Dense(order, order, (power, column) => (column - power) switch { < 0 => 0d, var rest => SpecialFunctions.Binomial(column, power) * double.Pow(span.Start, rest) * double.Pow(span.Length, power) });
+    private static Matrix<double> Bernstein(Matrix<double> power, ParameterSpan u, ParameterSpan v) {
+        (int rows, int columns) = (power.RowCount, power.ColumnCount);
+        double[] storage = power.ToColumnMajorArray();
+        Span<double> coefficients = storage;
+        for (int column = 0; column < columns; column++)
+            Convert(coefficients.Slice(column * rows, rows), 1, u);
+        for (int row = 0; row < rows; row++)
+            Convert(coefficients[row..], rows, v);
+        return Matrix<double>.Build.Dense(rows, columns, storage);
+
+        static void Convert(Span<double> line, int stride, ParameterSpan span) {
+            int last = line.Length - 1 - ((line.Length - 1) % stride);
+            // Horner multiplication by (1-t)*Start + t*End adds one Bernstein control at each step.
+            for (int first = last - stride; first >= 0; first -= stride) {
+                int degree = (last - first) / stride;
+                double constant = line[first];
+                line[first] = double.FusedMultiplyAdd(span.Start, line[first + stride], constant);
+                for (int k = 1; k < degree; k++) {
+                    int at = first + (k * stride);
+                    double ratio = k / (double)degree;
+                    line[at] = double.FusedMultiplyAdd(span.End * ratio, line[at], double.FusedMultiplyAdd(span.Start * (1d - ratio), line[at + stride], constant));
+                }
+                line[last] = double.FusedMultiplyAdd(span.End, line[last], constant);
+            }
+        }
+    }
 }
 
 public sealed record PolynomialPatch(HomogeneousGrid Power, ParameterSpan U, ParameterSpan V) {
@@ -109,8 +131,16 @@ public sealed partial class BezierVolume {
         return sum;
 
         static Span<double> Bernstein(Span<double> values, double at) {
-            for (int term = 0; term < values.Length; term++)
-                values[term] = SpecialFunctions.Binomial(values.Length - 1, term) * double.Pow(at, term) * double.Pow(1d - at, values.Length - 1 - term);
+            int degree = values.Length - 1;
+            bool interpolates = at is >= 0d and <= 1d;
+            double logAt = double.Log(double.Abs(at));
+            double logRest = at < 0d ? double.LogP1(-at) : double.Log(double.Abs(1d - at));
+            for (int term = 0; term <= degree; term++) {
+                int rest = degree - term;
+                values[term] = interpolates
+                    ? Binomial.PMF(at, degree, term)
+                    : double.CopySign(double.Exp(SpecialFunctions.BinomialLn(degree, term) + (term * logAt) + (rest * logRest)), int.IsEvenInteger(at < 0d ? term : rest) ? 1d : -1d);
+            }
             return values;
         }
     }

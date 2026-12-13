@@ -192,7 +192,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_readThenSwap = new(
         "TRZ1022",
         "Atom read before a separate write, read inside one transition",
-        "`{1}` supplies a stale snapshot to `{2}` on `{0}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction",
+        "`{1}` is read outside `{2}` on `{0}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,

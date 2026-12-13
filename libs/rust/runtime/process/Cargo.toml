@@ -21,13 +21,14 @@ bench   = false
 tokio                              = { workspace = true, public = true, features = ["io-util", "macros", "process", "time"] }
 process-wrap                       = { workspace = true, public = true }
 derive_more                        = { workspace = true, features = ["deref_mut"] }
+futures                            = { workspace = true }
+memchr                             = { workspace = true }
 thiserror                          = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 
 [target."cfg(unix)".dependencies]
 tokio      = { workspace = true, public = true, features = ["io-std", "net"] }
-futures    = { workspace = true }
 nix        = { workspace = true, features = ["event", "fs", "ioctl"] }
 rustix     = { workspace = true }
 socket2    = { workspace = true }

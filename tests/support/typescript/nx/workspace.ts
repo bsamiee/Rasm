@@ -164,7 +164,7 @@ class Workspace {
                 const children = kept && entry.isDirectory() ? leaves(path) : [];
                 return kept && entry.isFile() ? [relative(this.root, path)] : children;
             });
-        return new Set(leaves(this.root));
+        return new Set(omitted.has(this.root) ? [] : leaves(this.root));
     }
     committed(...tags: readonly string[]) {
         const git = (...args: readonly string[]) => execFileSync(...this.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Suite', GIT_AUTHOR_EMAIL: 'suite@example.com', GIT_COMMITTER_NAME: 'Suite', GIT_COMMITTER_EMAIL: 'suite@example.com' } }));

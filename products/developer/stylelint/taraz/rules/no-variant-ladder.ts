@@ -1,7 +1,7 @@
 import { calc } from '@csstools/css-calc';
 import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumber, isTokenNumeric, NumberType } from '@csstools/css-tokenizer';
-import { Array, BigDecimal, Effect, HashMap, HashSet, Match, Option, pipe, Record, Schema } from 'effect';
+import { Array, BigDecimal, Effect, HashMap, HashSet, Match, Option, pipe, Schema } from 'effect';
 import type { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -19,10 +19,10 @@ const INTERACTIVE_PSEUDOS = new Set([':hover', ':focus', ':focus-visible', ':foc
 const ORIGIN_PSEUDO_ELEMENTS = new Set(['::before', '::after', ':before', ':after', '::marker']);
 const BEM_NAME = /^[a-z][a-z0-9_-]*$/iu;
 const ASCII_UPPER = /[A-Z]/gu;
-const POSITION = {
-    ':nth-child': 'sibling-index()',
-    ':nth-last-child': 'calc(sibling-count() - sibling-index() + 1)',
-} as const;
+const POSITION = new Map([
+    [':nth-child', 'sibling-index()'],
+    [':nth-last-child', 'calc(sibling-count() - sibling-index() + 1)'],
+]);
 const TYPE_POSITION = new Set([':nth-of-type', ':nth-last-of-type']);
 const OPTIONS = {
     minRun: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
@@ -44,7 +44,7 @@ const selectVariant = Match.fn((node: selectorParser.Node, _includeNthOfType: bo
     }),
     Match.when(selectorParser.isPseudo, (pseudo, _node, includeNthOfType) => {
         const name = pseudo.value.toLowerCase();
-        const items = Record.has(POSITION, name) || (includeNthOfType && TYPE_POSITION.has(name)) ? Value.significant(Value.parse(pseudo.nodes.join(','))) : [];
+        const items = POSITION.has(name) || (includeNthOfType && TYPE_POSITION.has(name)) ? Value.significant(Value.parse(pseudo.nodes.join(','))) : [];
         const [only] = items;
         return items.length === 1 && only !== undefined && isTokenNode(only) && isTokenNumber(only.value) && only.value[4].type === NumberType.Integer && Number.isSafeInteger(only.value[4].value) && only.value[4].value > 0 ? Option.some({ wildcard: `${name}(*)`, variant: only.value[4].value }) : Option.none();
     }),
@@ -106,7 +106,7 @@ const REPORTS = {
                 const selector = ast.nodes[0];
                 const last = selector?.last;
                 const name = selectorParser.isPseudo(node) ? node.value.toLowerCase() : '';
-                const counter = Record.has(POSITION, name) && last !== undefined && compound.includes(last) && compound.every((part) => !selectorParser.isPseudoElement(part) || ORIGIN_PSEUDO_ELEMENTS.has(part.value.toLowerCase())) ? POSITION[name] : undefined;
+                const counter = last !== undefined && compound.includes(last) && compound.every((part) => !selectorParser.isPseudoElement(part) || ORIGIN_PSEUDO_ELEMENTS.has(part.value.toLowerCase())) ? POSITION.get(name) : undefined;
                 return typeof variant === 'number' && node.parent === selector
                     ? Sheet.declarations(rule)
                           .values()
@@ -129,22 +129,27 @@ const REPORTS = {
                 const count = new Set(assignments.values().map(({ index }) => index)).size;
                 const [first] = assignments;
                 const { counter } = first ?? {};
-                const differs = HashSet.size(HashSet.fromIterable(assignments.values().map(({ sample, value }) => (Option.isSome(sample) ? sample.value : value)))) > 1;
-                return count < minRun || first === undefined || !differs
-                    ? []
-                    : counter !== undefined &&
-                        count === assignments.length &&
-                        assignments.every((entry) => entry.counter === counter) &&
-                        Option.exists(
-                            Option.all(assignments.map(({ sample, index }) => Option.map(sample, (numeric) => ({ ...numeric, index })))),
-                            ([start, next, ...rest]) =>
-                                start !== undefined &&
-                                next !== undefined &&
-                                next.unit === start.unit &&
-                                rest.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(BigDecimal.multiply(BigDecimal.subtract(value, start.value), step(next.index, start.index)), BigDecimal.multiply(BigDecimal.subtract(next.value, start.value), step(index, start.index)))),
-                        )
-                      ? [{ node: first.rule, message: 'siblingIndex' as const, args: [count, first.property, family, counter] as const }]
-                      : [{ node: first.rule, message: 'indexedHooks' as const, args: [count, first.property, family] as const }];
+                const differs = count >= minRun && HashSet.size(HashSet.fromIterable(assignments.values().map(({ sample, value }) => (Option.isSome(sample) ? sample.value : value)))) > 1;
+                const affine =
+                    differs &&
+                    counter !== undefined &&
+                    count === assignments.length &&
+                    assignments.every((entry) => entry.counter === counter) &&
+                    Option.exists(
+                        Option.all(assignments.map(({ sample, index }) => Option.map(sample, (numeric) => ({ ...numeric, index })))),
+                        ([start, next, ...rest]) =>
+                            start !== undefined &&
+                            next !== undefined &&
+                            next.unit === start.unit &&
+                            rest.every(({ unit, value, index }) => unit === start.unit && BigDecimal.equals(BigDecimal.multiply(BigDecimal.subtract(value, start.value), step(next.index, start.index)), BigDecimal.multiply(BigDecimal.subtract(next.value, start.value), step(index, start.index)))),
+                    );
+                return first !== undefined && differs
+                    ? [
+                          affine
+                              ? { node: first.rule, message: 'siblingIndex' as const, args: [count, first.property, family, counter] as const }
+                              : { node: first.rule, message: 'indexedHooks' as const, args: [count, first.property, family] as const },
+                      ]
+                    : [];
             }),
 };
 

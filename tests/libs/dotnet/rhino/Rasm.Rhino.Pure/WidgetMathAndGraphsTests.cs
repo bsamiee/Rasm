@@ -16,6 +16,22 @@ namespace Rasm.Rhino.Pure.Tests;
 
 public sealed class WidgetMathAndGraphsTests {
 
+    // --- [DISPLAY_BUFFER]
+
+    [Fact]
+    public void DisplayPoolCommitsFilledRowsAndClearsAbandonedStorage() {
+        using Pool<double> values = new(default);
+        Assert.Equal(0u, values.Add(4d));
+        Assert.Throws<InvalidOperationException>(() => values.Add(2, static (sample, target) => {
+            target[0] = sample;
+            throw new InvalidOperationException();
+        }, 7d));
+
+        values.Reserve(2);
+        values.Add(2, static (sample, target) => target[0] = sample, 3d);
+        Assert.Equal([4d, 0d, 0d, 3d, 0d], values.Rows.ToArray());
+    }
+
     // --- [NUMBER_SCALE_AND_RANGE]
 
     [Fact]

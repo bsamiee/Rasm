@@ -222,7 +222,14 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     }
 
     static mismatches(lexer: Lexer, syntax: string, nodes: readonly ComponentValue[]): boolean {
-        return syntax !== '*' && nodes.every((node) => !isSimpleBlockNode(node) && (!isFunctionNode(node) || Option.isSome(Value.color(node)))) && Result.try(() => lexer.match(syntax, stringify([[...nodes]])).error).pipe(Result.map((error) => error?.name === 'SyntaxMatchError' && 'rawMessage' in error && error.rawMessage === 'Mismatch'), Result.getOrElse(() => false));
+        return (
+            syntax !== '*' &&
+            nodes.every((node) => !isSimpleBlockNode(node) && (!isFunctionNode(node) || Option.isSome(Value.color(node)))) &&
+            Result.try(() => lexer.match(syntax, stringify([[...nodes]])).error).pipe(
+                Result.map((error) => error?.name === 'SyntaxMatchError' && 'rawMessage' in error && error.rawMessage === 'Mismatch'),
+                Result.getOrElse(() => false),
+            )
+        );
     }
 
     // --- [POSITIONS]
@@ -252,7 +259,12 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     fix(...edits: readonly (ReturnType<typeof Value.span> & { readonly text: string })[]): () => void {
         return () => {
             const next = edits.reduceRight((source, { start, end, text }) => {
-                const shift = Number.sumAll(this.#shifts.entries().filter(([offset]) => offset <= start).map(([, length]) => length));
+                const shift = Number.sumAll(
+                    this.#shifts
+                        .entries()
+                        .filter(([offset]) => offset <= start)
+                        .map(([, length]) => length),
+                );
                 return `${source.slice(0, start + shift)}${text}${source.slice(end + shift)}`;
             }, Value.#source(this.node));
             edits.forEach(({ start, end, text }) => this.#shifts.set(end, text.length - (end - start)));

@@ -110,9 +110,9 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
                let window = Window
                from extent in IO.lift(PixelExtent.Validated(window.Width, window.Height))
                from pixels in use(() => bitmap.Clone(new Rectangle(window.X + Frame.Pad.Width, window.Y + Frame.Pad.Height, window.Width, window.Height), PixelFormat.Format32bppArgb))
-               from data in use(IO.lift(() => pixels.LockBits(new(0, 0, pixels.Width, pixels.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb)),
-                   locked => IO.lift(() => pixels.UnlockBits(locked)))
-               from read in IO.lift(() => PixelFrame.From(data.Scan0, data.Stride, window.Location, extent, Frame.Frame, PixelLayout.Bgra32))
+               from read in use(IO.lift(() => pixels.LockBits(new(0, 0, pixels.Width, pixels.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb)),
+                       locked => IO.lift(() => pixels.UnlockBits(locked)))
+                   .Bind(data => IO.lift(() => PixelFrame.From(data.Scan0, data.Stride, window.Location, extent, Frame.Frame, PixelLayout.Bgra32))).Bracket()
                select (read, Option<ColorEncoding>.None)).Bracket()
             : Linear.Map(static frame => (frame, Some(ChainScene.Working)));
 

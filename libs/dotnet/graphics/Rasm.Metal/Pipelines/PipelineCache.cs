@@ -551,12 +551,9 @@ internal static class ShaderCalls {
                         ]),
             depthMeters: static (_, depth) => Kernel(new PixelKernel<Depth_meters>(new Depth_meters { meters = depth.Meters }), [depth.Distances]),
             unitNormals: static (_, normals) => new Work.Kernel(Parameters.NoArguments.Called(Named(normals)), [normals.Sums]),
-            referenceScene: static (_, scene) => scene.Highlights switch {
-                var highlights => Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting)) {
-                    Taps = 1L + (2L * highlights.Count),
-                    Tables = [PixelTable.Row([.. highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])],
-                }, []),
-            },
+            referenceScene: static (_, scene) =>
+                from table in PixelTable.Row([.. scene.Highlights.Bind(static highlight => Seq(new Vector4(highlight.Center, highlight.Sharpness, highlight.Intensity), new Vector4(highlight.Color, 0f))), Vector4.Zero])
+                select (Work)Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting)) { Taps = table.Width, Tables = [table] }, []),
             flare: static (owner, flare) =>
                 from visible in Visible(flare, owner.Extent)
                 select (Work)Kernel(
@@ -672,9 +669,9 @@ internal static class ShaderCalls {
                 select (Work)Kernel(new PixelKernel<Bolt_field>(new Bolt_field { frame = bolt.Frame }), [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], paths)]),
             glitchOffsets: static (_, offsets) => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
             glitchCorruption: static (_, corruption) => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
-            videoSync: static (_, sync) => Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) {
-                Taps = sync.JitterTaps.Length, Tables = [PixelTable.Row([.. sync.JitterTaps.Select(static tap => new Vector4((float)tap, 0f, 0f, 0f))])],
-            }, []))
+            videoSync: static (_, sync) =>
+                from table in PixelTable.Row(sync.JitterTaps.IsDefault ? [] : [.. sync.JitterTaps.Select(static tap => new Vector4((float)tap, 0f, 0f, 0f))])
+                select (Work)Kernel(new PixelKernel<Video_sync>(ParameterMaps.Map(sync)) { Taps = table.Width, Tables = [table] }, []))
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 
     internal static KernelDispatch NormalDispatch(ProceduralField.Normals normals)
@@ -682,29 +679,25 @@ internal static class ShaderCalls {
 
     private static Fin<Work> Particled(ProceduralField.Particles particles, PixelExtent extent) {
         Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> lattices = particles.Lattices(extent);
-        return PixelExtent.Validated(int.CreateSaturating(lattices.Sum(static held => (double)held.Window.Z * held.Window.W)), ((extent.Height - 1) / ProceduralField.Particles.Band) + 1).Map<Work>(motes => {
-            PixelTable lattice = PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan());
-            Particle_layer parameters = new() {
-                wind = particles.Wind.Parameters, glint = s_glint, cells = Celled(particles.Cells) with { disc = particles.Aperture.Parameters }, seed = particles.Seed.Parameters,
-                velocity = particles.Velocity, time = (float)particles.Time, shutter = (float)particles.Shutter, depth = particles.Depth, focal = (float)particles.Focal, defocus = particles.Defocus,
-                turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution, radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
-                incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
-                band = ProceduralField.Particles.Band, covering = particles.Covering.Flag,
-                colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
-            };
-            return Kernel(
-                new PixelKernel<Particle_layer>(parameters) {
-                    Taps = (long)motes.Width * (particles.Nodes.Count + 1), Tables = [lattice, PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))]), s_quadrature],
-                },
-                [
-                    new PixelPass.Sorted(
-                    new PixelPass.Kernel(
-                        new PixelKernel<Dust_field>(new Dust_field { particles = parameters, width = (uint)extent.Width, height = (uint)extent.Height }) { Taps = lattices.Count, Tables = [lattice] }, [],
-                        motes),
-                    s_descending),
-                Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
-                ]);
-        });
+        return from motes in PixelExtent.Validated(int.CreateSaturating(lattices.Sum(static held => (double)held.Window.Z * held.Window.W)), ((extent.Height - 1) / ProceduralField.Particles.Band) + 1)
+               from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
+               from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
+               let parameters = new Particle_layer {
+                   wind = particles.Wind.Parameters, glint = s_glint, cells = Celled(particles.Cells) with { disc = particles.Aperture.Parameters }, seed = particles.Seed.Parameters,
+                   velocity = particles.Velocity, time = (float)particles.Time, shutter = (float)particles.Shutter, depth = particles.Depth, focal = (float)particles.Focal, defocus = particles.Defocus,
+                   turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution, radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
+                   incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
+                   band = ProceduralField.Particles.Band, covering = particles.Covering.Flag,
+                   colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
+               }
+               select (Work)Kernel(
+                   new PixelKernel<Particle_layer>(parameters) { Taps = (long)motes.Width * (nodes.Width + 1), Tables = [lattice, nodes, s_quadrature] },
+                   [
+                       new PixelPass.Sorted(new PixelPass.Kernel(
+                           new PixelKernel<Dust_field>(new Dust_field { particles = parameters, width = (uint)extent.Width, height = (uint)extent.Height }) { Taps = lattices.Count, Tables = [lattice] }, [],
+                           motes), s_descending),
+                       Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
+                   ]);
     }
 
     private static Fin<PixelPass> Visible(ProceduralField.Flare flare, PixelExtent extent)
@@ -742,7 +735,7 @@ internal static class ShaderCalls {
     private static readonly PixelExtent s_rampBlocks = PixelExtent.Validated(8, 8).ThrowIfFail();
     private static readonly PixelPass s_seen =
         PixelFrame.Row([new Vector4(1f, 0f, 0f, 1f)]).Map(static PixelPass (row) => new PixelPass.Data(new ImageSource.Frame(row))).ThrowIfFail();
-    private static readonly PixelTable s_quadrature = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]);
+    private static readonly PixelTable s_quadrature = PixelTable.Row([.. Iris.Quadrature.Select(static node => new Vector4(node, 0f, 0f))]).ThrowIfFail();
     private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
     private static readonly rasm_metal_iris_parameters s_disc = Iris.Create(3, 0d, 1d, 0d, 1d).Parameters;
     private static readonly rasm_metal_noise_source_parameters s_glint =

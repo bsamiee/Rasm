@@ -167,25 +167,19 @@ enum AnalyzerError: CustomNSError, LocalizedError {
         return [bridged.localizedDescription, bridged.userInfo[NSDebugDescriptionErrorKey] as? String].compactMap(\.self).joined(separator: " ")
     }
 
-    static func catching<Value>(as reason: (any Error) -> Self, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        do { return try body() } catch { throw reason(error) }
-    }
+    static func catching<Value>(as reason: (any Error) -> Self, _ body: () throws(any Error) -> Value) throws(Self) -> Value { do { return try body() } catch { throw reason(error) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CocoaError {
-    init(bridging error: any Error) { self = error as? CocoaError ?? .init(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error as NSError]) }
-}
+extension CocoaError { init(bridging error: any Error) { self = error as? Self ?? .init(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error as NSError]) } }
 
-extension DecodingError {
-    init(bridging error: any Error) { self = error as? DecodingError ?? .dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "", underlyingError: error)) }
-}
+extension DecodingError { init(bridging error: any Error) { self = error as? DecodingError ?? .dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "", underlyingError: error)) } }
 
 func exists(_ path: FilePath) -> Bool { FileManager.default.fileExists(atPath: path.string) }
 
 func read(_ path: FilePath) throws(AnalyzerError) -> Data {
-    try AnalyzerError.catching(as: { error in .unreadable(.file(path), CocoaError(bridging: error)) }) { try Data(contentsOf: URL(filePath: path.string)) }
+    try AnalyzerError.catching(as: { error in .unreadable(.file(path), CocoaError(bridging: error)) }, { try Data(contentsOf: URL(filePath: path.string)) })
 }
 
 func joined(_ base: FilePath, _ relative: String) -> FilePath {

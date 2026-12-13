@@ -19,7 +19,7 @@ private protocol RecognitionRequest: ImageProcessingRequest {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public enum VisionRecognizer {
+public enum VisionRecognizer: Sendable {
     public static func recognizeDocuments(in image: CGImage, options: RecognitionOptions<DocumentRecognitionParameters>) async throws(VisionRecognitionError) -> RecognizedDocument {
         try await RecognizeDocumentsRequest.recognize(image, options: options)
     }

@@ -26,6 +26,21 @@ public sealed class PixelsWarpingProceduralTests {
     public void PixelTableRejectsDefaultAndEmptyStorage() {
         _ = Expect.FailedReason(PixelTable.Validated(default, 1), ImagingReason.Miscounted);
         _ = Expect.FailedReason(PixelTable.Validated([], 1), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(PixelTable.Row([]), ImagingReason.Miscounted);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void PixelTableRejectsWidthsThatCannotDescribeItsStorage(int width)
+        => _ = Expect.FailedReason(PixelTable.Validated([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
+
+    [Fact]
+    public void PixelTableRowKeepsTexelsInInputOrder() {
+        PixelTable row = PixelTable.Row([Vector4.UnitW, Vector4.One]).ThrowIfFail();
+        Assert.Equal(2, row.Width);
+        Assert.Equal([Vector4.UnitW, Vector4.One], row.Texels);
     }
 
     [Fact]

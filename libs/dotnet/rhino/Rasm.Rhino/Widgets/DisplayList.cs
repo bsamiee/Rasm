@@ -62,7 +62,7 @@ internal sealed class Pool<T>(rasm_rhino_display_pool kind) : Pool where T : unm
         return range;
     }
 
-    public void Add<TState>(int count, TState state, Action<TState, Span<T>> write) {
+    public void Add<TState>(int count, Action<TState, Span<T>> write, TState state) {
         Span<T> target = _rows.GetSpan(count)[..count];
         target.Clear();
         write(state, target);

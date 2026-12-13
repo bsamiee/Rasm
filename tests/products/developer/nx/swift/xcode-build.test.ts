@@ -21,7 +21,6 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) =>
 describe('live SwiftPM build and workspace scheme test execution', () => {
     test('writes each declared output of build where swift build puts the product, checking a pure Swift package by that build', async ({ graph, fileWorkspace }) => {
         const before = fileWorkspace.files('tmp', '.cache/swiftpm/packages/signer/.build');
-        expect(before.has(join('node_modules', '@rasm', 'nx-swift', 'package.json'))).toBe(false);
 
         const { success } = await fileWorkspace.execute(run, { graph, project: 'Signer', target: 'build' });
 
@@ -31,6 +30,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
             success,
             declared: declared.length,
             missing: declared.filter((output) => !existsSync(join(fileWorkspace.root, output))),
+            linkedManifest: before.has(join('node_modules', '@rasm', 'nx-swift', 'package.json')),
             files: fileWorkspace.files('tmp', '.cache/swiftpm/packages/signer/.build'),
             check: {
                 cache: graph.nodes['Signer']?.data.targets?.['check']?.cache,
@@ -40,6 +40,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
             success: true,
             declared: 1,
             missing: [],
+            linkedManifest: false,
             files: before,
             check: {
                 cache: true,

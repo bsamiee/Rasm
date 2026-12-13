@@ -24,5 +24,6 @@ struct Tool {
 }
 ```
 
+- Shape predicates such as `Value::is_array` may inspect arbitrary JSON without extracting an untyped field
 - Test targets stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix

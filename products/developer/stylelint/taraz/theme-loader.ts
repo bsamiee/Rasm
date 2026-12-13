@@ -13,7 +13,7 @@ const themeReference = (file: string, render: (file: string) => Promise<string>)
             const from = result.opts.from ?? file;
             return render(from).then((css) => {
                 ast.append(parse(css, { from }));
-                return undefined;
+                return;
             });
         },
     },

@@ -107,6 +107,15 @@ testRule({
             endColumn: 50,
         },
         {
+            description: 'a CSS-wide keyword cannot be a syntax alternative',
+            code: '@property --gap { syntax: "inherit | <length>"; }',
+            message: `Invalid @property "--gap" syntax "inherit | <length>" (${RULE_NAME})`,
+            line: 1,
+            column: 27,
+            endLine: 1,
+            endColumn: 47,
+        },
+        {
             description: 'typed initial value must match the registered syntax',
             code: '@property --gap { syntax: "<length>"; initial-value: red; }',
             message: `Initial value of @property "--gap" does not match "<length>" (${RULE_NAME})`,

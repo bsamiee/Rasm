@@ -109,7 +109,7 @@ internal sealed class Declarations<T>(T state, UnitsAndTolerances tolerances, bo
 
     private uint Property(string caption, Measure measure, Action<T, Span<double>> read, Func<T, ReadOnlySpan<double>, Fin<T>> set) {
         uint first = declared(measure);
-        values.Add(measure.Components.Count, state, read);
+        values.Add(measure.Components.Count, read, state);
         _properties.Add((caption, measure, (int)first, read, set));
         return first;
     }

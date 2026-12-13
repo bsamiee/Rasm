@@ -17,6 +17,32 @@ namespace Rasm.Metal.Tests;
 [OSCondition(OperatingSystems.OSX)]
 public sealed class SortingAndReductionsTests {
 
+    // --- [TENSOR_ORDER]
+
+    [TestMethod]
+    public void CompiledTensorOrderMapsAPermutationToDeclaredSlots() {
+        using MPSGraph graph = MPSGraph.Create();
+        using MPSGraphTensor first = graph.Placeholder([1], MPSDataType.Float32, name: null);
+        using MPSGraphTensor second = graph.Placeholder([2], MPSDataType.Float32, name: null);
+        using MPSGraphTensor third = graph.Placeholder([3], MPSDataType.Float32, name: null);
+
+        Assert.AreSequenceEqual([2, 0, 1], GraphCache.Ordered([third, first, second], [first, second, third]).IfNone([]));
+    }
+
+    [TestMethod]
+    public void CompiledTensorOrderRejectsRepeatedMissingAndUndeclaredHandles() {
+        using MPSGraph graph = MPSGraph.Create();
+        using MPSGraphTensor first = graph.Placeholder([1], MPSDataType.Float32, name: null);
+        using MPSGraphTensor second = graph.Placeholder([2], MPSDataType.Float32, name: null);
+        using MPSGraphTensor third = graph.Placeholder([3], MPSDataType.Float32, name: null);
+
+        Assert.IsTrue(GraphCache.Ordered([first, first], [first, second]).IsNone);
+        Assert.IsTrue(GraphCache.Ordered([first, second], [first, first]).IsNone);
+        Assert.IsTrue(GraphCache.Ordered([first, third], [first, second]).IsNone);
+        Assert.IsTrue(GraphCache.Ordered([first], [first, second]).IsNone);
+        Assert.IsTrue(GraphCache.Ordered(null, [first, second]).IsNone);
+    }
+
     // --- [SORTING]
 
     [TestMethod]

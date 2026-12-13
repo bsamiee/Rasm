@@ -525,8 +525,9 @@ where
     let near = |left: &Minimum, right: &Minimum| {
         izip!(left.point.iter(), right.point.iter(), space.values()).all(|(first, second, bounds)| (first - second).abs() <= resolution * (bounds.last - bounds.start))
     };
-    let distinct = solved.into_iter().sorted_by(|left, right| left.cost.total_cmp(&right.cost)).fold(Vec::<Minimum>::new(), |kept, solution| {
-        if kept.iter().any(|held| near(held, &solution)) { kept } else { iter::chain(kept, [solution]).collect() }
+    let distinct = solved.into_iter().sorted_by(|left, right| left.cost.total_cmp(&right.cost)).fold(Vec::<Minimum>::new(), |mut kept, solution| {
+        kept.extend(Some(solution).filter(|candidate| !kept.iter().any(|held| near(held, candidate))));
+        kept
     });
     match NEVec::try_from_vec(distinct) {
         Some(distinct) => Ok((distinct, failed)),

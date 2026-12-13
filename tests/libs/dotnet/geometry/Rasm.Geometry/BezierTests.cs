@@ -203,13 +203,13 @@ public sealed class BezierTests {
     [Fact]
     public void HighDegreePatchPreservesTheBlossomOfAnEvenMonomialAcrossZero() {
         const int Degree = 1100;
-        Matrix<double> power = Matrix<double>.Build.Dense(Degree + 1, 2, (row, column) => row == Degree && column == 1 ? 1d : 0d);
+        Matrix<double> power = Matrix<double>.Build.Dense(Degree + 1, 2, static (row, column) => (row, column) is (Degree, 1) ? 1d : 0d);
         HomogeneousGrid grid = HomogeneousGrid.Validated(power, power, power, power).ThrowIfFail();
         HomogeneousGrid net = new PolynomialPatch(grid, ParameterSpan.Validated(-1d, 1d).ThrowIfFail(), ParameterSpan.Validated(-2d, 3d).ThrowIfFail()).Net;
         Matrix<double> x = net.X;
 
         Assert.All(Enumerable.Range(0, Degree + 1), row => {
-            double sign = (row & 1) == 0 ? 1d : -1d;
+            double sign = int.IsEvenInteger(row) ? 1d : -1d;
             Assert.Equal(-2d * sign, x[row, 0], 1e-12);
             Assert.Equal(3d * sign, x[row, 1], 1e-12);
         });

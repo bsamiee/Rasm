@@ -89,9 +89,16 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
             const name = definitions.get(owner)?.signature.getName();
             const start = Array.fromNullishOr(name === undefined ? undefined : entries.get(name));
             return new Set(
-                graph.pipe(Graph.dfs({ start, direction: 'incoming' }), Graph.indices, Iterator.from)
+                graph
+                    .pipe(Graph.dfs({ start, direction: 'incoming' }), Graph.indices, Iterator.from)
                     .flatMap((callee) => Graph.incomingEdges(graph, callee))
-                    .flatMap((edge) => graph.pipe(Graph.getEdge(edge), Option.map(({ data }) => data), Option.getOrElse(Array.empty))),
+                    .flatMap((edge) =>
+                        graph.pipe(
+                            Graph.getEdge(edge),
+                            Option.map(({ data }) => data),
+                            Option.getOrElse(Array.empty),
+                        ),
+                    ),
             );
         });
         const mismatch = (syntax: string, value: readonly ComponentValue[]): boolean => Value.significant(value).length > 0 && Option.exists(lexer, (grammar) => Value.mismatches(grammar, syntax, value) && grammar.matchProperty('all', stringify([[...value]])).error !== null);

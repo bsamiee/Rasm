@@ -1,6 +1,6 @@
 # [SINGLE_IMPL_TRAIT]
 
-Reports crate-private traits with one implementor.
+Reports crate-private safe traits with one implementor.
 
 ## [01]-[REASON]
 

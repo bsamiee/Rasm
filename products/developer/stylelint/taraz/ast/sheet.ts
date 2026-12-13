@@ -30,9 +30,10 @@ class Registry extends Data.Class<{
 
     static of(declarations: readonly Declaration[], atRules: readonly AtRule[]): Registry {
         const registered = new Map(
-            atRules.values().filter(Sheet.at('property')).flatMap((property) =>
-                Option.toArray(Sheet.registration(property)).flatMap(({ names, syntax }) => names.map((name) => [name, syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*'] as const)),
-            ),
+            atRules
+                .values()
+                .filter(Sheet.at('property'))
+                .flatMap((property) => Option.toArray(Sheet.registration(property)).flatMap(({ names, syntax }) => names.map((name) => [name, syntax !== undefined && syntax.text.length > 0 && syntax.text !== '*'] as const))),
         );
         const order = atRules
             .filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined && Sheet.ancestors(atRule).every((ancestor) => ancestor.type === 'root' || (Sheet.at('layer')(ancestor) && ancestor.params.length > 0)))

@@ -1,6 +1,6 @@
 # [REDUNDANT_OPTION_FLAG]
 
-Reports `bool` fields that every construction sets from whether an `Option` field is `Some`.
+Reports private `bool` fields that every construction sets from whether an `Option` field is `Some`.
 
 ## [01]-[REASON]
 
@@ -22,4 +22,5 @@ struct Lookup {
 ```
 
 - Readers call `value.is_some()` or match `value`
+- Records with a serialization contract, explicit representation, or `Default` implementation stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix

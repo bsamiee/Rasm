@@ -1,16 +1,16 @@
-#![feature(error_reporter, integer_casts, try_blocks_heterogeneous)]
+#![feature(error_reporter, integer_casts, iter_map_windows, try_blocks_heterogeneous)]
 #![cfg_attr(unix, feature(exit_status_error))]
 
 #[cfg(windows)]
 use core::ffi::c_void;
-use core::mem;
 #[cfg(windows)]
 use core::mem::ManuallyDrop;
 use core::num::NonZero;
 use core::pin::pin;
 use core::time::Duration;
+use core::iter;
 #[cfg(windows)]
-use core::{iter, ptr, slice};
+use core::{ptr, slice};
 use std::error::Report;
 use std::ffi::OsString;
 use std::io;
@@ -38,6 +38,7 @@ use futures::FutureExt as _;
 #[cfg(unix)]
 use futures::future::maybe_done;
 use futures::{TryStreamExt as _, stream};
+use memchr::memchr_iter;
 #[cfg(unix)]
 use nix::fcntl::{self, OFlag};
 #[cfg(target_vendor = "apple")]
@@ -279,22 +280,39 @@ pub async fn lines<R>(reader: R, limit: u64, mut each: impl FnMut(&str))
 where R: AsyncRead + Unpin {
     let budget = limit.saturating_cast::<usize>();
     let kept = budget.checked_sub(1).map_or(0, |last| last.saturating_add(char::MAX_LEN_UTF8));
-    stream::try_unfold(Some((BufReader::new(reader), Vec::new())), async |held| match held {
-        None => Ok::<_, io::Error>(None),
-        Some((mut buffered, mut line)) => match buffered.fill_buf().await? {
-            [] => Ok(Some((Some(line), None))),
-            chunk => {
-                let (taken, ended) = chunk.iter().position(|byte| *byte == b'\n').map_or((chunk.len(), false), |index| (index + 1, true));
-                line.extend_from_slice(&chunk[..taken.min(kept.saturating_sub(line.len()))]);
-                buffered.consume(taken);
-                Ok(Some((ended.then(|| mem::take(&mut line)), Some((buffered, line)))))
+    let emit = move |bytes: &[u8]| {
+        let bounded = &bytes[..bytes.len().min(kept)];
+        (!bounded.is_empty()).then(|| {
+            let text = String::from_utf8_lossy(bounded.strip_suffix(b"\n").map_or(bounded, |text| text.strip_suffix(b"\r").unwrap_or(text)));
+            each(text.split_at(text.floor_char_boundary(budget)).0);
+        });
+    };
+    stream::try_unfold((BufReader::new(reader), Vec::new(), emit), async |(mut buffered, mut line, mut emit)| {
+        let chunk = buffered.fill_buf().await?;
+        let consumed = chunk.len();
+        match chunk {
+            [] => {
+                emit(&line);
+                Ok::<_, io::Error>(None)
             }
-        },
-    })
-    .try_filter_map(async |line| Ok(line.filter(|bytes| !bytes.is_empty())))
-    .map_ok(|line| {
-        let text = String::from_utf8_lossy(line.strip_suffix(b"\n").map_or(line.as_slice(), |text| text.strip_suffix(b"\r").unwrap_or(text)));
-        each(text.split_at(text.floor_char_boundary(budget)).0);
+            _ => {
+                iter::chain([0], memchr_iter(b'\n', chunk).map(|newline| newline + 1))
+                    .chain([consumed])
+                    .map_windows(|&[start, end]| &chunk[start..end])
+                    .for_each(|part| match (line.is_empty(), part.last()) {
+                        (true, Some(b'\n')) => emit(part),
+                        (_, ending) => {
+                            line.extend_from_slice(&part[..part.len().min(kept.saturating_sub(line.len()))]);
+                            (ending == Some(&b'\n')).then(|| {
+                                emit(&line);
+                                line.clear();
+                            });
+                        }
+                    });
+                buffered.consume(consumed);
+                Ok(Some(((), (buffered, line, emit))))
+            }
+        }
     })
     .try_collect::<()>()
     .await

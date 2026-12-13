@@ -1,4 +1,4 @@
-import { isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
+import { isTokenIdent, isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
 import { Array, Data, Match, Option, Predicate, pipe, Result, Schema } from 'effect';
 import { type Node, Rule } from 'postcss';
@@ -6,36 +6,31 @@ import selectorParser from 'postcss-selector-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SHADOW_HINT = /:(?:host(?:-context)?|:slotted)/iu;
+const SHADOW_HINT = /:(?:host(?:-context)?|:slotted)|\\/iu;
 const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const isDirection = Schema.is(Schema.Literals(['ltr', 'rtl']));
 
-class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Option<selectorParser.Root>; readonly resolved: Option.Option<selectorParser.Root> }> {
+class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string; readonly ast: Option.Option<selectorParser.Root> }> {
     // --- [PARSING]
 
     static readonly #parser = selectorParser();
-    static readonly #held = new WeakMap<Rule, Map<string, Selector>>();
+    static readonly #held = new WeakMap<Rule, Selector>();
+
+    #resolution?: { readonly parent: Option.Option<selectorParser.Root> | undefined; readonly ast: Option.Option<selectorParser.Root> };
 
     static of(rule: Rule): Selector {
-        return Selector.#held
-            .getOrInsertComputed(rule, () => new Map())
-            .getOrInsertComputed(Selector.#lineage(rule), () =>
-                pipe(
-                    Result.getSuccess(Result.try(() => Selector.#parser.astSync(rule.selector))),
-                    (ast) =>
-                        new Selector({
-                            rule,
-                            ast,
-                            resolved: Option.match(Selector.#parent(rule), {
-                                onNone: () => ast,
-                                onSome: (parent) => Option.flatMap(Option.all([ast, Selector.of(parent).resolved]), ([own, outer]) => Result.getSuccess(Result.try(() => resolveNestedSelector(own, outer)))),
-                            }),
-                        }),
-                ),
-            );
+        const { selector } = rule.raws;
+        const source = selector?.value === rule.selector ? selector.raw : rule.selector;
+        const held = Selector.#held.get(rule);
+        return held?.source === source
+            ? held
+            : pipe(new Selector({ rule, source, ast: Result.getSuccess(Result.try(() => Selector.#parser.astSync(source))) }), (parsed) => {
+                  Selector.#held.set(rule, parsed);
+                  return parsed;
+              });
     }
 
     static parse(rule: Rule): Option.Option<selectorParser.Root> {
@@ -50,14 +45,29 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
         return Option.flatMap(Option.fromNullishOr(node.parent), (parent) => (parent instanceof Rule ? Option.some(parent) : Selector.#parent(parent)));
     }
 
-    static #lineage(rule: Rule): string {
-        return Option.match(Selector.#parent(rule), { onNone: () => rule.selector, onSome: (parent) => `${Selector.#lineage(parent)}{${rule.selector}` });
+    get resolved(): Option.Option<selectorParser.Root> {
+        const parent = Option.map(Selector.#parent(this.rule), Selector.resolve).pipe(Option.getOrUndefined);
+        const held = this.#resolution;
+        return held !== undefined && held.parent === parent
+            ? held.ast
+            : pipe(parent === undefined ? this.ast : Option.flatMap(Option.all([this.ast, parent]), ([own, outer]) => Result.getSuccess(Result.try(() => resolveNestedSelector(own, outer)))), (ast) => {
+                  this.#resolution = { parent, ast };
+                  return ast;
+              });
     }
 
     // --- [NODES]
 
+    static readonly #nodes = new WeakMap<selectorParser.Root, readonly selectorParser.Node[]>();
+
     static nodes(ast: selectorParser.Root): readonly selectorParser.Node[] {
-        return Selector.#flatten(ast.nodes);
+        return Selector.#nodes.getOrInsertComputed(ast, (root) => Selector.#flatten(root.nodes));
+    }
+
+    static pseudoName({ value }: selectorParser.Pseudo): string {
+        const colons = value.startsWith('::') ? 2 : 1;
+        const [name] = value.includes('\\') ? tokenize({ css: value.slice(colons) }) : [];
+        return isTokenIdent(name) ? `${value.slice(0, colons)}${name[4].value.toLowerCase()}` : value.toLowerCase();
     }
 
     static compound(node: selectorParser.Node): readonly selectorParser.Node[] {
@@ -176,7 +186,7 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
     }
 
     static isShadow(rule: Rule): boolean {
-        return SHADOW_HINT.test(rule.selector) && Selector.of(rule).pseudos.some((pseudo) => SHADOW_PSEUDOS.has(pseudo.value.toLowerCase()));
+        return SHADOW_HINT.test(rule.selector) && Selector.pseudos(rule).some((pseudo) => SHADOW_PSEUDOS.has(Selector.pseudoName(pseudo)));
     }
 }
 

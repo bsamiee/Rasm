@@ -20,5 +20,6 @@ struct Walker {
 }
 ```
 
-- Structs drop the lifetime the reference needed
+- Copy the field when its size and alignment fit the reference's storage and the struct uses Rust's default representation
+- Remove a lifetime parameter once its last reference goes
 - Diagnostics state the rewrite in their help, with no automatic fix

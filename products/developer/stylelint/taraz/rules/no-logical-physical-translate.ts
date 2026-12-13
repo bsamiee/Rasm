@@ -72,24 +72,31 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
         rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()`,
     },
     options: {},
-    check: ({ result, sheet }) => {
+    check: ({ root, result, sheet }) => {
         const directed = [...new Set([...result.stylelint.referenceRoots.map(Sheet.index), sheet])].flatMap(({ rules }) =>
             rules
                 .filter((rule) => Option.isSome(Selector.direction(rule)))
                 .flatMap((rule) => {
+                    const ancestors = Sheet.ancestors(rule);
+                    const parent = ancestors.find((node) => node.type === 'rule');
+                    const refinesDirection = Option.exists(Selector.parse(rule), ({ nodes }) =>
+                        nodes.every(({ nodes: parts }) =>
+                            parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && part.value.toLowerCase() === ':dir'),
+                        ),
+                    );
                     const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
-                    return declarations.length === 0
-                        ? []
+                    const families = refinesDirection && parent !== undefined
+                        ? [Selector.canonical(parent)]
                         : Selector.families(rule, (node) =>
                               selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root'
                                   ? Option.some({ wildcard: '', variant: node.value })
                                   : Option.none(),
-                          ).flatMap(({ family }) =>
-                              declarations.map((decl) => ({ family, decl, scope: Sheet.ancestors(rule).filter((node) => node.type === 'atrule' && !Sheet.at('layer')(node)) })),
-                          );
+                          ).map(({ family }) => family);
+                    const scope = ancestors.filter((node) => node.type === 'atrule' && !Sheet.at('layer')(node));
+                    return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
                 }),
         );
-        const overrides = Map.groupBy(directed, ({ family }) => family);
+        const overrides = Map.groupBy(directed.filter(({ decl }) => decl.root() === root), ({ family }) => family);
         const variables = Map.groupBy(
             directed.flatMap((entry) => Option.toArray(Sheet.customProperty(entry.decl)).map((name) => ({ name, ...entry }))),
             ({ name }) => name,

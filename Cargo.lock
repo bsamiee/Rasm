@@ -12030,6 +12030,7 @@ version = "0.1.0"
 dependencies = [
  "derive_more",
  "futures",
+ "memchr",
  "nix 0.32.0",
  "opentelemetry-semantic-conventions",
  "process-wrap",
