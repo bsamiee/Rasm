@@ -115,19 +115,19 @@ tsconfig layout:
 
 Written compiler options and project references:
 
-| [INDEX] | [OPTION]                             | [VALUE]                  | [REASON]                                                        |
-| :-----: | :----------------------------------- | :----------------------- | :-------------------------------------------------------------- |
-|  [01]   | `target` / `lib`                     | `esnext` / `["esnext"]`  | Matches Node ESM runtime and unlowered syntax                   |
-|  [02]   | `module`                             | `nodenext` or `preserve` | `nodenext` for Node and libraries, `preserve` for bundled apps  |
-|  [03]   | `outDir`                             | `${configDir}/dist`      | Emits into each package's `dist` (`.types` on multi-config app) |
-|  [04]   | `composite`                          | `true`                   | Enables `declaration` and `incremental` for project references  |
-|  [05]   | `emitDeclarationOnly`                | `true`                   | Referenced private packages emitting `.d.ts` without JS         |
-|  [06]   | `noEmit`                             | `true`                   | Programs no other program references: suites, apps, tools       |
-|  [07]   | `verbatimModuleSyntax`               | `true`                   | Enforces type-only imports and implies `isolatedModules`        |
-|  [08]   | `erasableSyntaxOnly`                 | `true`                   | Refuses syntax Node type stripping rejects (`enum`, namespaces) |
-|  [09]   | `exactOptionalPropertyTypes`         | `true`                   | Distinguishes absent keys from `undefined`                      |
-|  [10]   | `noUncheckedIndexedAccess`           | `true`                   | Adds `undefined` to index reads                                 |
-|  [11]   | `noPropertyAccessFromIndexSignature` | `true`                   | Requires bracket access on index signatures                     |
+| [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
+| :-----: | :----------------------------------- | :------------------------ | :-------------------------------------------------------------- |
+|  [01]   | `target` / `lib`                     | `esnext` / `["esnext"]`   | Matches Node ESM runtime and unlowered syntax                   |
+|  [02]   | `module`                             | `nodenext` or `preserve`  | `nodenext` for Node and libraries, `preserve` for bundled apps  |
+|  [03]   | `outDir`                             | `${configDir}/dist`       | Emits into each package's `dist` (`.types` on multi-config app) |
+|  [04]   | `composite`                          | `true`                    | Enables `declaration` and `incremental` for project references  |
+|  [05]   | `emitDeclarationOnly`                | `true`                    | Referenced private packages emitting `.d.ts` without JS         |
+|  [06]   | `noEmit`                             | `true`                    | Programs no other program references: suites, apps, tools       |
+|  [07]   | `verbatimModuleSyntax`               | `true`                    | Enforces type-only imports and implies `isolatedModules`        |
+|  [08]   | `erasableSyntaxOnly`                 | `true`                    | Refuses syntax Node type stripping rejects (`enum`, namespaces) |
+|  [09]   | `exactOptionalPropertyTypes`         | `true`                    | Distinguishes absent keys from `undefined`                      |
+|  [10]   | `noUncheckedIndexedAccess`           | `true`                    | Adds `undefined` to index reads                                 |
+|  [11]   | `noPropertyAccessFromIndexSignature` | `true`                    | Requires bracket access on index signatures                     |
 |  [12]   | `types`                              | Per program, default `[]` | Scopes ambient globals (`node`, `@cloudflare/workers-types`)    |
 
 - Defaults stay omitted (`strict`, `moduleResolution`, `isolatedModules`, `esModuleInterop`, `moduleDetection`, `declarationMap`)

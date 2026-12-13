@@ -71,7 +71,7 @@ Language features and library partitions in workspace builds:
 - Source phase imports (`import source mod from './file.wasm'`) type `WebAssembly.Module` bindings without instantiating module exports
 - `erasableSyntaxOnly: true` forbids `enum`, runtime `namespace`, and parameter properties so Node strips types unchanged
 - `verbatimModuleSyntax: true` enforces explicit `import type` and implies `isolatedModules`
-- `lib: ["esnext"]` declares stage-3 globals target engines can lack (`Iterator.prototype.chunks`, `Promise.allKeyed`); probe before use
+- `lib: ["esnext"]` declares stage-3 globals target engines can lack (`Iterator.prototype.chunks`, `Promise.allKeyed`)
 
 ## [05]-[TYPE_CONSOLIDATION]
 
