@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { expect, type Page } from '@playwright/test';
@@ -32,9 +33,7 @@ it('falls back to direct MRU switch without mounting overlay when host document 
     await worker.evaluate(async (tabId) => {
         const tab = await browser.tabs.get(tabId);
         const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
-        if (typeof dispatch === 'function') {
-            Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
-        }
+        return typeof dispatch === 'function' ? Promise.resolve<unknown>(Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab])) : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
     }, firstTabId);
 
     await extension.messages.waitFor({ kind: 'port-in', channel: 'varaq-host', tag: 'Blurred' });
@@ -61,18 +60,15 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
         const original = browser.action.openPopup.bind(browser.action);
         const tracked = { inTick: false, calledSync: false };
         Reflect.set(browser.action, 'openPopup', (options?: chrome.action.OpenPopupOptions) => {
-            if (tracked.inTick) {
-                tracked.calledSync = true;
-            }
+            tracked.calledSync ||= tracked.inTick;
             return original(options);
         });
         try {
             const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
             tracked.inTick = true;
-            if (typeof dispatch === 'function') {
-                Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
-            }
+            const dispatched = typeof dispatch === 'function' ? Promise.resolve<unknown>(Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab])) : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
             tracked.inTick = false;
+            await dispatched;
             return tracked.calledSync;
         } finally {
             Reflect.set(browser.action, 'openPopup', original);
@@ -99,16 +95,15 @@ it('invokes browser.action.openPopup synchronously on tick 0 for restricted chro
     await page.goto(pathToFileURL(file).href);
     await page.bringToFront();
     await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe(fileAllowed ? '' : expectedPopup);
-    if (fileAllowed) {
-        const panel = await openOverlay(page, 'action');
-        await expect(panel.locator('.card-title', { hasText: 'Open Peer' })).toBeVisible();
-        await pressEscape(page, waitClosed);
-        return;
-    }
-    const filePopup = await extension.popup(page);
-    await expect(filePopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
-    await expect(filePopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
-    await filePopup.close();
+    await (fileAllowed
+        ? openOverlay(page, 'action')
+              .then((panel) => expect(panel.locator('.card-title', { hasText: 'Open Peer' })).toBeVisible())
+              .then(() => pressEscape(page, waitClosed))
+        : extension.popup(page).then(async (filePopup) => {
+              await expect(filePopup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
+              await expect(filePopup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+              return filePopup.close();
+          }));
 });
 
 it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-strict, /hostile-css, /hostile-keys, and /permissions-no-kb', async ({ page, fixtures, extension, openSite, openOverlay, waitClosed, activeTabUrl }) => {
@@ -173,16 +168,14 @@ it('sets data-incognito and tolerates unavailable sessions in split Incognito', 
     const switcherUrl = `chrome-extension://${extension.id}/switcher/page.html`;
     await expect.poll(() => incognito.frames().some((frame) => frame.url().startsWith(switcherUrl))).toBe(true);
     const panel = incognito.frames().find((frame) => frame.url().startsWith(switcherUrl));
-    expect(panel).toBeDefined();
-    if (panel !== undefined) {
-        await expect(panel.locator('.monolith')).toHaveAttribute('data-ready', 'true');
-        await panel.locator('.query-input').click();
-        expect(await panel.evaluate(() => document.hasFocus())).toBe(true);
-        await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
-        expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
-        await incognito.keyboard.type('/c');
-        await expect(panel.locator('.empty')).toBeVisible();
-    }
+    assert.ok(panel);
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-ready', 'true');
+    await panel.locator('.query-input').click();
+    expect(await panel.evaluate(() => document.hasFocus())).toBe(true);
+    await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
+    expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
+    await incognito.keyboard.type('/c');
+    await expect(panel.locator('.empty')).toBeVisible();
     await pressEscape(incognito, waitClosed);
     await incognito.close();
 });

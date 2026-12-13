@@ -18,25 +18,14 @@ it('filters across all 7 grammar scopes, ranks multi-field matches, and folds di
 
     const worker = await extension.liveWorker();
     await worker.evaluate(async () => {
+        const marks = new Map<string, (id: number) => Promise<unknown>>([
+            ['music.example', (id) => browser.tabs.update(id, { muted: true })],
+            ['pin.example', (id) => browser.tabs.update(id, { pinned: true })],
+            ['work.example', (id) => browser.tabs.group({ tabIds: [id] }).then((groupId) => browser.tabGroups.update(groupId, { title: 'Product', color: 'blue' }))],
+            ['sleep.example', (id) => browser.tabs.discard(id)],
+        ]);
         const all = await browser.tabs.query({});
-        const byHost = (host: string) => all.find(({ url }) => url?.includes(host));
-        const audio = byHost('music.example');
-        const pinned = byHost('pin.example');
-        const grouped = byHost('work.example');
-        const asleep = byHost('sleep.example');
-        if (audio?.id !== undefined) {
-            await browser.tabs.update(audio.id, { muted: true });
-        }
-        if (pinned?.id !== undefined) {
-            await browser.tabs.update(pinned.id, { pinned: true });
-        }
-        if (grouped?.id !== undefined) {
-            const groupId = await browser.tabs.group({ tabIds: [grouped.id] });
-            await browser.tabGroups.update(groupId, { title: 'Product', color: 'blue' });
-        }
-        if (asleep?.id !== undefined) {
-            await browser.tabs.discard(asleep.id);
-        }
+        await Promise.all(marks.entries().flatMap(([host, mark]) => all.flatMap(({ url, id }) => (id !== undefined && url?.includes(host) === true ? [mark(id)] : []))));
     });
 
     const otherWindowPage = context.waitForEvent('page');

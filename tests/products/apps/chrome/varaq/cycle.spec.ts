@@ -37,10 +37,7 @@ it('coalesces rapid double-taps within 15ms and commits fast release-before-draw
     await worker.evaluate(async () => {
         const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
         const dispatch: unknown = Reflect.get(browser.commands.onCommand, 'dispatch');
-        if (typeof dispatch === 'function') {
-            Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
-            Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]);
-        }
+        return typeof dispatch === 'function' ? Promise.all([Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab]), Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab])]) : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
     });
     const coalesced = await waitOverlay(page);
     await expect(coalesced.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Two');

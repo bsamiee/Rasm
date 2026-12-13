@@ -134,14 +134,11 @@ it.prop(
         const decorated = Rank.decorate(tabs, hostWindowId);
 
         assert.strictEqual(decorated.length, tabs.length);
-        decorated.forEach((entry) => {
-            assert.isTrue(Rank.Entry.guards.Open(entry));
-            if (Rank.Entry.guards.Open(entry)) {
-                const expectedDup = entry.tab.url === '' ? 1 : tabs.filter(({ url }) => url === entry.tab.url).length;
-                assert.strictEqual(entry.duplicateCount, expectedDup);
-                assert.strictEqual(entry.otherWindow, entry.tab.windowId !== hostWindowId);
-                assert.strictEqual(Rank.entryKey(entry), `tab:${entry.tab.id}`);
-            }
+        assert.isTrue(decorated.every(Rank.Entry.guards.Open));
+        decorated.filter(Rank.Entry.guards.Open).forEach((entry) => {
+            assert.strictEqual(entry.duplicateCount, entry.tab.url === '' ? 1 : tabs.filter(({ url }) => url === entry.tab.url).length);
+            assert.strictEqual(entry.otherWindow, entry.tab.windowId !== hostWindowId);
+            assert.strictEqual(Rank.entryKey(entry), `tab:${entry.tab.id}`);
         });
     },
     { arbitrary: { seed: 107 } },

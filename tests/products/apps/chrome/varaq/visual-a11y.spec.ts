@@ -22,7 +22,7 @@ const decodeAxeViolations = Schema.decodeUnknownSync(
 
 const parseColor = (css: string) => Color.parse(css).pipe(Effect.fromResult, Effect.runSync);
 
-const runFrameAxe = async (frame: Frame, { opaque = false }: { readonly opaque?: boolean } = {}) => {
+const runFrameAxe = async (frame: Frame, { translucent = [['.search-bar']] }: { readonly translucent?: readonly (readonly string[])[] } = {}) => {
     const runWith = async (contextArg: unknown, options: unknown) => {
         const raw: unknown = await frame.evaluate(
             ([ctx, opts]) => {
@@ -35,21 +35,17 @@ const runFrameAxe = async (frame: Frame, { opaque = false }: { readonly opaque?:
         expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
     };
 
-    if (opaque) {
-        await runWith(undefined, { runOnly: { type: 'tag', values: [...Accessibility.tags] } });
-        return;
-    }
     await runWith(undefined, { runOnly: { type: 'tag', values: [...Accessibility.tags] }, rules: { 'color-contrast': { enabled: false } } });
-    await runWith({ exclude: [['.search-bar']] }, { runOnly: { type: 'rule', values: ['color-contrast'] } });
+    await runWith({ exclude: translucent }, { runOnly: { type: 'rule', values: ['color-contrast'] } });
 };
 
-const auditOverlayAndFrame = async (page: Page, frame: Frame, { opaque = false }: { readonly opaque?: boolean } = {}) => {
+const auditOverlayAndFrame = async (page: Page, frame: Frame, options: Parameters<typeof runFrameAxe>[1] = {}) => {
     const host = await new AxeBuilder({ page })
         .setLegacyMode(true)
         .withTags([...Accessibility.tags])
         .analyze();
     expect(host.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
-    await runFrameAxe(frame, { opaque });
+    await runFrameAxe(frame, options);
 };
 
 const assertGlassBarContrast = async (frame: Frame, monolithBackgroundImage: string) => {
@@ -129,7 +125,7 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await page.emulateMedia({ contrast: 'more' });
     await expect.poll(monolithBorder).toBe('solid');
     await expect.poll(monolithBackdrop).toBe('none');
-    await auditOverlayAndFrame(page, panel, { opaque: true });
+    await auditOverlayAndFrame(page, panel, { translucent: [] });
 
     await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'active' });
     await expect.poll(monolithBorder).toBe('solid');

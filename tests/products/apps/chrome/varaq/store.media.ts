@@ -98,27 +98,21 @@ const staged = (drive: (stage: { readonly page: Page; readonly extension: Extens
                         expect
                             .poll(async () => {
                                 const worker = await extension.liveWorker();
-                                return worker.evaluate(async (targetUrl) => {
-                                    const databases = await indexedDB.databases();
-                                    if (!databases.some(({ name }) => name === 'keyval-store')) {
-                                        return false;
-                                    }
-                                    const opened = Promise.withResolvers<IDBDatabase | null>();
+                                return worker.evaluate((targetUrl) => {
+                                    const opened = Promise.withResolvers<IDBDatabase>();
                                     const openDb = indexedDB.open('keyval-store');
-                                    openDb.addEventListener('error', () => opened.resolve(null), { once: true });
+                                    openDb.addEventListener('upgradeneeded', () => openDb.transaction?.abort(), { once: true });
+                                    openDb.addEventListener('error', () => opened.reject(openDb.error), { once: true });
                                     openDb.addEventListener('success', () => opened.resolve(openDb.result), { once: true });
-                                    const db = await opened.promise;
-                                    if (db === null || !db.objectStoreNames.contains('keyval')) {
-                                        db?.close();
-                                        return false;
-                                    }
-                                    const read = Promise.withResolvers<boolean>();
-                                    const req = db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl);
-                                    req.addEventListener('error', () => read.resolve(false), { once: true });
-                                    req.addEventListener('success', () => read.resolve(req.result === targetUrl), { once: true });
-                                    const found = await read.promise;
-                                    db.close();
-                                    return found;
+                                    return opened.promise
+                                        .then((db) => Promise.try(() => db.transaction('keyval', 'readonly').objectStore('keyval').getKey(targetUrl)).finally(() => db.close()))
+                                        .then((req) => {
+                                            const found = Promise.withResolvers<boolean>();
+                                            req.addEventListener('error', () => found.resolve(false), { once: true });
+                                            req.addEventListener('success', () => found.resolve(req.result === targetUrl), { once: true });
+                                            return found.promise;
+                                        })
+                                        .catch(() => false);
                                 }, url);
                             })
                             .toBe(true),
