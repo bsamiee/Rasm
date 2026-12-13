@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Forwarding an imported name or a public owner's member gives one value a second path. Readers import the original value or take it from its owner. Accessors that expose data from private receivers define their own public contracts.
+Forwarding an imported name or a public owner's member gives one value a second path. The rule follows nested public objects and reports copied module namespaces. A property that a later assignment replaces does not become part of the exported value. Accessors that expose data from private receivers define their own public contracts.
 
 ## [02]-[REFUSED]
 

@@ -62,13 +62,12 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
         .values()
         .filter(({ span }) => span.overlaps(item))
         .flatMap(({ span }) => {
-            const letters = Joining.groups(span.slice(run.text)).map(({ offset, group }) => ({ at: span.start + offset, group }));
+            const letters = Joining.groups(span.slice(run.text)).map(({ offset, group }, index) => ({ at: span.start + offset, group, index }));
             const candidates = Joining.joins(run.text, span).flatMap((join) => {
                 const joined = letters.filter(({ at }) => join.contains(at));
                 return Array.window(joined, 2).flatMap(([before, after], at) => {
                     const next = Option.map(Array.get(joined, at + 2), Struct.get('group'));
-                    const index = letters.indexOf(before);
-                    const half = index < Math.floor((letters.length - 1) / 2) ? 'start' : 'end';
+                    const half = before.index < Math.floor((letters.length - 1) / 2) ? 'start' : 'end';
                     return rows
                         .filter(
                             (row) =>
@@ -77,7 +76,7 @@ const eligible = (state: Justification, { places }: Pick<Elongation, 'places'>, 
                                 Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => Option.isNone(next), Letter: ({ groups }) => Option.exists(next, matchesGroups(groups)) }) }) &&
                                 Option.match(row.half, { onNone: Function.constTrue, onSome: (wanted) => wanted === half }),
                         )
-                        .map((row) => ({ cluster: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? index : letters.length - 2 - index }));
+                        .map((row) => ({ cluster: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? before.index : letters.length - 2 - before.index }));
                 });
             });
             return Option.toArray(

@@ -1,11 +1,15 @@
 #include <benchmark/benchmark_api.h>
+#include <benchmark/statistics.h>
+#include <benchmark/types.h>
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
+#include <chrono>
 #include <cstdint>
-#include <ranges>
+#include <functional>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "bench/runner.hpp"
@@ -15,10 +19,6 @@
 
 namespace {
 
-using rasm::bench::denoising::commit;
-using rasm::bench::denoising::execute;
-using rasm::bench::denoising::pipelined;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::array<std::array<std::int64_t, 2>, 3> resolutions{{{512, 512}, {1920, 1080}, {3840, 2160}}};
@@ -26,29 +26,26 @@ constexpr std::int64_t pipelined_frames = 2;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto sized(benchmark::Benchmark* registered, std::span<const std::array<std::int64_t, 2>> sizes, std::span<const std::int64_t> tail = {}) -> benchmark::Benchmark* {
-    std::ranges::for_each(sizes, [registered, tail](const auto& size) {
-        auto arguments = std::vector<std::int64_t>{size[0], size[1]};
-        arguments.append_range(tail);
-        registered->Args(arguments);
+auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes = resolutions, std::optional<std::int64_t> frames = std::nullopt) -> void {
+    registered.ArgNames(frames ? std::vector<std::string>{"width", "height", "frames"} : std::vector<std::string>{"width", "height"})->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN);
+    std::ranges::for_each(sizes, [&registered, frames](const auto& size) {
+        const auto [width, height] = size;
+        registered.Args(frames ? std::vector{width, height, *frames} : std::vector{width, height});
     });
-    return registered->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN);
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-auto main(int argc, char** const argv) -> int {
-    return rasm::bench::run_main(rasm::bench::command_args(argv, static_cast<std::size_t>(argc)), [] {
-        static_cast<void>(rasm::test::metal::select_device().transform(rasm::bench::record_gpu_context));
-        const std::array frames{pipelined_frames};
-        return std::array{
-            sized(benchmark::RegisterBenchmark("denoising/execute/fast", execute, rasm_metal_denoise_quality_fast), resolutions)->ArgNames({"width", "height"})->UseManualTime(),
-            sized(benchmark::RegisterBenchmark("denoising/execute/balanced", execute, rasm_metal_denoise_quality_balanced), resolutions)->ArgNames({"width", "height"})->UseManualTime(),
-            sized(benchmark::RegisterBenchmark("denoising/commit/fast", commit, rasm_metal_denoise_quality_fast), resolutions)->ArgNames({"width", "height"})->UseRealTime(),
-            sized(benchmark::RegisterBenchmark("denoising/commit/balanced", commit, rasm_metal_denoise_quality_balanced), resolutions)->ArgNames({"width", "height"})->UseRealTime(),
-            sized(benchmark::RegisterBenchmark("denoising/pipelined", pipelined), std::span{resolutions}.subspan(1U), frames)->ArgNames({"width", "height", "frames"})->UseRealTime(),
-        };
-    });
+auto rasm::bench::register_benchmarks() -> void {
+    if (const auto device = test::metal::select_device(); device) {
+        record_gpu_context(*device);
+    }
+    const auto clock = std::ref(std::chrono::steady_clock::now);
+    sized(*benchmark::RegisterBenchmark("denoising/execute/fast", denoising::execute, rasm_metal_denoise_quality_fast)->UseManualTime());
+    sized(*benchmark::RegisterBenchmark("denoising/execute/balanced", denoising::execute, rasm_metal_denoise_quality_balanced)->UseManualTime());
+    sized(*benchmark::RegisterBenchmark("denoising/commit/fast", denoising::commit, rasm_metal_denoise_quality_fast, clock)->UseRealTime());
+    sized(*benchmark::RegisterBenchmark("denoising/commit/balanced", denoising::commit, rasm_metal_denoise_quality_balanced, clock)->UseRealTime());
+    sized(*benchmark::RegisterBenchmark("denoising/pipelined", denoising::pipelined)->UseRealTime(), std::span{resolutions}.subspan<1U>(), pipelined_frames);
 }

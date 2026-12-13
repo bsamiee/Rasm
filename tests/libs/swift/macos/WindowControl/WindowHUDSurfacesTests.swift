@@ -1,18 +1,19 @@
 import AppKit
-import Interface
 internal import CasePathsCore
 import CustomDump
+import Desktop
 import Effects
 import Foundation
+import Interface
+internal import OverlayLayout
 import Rendering
-internal import ShaderLayout
 import SwiftUI
 internal import Tagged
 import Testing
-@testable internal import WindowControl
-import Desktop
 import WindowServer
 import simd
+
+@testable internal import WindowControl
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

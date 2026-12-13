@@ -68,7 +68,7 @@ Sources of each tool and variable:
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell            |
 |  [10]   | `legacyPackages.windows-toolchain` | Nixpkgs SDK releases the Windows action installs                                                   |
 
-Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the workload set pinned in `flake.nix`. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
+Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the macOS workload pinned in `.config/dotnet/workloads.json`. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`, dump and trace tools)

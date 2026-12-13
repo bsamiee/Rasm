@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Grasshopper Plug-In">
-        <_GrasshopperShell>$(IntermediateOutputPath)$(TargetName).Grasshopper$(TargetExt)</_GrasshopperShell>
+        <_GrasshopperShell>$(TargetName).Grasshopper$(TargetExt)</_GrasshopperShell>
         <_GrasshopperShellAttributes>$(IntermediateOutputPath)$(TargetName).Grasshopper.AssemblyInfo.cs</_GrasshopperShellAttributes>
         <PlugInShellTypes>$(PlugInShellTypes)|T:Rasm.Grasshopper.PluginShell=GrasshopperShell</PlugInShellTypes>
     </PropertyGroup>
@@ -29,7 +29,7 @@
         </ItemGroup>
         <WriteCodeFragment Language="C#" AssemblyAttributes="@(_GrasshopperShellAttribute)" OutputFile="$(_GrasshopperShellAttributes)" />
         <ItemGroup>
-            <PlugInShell Include="$(_GrasshopperShell)" Sources="$(MSBuildThisFileDirectory)PluginInfo.cs;$(_GrasshopperShellAttributes)" References="$(PlugInShell)" />
+            <PlugInShell Include="$(IntermediateOutputPath)$(_GrasshopperShell)" TargetPath="$(_GrasshopperShell)" Sources="$(MSBuildThisFileDirectory)PluginInfo.cs;$(_GrasshopperShellAttributes)" References="$(PlugInShell)" />
             <FileWrites Include="$(_GrasshopperShellAttributes)" />
         </ItemGroup>
     </Target>

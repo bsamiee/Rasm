@@ -136,17 +136,17 @@ describe('executor inputs', () => {
     });
 
     it.for([
-        { case: 'installed from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))] },
-        { case: 'installed in node_modules with a project.json', base: { 'node_modules/@fixture/runner/package.json': '{ "name": "@fixture/runner" }', 'node_modules/@fixture/runner/project.json': '{}' }, executor: '@fixture/runner:run', installed: [] },
+        { case: 'installed from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))], externalDependencies: [manifest.name] },
+        { case: 'installed in node_modules with a project.json', base: { 'node_modules/@fixture/runner/package.json': '{ "name": "@fixture/runner", "version": "1.0.0" }', 'node_modules/@fixture/runner/project.json': '{}' }, executor: '@fixture/runner:run', installed: [], externalDependencies: ['@fixture/runner'] },
         { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@fixture/runner:run', installed: ['tools/runner/package.json'] },
-        { case: 'resolving nowhere', base: {}, executor: '@fixture/absent:run', installed: [] },
-    ])('targets keep their stated inputs where the executor package is $case', async ({ base, executor, installed }, { workspace }) => {
+        { case: 'available in the host process but absent from the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [] },
+    ])('targets keep their stated inputs and hash a versioned executor package $case', async ({ base, executor, installed, externalDependencies = [] }, { workspace }) => {
         const graph = await workspace
             .write({ ...provider, ...base })
             .install(...installed.map((at) => pathToFileURL(resolve(workspace.root, at)).href))
             .graph(executing(executor));
 
-        expect(['check', 'check--runner', 'nx-release-publish'].map((target) => graph.nodes['app']?.data.targets?.[target]?.inputs)).toStrictEqual(Array.from({ length: 3 }, () => ['default', { externalDependencies: [] }]));
+        expect(['check', 'check--runner', 'nx-release-publish'].map((target) => graph.nodes['app']?.data.targets?.[target]?.inputs)).toStrictEqual(Array.from({ length: 3 }, () => ['default', { externalDependencies }]));
     });
 });
 
@@ -393,7 +393,7 @@ describe('inferred projects', () => {
         );
 
         expect([targets['check'], targets['build']]).toStrictEqual([
-            { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', { externalDependencies: ['typescript'] }, 'default', '^default'] },
+            { executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }], inputs: ['...', 'production', 'default', '^default', { externalDependencies: ['typescript'] }] },
             { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }], inputs: ['...', { dependentTasksOutputFiles: '**/*.d.ts', transitive: true }, { externalDependencies: [] }] },
         ]);
     });

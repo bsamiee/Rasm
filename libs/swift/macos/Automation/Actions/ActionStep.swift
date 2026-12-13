@@ -1,16 +1,16 @@
 public import AppKit
 public import CasePaths
 public import CoreGraphics
+public import Desktop
 public import Encoding
 internal import Foundation
-public import Desktop
 public import Keyboard
 public import Pointer
 public import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum WindowArrangement: Sendable {
+public enum WindowLayoutAction: Sendable {
     case place(WindowPlacement)
     case undo
     case redo
@@ -22,8 +22,38 @@ public enum WindowArrangement: Sendable {
 }
 
 public struct ActionPolicy: Sendable {
-    public enum Observation: String, Codable, Sendable { case diagnostics, files, foreground, pixels, pasteboard, pasteboardText }
-    public enum Batch: String, Codable, Sendable { case sequential, independent }
+    public enum Observation: String, Codable, Sendable {
+        case diagnostics
+        case files
+        case foreground
+        case pixels
+        case pasteboard
+        case pasteboardText
+    }
+
+    public enum Batch: String, Codable, Sendable {
+        case sequential
+        case independent
+    }
+
+    public struct InputTiming: Equatable, Sendable {
+        public static let standard = Self()
+
+        public var replyLimit: Duration
+        public var maximumCadence: Duration
+        public var textStrokeSpacing: Duration
+        public var dragStepPixels: Double
+        public var dragStepRange: ClosedRange<Int>
+
+        public init(
+            replyLimit: Duration = .seconds(120), maximumCadence: Duration = .milliseconds(80), textStrokeSpacing: Duration = .milliseconds(1), dragStepPixels: Double = 24,
+            dragStepRange: ClosedRange<Int> = 3...12
+        ) {
+            (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPixels, self.dragStepRange) = (
+                replyLimit, maximumCadence, textStrokeSpacing, dragStepPixels, dragStepRange
+            )
+        }
+    }
 
     public var stepLimit = 256
     public var rowSearchBudget = 256
@@ -34,6 +64,7 @@ public struct ActionPolicy: Sendable {
     public var observations: Set<Observation> = []
     public var through: InputRoute.Kind?
     public var batch: Batch = .sequential
+    public var inputTiming = InputTiming.standard
 
     var frameWrite: FrameWritePolicy { FrameWritePolicy(verifyReadBack: true, readBackTolerance: frameTolerance) }
     var animatedFrameWrite: FrameWritePolicy { FrameWritePolicy(mode: frameWrite.mode, suspendEnhancedUserInterface: false, readBackTolerance: frameWrite.readBackTolerance) }
@@ -50,7 +81,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     // --- [STEP]
 
     enum Action: Sendable {
-        case arrange(ref: Int, arrangement: WindowArrangement, motion: WindowMotion)
+        case arrange(ref: Int, arrangement: WindowLayoutAction, motion: WindowMotion)
         case press(ref: Int, action: NSAccessibility.Action)
         case set(ref: Int, value: AttributeValue.Scalar)
         case select(ref: Int, range: TextRange)
@@ -103,7 +134,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
     // --- [ARGUMENTS]
 
-    public enum Edge: String, CaseIterable, Decodable, Hashable, Sendable { case down, up }
+    public enum Edge: String, CaseIterable, Decodable, Hashable, Sendable {
+        case down
+        case up
+    }
 
     public struct Sample: Hashable, Sendable, CustomStringConvertible {
         public let at: SIMD2<Double>
@@ -245,12 +279,26 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    public enum WindowMotion: Sendable { case immediate, animated }
+    public enum WindowMotion: Sendable {
+        case immediate
+        case animated
+    }
 
     // --- [PLANNING]
 
     public struct StepOutcome: Encodable, Equatable, Sendable {
-        public enum Proof: String, Encodable, Sendable { case accepted, change, value, scrollLimit, delivered, posted, unanswered, exit, unchanged, skipped }
+        public enum Proof: String, Encodable, Sendable {
+            case accepted
+            case change
+            case value
+            case scrollLimit
+            case delivered
+            case posted
+            case unanswered
+            case exit
+            case unchanged
+            case skipped
+        }
 
         public struct InputDelivery: Encodable, Equatable, Sendable {
             public let posted: Int
@@ -276,7 +324,11 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
 
         public struct Resolved: Encodable, Equatable, Sendable {
-            public enum Effect: String, Encodable, Sendable { case pressed, selected, focused }
+            public enum Effect: String, Encodable, Sendable {
+                case pressed
+                case selected
+                case focused
+            }
 
             public let ref: Int
             public let effect: Effect
@@ -295,13 +347,37 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
 
         public struct Evidence: Encodable, Equatable, Sendable {
-            public enum Change: String, Encodable, Sendable { case value, selection, title, expanded, focused, opened, closed, window, drawn }
+            public enum Change: String, Encodable, Sendable {
+                case value
+                case selection
+                case title
+                case expanded
+                case focused
+                case opened
+                case closed
+                case window
+                case drawn
+            }
 
             public let ref: Int?
             public let change: Change
         }
 
-        private enum CodingKeys: CodingKey { case proof, frame, route, inputDelivery, tried, activation, popUps, scrolled, resolved, evidence, openedContainer, restored, blockedBy }
+        private enum CodingKeys: CodingKey {
+            case proof
+            case frame
+            case route
+            case inputDelivery
+            case tried
+            case activation
+            case popUps
+            case scrolled
+            case resolved
+            case evidence
+            case openedContainer
+            case restored
+            case blockedBy
+        }
 
         public internal(set) var proof: Proof
         public internal(set) var frame: CGRect?
@@ -323,7 +399,11 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
-    enum Scrolling { case writing, reading, reporting }
+    enum Scrolling {
+        case writing
+        case reading
+        case reporting
+    }
 
     @CasePathable enum ReadBack {
         case posting
@@ -404,7 +484,8 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     }
 
     fileprivate enum ScrollUnit: String, Decodable {
-        case pixel, line
+        case pixel
+        case line
 
         var unit: CGScrollEventUnit {
             switch self {
@@ -420,10 +501,74 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         init(from decoder: any Decoder) throws(DecodingError) { duration = .milliseconds(try decoder.decode(within: 0...Input.replyLimit / .milliseconds(1))) }
     }
 
-    public enum Field: String, CodingKey, Sendable {
-        case action, to, key, text, modifiers, pointer, path, button, by, hold, count, every, jitter, edge, range
+    public enum Field: String, CodingKey, Hashable, Sendable {
+        case action
+        case to
+        case key
+        case text
+        case modifiers
+        case pointer
+        case path
+        case button
+        case by
+        case hold
+        case count
+        case every
+        case jitter
+        case edge
+        case range
 
         func refusal(_ rule: String, at codingPath: [any CodingKey]) -> DecodingError { .dataCorrupted(DecodingError.Context(codingPath: codingPath + [self], debugDescription: rule)) }
+    }
+
+    public enum Rule: Hashable, Sendable, CustomStringConvertible {
+        case disallowedAction(NSAccessibility.Action)
+        case textRequiredForReplacement
+        case negativeRangeStart
+        case invalidRowRange
+        case invalidQueryBounds(maxProjectedAttributes: Int)
+        case durationOutOfRange(field: Field, value: Duration, allowed: ClosedRange<Duration>)
+        case countOutOfRange(Int, allowed: ClosedRange<Int>)
+        case exceedsReplyDeadline(duration: Duration, limit: Duration)
+        case intervalShorterThanHoldAndJitter(every: Duration, minimum: Duration)
+        case jitterRequiresInterval(Duration)
+        case emptyText
+        case multiCharacterShortcutModifiers
+        case multiCharacterSingleEdge
+        case multiCharacterHold
+        case emptyHoldModifiers
+        case pathIncompatibleWithScrollOrRepeat(pointCount: Int)
+        case coordinatesOutOfRange(limit: Int32)
+        case wheelDeltaOutOfRange(Double, limit: Int32)
+        case penRequiresLeftButton
+        case incompletePenPath
+        case penMetricsOutOfRange
+
+        public var description: String {
+            switch self {
+            case .disallowedAction(let action): "\(action.rawValue) takes focus and is not allowed in press"
+            case .textRequiredForReplacement: "range replacement requires text"
+            case .negativeRangeStart: "the start of the character range must be nonnegative"
+            case .invalidRowRange: "row offset and count must describe a nonnegative range within Int"
+            case .invalidQueryBounds(let limit): "offset and depth must be nonnegative, limit must be positive, and at most \(limit) attributes can be projected"
+            case .durationOutOfRange(let field, let value, let allowed): "\(field.rawValue) \(value) must be within \(allowed)"
+            case .countOutOfRange(let value, let allowed): "count \(value) must be within \(allowed)"
+            case .exceedsReplyDeadline(let duration, let limit): "step duration \(duration) exceeds \(limit.components.seconds)s reply deadline"
+            case .intervalShorterThanHoldAndJitter(let every, let minimum): "every \(every) must be at least hold plus jitter \(minimum)"
+            case .jitterRequiresInterval(let jitter): "jitter \(jitter) requires every"
+            case .emptyText: "text must not be empty"
+            case .multiCharacterShortcutModifiers: "multi-character text cannot use command or control modifiers"
+            case .multiCharacterSingleEdge: "multi-character text cannot specify a single edge"
+            case .multiCharacterHold: "multi-character text cannot specify hold"
+            case .emptyHoldModifiers: "hold requires at least one modifier"
+            case .pathIncompatibleWithScrollOrRepeat(let count): "path of \(count) points cannot be combined with wheel scroll or repeat"
+            case .coordinatesOutOfRange(let limit): "pointer coordinates exceed \(limit)"
+            case .wheelDeltaOutOfRange(let delta, let limit): "wheel delta \(delta) must be in 1..<\(limit)"
+            case .penRequiresLeftButton: "pen data requires left mouse button"
+            case .incompletePenPath: "pen data must be present on every point in path"
+            case .penMetricsOutOfRange: "pen pressure must be in 0...1 and tilt in -1...1"
+            }
+        }
     }
 }
 
@@ -432,13 +577,13 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 extension ActionStep {
     // --- [CONSTRUCTORS]
 
-    public static func arrange(_ arrangement: WindowArrangement, at ref: Int, motion: WindowMotion = .immediate) -> Self {
+    public static func arrange(_ arrangement: WindowLayoutAction, at ref: Int, motion: WindowMotion = .immediate) -> Self {
         Self(action: .arrange(ref: ref, arrangement: arrangement, motion: motion), from: .accessibility)
     }
 
     public static func press(_ ref: Int, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         switch action {
-        case .raise: throw .init(.invalidStep(field: .action, rules: ["\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press"]))
+        case .raise: throw .init(.invalidStep(field: .action, rules: [.disallowedAction(.raise)]))
         case let action: Self(action: .press(ref: ref, action: action), from: route)
         }
     }
@@ -446,11 +591,11 @@ extension ActionStep {
     public static func set(_ ref: Int, to value: AttributeValue.Scalar, from route: InputRoute.Kind? = nil) -> Self { Self(action: .set(ref: ref, value: value), from: route) }
 
     public static func select(_ range: TextRange, in ref: Int, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        Self(action: .select(ref: ref, range: try checked(range, ref: ref)), from: route)
+        Self(action: .select(ref: ref, range: try checked(range)), from: route)
     }
 
     public static func replace(_ range: TextRange, in ref: Int, with text: String, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        Self(action: .replace(ref: ref, range: try checked(range, ref: ref), text: text), from: route)
+        Self(action: .replace(ref: ref, range: try checked(range), text: text), from: route)
     }
 
     public static func key(_ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into ref: Int? = nil, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
@@ -475,7 +620,7 @@ extension ActionStep {
         Self(action: try input(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)), from: nil)
     }
 
-    public static func arrange(_ arrangement: WindowArrangement, at ref: ElementReference, motion: WindowMotion = .immediate) -> Self {
+    public static func arrange(_ arrangement: WindowLayoutAction, at ref: ElementReference, motion: WindowMotion = .immediate) -> Self {
         Self(action: .arrange(ref: ref.binding, arrangement: arrangement, motion: motion), from: .accessibility, reference: ref)
     }
 
@@ -507,11 +652,11 @@ extension ActionStep {
     }
 
     public static func select(_ range: TextRange, in ref: ElementReference, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        Self(action: .select(ref: ref.binding, range: try checked(range, ref: ref.binding)), from: route, reference: ref)
+        Self(action: .select(ref: ref.binding, range: try checked(range)), from: route, reference: ref)
     }
 
     public static func replace(_ range: TextRange, in ref: ElementReference, with text: String, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
-        Self(action: .replace(ref: ref.binding, range: try checked(range, ref: ref.binding), text: text), from: route, reference: ref)
+        Self(action: .replace(ref: ref.binding, range: try checked(range), text: text), from: route, reference: ref)
     }
 
     // --- [DECODING]
@@ -553,7 +698,7 @@ extension ActionStep {
                         switch (action, value, range) {
                         case (.raise, _, _): try .press(ref.binding, action: action, from: route)
                         case (_, .some(.text(let text)), let range?): try .replace(range, in: ref.binding, with: text, from: route)
-                        case (_, _?, _?): throw .init(.invalidStep(field: .to, rules: ["range replacement requires text"]))
+                        case (_, _?, _?): throw .init(.invalidStep(field: .to, rules: [.textRequiredForReplacement]))
                         case (_, nil, let range?): try .select(range, in: ref.binding, from: route)
                         case (_, let value?, nil): .set(ref.binding, to: value, from: route)
                         case (_, nil, nil): try .press(ref.binding, action: action, from: route)
@@ -566,17 +711,16 @@ extension ActionStep {
 
     private static func decoded(at codingPath: [any CodingKey], _ build: () throws(AutomationError) -> Self) throws(DecodingError) -> Self {
         try Result(catching: build).mapError { (failure: AutomationError) -> DecodingError in
-            failure.reason[case: \.invalidStep].map { field, rules in field.refusal(rules.joined(separator: "; "), at: codingPath) }
+            failure.reason[case: \.invalidStep].map { field, rules in field.refusal(rules.map(\.description).joined(separator: "; "), at: codingPath) }
                 ?? .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: failure.localizedDescription, underlyingError: failure))
         }.get()
     }
 
     // --- [RULES]
 
-    private static func checked(_ range: TextRange, ref: Int) throws(AutomationError) -> TextRange {
+    private static func checked(_ range: TextRange) throws(AutomationError) -> TextRange {
         switch range {
-        case .characters(let span) where span.lowerBound < 0:
-            throw .init(.invalidStep(field: .range, rules: ["the start of the character range must be nonnegative"]))
+        case .characters(let span) where span.lowerBound < 0: throw .init(.invalidStep(field: .range, rules: [.negativeRangeStart]))
         case .characters, .text: range
         }
     }
@@ -599,24 +743,25 @@ extension ActionStep {
         let penned = samples.count(where: { sample in sample.pressure != nil || sample.tilt != nil })
         let plane = Double(Int32.max)
         let reach = typed.wheel.map { wheel in wheel.by.x.isFinite && wheel.by.y.isFinite ? max(wheel.by.x.magnitude, wheel.by.y.magnitude).rounded() : .infinity }
-        let rules: [(broken: Bool, key: Field, rule: String)] = [
-            (!durations.contains(pacing.hold), .hold, "hold \(pacing.hold) must be within \(durations)"), (!durations.contains(every), .every, "every \(every) must be within \(durations)"),
-            (!durations.contains(schedule.jitter), .jitter, "jitter \(schedule.jitter) must be within \(durations)"),
-            (!(1...longest).contains(schedule.count), .count, "count \(schedule.count) must be within 1...\(longest)"),
-            (run > Input.replyLimit, .every, "step duration \(run) exceeds \(Input.replyLimit.components.seconds)s reply deadline"),
-            ((schedule.every ?? spacing) < spacing, .every, "every \(schedule.every ?? spacing) must be at least hold plus jitter \(spacing)"),
-            (schedule.every == nil && schedule.jitter > .zero, .jitter, "jitter \(schedule.jitter) requires every"), (typed == .text(""), .text, "text must not be empty"),
-            (multi && !held.isDisjoint(with: [.command, .control]), .modifiers, "multi-character text cannot use command or control modifiers"),
-            (multi && edges != everyEdge, .edge, "multi-character text cannot specify a single edge"), (multi && pacing.hold > .zero, .hold, "multi-character text cannot specify hold"),
-            (typed == .modifiers && held.isEmpty, .modifiers, "hold requires at least one modifier"),
-            (path.count > 1 && (reach != nil || schedule.count > 1), .path, "path of \(path.count) points cannot be combined with wheel scroll or repeat"),
-            (samples.contains { sample in !(-plane...plane).contains(sample.at.x) || !(-plane...plane).contains(sample.at.y) }, .pointer, "pointer coordinates exceed \(Int32.max)"),
-            (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, "wheel delta \(reach ?? 0) must be in 1..<\(Int32.max)"),
-            (penned > 0 && typed != .button(.left), .button, "pen data requires left mouse button"), (penned > 0 && penned < path.count, .path, "pen data must be present on every point in path"),
-            (
-                samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }, .pointer,
-                "pen pressure must be in 0...1 and tilt in -1...1"
-            )
+        let rules: [(broken: Bool, key: Field, rule: Rule)] = [
+            (!durations.contains(pacing.hold), .hold, .durationOutOfRange(field: .hold, value: pacing.hold, allowed: durations)),
+            (!durations.contains(every), .every, .durationOutOfRange(field: .every, value: every, allowed: durations)),
+            (!durations.contains(schedule.jitter), .jitter, .durationOutOfRange(field: .jitter, value: schedule.jitter, allowed: durations)),
+            (!(1...longest).contains(schedule.count), .count, .countOutOfRange(schedule.count, allowed: 1...longest)),
+            (run > Input.replyLimit, .every, .exceedsReplyDeadline(duration: run, limit: Input.replyLimit)),
+            ((schedule.every ?? spacing) < spacing, .every, .intervalShorterThanHoldAndJitter(every: schedule.every ?? spacing, minimum: spacing)),
+            (schedule.every == nil && schedule.jitter > .zero, .jitter, .jitterRequiresInterval(schedule.jitter)),
+            (typed == .text(""), .text, .emptyText),
+            (multi && !held.isDisjoint(with: [.command, .control]), .modifiers, .multiCharacterShortcutModifiers),
+            (multi && edges != everyEdge, .edge, .multiCharacterSingleEdge),
+            (multi && pacing.hold > .zero, .hold, .multiCharacterHold),
+            (typed == .modifiers && held.isEmpty, .modifiers, .emptyHoldModifiers),
+            (path.count > 1 && (reach != nil || schedule.count > 1), .path, .pathIncompatibleWithScrollOrRepeat(pointCount: path.count)),
+            (samples.contains { sample in !(-plane...plane).contains(sample.at.x) || !(-plane...plane).contains(sample.at.y) }, .pointer, .coordinatesOutOfRange(limit: Int32.max)),
+            (reach.map { reach in !(1..<plane).contains(reach) } == true, .by, .wheelDeltaOutOfRange(reach ?? 0, limit: Int32.max)),
+            (penned > 0 && typed != .button(.left), .button, .penRequiresLeftButton),
+            (penned > 0 && penned < path.count, .path, .incompletePenPath),
+            (samples.contains { sample in !(0...1).contains(sample.pressure ?? 0) || !(-1...1).contains(sample.tilt?.x ?? 0) || !(-1...1).contains(sample.tilt?.y ?? 0) }, .pointer, .penMetricsOutOfRange)
         ]
         let refused = rules.filter(\.broken)
         return switch refused.first {

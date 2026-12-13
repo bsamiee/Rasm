@@ -43,7 +43,7 @@ const collectStrings = (value: unknown, at: string): readonly (readonly [at: str
 const literalFolder = (pattern: string) => {
     const normalized = posix.normalize(normalizePath(pattern));
     const segments = Array.takeWhile(normalized.split('/'), (segment) => escapeGlob(segment) === segment);
-    return posix.normalize(segments.join('/')).replace(/(?<=.)\/$/u, '');
+    return posix.normalize(segments.join('/') || posix.parse(normalized).root).replace(/(?<=.)\/$/u, '');
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

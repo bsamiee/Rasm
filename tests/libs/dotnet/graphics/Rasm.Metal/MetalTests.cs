@@ -28,7 +28,7 @@ public sealed partial class MetalTests {
         Vector4[] expected = [.. source.Select((_, index) => new Vector4(new Vector3(reciprocals[index % reciprocals.Length]), 1f))];
         using IMTLTexture input = Texture(device, extent, source);
         using IMTLTexture output = Texture(device, extent, new Vector4[source.Length]);
-        FrameTextures frame = new(input, output, []);
+        FrameTextures frame = new(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty);
 
         PixelPass pass = new PixelPass.Positional(new PixelPass.Frame(), new PositionalOperation.Reciprocal());
         using (MPSCommandBuffer command = encoder.Encode(pass, frame).Run()) {

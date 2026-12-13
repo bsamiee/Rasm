@@ -28,13 +28,13 @@ TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to 
     CAPTURE(NSStringFromClass(descriptor_class).UTF8String);
     __weak NSObject* observed = nil;
     @autoreleasepool {
-        rasm_metal_error previous{.message = "previous error"};
-        rasm_metal_error* error = &previous;
+        const rasm_metal_error previous{.message = "previous error"};
+        const rasm_metal_error* error = &previous;
         const void* raw = nullptr;
         @autoreleasepool {
             raw = create(&error);
         }
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
         NSObject* const descriptor __attribute__((objc_precise_lifetime)) = (__bridge_transfer NSObject*)raw;
         REQUIRE(error == nullptr);
         REQUIRE(descriptor != nil);
@@ -50,11 +50,11 @@ TEST_CASE("Metal boundary clears a dirty error slot before invoking successful w
     using graphics::denoising::boundary;
     using graphics::denoising::Failure;
 
-    rasm_metal_error previous{.message = "previous error"};
-    rasm_metal_error* error = &previous;
+    const rasm_metal_error previous{.message = "previous error"};
+    const rasm_metal_error* error = &previous;
     const auto status =
         boundary(borrowed(&error), [&] -> std::expected<void, Failure> { return error == nullptr ? std::expected<void, Failure>{} : std::unexpected{Failure{.status = rasm_metal_status_invalid}}; });
-    const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
+    const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
 
     REQUIRE(status == rasm_metal_status_done);
     CHECK(error == nullptr);
@@ -71,14 +71,14 @@ TEST_CASE("Metal pointer boundary contains Objective-C exceptions and returns no
             {nil, "RasmInteropException"},
         }));
         CAPTURE(message);
-        rasm_metal_error previous{.message = "previous error"};
-        rasm_metal_error* error = &previous;
+        const rasm_metal_error previous{.message = "previous error"};
+        const rasm_metal_error* error = &previous;
         const auto descriptor = boundary(
             borrowed(&error), [reason]->std::expected<void* _Nullable, Failure> {
                 [[NSException exceptionWithName:@"RasmInteropException" reason:reason userInfo:nil] raise];
                 std::unreachable();
             });
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
 
         REQUIRE(descriptor == nullptr);
         REQUIRE(returned != nullptr);

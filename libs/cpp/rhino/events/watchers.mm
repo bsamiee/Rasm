@@ -18,6 +18,7 @@
 
 #include "rhino/core/callbacks.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/interop.hpp"
 #include "rhino/core/main_thread.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/events/events.h"

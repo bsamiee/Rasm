@@ -21,7 +21,7 @@ public sealed class PassGraphAndFusionTests {
 
     [TestMethod]
     public void PassGraphFusesSingleReaderChainsAndDeduplicatesCse() {
-        PassGraph graph = new(static _ => 1);
+        PassGraph graph = new(static _ => UInt128.One);
         PixelPass frame = new PixelPass.Frame();
         PixelPass scaleA = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(2f)));
         PixelPass scaleB = new PixelPass.Point(scaleA, new ColorTransform.Affine(Matrix4x4.CreateScale(0.5f)));
@@ -36,7 +36,7 @@ public sealed class PassGraphAndFusionTests {
         PixelPass branch2 = new PixelPass.Point(shared, new ColorTransform.Affine(Matrix4x4.CreateScale(4f)));
         PixelPass joined = BlendingMode.Add.Composite(branch1, branch2, 1f, []);
 
-        PassGraph diamondGraph = new(static _ => 1);
+        PassGraph diamondGraph = new(static _ => UInt128.One);
         Seq<Node> diamond = diamondGraph.Compiled(joined, [], static _ => None).ThrowIfFail();
         UInt128 common = diamondGraph.Digest(shared).ThrowIfFail();
         Assert.HasCount(1, diamond.Filter(node => node.Digest == common));
@@ -47,7 +47,7 @@ public sealed class PassGraphAndFusionTests {
     public void StructuralHashDistinguishesSignedZeroesAndIdentifiesDenoiseFrame() {
         PixelPass frame = new PixelPass.Frame();
 
-        PassGraph graph = new(static _ => 1);
+        PassGraph graph = new(static _ => UInt128.One);
         PixelPass posZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
         PixelPass negZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((-0f, -0f)), Some((1f, 1f))));
         Assert.AreNotEqual(graph.Digest(posZero).ThrowIfFail(), graph.Digest(negZero).ThrowIfFail());
@@ -57,27 +57,27 @@ public sealed class PassGraphAndFusionTests {
         Assert.AreEqual(graph.Digest(matteA).ThrowIfFail(), graph.Digest(matteB).ThrowIfFail());
 
         PixelPass denoised = new PixelPass.Denoised(frame, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        PassGraph denoiseGraph = new(static _ => 1);
+        PassGraph denoiseGraph = new(static _ => UInt128.One);
         Seq<Node> identified = denoiseGraph.Identified(denoised).ThrowIfFail();
         Assert.HasCount(1, identified);
         Assert.IsInstanceOfType<Work.Frame>(identified[0].Work);
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void NestedProceduralFailureReachesGraphCallersAsTheOriginalFault(bool warped) {
+    [DataRow(false, double.NaN)]
+    [DataRow(true, double.NaN)]
+    public void NestedProceduralFailureReachesGraphCallersAsTheOriginalFault(bool warped, double time) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         PixelPass frame = new PixelPass.Frame();
         PixelPass invalid = warped
             ? new PixelPass.Warped(frame, [new WarpSample(new CoordinateMap.Displacement(
-                new Displacement.Turbulence(NoiseSource.Default, Vector2.One, double.NaN, default), Vector2.Zero, Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)])
-            : new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default));
+                new Displacement.Turbulence(NoiseSource.Default, Vector2.One, time, default), Vector2.Zero, Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)])
+            : new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, time, default));
         PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
         PixelPass denoised = new PixelPass.Denoised(composited, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
 
-        MetalTests.AssertFailedReason(new PassGraph(static _ => 1).Identified(denoised), ImagingReason.Range);
-        MetalTests.AssertFailedReason(new PassGraph(static _ => 1).Compiled(denoised, [], static _ => None), ImagingReason.Range);
+        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One).Identified(denoised), ImagingReason.Range);
+        MetalTests.AssertFailedReason(new PassGraph(static _ => UInt128.One).Compiled(denoised, [], static _ => None), ImagingReason.Range);
     }
 
     [TestMethod]
@@ -132,7 +132,7 @@ public sealed class PassGraphAndFusionTests {
     // --- [FIXTURES]
 
     private static void RunOnce(PassEncoder encoder, PixelPass pass, IMTLTexture input, IMTLTexture output) {
-        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, [])).Run();
+        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty)).Run();
         command.Commit();
         command.WaitUntilCompleted();
         Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);

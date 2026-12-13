@@ -84,8 +84,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto on_rhino_main_thread() noexcept -> bool;
-
 template <std::move_constructible Work>
     requires std::invocable<Work&>
 auto post(Work work) -> void {

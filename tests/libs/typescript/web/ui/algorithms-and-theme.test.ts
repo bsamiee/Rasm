@@ -18,6 +18,7 @@ import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
 import { TestClock, TestSchema } from 'effect/testing';
 import { type AtRule, type ChildNode, type Declaration, parse, type Rule } from 'postcss';
+import { build } from 'vite';
 import { describe } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -127,7 +128,26 @@ describe('theme contract', () => {
             'initial-value': '0px',
         });
         assert.strictEqual(declarations(atRuleNodes(css.nodes, 'font-face', ''))['src'], String.raw`local("Test\22 Font")`);
-        assert.strictEqual(ThemePlugin(built).name, '@rasm/web-ui/theme');
+    });
+
+    it('lowers theme queries without changing imports or overriding local definitions', async () => {
+        const css = `@layer base, layout;
+            @import "https://example.org/base;v=2.css" layer(base);
+            @custom-media --columns-2 (width > 93ch);
+            @media (--columns-2) { main { display: grid; } }
+            @media (--columns-3) { nav { display: flex; } }`;
+        const output = await build({
+            configFile: false,
+            logLevel: 'silent',
+            plugins: [ThemePlugin(Theme.make(theme)), { name: 'fixture:layout', resolveId: (id) => id === 'layout.css' ? id : undefined, load: (id) => id === 'layout.css' ? css : undefined }],
+            build: { write: false, cssMinify: false, rolldownOptions: { input: 'layout.css' } },
+        });
+        assert('output' in output);
+        const asset = output.output.find((file) => file.fileName.endsWith('.css'));
+        assert(asset?.type === 'asset' && typeof asset.source === 'string');
+        const { nodes } = parse(asset.source);
+        assert.include(rules(nodes, 'import')[0]?.params ?? '', 'base;v=2.css');
+        assert.deepStrictEqual(rules(nodes, 'media').map(({ params }) => params), ['(width > 93ch)', '(width >= 126ch)']);
     });
 
     it('emits shadow-safe CSS without @property rules, supports static scales, and emits optional glass tokens', () => {

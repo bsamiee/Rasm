@@ -1,8 +1,8 @@
-internal import simd
 public import CoreGraphics
-internal import Interface
 internal import EffectsLayout
+internal import Interface
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 

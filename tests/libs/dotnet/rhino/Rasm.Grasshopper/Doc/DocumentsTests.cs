@@ -125,9 +125,9 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     private static IO<Fixture<Document>> Relayed(Seq<string> inputs)
         => from document in IO.lift(static () => Document.NewInertDocument())
-        from shout in DocumentEdits.Add(document, new Shout { UserName = "y", ClusterOutput = true })
-        from listens in inputs.TraverseM(name => DocumentEdits.Add(document, new Listen { UserName = name, ClusterInput = true }).Bind(listen => DocumentEdits.Connect(listen, shout, ActionList.Empty))).As()
-        select new Fixture<Document>(document, _ => IO.lift(document.Close));
+           from shout in DocumentEdits.Add(document, new Shout { UserName = "y", ClusterOutput = true })
+           from listens in inputs.TraverseM(name => DocumentEdits.Add(document, new Listen { UserName = name, ClusterInput = true }).Bind(listen => DocumentEdits.Connect(listen, shout, ActionList.Empty))).As()
+           select new Fixture<Document>(document, _ => IO.lift(document.Close));
 
     private static IO<Seq<double>> Evaluated(Document document, string input, Seq<double> values)
         => DocumentFiles.Evaluate(document, Map((input, Garden.ITreeFromList(values))))

@@ -102,8 +102,8 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
     internal var traits: (usage: Shader.UsageType, uniformBytes: Int, dithersColor: Bool) {
         let effect = MemoryLayout<EffectUniforms>.size
         return switch self {
-        case .iridescentFoil, .metallicCoat, .proceduralLensFlare, .backlitIconTile, .ambientWashMesh, .wideGamutColorSpace, .primaryCDLGrade, .perceptualColorMixer, .parametricCurvesLUT,
-            .hdrToneMap, .lensVignette, .themeBackdrop, .warpStarfieldNebula, .volumetricDepthFog, .multiBasisNoiseField, .plasmaEnergyField, .reactionDiffusionPattern:
+        case .iridescentFoil, .metallicCoat, .proceduralLensFlare, .backlitIconTile, .ambientWashMesh, .wideGamutColorSpace, .primaryCDLGrade, .perceptualColorMixer, .parametricCurvesLUT, .hdrToneMap,
+            .lensVignette, .themeBackdrop, .warpStarfieldNebula, .volumetricDepthFog, .multiBasisNoiseField, .plasmaEnergyField, .reactionDiffusionPattern:
             (.colorEffect, effect, true)
         case .microGlitter, .specularSweep, .w3cCompositeBlend, .falseColorThermal, .chromaKeyMatte, .thresholdEdgeMatte, .photographicFilmGrain, .ditherQuantize, .proceduralLightningBolt,
             .aaPatternGrid, .sdfShapeComposer, .fluidDustVeil, .bokehParticleField:
@@ -117,10 +117,9 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
         case .transitionLiquidWipe, .transitionGenieWarp, .transitionCrosswarp, .transitionSwirl, .transitionPixellate, .transitionWindDissolve, .transitionFluidDust:
             (.layerEffect, MemoryLayout<TransitionUniforms>.size, false)
         case .gaussianBlur, .dualKawaseBlur, .variableMaskBlur, .backdropBlur, .directionalRadialBlur, .spectralRainbowBlur, .opticalBokehDoF, .velocityMotionBlur, .anisotropicKuwahara,
-            .adaptiveSharpen, .nonLocalMeansDenoise, .diffractionPSF, .chromaticFringe, .glassEnclosureBevel, .glassReliefSurface, .organicLiquidGlass, .orbitingRefractiveDrops,
-            .volumetricJellySDF, .waterCausticRefraction, .physicalBloom, .volumetricGodRays, .subjectRimLight, .radianceCascadesGI, .screenSpaceIndirectLighting, .parametricDisplacement,
-            .embossRelief, .pixelSortSpans, .localToneClarity, .filmDamageFlicker, .crtRasterPhosphor, .analogVHSStatic, .digitalBlockGlitch, .jpegCodecDegrade, .halftoneScreen,
-            .mosaicPixelate, .asciiGlyphMosaic, .jumpFloodOutline:
+            .adaptiveSharpen, .nonLocalMeansDenoise, .diffractionPSF, .chromaticFringe, .glassEnclosureBevel, .glassReliefSurface, .organicLiquidGlass, .orbitingRefractiveDrops, .volumetricJellySDF,
+            .waterCausticRefraction, .physicalBloom, .volumetricGodRays, .subjectRimLight, .radianceCascadesGI, .screenSpaceIndirectLighting, .parametricDisplacement, .embossRelief, .pixelSortSpans,
+            .localToneClarity, .filmDamageFlicker, .crtRasterPhosphor, .analogVHSStatic, .digitalBlockGlitch, .jpegCodecDegrade, .halftoneScreen, .mosaicPixelate, .asciiGlyphMosaic, .jumpFloodOutline:
             (.layerEffect, effect, false)
         }
     }
@@ -299,9 +298,8 @@ public enum EffectLibrary: Sendable {
         }
     }
 
-    @concurrent internal static func prepare(
-        _ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat
-    ) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?) {
+    @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> (renderer: Renderer, library: PipelineLibrary?)
+    {
         let renderer = try Renderer.shared(for: device)
         switch pipelines.first {
         case nil: return (renderer, nil)
@@ -345,9 +343,7 @@ public enum EffectLibrary: Sendable {
 
     // --- [ENCODING]
 
-    internal static func pass(
-        _ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: FunctionConstants = [:], grid: Pass.Grid? = nil
-    ) -> Pass {
+    internal static func pass(_ function: String, textures: [(any MTLTexture)?] = [], buffers: [Pass.Argument] = [], constants: FunctionConstants = [:], grid: Pass.Grid? = nil) -> Pass {
         let textureBindings = textures.enumerated().map { index, texture in (Pass.Binding.texture(index), texture.map(Pass.Argument.texture) ?? .optionalTexture(nil)) }
         let bufferBindings = buffers.enumerated().map { index, argument in (Pass.Binding.buffer(index), argument) }
         return Pass(function, bindings: Dictionary(uniqueKeysWithValues: textureBindings + bufferBindings), library: .bundle(bundle), constants: constants, grid: grid)

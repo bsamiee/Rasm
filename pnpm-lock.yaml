@@ -2850,6 +2850,9 @@ importers:
       motion-dom:
         specifier: 'catalog:'
         version: 15.0.2
+      postcss:
+        specifier: 'catalog:'
+        version: 8.5.34
       utopia-core:
         specifier: 'catalog:'
         version: 1.6.0

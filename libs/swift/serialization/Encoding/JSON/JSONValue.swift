@@ -72,7 +72,11 @@ private struct JSONDecodingNode: Decodable {
             default: JSONValue.integer(value)
             }
         }
-        let exact = try integer ?? decodeNumeric(UInt128.self, from: container).map(JSONValue.unsignedInteger)
+        let exact =
+            switch integer {
+            case .some: integer
+            case nil: try decodeNumeric(UInt128.self, from: container).map(JSONValue.unsignedInteger)
+            }
         return switch exact {
         case let number?: number
         case nil:

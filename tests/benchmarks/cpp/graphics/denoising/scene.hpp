@@ -27,8 +27,8 @@
 
 @interface RASMCapturingQueue : NSObject
 - (instancetype _Nonnull)initWithQueue:(id<MTLCommandQueue> _Nonnull)queue;
-- (std::size_t)count;
-- (NSArray<id<MTLCommandBuffer>>* _Nonnull)take:(std::size_t)count;
+- (NSArray<id<MTLCommandBuffer>>* _Nonnull)drainCommands;
+- (void)clearCommands;
 @end
 
 namespace rasm::bench::denoising {
@@ -87,15 +87,15 @@ struct Fixture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto sync(Session& session) -> std::expected<void, std::string>;
+auto sync(const Session& session) -> std::expected<void, std::string>;
 
 auto submit(Fixture& fixture) -> std::expected<void, std::string>;
 
-auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands) -> std::expected<Queue_timing, std::string>;
+auto timing_of(const Session& session) -> std::expected<Queue_timing, std::string>;
 
-auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string>;
+auto fixture_of(const benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string>;
 
-auto verify(benchmark::State& state, Fixture& fixture, std::size_t per_iteration) -> void;
+auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration) -> void;
 
 inline auto reported(benchmark::State& state, std::expected<void, std::string> outcome) -> std::expected<void, std::string> {
     if (!outcome) {
@@ -110,8 +110,12 @@ auto run_fixture(benchmark::State& state, rasm_metal_denoise_quality quality, st
         state.SkipWithError(opened.error());
         return;
     }
-    body(*opened);
-    verify(state, *opened, per_iteration);
+    if (const auto result = body(*opened); !result && !state.skipped()) {
+        state.SkipWithError(result.error());
+    }
+    if (!state.skipped()) {
+        verify(state, *opened, per_iteration);
+    }
 }
 
 }

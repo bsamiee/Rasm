@@ -317,6 +317,7 @@ const CASES: Record.ReadonlyRecord<
     'single-export': {
         valid: [
             `export type Entry = string; export const Entry = parse;`,
+            `import { entry } from 'host'; export { entry }; export const run = start();`,
             `import { Context } from 'effect'; export class Cache extends Context.Service<Cache>()('Cache', { make: open }) {}`,
             `export function read(input: string): string; export function read(input: number): number; export function read(input: string | number) { return input; }`,
         ],
@@ -331,11 +332,21 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             { code: `export const entry = make();\nexport default entry;`, errors: [['second', 2]] },
+            { code: `export const entry = make();\nexport function read(input: string): string;\nexport function read(input: number): number;\nexport function read(input: string | number) { return input; }`, errors: [['second', 2]] },
         ],
     },
     'no-reexport': {
-        valid: [`import { a } from 'x'; const b = a(); export { b };`],
+        valid: [`import { a } from 'x'; const b = a(); export { b };`, `import { build } from 'host'; export default build({ start });`],
         invalid: [
+            {
+                code: `export * from 'domain';\nexport * as protocol from 'wire';\nexport type * from 'types';`,
+                errors: [
+                    ['reexport', 1],
+                    ['reexport', 2],
+                    ['reexport', 3],
+                ],
+            },
+            { code: `import handler from 'http';\nexport default handler;`, errors: [['reexport', 2]] },
             {
                 code: `import { a } from 'x';\nexport { a };\nexport { b } from 'y';`,
                 errors: [
@@ -360,8 +371,19 @@ const CASES: Record.ReadonlyRecord<
             `const inputChannels = readChannels(); export class Transform { get inputChannels() { return inputChannels; } }`,
             `declare function mode<T extends 'read' | 'write' = 'read'>(): T; const access = mode(); export const X = { access } satisfies { access: 'read' | 'write' };`,
             `const __proto__ = () => 0; export const X = { __proto__ };`,
+            `import { read } from 'io'; const Object = { assign: (target, defaults, handler) => handler() }; export const X = Object.assign({}, { read }, build);`,
+            `import { read } from 'io'; export const X = Object.assign({}, { read }, { read: () => read(defaults) });`,
+            `import { read } from 'io'; export const X = Object.assign({ set read(operation) { register(operation); } }, { read });`,
+            `import { read } from 'io'; export class X { private static options = { read }; }`,
+            `import { read } from 'io'; export const X = { read, ...overrides };`,
+            `import { read } from 'io'; export const X = { set read(path: string) { use(path); }, get read() { return wrap(read); } };`,
         ],
         invalid: [
+            { code: `import * as io from 'io';\nexport const X = { attachment: { read: io.read } };`, errors: [['forwarded', 2]] },
+            { code: `import * as io from 'io';\nexport const X = { ...io };`, errors: [['namespace', 2]] },
+            { code: `import * as io from 'io';\nexport const X = Object.assign({}, io, { read: () => io.read(defaults) });`, errors: [['namespace', 2]] },
+            { code: `import { read } from 'io';\nexport const X = Object.freeze({ ...{ read } });`, errors: [['imported', 2]] },
+            { code: `import * as io from 'io';\nexport namespace X { export const read = io.read; }`, errors: [['forwarded', 2]] },
             {
                 code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
                 errors: [

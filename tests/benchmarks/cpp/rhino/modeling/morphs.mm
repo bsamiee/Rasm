@@ -28,10 +28,6 @@ constexpr int lattice_side = 4;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Destroys_morph {
-    static auto operator()(void* morph) noexcept -> void { rasm_rhino_morph_destroy(morph); }
-};
-
 struct Morph_fixture {
     ON_LineCurve origin{ON_3dPoint{-half_extent, 0.0, 0.0}, ON_3dPoint{half_extent, 0.0, 0.0}};
     ON_ArcCurve target{ON_Arc{ON_Plane::World_xy, ON_3dPoint::Origin, half_extent, ON_PI}};
@@ -60,7 +56,7 @@ auto definition_of(Morph kind, const Morph_fixture& fixture) -> rasm_rhino_morph
                            .straight = false,
                            .symmetric = false,
                            .non_attenuated = false,
-                           .reserved = {}}},
+                           .reserved = {},},},
         },
         rasm_rhino_morph_definition{
             .kind = rasm_rhino_morph_kind_flow,
@@ -73,7 +69,7 @@ auto definition_of(Morph kind, const Morph_fixture& fixture) -> rasm_rhino_morph
                            .reverse_target = false,
                            .prevent_stretching = false,
                            .stairlike = false,
-                           .reserved = 0U}},
+                           .reserved = 0U,},},
         },
         rasm_rhino_morph_definition{
             .kind = rasm_rhino_morph_kind_lattice,
@@ -81,7 +77,7 @@ auto definition_of(Morph kind, const Morph_fixture& fixture) -> rasm_rhino_morph
             .source = {.lattice = {.world_to_unit = std::bit_cast<rasm_rhino_xform>(world_to_unit),
                            .cv_count = {lattice_side, lattice_side, lattice_side},
                            .count = static_cast<std::uint32_t>(fixture.lattice.size()),
-                           .points = fixture.lattice.data()}},
+                           .points = fixture.lattice.data(),},},
         },
     }[std::to_underlying(kind)];
 }
@@ -104,7 +100,6 @@ auto expected_digest_of(const ON_SpaceMorph& morph, const std::vector<rasm_rhino
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Morph Kind>
 [[gnu::aligned(128)]] auto points_morph(benchmark::State& state, Morph kind) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     Deterministic_lcg lcg{modeling_seed ^ static_cast<std::uint32_t>(count)};
@@ -122,8 +117,5 @@ template <Morph Kind>
     state.SetComplexityN(state.range(0));
 }
 
-template auto points_morph<Morph::bend>(benchmark::State& state) -> void;
-template auto points_morph<Morph::flow>(benchmark::State& state) -> void;
-template auto points_morph<Morph::lattice>(benchmark::State& state) -> void;
 
 }

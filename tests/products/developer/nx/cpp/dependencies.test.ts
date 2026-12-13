@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Order, Record, Struct } from 'effect';
+import { Order, Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
@@ -73,7 +73,7 @@ describe('link edges', () => {
             }),
         );
 
-        expect(Array.sort(graph.dependencies['fuzz'] ?? [], Order.mapInput(Order.String, Struct.get('target')))).toStrictEqual([
+        expect(graph.dependencies['fuzz']?.toSorted((left, right) => Order.String(left.target, right.target))).toStrictEqual([
             { source: 'fuzz', target: 'clients', type: 'static' },
             { source: 'fuzz', target: 'core', type: 'static' },
         ]);

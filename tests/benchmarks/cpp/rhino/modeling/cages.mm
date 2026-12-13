@@ -51,7 +51,8 @@ auto lattice_into(ON_NurbsCage& cage, std::span<const double> points) -> bool {
 auto knots_into(ON_NurbsCage& cage, std::span<const double> knots) -> bool {
     const std::array offsets{0, cage.KnotCount(0), cage.KnotCount(0) + cage.KnotCount(1)};
     return std::cmp_equal(knots.size(), offsets[2] + cage.KnotCount(2)) && std::ranges::all_of(std::array{0, 1, 2}, [&](int axis) {
-        return std::ranges::all_of(std::views::indices(cage.KnotCount(axis)), [&](int index) { return cage.SetKnot(axis, index, knots[static_cast<std::size_t>(offsets[axis] + index)]); });
+        const auto offset = static_cast<std::size_t>(offsets[static_cast<std::size_t>(axis)]);
+        return std::ranges::all_of(std::views::indices(cage.KnotCount(axis)), [&](int index) { return cage.SetKnot(axis, index, knots[offset + static_cast<std::size_t>(index)]); });
     });
 }
 
@@ -77,12 +78,14 @@ auto deviation_of(const ON_NurbsCage& source, const rasm_rhino_cage& cage, const
     const bool built = refined.Create(3, false, cage.order[0], cage.order[1], cage.order[2], cage.cv_count[0], cage.cv_count[1], cage.cv_count[2])
                        && lattice_into(refined, std::span{points.Array(), points.UnsignedCount()}) && knots_into(refined, std::span{knots.Array(), knots.UnsignedCount()});
     const auto at = [&source](int axis, int step) { return source.Domain(axis).ParameterAt(static_cast<double>(step) / (samples_per_axis - 1)); };
-    const auto gap = [&](const auto& step) {
-        const auto [r, s, t] = step;
-        return source.PointAt(at(0, r), at(1, s), at(2, t)).DistanceTo(refined.PointAt(at(0, r), at(1, s), at(2, t)));
+    const auto gap = [&](int index) {
+        const double first = at(0, index / samples_per_axis / samples_per_axis);
+        const double second = at(1, (index / samples_per_axis) % samples_per_axis);
+        const double third = at(2, index % samples_per_axis);
+        return source.PointAt(first, second, third).DistanceTo(refined.PointAt(first, second, third));
     };
-    const auto steps = std::views::indices(samples_per_axis);
-    return built ? std::ranges::max(std::views::cartesian_product(steps, steps, steps) | std::views::transform(gap)) : std::numeric_limits<double>::infinity();
+    const auto steps = std::views::indices(samples_per_axis * samples_per_axis * samples_per_axis);
+    return built ? std::ranges::max(steps | std::views::transform(gap)) : std::numeric_limits<double>::infinity();
 }
 
 }

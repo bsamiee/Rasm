@@ -22,7 +22,6 @@ internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Mater
 
 internal static class PersistenceFixtures {
     private const int Storeys = 8;
-    private const int MissingMaterial = 4_096;
     private static readonly Seq<string> s_systems = ["Walls", "Slabs", "Doors", "Windows", "Furniture"];
 
     internal static Building Built(int objects, uint seed) {
@@ -66,13 +65,16 @@ internal static class PersistenceFixtures {
             return id != Guid.Empty ? (id, next) : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Archive refused object {index}."));
         }).Items);
 
-    internal static int Broken(Building building, ArchivesRegime regime) {
+    internal static HashSet<Guid> Broken(Building building, ArchivesRegime regime) {
         Seq<File3dmObject> broken = regime switch {
             ArchivesRegime.Resolved => [],
-            ArchivesRegime.Dangling => toSeq(building.Archive.Objects.Where(static (_, index) => index % 8 is 0)).Strict(),
+            ArchivesRegime.Dangling => toSeq(building.Archive.Objects
+                .Where(static held => held.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject)
+                .Where(static (_, index) => index % 8 is 0)).Strict(),
         };
-        broken.Iter(static held => held.Attributes.MaterialIndex = MissingMaterial);
-        return broken.Count;
+        int missing = building.Archive.AllMaterials.Max(static material => material.Index) + 1;
+        broken.Iter(held => held.Attributes.MaterialIndex = missing);
+        return toHashSet(broken.Select(static held => held.Id));
     }
 
     internal static ulong Digest(ArchiveGraph graph)

@@ -69,7 +69,7 @@ const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/\/+$/u, '')}/`));
+const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/(?<!\/)\/+$/u, '')}/`));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

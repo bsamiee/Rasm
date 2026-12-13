@@ -23,7 +23,7 @@ const visitLock = Semaphore.makeUnsafe(1);
 const read = <A>(op: string, fn: () => Promise<A>) => ExtensionError.call(op, fn, { _tag: 'Unreadable' });
 const readVisits = Storage.get('session', VISITS_KEY, VisitsSchema).pipe(Effect.map(Option.getOrElse(Record.empty<string, number>)));
 const readTab = (tabId: number) => read('read tab', () => browser.tabs.get(tabId));
-const allowedWeb = (parsed: URL): boolean => !WEBSTORE_HOSTS.has(parsed.hostname) && !(parsed.hostname === 'chrome.google.com' && parsed.pathname.startsWith('/webstore'));
+const allowedWeb = (parsed: URL): boolean => !WEBSTORE_HOSTS.has(parsed.hostname) && (parsed.hostname !== 'chrome.google.com' || !parsed.pathname.startsWith('/webstore'));
 const INJECTABLE_PROTOCOLS: Record.ReadonlyRecord<string, (parsed: URL, fileAllowed: boolean) => boolean> = { 'http:': allowedWeb, 'https:': allowedWeb, 'file:': (_parsed, fileAllowed) => fileAllowed };
 const withSessions = <A>(fallback: A, run: (sessions: typeof browser.sessions) => Effect.Effect<A, ExtensionError>) => Option.fromNullishOr(browser.sessions).pipe(Option.match({ onNone: () => Effect.succeed(fallback), onSome: (sessions) => run(sessions).pipe(Effect.orElseSucceed(() => fallback)) }));
 

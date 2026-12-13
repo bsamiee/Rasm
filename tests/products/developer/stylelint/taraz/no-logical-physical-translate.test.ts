@@ -29,6 +29,7 @@ testRule({
         { description: ':dir()-scoped sign property in transform translateX', code: ':root:dir(rtl) { --dir: -1; } .tip { inset-inline-start: 50%; transform: translateX(calc(var(--dir) * -50%)); }' },
         { description: 'sibling :dir(rtl) override', code: '.tip { inset-inline-start: 50%; translate: -50% 0; } .tip:dir(rtl) { translate: 50% 0; }' },
         { description: 'nested &:dir(rtl) override', code: '.tip { inset-inline-start: 50%; translate: -50% 0; &:dir(rtl) { translate: 50% 0; } }' },
+        { description: 'nested &:dir(rtl) preserves the subject of a complex selector', code: '.list { & .tip { inset-inline-start: 50%; translate: -50% 0; &:dir(rtl) { translate: 50% 0; } } }' },
         { description: 'rule scoped directly to :dir(ltr)', code: '.tip:dir(ltr) { inset-inline-start: 50%; translate: -50% 0; }' },
         { description: 'auto inset-inline-start ignored', code: '.tip { inset-inline-start: auto; translate: -50% 0; }' },
         { description: 'zero horizontal percentage translation', code: '.tip { inset-inline-start: 50%; translate: 0% -50%; }' },

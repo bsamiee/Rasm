@@ -50,7 +50,7 @@ public sealed class TexturePoolTests {
 
         TextureLease second = new(pool);
         Option<IMTLTexture> hit = second.Found(key);
-        Assert.AreSame(created, hit.Match(Some: identity, None: static () => throw new InvalidOperationException()));
+        Assert.AreSame(created, hit.IfNone(static () => throw new InvalidOperationException()));
         Assert.AreEqual(MTLPurgeableState.NonVolatile, created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
         Assert.IsTrue(second.Dropped(joined: true));
         Assert.IsFalse(second.Dropped(joined: true));

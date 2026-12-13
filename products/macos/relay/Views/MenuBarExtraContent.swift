@@ -122,11 +122,10 @@ struct MenuBarExtraContent: View {
                 }
             }.fittedScrollHeight(maxHeight: limit)
         }.frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(store: { activeStore }) }.onChange(of: presented) {
-            _, visible in
-            let closed: Void? = visible ? nil : ()
-            switch closed {
-            case .some: scrollPosition.scrollTo(edge: .top)
-            case nil: break
+            wasVisible, visible in
+            switch (wasVisible, visible) {
+            case (true, false): scrollPosition.scrollTo(edge: .top)
+            default: break
             }
         }
     }

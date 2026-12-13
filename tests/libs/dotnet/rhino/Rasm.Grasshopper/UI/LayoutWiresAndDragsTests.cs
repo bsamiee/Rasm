@@ -174,12 +174,12 @@ public sealed class LayoutWiresAndDragsTests {
 
     private static IO<(Document Document, Seq<Relay> Rows)> Relays(params PointF[] pivots)
         => from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-        from rows in toSeq(pivots).TraverseM(pivot => DocumentEdits.Add(document, new Relay()).Bind(relay => IO.lift(() => {
-            relay.Attributes.Pivot = pivot;
-            relay.Attributes.Layout(Shape.Default);
-            return relay;
-        }))).As()
-        select (document, rows);
+           from rows in toSeq(pivots).TraverseM(pivot => DocumentEdits.Add(document, new Relay()).Bind(relay => IO.lift(() => {
+               relay.Attributes.Pivot = pivot;
+               relay.Attributes.Layout(Shape.Default);
+               return relay;
+           }))).As()
+           select (document, rows);
 
     private static Seq<Guid> Ids(Seq<Relay> rows) => rows.Map(static row => row.InstanceId).Strict();
 

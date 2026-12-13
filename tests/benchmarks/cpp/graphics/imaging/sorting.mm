@@ -65,11 +65,13 @@ auto network_of(std::uint32_t width) -> std::vector<std::array<std::uint32_t, 2>
                         return pass == 0U ? Dispatch{.entry = "spans",
                                                 .grid = extent.size(),
                                                 .buffers = {{.index = 0, .buffer = settings}},
-                                                .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = input}}}
+                                                .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = input}},
+                                            }
                                           : Dispatch{.entry = "image_row_sort",
                                                 .grid = padded.size(),
                                                 .buffers = {{.index = 0, .buffer = stages, .offset = (pass - 1U) * sizeof(network[0])}},
-                                                .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}}};
+                                                .textures = {{.index = 0, .texture = pair[(pass - 1U) % 2U]}, {.index = 1, .texture = pass == 1U ? keys : pair[pass % 2U]}},
+                                            };
                     }) | std::ranges::to<std::vector>();
                 };
                 return Workload{

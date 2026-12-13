@@ -223,7 +223,7 @@ struct ZonePreviewEntrance {
             }
         }
         switch admitted {
-        case (let snapshot, let cursor, let accent)?:
+        case .some(let (snapshot, cursor, accent)):
             let current: ZonePreviewEntrance =
                 switch entrance {
                 case let previous? where previous.displayID == snapshot.displayID: previous

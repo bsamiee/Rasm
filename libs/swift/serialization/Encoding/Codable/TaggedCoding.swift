@@ -91,18 +91,15 @@ private struct TaggedKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContai
     var codingPath: [any CodingKey] { base.codingPath }
 
     private func rejected(_ key: any CodingKey) -> RejectingEncoder? {
-        switch reserved.first(where: { $0 == key.stringValue }) {
-        case tag.stringValue:
+        let name = key.stringValue
+        switch reserved.contains(name) {
+        case false: return nil
+        case true:
             let path = codingPath + [key]
-            let failure = EncodingError.invalidValue(key.stringValue, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode reserved '\(tag.stringValue)' key"))
+            let keyDescription = name == tag.stringValue ? "reserved '\(name)' key" : "sibling key '\(name)'"
+            let failure = EncodingError.invalidValue(name, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode \(keyDescription)"))
             state.reject(failure)
             return RejectingEncoder(codingPath: path, failure: failure)
-        case let collision?:
-            let path = codingPath + [key]
-            let failure = EncodingError.invalidValue(collision, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode sibling key '\(collision)'"))
-            state.reject(failure)
-            return RejectingEncoder(codingPath: path, failure: failure)
-        case nil: return nil
         }
     }
 
@@ -230,21 +227,24 @@ private struct TaggedKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingAdapte
 
     var allKeys: [Key] { base.allKeys.filter { key in !reserved.contains(key.stringValue) } }
 
-    func prepareKey(_ key: Key) throws(DecodingError) -> Key { try validated(key) }
+    func prepareKey(_ key: Key) throws(DecodingError) -> Key {
+        try validate(key)
+        return key
+    }
 
     func contains(_ key: Key) -> Bool { !reserved.contains(key.stringValue) && base.contains(key) }
 
     func superDecoder() throws(DecodingError) -> any Decoder {
         let child = try DecodingError.converting(at: codingPath) { try base.superDecoder() }
-        _ = try child.codingPath.dropFirst(codingPath.count).first.map(validated)
+        _ = try child.codingPath.dropFirst(codingPath.count).first.map(validate)
         return child
     }
 
-    private func validated<Target: CodingKey>(_ key: Target) throws(DecodingError) -> Target {
-        switch reserved.first(where: { $0 == key.stringValue }) {
+    private func validate(_ key: any CodingKey) throws(DecodingError) {
+        switch key.stringValue {
         case tag.stringValue: throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode reserved '\(tag.stringValue)' key"))
-        case let collision?: throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode sibling key '\(collision)'"))
-        case nil: key
+        case let collision where reserved.contains(collision): throw .keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Unlabeled payload cannot decode sibling key '\(collision)'"))
+        default: ()
         }
     }
 }

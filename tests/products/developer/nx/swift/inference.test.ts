@@ -9,7 +9,7 @@ import { run } from '@rasm/nx-swift/executors/run/executor';
 import { upgrade } from '@rasm/nx-swift/executors/upgrade/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Array, Effect, Formatter, Option, Order, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Option, Order, Predicate, Record, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { filterUsingGlobPatterns } from 'nx/src/hasher/task-hasher';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
@@ -278,7 +278,7 @@ describe('a package a workspace scheme lists', () => {
             tags: scheme?.tags,
             metadata: { technologies: scheme?.metadata?.technologies?.toSorted(), platforms: readPlatforms(scheme?.metadata) },
             owned: Array.intersection(['upgrade', 'clean'], Record.keys(scheme?.targets ?? {})).toSorted(),
-            edges: Array.sort(graph.dependencies['Fixture-Package'] ?? [], Order.mapInput(Order.String, Struct.get('target'))),
+            edges: (graph.dependencies['Fixture-Package'] ?? []).toSorted((left, right) => Order.String(left.target, right.target)),
             manifest: (['build', 'check', 'test'] as const).map((target) => Array.intersection(['{workspaceRoot}/Package.swift', '{workspaceRoot}/Package.resolved'], (scheme?.targets?.[target]?.inputs ?? []).filter(Predicate.isString))),
             rooted: Record.keys(Record.filter(graph.nodes, ({ data: { root } }) => root === '.')),
         }).toStrictEqual({

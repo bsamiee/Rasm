@@ -8,7 +8,6 @@
     "rules": {
         "AlwaysUseLiteralForEmptyCollectionInit": true,
         "AlwaysUseLowerCamelCase": true,
-        "AmbiguousTrailingClosureOverload": true,
         "AvoidRetroactiveConformances": true,
         "DoNotUseSemicolons": true,
         "DontRepeatTypeInStaticProperties": true,

@@ -1,11 +1,11 @@
 import CustomDump
+internal import EffectsLayout
 internal import Encoding
 import Foundation
 import Metal
 import MetalFX
-@testable import Rendering
+internal import OverlayLayout
 import QuartzCore
-internal import ShaderLayout
 internal import ShadingLayout
 import Synchronization
 import Tagged
@@ -14,6 +14,8 @@ import Testing
 import TestingSupport
 internal import VectorLayout
 import simd
+
+@testable import Rendering
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
@@ -580,9 +582,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             vertexFunction: "radial_menu_vertex", fragmentFunction: "radial_menu_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
         #expect(additiveRender !== maxBlendRender)
 
-        await #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) {
-            _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel")
-        }
+        await #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }
         await #expect(throws: RenderingError(.functionNotFound(["missing_ml"]))) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
         let archiveURL = try #require(TemporaryDirectory.current).appending(path: "captured.metallib")

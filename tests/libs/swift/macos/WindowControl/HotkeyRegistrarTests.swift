@@ -9,6 +9,7 @@ internal import Keyboard
 internal import System
 internal import Testing
 internal import TestingSupport
+
 @testable internal import WindowControl
 
 // --- [DOUBLES] -------------------------------------------------------------------------
@@ -28,11 +29,11 @@ internal import TestingSupport
 
     func makeClient() -> HotKeyClient {
         HotKeyClient(
-            reservedShortcuts: { [self] () throws(KeyboardError) -> Set<SystemShortcut> in
+            reservedShortcuts: { [self] in
                 reservedQueryCount += 1
                 return reserved
             }, runLoopMode: { [self] in runLoopMode }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
-            setSymbolicHotKey: { [self] hotKeyID, enabled throws(ControlError) in
+            setSymbolicHotKey: { [self] hotKeyID, enabled throws(WindowControlError) in
                 symbolicUpdates.append((hotKeyID, enabled))
                 switch failingSymbolic.firstIndex(of: hotKeyID) {
                 case .some: throw .init(.cancelled)
@@ -69,11 +70,11 @@ internal import TestingSupport
 
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
 
-        let reservedFailure = #expect(throws: ControlError.self) { try registrar.reconcile([reserved]) }
+        let reservedFailure = #expect(throws: WindowControlError.self) { try registrar.reconcile([reserved]) }
         expectNoDifference(reservedFailure?.reason[case: \.reservedShortcut], reservedShortcut)
 
         try registrar.reconcile([left])
-        let duplicateFailure = #expect(throws: ControlError.self) { try registrar.reconcile([left, duplicate]) }
+        let duplicateFailure = #expect(throws: WindowControlError.self) { try registrar.reconcile([left, duplicate]) }
         expectNoDifference(duplicateFailure?.reason[case: \.duplicateBinding], tileLeft)
 
         try registrar.reconcile([right])

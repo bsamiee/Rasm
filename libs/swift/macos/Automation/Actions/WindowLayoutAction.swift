@@ -32,7 +32,7 @@ extension ApplicationSession {
         let pid: pid_t =
             switch element.process {
             case let pid?: pid
-            case nil: throw .init(.notOpen(nearest: []))
+            case nil: throw .init(.notOpen(nearest: nil))
             }
         let target: CGRect =
             switch try admits(.size, before?.size != frame.size) ? frame : placement.flatMap({ _ in before }).flatMap({ current in fitted(current.size) }) {
@@ -44,7 +44,10 @@ extension ApplicationSession {
         let displays = workAreas.map(\.displayFrame)
         func write(_ goal: CGRect) async throws(AutomationError) -> CGRect {
             let (outcome, restorationFailure) = await writer.apply(goal, to: number, pid: pid, workAreas: displays)
-            _ = restorationFailure.map { failure in report(AutomationError(failure)) }
+            switch restorationFailure {
+            case let failure?: report(AutomationError(failure))
+            case nil: ()
+            }
             return switch outcome {
             case .applied(let achieved): achieved
             case .failure(let failure): throw AutomationError(failure)
@@ -68,7 +71,7 @@ extension ApplicationSession {
     // --- [WINDOW_ARRANGEMENT]
 
     func applyArrangement(
-        _ request: WindowArrangement, at ref: Int, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
+        _ request: WindowLayoutAction, at ref: Int, motion: ActionStep.WindowMotion, policy: ActionPolicy, clock: some Clock<Duration>
     ) async throws(AutomationError) -> ActionStep.StepOutcome {
         let workAreas = await Display.workAreas()
         let id = open[ref].flatMap { _ in handleStore.located[ref] }
@@ -79,14 +82,17 @@ extension ApplicationSession {
                 element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read.answer, read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)),
                 read.values[.enabled], read.values.frame, read.values.frame.flatMap { frame in DisplayFrame.greatestOverlap(for: frame, in: workAreas.map(\.displayFrame)) }
             ) {
-            case (nil, _, _, _, _, _): throw .init(.notOpen(nearest: []))
+            case (nil, _, _, _, _, _): throw .init(.notOpen(nearest: nil))
             case (.some, .success, .some(.window), .bool(value: false), .some, _): throw .init(.disabled)
-            case let (number?, .success, .some(.window), _, frame?, display?): (number, frame, display)
+            case (let number?, .success, .some(.window), _, let frame?, let display?): (number, frame, display)
             case (.some, .success, .some(.window), _, .some, nil): throw .init(.outsideDisplays)
             case (.some, .success, _, _, _, _): throw .init(.absent)
             case (.some, let answer, _, _, _, _): throw element.failure(answer)
             }
-        _ = arrangement.arrangementWindows[number].flatMap { held in held == element ? nil : number }.map { stale in forgetArrangement(of: stale) }
+        switch arrangement.arrangementWindows[number] {
+        case let held? where held != element: forgetArrangement(of: number)
+        case .some, nil: ()
+        }
         let initial = arrangement.windowLedger.entries[number]?.lastAppliedFrame ?? before
         let (target, placement, _) = try arrangement.resolving(request, for: number, on: display, among: workAreas)
         let animation: FrameMotion? =
@@ -126,7 +132,7 @@ extension ApplicationSession {
             return ActionStep.StepOutcome(proof: .unanswered, frame: settled, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)], restored: restored)
         case (.success(let settled), .success):
             switch Result(catching: { () throws(AutomationError) in try arrangement.resolving(request, for: number, on: display, among: workAreas) }) {
-            case .success(let (still, _, commit)) where still == target:
+            case .success((let still, _, let commit)) where still == target:
                 commit(&arrangement)
                 arrangement.windowLedger =
                     switch request {
@@ -146,7 +152,7 @@ extension ApplicationSession {
 
     func arrangementHistory(for window: CGWindowID) throws(AutomationError) -> (initial: CGRect, stash: StashEntry<CGWindowID>?)? {
         switch (closed ? nil : arrangement.arrangementWindows[window], arrangement.windowLedger.entries[window]?.initialFrame) {
-        case let (held?, initial?):
+        case (let held?, let initial?):
             try applicationElement.elements(.windows).contains(held) && held.drawingWindow(using: connection.windows()) == window ? (initial, arrangement.stashLedger.entries[window]) : nil
         case (nil, _), (_, nil): nil
         }
@@ -154,15 +160,19 @@ extension ApplicationSession {
 
     private func window(_ ref: Int, held id: AccessibilityElement.ID?, as expected: AXUIElement? = nil, allowCancelled: Bool = false) throws(AutomationError) -> AXUIElement {
         let halts: [(halted: Bool, reason: AutomationError.Reason)] = [(closed, .system(.noSuchProcess)), (!allowCancelled && Task.isCancelled, .cancelled)]
-        let held =
+        let held: AXUIElement? =
             switch ref {
-            case ..<0: try? scopedElement(ElementReference(session: referenceScope, slot: ~ref)).element
+            case ..<0:
+                switch Result(catching: { () throws(AutomationError) in try scopedElement(ElementReference(session: referenceScope, slot: ~ref)).element }) {
+                case .success(let element): element
+                case .failure: nil
+                }
             default: id.flatMap { id in handleStore.handles[id] }
             }
         return switch (halts.first(where: \.halted)?.reason, held, expected) {
         case (let reason?, _, _): throw .init(reason)
         case (nil, let element?, nil): element
-        case let (nil, element?, expected?) where element == expected: element
+        case (nil, let element?, let expected?) where element == expected: element
         case (nil, .some, .some), (nil, nil, _): throw stale(ref)
         }
     }
@@ -170,7 +180,7 @@ extension ApplicationSession {
 
 extension ApplicationSession.ArrangementState {
     fileprivate func resolving(
-        _ request: WindowArrangement, for number: CGWindowID, on display: DisplayFrame, among workAreas: [Display.WorkArea]
+        _ request: WindowLayoutAction, for number: CGWindowID, on display: DisplayFrame, among workAreas: [Display.WorkArea]
     ) throws(AutomationError) -> (frame: CGRect, placement: WindowPlacement?, commit: (inout Self) -> Void) {
         let stashed = stashLedger.entries[number].flatMap { entry in workAreas.first { area in area.id == entry.displayID.rawValue } }?.usableBounds
         return switch request {
@@ -179,7 +189,7 @@ extension ApplicationSession.ArrangementState {
         case .redo: try settling(windowLedger.redo(for: number), into: \.windowLedger, missing: .init(.absent))
         case .cycle(let id, let placements, let transition):
             switch cycleStore.stepping(CycleKey(windowID: number, cycleID: id), through: Array(placements.indices), transition: transition) {
-            case let (store, index?): (placements[index].frame, placements[index], { state in state.cycleStore = store })
+            case (let store, let index?): (placements[index].frame, placements[index], { state in state.cycleStore = store })
             case (_, nil): throw .init(.absent)
             }
         case .stash(let placement, let target, let edge, let peek):
@@ -200,8 +210,8 @@ extension ApplicationSession.ArrangementState {
         _ step: (Part, CGRect?), into part: WritableKeyPath<Self, Part>, otherwise fallback: CGRect? = nil, missing: @autoclosure () -> AutomationError
     ) throws(AutomationError) -> (frame: CGRect, placement: WindowPlacement?, commit: (inout Self) -> Void) {
         switch (step, fallback) {
-        case let ((next, frame?), _): (frame, nil, { state in state[keyPath: part] = next })
-        case let ((_, nil), frame?): (frame, nil, { _ in })
+        case ((let next, let frame?), _): (frame, nil, { state in state[keyPath: part] = next })
+        case ((_, nil), let frame?): (frame, nil, { _ in })
         case ((_, nil), nil): throw missing()
         }
     }

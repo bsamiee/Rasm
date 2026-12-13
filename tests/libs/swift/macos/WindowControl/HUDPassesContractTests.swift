@@ -1,17 +1,18 @@
 import CustomDump
+import Desktop
 import Effects
 import Foundation
 import Metal
-import Rendering
+internal import OverlayLayout
 import QuartzCore
-internal import ShaderLayout
+import Rendering
 import Tagged
 import TestSupport
 import Testing
 import TestingSupport
-@testable internal import WindowControl
-import Desktop
 import WindowServer
+
+@testable internal import WindowControl
 
 // --- [SUITES] --------------------------------------------------------------------------
 
@@ -133,8 +134,7 @@ import WindowServer
         let completedInput = WindowProxyPassInput(
             rimColor: SIMD4(1, 1, 1, 0.5), shadowColor: SIMD4(0, 0, 0, 0.5), burnColor: SIMD4(1, 0.4, 0.1, 1), mode: mode,
             instances: [WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: 1.0, opacity: 1.0)])
-        let subA = try await ring.submit { graph throws(RenderingError) in try graph.hudPass([.windowProxies(completedInput, texture: sourceTexture)], viewport: viewport, target: completedTarget)
-        }
+        let subA = try await ring.submit { graph throws(RenderingError) in try graph.hudPass([.windowProxies(completedInput, texture: sourceTexture)], viewport: viewport, target: completedTarget) }
         let metricsA = try await ring.awaitCompletion(subA)
         let succeededA = metricsA.error == nil
         #expect(succeededA)

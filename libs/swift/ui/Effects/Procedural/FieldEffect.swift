@@ -1,8 +1,8 @@
-internal import Interface
 public import CoreGraphics
+internal import EffectsLayout
+internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import EffectsLayout
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -115,8 +115,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             try destination.validateField(inputs: [source], device: graph.commandQueue.device)
             let uniforms = try reactionUniforms(budget: budget)
             try EffectLibrary.dispatchCompute(label: "Effects.ReactionDiffusionSim", uniforms: uniforms, steps: [("field_reaction_diffusion", source, destination)], into: &graph)
-        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
-            throw .init(.unmet(.effectCase))
+        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline: throw .init(.unmet(.effectCase))
         }
     }
 
@@ -145,8 +144,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
             try ProceduralDispatch.encode([initialize, simulate], into: &graph, label: label, marking: field.initialized, preserving: [(field.next, field.current)])
             return field.next
         case .reactionDiffusion: throw .init(.unmet(.pixelFormat(pixelFormat)))
-        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline:
-            throw .init(.unmet(.effectCase))
+        case .themeBackdrop, .starfield, .depthFog, .noiseField, .lightning, .patternGrid, .sdfComposer, .jumpFloodOutline: throw .init(.unmet(.effectCase))
         }
     }
 

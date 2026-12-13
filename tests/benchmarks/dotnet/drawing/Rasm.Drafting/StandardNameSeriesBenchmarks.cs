@@ -25,8 +25,8 @@ public class StandardNameSeriesBenchmarks {
 
     public static IEnumerable<StandardNameSeriesCase> Cases()
         => from sheets in Seq(256, 16_384)
-        from series in Seq(1, 12)
-        select new StandardNameSeriesCase(sheets, series);
+           from series in Seq(1, 12)
+           select new StandardNameSeriesCase(sheets, series);
 
     [GlobalSetup]
     public void Prepare() {

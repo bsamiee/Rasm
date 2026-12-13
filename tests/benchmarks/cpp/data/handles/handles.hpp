@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <numeric>
@@ -75,10 +74,10 @@ inline auto zipf_indices(std::size_t count, Deterministic_lcg& lcg) -> std::vect
     return drawn;
 }
 
-inline constexpr std::array<std::vector<std::size_t> (*)(std::size_t, Deterministic_lcg&), 3> access_orders{
-    [](std::size_t count, Deterministic_lcg&) { return std::views::indices(count) | std::ranges::to<std::vector>(); },
-    shuffled_indices,
-    zipf_indices,
+inline constexpr std::array<std::vector<std::size_t> (*)(std::size_t), 3> access_orders{
+    [](std::size_t count) { return std::views::indices(count) | std::ranges::to<std::vector>(); },
+    [](std::size_t count) { auto lcg = lcg_of(count); return shuffled_indices(count, lcg); },
+    [](std::size_t count) { auto lcg = lcg_of(count); return zipf_indices(count, lcg); },
 };
 
 inline auto handles_at(std::span<const data::handles::Handle> issued, std::span<const std::size_t> order) -> std::vector<data::handles::Handle> {
@@ -91,14 +90,12 @@ inline auto sum_found(const data::handles::Pool<std::uint64_t>& pool, std::span<
     });
 }
 
-template <Order Access>
 auto find(benchmark::State& state, Order order_kind) -> void;
 
 auto find_stale(benchmark::State& state) -> void;
 
 auto find_cold(benchmark::State& state) -> void;
 
-template <Order Removal>
 auto add_remove(benchmark::State& state, Order order_kind) -> void;
 
 auto entries(benchmark::State& state) -> void;

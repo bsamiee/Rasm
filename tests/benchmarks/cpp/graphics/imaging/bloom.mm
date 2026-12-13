@@ -68,11 +68,13 @@ auto planes_of(const Compute_harness& harness, std::span<const Extent> extents) 
                         return pass < levels ? Dispatch{.entry = "bloom_downsample",
                                                    .grid = extents[at].size(),
                                                    .buffers = {{.index = 0, .buffer = downsampled, .offset = (at == 0U ? 0U : 1U) * sizeof(Bloom_downsample)}},
-                                                   .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = finer(at)}}}
+                                                   .textures = {{.index = 0, .texture = pyramid[at]}, {.index = 1, .texture = finer(at)}},
+                                               }
                                              : Dispatch{.entry = "bloom_merge",
                                                    .grid = size(at).size(),
                                                    .buffers = {{.index = 0, .buffer = merged, .offset = at * sizeof(Bloom_merge)}},
-                                                   .textures = {{.index = 0, .texture = blended(at)}, {.index = 1, .texture = finer(at)}, {.index = 2, .texture = blended(at + 1U)}}};
+                                                   .textures = {{.index = 0, .texture = blended(at)}, {.index = 1, .texture = finer(at)}, {.index = 2, .texture = blended(at + 1U)}},
+                                               };
                     }) | std::ranges::to<std::vector>();
                 };
                 const auto texel = [](std::size_t at) { return at == 0U ? texel_bytes : half_texel_bytes; };

@@ -50,45 +50,6 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn built(language: Language, folder: &Path) -> Result<Self, TestError> {
-        async fn ran(command: &mut Command) -> Result<String, TestError> {
-            let output = command.stdin(Stdio::null()).output().await?;
-            assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
-            Ok(String::from_utf8(output.stdout)?.trim().to_owned())
-        }
-        let (path, marker) = match language {
-            Language::Javascript => ("javascript/app.ts", "const following = value + names.length;"),
-            Language::Python => ("python/app.py", "following = value + len(names)"),
-            Language::Dotnet => ("dotnet/Program.cs", "int following = value + names.Length;"),
-            Language::Cpp => ("cpp/main.cpp", "std::cout << following << std::endl;"),
-            Language::Rust => ("rust/main.rs", "let following = value + names.len();"),
-            Language::Swift => ("swift/main.swift", "// @breakpoint"),
-        };
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path);
-        let source = fs_err::tokio::read_to_string(&file).await?;
-        let mut locations = source.lines().map(str::trim).enumerate().filter(|(_, line)| line.ends_with(marker));
-        let (index, statement) = locations.next().filter(|_| locations.next().is_none()).ok_or_else(|| TestError::Statement { file: file.clone(), marker })?;
-        let compiled = folder.join("program");
-        let (program, launcher) = match language {
-            Language::Javascript => (file.clone(), vec!["node".to_owned()]),
-            Language::Python => (file.clone(), vec![ran(Command::new("uv").args(["python", "find"])).await?, "-X".to_owned(), "frozen_modules=off".to_owned()]),
-            Language::Dotnet => {
-                let project = file.with_file_name("Derang.Fixture.csproj");
-                (PathBuf::from(ran(Command::new("dotnet").arg("msbuild").arg(project).arg("-getProperty:TargetPath")).await?), vec!["dotnet".to_owned()])
-            }
-            Language::Cpp => {
-                drop(ran(Command::new("clang++").args(["-std=c++2c", "-g", "-O0"]).arg(&file).arg("-o").arg(&compiled)).await?);
-                (compiled, Vec::new())
-            }
-            Language::Rust => (PathBuf::from(env!("CARGO_BIN_EXE_derang-fixture")), Vec::new()),
-            Language::Swift => {
-                drop(ran(Command::new("xcrun").args(["swiftc", "-g", "-Onone"]).arg(&file).arg("-o").arg(&compiled)).await?);
-                (compiled, Vec::new())
-            }
-        };
-        Ok(Self { language, file, statement: statement.to_owned(), line: index.strict_add(1), program, launcher })
-    }
-
     fn session(&self, action: &str, target: Value) -> Value {
         let target = match target {
             Value::Object(fields) => fields,
@@ -210,8 +171,41 @@ async fn written(lines: &mut Lines<BufReader<ChildStdout>>) -> Result<String, Te
 async fn scoped(language: Language, test: impl AsyncFnOnce(&Path, &Fixture) -> Result<(), TestError>) -> Result<(), Scope> {
     const ENDING: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
     scoped_folder(Path::new(env!("CARGO_TARGET_TMPDIR")), async |held: &Path| -> Result<(), TestError> {
+        async fn ran(command: &mut Command) -> Result<String, TestError> {
+            let output = command.stdin(Stdio::null()).output().await?;
+            assert!(output.status.success(), "{command:?}\n{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+        }
         let folder = fs_err::tokio::canonicalize(held).await?;
-        let fixture = Fixture::built(language, &folder).await?;
+        let (path, marker) = match language {
+            Language::Javascript => ("javascript/app.ts", "const following = value + names.length;"),
+            Language::Python => ("python/app.py", "following = value + len(names)"),
+            Language::Dotnet => ("dotnet/Program.cs", "int following = value + names.Length;"),
+            Language::Cpp => ("cpp/main.cpp", "// @breakpoint"),
+            Language::Rust => ("rust/main.rs", "let following = value + names.len();"),
+            Language::Swift => ("swift/main.swift", "// @breakpoint"),
+        };
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path);
+        let source = fs_err::tokio::read_to_string(&file).await?;
+        let mut locations = source.lines().map(str::trim).enumerate().filter(|(_, line)| line.ends_with(marker));
+        let (index, statement) = locations.next().filter(|_| locations.next().is_none()).ok_or_else(|| TestError::Statement { file: file.clone(), marker })?;
+        let compile = async |compiler: &str, flags: &[&str]| {
+            let program = folder.join("program");
+            drop(ran(Command::new(compiler).args(flags).arg(&file).arg("-o").arg(&program)).await?);
+            Ok::<_, TestError>((program, Vec::new()))
+        };
+        let (program, launcher) = match language {
+            Language::Javascript => (file.clone(), vec!["node".to_owned()]),
+            Language::Python => (file.clone(), vec![ran(Command::new("uv").args(["python", "find"])).await?, "-X".to_owned(), "frozen_modules=off".to_owned()]),
+            Language::Dotnet => {
+                let project = file.with_file_name("Derang.Fixture.csproj");
+                (PathBuf::from(ran(Command::new("dotnet").arg("msbuild").arg(project).arg("-getProperty:TargetPath")).await?), vec!["dotnet".to_owned()])
+            }
+            Language::Cpp => compile("clang++", &["-std=c++2c", "-g", "-O0"]).await?,
+            Language::Rust => (PathBuf::from(env!("CARGO_BIN_EXE_derang-fixture")), Vec::new()),
+            Language::Swift => compile("xcrun", &["swiftc", "-g", "-Onone"]).await?,
+        };
+        let fixture = Fixture { language, file, statement: statement.to_owned(), line: index.strict_add(1), program, launcher };
         test(&folder, &fixture).await?;
         let mut system = System::new()?;
         let ended = || {

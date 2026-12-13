@@ -38,9 +38,8 @@ auto rasm::bench::register_benchmarks() -> void {
         record_gpu_context(*device);
     }
     std::ranges::for_each(std::array{false, true}, [](bool tiled) {
-        std::ranges::for_each(std::array{3U, 5U, 9U}, [tiled](std::uint32_t side) {
-            sized(*benchmark::RegisterBenchmark(std::format("imaging/convolution{}/{}x{}", tiled ? "_tiled" : "", side, side), imaging::convolution, side, tiled));
-        });
+        std::ranges::for_each(std::array{3U, 5U, 9U},
+            [tiled](std::uint32_t side) { sized(*benchmark::RegisterBenchmark(std::format("imaging/convolution{}/{}x{}", tiled ? "_tiled" : "", side, side), imaging::convolution, side, tiled)); });
     });
     sized(*benchmark::RegisterBenchmark("imaging/histogram/natural", imaging::histogram, imaging::Content::natural));
     sized(*benchmark::RegisterBenchmark("imaging/histogram/flat", imaging::histogram, imaging::Content::flat));
@@ -59,11 +58,5 @@ auto rasm::bench::register_benchmarks() -> void {
         bloom.ArgsProduct({{width}, {height}, {4, 8}});
     });
     bloom.ArgNames({"width", "height", "levels"})->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
-    benchmark::RegisterBenchmark("imaging/copy", imaging::copy)
-        ->ArgName("mebibytes")
-        ->Arg(16)
-        ->Arg(256)
-        ->UseManualTime()
-        ->Unit(benchmark::kMicrosecond)
-        ->Complexity(benchmark::oN);
+    benchmark::RegisterBenchmark("imaging/copy", imaging::copy)->ArgName("mebibytes")->Arg(16)->Arg(256)->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
 }

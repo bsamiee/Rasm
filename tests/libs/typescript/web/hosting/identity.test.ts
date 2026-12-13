@@ -8,7 +8,7 @@ import { Session } from '@rasm/web-hosting/auth/session';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { ConfigProvider, Effect, Function, Layer, Option, Schema } from 'effect';
 import { SecureRandom, Signature } from 'effect/crypto';
-import { FetchHttpClient, Headers, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Cookies, FetchHttpClient, Headers, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from 'effect/http-api';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
@@ -373,7 +373,7 @@ it.effect(
         assert.include(setCookie, 'HttpOnly');
         assert.include(setCookie, 'SameSite=Lax');
         assert.include(setCookie, 'Path=/');
-        const cookiePair = setCookie.split(';')[0] ?? '';
+        const cookiePair = Cookies.toCookieHeader(Cookies.fromSetCookie(setCookie));
 
         const session = yield* Effect.promise(() => handler(new Request('https://app.example/probe/session', { headers: { cookie: cookiePair } })).then((response) => response.json()));
         assert.strictEqual(session, 'allowed');

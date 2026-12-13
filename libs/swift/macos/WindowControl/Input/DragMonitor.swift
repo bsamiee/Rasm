@@ -1,6 +1,6 @@
 public import CoreGraphics
-internal import Foundation
 public import Desktop
+internal import Foundation
 public import Keyboard
 internal import Pointer
 internal import Tagged
@@ -24,6 +24,18 @@ enum DragInput: Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct DragMonitorPolicy: Codable, Equatable, Sendable {
+    // --- [DEFAULTS]
+
+    public struct Defaults: Hashable, Codable, Sendable {
+        public static let standard = Self()
+
+        public var titlebarHeight: CGFloat = 50
+        public var resizeEdgeTolerance: CGFloat = 6
+        public var dragThreshold: CGFloat = 6
+
+        public init() {}
+    }
+
     // --- [SETTINGS]
 
     public static let `default` = Self()
@@ -32,9 +44,9 @@ public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public var snapPolicy = EdgeSnapPolicy.standard
     public var enableZoneSnap = true
     public var enableMultiZoneSpanning = false
-    public var titlebarHeight: CGFloat = 50
-    public var resizeEdgeTolerance: CGFloat = 6
-    public var dragThreshold: CGFloat = 6
+    public var titlebarHeight = Defaults.standard.titlebarHeight
+    public var resizeEdgeTolerance = Defaults.standard.resizeEdgeTolerance
+    public var dragThreshold = Defaults.standard.dragThreshold
     public var moveModifiers: ModifierMask = .option
     public var resizeModifiers: ModifierMask = .command
     public var spanModifiers: ModifierMask = [.shift, .control]
@@ -151,7 +163,7 @@ struct DragMonitor: Sendable {
 
         func verifiedNativeMovement(in environment: DragEnvironmentSnapshot, toward cursor: CGPoint) -> Bool {
             switch (window(in: origin.environment), window(in: environment)) {
-            case let (initial?, current?) where initial.ownerPID == current.ownerPID:
+            case (let initial?, let current?) where initial.ownerPID == current.ownerPID:
                 switch origin.dragKind {
                 case .move: (current.bounds.minX - initial.bounds.minX) * (cursor.x - origin.cursor.x) + (current.bounds.minY - initial.bounds.minY) * (cursor.y - origin.cursor.y) > 0
                 case .resize: true
@@ -247,8 +259,8 @@ struct DragMonitor: Sendable {
 
     func capturesSpanButton(_ tap: TapEventSample, policy: DragMonitorPolicy) -> Bool {
         switch (tap.kind, tap.mouseButton, policy.spanButton) {
-        case let (.otherMouseDown, button?, span?) where button == span: drag != nil
-        case let (.otherMouseDragged, button?, span?) where button == span, let (.otherMouseUp, button?, span?) where button == span: spanButtonHeld
+        case (.otherMouseDown, let button?, let span?) where button == span: drag != nil
+        case (.otherMouseDragged, let button?, let span?) where button == span, (.otherMouseUp, let button?, let span?) where button == span: spanButtonHeld
         default: false
         }
     }
@@ -265,7 +277,7 @@ struct DragMonitor: Sendable {
         switch input {
         case .sample(let sample) where sample.outcome == .began: drag = Drag(origin: sample, latest: sample, targets: nil)
         case .windowChanged(let id, let record): drag = drag?.updatingWindow(id, with: record)
-        case .tap, .sample, .refresh, .cancel: break
+        case .tap, .sample, .refresh, .cancel: ()
         }
         latestSample = sample ?? latestSample
         let advanced = sample.flatMap { sample in drag?.advance(to: sample, policy: policy) }
@@ -273,7 +285,7 @@ struct DragMonitor: Sendable {
         case let advanced?:
             drag = advanced.next
             spanButtonHeld = advanced.next != nil && spanButtonHeld
-        case nil: break
+        case nil: ()
         }
         return (advanced?.hovers ?? [], swallow)
     }
@@ -281,13 +293,13 @@ struct DragMonitor: Sendable {
     private mutating func follow(_ tap: TapEventSample, policy: DragMonitorPolicy, in environment: (CGPoint) -> DragEnvironmentSnapshot) -> (sample: DragSample?, swallow: Bool) {
         let captured = capturesSpanButton(tap, policy: policy)
         switch (tap.kind, tap.mouseButton, policy.spanButton) {
-        case let (.otherMouseDown, button?, span?) where button == span: spanButtonHeld = captured
-        case let (.otherMouseUp, button?, span?) where button == span: spanButtonHeld = false
-        default: break
+        case (.otherMouseDown, let button?, let span?) where button == span: spanButtonHeld = captured
+        case (.otherMouseUp, let button?, let span?) where button == span: spanButtonHeld = false
+        default: ()
         }
         switch tap.kind {
         case .leftMouseDown: drag = policy.press(tap, in: environment(tap.location)).map { Drag(origin: $0, latest: $0, targets: nil) }
-        default: break
+        default: ()
         }
         let isModifierDrag = drag?.origin.isModifierDrag ?? false
         let (phase, swallow): (InputTriggerPhase?, Bool) =

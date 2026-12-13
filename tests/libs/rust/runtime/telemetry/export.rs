@@ -1,9 +1,9 @@
 use core::time::Duration;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
 
 use enum_map::EnumMap;
+use jiff::{SignedDuration, Timestamp};
 use opentelemetry::logs::{AnyValue, Severity};
 use opentelemetry::{InstrumentationScope, Key, KeyValue};
 use opentelemetry_sdk::Resource;
@@ -13,8 +13,8 @@ use opentelemetry_sdk::metrics::data::ResourceMetrics;
 use opentelemetry_sdk::metrics::reader::MetricReader;
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, InstrumentKind, Pipeline, SdkMeterProvider, Temporality};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, Span, SpanData, SpanProcessor};
-use rasm_telemetry::{ObservabilityError, Signal};
 use rasm_telemetry::export::{self, Providers};
+use rasm_telemetry::{ObservabilityError, Signal};
 use tracing::subscriber;
 use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -149,17 +149,17 @@ async fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen
         logger: Some(SdkLoggerProvider::builder().with_log_processor(blocked.clone()).build()),
         exported: EnumMap::from_array([true; 3]),
     };
-    let limit = Duration::from_millis(100);
-    let started = Instant::now();
-    let outcome = providers.shutdown(limit);
-    let elapsed = started.elapsed();
+    let (limit, started) = (SignedDuration::from_millis(100), Timestamp::now());
+    let outcome = providers.shutdown(limit.unsigned_abs());
+    let elapsed = Timestamp::now().duration_since(started);
     assert_eq!(blocked.0.set(()), Ok(()));
     let failures = outcome.err().ok_or(Failure::Missing(Missing::TimedOutProviders))?;
-    assert_eq!(failures.len().get(), 3);
+    let expected = HashSet::from([Signal::Traces, Signal::Metrics, Signal::Logs]);
+    assert_eq!(failures.len().get(), expected.len());
     let signals = failures
         .iter()
         .map(|error| match error {
-            ObservabilityError::Provider { signal, source: OTelSdkError::Timeout(duration) } if *duration == limit => Ok(*signal),
+            ObservabilityError::Provider { signal, source: OTelSdkError::Timeout(duration) } if *duration == limit.unsigned_abs() => Ok(*signal),
             ObservabilityError::Exporter { .. }
             | ObservabilityError::Thread { .. }
             | ObservabilityError::Provider { .. }
@@ -170,7 +170,7 @@ async fn blocking_shutdown_uses_one_real_deadline_even_when_tokio_time_is_frozen
             | ObservabilityError::Folder => Err(Failure::Missing(Missing::PerSignalProviderTimeout)),
         })
         .collect::<Result<HashSet<_>, _>>()?;
-    assert_eq!(signals, HashSet::from([Signal::Traces, Signal::Metrics, Signal::Logs]));
-    assert!(elapsed < Duration::from_millis(220), "one 100 ms deadline exceeded: {elapsed:?}");
+    assert_eq!(signals, expected);
+    assert!((limit..SignedDuration::from_millis(220)).contains(&elapsed), "shutdown finished outside one deadline: {elapsed}");
     Ok(())
 }

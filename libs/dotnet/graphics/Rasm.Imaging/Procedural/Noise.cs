@@ -220,22 +220,28 @@ public abstract partial record ProceduralField {
     public sealed record Surface(GlassSurface Glass, float Scale, float Time, HashSeed Seed) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
-        private Glyphs(Seq<string> elements, string font, double cell) => (Elements, Font, Cell) = (elements, font, cell);
+        private Glyphs(Seq<string> elements, string font, double cell, int columns, PixelExtent extent)
+            => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
 
         public Seq<string> Elements { get; }
         public string Font { get; }
         public double Cell { get; }
-        public int Side => int.Max(1, (int)double.Ceiling(Cell));
-        public int Columns => (int)double.Ceiling(double.Sqrt(Elements.Count));
+        public int Columns { get; }
+        public PixelExtent Extent { get; }
+        public int Side => Extent.Width / Columns;
 
         public static Fin<Glyphs> Validated(string characters, string font, double cell) {
             StringInfo text = new(characters);
-            Seq<string> glyphs = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(element => text.SubstringByTextElements(element, 1)));
-            return Fault.Unless(
-                    !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
-                    && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
-                    ImagingReason.Range, characters)
-                .Map(_ => new Glyphs(glyphs, font, cell));
+            Seq<string> glyphs = toSeq(Enumerable.Range(0, text.LengthInTextElements).Select(element => text.SubstringByTextElements(element, 1))).Strict();
+            return from _ in Fault.Unless(
+                       cell is > 0d and <= int.MaxValue && !glyphs.IsEmpty && glyphs.Distinct().Count == glyphs.Count
+                       && glyphs.ForAll(static glyph => char.GetUnicodeCategory(glyph, 0) is not (UnicodeCategory.Control or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)),
+                       ImagingReason.Range, (characters, cell))
+                   let side = (int)double.Ceiling(cell)
+                   let columns = (int)double.Ceiling(double.Sqrt(glyphs.Count))
+                   let rows = 1 + ((glyphs.Count - 1) / columns)
+                   from atlas in PixelExtent.Validated(int.CreateSaturating((long)columns * side), int.CreateSaturating((long)rows * side))
+                   select new Glyphs(glyphs, font, cell, columns, atlas);
         }
     }
 

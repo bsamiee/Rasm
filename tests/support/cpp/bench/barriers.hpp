@@ -5,15 +5,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 #include <vector>
 
 namespace rasm::bench {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename Value>
-concept Register_unpredictable = std::is_trivially_copyable_v<Value> && sizeof(Value) <= sizeof(void*) && (std::is_arithmetic_v<Value> || std::is_pointer_v<Value> || std::is_enum_v<Value>);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,18 +37,5 @@ private:
 
     std::vector<Line> lines_;
 };
-
-}
-
-
-template <typename Value>
-    requires(!std::is_const_v<Value>)
-auto make_unpredictable(Value& value) noexcept -> void {
-    if constexpr (Register_unpredictable<Value>) {
-        __asm__ __volatile__("" : "+r,m"(value));
-    } else {
-        __asm__ __volatile__("" : "+m"(value));
-    }
-}
 
 }

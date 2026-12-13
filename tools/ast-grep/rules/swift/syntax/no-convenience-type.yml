@@ -1,0 +1,30 @@
+language: swiftlang
+severity: error
+utils:
+    static-member:
+        all:
+            - kind: property_declaration, function_declaration, subscript_declaration
+            - has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } }
+    instance-member:
+        any:
+            - all:
+                  - kind: property_declaration, function_declaration, subscript_declaration
+                  - not: { has: { kind: modifiers, has: { kind: property_modifier, regex: '^(static|class)$' } } }
+            - all:
+                  - kind: init_declaration
+                  - not: { has: { kind: modifiers, has: { kind: attribute, regex: 'unavailable' } } }
+            - kind: deinit_declaration
+    plain-attribute:
+        has: { kind: user_type, has: { kind: type_identifier, regex: '^(available|frozen|usableFromInline|MainActor|objc|objcMembers|nonisolated|preconcurrency|Sendable|unchecked)$' } }
+rule:
+    kind: class_declaration
+    has: { field: declaration_kind, regex: '^(struct|class)$' }
+    not:
+        any:
+            - has: { kind: inheritance_specifier }
+            - has: { kind: modifiers, has: { kind: attribute, not: { matches: plain-attribute } } }
+    all:
+        - has: { field: body, kind: class_body, has: { matches: static-member } }
+        - not: { has: { field: body, kind: class_body, has: { matches: instance-member } } }
+message: 'Type hosting only static members: declare a caseless `enum` instead of a `struct` or `class` so it cannot be instantiated'
+note: 'Replace `struct`/`class` with `enum` unless an attached macro or protocol conformance synthesizes instance storage'

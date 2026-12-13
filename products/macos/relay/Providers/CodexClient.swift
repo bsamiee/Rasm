@@ -89,20 +89,21 @@ actor CodexClient {
         let incoming = locations.codexHome(account.id)
         let homes = [activeHome, incoming, outgoing.map { locations.codexHome($0.id) }].compactMap(\.self)
         await withTaskCancellationShield { await homes.async.forEach { await stopServer($0) } }
+        let incomingAuth = try CodexAuthFile.read(in: incoming)
         let (saved, identity): (Data, AccountIdentity) =
-            switch try CodexAuthFile.read(in: incoming) {
-            case (let data, let identity?)? where identity.isSameAccount(as: account.identity): (data, identity)
-            case .some((_, .some)): throw AccountError(.signInRequired(.openAI, .otherAccount))
-            case .some((_, nil)), nil: throw AccountError(.signInRequired(.openAI, .missing))
+            switch (incomingAuth?.data, incomingAuth?.identity) {
+            case (let data?, let identity?) where identity.isSameAccount(as: account.identity): (data, identity)
+            case (.some, .some): throw AccountError(.signInRequired(.openAI, .otherAccount))
+            case (_, nil): throw AccountError(.signInRequired(.openAI, .missing))
             }
         let active = try CodexAuthFile.read(in: activeHome)
         switch active?.identity {
         case let current? where current.isSameAccount(as: account.identity): return current
         default:
-            switch (active, outgoing) {
-            case ((let data, let current?)?, let outgoing?) where current.isSameAccount(as: outgoing.identity): try await data.write(to: CodexAuthFile.file(in: locations.codexHome(outgoing.id)))
-            case (nil, nil): break
-            case (.some((_, nil)), _): throw AccountError(.unmanagedActiveLogin)
+            switch (active?.data, active?.identity, outgoing) {
+            case (let data?, let current?, let outgoing?) where current.isSameAccount(as: outgoing.identity): try await data.write(to: CodexAuthFile.file(in: locations.codexHome(outgoing.id)))
+            case (nil, nil, nil): break
+            case (.some, nil, _): throw AccountError(.unmanagedActiveLogin)
             default: throw AccountError(.activeAccountChanged(.openAI))
             }
             switch try activeAuthFile.contents() {
@@ -153,9 +154,9 @@ actor CodexClient {
         }
         await stopServer(destination)
         let login = try CodexAuthFile.read(in: locations.codexHome(id))
-        switch (login, Task.isCancelled) {
-        case (_, true): throw AccountError(.cancelled)
-        case ((let data, let identity?)?, false) where identity.isSameAccount(as: account.identity):
+        switch (login?.data, login?.identity, Task.isCancelled) {
+        case (_, _, true): throw AccountError(.cancelled)
+        case (let data?, let identity?, false) where identity.isSameAccount(as: account.identity):
             switch destination {
             case activeHome: _ = try self.identity(at: destination, matching: account.identity)
             default: break

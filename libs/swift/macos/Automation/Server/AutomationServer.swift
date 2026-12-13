@@ -5,14 +5,14 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
-internal import Hosting
 internal import Encoding
 public import Foundation
 internal import Host
+internal import Hosting
+internal import JSONRPC
 internal import Logging
 internal import OrderedCollections
 internal import Processes
-internal import JSONRPC
 internal import ServiceLifecycle
 internal import System
 
@@ -176,10 +176,10 @@ extension AutomationRequest {
                             powerAssertions: Result { () throws(HostError) in try SystemSleep.assertions(of: process) })
                     }
                     await session.watch(mode)
-                    return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
+                    return try process.read(exited: absent) { snapshot }
                 })
         case .release(let process):
-            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) -> JSONRPC::Server.Response in
+            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) {
                 await sessions.release(process)
                 return .value(nil)
             }
@@ -208,8 +208,7 @@ extension AutomationRequest {
         case .quit(let process, let mode): try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode)))
         case .dictionary(let url):
             try await .value(
-                sessions.dictionaries.dictionary(
-                    of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }))
+                sessions.dictionaries.dictionary(of: AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: url, matching: predicate) }))
         case .execute(let process, let arguments): try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
             try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
@@ -295,6 +294,6 @@ public enum AutomationServer: Sendable {
                 }
             } catch  where error.reason == .cancelled { logger.info("canceled") }
         }
-        AppLifecycle.main(scopes: [AutomationRequest.self], registering: { serving ? [] : $0 }, disclaimingResponsibility: serving) { serving ? [service] : [] }
+        AppLifecycle.main(scopes: [AutomationRequest.self], registering: { serving ? [] : $0 }, disclaimingResponsibility: serving, { serving ? [service] : [] })
     }
 }

@@ -25,7 +25,8 @@
 @implementation RASMCapturingQueue
 
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
-    if ((self = [super init])) {
+    self = [super init];
+    if (self != nil) {
         _upstream = queue;
         _commands = [NSMutableArray new];
     }
@@ -37,15 +38,14 @@
     return command;
 }
 
-- (std::size_t)count {
-    return self.commands.count;
+- (NSArray<id<MTLCommandBuffer>>*)drainCommands {
+    NSArray<id<MTLCommandBuffer>>* const drained = _commands;
+    _commands = [NSMutableArray new];
+    return drained;
 }
 
-- (NSArray<id<MTLCommandBuffer>>*)take:(std::size_t)count {
-    const auto range = NSMakeRange(0, std::min(count, self.commands.count));
-    NSArray<id<MTLCommandBuffer>>* const taken = [self.commands subarrayWithRange:range];
-    [self.commands removeObjectsInRange:range];
-    return taken;
+- (void)clearCommands {
+    [self.commands removeAllObjects];
 }
 
 - (id<MTLCommandBuffer>)commandBuffer {
@@ -91,12 +91,12 @@ struct Surface {
 };
 
 struct Destroys_error {
-    static auto operator()(rasm_metal_error* error) noexcept -> void { rasm_metal_error_destroy(error); }
+    static auto operator()(const rasm_metal_error* error) noexcept -> void { rasm_metal_error_destroy(error); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto checked_status(rasm_metal_status status, const std::unique_ptr<rasm_metal_error, Destroys_error>& error, std::string_view fallback) -> std::expected<void, std::string> {
+auto checked_status(rasm_metal_status status, const std::unique_ptr<const rasm_metal_error, Destroys_error>& error, std::string_view fallback) -> std::expected<void, std::string> {
     return status == rasm_metal_status_done ? std::expected<void, std::string>{} : std::unexpected{std::string{error ? rasm_metal_error_message_read(error.get()) : fallback}};
 }
 
@@ -142,7 +142,8 @@ auto scene_of(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t 
         const float across_step = width > 1U ? 1.0F / static_cast<float>(width - 1U) : 1.0F;
         const float down_step = height > 1U ? 1.0F / static_cast<float>(height - 1U) : 1.0F;
         const auto squared = std::ranges::fold_left(std::views::indices(pixels), std::vector<double>(count), [&](std::vector<double> held, std::size_t at) {
-            const Surface surface = surface_of(static_cast<float>(at % width) * across_step, static_cast<float>(at / width) * down_step);
+            const auto row = at / width;
+            const Surface surface = surface_of(static_cast<float>(at % width) * across_step, static_cast<float>(row) * down_step);
             const auto texel = [at](std::span<float> image) { return image.subspan(at * channels_per_pixel, channels_per_pixel); };
             std::ranges::copy(surface.clean, texel(clean).begin());
             std::ranges::copy(surface.albedo, texel(albedo).begin());
@@ -181,7 +182,7 @@ auto session_of(id<MTLDevice> _Nonnull device) -> std::expected<Session, std::st
                              : std::unexpected{std::string{"Cannot create a Metal command queue for OIDN"}})
             .and_then([](RASMCapturingQueue* _Nonnull capturing) {
                 std::unique_ptr<rasm_metal_denoiser, Destroys_denoiser> denoiser{};
-                std::unique_ptr<rasm_metal_error, Destroys_error> error{};
+                std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
                 const auto status = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)capturing, std::out_ptr(denoiser), std::out_ptr(error));
                 return checked_status(status, error, "rasm_metal_denoiser_create failed").transform([&] { return Session{.queue = capturing, .denoiser = std::move(denoiser)}; });
             });
@@ -218,8 +219,8 @@ auto oracle_of(const Scene& scene, const Frame& frame) -> std::expected<Oracle, 
                : std::unexpected{std::string{"OIDN output is not finite or does not halve the input error"}};
 }
 
-auto execute(Session& session, const rasm_metal_denoise_request& request) -> std::expected<void, std::string> {
-    std::unique_ptr<rasm_metal_error, Destroys_error> error{};
+auto execute(const Session& session, const rasm_metal_denoise_request& request) -> std::expected<void, std::string> {
+    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
     const auto status = rasm_metal_denoiser_execute(session.denoiser.get(), &request, std::out_ptr(error));
     return checked_status(status, error, "rasm_metal_denoiser_execute failed");
 }
@@ -228,8 +229,8 @@ auto execute(Session& session, const rasm_metal_denoise_request& request) -> std
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto sync(Session& session) -> std::expected<void, std::string> {
-    std::unique_ptr<rasm_metal_error, Destroys_error> error{};
+auto sync(const Session& session) -> std::expected<void, std::string> {
+    std::unique_ptr<const rasm_metal_error, Destroys_error> error{};
     const auto status = rasm_metal_denoiser_sync(session.denoiser.get(), std::out_ptr(error));
     return checked_status(status, error, "rasm_metal_denoiser_sync failed");
 }
@@ -238,26 +239,27 @@ auto submit(Fixture& fixture) -> std::expected<void, std::string> {
     return execute(fixture.session, fixture.requests[fixture.submitted % fixture.requests.size()]).transform([&fixture] { ++fixture.submitted; });
 }
 
-auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands) -> std::expected<Queue_timing, std::string> {
-    constexpr Gpu_interval empty{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
-    const auto widened = [](Gpu_interval held, double start, double end) { return Gpu_interval{.start = std::min(held.start, start), .end = std::max(held.end, end)}; };
-    const auto indices = std::views::indices(commands.count);
-    const bool complete = !indices.empty() && std::ranges::all_of(indices, [commands](NSUInteger at) {
-        const id<MTLCommandBuffer> command = commands[at];
-        return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime > command.GPUStartTime && std::isfinite(command.GPUEndTime)
-               && command.kernelStartTime > 0.0 && command.kernelEndTime > command.kernelStartTime && std::isfinite(command.kernelEndTime);
+auto timing_of(const Session& session) -> std::expected<Queue_timing, std::string> {
+    return sync(session).and_then([&] -> std::expected<Queue_timing, std::string> {
+        constexpr Gpu_interval empty{.start = std::numeric_limits<double>::infinity(), .end = 0.0};
+        const auto widened = [](Gpu_interval held, double start, double end) { return Gpu_interval{.start = std::min(held.start, start), .end = std::max(held.end, end)}; };
+        const auto commands = [session.queue drainCommands];
+        const auto submitted = std::views::indices(commands.count) | std::views::transform([commands](NSUInteger at) { return commands[at]; });
+        const bool complete = !submitted.empty() && std::ranges::all_of(submitted, [](id<MTLCommandBuffer> command) {
+            return command.status == MTLCommandBufferStatusCompleted && command.GPUStartTime > 0.0 && command.GPUEndTime > command.GPUStartTime && std::isfinite(command.GPUEndTime)
+                   && command.kernelStartTime > 0.0 && command.kernelEndTime > command.kernelStartTime && std::isfinite(command.kernelEndTime);
+        });
+        return complete ? std::expected<Queue_timing, std::string>{std::ranges::fold_left(submitted,
+                              Queue_timing{.gpu = empty, .schedule = empty},
+                              [&](Queue_timing held, id<MTLCommandBuffer> command) {
+                                  return Queue_timing{
+                                      .gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime), .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime)};
+                              })}
+                        : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
     });
-    return complete
-               ? std::expected<Queue_timing, std::string>{std::ranges::fold_left(indices,
-                     Queue_timing{.gpu = empty, .schedule = empty},
-                     [&](Queue_timing held, NSUInteger at) {
-                         const id<MTLCommandBuffer> command = commands[at];
-                         return Queue_timing{.gpu = widened(held.gpu, command.GPUStartTime, command.GPUEndTime), .schedule = widened(held.schedule, command.kernelStartTime, command.kernelEndTime)};
-                     })}
-               : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
 }
 
-auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string> {
+auto fixture_of(const benchmark::State& state, rasm_metal_denoise_quality quality, std::size_t frames) -> std::expected<Fixture, std::string> {
     const auto width = static_cast<std::uint32_t>(state.range(0));
     const auto height = static_cast<std::uint32_t>(state.range(1));
     return test::metal::select_device()
@@ -274,7 +276,7 @@ auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std
             return test::metal::collected(fixture.scene.frames | std::views::transform([&fixture](const Frame& frame) {
                 return submit(fixture).and_then([&] { return sync(fixture.session); }).and_then([&] { return oracle_of(fixture.scene, frame); });
             })).and_then([&](std::vector<Oracle> expected) -> std::expected<Fixture, std::string> {
-                static_cast<void>([fixture.session.queue take:[fixture.session.queue count]]);
+                [fixture.session.queue clearCommands];
                 const bool distinct = std::ranges::adjacent_find(expected, {}, &Oracle::digest) == expected.end() && expected.front().digest != expected.back().digest;
                 fixture.expected = std::move(expected);
                 return distinct ? std::expected<Fixture, std::string>{std::move(fixture)}
@@ -283,8 +285,8 @@ auto fixture_of(benchmark::State& state, rasm_metal_denoise_quality quality, std
         });
 }
 
-auto verify(benchmark::State& state, Fixture& fixture, std::size_t per_iteration) -> void {
-    const auto settled = sync(fixture.session).transform([&] { static_cast<void>([fixture.session.queue take:[fixture.session.queue count]]); });
+auto verify(benchmark::State& state, const Fixture& fixture, std::size_t per_iteration) -> void {
+    const auto settled = sync(fixture.session).transform([&] { [fixture.session.queue clearCommands]; });
     const auto last = oracle_of(fixture.scene, fixture.scene.frames[(fixture.submitted - 1U) % fixture.scene.frames.size()]);
     const bool matched = settled && last && last->digest == fixture.expected[(fixture.submitted - 1U) % fixture.expected.size()].digest;
     verify_oracle(state, matched, "OIDN output differs from the digest its frame produced before the loop");

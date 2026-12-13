@@ -37,6 +37,6 @@ public class SortingBenchmarks : FramePassBenchmarks {
         => [.. pixels.Chunk(width).SelectMany(row => regime switch {
             SortingRegime.Ascending => row.OrderBy(static pixel => pixel.X),
             SortingRegime.Descending => row.OrderByDescending(static pixel => pixel.X),
-            _ => row.Index().OrderBy(static entry => (uint)entry.Index * 2_654_435_761u).Select(static entry => entry.Item),
+            SortingRegime.Shuffled => row.Index().OrderBy(static entry => (uint)entry.Index * 2_654_435_761u).Select(static entry => entry.Item),
         })];
 }

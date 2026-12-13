@@ -85,7 +85,8 @@ constexpr auto plus(Cpi left, Cpi right) noexcept -> Cpi {
 }
 
 constexpr auto minus(Cpi after, Cpi before) noexcept -> Cpi {
-    return {.instructions = std::sub_sat(after.instructions, before.instructions), .cycles = std::sub_sat(after.cycles, before.cycles), .energy_nj = std::sub_sat(after.energy_nj, before.energy_nj)};
+    const auto delta = [](std::uint64_t end, std::uint64_t start) static noexcept { return std::max(end, start) - start; };
+    return {.instructions = delta(after.instructions, before.instructions), .cycles = delta(after.cycles, before.cycles), .energy_nj = delta(after.energy_nj, before.energy_nj)};
 }
 
 auto perf_levels() noexcept -> std::size_t {

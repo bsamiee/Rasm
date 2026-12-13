@@ -94,17 +94,10 @@ auto Ledger::claim(this Ledger& self [[clang::lifetimebound]]) noexcept -> std::
 auto Ledger::thread_slot(this Ledger& self [[clang::lifetimebound]]) noexcept -> Thread_slot& {
     Thread_slot& fallback = self.slots_.back();
 #ifdef __APPLE__
-    if (!self.key_ready_.load(std::memory_order_acquire)) {
-        return fallback;
-    }
-    auto* const held = static_cast<Thread_slot*>(pthread_getspecific(self.slot_key_));
-    return held != nullptr ? *held : self.claim().and_then([&self](Thread_slot& claimed [[clang::lifetimebound]]) noexcept -> std::optional<Thread_slot&> {
-        if (pthread_setspecific(self.slot_key_, &claimed) == 0) {
-            return claimed;
-        }
-        release(claimed);
-        return std::nullopt;
-    }).value_or(fallback);
+    auto* const held = self.key_ready_.load(std::memory_order_acquire) ? static_cast<Thread_slot*>(pthread_getspecific(self.slot_key_)) : &fallback;
+    return held != nullptr ? *held : *self.claim().transform([&](Thread_slot& slot [[clang::lifetimebound]]) noexcept {
+        return pthread_setspecific(self.slot_key_, &slot) == 0 ? &slot : (release(slot), &fallback);
+    }).value_or(&fallback);
 #else
     thread_local const std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release(*slot); })> held{
         self.claim().transform([](Thread_slot& claimed) static noexcept { return &claimed; }).value_or(nullptr)};

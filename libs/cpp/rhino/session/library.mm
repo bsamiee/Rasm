@@ -18,6 +18,7 @@
 
 #include "rhino/core/boundary.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/interop.hpp"
 #include "rhino/core/main_thread.hpp"
 #include "rhino/core/runtime.h"
 #include "rhino/core/status.hpp"

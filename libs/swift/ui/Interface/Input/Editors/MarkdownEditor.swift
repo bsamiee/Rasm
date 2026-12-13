@@ -103,21 +103,21 @@ struct MarkdownSourceRendering: Sendable {
             switch configuration.highlight {
             case let highlighter?:
                 sourceRuns.forEach { run, range in
-                    let block: (String?, String)? = run.presentationIntent?.components.first.flatMap { component in
+                    let block: (language: String?, code: String)? = run.presentationIntent?.components.first.flatMap { component in
                         switch component.kind {
                         case .codeBlock(let language): (language, String(parsed[run.range].characters))
                         default: nil
                         }
                     }
                     switch block {
-                    case (let language, let code)?:
+                    case let block?:
                         group.addTask {
                             let running = !Task.isCancelled
-                            let snapshot = running ? await highlighter.highlight(language, code) : nil
-                            let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
+                            let snapshot = running ? await highlighter.highlight(block.language, block.code) : nil
+                            let spans = snapshot.flatMap { snapshot in snapshot.matches(block.code) ? snapshot.renderingSpans : nil } ?? []
                             let original = source as NSString
-                            let parsedCode = code as NSString
-                            let lines = CodeLineIndex(text: code)
+                            let parsedCode = block.code as NSString
+                            let lines = CodeLineIndex(text: block.code)
                             let matches = (0..<lines.lineCount).reversed().lazy.reductions((end: range.upperBound, location: NSNotFound, rendered: NSRange())) { previous, line in
                                 let lineRange = lines.lineRange(forLine: line)
                                 let lineText = parsedCode.substring(with: lineRange).trimmingCharacters(in: .newlines)

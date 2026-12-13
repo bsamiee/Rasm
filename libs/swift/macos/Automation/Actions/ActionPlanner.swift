@@ -5,14 +5,14 @@ internal import Applications
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
-internal import Keyboard
 internal import Encoding
 internal import Foundation
+internal import Keyboard
 internal import Processes
+internal import Search
 internal import System
 internal import Tagged
 internal import WindowServer
-internal import Search
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -44,9 +44,8 @@ extension ActionStep {
 
         func click() throws(AutomationError) -> ExecutionPlan {
             switch (sample, drawn?.number ?? element.drawingWindow(using: session.connection.windows())) {
-            case let (sample?, number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
-            case let (sample?, nil): throw .init(.absent)
-            case (nil, _): throw .init(.absent)
+            case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
+            case (.some, nil), (nil, _): throw .init(.absent)
             }
         }
 
@@ -309,7 +308,7 @@ extension ActionStep {
             let current = owned.firstIndex(where: { entry in selected.contains(entry.element) }) ?? owned.firstIndex(where: { entry in entry.label == value?.text })
             let targets = owned.indices.filter { index in owned[index].label == item }
             return switch (current, targets.count == 1 ? targets.first : nil) {
-            case let (start?, goal?):
+            case (let start?, let goal?):
                 try aim(
                     Array(repeating: Input(.key(.special(goal > start ? .down : .up))), count: abs(goal - start)) + [Input(.key(.special(.return)))],
                     readBack: .value(attribute: .value, before: value?.scalar, after: .text(item)))
@@ -429,7 +428,7 @@ extension ActionStep {
         let sample: Sample? = (read.activation ?? read.frame.map { frame in CGPoint(x: frame.midX, y: frame.midY) }).map { point in Self.Sample(at: SIMD2(point.x, point.y)) }
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {
-            case let (nil, process?, sample?):
+            case (nil, let process?, let sample?):
                 try Self.window(holding: sample, of: process, among: [], windowRecords: session.connection.windows(), connection: session.connection, policy: policy).map { found in
                     (number: found.number, host: found.owner == process ? nil : found.owner)
                 }
@@ -477,7 +476,10 @@ extension ApplicationSession {
             case (nil, let number?): number
             }
         let owned: CGWindowID? = element.process == instance.process.pid ? window : nil
-        _ = owned.flatMap { number in arrangement.arrangementWindows[number].flatMap { held in held == element ? nil : number } }.map { stale in forgetArrangement(of: stale) }
+        switch owned.flatMap({ number in arrangement.arrangementWindows[number].flatMap { held in held == element ? nil : number } }) {
+        case let stale?: forgetArrangement(of: stale)
+        case nil: ()
+        }
         let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? element.frame
         var restorationFailures: [AutomationError?] = []
         let written = await Result { () async throws(AutomationError) -> CGRect in
@@ -501,14 +503,19 @@ extension ApplicationSession {
         let displays = workAreas.map(\.displayFrame)
         let recorded: (number: CGWindowID, initial: CGRect, display: DisplayFrame)? =
             switch (owned, initial) {
-            case let (number?, initial?) where initial != after:
+            case (let number?, let initial?) where initial != after:
                 (DisplayFrame.greatestOverlap(for: initial, in: displays) ?? DisplayFrame.stackTarget(for: after, in: displays)).map { display in (number: number, initial: initial, display: display) }
             case (.some, .some), (nil, _), (_, nil): nil
             }
-        _ = recorded.map { entry in
-            _ = arrangement.arrangementWindows[entry.number].flatMap { held in held == element ? nil : entry.number }.map { stale in forgetArrangement(of: stale) }
+        switch recorded {
+        case let entry?:
+            switch arrangement.arrangementWindows[entry.number] {
+            case let held? where held != element: forgetArrangement(of: entry.number)
+            case .some, nil: ()
+            }
             arrangement.windowLedger = arrangement.windowLedger.recording(after, previousFrame: entry.initial, for: entry.number, in: entry.display)
             arrangement.arrangementWindows[entry.number] = element
+        case nil: ()
         }
         return ActionStep.Planned(window: named, plan: .proven(.value), frame: after, restored: restored)
     }
@@ -529,7 +536,7 @@ extension AttributeValue.Scalar {
         switch (self, asked, number.flatMap { shown in asked.number.map { goal in (shown, goal) } }) {
         case (.text(let shown), .text(let goal), _) where masked: shown.utf16.count == goal.utf16.count
         case (.number(let shown), .bool(let flag), _): (shown != 0) == flag
-        case (_, _, let (shown, goal)?): step.map { step in abs(shown - goal) < step } ?? (Float(shown) == Float(goal))
+        case (_, _, (let shown, let goal)?): step.map { step in abs(shown - goal) < step } ?? (Float(shown) == Float(goal))
         case (_, _, nil): self == asked
         }
     }

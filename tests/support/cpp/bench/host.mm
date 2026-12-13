@@ -34,8 +34,8 @@ auto power_source() -> std::string_view {
     const std::unique_ptr<const void, decltype([](CFTypeRef held) static noexcept { CFRelease(held); })> snapshot{IOPSCopyPowerSourcesInfo()};
     const CFStringRef providing = snapshot ? IOPSGetProvidingPowerSourceType(snapshot.get()) : nullptr;
     return providing == nullptr                               ? "unknown"
-           : CFEqual(providing, CFSTR(kIOPSACPowerValue))      ? "ac"
-           : CFEqual(providing, CFSTR(kIOPSBatteryPowerValue)) ? "battery"
+           : CFEqual(providing, CFSTR(kIOPSACPowerValue)) != 0      ? "ac"
+           : CFEqual(providing, CFSTR(kIOPSBatteryPowerValue)) != 0 ? "battery"
                                                               : "unknown";
 }
 

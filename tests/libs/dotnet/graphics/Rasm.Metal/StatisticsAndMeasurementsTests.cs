@@ -88,7 +88,7 @@ public sealed class StatisticsAndMeasurementsTests {
 
         MeasuredValue.Palette palette = Assert.IsInstanceOfType<MeasuredValue.Palette>(PassEncoder.Measure(data, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
         Assert.AreEqual(2, palette.Entries.Count);
-        Assert.AreEqual(1f, palette.Entries.Fold(0f, static (sum, entry) => sum + entry.Share), 1e-3f);
+        Assert.AreEqual(1f, palette.Entries.Sum(static entry => entry.Share), 1e-3f);
 
         MeasuredValue.Lighting lighting = Assert.IsInstanceOfType<MeasuredValue.Lighting>(PassEncoder.Measure(data, new Measurement.Lighting(Gamut.StandardRgb, extent, 2)).Run());
         Assert.AreEqual(split.Average(static pixel => Vector3.Dot(pixel.AsVector3(), Gamut.StandardRgb.Luminance)), lighting.MeanLuminance, 1e-4f);

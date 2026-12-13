@@ -108,8 +108,8 @@ struct EditorParkingState: Equatable, Sendable {
             NSColor(cgColor: theme.gutterDivider.cgColor)?.setFill()
             NSRect(x: bounds.maxX - 1, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
 
-            switch textView.flatMap({ textView in textView.textLayoutManager.flatMap { manager in manager.textContentManager.map { (textView, manager, $0) } } }) {
-            case (let textView, let manager, let content)?:
+            switch (textView, textView?.textLayoutManager, textView?.textLayoutManager?.textContentManager) {
+            case (let textView?, let manager?, let content?):
                 let scrollOffsetY = textView.enclosingScrollView?.contentView.bounds.minY ?? 0
                 let insetTop = textView.textContainerOrigin.y
                 let visible = (scrollOffsetY - 40)...(scrollOffsetY + bounds.height + 40)

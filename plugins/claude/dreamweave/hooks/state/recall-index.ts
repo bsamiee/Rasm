@@ -38,11 +38,11 @@ const STOPWORDS = HashSet.fromIterable(stopwords);
 const MARKS = /\p{M}/gu;
 const GROUP = /(?:[cCfFgG](?:\+\+|#))|[\p{L}\p{N}]+(?:[-'_./:][\p{L}\p{N}]+)*/gu;
 const CONNECTOR = /[-_/:]|(?<!\p{N})\.|\.(?!\p{N})/u;
-const CAMEL = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2,})/u;
+const CAMEL = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2})/u;
 const SIGNIFICANT = /\p{L}|\p{N}\.\p{N}/u;
 const LATIN_WORD = /^[a-z]+$/u;
 const FRONTMATTER = /^\uFEFF?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u;
-const HEADING = /^#[ \t]+(?<heading>.+)$/mu;
+const HEADING = /^#[ \t]+(?<heading>\S.*)$/mu;
 const ZERO_COUNTS = Record.map(BM25.weights, () => 0);
 const NO_SCORE = { value: 0, curated: false };
 
@@ -105,7 +105,7 @@ const terms = (text: string): readonly Group[] =>
             return Array.filterMap(raw, (segment) => {
                 const rawLower = segment.toLowerCase();
                 const clean = rawLower.replaceAll("'", '');
-                const whole = !(standalone && HashSet.has(STOPWORDS, rawLower)) && clean.length >= 2 && SIGNIFICANT.test(clean) ? normalizeTerm(clean) : '';
+                const whole = (!standalone || !HashSet.has(STOPWORDS, rawLower)) && clean.length >= 2 && SIGNIFICANT.test(clean) ? normalizeTerm(clean) : '';
                 const split = whole.length >= 2 ? segment.replaceAll("'", '').split(CAMEL) : Array.empty<string>();
                 const parts =
                     split.length <= 1

@@ -1,17 +1,17 @@
 internal import Algorithms
 internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
-internal import Encoding
-internal import Rendering
 internal import Desktop
+internal import Encoding
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
+internal import Rendering
 internal import Synchronization
 internal import System
 internal import WindowServer
@@ -86,7 +86,7 @@ extension ActionStep {
             let lifted = try environment.held.withLock { contacts throws(AutomationError) -> HeldContact? in
                 let overlap = inputs.first { input in input.edges.contains(.down) && contacts[input.contact] != nil }
                 return switch overlap {
-                case let overlap?: throw .init(.refused)
+                case .some: throw .init(.refused)
                 case nil: inputs.count == 1 && inputs[0].edges == [.up] ? contacts[inputs[0].contact] : nil
                 }
             }
@@ -148,8 +148,8 @@ extension ActionStep {
             switch (pointed, prepared.landing) {
             case (_?, let landing?)
             where under?.number != landing.number || !corners(landing.frame).elementsEqual(corners(under?.frame), by: { start, end in abs(start - end) <= environment.policy.landingTolerance }):
-                throw AutomationError(.notOpen(nearest: []))
-            case (nil, _), (_, nil), (_?, _?): break
+                throw AutomationError(.notOpen(nearest: nil))
+            case (nil, _), (_, nil), (_?, _?): ()
             }
             let hosted = { () throws(AutomationError) -> Set<CGWindowID> in
                 let rows = InstanceState.Window.listed(in: session.connection, where: \.onScreen)
@@ -187,8 +187,8 @@ extension ActionStep {
                     consume delivery, for: process, connection: session.connection, timeout: session.policy.messagingTimeout, clock: environment.clock,
                     beforeKeyboard: { () async throws(AutomationError) in
                         switch (prepared.planned.focusRef, focusEvents) {
-                        case let (ref?, events?): try await requireKeyboardFocus(ref, seeing: events)
-                        case (nil, _), (_, nil): break
+                        case (let ref?, let events?): try await requireKeyboardFocus(ref, seeing: events)
+                        case (nil, _), (_, nil): ()
                         }
                     },
                     matching: { proving async throws(AutomationError) in
@@ -199,9 +199,9 @@ extension ActionStep {
                     onPosted: { recovering in
                         environment.held.withLock { contacts in
                             partials.forEach { partial in
-                                switch partial.edge {
-                                case .down: _ = recovering.map { release in contacts[inputs[partial.index].contact] = HeldContact(clickState: partial.clickState, route: route, release: release) }
-                                case .up: break
+                                switch (partial.edge, recovering) {
+                                case (.down, let release?): contacts[inputs[partial.index].contact] = HeldContact(clickState: partial.clickState, route: route, release: release)
+                                case (.down, nil), (.up, _): ()
                                 }
                             }
                         }
@@ -236,9 +236,9 @@ extension ActionStep {
                     case let fronts?:
                         switch try await session.next({ change in change[case: \.frontmost] == false ? true : nil }, in: fronts, clock: environment.clock) {
                         case .some: return .restored(back: true)
-                        case nil: break
+                        case nil: ()
                         }
-                    case nil: break
+                    case nil: ()
                     }
                     let front = try shown != listed ? AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) : nil
                     return front == process ? .foreground : nil
@@ -275,7 +275,7 @@ extension ActionStep {
                         }, in: events, clock: environment.clock)?.get()
                 }
             switch focused {
-            case .some: break
+            case .some: ()
             case nil: throw .init(.readBack(nil))
             }
         }
@@ -373,7 +373,7 @@ extension ActionStep {
         let allowed = InputRoute.Kind.allowed(from: from, through: environment.policy.through)
         switch (from, allowed.isEmpty) {
         case (.source, _), (_, true): throw .init(.undelivered(routes: [.init(route: from ?? .accessibility, failure: .init(.refused))]))
-        case (_, false): break
+        case (_, false): ()
         }
         let waypoints: [PointerTarget] =
             switch action {
@@ -386,11 +386,11 @@ extension ActionStep {
         let bounds = Set(scoped.map(\.binding))
         switch (Task.isCancelled, refs.allSatisfy { ref in ref >= 0 || bounds.contains(ref) }) {
         case (true, _): throw .init(.cancelled)
-        case (false, false): throw .init(.notOpen(nearest: []))
+        case (false, false): throw .init(.notOpen(nearest: nil))
         case (false, true): try await session.validate(scoped)
         }
         return switch (action, reference) {
-        case let (.press(_, name), scope?) where (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: scope)
+        case (.press(_, let name), let scope?) where (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: scope)
         case (.arrange(let ref, let arrangement, let motion), _): try await session.applyArrangement(arrangement, at: ref, motion: motion, policy: environment.policy, clock: environment.clock)
         case (.set(let ref, let value), _) where ref == clipboard:
             switch try value.text.map({ text throws(AutomationError) in try Pasteboard.write(text, to: .general) }) {
@@ -406,7 +406,7 @@ extension ActionStep {
     private func reaching(_ refs: [Int], on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
         let closed = try await Array(
             refs.async.map { ref async -> Result<Int?, AutomationError> in
-                switch await (Result { () async throws(AutomationError) in try await session.perform(on: ref) { _ throws(AutomationError) in } }) {
+                switch await (Result { () async throws(AutomationError) in try await session.perform(on: ref) { _ in } }) {
                 case .success: .success(nil)
                 case .failure(let failure) where failure.reason.is(\.notOpen): .success(ref)
                 case .failure(let failure): .failure(failure)
@@ -488,7 +488,7 @@ extension ActionStep {
                     case .point(let sample): (sample: sample, window: CGWindowID?.none, tried: [StepOutcome.Attempt](), scrolled: StepOutcome.Scrolled?.none)
                     case .element, .scoped:
                         switch target.binding {
-                        case let ref?: try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, at: ref, by: contact) }
+                        case let ref?: try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, by: contact) }
                         case nil: throw .init(.absent)
                         }
                     }
@@ -556,7 +556,7 @@ extension ActionStep {
         let tried = reached.flatMap(\.tried)
         let planned: Planned =
             switch (pressed, route) {
-            case let (pressed?, _) where !pressed.plan.is(\.opening): Planned(window: pressed.window ?? window, plan: pressed.plan, tried: tried + pressed.tried, focusRef: pressed.focusRef)
+            case (let pressed?, _) where !pressed.plan.is(\.opening): Planned(window: pressed.window ?? window, plan: pressed.plan, tried: tried + pressed.tried, focusRef: pressed.focusRef)
             case (_, let route?):
                 Planned(
                     window: window,

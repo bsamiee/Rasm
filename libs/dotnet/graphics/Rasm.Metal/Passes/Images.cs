@@ -80,12 +80,12 @@ internal static class Images {
         }
 
         internal IO<MPSImage> Wrap()
-            => IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned(static image => image.Dispose());
+            => IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned();
     }
 
-    extension<TImage>(IO<TImage> acquired) where TImage : MPSImage {
-        internal IO<TImage> Owned(Action<TImage> release)
-            => use(acquired.Map(image => new Lifetime<TImage>(new ReferenceCount<TImage>(image), () => release(image)))).Map(static held => held.Value);
+    extension<TResource>(IO<TResource> acquired) where TResource : IDisposable {
+        internal IO<TResource> Owned()
+            => use(acquired.Map(static resource => new Lifetime<TResource>(new ReferenceCount<TResource>(resource), resource.Dispose))).Map(static held => held.Value);
     }
 
     extension(MPSImage image) {

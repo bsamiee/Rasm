@@ -36,8 +36,8 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "DarwinCTests",
-        "name": "DarwinCTests"
+        "identifier": "CDarwinTests",
+        "name": "CDarwinTests"
       }
     },
     {
@@ -106,8 +106,8 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "RPCTests",
-        "name": "RPCTests"
+        "identifier": "JSONRPCTests",
+        "name": "JSONRPCTests"
       }
     },
     {

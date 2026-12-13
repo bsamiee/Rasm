@@ -27,8 +27,24 @@ using test::metal::Step;
 constexpr std::int32_t quadrant_reach = 4;
 constexpr Kuwahara_sectors_parameters sector_settings{.radius = 6.0F, .sharpness = 8.0F, .eccentricity = 1.0F};
 constexpr std::array<float, 18> scharr_gradients{
-    3.0F / 32.0F, 0.0F, -3.0F / 32.0F, 10.0F / 32.0F, 0.0F, -10.0F / 32.0F, 3.0F / 32.0F, 0.0F, -3.0F / 32.0F,
-    3.0F / 32.0F, 10.0F / 32.0F, 3.0F / 32.0F, 0.0F, 0.0F, 0.0F, -3.0F / 32.0F, -10.0F / 32.0F, -3.0F / 32.0F,
+    3.0F / 32.0F,
+    0.0F,
+    -3.0F / 32.0F,
+    10.0F / 32.0F,
+    0.0F,
+    -10.0F / 32.0F,
+    3.0F / 32.0F,
+    0.0F,
+    -3.0F / 32.0F,
+    3.0F / 32.0F,
+    10.0F / 32.0F,
+    3.0F / 32.0F,
+    0.0F,
+    0.0F,
+    0.0F,
+    -3.0F / 32.0F,
+    -10.0F / 32.0F,
+    -3.0F / 32.0F,
 };
 
 }
@@ -47,12 +63,14 @@ constexpr std::array<float, 18> scharr_gradients{
             .transform([&](const auto& held) {
                 const auto& [settings, output, first_means, second_means, first_squares, second_squares] = held;
                 const auto frame = [&](id<MTLTexture> means, id<MTLTexture> squares) {
-                    return std::vector<Step>{Dispatch{
-                        .entry = "kuwahara_quadrants",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = settings}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = means}, {.index = 2, .texture = squares}},
-                    }};
+                    return std::vector<Step>{
+                        Dispatch{
+                            .entry = "kuwahara_quadrants",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = settings}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = means}, {.index = 2, .texture = squares}},
+                        },
+                    };
                 };
                 return Workload{
                     .frames = {frame(first_means, first_squares), frame(second_means, second_squares)},
@@ -88,12 +106,14 @@ constexpr std::array<float, 18> scharr_gradients{
                     }};
                 };
                 const auto frame = [&](id<MTLTexture> source, id<MTLTexture> structure) {
-                    return std::vector<Step>{Dispatch{
-                        .entry = "kuwahara_sectors",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = structure}},
-                    }};
+                    return std::vector<Step>{
+                        Dispatch{
+                            .entry = "kuwahara_sectors",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = structure}},
+                        },
+                    };
                 };
                 const std::array structures{tensor(first, first_structure), tensor(second, second_structure)};
                 return harness.run(structures).transform([&](Gpu_interval) {

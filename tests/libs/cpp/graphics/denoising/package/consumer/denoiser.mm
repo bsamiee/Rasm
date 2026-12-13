@@ -23,7 +23,7 @@ auto fail(std::format_string<Args...> message, Args&&... args) -> int {
 
 auto reject(id<MTLCommandQueue> queue, std::string_view scenario, rasm_metal_denoiser* previous = nullptr) -> int {
     rasm_metal_denoiser* denoiser = previous;
-    rasm_metal_error* error = nullptr;
+    const rasm_metal_error* error = nullptr;
     const bool missing = scenario == "null_output";
     const auto digest = missing ? RASM_DENOISING_INTERFACE_DIGEST : RASM_DENOISING_INTERFACE_DIGEST ^ 1ULL;
     const auto status = rasm_metal_denoiser_create(digest, (__bridge void*)queue, missing ? nullptr : &denoiser, scenario == "null_error" ? nullptr : &error);
@@ -38,10 +38,10 @@ auto reject(id<MTLCommandQueue> queue, std::string_view scenario, rasm_metal_den
 
 auto validate(id<MTLCommandQueue> queue) -> int {
     rasm_metal_denoiser* denoiser = nullptr;
-    rasm_metal_error* error = nullptr;
+    const rasm_metal_error* error = nullptr;
     const auto opened = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, &denoiser, &error);
     const std::unique_ptr<rasm_metal_denoiser, decltype(&rasm_metal_denoiser_destroy)> owner{denoiser, rasm_metal_denoiser_destroy};
-    const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> reason{error, rasm_metal_error_destroy};
+    const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> reason{error, rasm_metal_error_destroy};
     return opened == rasm_metal_status_done && owner && !reason ? reject(queue, "bad_digest", owner.get())
                                                                 : fail("Installed OIDN on {}: expected done ({}), got {}{}{}",
                                                                       queue.device.name.UTF8String,

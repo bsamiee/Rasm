@@ -281,7 +281,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     });
 
     it('keeps standalone SwiftPM build stable when only a test target source changes while invalidating test', async ({ workspace }) => {
-        workspace.write({
+        workspace.install(import.meta.resolve('@rasm/nx-swift/package.json')).write({
             'analyzer/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n`,
             'analyzer/Sources/cli/main.swift': 'print("cli")\n',
             'analyzer/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(true) }\n',

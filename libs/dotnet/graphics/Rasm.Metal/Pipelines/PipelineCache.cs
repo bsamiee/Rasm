@@ -130,8 +130,9 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     private Fin<IMTLComputePipelineState> StitchedFrom(Lifetime<IMTLLibrary> library, Seq<string> functions) {
         using Lifetime<IMTLLibrary> ownedLibrary = library;
-        return functions.Distinct().Add(StepFunction).Traverse(name => Function(ownedLibrary.Value, name)).As().Bind(linked => {
-            try {
+        return functions.Distinct().Add(StepFunction)
+            .TraverseM(name => use(IO.lift(() => Function(ownedLibrary.Value, name)))).As()
+            .Bind(linked => IO.lift(() => {
                 using MTLFunctionStitchingGraph graph = Graph(functions, out Seq<MTLFunctionStitchingFunctionNode> graphNodes);
                 try {
                     using MTLStitchedLibraryDescriptor stitchedDescriptor = new() { FunctionGraphs = [graph], Functions = [.. linked] };
@@ -142,10 +143,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
                 } finally {
                     graphNodes.Iter(static node => node.Dispose());
                 }
-            } finally {
-                linked.Iter(static function => function.Dispose());
-            }
-        });
+            })).Bracket().RunSafe();
     }
 
     private Fin<IMTLComputePipelineState> CompileStitched(IMTLLibrary library, IMTLLibrary stitched, Seq<string> functions)
@@ -672,7 +670,7 @@ internal static class ShaderCalls {
                 }),
                 [shape.Distances, Table(shape.Encoding, [.. shape.Outline.Cons(shape.Fill.ToSeq())])]),
             bolt: static (_, bolt) =>
-                from paths in PixelExtent.Validated((1 << ProceduralField.Bolt.Levels) + 1, 1 + bolt.Branches)
+                from paths in PixelExtent.Validated((1 << ProceduralField.Bolt.Levels) + 1, int.CreateSaturating(1L + bolt.Branches))
                 select (Work)Kernel(new PixelKernel<Bolt_field>(new Bolt_field { frame = bolt.Frame }), [new PixelPass.Kernel(new PixelKernel<Bolt_path>(ParameterMaps.Map(bolt)), [], paths)]),
             glitchOffsets: static (_, offsets) => Kernel(new PixelKernel<Glitch_offsets>(ParameterMaps.Map(offsets)), []),
             glitchCorruption: static (_, corruption) => Kernel(new PixelKernel<Glitch_corruption>(ParameterMaps.Map(corruption)), [corruption.Planes]),
@@ -713,12 +711,12 @@ internal static class ShaderCalls {
 
     private static Fin<PixelPass> Visible(ProceduralField.Flare flare, PixelExtent extent)
         => flare.Occluders.Match<Fin<PixelPass>>(
-            Some: depth => (float)((double)flare.Hotspot.Size * extent.ShortSide) switch {
-                var radius => PixelExtent.Validated((2 * (int)float.Ceiling(radius)) + 2, (2 * (int)float.Ceiling(radius)) + 2).Map<PixelPass>(size => new PixelPass.Measured(
-                    new PixelPass.Kernel(
-                        new PixelKernel<Flare_occlusion>(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }), [depth],
-                        size),
-                    new Measurement.Luminance(FrameStatistic.MeanColor, flare.Encoding.Gamut))),
+            Some: depth => {
+                float radius = (float)((double)flare.Hotspot.Size * extent.ShortSide);
+                int side = int.CreateSaturating((2d * float.Ceiling(radius)) + 2d);
+                return PixelExtent.Validated(side, side).Map<PixelPass>(size => new PixelPass.Measured(
+                    new PixelPass.Kernel(new PixelKernel<Flare_occlusion>(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }), [depth], size),
+                    new Measurement.Luminance(FrameStatistic.MeanColor, flare.Encoding.Gamut)));
             },
             None: static () => s_seen);
 

@@ -1,47 +1,57 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
+#include <concepts>
 #include <cstddef>
 #include <cstdio>
-#include <iostream>
-#include <span>
-#include <string>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <print>
+#include <ranges>
 #include <string_view>
-#include <vector>
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::string_view paced_flag = "--paced";
+namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-bool read_line(std::string& line) {
-    errno = 0;
-    while (!std::getline(std::cin, line)) {
-        if (errno != EINTR) {
-            return false;
-        }
-        errno = 0;
+template <std::invocable Write>
+auto written(Write write) noexcept -> bool try {
+    std::invoke(write);
+    return std::fflush(stdout) == 0;
+} catch (...) {
+    return false;
+}
+
+auto read_line() -> bool {
+    std::unique_ptr<char, decltype(&std::free)> line{nullptr, std::free};
+    std::size_t capacity{};
+    const auto read = [&] {
         std::clearerr(stdin);
-        std::cin.clear();
+        errno = 0;
+        return ::getline(std::inout_ptr(line), &capacity, stdin);
+    };
+    auto size = read();
+    while (size < 0 && errno == EINTR) {
+        size = read();
     }
-    return true;
+    return size >= 0;
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-int main(int argc, char** argv) {
-    const std::vector<std::string> names{"ada", "grace", "linus"};
-    const std::span arguments(argv, static_cast<std::size_t>(argc));
-    const bool paced = std::ranges::contains(arguments, paced_flag);
-    if (paced) {
-        std::cout << getpid() << std::endl;
-    }
-    std::string line;
-    for (std::size_t value = 0; !paced || read_line(line); ++value) {
+auto main(int argc, char** const argv) -> int {
+    constexpr std::array names{"ada", "grace", "linus"};
+    const bool paced = std::ranges::contains(std::views::counted(argv, argc), std::string_view{"--paced"});
+    const auto steps = std::views::iota(0UZ) | std::views::take_while([paced](std::size_t) { return !paced || read_line(); });
+    const auto write = [&](std::size_t value) {
         const std::size_t following = value + names.size();
-        std::cout << following << std::endl;
-    }
-    return 0;
+        return written([following] { std::println("{}", following); }); // @breakpoint
+    };
+    const bool ready = !paced || written([] { std::println("{}", getpid()); });
+    return ready && std::ranges::all_of(steps, write) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

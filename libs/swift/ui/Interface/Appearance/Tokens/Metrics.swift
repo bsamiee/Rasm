@@ -340,7 +340,7 @@ private func sanitizedUnit(_ value: Double, fallback: Double) -> Double { value.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var containerCornerRadii: RectangleCornerRadii = RectangleCornerRadii() }
+extension EnvironmentValues { @Entry public var containerCornerRadii = RectangleCornerRadii() }
 
 private struct ConcentricScrollIndicatorsModifier: ViewModifier {
     @Environment(\.containerCornerRadii) private var radii

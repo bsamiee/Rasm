@@ -72,12 +72,14 @@ constexpr std::size_t histogram_planes = 4U;
             .transform([&](const auto& held) {
                 const auto& [settings, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> input) {
-                    return std::vector<Step>{Dispatch{
-                        .entry = "luminance_samples",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = settings}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
-                    }};
+                    return std::vector<Step>{
+                        Dispatch{
+                            .entry = "luminance_samples",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = settings}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
+                        },
+                    };
                 };
                 return Workload{.frames = {frame(first), frame(second)}, .output = output, .bytes = extent.pixels() * (texel_bytes + sizeof(float)), .complexity = extent.pixels()};
             });

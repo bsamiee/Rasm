@@ -4,10 +4,6 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isPublic = (node: ESTree.Node): boolean => !('accessibility' in node && (node.accessibility === 'private' || node.accessibility === 'protected')) && !('key' in node && node.key.type === 'PrivateIdentifier');
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noForwardedMember = Rule.make(import.meta.url, {
@@ -16,22 +12,22 @@ const noForwardedMember = Rule.make(import.meta.url, {
     hasSuggestions: true,
     messages: {
         imported: 'Readers import `{{value}}` from the module declaring it, remove member `{{key}}`',
+        namespace: 'Readers import `{{value}}` from its module, remove the namespace copy',
         forwarded: 'Readers take `{{value}}` from its owner, remove member `{{key}}`',
         local: '`{{value}}` is read by member `{{key}}` alone, declare its value there',
         inline: 'Move the value of `{{value}}` into member `{{key}}`',
     },
     check: {
         Program: (_, { sourceCode }) =>
-            Exports.members(sourceCode).flatMap(({ key, node, value, nested }) => {
+            Exports.members(sourceCode).flatMap(({ key, node, value }) => {
                 const receiver = value.type === 'MemberExpression' ? value.object : value;
                 const variable = Scopes.resolve(sourceCode, receiver);
                 const definition = Scopes.definition(variable);
-                const data = { key, value: sourceCode.getText(value) };
                 const isOwned = variable !== undefined && definition !== undefined && Scopes.isModuleLevel(variable);
                 const isImported = isOwned && definition.type === 'ImportBinding';
                 const owner = definition?.node;
                 const declared = owner?.type === 'VariableDeclarator' && owner.init !== null ? Nodes.unwrap(owner.init) : owner;
-                const isExportedOwner = isOwned && !Nodes.contains(definition.node, node) && Exports.has(sourceCode, definition.node) && (!Nodes.isClass(declared) || !declared.body.body.some((member) => 'static' in member && member.static && Nodes.key(member) === key && !isPublic(member)));
+                const isExportedOwner = isOwned && !Nodes.contains(definition.node, node) && Exports.has(sourceCode, definition.node) && (!Nodes.isClass(declared) || !declared.body.body.some((member) => 'static' in member && member.static && Nodes.key(member) === key && !Exports.isPublic(member)));
                 const [first, another] = Scopes.reads(variable);
                 const declarator =
                     isOwned &&
@@ -72,11 +68,14 @@ const noForwardedMember = Rule.make(import.meta.url, {
                         .some((member) => {
                             const parameter = member.type === 'TSParameterProperty' ? member.parameter : undefined;
                             const binding = parameter?.type === 'AssignmentPattern' ? parameter.left : parameter;
-                            return isPublic(member) && (('static' in member && member.static === node.static && Nodes.key(member) === receiverName) || (!node.static && binding?.type === 'Identifier' && binding.name === receiverName));
+                            return Exports.isPublic(member) && (('static' in member && member.static === node.static && Nodes.key(member) === receiverName) || (!node.static && binding?.type === 'Identifier' && binding.name === receiverName));
                         });
-                const isProjection = value.type === 'MemberExpression' && Nodes.key(value) === key && !nested && (isImported || isExportedOwner || isPublicReceiver);
-                const messageId = (isProjection ? 'forwarded' : undefined) ?? (value.type === 'Identifier' && isImported ? 'imported' : undefined) ?? (canInline || (node.type === 'PropertyDefinition' && isCallable && sameName) ? 'local' : undefined);
-                return messageId === undefined || !isPublic(node) ? [] : [{ node, messageId, data, suggest: canInline ? [{ messageId: 'inline', data, fix: Rule.inline(sourceCode, declarator, value) }] : [] }];
+                const isProjection = key !== undefined && value.type === 'MemberExpression' && Nodes.key(value) === key && (isImported || isExportedOwner || isPublicReceiver);
+                const messageId = (key === undefined ? 'namespace' : undefined) ?? (isProjection ? 'forwarded' : undefined) ?? (value.type === 'Identifier' && isImported ? 'imported' : undefined) ?? (canInline || (node.type === 'PropertyDefinition' && isCallable && sameName) ? 'local' : undefined);
+                return (messageId === undefined ? [] : [messageId] as const).map((message) => {
+                    const data = { key: key ?? '', value: sourceCode.getText(value) };
+                    return { node, messageId: message, data, suggest: canInline ? [{ messageId: 'inline', data, fix: Rule.inline(sourceCode, declarator, value) }] : [] };
+                });
             }),
     },
 });

@@ -88,8 +88,8 @@ public sealed class FourierTests {
 
     private static Vector4 ConvolvePixel(Vector4[] image, int width, int height, Vector4[] norm, int kw, int kh, WrapMode border, int x, int y)
         => (from ky in Enumerable.Range(0, kh)
-         from kx in Enumerable.Range(0, kw)
-         select SampleBorder(image, width, height, x + (kw / 2) - kx, y + (kh / 2) - ky, border) * norm[(ky * kw) + kx])
+            from kx in Enumerable.Range(0, kw)
+            select SampleBorder(image, width, height, x + (kw / 2) - kx, y + (kh / 2) - ky, border) * norm[(ky * kw) + kx])
         .Aggregate(Vector4.Zero, static (acc, term) => acc + term);
 
     private static Vector4 SampleBorder(Vector4[] image, int width, int height, int x, int y, WrapMode border)

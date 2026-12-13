@@ -1,9 +1,9 @@
 internal import Algorithms
-internal import Interface
 public import CoreGraphics
-public import Rendering
-@unsafe @preconcurrency public import Metal
 internal import EffectsLayout
+internal import Interface
+@unsafe @preconcurrency public import Metal
+public import Rendering
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------

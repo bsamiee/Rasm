@@ -1,7 +1,7 @@
 import { calc } from '@csstools/css-calc';
 import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Predicate, pipe, type Record } from 'effect';
+import { Array, Option, Predicate, pipe, Record } from 'effect';
 import type { Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -76,9 +76,19 @@ const noLogicalPhysicalTranslate = LintRule.make({
             sheet.rules
                 .values()
                 .filter((rule) => Option.isSome(Selector.direction(rule)))
-                .flatMap((rule) =>
-                    Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).map(({ family }) => ({ family, properties: new Set(Sheet.declarations(rule).map(({ prop }) => prop.toLowerCase())) })),
-                ),
+                .flatMap((rule) => {
+                    const properties = new Set(
+                        Sheet.declarations(rule)
+                            .values()
+                            .map(({ prop }) => prop.toLowerCase())
+                            .filter((prop) => Record.has(TRANSLATIONS, prop)),
+                    );
+                    return properties.size === 0
+                        ? []
+                        : new Set([...Sheet.related(rule).element.map(Selector.canonical), ...Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).map(({ family }) => family)])
+                              .values()
+                              .map((family) => ({ family, properties }));
+                }),
             ({ family }) => family,
         );
         return sheet.rules
@@ -89,7 +99,7 @@ const noLogicalPhysicalTranslate = LintRule.make({
                     return Sheet.declarations(rule).flatMap((decl) =>
                         pipe(
                             decl.prop.toLowerCase(),
-                            (property) => (covered?.some(({ properties }) => properties.has(property)) === true ? [] : (TRANSLATIONS[property]?.(decl) ?? [])),
+                            (property) => (covered?.some(({ properties }) => properties.has(property)) === true ? [] : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) })),
                             (translations) =>
                                 translations
                                     .filter(({ nodes }) => pipe(Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }), (reads) => intent.moves(nodes, reads) && !reads.some((name) => resolved.isDirectionProperty(name))))

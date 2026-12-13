@@ -75,7 +75,7 @@ public struct ZonePreviewHandle: Sendable {
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         switch move?.window {
         case let owner? where owner !== newWindow: cancelActiveDrag()
-        default: break
+        default: ()
         }
         super.viewWillMove(toWindow: newWindow)
     }
@@ -92,7 +92,10 @@ public struct ZonePreviewHandle: Sendable {
             unhandled = captured ? nil : event
         case nil: unhandled = event
         }
-        _ = unhandled.map { event in super.mouseDown(with: event) }
+        switch unhandled {
+        case let forwarded?: super.mouseDown(with: forwarded)
+        case nil: ()
+        }
     }
 
     public override func mouseDragged(with event: NSEvent) { dragSession.update(with: event) }
@@ -113,49 +116,53 @@ public struct ZonePreviewHandle: Sendable {
 
     private func handleDragTransition(_ transition: Drag.Transition, releaseReason: Drag.Session.ReleaseReason?) {
         switch transition.phase {
-        case .pending, .idle: break
-        case .active: _ = transition.sample.map(updateWindowAndSnapPreview(for:))
+        case .pending, .idle: ()
+        case .active:
+            switch transition.sample {
+            case let sample?: updateWindowAndSnapPreview(for: sample)
+            case nil: ()
+            }
         case .ended:
             let completed = move.take()
             dismissPreview(completed?.preview)
             switch (completed, completed?.window, transition.sample) {
-            case let (completed?, window?, sample?):
+            case (let completed?, let window?, let sample?):
                 let origin = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: completed.dragOrigin, quartzTranslation: sample.translation)
                 switch snap(for: sample, previous: completed.snap) {
-                case let (snap, frame)?:
+                case (let snap, let frame)?:
                     switch acceptSnap {
                     case let accept?: accept(frame, snap)
                     case nil: window.setFrame(frame, display: true, animate: false)
                     }
                 case nil: window.setFrameOrigin(origin.pixelAligned(scale: window.backingScaleFactor))
                 }
-            default: break
+            default: ()
             }
         case .cancelled:
             let cancelled = move.take()
             dismissPreview(cancelled?.preview)
             switch (releaseReason, cancelled) {
             case (.escapeKey, let cancelled?): cancelled.window?.setFrameOrigin(cancelled.initialOrigin)
-            default: break
+            default: ()
             }
         }
     }
 
     private func updateWindowAndSnapPreview(for sample: Drag.Sample) {
         switch (move, move?.window) {
-        case let (moving?, window?):
+        case (let moving?, let window?):
             let origin = WindowSnapCoordinateMath.appKitOrigin(initialOrigin: moving.dragOrigin, quartzTranslation: sample.translation)
             window.setFrameOrigin(origin.pixelAligned(scale: window.backingScaleFactor))
             let candidate = snap(for: sample, previous: moving.snap)
             move?.snap = candidate?.0
             switch candidate {
-            case let (snap, frame)?: showPreview(frame: frame, snap: snap)
+            case (let snap, let frame)?: showPreview(frame: frame, snap: snap)
             case nil:
                 let preview = move?.preview
                 move?.preview = nil
                 dismissPreview(preview)
             }
-        default: break
+        default: ()
         }
     }
 
@@ -190,7 +197,7 @@ public struct ZonePreviewHandle: Sendable {
         switch preview {
         case .custom(let handle): handle.dismiss()
         case .fallback: fallbackPreviewPanel.dismiss(animated: false)
-        case nil: break
+        case nil: ()
         }
     }
 }

@@ -87,23 +87,23 @@ public sealed class FiltersAndConvolutionTests {
         using MPSImage sourceImage = new(source, 4);
         using IMTLCommandQueue? queue = device.CreateCommandQueue();
         Assert.IsNotNull(queue);
-        foreach ((Sampling sampling, Func<IMTLDevice, MPSImageScale> create) in Seq<(Sampling, Func<IMTLDevice, MPSImageScale>)>(
+        Seq<(Sampling Sampling, Func<IMTLDevice, MPSImageScale> Create)>(
             (Sampling.Linear, static d => new MPSImageBilinearScale(d)),
-            (Sampling.Lanczos, static d => new MPSImageLanczosScale(d)))) {
-            using IMTLTexture output = MetalTests.Texture(device, enlarged, new Vector4[enlarged.Width * enlarged.Height]);
-            using MPSImage outputImage = new(output, 4);
-            using MPSImageScale reference = create(device);
-            reference.EdgeMode = MPSImageEdgeMode.Clamp;
-            using IMTLCommandBuffer? command = queue.CommandBuffer();
-            Assert.IsNotNull(command);
-            reference.EncodeToCommandBuffer(command, sourceImage, outputImage);
-            command.Commit();
-            command.WaitUntilCompleted();
-            Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
+            (Sampling.Lanczos, static d => new MPSImageLanczosScale(d))).Iter(scale => {
+                using IMTLTexture output = MetalTests.Texture(device, enlarged, new Vector4[enlarged.Width * enlarged.Height]);
+                using MPSImage outputImage = new(output, 4);
+                using MPSImageScale reference = scale.Create(device);
+                reference.EdgeMode = MPSImageEdgeMode.Clamp;
+                using IMTLCommandBuffer? command = queue.CommandBuffer();
+                Assert.IsNotNull(command);
+                reference.EncodeToCommandBuffer(command, sourceImage, outputImage);
+                command.Commit();
+                command.WaitUntilCompleted();
+                Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
 
-            PixelFrame actual = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Scale(enlarged, sampling)), enlarged).Run();
-            Assert.AreSequenceEqual(MetalTests.Read(output, enlarged), MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray());
-        }
+                PixelFrame actual = PassEncoder.Rendered(new PixelPass.Filtered(data, new ImageFilter.Scale(enlarged, scale.Sampling)), enlarged).Run();
+                Assert.AreSequenceEqual(MetalTests.Read(output, enlarged), MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray());
+            });
     }
 
     // --- [OPTICS_EDGES_AND_CONTOURS]

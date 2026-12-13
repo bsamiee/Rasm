@@ -36,8 +36,8 @@ public class BakesBenchmarks : IDisposable {
 
     public static IEnumerable<BakesCase> Cases()
         => from items in Seq(1_000, 100_000)
-        from regime in Seq((Name: "replace", Value: BakesRegime.Replace), (Name: "add", Value: BakesRegime.Add))
-        select new BakesCase(string.Create(CultureInfo.InvariantCulture, $"{regime.Name}-{items}"), items, regime.Value);
+           from regime in Seq((Name: "replace", Value: BakesRegime.Replace), (Name: "add", Value: BakesRegime.Add))
+           select new BakesCase(string.Create(CultureInfo.InvariantCulture, $"{regime.Name}-{items}"), items, regime.Value);
 
     [GlobalSetup]
     public void Prepare() {
@@ -47,22 +47,24 @@ public class BakesBenchmarks : IDisposable {
             (double inset, DeterministicLcg next) = rng.NextRange(-0.02d, 0.02d);
             return (new Point3d(index % columns * 1.5d, inset, index / columns * 3.6d), next);
         }).Items);
-        _baked = new File3dm();
-        _ = Reconciled(_baked);
-        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(Reconcile()));
+        _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Digest(_anchors.AllItems));
+        _baked = Case.Regime is BakesRegime.Replace ? new File3dm() : null;
+        try {
+            Optional(_baked).Iter(target => ignore(Reconciled(target)));
+            _ = Checked();
+        } catch {
+            Dispose();
+            throw;
+        }
     }
 
     [Benchmark]
-    public Seq<Guid> Reconcile()
-        => Case.Regime switch {
-            BakesRegime.Replace => Reconciled(ProceduralFixtures.Required(_baked)),
-            BakesRegime.Add => Added(),
-        };
+    public Seq<Guid> Reconcile() => WithBake(static (_, ids) => ids);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(Case.Name, _expected, Digest(Reconcile()));
+            _ = Checked();
         } finally {
             Dispose();
         }
@@ -73,25 +75,28 @@ public class BakesBenchmarks : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _baked?.Dispose();
-        _baked = null;
-    }
+    protected virtual void Dispose(bool disposing)
+        => Optional(_baked).Filter(_ => disposing).Iter(target => {
+            _baked = null;
+            target.Dispose();
+        });
 
     private Seq<Guid> Reconciled(File3dm target)
         => RhinoBenchHost.Run(Bakes.Reconcile(target, "Facade Anchors", s_process, ProceduralFixtures.Required(_anchors), StashOverwriteMode.Overwrite));
 
-    private Seq<Guid> Added() {
-        using File3dm target = new();
-        return Reconciled(target);
+    private T WithBake<T>(Func<File3dm, Seq<Guid>, T> read) {
+        using File3dm? fresh = _baked is null ? new File3dm() : null;
+        File3dm target = _baked ?? ProceduralFixtures.Required(fresh);
+        return read(target, Reconciled(target));
     }
 
-    private ulong Digest(Seq<Guid> written) {
-        File3dm baked = ProceduralFixtures.Required(_baked);
-        Seq<Point3d> located = toSeq(baked.Objects).Choose(static held => Optional(held.Geometry as Point).Map(static point => point.Location)).Strict();
-        DigestValidator.Require(Case.Name, written.Count == Case.Items && baked.Objects.Count == Case.Items && located.Count == Case.Items);
-        return DigestValidator.HashSpan([.. located.OrderBy(static point => point.Z).ThenBy(static point => point.X)]);
-    }
+    private Unit Checked() => WithBake((target, written) => {
+        Seq<Point3d> located = written.Choose(id => Optional(target.Objects.FindId(id)?.Geometry as Point).Map(static point => point.Location)).Strict();
+        DigestValidator.Require(Case.Name, written.Count == Case.Items && target.Objects.Count == Case.Items && located.Count == Case.Items);
+        DigestValidator.RequireEqual(Case.Name, _expected, Digest(located));
+        return unit;
+    });
+
+    private static ulong Digest(IEnumerable<Point3d> points)
+        => DigestValidator.HashSpan([.. points.OrderBy(static point => point.Z).ThenBy(static point => point.X)]);
 }

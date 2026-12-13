@@ -27,10 +27,10 @@ internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase,
         reading(report.BenchmarkCase).Filter(static held => !held.Series.IsEmpty || !held.Host.IsEmpty).Bind(held =>
             (Benchmark: FullNameProvider.GetBenchmarkName(report.BenchmarkCase),
              Iterations: report.AllMeasurements.Count(static measurement => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual })) switch {
-                var (benchmark, iterations) when held.Series.Values.All(series => series.Length == iterations) => Some((benchmark, new SampleEntry(held.Series, held.Host, Error: null))),
-                var (benchmark, iterations) => Refused(logger, benchmark, string.Create(CultureInfo.InvariantCulture,
-                    $"{source} series hold {string.Join(", ", held.Series.Select(static series => $"{series.Key}={series.Value.Length.ToString(CultureInfo.InvariantCulture)}"))} samples for {iterations} actual iterations")),
-            });
+                 var (benchmark, iterations) when held.Series.Values.All(series => series.Length == iterations) => Some((benchmark, new SampleEntry(held.Series, held.Host, Error: null))),
+                 var (benchmark, iterations) => Refused(logger, benchmark, string.Create(CultureInfo.InvariantCulture,
+                     $"{source} series hold {string.Join(", ", held.Series.Select(static series => $"{series.Key}={series.Value.Length.ToString(CultureInfo.InvariantCulture)}"))} samples for {iterations} actual iterations")),
+             });
 
     private static Option<(string, SampleEntry)> Refused(ILogger logger, string benchmark, string message) {
         logger.WriteLineError($"{benchmark}: {message}");

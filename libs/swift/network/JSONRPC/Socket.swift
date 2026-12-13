@@ -110,34 +110,33 @@ enum Socket {
         defer { withExtendedLifetime(directory) {} }
         let fd = listener.descriptor.rawValue
         let directoryFD = directory.descriptor.rawValue
-        let claim = try JSONRPCError.catching(as: failed) { () throws(Errno) in Descriptor(owning: try Descriptor.owned(unsafe Darwin.openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0)))
-        }
-        let locked = await Result { () async throws(Errno) in try await claim.descriptor.lock(.exclusive) }
-        let lockResult: Result<Void, JSONRPCError> = Task.isCancelled ? .failure(JSONRPCError(.cancelled)) : locked.mapError { code in JSONRPCError(failed(code)) }
-        try lockResult.get()
-        let bound = try withExtendedLifetime(claim) { () throws(JSONRPCError) -> Entry in
-            let entry = try JSONRPCError.catching(as: failed) { () throws(Errno) -> Entry in
-                try removeStale(name, in: directoryFD, address: address)
-                try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) })
-                return switch try status(name, in: directoryFD) {
-                case let socket? where (socket.st_mode & S_IFMT) == S_IFSOCK: Entry(socket)
-                case .some: throw .notSocket
-                case nil: throw .noSuchFileOrDirectory
+        try await JSONRPCError.catching(as: { code in Task.isCancelled ? .cancelled : failed(code) }, { () async throws(Errno) in try await directory.descriptor.lock(.exclusive) })
+        let bound = try AggregateError<JSONRPCError>.withCleanup(
+            { () throws(JSONRPCError) -> Entry in
+                try JSONRPCError.catching { try Task.checkCancellation() }
+                let entry = try JSONRPCError.catching(as: failed) { () throws(Errno) -> Entry in
+                    try removeStale(name, in: directoryFD, address: address)
+                    try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) })
+                    return switch try status(name, in: directoryFD) {
+                    case let socket? where (socket.st_mode & S_IFMT) == S_IFSOCK: Entry(socket)
+                    case .some: throw .notSocket
+                    case nil: throw .noSuchFileOrDirectory
+                    }
                 }
-            }
-            let prepared = Result { () throws(Errno) in
-                try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) })
-                try require(Darwin.listen(fd, backlog))
-            }
-            return switch prepared {
-            case .success: entry
-            case .failure(let primary):
-                throw switch Result(catching: { () throws(Errno) in try unlink(name, in: directoryFD, matching: entry) }) {
-                case .success: JSONRPCError(failed(primary))
-                case .failure(let cleanup): JSONRPCError(.aggregate(AggregateError(first: JSONRPCError(failed(primary)), remaining: [JSONRPCError(failed(cleanup))])))
+                let prepared = Result { () throws(Errno) in
+                    try require(name.withCString { path in unsafe Darwin.fchmodat(directoryFD, path, 0o600, AT_SYMLINK_NOFOLLOW) })
+                    try require(Darwin.listen(fd, backlog))
                 }
-            }
-        }
+                return switch prepared {
+                case .success: entry
+                case .failure(let primary):
+                    throw switch Result(catching: { () throws(Errno) in try unlink(name, in: directoryFD, matching: entry) }) {
+                    case .success: JSONRPCError(failed(primary))
+                    case .failure(let cleanup): JSONRPCError(.aggregate(AggregateError(first: JSONRPCError(failed(primary)), remaining: [JSONRPCError(failed(cleanup))])))
+                    }
+                }
+            }, cleanup: { () throws(JSONRPCError) in try JSONRPCError.catching(as: failed, directory.descriptor.unlock) },
+            combine: { primary, cleanup in JSONRPCError(.aggregate(AggregateError(first: primary, remaining: [cleanup]))) })
         let (clients, source, closed) = accepting(on: listener, allowedUser: allowedUser, backlog: backlog, onDrop: onDrop)
         onReady()
         let ended = await Result { () async throws(JSONRPCError) in

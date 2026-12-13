@@ -1,10 +1,10 @@
 # [NO_REEXPORT]
 
-`taraz/no-reexport` reports a named second path to a name declared in another module.
+`taraz/no-reexport` reports a second path to a name declared in another module.
 
 ## [01]-[REASON]
 
-`export { a }` of an imported `a` and `export { b } from 'y'` give one declaration 2 import paths, so readers and refactors split across them and bundlers load the forwarding module for nothing. Readers import from the declaring module.
+Named, default, and wildcard re-exports make the same declaration reachable through several import paths. Readers import directly from the module that declares it.
 
 ## [02]-[REFUSED]
 

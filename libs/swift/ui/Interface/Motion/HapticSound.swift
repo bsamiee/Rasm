@@ -160,10 +160,10 @@ public actor SoundEffectPlayer {
         let admits = { (frames: Int64, sampleRate: Double) in Double(frames) <= (maximumDuration / .seconds(1) * sampleRate).rounded(.up) }
         switch source {
         case .file(let url):
-            let file = try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }) { () throws(any Error) in try AVAudioFile(forReading: url) }
+            let file = try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }, { () throws(any Error) in try AVAudioFile(forReading: url) })
             return switch AVAudioFrameCount(exactly: file.length) {
             case let frameCount? where admits(file.length, file.processingFormat.sampleRate):
-                try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }) { () throws(any Error) in try file.read(frameCount: frameCount) }
+                try InterfaceError.catching(as: { failure in .soundFile(url, failure as NSError) }, { () throws(any Error) in try file.read(frameCount: frameCount) })
             default: throw InterfaceError(.soundDuration(source, limit: maximumDuration))
             }
         case .pcm(let clip):

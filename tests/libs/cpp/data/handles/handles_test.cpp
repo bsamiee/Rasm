@@ -76,7 +76,6 @@ auto listed(const Pool<std::string, Handle, Test_error>& pool) -> std::vector<En
 
 TEST_CASE("the default pool issues a generational handle and reports typed lookup failures") {
     Pool<int> pool{7U};
-    using data::handles::Handles_error;
     const auto added = pool.add([](Handle) { return 17; });
     REQUIRE(added.has_value());
     const auto found = pool.find(*added);

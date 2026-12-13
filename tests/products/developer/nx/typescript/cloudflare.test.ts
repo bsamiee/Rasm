@@ -49,7 +49,7 @@ describe('Worker binding type generation', () => {
         const { external, files } = await workspace.planned({ graph: { ...graph, externalNodes: EXTERNALS }, project: 'edge', target: 'typegen' });
         const hashed = new Set(files);
 
-        expect(reported).toContain('shared/dates.ts');
+        expect(reported).toStrictEqual(expect.arrayContaining(['apps/edge/name.ts', 'shared/dates.ts']));
         expect(reported.filter((at) => !hashed.has(at))).toStrictEqual([]);
         expect(['apps/edge/worker.ts', 'apps/edge/notes.md', 'libs/up/index.ts'].filter((at) => hashed.has(at))).toStrictEqual([]);
         expect(Record.keys(EXTERNALS).filter((name) => !external.includes(name))).toStrictEqual([]);

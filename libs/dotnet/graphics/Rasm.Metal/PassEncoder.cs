@@ -359,25 +359,26 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal void OnDrop(Action action) => _onDrop = action;
 
     internal Fin<Unit> OnCommit(IMTLTexture source, Option<FrameTextures> frame, Action<IMTLCommandBuffer> completed) {
-        IMTLTexture? target = frame.Map(static textures => textures.Write).ValueUnsafe();
-        if (target is not null && (source.PixelFormat is not MTLPixelFormat.RGBA32Float || target.PixelFormat != source.PixelFormat
-            || !target.Supports(source.Device, MTLTextureUsage.Unknown, source.TextureType) || (target.Handle != source.Handle && source.SharesStorage(target))))
-            return Fault.Of(ImagingReason.Unsupported, (source.PixelFormat, target.PixelFormat, target.TextureType));
-        if (target is not null && (target.Width != source.Width || target.Height != source.Height || target.ArrayLength < source.ArrayLength))
-            return Fault.Of(MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (target.Width, target.Height, target.ArrayLength)));
-
-        _onCommit = () => {
-            Optional(target).Filter(texture => source.Handle != texture.Handle).Iter(texture => {
-                using NSAutoreleasePool pool = new();
-                using IMTLCommandBuffer root = RootCommandBuffer;
-                using IMTLBlitCommandEncoder blit = Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Commit))).ThrowIfFail();
-                blit.Copy(source, 0, 0, texture, 0, 0, source.ArrayLength, 1);
-                blit.EndEncoding();
+        Option<IMTLTexture> target = frame.Map(static textures => textures.Write);
+        return target.Traverse(texture =>
+            Fault.Unless(source.PixelFormat is MTLPixelFormat.RGBA32Float && texture.PixelFormat == source.PixelFormat
+                && texture.Supports(source.Device, MTLTextureUsage.Unknown, source.TextureType) && (texture.Handle == source.Handle || !source.SharesStorage(texture)),
+                ImagingReason.Unsupported, (source.PixelFormat, texture.PixelFormat, texture.TextureType))
+            .Bind(_ => Fault.Unless(texture.Width == source.Width && texture.Height == source.Height && texture.ArrayLength >= source.ArrayLength,
+                MetalReason.Mismatch, ((source.Width, source.Height, source.ArrayLength), (texture.Width, texture.Height, texture.ArrayLength))))).As()
+            .Map(_ => {
+                _onCommit = () => {
+                    target.Filter(texture => source.Handle != texture.Handle).Iter(texture => {
+                        using NSAutoreleasePool pool = new();
+                        using IMTLCommandBuffer root = RootCommandBuffer;
+                        using IMTLBlitCommandEncoder blit = Optional(root.BlitCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, nameof(Commit))).ThrowIfFail();
+                        blit.Copy(source, 0, 0, texture, 0, 0, source.ArrayLength, 1);
+                        blit.EndEncoding();
+                    });
+                    AddCompletedHandler(completed);
+                };
+                return unit;
             });
-
-            AddCompletedHandler(completed);
-        };
-        return unit;
     }
 
     internal void ReleaseOnce() => Interlocked.Exchange(ref _onRelease, value: null)?.Invoke();
@@ -875,7 +876,7 @@ internal sealed class CommandScope {
         }
     }
 
-    /// <summary>Uses the individual Metal bindings.</summary>
+    /// <summary>Encodes dispatch pieces with individual resource bindings.</summary>
     /// <param name="name">Pass name that labels the encoder.</param>
     /// <param name="pipeline">Compute pipeline every piece dispatches.</param>
     /// <param name="pieces">Bound arguments, grid, threadgroup size, and work units of each dispatch.</param>

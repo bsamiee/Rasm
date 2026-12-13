@@ -109,7 +109,10 @@ impl Providers {
             .into_iter()
             .map(|(signal, spawned)| {
                 let stopped = spawned.map_err(|source| ObservabilityError::Thread { signal, source })?;
-                let outcome = stopped.recv_timeout(limit.saturating_sub(started.elapsed())).map_err(|(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected)| OTelSdkError::Timeout(limit));
+                let outcome = stopped.recv_timeout(limit.saturating_sub(started.elapsed())).map_err(|source| match source {
+                    RecvTimeoutError::Timeout => OTelSdkError::Timeout(limit),
+                    RecvTimeoutError::Disconnected => OTelSdkError::InternalFailure(source.to_string()),
+                });
                 outcome.flatten().map_err(|source| ObservabilityError::Provider { signal, source })
             })
             .collect::<Validated<(), _>>()

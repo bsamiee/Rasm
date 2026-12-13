@@ -33,14 +33,14 @@ internal import os
             textLayoutManager.flatMap { manager in
                 manager.textContentManager.flatMap { content in
                     content.location(content.documentRange.location, offsetBy: selection.location).flatMap { location in
-                        manager.textLayoutFragment(for: location).map { fragment in (ink, fragment.layoutFragmentFrame) }
+                        manager.textLayoutFragment(for: location).map { fragment in (color: ink, frame: fragment.layoutFragmentFrame) }
                     }
                 }
             }
         }) {
-        case (let color, let frame)?:
-            color.setFill()
-            NSRect(x: rect.minX, y: frame.minY + textContainerOrigin.y, width: rect.width, height: frame.height).intersection(rect).fill()
+        case let hit?:
+            hit.color.setFill()
+            NSRect(x: rect.minX, y: hit.frame.minY + textContainerOrigin.y, width: rect.width, height: hit.frame.height).intersection(rect).fill()
         case nil: break
         }
         switch (findInsertionPoint, textLayoutManager) {
@@ -832,8 +832,8 @@ internal import os
         let upper = min(range.upperBound, fragment.upperBound)
         let docStart = contentStorage.documentRange.location
         let locations = upper > lower ? contentStorage.location(docStart, offsetBy: lower).flatMap { start in contentStorage.location(docStart, offsetBy: upper).map { (start, $0) } } : nil
-        switch locations.flatMap({ start, end in NSTextRange(location: start, end: end) }).flatMap({ textRange in NSColor(cgColor: color.cgColor).map { (textRange, $0) } }) {
-        case (let textRange, let value)?: layoutManager.addRenderingAttribute(key, value: value, for: textRange)
+        switch locations.flatMap({ start, end in NSTextRange(location: start, end: end) }).flatMap({ textRange in NSColor(cgColor: color.cgColor).map { (range: textRange, value: $0) } }) {
+        case let attribute?: layoutManager.addRenderingAttribute(key, value: attribute.value, for: attribute.range)
         case nil: break
         }
     }

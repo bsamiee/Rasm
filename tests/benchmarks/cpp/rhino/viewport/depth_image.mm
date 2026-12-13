@@ -32,10 +32,6 @@ constexpr std::uint32_t marker_id = 2U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Destroys_scene {
-    static auto operator()(rasm_rhino_depth_scene* scene) noexcept -> void { rasm_rhino_depth_scene_destroy(scene); }
-};
-
 struct Frame {
     std::uint32_t width;
     std::uint32_t height;

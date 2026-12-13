@@ -139,7 +139,7 @@ const describePackage = ({
     const stated = new Map(dumped.targets.map((target) => [target.name, target] as const));
     const standards = { c: dumped.cLanguageStandard, cxx: dumped.cxxLanguageStandard };
     const isBenchmarkPackage = dumped.targets.some(({ pluginUsages }) => usesBenchmarkPlugin(pluginUsages));
-    const executables = dumped.products.filter(({ type }) => 'executable' in type);
+    const executables = described.products.filter(({ type }) => 'executable' in type);
     const shading = new Set(described.targets.filter(({ path }) => metal.some((group) => group.root === join(folder, path) && group.units.length > 0)).map(Struct.get('name')));
     const targets = described.targets.map(({ resources = [], ...target }) => {
         const at = join(folder, target.path);

@@ -338,9 +338,7 @@ struct WindowProxyPassInput: Equatable {
     var shadowOffset: SIMD2<Float>
     var flags = WindowProxyFlags.continuousCorners
 
-    init(
-        style: WindowProxyStyle = WindowProxyStyle(), mode: WindowProxyMode = .card, instances: [WindowProxyInstanceInput] = [], flags: WindowProxyFlags = .continuousCorners
-    ) {
+    init(style: WindowProxyStyle = WindowProxyStyle(), mode: WindowProxyMode = .card, instances: [WindowProxyInstanceInput] = [], flags: WindowProxyFlags = .continuousCorners) {
         (rimColor, shadowColor, burnColor) = (style.rimColor, style.shadowColor, style.burnColor)
         (self.mode, self.instances, shadowFeather, rimWidth, hdrBoost, burnEmberWidth, shadowOffset, self.flags) = (
             mode, instances, style.shadowFeather, style.rimWidth, style.hdrBoost, style.burnEmberWidth, style.shadowOffset, flags
@@ -494,10 +492,10 @@ enum HUDPass {
 
     private func retainRetry(at deadline: ContinuousClock.Instant) {
         Task { [weak self] in
-            switch await Result(catching: { try await ContinuousClock().sleep(until: deadline) }) {
-            case .success: self?.revision &+= 1
-            case .failure: ()
-            }
+            do {
+                try await ContinuousClock().sleep(until: deadline)
+                self?.revision &+= 1
+            } catch {}
         }
     }
 }
@@ -508,7 +506,7 @@ extension RenderingError.Reason {
         case .unavailable, .creationFailed, .libraryNotFound, .cancelled: true
         case .pipelineCompilationFailed(_, let error) where error.domain == MTLLibraryErrorDomain:
             switch MTLLibraryError.Code(rawValue: UInt(clamping: error.code)) {
-            case .unsupported?, .compileFailure?, .compileWarning?, .functionNotFound?: false
+            case .unsupported, .compileFailure, .compileWarning, .functionNotFound: false
             default: true
             }
         case .pipelineCompilationFailed: true
@@ -520,9 +518,7 @@ extension RenderingError.Reason {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    @MainActor mutating func hudPass(
-        _ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear, onEncoded: () -> Void = {}
-    ) throws(RenderingError) {
+    @MainActor mutating func hudPass(_ passes: [HUDPass], viewport: HUDOverlayViewport, target: any MTLTexture, loadAction: MTLLoadAction = .clear, onEncoded: () -> Void = {}) throws(RenderingError) {
         let encodings = try passes.map { pass throws(RenderingError) in try pass.encoding(in: viewport, device: target.device, scratch: &scratch) }.compactMap(\.self).filter { encoding in
             encoding.instances > 0
         }
@@ -564,9 +560,7 @@ extension ScratchArena {
 }
 
 extension Collection {
-    fileprivate func uniformValue<Value: Equatable>(of value: (Element) -> Value) -> Value? {
-        first.map(value).flatMap { shared in allSatisfy { element in value(element) == shared } ? shared : nil }
-    }
+    fileprivate func uniformValue<Value: Equatable>(of value: (Element) -> Value) -> Value? { first.map(value).flatMap { shared in allSatisfy { element in value(element) == shared } ? shared : nil } }
 }
 
 extension CGRect { var overlayBounds: SIMD4<Float> { SIMD4(Float(minX), Float(minY), Float(width), Float(height)) } }

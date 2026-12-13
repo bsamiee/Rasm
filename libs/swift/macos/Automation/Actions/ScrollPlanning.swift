@@ -1,6 +1,6 @@
 internal import AppKit
-@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Encoding
@@ -144,12 +144,12 @@ extension ActionStep {
     }
 
     static func reach(
-        _ element: AXUIElement?, at ref: Int, by contact: Input.Contact
+        _ element: AXUIElement?, by contact: Input.Contact
     ) throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         let element =
             switch element {
             case let element?: element
-            case nil: throw AutomationError(.notOpen(nearest: []))
+            case nil: throw AutomationError(.notOpen(nearest: nil))
             }
         let refusal = { (answer: AXError, refusing: AXUIElement) -> StepOutcome.Attempt in
             StepOutcome.Attempt(route: .accessibility, failure: AutomationError(answer, process: refusing.process, call: .action))

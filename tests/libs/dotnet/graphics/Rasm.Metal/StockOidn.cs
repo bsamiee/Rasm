@@ -90,10 +90,10 @@ internal static unsafe class StockOidn {
             ("RTLightmap", _) => [("directional\0"u8.ToArray(), options.Directional)],
             _ => [],
         };
-        foreach ((byte[] name, bool value) in flags) {
-            fixed (byte* bytes = name)
-                StockOidnApi.oidnSetFilterBool(filter, (sbyte*)bytes, value);
-        }
+        toSeq(flags).Iter(flag => {
+            fixed (byte* bytes = flag.Name)
+                StockOidnApi.oidnSetFilterBool(filter, (sbyte*)bytes, flag.Value);
+        });
 
         OIDNQuality quality = options.Quality switch {
             DenoiseQuality.Fast => OIDNQuality.OIDN_QUALITY_FAST,

@@ -31,7 +31,7 @@ describe('project(VERSION) in CMakeLists.txt', () => {
             text: 'message([==[\n]=]\n) project(decoy VERSION 9.9.9)\n]==])\nPROJECT(my_lib VERSION [=[\n1.0.0]=])',
             written: 'message([==[\n]=]\n) project(decoy VERSION 9.9.9)\n]==])\nPROJECT(my_lib VERSION [=[\n1.1.0]=])',
         },
-        { case: 'tabs and CRLF line endings', text: 'project(my_lib\r\n\tVERSION 1.0.0\r\n\tLANGUAGES CXX)\r\n', written: 'project(my_lib\r\n\tVERSION 1.1.0\r\n\tLANGUAGES CXX)\r\n' },
+        { case: 'a UTF-8 marker, tabs, and CRLF line endings', text: '\uFEFFproject(my_lib\r\n\tVERSION 1.0.0\r\n\tLANGUAGES CXX)\r\n', written: '\uFEFFproject(my_lib\r\n\tVERSION 1.1.0\r\n\tLANGUAGES CXX)\r\n' },
         {
             case: 'quoted argument after comments naming VERSION',
             text: 'project(my_lib # VERSION 9.9.9 was the old line\n    #[[ VERSION 5.5.5 ]]\n    VERSION "1.0.0"\n    LANGUAGES CXX)\n',

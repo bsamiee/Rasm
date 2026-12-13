@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
+import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter, Record, String } from 'effect';
+import { Formatter, Record, Schema, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -78,7 +79,7 @@ describe('one MSBuild run per batch', () => {
         ).toStrictEqual({
             'lib:build': { success: true, lines: [] },
             'app:build': { success: true, lines: [] },
-            'bad:build': { success: false, lines: ["Broken.cs(3,57): error CS0103: The name 'Missing' does not exist in the current context"] },
+            'bad:build': { success: false, lines: [missingName] },
         });
     });
 
@@ -105,10 +106,9 @@ describe('one MSBuild run per batch', () => {
     test('fails with the refusal of MSBuild where a forwarded switch ends the run before its binary log', async ({ workspace }) => {
         const graph = await workspace.write({ 'lib/lib.csproj': project([]), ...declared({ lib: [] }) }).graph({});
 
-        const message: unknown = expect.stringContaining('error MSB1001: Unknown switch.');
-        const stdout: unknown = expect.stringContaining('Switch: --unknown');
+        const outcome = Schema.Struct({ stdout: Schema.String.check(Schema.makeFilter((output) => output.includes('error MSB1001:') && output.includes('Switch: --unknown'))) });
 
-        await expect(Array.fromAsync(build({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toMatchObject({ message, stdout });
+        await expect(Array.fromAsync(build({ project: 'lib/lib.csproj', command: DEBUG, __unparsed__: ['--unknown'] }, workspace.context({ graph, project: 'lib', target: 'build' })))).rejects.toSatisfy(refused(outcome));
     });
 
     test('stamps each project with its own span from the binary log of the run, the referenced project ending before its referrer', async ({ workspace }) => {

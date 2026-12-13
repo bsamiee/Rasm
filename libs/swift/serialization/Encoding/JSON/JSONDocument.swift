@@ -376,7 +376,7 @@ private final class RecordedValue: Encoder, Encodable, SingleValueEncodingContai
     func encode(to encoder: any Encoder) throws(EncodingError) {
         switch writes.count {
         case 0: _ = encoder.container(keyedBy: StringCodingKey.self)
-        default: try writes.reduce(()) { _, write throws(EncodingError) in try write(encoder) }
+        default: try writes.reduce(Result<Void, EncodingError>.success(())) { result, write in result.flatMap { Result { () throws(EncodingError) in try write(encoder) } } }.get()
         }
     }
 }

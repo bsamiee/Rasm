@@ -57,7 +57,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         Seq<TensorImage> inputs = pass.Feeds.Strict();
         Seq<MPSGraphTensor> feeds = inputs.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
-        return inputs.TraverseM(static feed => use(() => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))).As()
+        return inputs.TraverseM(static feed => IO.lift(() => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32)).Owned()).As()
             .Map(types => {
                 using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys([.. types], [.. feeds]);
                 using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };

@@ -1,13 +1,14 @@
 import CoreGraphics
-@testable import Effects
+import EffectsLayout
 import Foundation
+import Interface
 @unsafe @preconcurrency import Metal
 import Rendering
-import Interface
-import ShaderLayout
 import SwiftUI
 import TestSupport
 import Testing
+
+@testable import Effects
 
 // --- [SUITE] ---------------------------------------------------------------------------
 

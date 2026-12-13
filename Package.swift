@@ -143,8 +143,8 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "WindowServer", "libs/swift/macos/WindowServer",
             [
-                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
-                "OrderedCollections", "Tagged"
+                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "MacOSSPI", "Privacy", "Processes", "Rendering", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "IdentifiedCollections", "OrderedCollections", "Tagged"
             ], linker: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]), ["Desktop", "Encoding", "Rendering", "Clocks", "Tagged"]
     ),
     (
@@ -163,13 +163,13 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "WindowControl", "libs/swift/macos/WindowControl",
             [
-                "Applications", "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Processes",
-                "Rendering", "Search", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging", "OrderedCollections",
-                "ServiceLifecycle", "Subprocess", "Tagged"
+                "Applications", "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Processes", "Rendering",
+                "Search", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle",
+                "Subprocess", "Tagged"
             ], exclude: ["Metal"], plugins: ["MetalShaderPlugin"]),
         [
-            "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Rendering", "WindowServer", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
-            "Tagged"
+            "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Rendering", "WindowServer", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+            "Clocks", "Tagged"
         ]
     ),
     (
@@ -198,8 +198,8 @@ let exported: [(target: Target, suite: [String]?)] = [
         library(
             "Relay", "products/macos/relay",
             [
-                "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections",
-                "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
+                "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
+                "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
             ], exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "RelayMain.swift", "icons"], swift: moduleSettings + [.defaultIsolation(MainActor.self)]),
         ["CasePathsCore", "Encoding", "Interface", "IdentifiedCollections", "OrderedCollections"]
     ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"]), nil),

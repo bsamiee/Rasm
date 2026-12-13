@@ -85,10 +85,5 @@ public class PassEncoderBenchmarks : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _ring?.Dispose();
-        _ring = null;
-    }
+    protected virtual void Dispose(bool disposing) => (disposing ? Interlocked.Exchange(ref _ring, null) : null)?.Dispose();
 }

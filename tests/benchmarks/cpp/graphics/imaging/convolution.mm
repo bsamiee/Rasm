@@ -47,13 +47,15 @@ auto binomial_of(std::uint32_t side) -> std::vector<float> {
             .transform([&](const auto& held) {
                 const auto& [window, origin, taps, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> input) {
-                    return std::vector<Step>{Dispatch{
-                        .entry = tiled ? "convolution_tiled" : "convolution",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = window}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = taps}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
-                        .threadgroup = tiled ? std::optional{tile_group} : std::nullopt,
-                    }};
+                    return std::vector<Step>{
+                        Dispatch{
+                            .entry = tiled ? "convolution_tiled" : "convolution",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = window}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = taps}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
+                            .threadgroup = tiled ? std::optional{tile_group} : std::nullopt,
+                        },
+                    };
                 };
                 return Workload{.frames = {frame(first), frame(second)}, .output = output, .bytes = extent.pixels() * texel_bytes * 2U, .complexity = extent.pixels()};
             });

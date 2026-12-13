@@ -1,5 +1,7 @@
 #pragma once
 
+#include <pthread.h>
+
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -49,6 +51,8 @@ static_assert(Same_layout<rasm_rhino_cylinder, ON_Cylinder> && offsetof(rasm_rhi
 static_assert(Same_layout<rasm_rhino_xform, ON_Xform> && offsetof(rasm_rhino_xform, xform) == offsetof(ON_Xform, m_xform));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto on_rhino_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
 
 // --- [DOCUMENTS]
 

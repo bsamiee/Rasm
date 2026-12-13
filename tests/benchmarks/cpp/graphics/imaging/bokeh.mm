@@ -26,7 +26,8 @@ using test::metal::Step;
 
 auto radii_of(const Compute_harness& harness, Extent extent, float radius) -> std::expected<id<MTLTexture>, Compute_error> {
     Deterministic_lcg lcg{imaging_seed ^ extent.width ^ static_cast<std::uint32_t>(radius)};
-    const auto radii = std::views::indices(extent.pixels()) | std::views::transform([&](std::size_t) { return radius * static_cast<float>(0.5 + (0.5 * lcg.next_unit())); }) | std::ranges::to<std::vector>();
+    const auto radii =
+        std::views::indices(extent.pixels()) | std::views::transform([&](std::size_t) { return radius * static_cast<float>(0.5 + (0.5 * lcg.next_unit())); }) | std::ranges::to<std::vector>();
     return harness.texture(extent.size(), MTLPixelFormatR32Float, sampled_usage, std::as_bytes(std::span{radii}));
 }
 
@@ -54,12 +55,14 @@ auto radii_of(const Compute_harness& harness, Extent extent, float radius) -> st
             .transform([&](const auto& held) {
                 const auto& [settings, origin, radii, minimum, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) {
-                    return std::vector<Step>{Dispatch{
-                        .entry = "bokeh_gather",
-                        .grid = extent.size(),
-                        .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = radii}, {.index = 3, .texture = minimum}},
-                    }};
+                    return std::vector<Step>{
+                        Dispatch{
+                            .entry = "bokeh_gather",
+                            .grid = extent.size(),
+                            .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
+                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = radii}, {.index = 3, .texture = minimum}},
+                        },
+                    };
                 };
                 return Workload{.frames = {frame(first), frame(second)}, .output = output, .bytes = extent.pixels() * (texel_bytes * 2U + sizeof(float)), .complexity = extent.pixels()};
             });

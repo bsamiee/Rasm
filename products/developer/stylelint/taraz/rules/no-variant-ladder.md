@@ -10,11 +10,11 @@ Index variants report when `minRun` distinct indices assign different numeric va
 
 ## [02]-[OPTIONS]
 
-| [INDEX] | [OPTION]              | [VALUE]                             | [DEFAULT]    |
-| :-----: | :-------------------- | :---------------------------------- | :----------- |
-|  [01]   | `minRun`              | Distinct indices from 2             | `3`          |
-|  [02]   | `includeNthOfType`    | Boolean, adds `:nth-of-type()` runs | `false`      |
-|  [03]   | `tokenLayers`         | Layer names                         | `['tokens']` |
+| [INDEX] | [OPTION]           | [VALUE]                             | [DEFAULT]    |
+| :-----: | :----------------- | :---------------------------------- | :----------- |
+|  [01]   | `minRun`           | Distinct indices from 2             | `3`          |
+|  [02]   | `includeNthOfType` | Boolean, adds `:nth-of-type()` runs | `false`      |
+|  [03]   | `tokenLayers`      | Layer names                         | `['tokens']` |
 
 ## [03]-[EXAMPLES]
 

@@ -189,9 +189,9 @@ public struct TrackingHoverSample: Equatable, Sendable {
     public var isInside: Bool { trackingLocation != nil }
     public var trackingPath: Path? {
         didSet {
-            switch trackingPath == oldValue ? nil : () {
-            case .some: scheduleReconciliation()
-            case nil: break
+            switch (trackingPath, oldValue) {
+            case (let current, let previous) where current != previous: scheduleReconciliation()
+            default: break
             }
         }
     }

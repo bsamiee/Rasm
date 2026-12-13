@@ -42,7 +42,6 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
     private static func domainConformance(
         on declaration: StructDeclSyntax, of type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
     ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
-        let requested = Set(protocols.compactMap(nominalName))
         let regions = try configuredRegions(in: declaration.memberBlock.members, context: context)
         let members = conditionalMembers(in: declaration.memberBlock.members, configured: regions)
         let classifies = members.flatMap(\.values).compactMap { $0.as(FunctionDeclSyntax.self) }.contains { function in
@@ -50,8 +49,13 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
             return unescape(function.name) == "reason" && function.modifiers.contains { $0.name.tokenKind == .keyword(.static) } && parameters.count == 1
                 && parameters.first?.firstName.text == "classifying"
         }
-        let conformance: [TypeSyntax] =
-            classifies ? (requested.contains("ClassifyingError") ? ["Encoding::ClassifyingError"] : []) : (requested.contains("DomainError") ? ["Encoding::DomainError"] : [])
+        let conformance: [TypeSyntax] = protocols.compactMap { protocolType in
+            switch nominalName(of: protocolType) {
+            case "DomainError": "Encoding::DomainError"
+            case "ClassifyingError" where classifies: "Encoding::ClassifyingError"
+            default: nil
+            }
+        }
         return conformance.isEmpty ? [] : [extensionDeclaration(of: type, conformingTo: conformance) {}]
     }
 }

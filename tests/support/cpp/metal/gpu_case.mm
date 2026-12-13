@@ -72,7 +72,8 @@ auto Gpu_case::open(const Compute_harness& harness, std::span<const std::vector<
         .and_then([&](std::vector<std::vector<Command>> compiled) {
             const test::metal::Overloaded copied_source{
                 [](const Copy& copy, id<MTLBuffer> buffer) -> id<MTLBuffer> _Nullable { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : nil; },
-                [](const auto&, const auto&) -> id<MTLBuffer> _Nullable { return nil; },
+                [](const auto&, id<MTLBuffer>) -> id<MTLBuffer> _Nullable { return nil; },
+                [](const auto&, id<MTLTexture>) -> id<MTLBuffer> _Nullable { return nil; },
             };
             return test::metal::collected(compiled | std::views::transform([&](const std::vector<Command>& frame) {
                 const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;

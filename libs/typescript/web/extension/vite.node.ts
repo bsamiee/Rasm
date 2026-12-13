@@ -12,7 +12,6 @@ import { ExtensionError } from '#/errors';
 const NAME = '@rasm/web-extension/vite.node';
 const INJECTED = 'injected';
 const LAYOUT = { manifest: 'manifest.json', locales: '_locales', messages: 'messages.json', icons: 'icons', mark: 'mark', package: 'package.json' } as const;
-const QUERY = /\?.*$/u;
 const LEADING_SLASHES = /^\/+/u;
 const HTML_RESOURCE = /^[^*]+\.html$/u;
 const SCRIPT_QUERY = /\?(?:injection|script)$/u;
@@ -116,7 +115,7 @@ const compileIife = (
             ({ output }) => context.error(`${name ?? 'script'} ${entry} built ${output.map(Struct.get('fileName')).join(', ')}, where it takes one output`),
         ),
         Effect.map(({ output }) => output[0]),
-        Effect.tap(({ moduleIds }) => Effect.sync(() => moduleIds.filter((module) => !module.startsWith('\0')).forEach((module) => context.addWatchFile(module.replace(QUERY, ''))))),
+        Effect.tap(({ moduleIds }) => Effect.sync(() => moduleIds.filter((module) => !module.startsWith('\0')).forEach((module) => context.addWatchFile(module.replace(/\?.*/u, ''))))),
     );
 
 const SCRIPT_MODES = {
@@ -166,7 +165,7 @@ const chromeExtension = Object.assign(
                     load: {
                         filter: { id: VIRTUAL_SCRIPT },
                         handler(id) {
-                            return SCRIPT_MODES[id.endsWith('?injection') ? 'injection' : 'script'](this, { id, entry: id.slice(1).replace(QUERY, ''), plugins, scripts });
+                            return SCRIPT_MODES[id.endsWith('?injection') ? 'injection' : 'script'](this, { id, entry: id.slice(1, id.indexOf('?')), plugins, scripts });
                         },
                     },
                     generateBundle() {

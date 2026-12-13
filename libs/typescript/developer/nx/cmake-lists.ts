@@ -6,8 +6,8 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
     static readonly filename = 'CMakeLists.txt';
 
     get #tokens() {
-        const match = /(?<bracket>#?\[(?<equals>=*)\[)|(?<trivia>#[^\r\n]*|[\t \r\n]+)|(?<quoted>"(?:\\[\s\S]|[^"\\])*")|(?<paren>[()])|(?<bare>(?:\\[\s\S]|[^\s()#"\\])+)/uy;
-        const spans = Iterable.unfold(0, (at) => {
+        const match = /(?<bracket>#?\[(?<equals>=*)\[)|(?<trivia>#[^\r\n]*|[\t \r\n]+)|(?<quoted>"(?:\\[\s\S]|[^"\\])*")|(?<paren>[()])|(?<bare>(?:\\[\s\S]|[^\t \r\n()#"\\])+)/uy;
+        const spans = Iterable.unfold(Number(this.text.startsWith('\uFEFF')), (at) => {
             match.lastIndex = at;
             const token = match.exec(this.text);
             const { bracket, equals, trivia, quoted, paren, bare } = token?.groups ?? {};
@@ -31,9 +31,9 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
 
     get project() {
         const tokens = this.#tokens;
-        const start = tokens.findIndex((token, at) => token.name === 'project' && tokens[at + 1]?.opens === true);
-        const end = tokens.findIndex(({ depth }, at) => at > start + 1 && depth === 0);
-        return start < 0 || end < 0 ? [] : tokens.slice(start + 2, end).map(({ start, end }) => ({ start, end, value: this.text.slice(start, end) }));
+        const command = tokens.findIndex((token, at) => token.name === 'project' && tokens[at + 1]?.opens === true);
+        const closes = tokens.findIndex(({ depth }, at) => at > command + 1 && depth === 0);
+        return command === -1 || closes === -1 ? [] : tokens.slice(command + 2, closes).map(({ start, end }) => ({ start, end, value: this.text.slice(start, end) }));
     }
 
     get version() {

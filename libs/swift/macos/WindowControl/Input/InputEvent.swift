@@ -1,14 +1,19 @@
 internal import CasePaths
 internal import CoreGraphics
-internal import Foundation
 internal import Desktop
+internal import Foundation
 internal import Keyboard
 internal import Tagged
 internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum InputTriggerPhase: Hashable, Sendable { case began, changed, ended, cancelled }
+enum InputTriggerPhase: Hashable, Sendable {
+    case began
+    case changed
+    case ended
+    case cancelled
+}
 
 enum SwitcherKeyEvent: Hashable, Sendable {
     case begin(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)

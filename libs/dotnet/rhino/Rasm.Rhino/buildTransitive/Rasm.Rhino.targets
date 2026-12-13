@@ -16,7 +16,7 @@
         <_PlugInTonedMark>$(_PlugInAssetDir)mark.svg</_PlugInTonedMark>
         <_PlugInPackageIcon>$(_PlugInAssetDir)icon.png</_PlugInPackageIcon>
         <_PlugInIcon>PlugIn.ico</_PlugInIcon>
-        <PlugInShell>$(_PlugInAssetDir)$(TargetFileName)</PlugInShell>
+        <PlugInShell>$(_PlugInAssetDir)$(TargetName).Rhino$(TargetExt)</PlugInShell> <!-- Csc derives the shell assembly name from its output, which must differ from the body -->
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -135,7 +135,7 @@
 
     <Target Name="ListPlugInShells">
         <ItemGroup>
-            <PlugInShell Include="$(PlugInShell)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="$(_PlugInAssetDir)$(_PlugInIcon)" />
+            <PlugInShell Include="$(PlugInShell)" TargetPath="$(TargetFileName)" Sources="$(GeneratedAssemblyInfoFile)" References="@(IntermediateAssembly)" Resources="$(_PlugInAssetDir)$(_PlugInIcon)" />
         </ItemGroup>
     </Target>
 
@@ -143,7 +143,7 @@
         <Csc Sources="%(PlugInShell.Sources);$(TargetFrameworkMonikerAssemblyAttributesPath)" References="@(ReferencePath);%(PlugInShell.References)" Resources="%(PlugInShell.Resources)" Analyzers="@(Analyzer)" AnalyzerConfigFiles="@(EditorConfigFiles)" OutputAssembly="%(PlugInShell.FullPath)" TargetType="Library" LangVersion="$(LangVersion)" Nullable="$(Nullable)" Deterministic="true" Optimize="true" NoConfig="true" NoStandardLib="true" NoLogo="true" DisabledWarnings="$(NoWarn)" TreatWarningsAsErrors="$(TreatWarningsAsErrors)" ToolExe="$(CscToolExe)" ToolPath="$(CscToolPath)" UseSharedCompilation="$(UseSharedCompilation)" />
         <ItemGroup>
             <FileWrites Include="@(PlugInShell)" />
-            <ContentWithTargetPath Include="@(PlugInShell)" TargetPath="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            <ContentWithTargetPath Include="@(PlugInShell)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>
 </Project>

@@ -31,12 +31,12 @@ public class ArchivesBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _building = PersistenceFixtures.Built(Case.Objects, seed: 341u);
-        int broken = PersistenceFixtures.Broken(_building, Case.Regime);
+        LanguageExt.HashSet<Guid> broken = PersistenceFixtures.Broken(_building, Case.Regime);
         ArchiveGraph graph = Graph();
-        DigestValidator.RequireEqual(Case.Name, broken, graph.Dangling.Count);
         DigestValidator.Require(Case.Name, graph.Components.VertexCount >= Case.Objects
             && graph.Coverage.Find(RelationKind.OnLayer).IfNone(0) >= Case.Objects
-            && graph.Dangling.ForAll(static link => link.Kind == RelationKind.UsesMaterial));
+            && graph.Dangling.Count == broken.Count && graph.Dangling.ForAll(static link => link.Kind == RelationKind.UsesMaterial)
+            && toHashSet(graph.Dangling.Select(static link => link.Source)) == broken);
         _expected = DigestValidator.RequireNonZeroDigest(Case.Name, PersistenceFixtures.Digest(graph));
     }
 

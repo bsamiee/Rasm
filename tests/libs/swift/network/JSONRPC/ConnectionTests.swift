@@ -2,9 +2,9 @@ internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Foundation
-internal import RPC
-internal import Testing
+internal import JSONRPC
 internal import TestSupport
+internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,14 +20,15 @@ private struct Peer {
     var outgoing: AsyncStream<JSONValue>.Iterator
 
     static func connect<Value>(
-        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(RPCError) -> JSONValue = { method, _ in throw RPCError(.refused(JSONRPCError(code: -32_601, message: method))) },
-        _ body: (RPCConnection<Method, RPCError>, inout Self) async throws -> Value
+        handler: @escaping @Sendable (_ method: String, _ params: JSONValue?) async throws(JSONRPCError) -> JSONValue = { method, _ in
+            throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: -32_601, message: method)))
+        }, _ body: (Connection<Method, JSONRPCError>, inout Self) async throws -> Value
     ) async throws -> Value {
         let transport = LineTransport(of: JSONValue.self)
         var peer = Self(incoming: transport.input, outgoing: transport.messages.makeAsyncIterator())
-        return try await RPCConnection<Method, RPCError>.run(
-            reading: transport.lines, writing: { line in try transport.write(line) }, timeout: .seconds(5), handler: handler, failure: { failure in failure }
-        ) { connection in try await body(connection, &peer) }
+        return try await Connection<Method, JSONRPCError>.run(
+            reading: transport.lines, writing: { line in try transport.write(line) }, timeout: .seconds(5), handler: handler, failure: { failure in failure },
+            { connection in try await body(connection, &peer) })
     }
 
     mutating func sent() async throws -> [String: JSONValue] {
@@ -72,7 +73,7 @@ private struct Peer {
     }
 
     @Test func surfacesRefusals() async throws {
-        let failure = try await #require(throws: RPCError.self) {
+        let failure = try await #require(throws: JSONRPCError.self) {
             try await Peer.connect { connection, peer in
                 async let answer = connection.request(.sum)
                 let request = try await peer.sent()
@@ -87,7 +88,7 @@ private struct Peer {
         arguments: [["jsonrpc": .string("1.0"), "result": .number(5)], [:], ["result": .number(5), "error": .object(["code": .number(-32_603), "message": .string("Internal error")])]]
             as [[String: JSONValue]]) func refusesAReplyThatIsNoJSONRPC2Response(fields: [String: JSONValue]) async throws
     {
-        let failure = try await #require(throws: RPCError.self) {
+        let failure = try await #require(throws: JSONRPCError.self) {
             try await Peer.connect { connection, peer in
                 async let answer = connection.request(.sum)
                 let request = try await peer.sent()
@@ -123,7 +124,7 @@ private struct Peer {
 
     @Test func endsPendingRequestsWhenInputCloses() async throws {
         let (answer, endings) = try await Peer.connect { connection, peer in
-            async let answer = Result { () async throws(RPCError) in try await connection.request(.sum) }
+            async let answer = Result { () async throws(JSONRPCError) in try await connection.request(.sum) }
             async let first = connection.waitUntilClosed()
             async let second = connection.waitUntilClosed()
             _ = try await peer.sent()
@@ -140,10 +141,10 @@ private struct Peer {
 
     @Test func servesPeerRequests() async throws {
         let reply = try await Peer.connect(
-            handler: { (method: String, params: JSONValue?) async throws(RPCError) -> JSONValue in
+            handler: { (method: String, params: JSONValue?) async throws(JSONRPCError) -> JSONValue in
                 switch method == Method.sum.rawValue ? Peer.total(of: params) : nil {
                 case let total?: .integer(total)
-                default: throw RPCError(.refused(JSONRPCError(code: -32_601, message: method)))
+                default: throw JSONRPCError(.refused(JSONRPCError.ErrorObject(code: -32_601, message: method)))
                 }
             },
             { _, peer in

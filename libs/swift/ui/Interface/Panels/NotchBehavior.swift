@@ -328,10 +328,9 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
             case let changed?: onGeometryChanged?(changed)
             case nil: break
             }
-            let expansionUpdate = state.transitionGeneration == next.transitionGeneration && expansionChanged ? (next.isExpanded, next.transitionGeneration) : nil
-            switch expansionUpdate {
-            case (let expanded, let generation)?: onExpansionChanged?(expanded, generation)
-            case nil: break
+            switch (state.transitionGeneration == next.transitionGeneration && expansionChanged, next.isExpanded, next.transitionGeneration) {
+            case (true, let expanded, let generation): onExpansionChanged?(expanded, generation)
+            case (false, _, _): break
             }
         case nil: break
         }

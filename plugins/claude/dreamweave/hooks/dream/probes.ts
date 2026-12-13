@@ -6,12 +6,12 @@ import { Memories } from '#/hooks/state/memories';
 const STALE_TRIED_AGE = Duration.days(60);
 const ENCODER = new TextEncoder();
 const FENCED_CODE = /^```[^\n]*\n[\s\S]*?^```/gmu;
-const WIKILINK = /\[\[(?<raw>[^\]\n]+)\]\]/gu;
-const SOURCED_BLOCK = /\(sourced:\s*(?<entries>[^)\n]+)\)/gu;
+const WIKILINK = /\[\[(?<raw>[^[\]\n]+)\]\]/gu;
+const SOURCED_BLOCK = /\(sourced:(?<entries>[^)\n]+)\)/gu;
 const TRIED_DATE = /\(tried\s+(?<date>\d{4}-\d{2}-\d{2})\)/gu;
 const RETIRED_TRIGGERS = /^triggers:/mu;
 const TOP_LEVEL_TYPE = /^type:/mu;
-const REQUIRED_METADATA = [/^\s+node_type:/mu, /^\s+modified:/mu, /^\s+originSessionId:/mu] as const;
+const REQUIRED_METADATA = [/^[ \t]+node_type:/mu, /^[ \t]+modified:/mu, /^[ \t]+originSessionId:/mu] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

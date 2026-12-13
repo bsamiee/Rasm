@@ -1,11 +1,11 @@
-internal import simd
 internal import Algorithms
-internal import Interface
 public import CoreGraphics
+internal import EffectsLayout
+internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import EffectsLayout
 public import SwiftUI
+internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 

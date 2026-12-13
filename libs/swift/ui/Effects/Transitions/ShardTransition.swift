@@ -124,9 +124,9 @@ public struct ShardTransition: Equatable, Sendable {
         let center = SIMD2(Double(transitionProgress(impact.x)), Double(transitionProgress(impact.y)))
         let side = Int(ceil(sqrt(Double(count))))
         let random = { (cell: Int, lane: UInt64) -> Double in
-            let first = (UInt64(cell) ^ (UInt64(seed) << 32) ^ lane) &* 0x9E3779B97F4A7C15
-            let mixed = ((first ^ (first >> 30)) &* 0xBF58476D1CE4E5B9)
-            let last = ((mixed ^ (mixed >> 27)) &* 0x94D049BB133111EB)
+            let first = (UInt64(cell) ^ (UInt64(seed) << 32) ^ lane) &* 0x9E37_79B9_7F4A_7C15
+            let mixed = ((first ^ (first >> 30)) &* 0xBF58_476D_1CE4_E5B9)
+            let last = ((mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB)
             return Double((last ^ (last >> 31)) >> 11) * 0x1p-53
         }
         let sites = (0..<count).map { index in

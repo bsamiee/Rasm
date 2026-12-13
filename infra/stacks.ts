@@ -111,7 +111,7 @@ const stacks = Command.make(
             try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Readonly<Record<string, unknown>>, Effect.Error<typeof program>>(program) }),
             catch: unopened,
         });
-        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && !(deploy && Option.isNone(config)) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: unopened });
+        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && (!deploy || Option.isSome(config)) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: unopened });
         const expectNoChanges = operation === 'preview' ? yield* converged(stack) : false;
         const corrupt = MutableRef.make(false);
         yield* Effect.tryPromise({

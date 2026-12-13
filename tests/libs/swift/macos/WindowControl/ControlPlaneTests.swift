@@ -5,7 +5,7 @@ internal import Darwin
 internal import Desktop
 internal import Encoding
 internal import Foundation
-internal import RPC
+internal import JSONRPC
 internal import Synchronization
 internal import System
 internal import Tagged
@@ -73,7 +73,7 @@ private struct ScheduledClock: Clock {
     @Test func urlRouterRejectsWrongSchemeAndInvalidParameters() {
         let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "custom-wm") }
 
-        let wrongScheme = #expect(throws: ControlError.self) { try router("other://maximize") }
+        let wrongScheme = #expect(throws: WindowControlError.self) { try router("other://maximize") }
         let scheme: (expected: String, actual: String?)? =
             switch wrongScheme?.reason {
             case .unsupportedScheme(let expected, let actual): (expected, actual)
@@ -82,13 +82,13 @@ private struct ScheduledClock: Clock {
         expectNoDifference(scheme?.expected, "custom-wm")
         expectNoDifference(scheme?.actual, "other")
 
-        let missingParam = #expect(throws: ControlError.self) { try router("custom-wm://zone") }
+        let missingParam = #expect(throws: WindowControlError.self) { try router("custom-wm://zone") }
         expectNoDifference(missingParam?.reason[case: \.missingQueryParameter], "index")
 
-        let badTarget = #expect(throws: ControlError.self) { try router("custom-wm://maximize?target=window:abc") }
+        let badTarget = #expect(throws: WindowControlError.self) { try router("custom-wm://maximize?target=window:abc") }
         expectNoDifference(badTarget?.reason[case: \.unknownTarget], "window:abc")
 
-        let unknownCmd = #expect(throws: ControlError.self) { try router("custom-wm://warp-drive") }
+        let unknownCmd = #expect(throws: WindowControlError.self) { try router("custom-wm://warp-drive") }
         expectNoDifference(unknownCmd?.reason[case: \.unknownCommand], "warp-drive")
     }
 
@@ -162,7 +162,7 @@ private struct ScheduledClock: Clock {
         expectNoDifference(saved.map(\.name), ["Daily"])
         #expect(recordedToasts.withLock { log in log.contains("Daily") })
 
-        let missingLayout = await #expect(throws: ControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
+        let missingLayout = await #expect(throws: WindowControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
         expectNoDifference(missingLayout?.reason[case: \.layoutNotFound], "Nonexistent")
 
         _ = await controller.shutdown()
@@ -172,15 +172,13 @@ private struct ScheduledClock: Clock {
     @Test(.socketDirectory) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "denied.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        let (failures, drop) = AsyncStream<ControlError>.makeStream()
+        let (failures, drop) = AsyncStream<WindowControlError>.makeStream()
         defer { drop.finish() }
         try await UnixSocket.withClient(at: socketPath, receiveTimeout: .seconds(2)) { ready in
-            try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUID: Darwin.geteuid() &+ 1, onReady: ready, onDrop: { error in drop.yield(error) })
+            try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready, onDrop: { error in drop.yield(error) })
         } client: { peer in
             let failure = try #require(await failures.first { _ in true })
-            let error = try #require(failure.reason[case: \.rpc]?.reason[case: \.transport])
-            expectNoDifference(error.domain, NSPOSIXErrorDomain)
-            expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
+            expectNoDifference(failure.reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
             expectNoDifference(try peer.readLine(), Data())
         }
     }

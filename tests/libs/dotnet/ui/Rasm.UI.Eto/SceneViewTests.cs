@@ -78,7 +78,8 @@ public sealed class SceneViewTests {
                     Placeholder = "Type here",
                     Edited = Some<Func<Edit<string>, IO<Unit>>>(edit => IO.lift(() => {
                         changes.Swap(prior => prior.Add(edit));
-                        return unit; })),
+                        return unit;
+                    })),
                 }).Run();
                 TextBox entry = Assert.Single(owner.Children.OfType<TextBox>());
                 Assert.Equal("initial", entry.Text);

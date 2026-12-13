@@ -491,11 +491,8 @@ const Plugin = Object.assign(
                                             onNonEmpty: (missed) =>
                                                 Effect.gen(function* () {
                                                     const options = decodeOptions(raw);
-                                                    const [
-                                                        { AggregateCreateNodesError, detectPackageManager, getPackageManagerCommand },
-                                                        { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, getNamedInputs, interpolate, mergeTargetConfigurations, parseExecutor, quoteShellArg, readModulePackageJson },
-                                                        { coerceToError },
-                                                    ] = yield* Effect.promise(() => Promise.all([import('@nx/devkit'), import('@nx/devkit/internal'), import('nx/src/project-graph/error-types')]));
+                                                    const [{ AggregateCreateNodesError, detectPackageManager, getPackageManagerCommand }, { buildPackageJsonPatterns, buildPackageJsonWorkspacesMatcher, getNamedInputs, interpolate, mergeTargetConfigurations, parseExecutor, quoteShellArg }, { coerceToError }] =
+                                                        yield* Effect.promise(() => Promise.all([import('@nx/devkit'), import('@nx/devkit/internal'), import('nx/src/project-graph/error-types')]));
                                                     const quoteCommand = (command: unknown): unknown => {
                                                         const words = Array.isArray(command) && command.every(Predicate.isString) ? command.map(quoteShellArg).join(' ') : command;
                                                         return Predicate.hasProperty(words, 'command') ? Struct.evolve(words, { command: quoteCommand }) : words;
@@ -611,7 +608,6 @@ const Plugin = Object.assign(
                                                         missed,
                                                         (file) =>
                                                             Effect.suspend(() => toEffect(node(file))).pipe(
-                                                                Effect.catchIf(Cause.isNoSuchElementError, () => Effect.succeed({ sources: [escapeGlob(file)] })),
                                                                 Effect.map((stated): { readonly file: string; readonly stated: NodeResult } => ({ file, stated: stated ?? {} })),
                                                                 Effect.sandbox,
                                                                 Effect.mapError((cause): [string, Error] => [file, cause.pipe(Cause.squash, coerceToError, (error) => (error.cause === undefined ? error : new Cause.UnknownError(error, `${error.message} (cause: ${Formatter.format(error.cause)})`)))]),
@@ -723,7 +719,10 @@ const Plugin = Object.assign(
                                                                           onSome: (prior) => Effect.succeed(prior),
                                                                           onNone: Effect.fnUntraced(function* () {
                                                                               const [provider, name] = parseExecutor(executor);
-                                                                              const located = Option.liftThrowable(readModulePackageJson)(provider, [workspaceRoot]);
+                                                                              const located = Option.fromUndefinedOr(NxWorkspace.findManifest(provider, join(workspaceRoot, 'package.json'))).pipe(
+                                                                                  Option.map(realpathMemo),
+                                                                                  Option.map((path) => ({ path, packageJson: readJsonFile<PackageJson>(path) })),
+                                                                              );
                                                                               const owned = Option.filter(located, ({ path }) => Predicate.and(NxWorkspace.isWorkspacePath, isProject)(NxWorkspace.relativize(workspaceRoot, dirname(path))));
                                                                               const folder = owned.pipe(
                                                                                   Option.flatMapNullishOr(({ path, packageJson }) => (packageJson.executors === undefined ? undefined : join(dirname(path), packageJson.executors))),
@@ -733,7 +732,13 @@ const Plugin = Object.assign(
                                                                                   }),
                                                                               );
                                                                               const computed = yield* Option.match(folder, {
-                                                                                  onNone: () => Effect.succeed({ files: Array.empty<string>(), stamp: '', modules: Array.empty<string>(), packages: Option.isSome(located) && Option.isNone(owned) ? [provider] : Array.empty<string>() }),
+                                                                                  onNone: () =>
+                                                                                      Effect.succeed({
+                                                                                          files: Array.empty<string>(),
+                                                                                          stamp: '',
+                                                                                          modules: Array.empty<string>(),
+                                                                                          packages: Option.isNone(owned) && Option.exists(located, ({ packageJson }) => typeof packageJson.version === 'string' && packageJson.version.length > 0) ? [provider] : Array.empty<string>(),
+                                                                                      }),
                                                                                   onSome: (at) =>
                                                                                       resolveImports(
                                                                                           readdirSync(at, { recursive: true, withFileTypes: true })
@@ -788,15 +793,23 @@ const Plugin = Object.assign(
                                                                     ),
                                                                     Struct.get('verb'),
                                                                 ),
-                                                                (verb, members) =>
-                                                                    [
+                                                                (verb, members) => {
+                                                                    const [packages, otherInputs] = Array.partition(
+                                                                        members.flatMap(({ target: { inputs = ['default', '^default'] } }) => inputs),
+                                                                        (input) => (typeof input !== 'string' && 'externalDependencies' in input ? Result.succeed(input.externalDependencies) : Result.fail(input)),
+                                                                    );
+                                                                    return [
                                                                         resolveTargetName(raw, verb),
                                                                         {
                                                                             executor: 'nx:noop',
                                                                             dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(NON_FORWARDING_VERBS.has(verb) ? {} : { params: 'forward' as const }) }],
-                                                                            inputs: Array.dedupe(['...', ...members.flatMap(({ target: { inputs = ['default', '^default'] } }) => inputs).map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
+                                                                            inputs: [
+                                                                                ...Array.dedupe(['...', ...otherInputs.map((entry) => (Predicate.hasProperty(entry, 'dependentTasksOutputFiles') ? { ...entry, transitive: true } : entry))]),
+                                                                                ...(packages.length === 0 ? [] : [{ externalDependencies: Array.dedupe(packages.flat()) }]),
+                                                                            ],
                                                                         } satisfies TargetConfiguration,
-                                                                    ] as const,
+                                                                    ] as const;
+                                                                },
                                                             );
                                                             const targets = Record.union(Record.fromEntries(aggregates), finalized, (aggregate, own) => mergeTargetConfigurations(own, aggregate));
                                                             return {

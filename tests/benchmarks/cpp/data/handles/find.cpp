@@ -42,19 +42,14 @@ auto find_all(benchmark::State& state, const data::handles::Pool<std::uint64_t>&
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <Order Access>
 [[gnu::aligned(128)]] auto find(benchmark::State& state, Order order_kind) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
-    auto lcg = lcg_of(count);
     const auto [pool, issued] = pool_of(count);
-    const auto order = access_orders[std::to_underlying(order_kind)](count, lcg);
+    const auto order = access_orders[std::to_underlying(order_kind)](count);
     find_all(state, *pool, handles_at(issued, order), payload_sum(order), "pool find sum differs from the payloads its fixture issued");
     state.SetComplexityN(state.range(0));
 }
 
-template auto find<Order::sequential>(benchmark::State& state) -> void;
-template auto find<Order::shuffled>(benchmark::State& state) -> void;
-template auto find<Order::zipf>(benchmark::State& state) -> void;
 
 [[gnu::aligned(128)]] auto find_stale(benchmark::State& state) -> void {
     const auto percent = static_cast<std::size_t>(state.range(0));

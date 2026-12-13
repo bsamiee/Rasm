@@ -1,11 +1,11 @@
 internal import Algorithms
 public import CoreGraphics
+internal import EffectsLayout
 internal import Encoding
 internal import Foundation
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import EffectsLayout
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -305,7 +305,8 @@ extension MTLTexture {
 extension CoverageField.Raster {
     fileprivate func shaderField(fit override: CoverageField.ImageFit? = nil) throws(RenderingError) -> BlurImageField {
         try RenderingError.require(
-            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat), .pixelFormat(texture.pixelFormat))
+            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
+            .pixelFormat(texture.pixelFormat))
         try RenderingError.require(texture.storageMode != .memoryless, .storageMode(texture.storageMode))
         try RenderingError.require((texture.usage.isEmpty || texture.usage.contains(.shaderRead)) && !texture.isFramebufferOnly, .textureUsage(texture.usage))
         let feather: Float =

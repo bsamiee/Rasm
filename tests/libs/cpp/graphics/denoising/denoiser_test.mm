@@ -89,10 +89,10 @@ struct Fixture {
     Fixture() {
         checked(supporting(device, "OpenImageDenoise Metal devices", oidn::isMetalDeviceSupported(device)));
         REQUIRE(queue != nil);
-        rasm_metal_error stale{.message = "unowned stale error"};
-        rasm_metal_error* error = &stale;
+        const rasm_metal_error stale{.message = "unowned stale error"};
+        const rasm_metal_error* error = &stale;
         const auto status = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser), &error);
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
         INFO(rasm_metal_error_message_read(error));
         REQUIRE(status == done);
         REQUIRE(denoiser != nullptr);
@@ -128,11 +128,11 @@ struct Fixture {
     // --- [EXECUTION]
 
     auto execute(const rasm_metal_denoise_request& request) const -> rasm_metal_status {
-        rasm_metal_error stale{.message = "unowned stale error"};
-        rasm_metal_error* error = &stale;
+        const rasm_metal_error stale{.message = "unowned stale error"};
+        const rasm_metal_error* error = &stale;
         const auto status = rasm_metal_denoiser_execute(denoiser.get(), &request, &error);
         REQUIRE(error != &stale);
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
         const char* const message = error != nullptr ? rasm_metal_error_message_read(error) : "";
         const bool cleared_on_success = status != done || error == nullptr;
         CHECK(cleared_on_success);
@@ -141,11 +141,11 @@ struct Fixture {
     }
 
     auto sync() const -> void {
-        rasm_metal_error stale{.message = "unowned stale error"};
-        rasm_metal_error* error = &stale;
+        const rasm_metal_error stale{.message = "unowned stale error"};
+        const rasm_metal_error* error = &stale;
         const auto status = rasm_metal_denoiser_sync(denoiser.get(), &error);
         REQUIRE(error != &stale);
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
         const char* const message = error != nullptr ? rasm_metal_error_message_read(error) : "";
         INFO(message);
         REQUIRE(status == done);
@@ -242,12 +242,12 @@ TEST_CASE("Denoiser rejects a foreign interface digest and clears both stale out
         const auto digest = RASM_DENOISING_INTERFACE_DIGEST ^ 1ULL;
         CAPTURE(digest);
         const Fixture fixture;
-        rasm_metal_error stale{.message = "not owned by ABI"};
-        rasm_metal_error* error = &stale;
+        const rasm_metal_error stale{.message = "not owned by ABI"};
+        const rasm_metal_error* error = &stale;
         auto* output = fixture.denoiser.get();
         const auto status = rasm_metal_denoiser_create(digest, (__bridge void*)fixture.queue, &output, &error);
         const std::unique_ptr<rasm_metal_denoiser, Destroy_denoiser> unexpected{output == fixture.denoiser.get() ? nullptr : output};
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
         CHECK(status == invalid);
         CHECK(output == nullptr);
         CHECK(error != &stale);
@@ -259,8 +259,8 @@ TEST_CASE("Denoiser rejects absent required arguments before accessing them", "[
         const Fixture fixture;
         const auto image = fixture.buffer(image_of(pixels, noisy_step));
         auto request = Fixture::request(image);
-        rasm_metal_error stale{.message = "stale"};
-        rasm_metal_error* error = &stale;
+        const rasm_metal_error stale{.message = "stale"};
+        const rasm_metal_error* error = &stale;
         std::unique_ptr<rasm_metal_denoiser, Destroy_denoiser> output;
         SECTION("queue") {
             void* const queue = nullptr;
@@ -288,7 +288,7 @@ TEST_CASE("Denoiser rejects absent required arguments before accessing them", "[
             CHECK(rasm_metal_denoiser_sync(absent, &error) == invalid);
         }
         REQUIRE(error != &stale);
-        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
+        const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
         CHECK(read_pixels(image, pixels) == image_of(pixels, noisy_step));
     }
 }
@@ -322,11 +322,11 @@ TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-
             "DenoiserFailure"},
     }));
     CAPTURE(expected, message);
-    rasm_metal_error stale{.message = "stale"};
-    rasm_metal_error* error = &stale;
+    const rasm_metal_error stale{.message = "stale"};
+    const rasm_metal_error* error = &stale;
     const auto result = graphics::denoising::boundary(graphics::denoising::borrowed(&error), operation);
     REQUIRE(error != &stale);
-    const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
+    const std::unique_ptr<const rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
     CHECK(result == expected);
     CHECK(std::string_view{rasm_metal_error_message_read(error)} == message);
 }

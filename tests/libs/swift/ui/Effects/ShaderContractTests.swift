@@ -1,12 +1,13 @@
 import CoreGraphics
-@testable import Effects
+import EffectsLayout
 import Foundation
 @unsafe @preconcurrency import Metal
 import Rendering
-import ShaderLayout
 import SwiftUI
 import TestSupport
 import Testing
+
+@testable import Effects
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
@@ -54,7 +55,7 @@ import Testing
             expectedOffsets: ["sum_luma": try #require(MemoryLayout<LumaReduceResult>.offset(of: \.sumLuma)), "sum_weight": try #require(MemoryLayout<LumaReduceResult>.offset(of: \.sumWeight))])
     }
 
-    @Test("ShaderLayout uniform layouts match Metal4Effects compute reflection") func verifyShaderLayoutComputeContracts() async throws {
+    @Test("EffectsLayout uniform layouts match Metal4Effects compute reflection") func verifyShaderLayoutComputeContracts() async throws {
         let harness = try MetalOracleHarness()
         let metal4Library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
 

@@ -3,7 +3,7 @@ internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Foundation
-internal import RPC
+internal import JSONRPC
 import Search
 internal import System
 internal import TestSupport
@@ -47,14 +47,14 @@ private struct Session: Sendable {
                 transport.finishWriting()
                 event.finish()
             }
-            try await RPCServer.serve(
+            try await Server.serve(
                 reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { failure in Issue.record(failure) },
-                { (request: Request) async throws -> RPCServer.Response in
+                { (request: Request) async throws -> Server.Response in
                     switch request {
                     case .add(let left, let right): return .value(left - right)
                     case .find(let name): throw SearchError(subject: "application", query: name, candidates: ["Finder"])
                     case .wrapped(let name): throw Wrapped(cause: Wrapped(cause: SearchError(subject: "application", query: name, candidates: ["Finder"])))
-                    case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: RPCError(.atCapacity)))))
+                    case .deep: throw Wrapped(cause: Wrapped(cause: Wrapped(cause: Wrapped(cause: JSONRPCError(.atCapacity)))))
                     case .unreadable: throw Wrapped(cause: Errno.noSuchFileOrDirectory)
                     case .count(let limit): return .stream([any Encodable & Sendable](Array(1...limit)).async)
                     case .waitInStream(let id):
@@ -166,7 +166,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         let transport = LineTransport(of: JSONValue.self)
         async let server: Void = {
             defer { transport.finishWriting() }
-            try await RPCServer.serve(
+            try await Server.serve(
                 reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { Issue.record($0) },
                 { (request: WideRequest) in .value([request.wide.description, request.absent?.description]) })
         }()
@@ -259,7 +259,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
                 case .array(let values): values.first
                 default: nil
                 }
-            expectNoDifference([error["_tag"], error["reason"], method], [.string("RPCError"), .string("malformed"), .string("missing")])
+            expectNoDifference([error["_tag"], error["reason"], method], [.string("JSONRPCError"), .string("malformed"), .string("missing")])
             expectNoDifference(failed.rest, [])
         }
     }
@@ -359,8 +359,8 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         case .closed: input.finish()
         case .open: break
         }
-        let ended = try await #require(throws: RPCError.self) {
-            try await RPCServer.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in RPCServer.Response.value(nil) })
+        let ended = try await #require(throws: JSONRPCError.self) {
+            try await Server.serve(reading: lines, writing: { _ in throw POSIXError(.EPIPE) }, onDrop: { failure in Issue.record(failure) }, { (_: Request) in Server.Response.value(nil) })
         }
         expectNoDifference(((ended.reason[case: \.transport] as (any Error)?) as? POSIXError)?.code, .EPIPE)
     }

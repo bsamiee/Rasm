@@ -6,7 +6,7 @@ import plugin from '@rasm/nx-typescript';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, type Record, String } from 'effect';
-import { describe, expect } from 'vitest';
+import { assert, describe, expect } from 'vitest';
 
 const { it } = Workspace;
 
@@ -45,14 +45,21 @@ const OXLINT = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' })).stdout;
+const compiled = (workspace: Workspace, folder: string, ...args: readonly string[]) => {
+    const { status, stdout, stderr, error } = spawnSync(...workspace.spawned(join(workspace.root, 'node_modules/.bin/tsc'), [...args, '--pretty', 'false'], { cwd: join(workspace.root, folder), encoding: 'utf-8' }));
+    assert(status !== null, error?.message ?? stderr);
+    return { status, stdout, stderr };
+};
 
-const listed = (workspace: Workspace, folder: string, program: string) =>
-    Iterator.from(String.linesIterator(compiled(workspace, folder, '-p', program, '--listFilesOnly')))
+const listed = (workspace: Workspace, folder: string, program: string) => {
+    const { stdout, status, stderr } = compiled(workspace, folder, '-p', program, '--listFilesOnly');
+    assert.strictEqual(status, 0, stderr || stdout);
+    return Iterator.from(String.linesIterator(stdout))
         .filter(String.isNonEmpty)
         .map((file) => relative(workspace.root, file))
         .filter(NxWorkspace.isWorkspacePath)
         .toArray();
+};
 
 const graphed = async (workspace: Workspace): Promise<ProjectGraph> => ({ ...(await workspace.graph(plugin)), externalNodes: TYPESCRIPT });
 
@@ -154,7 +161,9 @@ describe('check hashes the files tsc reads', () => {
         });
         const graph = await graphed(workspace);
 
-        const built = Iterator.from(String.linesIterator(compiled(workspace, '.', '--build', '--dry', '--verbose')))
+        const { stdout, status, stderr } = compiled(workspace, '.', '--build', '--dry', '--verbose');
+        assert.strictEqual(status, 0, stderr || stdout);
+        const built = Iterator.from(String.linesIterator(stdout))
             .map(String.trimStart)
             .filter(String.startsWith('* '))
             .map((line) => line.slice(2))
@@ -184,7 +193,8 @@ describe('check hashes the files tsc reads', () => {
 
     it("hashes the declarations tsc reads in place of a referenced project's sources through its build outputs, each upstream manifest, and sources imported without a reference, and no other upstream file", async ({ workspace }) => {
         workspace.install(Workspace.typescript).write(LAYERED);
-        compiled(workspace, 'libs/up', '-b');
+        const upstream = compiled(workspace, 'libs/up', '-b');
+        assert.strictEqual(upstream.status, 0, upstream.stderr || upstream.stdout);
         const graph = await graphed(workspace);
 
         const read = listed(workspace, 'libs/down', 'tsconfig.json');
@@ -218,7 +228,8 @@ describe('check hashes the files tsc reads', () => {
     it('keeps the check hash of a referencing project through an upstream body edit tsc emits identical declarations for, and changes it once the declarations change', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write(LAYERED);
         const state = async (edited: Record.ReadonlyRecord<string, string>) => {
-            compiled(workspace.write(edited), 'libs/up', '-b');
+            const upstream = compiled(workspace.write(edited), 'libs/up', '-b');
+            assert.strictEqual(upstream.status, 0, upstream.stderr || upstream.stdout);
             return {
                 hash: await workspace.hashed({ graph: await graphed(workspace), project: 'down', target: 'check' }),
                 declarations: readFileSync(join(workspace.root, 'libs/up/dist/index.d.ts'), 'utf-8'),
@@ -231,10 +242,11 @@ describe('check hashes the files tsc reads', () => {
         const body = await state({ 'libs/up/index.ts': 'export const up = (value: number): number => value + 2;\n' });
         const signature = await state({ 'libs/up/index.ts': 'export const up = (value: number): string => String(value + 2);\n' });
 
-        expect(before.diagnostics).toContain('error TS2322');
+        expect(before.diagnostics.status).toBeGreaterThan(0);
+        expect(before.diagnostics.stdout).toContain('error TS2322');
         expect(body.built).not.toBe(before.built);
         expect({ ...body, built: before.built }).toStrictEqual(before);
-        expect({ declarations: signature.declarations === body.declarations, hash: signature.hash === body.hash, diagnostics: signature.diagnostics }).toStrictEqual({ declarations: false, hash: false, diagnostics: '' });
+        expect({ declarations: signature.declarations === body.declarations, hash: signature.hash === body.hash, diagnostics: signature.diagnostics }).toStrictEqual({ declarations: false, hash: false, diagnostics: { status: 0, stdout: '', stderr: '' } });
     });
 });
 

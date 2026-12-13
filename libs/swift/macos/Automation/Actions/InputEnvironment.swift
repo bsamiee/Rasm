@@ -3,9 +3,9 @@ internal import AppKit
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
-internal import Keyboard
 internal import Encoding
 internal import Foundation
+internal import Keyboard
 internal import OrderedCollections
 internal import Synchronization
 internal import WindowServer
@@ -62,7 +62,8 @@ extension ActionStep {
                     input: input,
                     events: try input.timeline(
                         doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, intervals: host.frames) },
-                        layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source)
+                        layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source,
+                        timing: policy.inputTiming)
                 )
             }
             let shifts = chunks.reductions(Duration.zero) { shift, chunk in shift + (chunk.events.last?.offset ?? .zero) }

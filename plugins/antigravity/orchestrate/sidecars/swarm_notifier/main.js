@@ -89,7 +89,7 @@ const inspectBoard = (boardPath, initial = false) =>
             const subtitle = (typeof title === 'string' && title.trim()) || 'Swarm';
             const swarmId = basename(dirname(dirname(swarmDir)));
             const coordinatorId = members?.coordinator?.conversation_id;
-            const isOwned = !(typeof coordinatorId === 'string' && coordinatorId !== '' && coordinatorId !== swarmId);
+            const isOwned = typeof coordinatorId !== 'string' || coordinatorId === '' || coordinatorId === swarmId;
             const now = performance.now();
             cooldowns
                 .entries()

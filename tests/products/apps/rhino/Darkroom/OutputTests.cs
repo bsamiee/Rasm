@@ -24,7 +24,12 @@ public sealed class OutputTests {
             (TargetFile.Dng, OutputDepth.Float16, OutputDepth.Float32)),
             static row => {
                 OutputTarget before = OutputTarget.Default with {
-                    Alpha = true, ColorDepth = row.Original, Codec = ExrCompression.Piz, Reader = Some(LayerReader.Blender), Position = true, Quality = 71,
+                    Alpha = true,
+                    ColorDepth = row.Original,
+                    Codec = ExrCompression.Piz,
+                    Reader = Some(LayerReader.Blender),
+                    Position = true,
+                    Quality = 71,
                 };
                 Assert.Equal(before with { FileFormat = row.File, ColorDepth = row.Replacement }, before.Retyped(row.File));
             });

@@ -6,11 +6,11 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
-package import Hosting
 public import Encoding
 internal import Files
 public import Foundation
 public import Host
+internal import Hosting
 internal import OrderedCollections
 public import Processes
 internal import Synchronization
@@ -38,7 +38,16 @@ extension ApplicationSession {
             public let attribution: Attribution
         }
 
-        private enum CodingKeys: CodingKey { case outcomes, state, diagnosis, written, pasteboard, pasteboardChange, frames, released }
+        private enum CodingKeys: CodingKey {
+            case outcomes
+            case state
+            case diagnosis
+            case written
+            case pasteboard
+            case pasteboardChange
+            case frames
+            case released
+        }
 
         public let outcomes: [Result<ActionStep.StepOutcome, AutomationError>]
         public let state: InstanceState
@@ -87,7 +96,7 @@ extension ApplicationSession {
     @concurrent private nonisolated func act(
         _ steps: [ActionStep], policy: ActionPolicy, clock: some Clock<Duration>, stepping: @escaping @Sendable (Int) -> Void = { _ in }
     ) async throws(AutomationError) -> BatchReport {
-        try await self.step { [self] () async throws(AutomationError) in
+        try await self.step { [self] in
             let process = instance.process
             let started =
                 policy.observations.contains(.diagnostics)
@@ -183,7 +192,7 @@ extension ApplicationSession {
                         })
                 case (.system(.noSuchProcess), .failure(let failure)) where failure.reason != .cancelled:
                     .success(ActionStep.StepOutcome(proof: .exit, tried: [interruption, failure].map { failure in ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure) }))
-                case (.cancelled, let result?) where result.error?.reason != .cancelled: result
+                case (.cancelled, let result?) where result[case: \.failure]?.reason != .cancelled: result
                 default: .failure(interruption)
                 }
             case nil: return .failure(.init(.cancelled))
@@ -198,7 +207,7 @@ extension ApplicationSession {
     // --- [PERFORMING]
 
     nonisolated func arrangeWindow(
-        at ref: Int, _ arrangement: WindowArrangement, motion: ActionStep.WindowMotion = .immediate, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
+        at ref: Int, _ arrangement: WindowLayoutAction, motion: ActionStep.WindowMotion = .immediate, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
     ) async throws(AutomationError) -> CGRect {
         let step = ActionStep.arrange(arrangement, at: ref, motion: motion)
         let outcome = try await perform([step], policy: policy, clock: clock).outcomes.first?.get()
@@ -219,11 +228,11 @@ extension ApplicationSession {
         let invalid = limits.first { field in !field.value.isFinite || field.value < 0 }
         switch invalid {
         case let field?: throw .init(.invalidValue(.number(field.value)))
-        case nil: break
+        case nil: ()
         }
         switch policy.through {
         case .source: throw .init(.invalidValue(.text(InputRoute.Kind.source.rawValue)))
-        case .accessibility, .process, .window, .focused, .system, nil: break
+        case .accessibility, .process, .window, .focused, .system, nil: ()
         }
         let cancelled = AutomationError(.cancelled)
         return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in

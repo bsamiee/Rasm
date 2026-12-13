@@ -92,6 +92,7 @@ describe('tasks', () => {
             { sourceProject: 'lib', message: 'lib:build:inplace writes ../escaped outside the workspace, write it under an ignored folder inside' },
             { sourceProject: 'lib', message: 'lib:check writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/packed of lib:pack' },
             { sourceProject: 'lib', message: 'lib:emit writes .artifacts/emit, which holds .artifacts/emit/docs of lib:docs' },
+            { sourceProject: 'lib', message: 'lib:absolute writes / outside the workspace, write it under an ignored folder inside' },
         ];
         const lib = {
             targets: cleaned({
@@ -101,6 +102,7 @@ describe('tasks', () => {
                 codegen: run({ cache: true, outputs: ['{projectRoot}/generated'] }),
                 emit: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
                 docs: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/docs'] }),
+                absolute: run({ cache: true, options: { outputPath: '/*/external' } }),
             }),
             projectFiles: ['src/index.ts'],
         };

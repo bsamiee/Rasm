@@ -65,14 +65,14 @@ internal import System
 
 extension InterfaceError {
     static func filing<Value: ~Copyable>(_ file: URL, _ body: () throws(any Error) -> Value) throws(Self) -> Value {
-        try catching(as: { failure in .file(file, failure) }) { () throws(FileError) in try FileError.catching(body) }
+        try catching(as: { failure in .file(file, failure) }, { () throws(FileError) in try FileError.catching(body) })
     }
 
     static func decoded<Value: Decodable>(_ type: Value.Type, from data: Data, at file: URL) throws(Self) -> Value {
-        try catching(as: { failure in .decoding(file, failure) }) { () throws(DecodingError) in try DecodingError.converting(at: []) { try JSONDecoder().decode(type, from: data) } }
+        try catching(as: { failure in .decoding(file, failure) }, { () throws(DecodingError) in try DecodingError.converting(at: []) { try JSONDecoder().decode(type, from: data) } })
     }
 
-    static func checkCancellation() throws(Self) { try catching(as: { _ in .cancelled }) { () throws(any Error) in try Task.checkCancellation() } }
+    static func checkCancellation() throws(Self) { try catching(as: { _ in .cancelled }, { () throws(any Error) in try Task.checkCancellation() }) }
 }
 
 extension InterfaceError.Reason { static func system(_ code: Errno, at file: URL) -> Self { .file(file, FileError(.system(code, at: file.filePath))) } }

@@ -85,7 +85,7 @@ public struct EncodedError: Encodable, Sendable {
     }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
-        let nodes = causes { configuration.causes == .hoist && $0 is any EncodableCause }
+        let nodes = causes(stoppingAt: { configuration.causes == .hoist && $0 is any EncodableCause })
         switch (configuration.causes, nodes.last?.original as? any EncodableCause) {
         case (.hoist, let cause?): try cause.encode(to: encoder, message: nodes[0].bridged.localizedDescription)
         default: try encodeNode(at: nodes.startIndex, in: nodes, to: encoder)

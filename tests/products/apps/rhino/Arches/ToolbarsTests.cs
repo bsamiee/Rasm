@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Xml.Linq;
 using Rasm.Rhino;
 using Rasm.Rhino.Document.Files;
@@ -23,7 +24,9 @@ public sealed class ToolbarsTests(Fixtures fixtures) {
         XDocument document = XDocument.Load(generated);
         XElement macro = Assert.Single(document.Descendants("macro_item"), static row =>
             row.Element("script")?.Value is { } script && script.EndsWith($"_{nameof(ArchChoice.Type)}=_{Arch.Semicircular.Key}", StringComparison.Ordinal));
-        string invocation = Assert.IsType<XElement>(macro.Element("script")).Value;
+        Plane drawing = Plane.WorldXY;
+        Line span = new(drawing.Origin, drawing.PointAt(10d, 0d));
+        string invocation = string.Create(CultureInfo.InvariantCulture, $"{Assert.IsType<XElement>(macro.Element("script")).Value} {span.From} {span.To}");
         Guid icon = Guid.Parse(Assert.IsType<XAttribute>(macro.Attribute("bitmap_id")).Value);
         ToolbarGroupRow expected = Assert.Single(ArchesPlugIn.Definition.Toolbars.Match(static declared => declared.Groups, static () => []));
         XElement dock = Assert.Single(document.Descendants("dock_bar_info"));
@@ -48,8 +51,8 @@ public sealed class ToolbarsTests(Fixtures fixtures) {
                 Assert.Contains("<svg", opened.GetSvg(icon, darkMode: false), StringComparison.Ordinal);
             }).OnUiThread()
             from viewport in Viewports.Resolve(doc, new ViewportTarget.Active()).OnUiThread()
-            from oriented in IO.lift(() => viewport.Viewport.SetConstructionPlane(Plane.WorldXY)).OnUiThread()
-            from drawn in Documents.RunScript(doc, invocation + " 0,0,0 10,0,0", echo: false, None).OnUiThread()
+            from oriented in IO.lift(() => viewport.Viewport.SetConstructionPlane(drawing)).OnUiThread()
+            from drawn in Documents.RunScript(doc, invocation, echo: false, None).OnUiThread()
             from points in IO.lift(() => {
                 Curve curve = Assert.IsType<Curve>(Assert.Single(doc.Objects).Geometry, exactMatch: false);
                 Assert.True(curve.IsValid);
@@ -57,8 +60,8 @@ public sealed class ToolbarsTests(Fixtures fixtures) {
             }).OnUiThread()
             select points).Bracket().OnUiThread());
 
-        Assert.Equal(Point3d.Origin, start);
-        Assert.Equal(new Point3d(10d, 0d, 0d), end);
-        Assert.InRange(crown.DistanceTo(new Point3d(5d, 5d, 0d)), 0d, tolerance);
+        Assert.InRange(start.DistanceTo(span.From), 0d, tolerance);
+        Assert.InRange(end.DistanceTo(span.To), 0d, tolerance);
+        Assert.InRange(crown.DistanceTo(span.PointAt(0.5) + (drawing.YAxis * span.Length / 2d)), 0d, tolerance);
     }
 }

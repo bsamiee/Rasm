@@ -62,6 +62,8 @@ private:
         explicit Guard(Callbacks held) noexcept
             : callbacks{held} {}
 
+        Guard(const Guard&) = delete("guard owns callback release uniqueness");
+        auto operator=(const Guard&) -> Guard& = delete("guard owns callback release uniqueness");
         Guard(Guard&&) = delete("guard owns callback release uniqueness");
         auto operator=(Guard&&) -> Guard& = delete("guard owns callback release uniqueness");
 

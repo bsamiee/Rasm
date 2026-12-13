@@ -129,7 +129,7 @@ internal sealed class Desktop : IDisposable {
         string script = Path.Combine(Root, "RunScene.cs");
         using RhinoLease lease = new(s_application);
         ProcessStartInfo start = Isolated(lease.Executable, [
-            "-nosplash", $"-runscript=_-ScriptEditor _Run \"{script}\"",
+            "-batchmode", "-nosplash", "-runscript", $"_-ScriptEditor _Run \"{script}\"",
         ], home);
         start.Environment["RASM_DARKROOM_TEST_ROOT"] = Root;
         start.Environment["RASM_DARKROOM_TEST_MODE"] = mode;

@@ -193,7 +193,7 @@ public sealed class IntersectionsAndSearchTests {
             new BoundingBox(4, 1, 1, 6, 4, 4),
         ];
         Seq<(int A, int B)> overlaps = await RhinoHost.RunAsync(Search.Overlaps(new Sets<BoundingBox>.Within(boxes), ModelGrid.Model.Absolute));
-        Assert.Equal(Seq((0, 2), (1, 3)),  overlaps.Select(static pair => (Math.Min(pair.A, pair.B), Math.Max(pair.A, pair.B))).Order());
+        Assert.Equal(Seq((0, 2), (1, 3)), overlaps.Select(static pair => (Math.Min(pair.A, pair.B), Math.Max(pair.A, pair.B))).Order());
     }
 
     [Fact]

@@ -47,7 +47,7 @@ Allocation_tracker::Allocation_tracker() noexcept {
 
 Allocation_tracker::~Allocation_tracker() noexcept { benchmark::RegisterMemoryManager(nullptr); }
 
-auto Allocation_tracker::current() noexcept -> std::optional<Allocation_tracker&> { return active_ == nullptr ? std::nullopt : std::optional<Allocation_tracker&>{*active_}; }
+auto Allocation_tracker::current() noexcept -> std::optional<Allocation_tracker&> { return active == nullptr ? std::nullopt : std::optional<Allocation_tracker&>{*active}; }
 
 auto Allocation_tracker::restart() noexcept -> void {
     heap_at_restart_ = heap_in_use();
@@ -72,7 +72,7 @@ auto Allocation_tracker::capture() noexcept -> void {
 auto Allocation_tracker::Start() noexcept -> void {
     counts_ = {};
     window_ = Window::recording;
-    active_ = this;
+    active = this;
     restart();
 }
 
@@ -104,7 +104,7 @@ auto Allocation_tracker::end_timed_window() noexcept -> void {
 }
 
 auto Allocation_tracker::Stop(Result& result) noexcept -> void {
-    active_ = nullptr;
+    active = nullptr;
     pause_timed_window();
     window_ = Window::idle;
     result.num_allocs = clamp_metric(counts_.allocs);

@@ -46,7 +46,7 @@ private:
     auto restart() noexcept -> void;
     auto capture() noexcept -> void;
 
-    inline static thread_local Allocation_tracker* active_{};
+    inline static thread_local Allocation_tracker* active{};
     Counts counts_{};
     std::optional<std::size_t> heap_at_restart_{};
     Window window_{Window::idle};

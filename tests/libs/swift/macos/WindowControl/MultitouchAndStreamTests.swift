@@ -1,10 +1,11 @@
 internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
-internal import Foundation
 internal import Desktop
+internal import Foundation
 internal import Synchronization
 internal import Testing
+
 @testable internal import WindowControl
 @testable internal import WindowServer
 
@@ -25,11 +26,11 @@ private final class TestMultitouchState: Sendable {
     func makeClient() -> MultitouchClient {
         MultitouchClient(
             attachedDevices: { [self] _ in state.withLock { current in current.available ? current.devices.map { .init(id: $0) } : nil } },
-            startDevice: { [self] attachment, _ throws(ControlError) -> @Sendable () -> Void in
+            startDevice: { [self] attachment, _ throws(WindowControlError) -> @Sendable () -> Void in
                 let deviceID = attachment.id
-                try state.withLock { current throws(ControlError) in
+                try state.withLock { current throws(WindowControlError) in
                     switch current.failOnDeviceID {
-                    case deviceID: throw ControlError(.windowServer(WindowServerError(.refused)))
+                    case deviceID: throw WindowControlError(.windowServer(WindowServerError(.refused)))
                     case nil, .some: current.started.append(deviceID)
                     }
                 }
@@ -80,13 +81,13 @@ private func makeTouches(positions: [(Double, Double)], state: TouchContactState
         }
         let recognizer = MultitouchRecognizer(client: double.makeClient())
 
-        let refused = #expect(throws: ControlError.self) { try recognizer.start() }
+        let refused = #expect(throws: WindowControlError.self) { try recognizer.start() }
         expectNoDifference(refused?.reason[case: \.windowServer], WindowServerError(.refused))
         expectNoDifference(double.state.withLock(\.started), [10])
         expectNoDifference(double.state.withLock(\.stopped), [])
 
         double.state.withLock { current in current.available = false }
-        let unavailable = #expect(throws: ControlError.self) { try recognizer.start() }
+        let unavailable = #expect(throws: WindowControlError.self) { try recognizer.start() }
         #expect(unavailable?.reason.is(\.multitouchUnavailable) == true)
     }
 

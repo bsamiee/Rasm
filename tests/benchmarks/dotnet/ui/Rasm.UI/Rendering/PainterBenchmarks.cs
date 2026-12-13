@@ -15,12 +15,10 @@ public enum PainterRegime {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Rendering")]
-public class PainterBenchmarks : IDisposable {
-    private Mount? _mount;
+public class PainterBenchmarks {
+    private EnvIO? _scope;
     private SKSurface? _surface;
-    private PaintCache? _cache;
-    private SKRegion? _damage;
-    private SKMatrix _transform;
+    private Func<Fin<Unit>>? _paint;
     private ulong _expected;
 
     [ParamsAllValues]
@@ -32,48 +30,35 @@ public class PainterBenchmarks : IDisposable {
     [GlobalSetup]
     public void Prepare() {
         Mount mount = MountFixtures.Mounted(40, TextCorpus.MixedBidi);
-        _mount = mount;
-        _transform = SKMatrix.CreateScale(Scale, Scale);
+        SKMatrix transform = SKMatrix.CreateScale(Scale, Scale);
         SKImageInfo info = Capture.Info(mount.Scene.Layout.Frame.Size, Scale, mount.Scene.Extended, MountFixtures.Format);
-        _surface = SKSurface.Create(info);
+        SKRectI damage = Damage switch {
+            PainterRegime.Frame => info.Rect,
+            PainterRegime.Region => SKRectI.Ceiling(transform.MapRect(MountFixtures.Row(mount, 7u)), outwards: true),
+        };
+        _scope = EnvIO.New(token: CancellationToken.None);
         try {
-            _cache = new PaintCache(info, _surface.SurfaceProperties, MountFixtures.Shaping, None);
-            _damage = new SKRegion(Damage switch {
-                PainterRegime.Frame => info.Rect,
-                PainterRegime.Region => SKRectI.Ceiling(_transform.MapRect(MountFixtures.Row(mount, 7u)), outwards: true),
-            });
+            (SKSurface surface, PaintCache cache, SKRegion region) = (
+                from canvas in use(() => SKSurface.Create(info))
+                from paints in use(() => new PaintCache(info, canvas.SurfaceProperties, MountFixtures.Shaping, None))
+                from damaged in use(() => new SKRegion(damage))
+                select (canvas, paints, damaged)).Run(_scope);
+            _surface = surface;
+            _paint = () => Painter.Paint(surface.Canvas, transform, cache, mount, region, Duration.Zero, None);
             _expected = Digest();
         } catch {
-            Dispose();
+            _scope.Dispose();
             throw;
         }
     }
 
     [Benchmark]
-    public Fin<Unit> Paint() => Painter.Paint(ProceduralFixtures.Required(_surface).Canvas, _transform, ProceduralFixtures.Required(_cache),
-        ProceduralFixtures.Required(_mount), ProceduralFixtures.Required(_damage), Duration.Zero, None);
+    public Fin<Unit> Paint() => ProceduralFixtures.Required(_paint)();
 
     [GlobalCleanup]
     public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Paint), _expected, Digest());
-        } finally {
-            Dispose();
-        }
-    }
-
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        if (!disposing)
-            return;
-        _damage?.Dispose();
-        _cache?.Dispose();
-        _surface?.Dispose();
-        (_damage, _cache, _surface) = (null, null, null);
+        using EnvIO scope = ProceduralFixtures.Required(_scope);
+        DigestValidator.RequireEqual(nameof(Paint), _expected, Digest());
     }
 
     private ulong Digest() {

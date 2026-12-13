@@ -70,18 +70,18 @@ internal static class DocFixtures {
 
     internal static IO<Ladder> Built(int components)
         => (from document in IO.lift(static () => Document.NewInertDocument())
-         from head in Placed(document, new AffineStage(), new DeterministicLcg(371u), column: 0, row: Width / 2)
-         from chains in toSeq(Range(0, Width)).TraverseM(chain => toSeq(Range(0, Depth(components)))
-             .TraverseM(level => Placed(document, new AffineStage(), new DeterministicLcg(372u + (uint)((chain * 1_000) + level)), level + 1, chain)).As()).As()
-         from tail in Placed(document, new SumStage(), new DeterministicLcg(373u), Depth(components) + 1, Width / 2)
-         from seeded in IO.lift(() => {
-             head.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList(toSeq(Range(1, Values)).Map(static index => index * 0.5d));
-             head.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(HeadBias));
-             chains.Iter(static (index, chain) => chain[0].Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index))));
-             chains[0].Tail.Iter(static (index, stage) => stage.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index + 1))));
-         })
-         from wired in Wired(head, chains, tail)
-         select new Ladder(document, head, chains, tail)).OnUiThread();
+            from head in Placed(document, new AffineStage(), new DeterministicLcg(371u), column: 0, row: Width / 2)
+            from chains in toSeq(Range(0, Width)).TraverseM(chain => toSeq(Range(0, Depth(components)))
+                .TraverseM(level => Placed(document, new AffineStage(), new DeterministicLcg(372u + (uint)((chain * 1_000) + level)), level + 1, chain)).As()).As()
+            from tail in Placed(document, new SumStage(), new DeterministicLcg(373u), Depth(components) + 1, Width / 2)
+            from seeded in IO.lift(() => {
+                head.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList(toSeq(Range(1, Values)).Map(static index => index * 0.5d));
+                head.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(HeadBias));
+                chains.Iter(static (index, chain) => chain[0].Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index))));
+                chains[0].Tail.Iter(static (index, stage) => stage.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList(Seq(Bias(index + 1))));
+            })
+            from wired in Wired(head, chains, tail)
+            select new Ladder(document, head, chains, tail)).OnUiThread();
 
     internal static double Expected(int components) {
         Seq<double> head = toSeq(Range(1, Values)).Map(static index => (index * 0.5d * AffineStage.Gain) + HeadBias).Strict();
@@ -96,21 +96,21 @@ internal static class DocFixtures {
 
     private static IO<T> Placed<T>(Document document, T stage, DeterministicLcg rng, int column, int row) where T : IDocumentObject
         => from added in DocumentEdits.Add(document, stage)
-        from moved in IO.lift(() => {
-            (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);
-            (double dy, _) = next.NextRange(-20d, 20d);
-            added.Attributes.Pivot = new PointF((float)((column * 160d) + dx), (float)((row * 70d) + dy));
-        })
-        select added;
+           from moved in IO.lift(() => {
+               (double dx, DeterministicLcg next) = rng.NextRange(-40d, 40d);
+               (double dy, _) = next.NextRange(-20d, 20d);
+               added.Attributes.Pivot = new PointF((float)((column * 160d) + dx), (float)((row * 70d) + dy));
+           })
+           select added;
 
     private static IO<Unit> Wired(AffineStage head, Seq<Seq<AffineStage>> chains, SumStage tail)
         => from fed in chains.TraverseM(chain => Connected(head.Parameters.Output(0), chain[0].Parameters.Input(0))).As()
-        from carried in chains.Bind(static chain => chain.Zip(chain.Tail)).TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(0))).As()
-        from crossed in chains.Zip(chains.Tail).Bind(static pair => pair.First.Zip(pair.Second.Tail))
-            .TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(1))).As()
-        from gathered in chains.TraverseM(chain => Connected(chain[^1].Parameters.Output(0), tail.Parameters.Input(0))).As()
-        from shortcut in Connected(head.Parameters.Output(0), tail.Parameters.Input(0))
-        select unit;
+           from carried in chains.Bind(static chain => chain.Zip(chain.Tail)).TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(0))).As()
+           from crossed in chains.Zip(chains.Tail).Bind(static pair => pair.First.Zip(pair.Second.Tail))
+               .TraverseM(static pair => Connected(pair.First.Parameters.Output(0), pair.Second.Parameters.Input(1))).As()
+           from gathered in chains.TraverseM(chain => Connected(chain[^1].Parameters.Output(0), tail.Parameters.Input(0))).As()
+           from shortcut in Connected(head.Parameters.Output(0), tail.Parameters.Input(0))
+           select unit;
 
     private static IO<Unit> Connected(IParameter source, IParameter target) => DocumentEdits.Connect(source, target, ActionList.Empty);
 

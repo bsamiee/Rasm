@@ -267,28 +267,29 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     // --- [LAYER]
 
     private func claimSurface(_ previous: OverlaySurface?, covering outline: CGRect, scale: CGFloat, on connection: ServerConnection?) -> OverlaySurface? {
-        let updated: OverlaySurface? =
-            switch previous {
-            case let existing?:
-                switch Result(catching: { () throws(WindowServerError) in try existing.updateFrame(outline, backingScale: scale) }) {
-                case .success: existing
-                case .failure(let error):
-                    logger.debug("Focus border surface update failed: \(String(describing: error), privacy: .public)")
-                    return nil
-                }
-            case nil: nil
+        let updated: OverlaySurface?
+        switch previous {
+        case let existing?:
+            switch Result(catching: { () throws(WindowServerError) in try existing.updateFrame(outline, backingScale: scale) }) {
+            case .success: updated = existing
+            case .failure(let error):
+                logger.debug("Focus border surface update failed: \(String(describing: error), privacy: .public)")
+                updated = nil
             }
-        return updated
-            ?? {
-                switch Result(catching: { () throws(WindowServerError) in
-                    try OverlaySurface(frame: outline, connectionID: connection?.sharedConnectionID, backingScale: scale, ignoreForScreenCapture: configuration.ignoresScreenCapture)
-                }) {
-                case .success(let created): return created
-                case .failure(let error):
-                    logger.debug("Focus border surface creation failed: \(String(describing: error), privacy: .public)")
-                    return nil
-                }
-            }()
+        case nil: updated = nil
+        }
+        switch updated {
+        case let existing?: return existing
+        case nil:
+            switch Result(catching: { () throws(WindowServerError) in
+                try OverlaySurface(frame: outline, connectionID: connection?.sharedConnectionID, backingScale: scale, ignoreForScreenCapture: configuration.ignoresScreenCapture)
+            }) {
+            case .success(let created): return created
+            case .failure(let error):
+                logger.debug("Focus border surface creation failed: \(String(describing: error), privacy: .public)")
+                return nil
+            }
+        }
     }
 
     private func stroke(_ surface: OverlaySurface, configuration: FocusBorderConfiguration, radii: BezelRadii, accent: PerceptualColor?) {

@@ -22,6 +22,8 @@ const CLIPPER = {
 const MEDIA_SUITE = (name: string) => `{"targets":{"pack":{"executor":"nx:noop","outputs":["{workspaceRoot}/.artifacts/playwright/${name}"]}}}`;
 
 const DELIVERABLE = {
+    '.gitignore': '.artifacts\n.bin\nnode_modules\n*.txt\n',
+    'nx.json': '{"release":{"projects":["*"],"projectsRelationship":"independent"}}',
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["clipper", "suites/*"] }',
     'clipper/package.json': '{ "name": "clipper" }',
     'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.4" }',
@@ -43,7 +45,10 @@ describe('@rasm/nx-chrome delivery', () => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
         const ghScript = [`if [ "$1 $2" = "api graphql" ]; then`, `  printf '[{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}]\n'`, `  exit 0`, `fi`, `printf '%s\\n' "$@" > "$(dirname "$0")/../gh.txt"`].join('\n');
         Workspace.prependPath(join(workspace.root, '.bin'), { gh: ghScript });
-        workspace.write({ '.gitignore': '.bin\n.artifacts\n*.txt\n', 'nx.json': '{"release":{"projects":["*"],"projectsRelationship":"independent"}}', ...DELIVERABLE }).committed('clipper@1.2.4');
+        workspace
+            .install(import.meta.resolve('@rasm/nx/package.json'))
+            .write(DELIVERABLE)
+            .committed('clipper@1.2.4');
         const graph = await workspace.graph(chrome);
 
         await workspace.execute(packageArchive, { graph, project: 'clipper', target: 'pack' });

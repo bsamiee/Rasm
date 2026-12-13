@@ -74,10 +74,10 @@ public struct SurfaceLumaSensor: Sendable {
     private let renderer: Renderer
 
     public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), maxAnalysisDimension: Int = defaultMaxAnalysisDimension) throws(RenderingError) {
-        try self.init(device: device, configuration: Configuration(maxAnalysisDimension: maxAnalysisDimension))
+        try self.init(configuration: Configuration(maxAnalysisDimension: maxAnalysisDimension), device: device)
     }
 
-    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), configuration: Configuration) throws(RenderingError) {
+    public init(configuration: Configuration, device: (any MTLDevice)? = MTLCreateSystemDefaultDevice()) throws(RenderingError) {
         renderer =
             switch device {
             case let device?: try Renderer.shared(for: device)

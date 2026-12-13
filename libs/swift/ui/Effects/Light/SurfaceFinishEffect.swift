@@ -1,7 +1,7 @@
-internal import Interface
 public import CoreGraphics
-internal import Foundation
 internal import EffectsLayout
+internal import Foundation
+internal import Interface
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
