@@ -69,7 +69,7 @@ const plugin = Plugin({
             const projectRoot = join(workspaceRoot, root);
             const closure = yield* evaluate({ worker: import.meta.resolve('#/worker'), reply: ClosureReply, source: { workspaceRoot, file: entry }, task: { ...task, projectRoot, workspacePackages, generated } });
             const found = NxWorkspace.findPackages({ workspaceRoot, file: entry, specifiers: seeds, loaded: closure.loaded, ...(generated.length > 0 && { generated: { root: projectRoot, names: generated } }) });
-            const config = yield* NxWorkspace.configInputs({ workspaceRoot, root, input: input(root), loaded: closure.loaded, packages: Array.dedupe([...closure.packages, ...found.packages]), jsonCache });
+            const config = NxWorkspace.configInputs({ workspaceRoot, root, input: input(root), loaded: closure.loaded, packages: Array.dedupe([...closure.packages, ...found.packages]), jsonCache });
             return { closure, config, installed: found.installed };
         });
         const programCandidates = manifests.flatMap(({ bin, nx, pulumi, ...manifest }) => {
@@ -177,7 +177,7 @@ const plugin = Plugin({
                 [...programs.values()].filter(({ file }) => requested.has(file)),
                 (program) => {
                     const build = targetName('build');
-                    const builds = [...(program.closure.needsSelfBuild ? [build] : []), ...(program.closure.needsDepBuild ? [`^${targetName('build')}`] : [])];
+                    const builds = [...(program.closure.needsSelfBuild ? [build] : []), ...(program.closure.needsDepBuild ? [`^${build}`] : [])];
                     return [
                         program.file,
                         {
@@ -205,6 +205,7 @@ const plugin = Plugin({
                                                           metadata: { description: `Generates and compiles a Node SDK per ${PulumiProject.file} packages row into ${PulumiProject.sdks}/<name>/${PulumiProject.language}` },
                                                       } satisfies TargetConfiguration,
                                                   },
+                                                  ...['check', 'fix', ...builds.filter((verb) => verb === build)].map((verb) => ({ verb, technology: null, target: { dependsOn: ['...', targetName('codegen')] } })),
                                               ]),
                                         ...(Record.isEmptyRecord(program.packages) && Record.isEmptyRecord(program.assets)
                                             ? []

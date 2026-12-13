@@ -125,32 +125,6 @@ const handle = ({
                       Match.orElse(() => ({ ...closure, loaded: new Set([...closure.loaded, at]), discovered: CODE_EXTENSIONS.has(extname(at)) ? [...closure.discovered, at] : closure.discovered })),
                   );
               };
-              const followed = (closure: Closure, specifier: string, from: string): Closure =>
-                  Option.match(resolve(specifier, from), {
-                      onSome: (file) => resolved(closure, { file, specifier, parent: from }),
-                      onNone: () => {
-                          const name = packageName(specifier);
-                          return Match.value({ sdk: within(sdks)(from), relative: specifier.startsWith('.') || specifier.startsWith('#'), generated: within(project)(from) && generated.includes(name), root: workspacePackages[name] }).pipe(
-                              Match.when({ sdk: true }, () => closure),
-                              Match.when({ relative: true }, () => missing(closure, from)),
-                              Match.when({ generated: true }, () => closure),
-                              Match.when({ root: Match.string }, ({ root }) => {
-                                  const manifest = join(root, 'package.json');
-                                  const main = Option.orElse(resolve(name, manifest), () =>
-                                      readManifest(manifest).pipe(
-                                          Option.filter(({ exports }) => exports === undefined),
-                                          Option.flatMap(() => resolve(root, manifest)),
-                                      ),
-                                  );
-                                  return Option.match(specifier === name ? main : Option.none(), {
-                                      onNone: () => ({ ...closure, needsDepBuild: true }),
-                                      onSome: (file) => resolved(closure, { file, specifier, parent: from }),
-                                  });
-                              }),
-                              Match.orElse(() => packaged(closure, specifier)),
-                          );
-                      },
-                  });
               const walk = (closure: Closure): Closure =>
                   Array.match(closure.discovered, {
                       onEmpty: () => closure,
@@ -164,7 +138,35 @@ const handle = ({
                                               using retained = api.createSourceFile(current, text);
                                               return Array.dedupe(collectSpecifiers(retained.sourceFile))
                                                   .filter((specifier) => !isBuiltin(specifier))
-                                                  .reduce((running, specifier) => followed(running, specifier, current), held);
+                                                  .reduce(
+                                                      (running, specifier) =>
+                                                          Option.match(resolve(specifier, current), {
+                                                              onSome: (file) => resolved(running, { file, specifier, parent: current }),
+                                                              onNone: () => {
+                                                                  const name = packageName(specifier);
+                                                                  return Match.value({ sdk: within(sdks)(current), relative: specifier.startsWith('.') || specifier.startsWith('#'), generated: within(project)(current) && generated.includes(name), root: workspacePackages[name] }).pipe(
+                                                                      Match.when({ sdk: true }, () => running),
+                                                                      Match.when({ relative: true }, () => missing(running, current)),
+                                                                      Match.when({ generated: true }, () => running),
+                                                                      Match.when({ root: Match.string }, ({ root }) => {
+                                                                          const manifest = join(root, 'package.json');
+                                                                          const main = Option.orElse(resolve(name, manifest), () =>
+                                                                              readManifest(manifest).pipe(
+                                                                                  Option.filter(({ exports }) => exports === undefined),
+                                                                                  Option.flatMap(() => resolve(root, manifest)),
+                                                                              ),
+                                                                          );
+                                                                          return Option.match(specifier === name ? main : Option.none(), {
+                                                                              onNone: () => ({ ...running, needsDepBuild: true }),
+                                                                              onSome: (file) => resolved(running, { file, specifier, parent: current }),
+                                                                          });
+                                                                      }),
+                                                                      Match.orElse(() => packaged(running, specifier)),
+                                                                  );
+                                                              },
+                                                          }),
+                                                      held,
+                                                  );
                                           },
                                       }),
                                   { ...closure, discovered: [] },
