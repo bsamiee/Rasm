@@ -51,7 +51,7 @@ const noImperative = defineRule({
         const isBody = (child: ESTree.Node) => !Nodes.isCallable(child);
         return {
             VariableDeclaration: (node) => {
-                if (node.kind === 'let' || node.kind === 'var') {
+                if ((node.kind === 'let' || node.kind === 'var') && node.declare !== true && Nodes.closest(node, (ancestor) => ancestor.type === 'TSModuleDeclaration')?.declare !== true) {
                     context.report({ node, messageId: 'binding' });
                 }
             },
