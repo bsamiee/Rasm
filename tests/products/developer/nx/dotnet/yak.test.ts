@@ -9,7 +9,7 @@ import { packYak } from '@rasm/nx-dotnet/executors/pack-yak/executor';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Schema, Stream } from 'effect';
+import { Effect, Formatter, Record, Schema, Stream } from 'effect';
 import { Yaml, Zip } from 'effect/encoding';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '#/analyzer';
@@ -139,7 +139,7 @@ describe('Yak target inference', () => {
 
         expect(credentials).toStrictEqual(['YAK_TOKEN']);
         expect(publishing.length).toBeGreaterThan(0);
-        expect(publishing.every(({ env = {} }) => credentials.every((name) => Object.hasOwn(env, name)))).toBe(true);
+        expect(publishing.every(({ env = {} }) => credentials.every((name) => Record.has(env, name)))).toBe(true);
     });
 });
 
@@ -215,7 +215,6 @@ describe('yak-pack and yak-install executors', () => {
         const packageRoot = `${support}/packages/arch-tools/`;
         vi.stubEnv('HOME', workspace.root);
         vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
-        onTestFinished(() => vi.unstubAllEnvs());
         Workspace.prependPath(join(workspace.root, '.bin'), {
             yak: `set -e\nprintf '%s\\n' "$PWD" "$*" >> '${log}'\ntest "$HOME" = "$CFFIXED_USER_HOME"\ntest -d "$HOME/${support}"\npackage="$HOME/${support}/packages/Arch-Tools"\nmkdir -p "$package/0.1.0"\nprintf '0.1.0\\n' > "$package/manifest.txt"\nprintf '%s' '${manifest}' > "$package/0.1.0/manifest.yml"`,
         });
