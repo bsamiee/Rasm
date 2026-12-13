@@ -1,6 +1,9 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = ["anyio", "libcst", "msgspec", "packaging"]
+#
+# [tool.uv]
+# prerelease = "allow"
 # ///
 """Stage declared pure-Python wheel portions under the extension's private package."""
 
