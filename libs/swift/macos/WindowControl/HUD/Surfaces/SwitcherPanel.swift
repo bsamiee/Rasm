@@ -361,10 +361,12 @@ struct SwitcherPanelView: View {
     private var capturesAreVisible: Bool { window.isVisible && !window.isOccluded }
     private var isComposing: Bool { (NSApplication.shared.window(withWindowNumber: window.windowNumber)?.firstResponder as? any NSTextInputClient)?.hasMarkedText() == true }
     private var query: Binding<String> {
-        Binding(get: { edit.flatMap { draft in draft.session == state.id ? draft.text : nil } ?? state.query }) { text in
-            edit = (state.id, text, false)
-            dispatch(.query(text))
-        }
+        Binding(
+            get: { edit.flatMap { draft in draft.session == state.id ? draft.text : nil } ?? state.query },
+            set: { text in
+                edit = (state.id, text, false)
+                dispatch(.query(text))
+            })
     }
 
     var body: some View {

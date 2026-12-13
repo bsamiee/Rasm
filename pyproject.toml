@@ -17,8 +17,8 @@ dev     = [
 
     "mypy",                                                   # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
     "pydantic",                                               # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",                                            # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
     "refurb",                                                 # FURB checks Ruff lacks, over a mypy build
+    "refurb-taraz",                                           # Typed functional and expression-oriented Python checks
     "ty",                                                     # Type checker of every project
     "vulture",                                                # Private functions, classes, methods, and attributes nothing reads
 
@@ -405,17 +405,17 @@ extra-build-dependencies = { pyroscope-io = ["cmake"] }                         
 extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" }, pyroscope-io = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" } } # libc++ 23 drops headers these sdists name types from unincluded, and its switch keeping them reaches `<langinfo.h>`, whose `ERA` macro breaks `pyicu`
 
 [tool.uv.workspace]
-members = ["libs/python/*/*", "products/cli/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python/*", "tests/tools/refurb", "tools/refurb"]
+members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/products/developer/refurb/*", "tests/support/python/*"]
 exclude = ["**/blender*"]                                                                                                                                                                     # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
 rasm-cli        = { workspace = true }
 rasm-foundry    = { workspace = true }
 rasm-records    = { workspace = true }
-rasm-refurb     = { workspace = true }
 rasm-telemetry  = { workspace = true }
 rasm-testing    = { workspace = true }
 rasm-typography = { workspace = true }
+refurb-taraz    = { workspace = true }
 
 # --- [MYPY] -----------------------------------------------------------------------------
 
@@ -526,7 +526,7 @@ disable    = [
     # --- [RASM_CHECKS]
 
     "FURB120",       # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), RASM102 reports same-module restated defaults
-    "FURB179",       # Reports `reduce(add, ...)` over arithmetic values as list concatenation, RASM107 owns `chain` flattening per Python version
+    "FURB179",       # Reports `reduce(add, ...)` over arithmetic values as list concatenation, TRZ107 owns `chain` flattening per Python version
 ]
 enable_all = true
 mypy_args  = ["-n0"] # Serial mypy build, as refurb reads each module tree from the main process and parallel workers leave none
@@ -539,7 +539,7 @@ cache-dir   = ".cache/ruff"
 format      = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
 line-length = 200
 preview     = true
-src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "tools/refurb", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
+src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "products/developer/refurb/*", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
 [tool.ruff.per-file-target-version]
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
@@ -650,8 +650,8 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
 "tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
 "tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/tools/refurb/test_defaults.py"                 = ["eval", "exec"]                                                             # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
-"tests/tools/refurb/test_python_versions.py"          = ["eval"]                                                                     # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
+"tests/products/developer/refurb/taraz/test_defaults.py"        = ["eval", "exec"]                                                   # The oracle runs each reported call with and without its keyword
+"tests/products/developer/refurb/taraz/test_python_versions.py" = ["eval"]                                                           # The oracle evaluates each expression and its proposed replacement over drawn rows
 "tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
 "tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
 "tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
@@ -659,7 +659,7 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 # --- [LIBRARIES]
 
-"{libs/python/*/*,products/apps/*/*,products/cli/*,tools/refurb}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring, and Blender loads extension modules below `bl_ext.<repository>.<id>`
+"{libs/python/*/*,products/apps/*/*,products/cli/*,products/developer/refurb/*}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
 
 "libs/python/blender/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
 "libs/python/blender/rendering/batch/supervision.py"       = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone

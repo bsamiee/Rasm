@@ -68,7 +68,7 @@ struct FrameSlot: ~Copyable, Sendable {
         let device = queue.device
         let descriptor = MTL4CommandAllocatorDescriptor()
         descriptor.label = "\(label).Allocator.\(index)"
-        let allocator = try RenderingError.catching(as: { _ in .unavailable(.commandAllocator(index)) }, { try device.makeCommandAllocator(descriptor: descriptor) })
+        let allocator = try RenderingError.bridging(as: { .creationFailed(.commandAllocator(index), $0) }, { try device.makeCommandAllocator(descriptor: descriptor) })
         let commandBuffer =
             switch device.makeCommandBuffer() {
             case let buffer?: buffer
@@ -114,10 +114,7 @@ public final class FrameRing: Sendable {
 
         public static let standard = Self()
 
-        public init(
-            depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing", scratch: ScratchArena.Configuration = .standard,
-            residency: ResidencyLedger.Configuration = .standard
-        ) {
+        public init(depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing", scratch: ScratchArena.Configuration = .standard, residency: ResidencyLedger.Configuration = .standard) {
             self.depth = depth
             self.label = label
             self.scratch = scratch
@@ -316,9 +313,7 @@ public final class FrameRing: Sendable {
         let commandQueue: any MTL4CommandQueue =
             switch device {
             case let device where device.supportsFamily(.metal4):
-                try RenderingError.bridging(as: { error in .creationFailed(.commandQueue, error) }) {
-                    try device.makeMTL4CommandQueue(descriptor: queueDescriptor)
-                }
+                try RenderingError.bridging(as: { .creationFailed(.commandQueue, $0) }, { try device.makeMTL4CommandQueue(descriptor: queueDescriptor) })
             default: throw .init(.metal4Unsupported)
             }
         let completionEvent =
@@ -447,8 +442,8 @@ public final class FrameRing: Sendable {
     }
 
     func submit(
-        drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, waitingFor: [QueueEventWait], signaling: [QueueEventSignal],
-        validate: () throws(RenderingError) -> Void, encode: (inout PassGraph) throws(RenderingError) -> Void
+        drawable: (any CAMetalDrawable)?, presentation: DrawablePresentation, label: String?, waitingFor: [QueueEventWait], signaling: [QueueEventSignal], validate: () throws(RenderingError) -> Void,
+        encode: (inout PassGraph) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> GPUSubmission {
         try await recoverFromFault()
         try await waitForEvents(waitingFor)

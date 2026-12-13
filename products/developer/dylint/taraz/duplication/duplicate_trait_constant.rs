@@ -101,6 +101,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
         );
         let shared = provided.into_iter().filter_map(|(declared, constants)| {
             let &first = constants.first()?;
+            let trait_id = tcx.parent(declared.to_def_id());
             let declared_type = normalized(tcx, declared.to_def_id(), tcx.type_of(declared).instantiate_identity())?;
             let primitive = matches!(declared_type.kind(), ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_));
             let evaluated = LazyCell::new(|| tcx.const_eval_poly(first.to_def_id()).ok());
@@ -109,7 +110,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             };
             if !(matches!(tcx.associated_item(declared).kind, AssocKind::Const { .. })
                 && constants.len() > 1
-                && tcx.local_trait_impls(tcx.parent(declared.to_def_id())).len() == constants.len()
+                && tcx.local_trait_impls(trait_id).len() == constants.len()
                 && constants.iter().copied().all(compatible)
                 && (if primitive {
                     evaluated.as_ref().is_some_and(|value| constants.iter().skip(1).all(|&constant| tcx.const_eval_poly(constant.to_def_id()).ok().as_ref() == Some(value)))
@@ -117,6 +118,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     constants.array_windows().all(|&[earlier, later]| bodies.equal(cx, earlier, later, |_, _, _, _| false, |left_type, right_type| left_type == right_type).is_some())
                 })
                 && (!exported(cx, declared)
+                    || matches!(tcx.trait_def(trait_id).impl_restriction, ty::RestrictionKind::Restricted(..))
                     || tcx.hir_maybe_body_owned_by(declared).is_some()
                         && if primitive {
                             evaluated.as_ref().is_some_and(|value| tcx.const_eval_poly(declared.to_def_id()).ok().as_ref() == Some(value))
@@ -134,11 +136,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let generics =
                 iter::successors(Some(declared.to_def_id()), |&item| tcx.generics_of(item).parent).flat_map(|item| &tcx.generics_of(item).own_params).map(|parameter| parameter.name).collect();
             let implementation = tcx.parent(first.to_def_id());
-            let owner = tcx.parent(declared.to_def_id());
             let implemented = tcx.impl_trait_header(implementation).trait_ref.instantiate_identity().skip_normalization();
-            let identity: Clause<'tcx> = Binder::dummy(TraitRef::identity(tcx, owner)).upcast(tcx);
+            let identity: Clause<'tcx> = Binder::dummy(TraitRef::identity(tcx, trait_id)).upcast(tcx);
             let available = elaborate(tcx, tcx.param_env(declared).caller_bounds().all_clauses(tcx).iter().chain([identity])).collect::<FxHashSet<_>>();
-            let parameters = iter::zip(&tcx.generics_of(owner).own_params, implemented.args)
+            let parameters = iter::zip(&tcx.generics_of(trait_id).own_params, implemented.args)
                 .cartesian_product(&tcx.generics_of(implementation).own_params)
                 .filter(|&((declaration, argument), source)| source.name == declaration.name && tcx.mk_param_from_def(source) == argument)
                 .map(|((declaration, _), source)| (source.def_id, tcx.mk_param_from_def(declaration)))

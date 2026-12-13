@@ -481,28 +481,41 @@ public sealed class AtomUnderLockAnalyzer() : RuleAnalyzer(Descriptors.s_atomUnd
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? gate = types.GetOrCreateTypeByMetadataName("System.Threading.Lock");
         ImmutableArray<IMethodSymbol> scopes = Members(gate, "EnterScope");
-        ImmutableArray<IMethodSymbol> releases = [
-            .. Members(types.Resolved(typeof(Monitor)), nameof(Monitor.Exit)),
-            .. Members(gate, "Exit"),
-            .. Members(types.Resolved(typeof(SemaphoreSlim)), nameof(SemaphoreSlim.Release)),
-            .. Members(types.Resolved(typeof(Semaphore)), nameof(Semaphore.Release)),
-            .. Members(types.Resolved(typeof(Mutex)), nameof(Mutex.ReleaseMutex)),
-            .. Members(types.Resolved(typeof(ReaderWriterLockSlim)), nameof(ReaderWriterLockSlim.ExitWriteLock), nameof(ReaderWriterLockSlim.ExitReadLock), nameof(ReaderWriterLockSlim.ExitUpgradeableReadLock)),
-        ];
-        bool Scoped(IOperation operation) => operation.DescendantsAndSelf().OfType<IInvocationOperation>().Any(call => Among(call.TargetMethod, scopes));
-        bool Locked(IOperation region, IOperation call)
-            => region switch {
-                ILockOperation => true,
-                IUsingOperation { Resources: var resource } => Scoped(resource),
-                ITryOperation { Finally: { } final } => final.Descendants().OfType<IInvocationOperation>().Any(release => Among(release.TargetMethod, releases)),
-                IBlockOperation block => block.Operations.OfType<IUsingDeclarationOperation>().Any(declared => declared.Syntax.SpanStart < call.Syntax.SpanStart && Scoped(declared)),
-                _ => false,
+        ImmutableArray<IMethodSymbol> enters = Members(types.Resolved(typeof(Monitor)), nameof(Monitor.Enter));
+        ImmutableArray<IMethodSymbol> exits = Members(types.Resolved(typeof(Monitor)), nameof(Monitor.Exit));
+        bool Fresh(IOperation value)
+            => Stripped(value) is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: { } held }
+                && (held.SpecialType is SpecialType.System_Object || Same(held, gate));
+        bool Unshared(IOperation value, int sites, CancellationToken token)
+            => Fresh(value) || (Stripped(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None, DeclaringSyntaxReferences: [var declared] } local, SemanticModel: { } model }
+                && model.GetOperation(declared.GetSyntax(token), token) is IVariableDeclaratorOperation { Initializer.Value: var initializer }
+                && Fresh(initializer)
+                && Root(value).Descendants().OfType<ILocalReferenceOperation>().Where(held => Same(held.Local, local)).Take(sites + 1).Count() == sites);
+        IOperation? Scoped(IOperation resource)
+            => (resource is IVariableDeclarationGroupOperation { Declarations: [{ Declarators: [{ Initializer.Value: var initial }] }] } ? initial : resource)
+                is IInvocationOperation { Instance: { } receiver } call && Among(call.TargetMethod, scopes) ? receiver : null;
+        (IOperation Gate, int Sites, IEnumerable<IOperation> Body)? Protected(IOperation operation)
+            => operation switch {
+                ILockOperation locked => (locked.LockedValue, 1, [locked.Body]),
+                IUsingOperation used when Scoped(used.Resources) is { } held => (held, 1, [used.Body]),
+                IUsingDeclarationOperation { DeclarationGroup: var declaration, Parent: IBlockOperation block } used when Scoped(declaration) is { } held =>
+                    (held, 1, block.Operations.SkipWhile(step => step != used).Skip(1)),
+                ITryOperation { Catches.IsEmpty: true, Finally.Operations: [IExpressionStatementOperation { Operation: IInvocationOperation { Arguments: [var released] } exit }], Parent: IBlockOperation block } guarded
+                    when Among(exit.TargetMethod, exits) && Stripped(released.Value) is ILocalReferenceOperation { Local: var held }
+                    && block.Operations.TakeWhile(step => step != guarded).LastOrDefault() is IExpressionStatementOperation { Operation: IInvocationOperation { Arguments: [var acquired] } enter }
+                    && Among(enter.TargetMethod, enters) && Same(Variable(Stripped(acquired.Value)), held) => (released.Value, 2, [guarded.Body]),
+                _ => null,
             };
-        return LanguageExtTypes.For(compilation).Atoms.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-            mutations.Mutated(call) is not null
-            && Chain(call.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).FirstOrDefault(region => Locked(region, call)) is { } region
-                ? [Diagnostic.Create(Descriptors.s_atomUnderLock, call.Syntax.GetLocation(), [region.Syntax.GetLocation()], call.Syntax)]
-                : [])];
+        return LanguageExtTypes.For(compilation).Atoms.IsEmpty ? [] : [new Rule.Operations<IOperation>(
+            [OperationKind.Lock, OperationKind.Using, OperationKind.UsingDeclaration, OperationKind.Try], (operation, analysis) =>
+                Protected(operation) is (var held, var sites, var body) && Unshared(held, sites, analysis.CancellationToken)
+                && ControlFlow.Trace<IOperation, IInvocationOperation>(body, step => step switch {
+                    ILocalFunctionOperation or IAnonymousFunctionOperation => ([], []),
+                    IInvocationOperation call when mutations.Mutated(call) is not null => ([], [call]),
+                    _ => (step.ChildOperations, []),
+                }, depthFirst: true, analysis.CancellationToken).FirstOrDefault() is { } call
+                    ? [Diagnostic.Create(Descriptors.s_atomUnderLock, call.Syntax.GetLocation(), [operation.Syntax.GetLocation()], call.Syntax)]
+                    : [])];
     }
 }
 

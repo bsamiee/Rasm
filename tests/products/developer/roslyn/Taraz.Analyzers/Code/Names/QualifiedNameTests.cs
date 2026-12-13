@@ -97,4 +97,19 @@ public sealed class QualifiedNameTests : CSharpAnalyzerVerifier<QualifiedNameAna
         """,
         Diagnostic("TRZ3022").WithLocation(0).WithArguments("global::System"),
         Diagnostic("TRZ3022").WithLocation(1).WithArguments("global::System"));
+
+    [Fact]
+    public Task KeepsGlobalQualifierWhenTheHidingTypeBelongsToAReference() {
+        CSharpAnalyzerTest<QualifiedNameAnalyzer> test = new() {
+            TestCode = """
+                namespace Vendor;
+                internal static class Clock {
+                    internal static global::System.DateTime UnixEpoch => new(1970, 1, 1);
+                }
+                """,
+        };
+        test.TestState.AdditionalProjects["Dependency"].Sources.Add("namespace Vendor; public sealed class System;");
+        test.TestState.AdditionalProjectReferences.Add("Dependency");
+        return VerifyAsync(test);
+    }
 }

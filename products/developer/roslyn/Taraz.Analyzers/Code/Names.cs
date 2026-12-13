@@ -76,7 +76,9 @@ public sealed class QualifiedNameAnalyzer() : RuleAnalyzer(Descriptors.s_shadowe
                 AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword } qualified
                     when analysis.SemanticModel.GetSymbolInfo(qualified, analysis.CancellationToken).Symbol is { } target
                         && (Same(target, analysis.SemanticModel.GetSpeculativeSymbolInfo(qualified.SpanStart, qualified.Name, SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol)
-                            || analysis.SemanticModel.LookupNamespacesAndTypes(qualified.SpanStart, name: qualified.Name.Identifier.ValueText).Any(Sourced)) =>
+                            || analysis.SemanticModel.LookupNamespacesAndTypes(qualified.SpanStart, name: qualified.Name.Identifier.ValueText).Any(found =>
+                                Sourced(found) && (Same(found.ContainingAssembly, compilation.Assembly)
+                                    || (found is INamespaceSymbol space && space.ConstituentNamespaces.Any(part => Same(part.ContainingAssembly, compilation.Assembly)))))) =>
                     [Diagnostic.Create(Descriptors.s_aliasQualifier, qualified.GetLocation(), qualified)],
                 QualifiedNameSyntax qualified when Outermost(qualified) => Qualified(qualified, qualified.Left, qualified.Right, analysis.SemanticModel, analysis.CancellationToken),
                 MemberAccessExpressionSyntax access when Outermost(access) => Qualified(access, access.Expression, access.Name, analysis.SemanticModel, analysis.CancellationToken),

@@ -23,6 +23,12 @@ public sealed class PixelsWarpingProceduralTests {
     // --- [PIXELS_AND_LAYOUTS]
 
     [Fact]
+    public void PixelTableRejectsDefaultAndEmptyStorage() {
+        _ = Expect.FailedReason(PixelTable.Validated(default, 1), ImagingReason.Miscounted);
+        _ = Expect.FailedReason(PixelTable.Validated([], 1), ImagingReason.Miscounted);
+    }
+
+    [Fact]
     public void PixelExtentShortSideLengthAndAllNinePixelLayoutsDecodeArbitraryStrides() {
         _ = Expect.FailedReason(PixelExtent.Validated(0, 10), ImagingReason.Range);
         _ = Expect.FailedReason(PixelExtent.Validated(100_000, 100_000), ImagingReason.Range);

@@ -2,7 +2,7 @@
 
 `taraz/no-unknown-references` resolves dashed names against the stylesheet and Stylelint's `referenceFiles`. It covers function parameters and locals, custom property names in style queries, and custom media in `@import`, `@custom-media`, and `if(media())` in addition to ordinary `var()` and `@media` reads.
 
-Stylelint's native unknown custom property and media rules also read reference files. Taraz takes ownership of these diagnostics to apply function scope and compare decoded CSS identifiers at declarations and uses. [CSS Variables](https://drafts.csswg.org/css-variables-2/#using-variables) · [CSS Custom Functions](https://drafts.csswg.org/css-mixins-1/#function-rule)
+Stylelint's native unknown custom property and media rules also read reference files. Taraz takes ownership to compare decoded identifiers and resolve parameters and locals through function calls. [CSS Variables](https://drafts.csswg.org/css-variables-2/#using-variables) · [CSS Custom Functions](https://drafts.csswg.org/css-mixins-1/#function-rule)
 
 ## [01]-[REPORTS]
 
@@ -12,8 +12,9 @@ Each message names its case:
 - `function` -> dashed function call no `@function` defines
 - `functionArity` -> a call that ends before the last required parameter or supplies more arguments than declared
 - `functionArguments` -> custom function call whose arguments fail to parse
-- `functionArgumentType`, `functionDefaultType`, `functionReturnType` -> a concrete value that fails its declared CSS type
-- `functionSignature` -> concrete arguments that fail every applicable definition of the function
+- `functionArgumentType` -> a concrete argument outside its parameter type when the result depends on it and no fallback supplies the value
+- `functionDefaultType`, `functionReturnType` -> a concrete default or result outside its declared CSS type
+- `functionSignature` -> concrete arguments that invalidate the result of every applicable definition of the function
 
 References inside `attr()` and `url()` stay unread. Values that require runtime substitution, such as `var()` and `if()`, have no static type verdict.
 

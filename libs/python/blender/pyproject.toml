@@ -13,8 +13,8 @@ dev   = [
 
     "mypy",                                                 # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
     "pydantic",                                             # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",                                          # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
     "refurb",                                               # FURB checks Ruff lacks, over a mypy build
+    "refurb-taraz",                                         # Typed functional and expression-oriented Python checks
     "ty",                                                   # Type checker of every member
     "vulture",                                              # Private functions, classes, methods, and attributes nothing reads
 
@@ -93,10 +93,10 @@ rasm-blender-host   = { workspace = true }
 rasm-extension      = { workspace = true }
 rasm-imaging        = { workspace = true }
 rasm-records        = { workspace = "../../.." }
-rasm-refurb         = { workspace = "../../.." }
 rasm-rendering      = { workspace = true }
 rasm-telemetry      = { workspace = "../../.." }
 rasm-testing        = { workspace = "../../.." }
+refurb-taraz        = { workspace = "../../.." }
 
 # --- [RUFF] -----------------------------------------------------------------------------
 

@@ -246,8 +246,7 @@ struct RenderAttachments: Sendable {
                 }
             case let source?:
                 let access: ResourceAccess = attachment.loadAction == .load ? .readWrite(stages: stages) : .write(stages: stages)
-                let sourceUse = try PassResourceUsage(
-                    attachment: source, access: access, level: attachment.level, slice: attachment.slice, depthPlane: attachment.depthPlane, layers: layers)
+                let sourceUse = try PassResourceUsage(attachment: source, access: access, level: attachment.level, slice: attachment.slice, depthPlane: attachment.depthPlane, layers: layers)
                 let width = max(1, source.width >> attachment.level)
                 let height = max(1, source.height >> attachment.level)
                 try RenderingError.require((0...width).contains(descriptor.renderTargetWidth) && (0...height).contains(descriptor.renderTargetHeight), .region)
@@ -1035,9 +1034,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         }
     }
 
-    public mutating func computePass<Value>(
-        label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(RenderingError) -> Value
-    ) throws(RenderingError) -> Value {
+    public mutating func computePass<Value>(label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(RenderingError) -> Value) throws(RenderingError) -> Value {
         let recording = try preparePass(usages, stages: BarrierTracker.computeStages)
         switch commandBuffer.makeComputeCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: ComputePassScope.init, body)

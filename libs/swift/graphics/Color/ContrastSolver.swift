@@ -185,7 +185,7 @@ public struct ColorScale: Equatable, Hashable, Sendable {
             case .closest(_, let margin):
                 switch evaluation.solve(from: start, towards: [1 - extreme], landmarks: landmarks, requirement: requirement, view: view, curve: tone) {
                 case .solved(let color): .solved(color)
-                case let .closest(color, otherMargin) where otherMargin > margin: .closest(color, margin: otherMargin)
+                case .closest(let color, let otherMargin) where otherMargin > margin: .closest(color, margin: otherMargin)
                 default: preferred
                 }
             }
@@ -304,7 +304,8 @@ extension VerificationFinding: ErrorFactFormattable {
         switch self {
         case .contrast(let mode, let target, let backdrop, let algorithm, let measured, let minimum):
             ([mode.rawValue, target.description, "on"] + backdrop.map(\.rawValue) + [algorithm.rawValue, "\(measured)", "below", "\(minimum)"]).joined(separator: " ")
-        case .distinction(let mode, let role, let backdrop, let distance, let minimum): [mode.rawValue, role.rawValue, "from", backdrop.rawValue, "\(distance)", "below", "\(minimum)"].joined(separator: " ")
+        case .distinction(let mode, let role, let backdrop, let distance, let minimum):
+            [mode.rawValue, role.rawValue, "from", backdrop.rawValue, "\(distance)", "below", "\(minimum)"].joined(separator: " ")
         case .gamut(let mode, let target, let gamut, let excursion): [mode.rawValue, target.description, "outside", gamut.rawValue, "by", "\(excursion)"].joined(separator: " ")
         }
     }
@@ -366,7 +367,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
                 let light = lightSolved.candidate(index)
                 let dark = darkSolved.candidate(index)
                 switch (light, dark) {
-                case let (.solved(light), .solved(dark)) where isDistinct(light, among: state.accepted.map(\.light)) && isDistinct(dark, among: state.accepted.map(\.dark)):
+                case (.solved(let light), .solved(let dark)) where isDistinct(light, among: state.accepted.map(\.light)) && isDistinct(dark, among: state.accepted.map(\.dark)):
                     return (state.accepted + [(index, light, dark)], 0, index + 1)
                 default: return (state.accepted, state.misses + 1, index + 1)
                 }
@@ -610,7 +611,7 @@ private func arrangeGrounds(
                 let span = sight.seen(end).oklab - anchorLab
                 let spanLengthSquared = simd_length_squared(span)
                 switch (spanLengthSquared, tintHue) {
-                case let (length, angle?) where length > 0:
+                case (let length, let angle?) where length > 0:
                     let direction = PerceptualColor(oklchLightness: 0, chroma: 1, hue: angle).oklab
                     let across = direction - span * (simd_dot(direction, span) / length)
                     let acrossLengthSquared = simd_length_squared(across)
@@ -668,7 +669,7 @@ private func deriveRoles(
     func ink(_ role: SchemeRoleKey, from seed: PerceptualColor) -> PerceptualColor {
         switch appearance {
         case nil: return solve(role, from: seed.withAlpha(1))
-        case let (evaluation, extremeJ)?:
+        case (let evaluation, let extremeJ)?:
             let target = reference.correlates(of: seed)
             func curve(_ lightness: Double) -> PerceptualColor {
                 let fitted = PerceptualColor.solve(

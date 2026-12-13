@@ -22,9 +22,6 @@ internal import Testing
         encoder.outputFormatting = .sortedKeys
         let error = ProcessError(.cancelled)
         expectNoDifference((error as NSError).domain, ProcessError.errorTag)
-        let fields = try JSONSerialization.jsonObject(with: encoder.encode(error)) as? [String: Any]
-        expectNoDifference(fields?["_tag"] as? String, ProcessError.errorTag)
-        expectNoDifference(fields?["reason"] as? String, "cancelled")
-        expectNoDifference(fields?["values"] as? [String], [])
+        expectNoDifference(String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"\#(ProcessError.errorTag)","reason":"cancelled","values":[]}"#)
     }
 }

@@ -343,7 +343,8 @@ public struct Drawer<Content: View>: View {
             for: DrawerScrollHandoff.self, of: { DrawerScrollHandoff($0, edge: edge, layoutDirection: direction) }, action: { _, boundary in scrollHandoff = boundary }
         ).onRoutedWheel { wheel($0, source: .scrollContent, controls: controls) }.pointerDrag(
             Drag.Configuration(minimumDistance: 6, axisLock: controls.axis.dragAxis, isCancellableByScrollGesture: false), isEnabled: allowsScrollHandoff && controls.isInteractive,
-            shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }, onChange: { drag($0, source: .scrollContent, controls: controls) })
+            shouldBegin: { _ in scrollHandoff.isAtScrollBoundary }
+        ) { transition in drag(transition, source: .scrollContent, controls: controls) }
     }
 
     private func gripperView(_ controls: Controls) -> some View {

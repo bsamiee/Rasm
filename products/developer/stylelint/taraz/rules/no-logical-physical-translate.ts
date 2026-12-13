@@ -15,12 +15,17 @@ const INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline
 const INSET_KEYWORDS = new Set(['auto', 'initial', 'inherit', 'unset', 'revert', 'revert-layer']);
 const INLINE_EDGE = /inline-(?:start|end)$/iu;
 const TRANSLATE_FUNCTIONS = new Set(['translate', 'translatex', 'translate3d']);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const horizontal = (nodes: readonly ComponentValue[]): readonly ComponentValue[] =>
+    Option.match(Array.head(Value.significant(nodes)), {
+        onNone: Array.empty,
+        onSome: (first) => (Value.isCall('if')(first) ? Value.branches(first).flatMap(({ value }) => horizontal(value)) : [first]),
+    });
+
 const TRANSLATIONS: Record.ReadonlyRecord<string, (decl: Declaration) => readonly { readonly nodes: readonly ComponentValue[]; readonly at: ComponentValue }[]> = {
-    translate: (decl) =>
-        Array.head(Value.significant(Value.of(decl))).pipe(
-            Option.map((node) => ({ nodes: [node], at: node })),
-            Option.toArray,
-        ),
+    translate: (decl) => horizontal(Value.of(decl)).map((node) => ({ nodes: [node], at: node })),
     transform: (decl) =>
         Value.collect(Value.of(decl), (node) =>
             isFunctionNode(node) && TRANSLATE_FUNCTIONS.has(node.getName().toLowerCase())
@@ -34,8 +39,6 @@ const TRANSLATIONS: Record.ReadonlyRecord<string, (decl: Declaration) => readonl
                 : {},
         ),
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boolean): boolean =>
     nodes.some((node) =>
@@ -69,38 +72,55 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
         rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()`,
     },
     options: {},
-    check: ({ sheet, resolved }) => {
-        const overrides = Map.groupBy(
-            sheet.rules
+    check: ({ result, sheet }) => {
+        const directed = [...new Set([...result.stylelint.referenceRoots.map(Sheet.index), sheet])].flatMap(({ rules }) =>
+            rules
                 .values()
                 .filter((rule) => Option.isSome(Selector.direction(rule)))
                 .flatMap((rule) => {
-                    const properties = new Set(
-                        Sheet.declarations(rule)
-                            .values()
-                            .map(({ prop }) => prop.toLowerCase())
-                            .filter((prop) => Record.has(TRANSLATIONS, prop)),
-                    );
-                    return properties.size === 0
+                    const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
+                    return declarations.length === 0
                         ? []
-                        : new Set([...Sheet.related(rule).element.map(Selector.canonical), ...Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).map(({ family }) => family)])
-                              .values()
-                              .map((family) => ({ family, properties }));
+                        : Selector.families(rule, (node) =>
+                              selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root'
+                                  ? Option.some({ wildcard: '', variant: node.value })
+                                  : Option.none(),
+                          ).flatMap(({ family }) =>
+                              declarations.map((decl) => ({ family, decl, scope: Sheet.ancestors(rule).filter((node) => node.type === 'atrule' && !Sheet.at('layer')(node)) })),
+                          );
                 }),
-            ({ family }) => family,
+        );
+        const overrides = Map.groupBy(directed, ({ family }) => family);
+        const variables = Map.groupBy(
+            directed.flatMap((entry) => Option.toArray(Sheet.customProperty(entry.decl)).map((name) => ({ name, ...entry }))),
+            ({ name }) => name,
         );
         return sheet.rules
             .filter((rule) => Option.isNone(Selector.direction(rule)))
             .flatMap((rule) =>
                 Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
-                    const covered = overrides.get(Selector.canonical(rule));
+                    const family = Selector.canonical(rule);
+                    const ancestors = Sheet.ancestors(rule);
+                    const covered = overrides.get(family);
                     return Sheet.declarations(rule).flatMap((decl) =>
                         pipe(
                             decl.prop.toLowerCase(),
-                            (property) => (covered?.some(({ properties }) => properties.has(property)) === true ? [] : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) })),
+                            (property) =>
+                                covered?.some(({ decl: override, scope }) => override.prop.toLowerCase() === property && (!decl.important || override.important) && scope.every((node) => ancestors.includes(node))) === true
+                                    ? []
+                                    : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) }),
                             (translations) =>
                                 translations
-                                    .filter(({ nodes }) => pipe(Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }), (reads) => intent.moves(nodes, reads) && !reads.some((name) => resolved.isDirectionProperty(name))))
+                                    .filter(({ nodes }) =>
+                                        pipe(
+                                            Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }),
+                                            (reads) =>
+                                                intent.moves(nodes, reads) &&
+                                                !reads.some((name) =>
+                                                    variables.get(name)?.some(({ family: source, scope }) => (source === family || source === ':root' || (sheet.shadow && source === ':host')) && scope.every((node) => ancestors.includes(node))),
+                                                ),
+                                        ),
+                                    )
                                     .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
                         ),
                     );
