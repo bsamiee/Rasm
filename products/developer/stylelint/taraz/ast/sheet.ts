@@ -1,8 +1,8 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
-import { isSimpleBlockNode, isTokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenString, tokenize } from '@csstools/css-tokenizer';
+import { isTokenNode } from '@csstools/css-parser-algorithms';
+import { isTokenString } from '@csstools/css-tokenizer';
 import { type CustomFunction, parseFromTokens } from '@csstools/custom-function-parser';
-import { type MediaFeature, parseCustomMedia } from '@csstools/media-query-list-parser';
+import { type CustomMedia, type MediaFeature, parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
 import { Array, Data, Filter, HashSet, Option } from 'effect';
 import { AtRule, type ChildNode, Container, Declaration, type Node, type Root, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
@@ -57,7 +57,7 @@ class Registry extends Data.Class<{
                     atRules,
                     Filter.fromPredicateOption((atRule) =>
                         Option.liftPredicate(atRule, Sheet.at('custom-media')).pipe(
-                            Option.flatMap((media) => parsed(parseCustomMedia(media.params))),
+                            Option.flatMap(Sheet.customMedia),
                             Option.map((media) => media.getName()),
                         ),
                     ),
@@ -94,14 +94,6 @@ class Registry extends Data.Class<{
 
     // --- [QUERIES]
 
-    hasCustomProperty(name: string): boolean {
-        return this.customProperties.has(name);
-    }
-
-    hasCustomMedia(name: string): boolean {
-        return this.customMedia.has(name);
-    }
-
     isDirectionProperty(name: string): boolean {
         return this.directionProperties.has(name);
     }
@@ -128,7 +120,8 @@ class Sheet extends Data.Class<{
     static readonly #held = new WeakMap<Root, Sheet>();
     static readonly #references = new WeakMap<readonly Root[], Registry>();
     static readonly #resolved = new WeakMap<Root, WeakMap<readonly Root[], Registry>>();
-    static readonly #media = new WeakMap<Sheet, readonly { readonly node: AtRule | Declaration; readonly feature: MediaFeature }[]>();
+    static readonly #media = new WeakMap<Value, readonly MediaFeature[]>();
+    static readonly #customMedia = new WeakMap<Value, Option.Option<CustomMedia>>();
     static readonly #selectors = new WeakMap<Sheet, ReadonlyMap<string, readonly Rule[]>>();
     static readonly #layers = new WeakMap<Node, Option.Option<LayerName>>();
     static readonly #signatures = new WeakMap<Value, Option.Option<CustomFunction>>();
@@ -155,17 +148,29 @@ class Sheet extends Data.Class<{
     }
 
     mediaFeatures(): readonly { readonly node: AtRule | Declaration; readonly feature: MediaFeature }[] {
-        return Sheet.#media.getOrInsertComputed(this, ({ atRules, declarations }) => [
-            ...atRules
-                .filter((atRule) => MEDIA_PRELUDE.test(atRule.name))
-                .flatMap((atRule) =>
-                    Value.of(atRule)
-                        .filter(isSimpleBlockNode)
-                        .flatMap(Value.media)
-                        .map((feature) => ({ node: atRule, feature })),
-                ),
-            ...declarations.filter((decl) => MEDIA_FUNCTION.test(decl.value) || decl.value.includes('\\')).flatMap((decl) => Value.collect(Value.of(decl), (node) => (Value.isCall('media')(node) ? { emit: Value.media(node), recurse: false } : {})).map((feature) => ({ node: decl, feature }))),
-        ]);
+        return [
+            ...this.atRules.filter(({ name }) => MEDIA_PRELUDE.test(name)),
+            ...this.declarations.filter(({ value }) => MEDIA_FUNCTION.test(value) || value.includes('\\')),
+        ].flatMap((node) =>
+            Sheet.#media.getOrInsertComputed(Value.parsed(node), ({ nodes }) =>
+                node instanceof Declaration
+                    ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {}))
+                    : Sheet.#mediaPrelude(node, nodes),
+            ).map((feature) => ({ node, feature })),
+        );
+    }
+
+    static #mediaPrelude(node: AtRule, nodes: Value['nodes']): readonly MediaFeature[] {
+        return Option.match(Option.fromUndefinedOr(node.name.toLowerCase()), {
+            onNone: Array.empty,
+            onSome: (name) => name === 'custom-media'
+                ? Option.toArray(Sheet.customMedia(node)).flatMap(Value.media)
+                : Value.media(name === 'import' ? Array.dropWhile(Value.significant(nodes).slice(1), (part) => Value.isCall('supports')(part) || Value.isCall('layer')(part) || Option.contains(Value.ident(part), 'layer')) : nodes),
+        });
+    }
+
+    static customMedia(atRule: AtRule): Option.Option<CustomMedia> {
+        return Sheet.#customMedia.getOrInsertComputed(Value.parsed(atRule), ({ nodes }) => parsed(parseCustomMediaFromTokens(nodes.flatMap((node) => node.tokens()))));
     }
 
     bySelector(): ReadonlyMap<string, readonly Rule[]> {
@@ -251,7 +256,7 @@ class Sheet extends Data.Class<{
     }
 
     static signature(atRule: AtRule): Option.Option<CustomFunction> {
-        return Sheet.#signatures.getOrInsertComputed(Value.parsed(atRule), ({ source }) => parsed(parseFromTokens(tokenize({ css: source }))));
+        return Sheet.#signatures.getOrInsertComputed(Value.parsed(atRule), ({ nodes }) => parsed(parseFromTokens(nodes.flatMap((node) => node.tokens()))));
     }
 
     static functionScope(atRule: AtRule): ReadonlySet<string> {

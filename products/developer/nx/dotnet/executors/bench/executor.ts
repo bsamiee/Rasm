@@ -70,17 +70,14 @@ const bench = Object.assign(
                 const file = resolve(at, project);
                 return { argv: [file, '--configuration', configuration, '--framework', framework] as const, cwd: dirname(file) };
             };
-            const build = (at: string) =>
-                noBuild
-                    ? Effect.void
-                    : Effect.forEach(
-                          frameworks,
-                          (framework) => {
-                              const { argv, cwd } = command(at, framework);
-                              return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
-                          },
-                          { discard: true },
-                      );
+            const build = (at: string) => Effect.forEach(
+                noBuild ? [] : frameworks,
+                (framework) => {
+                    const { argv, cwd } = command(at, framework);
+                    return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
+                },
+                { discard: true },
+            );
             const round = Effect.fnUntraced(function* (at: string, label: string) {
                 const reports = yield* Effect.forEach(
                     frameworks,
@@ -129,7 +126,6 @@ const bench = Object.assign(
             yield* build(root);
             return yield* paired
                 ? Effect.gen(function* () {
-                      const projects = Record.values(projectGraph.nodes);
                       const linked = Reach(
                           Record.keys(projectGraph.nodes),
                           Record.values(projectGraph.dependencies).flatMap((edges) => edges.map(({ source, target }) => [source, target] as const)),
@@ -145,7 +141,7 @@ const bench = Object.assign(
                       yield* builds.length > 0 && !noBuild
                           ? Effect.gen(function* () {
                                 const config = configuration.toLowerCase();
-                                const owners = new Map(projects.filter(({ data: { targets } }) => targets?.['configure'] !== undefined).map(({ name, data }) => [data.root, name]));
+                                const owners = new Map(Record.values(projectGraph.nodes).flatMap(({ name, data }) => data.targets?.['configure'] === undefined ? [] : [[data.root, name] as const]));
                                 const configures = yield* Effect.forEach(builds, Effect.fnUntraced(function* ({ name, target: { configurations, defaultConfiguration, options } }) {
                                     const raw: unknown = { ...options, ...(configurations?.[config] ?? configurations?.[defaultConfiguration ?? '']) };
                                     const plan = yield* NxWorkspace.decode<typeof NativePlan, unknown>(NativePlan, name)(raw);

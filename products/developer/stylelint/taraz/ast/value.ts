@@ -2,7 +2,7 @@ import { mathFunctionNames } from '@csstools/css-calc';
 import { type ColorData, color, SyntaxFlag } from '@csstools/css-color-parser';
 import { type ComponentValue, type FunctionNode, gatherNodeAncestry, isFunctionNode, isSimpleBlockNode, isTokenNode, isWhiteSpaceOrCommentNode, parseListOfComponentValues, type SimpleBlockNode, sourceIndices, stringify, type TokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIdent, isTokenSemicolon, isTokenWhitespace, type TokenIdent, tokenize, TokenType } from '@csstools/css-tokenizer';
-import { isMediaFeature, isMediaQueryInvalid, type MediaFeature, parseFromTokens } from '@csstools/media-query-list-parser';
+import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
 import { Array, Data, Filter, Option, Predicate, pipe, Record } from 'effect';
 import { type AtRule, Declaration } from 'postcss';
@@ -149,16 +149,19 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [MEDIA]
 
-    static media(node: FunctionNode | SimpleBlockNode): readonly MediaFeature[] {
-        return isFunctionNode(node)
-            ? Option.liftPredicate(Value.#features(node.value.flatMap((part) => part.tokens())), Array.isReadonlyArrayNonEmpty).pipe(
-                  Option.getOrElse(() => Value.#features([[TokenType.OpenParen, '(', node.name[3], node.name[3], undefined], ...node.value.flatMap((part) => part.tokens()), [TokenType.CloseParen, ')', node.endToken[2], node.endToken[3], undefined]])),
-              )
-            : Value.#features(node.tokens());
+    static media(source: FunctionNode | CustomMedia | readonly ComponentValue[]): readonly MediaFeature[] {
+        return isCustomMedia(source)
+            ? Value.#features(source.mediaQueryList ?? [])
+            : pipe(isFunctionNode(source) ? source.value : source, (nodes) => nodes.flatMap((part) => part.tokens()), (tokens) => {
+                  const features = Value.#features(parseFromTokens(tokens));
+                  return features.length === 0 && isFunctionNode(source)
+                      ? Value.#features(parseFromTokens([[TokenType.OpenParen, '(', source.name[3], source.name[3], undefined], ...tokens, [TokenType.CloseParen, ')', source.endToken[2], source.endToken[3], undefined]]))
+                      : features;
+              });
     }
 
-    static #features(tokens: Parameters<typeof parseFromTokens>[0]): readonly MediaFeature[] {
-        return parseFromTokens(tokens).flatMap((query) => (isMediaQueryInvalid(query) ? [] : gatherNodeAncestry(query).keys().filter(isMediaFeature).toArray()));
+    static #features(queries: readonly MediaQuery[]): readonly MediaFeature[] {
+        return queries.flatMap((query) => (isMediaQueryInvalid(query) ? [] : gatherNodeAncestry(query).keys().filter(isMediaFeature).toArray()));
     }
 
     // --- [COLOR]

@@ -169,10 +169,13 @@ const decodeRuns = Effect.fnUntraced(function* (runs: readonly Effect.Success<Re
                 }),
         },
     );
-    yield* Array.match(suites.flatMap((suite) => suite.erroredEntries().map(({ benchmark, message }) => `${suite.suite}/${benchmark}: ${message}`)), {
-        onEmpty: () => Effect.void,
-        onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, 'swift benchmark run')),
-    });
+    yield* Array.match(
+        suites.flatMap((suite) => suite.erroredEntries().map(({ benchmark, message }) => `${suite.suite}/${benchmark}: ${message}`)),
+        {
+            onEmpty: () => Effect.void,
+            onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Swift benchmark run was incomplete', findings }, 'swift benchmark run')),
+        },
+    );
     return suites;
 });
 
@@ -218,7 +221,12 @@ const bench = Object.assign(
             };
             const record = (selected: keyof typeof MODES, folder: string, at = head) =>
                 invoke(selected, [...EXPORT_FLAGS, '--path', folder], at).pipe(
-                    Effect.flatMap((output) => output.pipe(Option.map((lines) => decodeRun({ mode: selected, folder, output: lines })), Effect.transposeOption)),
+                    Effect.flatMap((output) =>
+                        output.pipe(
+                            Option.map((lines) => decodeRun({ mode: selected, folder, output: lines })),
+                            Effect.transposeOption,
+                        ),
+                    ),
                 );
             return yield* Match.value(mode).pipe(
                 Match.when('executable', () =>
@@ -260,7 +268,10 @@ const bench = Object.assign(
                                     const count = Array.max([1, ...previews.map((suite) => opened.required(suite, 'paired'))], Number.Order);
                                     const pairs = [first, ...(yield* Effect.forEach(Array.makeBy(count, (index) => index).slice(1), pair))];
                                     const [baselines, candidates] = yield* Effect.forEach(['previous', 'current'] as const, (side) =>
-                                        decodeRuns(Array.filterMap(pairs, (entry) => Result.fromOption(entry[side], Function.constVoid)), gpu),
+                                        decodeRuns(
+                                            Array.filterMap(pairs, (entry) => Result.fromOption(entry[side], Function.constVoid)),
+                                            gpu,
+                                        ),
                                     );
                                     yield* Effect.forEach(
                                         candidates,
@@ -289,14 +300,7 @@ const bench = Object.assign(
                                     const previews = stored && Array.isReadonlyArrayNonEmpty(first) ? yield* decodeRuns(first, gpu) : [];
                                     const rest = stored
                                         ? yield* Effect.forEach(Array.makeBy(Array.max([1, ...previews.map((suite) => opened.required(suite, 'stored'))], Number.Order), Function.identity).slice(1), counts)
-                                        : [
-                                              Array.getSomes(
-                                                  yield* Effect.forEach(
-                                                      Array.makeBy(rounds, Number.increment),
-                                                      (round) => record('timed', join(folder, `timed-${round}`)),
-                                                  ),
-                                              ),
-                                          ];
+                                        : [Array.getSomes(yield* Effect.forEach(Array.makeBy(rounds, Number.increment), (round) => record('timed', join(folder, `timed-${round}`))))];
                                     const runs = [...first, ...rest.flat()];
                                     yield* Array.isReadonlyArrayNonEmpty(runs)
                                         ? decodeRuns(runs, gpu).pipe(Effect.flatMap((suites) => Effect.forEach(suites, (suite) => Effect.flatMap(suite.suite === project.name ? Effect.succeed(opened) : gate(suite.suite, gpu), (comparison) => comparison.check(suite)), { discard: true })))
