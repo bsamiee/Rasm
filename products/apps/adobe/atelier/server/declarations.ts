@@ -20,10 +20,6 @@ import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Record, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type CatalogError = Effect.Error<typeof readInstalledOmv | ReturnType<typeof readDeclarations | typeof MediaEncoderDeclarations.read | typeof readDocuments>> | Cause.NoSuchElementError;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
@@ -57,25 +53,28 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             }),
         );
         const aftereffects = yield* Effect.cached(readDocuments(AFTEREFFECTS));
-        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof readDeclarations>>, CatalogError>> = { ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))), illustrator, mediaencoder, aftereffects };
+        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof readDeclarations>>, Effect.Error<typeof readInstalledOmv | ReturnType<typeof readDeclarations | typeof MediaEncoderDeclarations.read | typeof readDocuments>> | Cause.NoSuchElementError>> = {
+            ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))),
+            illustrator,
+            mediaencoder,
+            aftereffects,
+        };
         return {
             index: (host: typeof Host.Type) => Effect.map(resolved[host], Struct.get('index')),
             definition: (host: typeof Host.Type, name: string) => Effect.flatMap(resolved[host], (catalog) => catalog.definition(name)),
-            check: Effect.fnUntraced(function* (row: Effect.Success<typeof entries>[number], program: string, line: (at: number) => Option.Option<number>): Effect.fn.Return<void, CatalogError | Cause.IllegalArgumentError> {
-                const host = Option.getOrUndefined(Record.get(PRODUCTS, row.product));
-                if (host === undefined) {
-                    return;
-                }
-                const diagnostics = yield* Effect.flatMap(compiled[host], (loaded) => loaded.check(program));
-                if (!Array.isReadonlyArrayNonEmpty(diagnostics)) {
-                    return;
-                }
-                const [{ index }, { add }] = yield* Effect.all([resolved[host], ToolCall]);
-                const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
-                const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
-                yield* Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true });
-                return yield* new Cause.IllegalArgumentError([`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => diagnostic.text, onSome: (at) => `line ${at}: ${diagnostic.text}` })))].join('\n'));
-            }),
+            check: (row: Effect.Success<typeof entries>[number], program: string, line: (at: number) => Option.Option<number>) =>
+                Option.match(Record.get(PRODUCTS, row.product), {
+                    onNone: () => Effect.void,
+                    onSome: Effect.fnUntraced(function* (host) {
+                        const [diagnostics, { index }, { add }] = yield* Effect.all([Effect.flatMap(compiled[host], (loaded) => loaded.check(program)), resolved[host], ToolCall]);
+                        const named = Array.intersection(Array.dedupe(Array.getSomes(Array.map(diagnostics, Struct.get('declared')))), [...index.classes, ...index.enumerations]);
+                        const linked = [...Array.map(named, (name) => ({ uri: server.uri(`object-model/${host}/${name}`), name: `${host} ${name}` })), { uri: server.uri(`object-model/${host}`), name: `${host} object model` }];
+                        const refusal = new Cause.IllegalArgumentError(
+                            [`${row.name} declarations refused the body before it ran:`, ...Array.map(diagnostics, (diagnostic) => `${diagnostic.line.pipe(Option.flatMap(line), Option.match({ onNone: () => '', onSome: (at) => `line ${at}: ` }))}${diagnostic.text}`)].join('\n'),
+                        );
+                        yield* Array.isReadonlyArrayNonEmpty(diagnostics) ? Effect.forEach(linked, (link) => add(McpSchema.ResourceLink.make({ ...link, mimeType: 'application/json' })), { discard: true }).pipe(Effect.andThen(refusal)) : Effect.void;
+                    }),
+                }),
         } as const;
     }),
 }) {
