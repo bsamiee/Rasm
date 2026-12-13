@@ -74,7 +74,7 @@ public sealed record Viewer<TEntity>(PlotPlane View, Part.Viewport Navigation, S
             (Viewer: this, Ruled: ruled, Culture: culture),
             select: static (_, _) => Option<View>.None,
             pan: static (_, _) => Option<View>.None,
-            measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points<Seq<Vector2>>.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
+            measure: static (held, measure) => Some(new Handles<Seq<Vector2>>(measure.Points, Points.Indexed(Lens.identity<Seq<Vector2>>()), measure.Edited)
                 .Drawn(held.Viewer.View, Seq<View>(new View.Mark(new Figure.Path(measure.Points) { Closed = measure.Closed }) { Role = StyleRole.Crosshair })
                     + (from axis in held.Ruled.ToSeq()
                        from pair in toSeq((measure.Closed ? measure.Points + measure.Points.Head.ToSeq() : measure.Points).AsIterable().Window(2))

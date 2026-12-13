@@ -124,9 +124,9 @@ class Upstream<P = unknown> extends Data.Class<
         readonly annotations?: Context.Context<never>;
         readonly onCall?: Effect.Effect<void, never, McpSchema.McpRequestContext>;
         readonly refresh: Duration.Input;
-    }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | SecureRandom.SecureRandom | McpSchema.Implementation> => {
+    }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | SecureRandom.SecureRandom | Server> => {
         const { peer, key, label, filters = {}, prefix = '', annotations = Context.empty(), onCall, endpoint, presence = Stream.succeed(true), refresh } = options;
-        const connect = Effect.flatMap(Effect.all([endpoint, Server.Implementation]), ([at, implementation]) =>
+        const connect = Effect.flatMap(Effect.all([endpoint, Server]), ([at, { implementation }]) =>
             Effect.forEach(PROTOCOLS, (protocol) => Effect.flip(Effect.all({ client: McpClient.make(implementation), transport: McpClient.Transport, implementation: Effect.succeed(implementation) }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol }))))).pipe(
                 Effect.flip,
                 Effect.mapError((failures) => McpClientError.McpClientError.make({ reason: McpClientError.TransportError.make({ description: `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`, cause: failures }) })),

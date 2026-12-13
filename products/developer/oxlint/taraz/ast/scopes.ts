@@ -7,6 +7,10 @@ type Static = { readonly value: string | number | boolean | null | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const GLOBALS = new Map<string, Static>([
+    ['undefined', { value: undefined }],
+    ['Infinity', { value: Number.POSITIVE_INFINITY }],
+]);
 const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Reference>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -30,16 +34,10 @@ const READERS: Partial<Record<ESTree.Node['type'], (sourceCode: SourceCode, node
     },
     Identifier: (sourceCode, node, seen) => {
         const init = Scopes.initializer(sourceCode, node);
-        return init !== undefined
-            ? evaluate(sourceCode, init, seen)
-            : Scopes.isGlobal(sourceCode, node, 'undefined')
-              ? { value: undefined }
-              : Scopes.isGlobal(sourceCode, node, 'Infinity')
-                ? { value: Number.POSITIVE_INFINITY }
-                : undefined;
+        const global = node.type === 'Identifier' && Scopes.isGlobal(sourceCode, node, node.name) ? GLOBALS.get(node.name) : undefined;
+        return init === undefined ? global : evaluate(sourceCode, init, seen);
     },
-    MemberExpression: (sourceCode, node) =>
-        node.type === 'MemberExpression' && Nodes.key(node) === 'POSITIVE_INFINITY' && Scopes.isGlobal(sourceCode, node.object, 'Number') ? { value: Number.POSITIVE_INFINITY } : undefined,
+    MemberExpression: (sourceCode, node) => (node.type === 'MemberExpression' && Nodes.key(node) === 'POSITIVE_INFINITY' && Scopes.isGlobal(sourceCode, node.object, 'Number') ? { value: Number.POSITIVE_INFINITY } : undefined),
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -58,16 +56,9 @@ const Scopes = {
         const definition = Scopes.definition(Scopes.resolve(sourceCode, node.type === 'MemberExpression' ? node.object : node));
         const specifier = definition?.type === 'ImportBinding' ? definition.node : undefined;
         const declaration = specifier?.parent;
-        const name =
-            node.type === 'MemberExpression'
-                ? specifier?.type === 'ImportNamespaceSpecifier' || specifier?.type === 'ImportDefaultSpecifier'
-                    ? Nodes.key(node)
-                    : undefined
-                : specifier?.type === 'ImportSpecifier' && specifier.importKind !== 'type'
-                  ? specifier.imported.type === 'Identifier'
-                      ? specifier.imported.name
-                      : specifier.imported.value
-                  : undefined;
+        const isModule = specifier?.type === 'ImportNamespaceSpecifier' || specifier?.type === 'ImportDefaultSpecifier';
+        const direct = node.type === 'Identifier' && specifier?.type === 'ImportSpecifier' && specifier.importKind !== 'type' ? specifier.imported : undefined;
+        const name = (isModule && node.type === 'MemberExpression' ? Nodes.key(node) : undefined) ?? (direct?.type === 'Identifier' ? direct.name : direct?.value);
         return declaration?.type === 'ImportDeclaration' && declaration.importKind !== 'type' && name !== undefined ? { source: declaration.source.value, name } : undefined;
     },
     isGlobal: (sourceCode: SourceCode, node: ESTree.Node, name: string): boolean => node.type === 'Identifier' && node.name === name && (Scopes.resolve(sourceCode, node)?.defs.length ?? 0) === 0,

@@ -1,3 +1,4 @@
+use core::future::ready;
 use core::iter;
 use core::num::NonZero;
 use core::pin::pin;
@@ -8,7 +9,7 @@ use dap_types::{
     SetExpressionArguments, SetVariableArguments, Source, SourceArguments, StackFrame, StoppedEventReason, ThreadsArgument, Variable, VariablesArguments, VariablesArgumentsFilter, requests,
 };
 use futures::future::OptionFuture;
-use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use itertools::{Either, Itertools as _};
 use nonempty_collections::NEVec;
 use rasm_mcp::{Call, Row};
@@ -152,7 +153,9 @@ pub(crate) async fn read(session: &Core, Read { of, program: target, .. }: Read)
                         let rows = iter::zip(start.., &resolve_frames).map(|(position, held)| stops::frame_row(position, held, &debuggee.modules));
                         let rows = rows.chain(stops::more_frames(session, end, total.unwrap_or(end), Some(id), Some(selection.index)));
                         Ok::<_, DerangError>(match thread {
-                            Some(Thread::All) => vec![Row::new([format_args!("thread {id}")]).rows(rows)],
+                            Some(Thread::All) => {
+                                vec![Row::new([format_args!("thread {id}")]).rows(rows)]
+                            }
                             Some(Thread::Id(_)) | None => rows.collect(),
                         })
                     });
@@ -273,17 +276,15 @@ pub(crate) async fn evaluate(session: &Core, Evaluate { expression, frame, threa
             (set.value, set.type_, Container { reference: set.variables_reference.unwrap_or_default(), indexed: set.indexed_variables, named: set.named_variables })
         }
         Form::Set { value, reference } => {
-            let holder = match reference {
-                Some(reference) => reference,
-                None => {
-                    let scopes = debuggee.connection.request::<requests::Scopes>(ScopesArguments { frame_id: frame_id.ok_or(DerangError::Thread)? }).await?.scopes;
-                    let holding = stream::iter(scopes.into_iter().filter(|scope| scope.variables_reference > 0).map(Ok)).try_filter_map(async |scope: Scope| {
-                        let (listed, ..) = variables(debuggee, Container::from(&scope), 0, None).await?;
-                        Ok::<_, DerangError>(listed.iter().any(|held| held.name == expression).then_some(scope.variables_reference))
-                    });
-                    pin!(holding).try_next().await?.ok_or_else(|| Fault::Undeclared { wanted: Box::new(Capabilities { supports_set_expression: Some(true), ..Capabilities::default() }) })?
-                }
+            let find = async {
+                let scopes = debuggee.connection.request::<requests::Scopes>(ScopesArguments { frame_id: frame_id.ok_or(DerangError::Thread)? }).await?.scopes;
+                let holding = stream::iter(scopes.into_iter().filter(|scope| scope.variables_reference > 0).map(Ok)).try_filter_map(async |scope: Scope| {
+                    let (listed, ..) = variables(debuggee, Container::from(&scope), 0, None).await?;
+                    Ok::<_, DerangError>(listed.iter().any(|held| held.name == expression).then_some(scope.variables_reference))
+                });
+                pin!(holding).try_next().await?.ok_or_else(|| Fault::Undeclared { wanted: Box::new(Capabilities { supports_set_expression: Some(true), ..Capabilities::default() }) }.into())
             };
+            let holder = reference.map_or_else(|| find.left_future(), |reference| ready(Ok::<_, DerangError>(reference)).right_future()).await?;
             let set = debuggee.connection.request::<requests::SetVariable>(SetVariableArguments { variables_reference: holder, name: expression, value, format: None }).await?;
             (set.value, set.type_, Container { reference: set.variables_reference.unwrap_or_default(), indexed: set.indexed_variables, named: set.named_variables })
         }

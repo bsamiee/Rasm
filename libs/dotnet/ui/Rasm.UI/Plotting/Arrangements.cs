@@ -112,14 +112,16 @@ public static class Arrangements {
                 }).Somes());
         }
 
-        static (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) Shaped(Hierarchy node) {
-            if (node.Members.IsEmpty) return ([(node, Vector2.Zero, None)], [(0f, 0f)]);
-            (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> spots, Seq<(float Left, float Right)> contour) = node.Members.Map(Shaped).Reduce(Joined);
-            Seq<float> roots = spots.Filter(static spot => spot.From.IsNone).Map(static spot => spot.At.X);
-            Vector2 shift = new(-(roots.Head.IfNone(0f) + roots.Last.IfNone(0f)) / 2f, 1f);
-            return ((node, Vector2.Zero, Option<Vector2>.None).Cons(spots.Map(spot => Moved(spot, shift) switch { var moved => (moved.Node, moved.At, moved.From | Some(Vector2.Zero)) })),
-                (Left: 0f, Right: 0f).Cons(contour.Map(depth => (Left: depth.Left + shift.X, Right: depth.Right + shift.X))));
-        }
+        static (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) Shaped(Hierarchy node) =>
+            node.Members.Head.Match(
+                None: () => (Seq((node, Vector2.Zero, Option<Vector2>.None)), Seq((0f, 0f))),
+                Some: first => {
+                    var (spots, contour) = node.Members.Tail.Fold(Shaped(first), static (held, branch) => Joined(held, Shaped(branch)));
+                    Seq<float> roots = spots.Choose(static spot => spot.From.IsNone ? Some(spot.At.X) : None);
+                    Vector2 shift = new(-(roots.Head.IfNone(0f) + roots.Last.IfNone(0f)) / 2f, 1f);
+                    return ((node, Vector2.Zero, Option<Vector2>.None).Cons(spots.Map(spot => Moved(spot, shift) switch { var moved => (moved.Node, moved.At, moved.From | Some(Vector2.Zero)) })),
+                        (Left: 0f, Right: 0f).Cons(contour.Map(depth => (Left: depth.Left + shift.X, Right: depth.Right + shift.X))));
+                });
     }
 
     private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Seq<Hierarchy> items, SKRect rect) =>
@@ -146,13 +148,11 @@ public static class Arrangements {
     private const int Relaxations = 6;
 
     public static Fin<Network> Sankey(PlotFrame frame, Seq<Flow> flows, Fraction width, Fraction gap) {
-        if (flows.IsEmpty) return new Network([], []);
-        Seq<Key> keys = toSeq(flows.Bind(static flow => Seq(flow.Source, flow.Target)).Distinct());
-        BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph = new();
-        graph.AddVerticesAndEdgeRange(flows.Map(static flow => new TaggedEdge<Key, Flow>(flow.Source, flow.Target, flow)));
+        BidirectionalGraph<Key, TaggedEdge<Key, Flow>> graph = flows.Map(static flow => new TaggedEdge<Key, Flow>(flow.Source, flow.Target, flow)).ToBidirectionalGraph<Key, TaggedEdge<Key, Flow>>(allowParallelEdges: true);
+        Seq<Key> keys = toSeq(graph.Vertices);
         Seq<Flow> Outgoing(Key key) => toSeq(graph.OutEdges(key)).Map(static edge => edge.Tag);
         Seq<Flow> Incoming(Key key) => toSeq(graph.InEdges(key)).Map(static edge => edge.Tag);
-        return (Fault.Unless(graph.IsDirectedAcyclicGraph(), UIReason.Order, flows.Count), Fault.Unless(toHashSet(flows.Map(static flow => flow.Key)).Count == flows.Count, UIReason.Repeated, flows.Count))
+        return keys.IsEmpty ? new Network([], []) : (Fault.Unless(graph.IsDirectedAcyclicGraph(), UIReason.Order, flows.Count), Fault.Unless(toHashSet(flows.Map(static flow => flow.Key)).Count == flows.Count, UIReason.Repeated, flows.Count))
             .Apply(static (_, _) => unit).As().Map(_ => {
                 SKRect box = frame.Box;
                 HashMap<Key, int> depths = toSeq(graph.SourceFirstBidirectionalTopologicalSort()).Fold(HashMap<Key, int>(), (ranks, vertex) =>
@@ -313,7 +313,9 @@ public static class Arrangements {
         RBush<Indexed> tree = new();
         HashMap<int, float> offsets = toSeq(placed.Map(static (at, index) => (At: at, Index: index)).OrderBy(static held => held.At)).Fold(HashMap<int, float>(), (held, point) => {
             Seq<(float Offset, float Clear)> near = toSeq(tree.Search(new(point.At - reach, double.NegativeInfinity, point.At + reach, double.PositiveInfinity)))
-                .Map(other => (Offset: held[other.Index], Clear: MathF.Sqrt((reach * reach) - ((placed[other.Index] - point.At) * (placed[other.Index] - point.At)))))
+                .Map(other => ((float)other.Envelope.MinX - point.At) switch {
+                    var delta => (Offset: (float)other.Envelope.MinY, Clear: MathF.Sqrt((reach * reach) - (delta * delta))),
+                })
                 .Filter(static other => float.IsFinite(other.Clear));
             float offset = toSeq(Seq(0f) + near.Bind(static other => Seq(other.Offset + other.Clear, other.Offset - other.Clear)))
                 .Filter(candidate => near.ForAll(other => MathF.Abs(candidate - other.Offset) >= other.Clear - (Slack * reach)))

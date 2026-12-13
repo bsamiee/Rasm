@@ -244,7 +244,10 @@ testRule({
     accept: [
         { description: 'matches either arm of a declared CSS type', code: '@function --ink(--tone type(<color> | <percentage>)) returns <color> { result: currentColor; } .a { color: --ink(40%); }' },
         { description: 'uses a possible conditional definition with a different argument type', code: '@function --adapt(--arg <length>) { result: var(--arg); } @media (width > 0px) { @function --adapt(--arg <color>) { result: var(--arg); } } .a { width: --adapt(4px); color: --adapt(red); }' },
-        { description: 'leaves runtime substitution and CSS-wide values unresolved', code: String.raw`@function --size(--default <length>: inherit) returns <length> { result: if(media(width > 0px): var(--default); else: 0px); } :root { --wide: 10px; } .a { width: --size(v\61 r(--wide)); height: --size(attr(data-height type(<length>))); }` },
+        {
+            description: 'leaves runtime substitution and CSS-wide values unresolved',
+            code: String.raw`@function --size(--default <length>: inherit) returns <length> { result: if(media(width > 0px): var(--default); else: 0px); } :root { --wide: 10px; } .a { width: --size(v\61 r(--wide)); height: --size(attr(data-height type(<length>))); }`,
+        },
     ],
     reject: [
         {
@@ -257,12 +260,22 @@ testRule({
             endColumn: 37,
         },
         {
-            description: 'rejects a valid color followed by extra tokens and a wrong typed result',
-            code: ['@function --paint(--ink <color>) returns <length> { result: red; }', '.a { padding: --paint(red blue); }'].join('\n'),
-            warnings: [
-                { message: `Result of "--paint()" does not match "<length>" (${RULE_NAME})`, line: 1, column: 61, endLine: 1, endColumn: 64 },
-                { message: `Argument "--ink" in "--paint()" does not match "<color>" (${RULE_NAME})`, line: 2, column: 15, endLine: 2, endColumn: 32 },
-            ],
+            description: 'rejects extra tokens after an otherwise valid argument',
+            code: ['@function --paint(--ink <color>) returns <color> { result: blue; }', '.a { color: --paint(red blue); }'].join('\n'),
+            message: `Argument "--ink" in "--paint()" does not match "<color>" (${RULE_NAME})`,
+            line: 2,
+            column: 21,
+            endLine: 2,
+            endColumn: 29,
+        },
+        {
+            description: 'rejects a concrete color result under a length contract',
+            code: '@function --paint(--ink <color>) returns <length> { result: rgb(0 0 0); } .a { padding: --paint(red); }',
+            message: `Result of "--paint()" does not match "<length>" (${RULE_NAME})`,
+            line: 1,
+            column: 61,
+            endLine: 1,
+            endColumn: 71,
         },
     ],
 });

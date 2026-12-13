@@ -6,21 +6,20 @@ import type { Component, View } from 'effect/ui';
 import { type BrowserHost, HtmlServer } from 'effect/ui/html';
 import { HostingError } from '#/errors';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type TemplateSource =
-    | ((path: string) => Effect.Effect<string, HostingError>)
-    | { readonly fetch: (request: Request) => Promise<Response> }
-    | { readonly root: string; readonly fileSystem: Pick<FileSystem.FileSystem, 'readFileString'>; readonly path: Pick<Path.Path, 'resolve' | 'resolveWithin'> };
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const encodePolicy = Schema.encodeEffect(CacheControl);
 
 class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/renderer', {
     make: Effect.fnUntraced(function* (
-        source: TemplateSource,
-        { cache = true, budget = Duration.millis(500), noncePlaceholder, responses = ResponsePolicy.make({}), cacheControl }: {
+        source: ((path: string) => Effect.Effect<string, HostingError>) | { readonly fetch: (request: Request) => Promise<Response> } | { readonly root: string; readonly fileSystem: Pick<FileSystem.FileSystem, 'readFileString'>; readonly path: Pick<Path.Path, 'resolve' | 'resolveWithin'> },
+        {
+            cache = true,
+            budget = Duration.millis(500),
+            noncePlaceholder,
+            responses = ResponsePolicy.make({}),
+            cacheControl,
+        }: {
             readonly cache?: boolean | undefined;
             readonly budget?: Duration.Input | undefined;
             readonly noncePlaceholder?: string | undefined;
@@ -30,8 +29,9 @@ class Renderer extends Context.Service<Renderer>()('@rasm/web-hosting/html/rende
     ) {
         const readTemplate = Match.value(source).pipe(
             Match.when(Predicate.isFunction, (read) => read),
-            Match.when(Predicate.hasProperty('fetch'), (assets) =>
-                (path: string) =>
+            Match.when(
+                Predicate.hasProperty('fetch'),
+                (assets) => (path: string) =>
                     Effect.tryPromise({ try: (signal: AbortSignal) => assets.fetch(new Request(new URL(path, 'http://localhost'), { signal })), catch: HostingError.from({ _tag: 'Unavailable' }, path) }).pipe(
                         Effect.filterOrElse(
                             ({ ok }) => ok,

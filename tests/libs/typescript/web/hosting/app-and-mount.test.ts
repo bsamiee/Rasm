@@ -12,7 +12,7 @@ import { FetchHttpClient, HttpRouter, HttpServer, HttpServerResponse } from 'eff
 const makeMount = Mount.make(() =>
     Effect.succeed({
         runtime: { sqlite: () => Effect.die('Unexpected SQLite binding'), bucket: () => Effect.die('Unexpected bucket binding'), postgres: () => Effect.die('Unexpected Postgres binding') },
-        services: Layer.merge(Layer.effect(Renderer, Renderer.make(() => Effect.die('Unexpected template request'))), FetchHttpClient.layer),
+        services: Renderer.make(() => Effect.die('Unexpected template request')).pipe(Layer.effect(Renderer), Layer.merge(FetchHttpClient.layer)),
         router: HttpRouter.middleware<{ provides: Mount }>()((effect) => Effect.provideService(effect, Mount, { waitUntil: () => Effect.void }), { global: true }),
     }),
 );

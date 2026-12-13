@@ -77,8 +77,8 @@ public sealed partial class Stacking {
         from layers in series.Traverse(static plotted => plotted.Figure.SwitchPartially<Key, Fin<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)>>(
             plotted.Key,
             @default: static (key, _) => Fault.Of(UIReason.Range, key),
-            curve: static (_, curve) => Pure((curve.Domain, curve.Samples.Values, fun((Samples lower, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(lower)) })))),
-            bars: static (_, bars) => Pure((bars.Domain, bars.Values.Values, fun((Samples lower, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(lower) })))))).As()
+            curve: static (_, curve) => Pure((curve.Domain, curve.Samples.Values, fun((Samples baseline, Samples upper) => (Figure)(curve with { Samples = upper, Fill = curve.Fill.Map(_ => (Floor)new Floor.Lower(baseline)) })))),
+            bars: static (_, bars) => Pure((bars.Domain, bars.Values.Values, fun((Samples baseline, Samples upper) => (Figure)(bars with { Values = upper, Floor = new Floor.Lower(baseline) })))))).As()
         from aligned in Fault.Unless(layers.ForAll(layer => layer.Domain == layers[0].Domain && layer.Values.Length == layers[0].Values.Length), UIReason.Range, layers.Map(static layer => (layer.Domain, layer.Values.Length)))
         let values = layers.Map(static layer => layer.Values)
         let bounds = transform(values.Scan(new float[values.Head.Map(static held => held.Length).IfNone(0)], static (sum, held) => Combined(sum, held.Span, TensorPrimitives.Add)).Strict())
@@ -116,7 +116,7 @@ public sealed record ColorAxis(Axis Axis, ColorRamp Ramp) {
 
 public sealed record Brush(PlotPlane Value, Func<Edit<PlotPlane>, IO<Unit>> Edited) {
     internal View Drawn(PlotPlane plane) =>
-        new Handles<PlotPlane>(Value, Points<PlotPlane>.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
+        new Handles<PlotPlane>(Value, Points.Fixed(Value.Dimensions.Bind(held => Seq(End(plane, held.Along, start: true), End(plane, held.Along, start: false)))) with {
             Placed = (brush, at, _) =>
                 from banded in brush.Dimensions.Fold(Some(brush), (held, free) =>
                     from current in held
@@ -205,7 +205,7 @@ public abstract partial record Legend {
             }
         }
 
-        private static Points<AxisRange> Filter { get; } = Points<AxisRange>.Fixed([
+        private static Points<AxisRange> Filter { get; } = Points.Fixed([
             Lens<AxisRange, Vector2>.New(static range => new Vector2(range.From, 0.5f), static to => range => AxisRange.Validated(to.X, range.To).ToOption().IfNone(range)),
             Lens<AxisRange, Vector2>.New(static range => new Vector2(range.To, 0.5f), static to => range => AxisRange.Validated(range.From, to.X).ToOption().IfNone(range)),
         ]);

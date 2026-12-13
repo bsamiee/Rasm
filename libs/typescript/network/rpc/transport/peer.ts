@@ -277,7 +277,7 @@ const Peer = {
             Match.when(Schedule.isSchedule, (schedule) => ({ refusal: Schedule.toStep(schedule), label: 'per schedule' })),
             Match.orElse((input) => {
                 const duration = Duration.fromInputUnsafe(input);
-                return { refusal: Schedule.toStep(Schedule.spaced(duration)), label: `in ${Duration.format(duration)}` };
+                return { refusal: duration.pipe(Schedule.spaced, Schedule.toStep), label: `in ${Duration.format(duration)}` };
             }),
         );
         const run = Effect.fnUntraced(
@@ -293,7 +293,7 @@ const Peer = {
                                     Option.filter(Socket.isSocketError),
                                     Option.filter(({ reason }) => reason._tag === 'SocketOpenError'),
                                     Option.match({
-                                        onNone: () => Effect.as(Ref.set(current, Option.none()), [undefined, Duration.zero] satisfies [unknown, Duration.Duration]),
+                                        onNone: () => current.pipe(Ref.set(Option.none()), Effect.as([undefined, Duration.zero] satisfies [unknown, Duration.Duration])),
                                         onSome: (open) =>
                                             current.pipe(
                                                 Ref.get,

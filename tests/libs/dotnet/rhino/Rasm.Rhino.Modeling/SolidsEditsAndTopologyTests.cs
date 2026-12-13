@@ -57,7 +57,7 @@ public sealed class SolidsEditsAndTopologyTests {
             new TopologyFace.Trimmed(0, Reversed: false,
                 IterableNE.create((BrepLoopType.Outer, IterableNE.create<TopologyTrim>(new TopologyTrim.Along(0, Rev3d: false, trim, None))))),
         ]);
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(SolidAssembly.Build(input));
+        Fault<RhinoReason> fault = await SolidAssembly.Build(input).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(0)), (fault.Reason, fault.Index));
     }
 
@@ -69,7 +69,7 @@ public sealed class SolidsEditsAndTopologyTests {
             new TopologyFace.Trimmed(0, Reversed: false,
                 IterableNE.create((BrepLoopType.Outer, IterableNE.create<TopologyTrim>(new TopologyTrim.Singular(0, trim, IsoStatus.South))))),
         ]);
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(SolidAssembly.Build(input));
+        Fault<RhinoReason> fault = await SolidAssembly.Build(input).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(0)), (fault.Reason, fault.Index));
     }
 
@@ -81,7 +81,7 @@ public sealed class SolidsEditsAndTopologyTests {
             new TopologyFace.Trimmed(0, Reversed: false,
                 IterableNE.create((BrepLoopType.Outer, IterableNE.create<TopologyTrim>(new TopologyTrim.Along(0, Rev3d: false, curve, Some(IsoStatus.South)))))),
         ]);
-        Assert.Equal(Some(RhinoReason.Invalid), (await Expect<Fault<RhinoReason>>.FailAsync(SolidAssembly.Build(input))).Reason);
+        Assert.Equal(Some(RhinoReason.Invalid), (await SolidAssembly.Build(input).FailAsync<Fault<RhinoReason>>()).Reason);
     }
 
     // --- [EXTRUSIONS]
@@ -124,7 +124,7 @@ public sealed class SolidsEditsAndTopologyTests {
     public async Task RemovingAnOuterLoopFailsAsMismatchedAtTheRequestedLoop() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
         int outer = box.Loops.First(static loop => loop.LoopType is BrepLoopType.Outer).LoopIndex;
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(SolidEdits.RemoveHoles(ModelGrid.Model, [outer]).Run(box));
+        Fault<RhinoReason> fault = await SolidEdits.RemoveHoles(ModelGrid.Model, [outer]).Run(box).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Mismatched), Some(0)), (fault.Reason, fault.Index));
         Assert.Equal(192d, box.GetVolume(), 208d * ModelGrid.Model.Absolute);
     }
@@ -170,7 +170,7 @@ public sealed class SolidsEditsAndTopologyTests {
     public async Task ConnectRejectsAnEdgeOutsideEitherFaceBrep(int firstEdge, int secondEdge) {
         using Brep first = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(4, 0, 0), new Point3d(4, 3, 0), new Point3d(0, 3, 0), ModelGrid.Model.Absolute);
         using Brep second = Brep.CreateFromCornerPoints(new Point3d(6, 0, 0), new Point3d(6, 3, 0), new Point3d(6, 3, 4), new Point3d(6, 0, 4), ModelGrid.Model.Absolute);
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(SolidTopology.ExtendBrepFacesToConnect(ModelGrid.Model, first.Faces[0], second.Faces[0], new ConnectAt.Edges(firstEdge, secondEdge)));
+        Fault<RhinoReason> fault = await SolidTopology.ExtendBrepFacesToConnect(ModelGrid.Model, first.Faces[0], second.Faces[0], new ConnectAt.Edges(firstEdge, secondEdge)).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(0)), (fault.Reason, fault.Index));
     }
 

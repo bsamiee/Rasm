@@ -36,6 +36,7 @@ export default serve(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
                     ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id, 'webhook.attempt': attempts }), Effect.withSpan('tailscale delivery')),
                 )
                 .pipe(Effect.timeoutOption(IDLE), Effect.repeat({ while: Option.isSome }));
+            yield* Mount.schedule('drain', drain);
             return yield* Receiver.mount(Tailscale, {
                 path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path,
                 secrets: [TAILSCALE_WEBHOOK_SECRET],

@@ -71,7 +71,7 @@ class WebCapture extends Context.Service<WebCapture>()('@rasm/pdf/conversion/web
                     }, Effect.scoped),
                 });
             }, Effect.scoped),
-        };
+        } as const;
     }),
 }) {
     static readonly Source = Source;

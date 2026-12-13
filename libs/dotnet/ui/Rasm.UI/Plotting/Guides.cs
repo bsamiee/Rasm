@@ -24,7 +24,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     private static readonly Key s_labels = new Key.Named("guides");
     private static readonly View s_container = new View.Box();
 
-    internal static Gutter Empty { get; } = new(Vector2.Zero, Vector2.Zero);
+    internal static Gutter Zero { get; } = new(Vector2.Zero, Vector2.Zero);
 
     private static Gutter Outside(SKRect data, SKRect reach) =>
         new(Vector2.Max(Vector2.Zero, (Vector2)data.Location - (Vector2)reach.Location), Vector2.Max(Vector2.Zero, new Vector2(reach.Right - data.Right, reach.Bottom - data.Bottom)));

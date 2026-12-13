@@ -84,7 +84,7 @@ public sealed class MeshesAndPolyhedraTests {
         double tolerance = ModelGrid.Model.Absolute;
         Hull cube = CubeHull(4d * tolerance, new Point3d(-4d * tolerance, 0, 0));
         Point3d centre = new(-factor * tolerance, 0, 0);
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(cube.Poles(centre, tolerance));
+        Fault<RhinoReason> fault = cube.Poles(centre, tolerance).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -113,7 +113,7 @@ public sealed class MeshesAndPolyhedraTests {
     [Fact]
     public void CollinearFacetCannotDefineAPolarPlane() {
         Hull hull = Hull.Validated([new(0, 0, 0), new(2, 0, 0), new(6, 0, 0)], [Seq(0, 1, 2)]).ThrowIfFail();
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(hull.Poles(Point3d.Origin, ModelGrid.Model.Absolute));
+        Fault<RhinoReason> fault = hull.Poles(Point3d.Origin, ModelGrid.Model.Absolute).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Invalid), Some(0)), (fault.Reason, fault.Index));
     }
 
@@ -122,7 +122,7 @@ public sealed class MeshesAndPolyhedraTests {
     [InlineData(3)]
     public void HullRejectsFacetNamingAVertexOutsidePointTable(int index) =>
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)),
-            Expect<Fault<RhinoReason>>.Failed(Hull.Validated([new(0, 0, 0), new(2, 0, 0), new(0, 3, 0)], [Seq(0, 1, 2), Seq(0, 1, index)])) switch {
+            Hull.Validated([new(0, 0, 0), new(2, 0, 0), new(0, 3, 0)], [Seq(0, 1, 2), Seq(0, 1, index)]).Failed<Fault<RhinoReason>>() switch {
                 var fault => (fault.Reason, fault.Index),
             });
 
@@ -131,7 +131,7 @@ public sealed class MeshesAndPolyhedraTests {
     [Fact]
     public void OpenPatchOutlineIsInvalidEvenWithNoHoles() {
         PatchOuter outline = new PatchOuter.Outline([new(0, 0, 0), new(4, 0, 0), new(4, 3, 0), new(0, 3, 0)], None);
-        Assert.Equal(Some(RhinoReason.Invalid), Expect<Fault<RhinoReason>>.Failed(PatchBoundary.Validated(outline, [])).Reason);
+        Assert.Equal(Some(RhinoReason.Invalid), PatchBoundary.Validated(outline, []).Failed<Fault<RhinoReason>>().Reason);
     }
 
     [Fact]
@@ -139,7 +139,7 @@ public sealed class MeshesAndPolyhedraTests {
         using PolylineCurve closed = new([new Point3d(1, 1, 0), new Point3d(2, 1, 0), new Point3d(2, 2, 0), new Point3d(1, 1, 0)]);
         using LineCurve open = new(new Point3d(3, 1, 0), new Point3d(4, 1, 0));
         PatchOuter outline = new PatchOuter.Outline([new(0, 0, 0), new(6, 0, 0), new(6, 4, 0), new(0, 4, 0), new(0, 0, 0)], None);
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(PatchBoundary.Validated(outline, [closed, open]));
+        Fault<RhinoReason> fault = PatchBoundary.Validated(outline, [closed, open]).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Invalid), Some(1)), (fault.Reason, fault.Index));
         Assert.True(PatchBoundary.Validated(outline, [closed]).IsSucc);
     }
@@ -150,7 +150,7 @@ public sealed class MeshesAndPolyhedraTests {
     public async Task FacePatchRefusesComponentsThatAreNotVertices(ComponentIndexType kind, int index) {
         using Mesh sheet = Sheet();
         FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 0), new(kind, index), new(ComponentIndexType.MeshVertex, 3));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(patch.Patch.Run(sheet));
+        Fault<RhinoReason> fault = await patch.Patch.Run(sheet).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Mismatched), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -160,7 +160,7 @@ public sealed class MeshesAndPolyhedraTests {
     public async Task FacePatchRefusesAnOutOfRangeVertex(int index) {
         using Mesh sheet = Sheet();
         FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 0), new(ComponentIndexType.MeshVertex, 2), new(ComponentIndexType.MeshVertex, index));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(patch.Patch.Run(sheet));
+        Fault<RhinoReason> fault = await patch.Patch.Run(sheet).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(2)), (fault.Reason, fault.Index));
     }
 

@@ -445,7 +445,17 @@ const Switcher = {
                 };
             }),
         );
-        const layers = Layer.mergeAll(SendOut.toLayer(VaraqPort.use(({ send }) => Effect.succeed(({ payload }) => send(payload)))).pipe(Layer.provideMerge(portLayer)), ResolveKey.toLayer(Effect.map(KeyboardSession.layout(), ({ character }) => ({ code }) => character(code))));
+        const layers = Layer.mergeAll(
+            SendOut.toLayer(VaraqPort.use(({ send }) => Effect.succeed(({ payload }) => send(payload)))).pipe(Layer.provideMerge(portLayer)),
+            ResolveKey.toLayer(
+                Effect.map(
+                    KeyboardSession.layout(),
+                    ({ character }) =>
+                        ({ code }) =>
+                            character(code),
+                ),
+            ),
+        );
         Effect.runFork(BrowserHost.mount(VaraqSwitcher, { mode, rtl: document.documentElement.matches(':dir(rtl)') }, document.getElementById('root') ?? document.body, { head: false }).pipe(Layer.provide(layers), Layer.launch, Effect.ignoreCause({ log: 'Warn' })));
     },
 } as const;

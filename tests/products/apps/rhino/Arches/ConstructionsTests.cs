@@ -65,8 +65,8 @@ public sealed class ConstructionsTests {
 
     [Fact]
     public void UnsupportedCrownAndLobeCountHaveDistinctFailures() {
-        Assert.Equal(ArchReason.CrownOutside, Expect<Fault<ArchReason>>.Failed(ArchChoice.Validated(Arch.Semicircular, ArchCrown.Pointed, 1)).Reason);
-        Assert.Equal(ArchReason.LobesOutside, Expect<Fault<ArchReason>>.Failed(ArchChoice.Validated(Arch.Multifoil, ArchCrown.Rounded, 8)).Reason);
+        Assert.Equal(ArchReason.CrownOutside, ArchChoice.Validated(Arch.Semicircular, ArchCrown.Pointed, 1).Failed<Fault<ArchReason>>().Reason);
+        Assert.Equal(ArchReason.LobesOutside, ArchChoice.Validated(Arch.Multifoil, ArchCrown.Rounded, 8).Failed<Fault<ArchReason>>().Reason);
     }
 
     // --- [OFFSETS]
@@ -96,5 +96,5 @@ public sealed class ConstructionsTests {
     [InlineData(0.5)]
     [InlineData(0.501)]
     public void ConcaveOffsetAtOrBeyondItsRadiusFailsAsRingThick(double distance) =>
-        Assert.Equal(ArchReason.RingThick, Expect<Fault<ArchReason>>.Failed(ArchArc.Offset([new(new(-0.5, 0.5), new(-0.5, 0d), Math.PI / 2d)], distance)).Reason);
+        Assert.Equal(ArchReason.RingThick, ArchArc.Offset([new(new(-0.5, 0.5), new(-0.5, 0d), Math.PI / 2d)], distance).Failed<Fault<ArchReason>>().Reason);
 }

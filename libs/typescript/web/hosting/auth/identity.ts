@@ -15,7 +15,6 @@ import { HostingError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type User = typeof CurrentUser.User.Type;
 type State = typeof Session.State.Type;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -173,8 +172,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             }),
         ),
     ).pipe(Effect.withSpan('Identity.session'));
-    static readonly requireSignedIn: Effect.Effect<User, HttpApiError.Unauthorized | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.user.pipe(Effect.flatMap((current) => Effect.fromOption(current, () => HttpApiError.Unauthorized.make())));
-    static readonly requireAllowed: Effect.Effect<User, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
+    static readonly requireSignedIn: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.user.pipe(Effect.flatMap((current) => Effect.fromOption(current, () => HttpApiError.Unauthorized.make())));
+    static readonly requireAllowed: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ read, allowed }) =>
         read.pipe(
             Effect.flatMap((current) => Effect.fromOption(current, () => HttpApiError.Unauthorized.make())),
             Effect.filterOrFail(
@@ -186,7 +185,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
     // --- [MIDDLEWARE]
 
-    static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<User, E, Identity | HttpServerRequest.HttpServerRequest>) =>
+    static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<typeof CurrentUser.Service, E, Identity | HttpServerRequest.HttpServerRequest>) =>
         Identity.useSync((identity) => {
             const resolve = origins.checkCrossOrigin().pipe(
                 Effect.catchTag('HttpSecurityError', () => HttpApiError.Forbidden.make()),
@@ -212,7 +211,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isAllowed = (allowed: ReadonlySet<string>, user: User): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
+const isAllowed = (allowed: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowed.has(String.toLowerCase(value)));
 const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
     Effect.option,
@@ -227,7 +226,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
         ),
     ),
 );
-const normalizeUser = (raw: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<User> =>
+const normalizeUser = (raw: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<typeof CurrentUser.Service> =>
     Array.findFirst([raw.id, raw.sub, raw.common_name], isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(raw.email), name: nonEmpty(raw.name) })));
 const SignInPage = Html.component({
     name: 'SignInPage',
@@ -256,8 +255,8 @@ const SignInPage = Html.component({
             h.button.attr('type', 'submit').children('Sign in'),
         ),
 });
-const noUser = Function.constant<Effect.Effect<Option.Option<User>>>(Effect.succeedNone);
-const resolveUser = (read: Effect.Effect<Option.Option<User>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
+const noUser = Function.constant<Effect.Effect<Option.Option<typeof CurrentUser.Service>>>(Effect.succeedNone);
+const resolveUser = (read: Effect.Effect<Option.Option<typeof CurrentUser.Service>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
     read.pipe(
         Effect.catchTag(['NoSuchElementError', 'SchemaError'], noUser),
         Effect.catchReasons('JoseError', {

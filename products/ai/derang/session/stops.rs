@@ -210,8 +210,9 @@ pub(crate) async fn snapshot(session: &Core) -> Vec<Row> {
                     };
                     let runs = frames.iter().enumerate().take(end).skip(start).chunk_by(|(index, located)| *index != focus && (*index >= SHOWN_FRAMES || located.class == FrameClass::Collapsed));
                     let window = runs.into_iter().flat_map(|(collapsed, run)| match (collapsed, run.collect_vec().as_slice()) {
-                        (true, [(first, earliest), .., (last, latest)]) =>
-                            vec![Row::new([format_args!("frames {first}-{last}")]).value(format_args!("{} to {}", earliest.frame.name, latest.frame.name))],
+                        (true, [(first, earliest), .., (last, latest)]) => {
+                            vec![Row::new([format_args!("frames {first}-{last}")]).value(format_args!("{} to {}", earliest.frame.name, latest.frame.name))]
+                        }
                         (_, listed) => listed.iter().map(|(index, located)| frame_row(index.saturating_cast(), located, &debuggee.modules).rows(nested(*index, located.frame.line))).collect(),
                     });
                     let more = more_frames(session, end.saturating_cast(), known, thread, Some(program)).filter(|_| before.is_none());

@@ -114,6 +114,8 @@ public abstract partial record ImageFile {
 
         private Seq<ChannelBuffer> Buffers(ExrLayer<PixelFrame> layer) {
             OutputDepth depth = layer.Channels.Color ? Depth : OutputDepth.Float32;
+            string prefix = layer.Name.Match(Some: static name => name + ".", None: static () => "");
+            PixelType storage = depth.Bits is 16 ? PixelType.Half : PixelType.Float;
             int count = layer.Pixels.Size.Width * layer.Pixels.Size.Height;
             using SpanOwner<Vector4> associated = SpanOwner<Vector4>.Allocate(layer.Channels.Color ? count : 0);
             using SpanOwner<float> plane = SpanOwner<float>.Allocate(count);
@@ -125,10 +127,7 @@ public abstract partial record ImageFile {
             for (int component = 0; component < buffers.Length; component++) {
                 samples.GetColumn(component).CopyTo(plane.Span);
                 depth.Encode(plane.Span, encoded.Span);
-                buffers[component] = new ChannelBuffer(
-                    layer.Name.Map(named => $"{named}.{layer.Channels.Names[component]}").IfNone(layer.Channels.Names[component]),
-                    depth.Bits is 16 ? PixelType.Half : PixelType.Float,
-                    encoded.Span);
+                buffers[component] = new ChannelBuffer(prefix + layer.Channels.Names[component], storage, encoded.Span);
             }
             return toSeq(buffers);
         }
@@ -213,6 +212,7 @@ public abstract partial record ImageFile {
             .As()
         let origin = new Point(part.Header.DataWindow.MinX - part.Header.DisplayWindow.MinX, part.Header.DataWindow.MinY - part.Header.DisplayWindow.MinY)
         let placed = Rectangle.Intersect(new Rectangle(origin, new Size(samples.Width, samples.Height)), new Rectangle(0, 0, header.Extent.Width, header.Extent.Height))
+        let unassociate = header.Layout.Associated && interop != InteropData
         select new PixelFrame(Point.Empty, header.Extent, header.Extent, block => {
             Span2D<Vector4> canvas = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(header.Extent.Height, header.Extent.Width);
             canvas.Clear();
@@ -222,9 +222,10 @@ public abstract partial record ImageFile {
                     .Slice((((y - origin.Y) * samples.Width) + (placed.Left - origin.X)) * samples.Channels, placed.Width * samples.Channels)
                     .AsSpan2D(placed.Width, samples.Channels);
                 line.Fill(Vector4.UnitW);
+                Span2D<float> target = MemoryMarshal.Cast<Vector4, float>(line).AsSpan2D(placed.Width, 4);
                 foreach ((int component, int channel) in header.Layout.Rows)
-                    source.GetColumn(channel).CopyTo(MemoryMarshal.Cast<Vector4, float>(line).AsSpan2D(placed.Width, 4).GetColumn(component));
-                if (header.Layout.Associated && interop != InteropData)
+                    source.GetColumn(channel).CopyTo(target.GetColumn(component));
+                if (unassociate)
                     Unassociated(line);
             }
         });

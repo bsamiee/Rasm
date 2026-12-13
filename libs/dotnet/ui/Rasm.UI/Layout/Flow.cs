@@ -257,7 +257,7 @@ internal static partial class Layouts {
             overlay: static (held, _) => Shown(held.Layout, Overlaid(held)),
             choice: static (held, choice) => Chosen(held, choice),
             scroll: static (held, scroll) => Scrolled(held, scroll),
-            plot: static (held, plot) => Gutter.Empty.Plot(held, plot));
+            plot: static (held, plot) => Gutter.Zero.Plot(held, plot));
 
     private static LayoutNode Flexed(AvailableSpace available, View.Flex flex) {
         Seq<(LayoutNode Child, int Line)> placed = ((flex.Wraps, available.Along == flex.Axis, flex.Axis == PhysicalAxis.Vertical) switch {

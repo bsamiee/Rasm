@@ -103,18 +103,20 @@ const KeyboardSession = {
             Effect.andThen(Clock.currentTimeMillis),
             Effect.map((at) => Event.cases.ArmElapsed.make({ at })),
         ),
-    layout: Effect.fnUntraced(function* (source: ReadonlyMap<string, string> | Keyboard = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) {
-        const map = 'getLayoutMap' in source
-            ? yield* Effect.gen(function* () {
-                const read = Effect.tryPromise(() => source.getLayoutMap()).pipe(Effect.orElseSucceed(() => ASCII_LAYOUT));
-                const cached = yield* Ref.make(yield* read);
-                yield* Stream.fromEventListener(source, 'layoutchange').pipe(Stream.runForEach(() => Effect.flatMap(read, (next) => Ref.set(cached, next))), Effect.forkScoped);
-                yield* Effect.yieldNow;
-                return Ref.get(cached);
-            })
-            : Effect.succeed(source);
-        return { map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) };
-    }),
+    layout: (source: ReadonlyMap<string, string> | (Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> }) = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) =>
+        ('getLayoutMap' in source
+            ? Effect.gen(function* () {
+                  const read = Effect.promise(() => Promise.try(() => source.getLayoutMap()).catch(() => ASCII_LAYOUT));
+                  const cached = yield* Ref.make(yield* read);
+                  yield* Stream.fromEventListener(source, 'layoutchange').pipe(
+                      Stream.runForEach(() => Effect.flatMap(read, (next) => Ref.set(cached, next))),
+                      Effect.forkScoped,
+                  );
+                  yield* Effect.yieldNow;
+                  return { map: Ref.get(cached) };
+              })
+            : Effect.succeed({ map: Effect.succeed(source) })
+        ).pipe(Effect.map(({ map }) => ({ map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) }))),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

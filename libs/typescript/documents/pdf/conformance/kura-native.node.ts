@@ -61,9 +61,8 @@ class KuraNative extends Context.Service<KuraNative>()('@rasm/pdf/conformance/ku
         );
         return {
             ...engine,
-            recognize: (bytes: Uint8Array, target: Standard, { engine: ocrEngine, ...options }: Native & { readonly engine?: string } = {}) =>
-                engine.convert(bytes, Option.some(target), { ...options, ...Record.getSomes({ ocrEngine: Option.fromUndefinedOr(ocrEngine) }), ocr: true }),
-        };
+            recognize: (bytes: Uint8Array, target: Standard, { engine: ocrEngine, ...options }: Native & { readonly engine?: string } = {}) => engine.convert(bytes, Option.some(target), { ...options, ...Record.getSomes({ ocrEngine: Option.fromUndefinedOr(ocrEngine) }), ocr: true }),
+        } as const;
     }),
 }) {}
 

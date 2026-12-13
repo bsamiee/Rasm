@@ -10,10 +10,6 @@ import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Image = { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number };
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MODULE = '@rasm/darwin/frameworks/vision';
@@ -87,8 +83,7 @@ class DocumentContainer extends Schema.Opaque<DocumentContainer>()(
 
 const Failure = Schema.Struct({
     $error: Schema.TaggedStruct('DarwinExportsError', {
-        subject: Schema.String,
-        reason: Schema.Literals(['malformed', 'unsupported', 'vision', 'encoding']),
+        reason: Schema.Literals(['malformed', 'unsupported', 'cancelled', 'vision', 'encoding']),
         values: Schema.Array(Schema.String),
         message: Schema.String,
         recoverySuggestion: Schema.optionalKey(Schema.String),
@@ -143,7 +138,7 @@ class Vision extends Context.Service<Vision>()(MODULE, {
             const encodeRequest = Schema.encodeEffect(requestSchema);
             const decodeSuccess = Schema.decodeUnknownEffect(successSchema);
             return Effect.fn(`Vision.${method}`)(
-                function* (image: Image, options: Input & { readonly timeout?: Duration.Input }) {
+                function* (image: { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number }, options: Input & { readonly timeout?: Duration.Input }) {
                     const call = (syscall: string) => ({ module: MODULE, method, syscall });
                     const invalid = (description: string, cause?: unknown) => PlatformError.systemError({ _tag: 'InvalidData', ...call(start.name), description, cause });
                     const stack = yield* Ffi.scopedStack;
@@ -191,6 +186,7 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                             Effect.fail(
                                 Match.value($error.reason).pipe(
                                     Match.when('unsupported', () => PlatformError.badArgument({ module: MODULE, method, description: $error.message, cause: $error })),
+                                    Match.when('cancelled', () => Effect.interrupt),
                                     Match.whenOr('malformed', 'encoding', () => invalid($error.message, $error)),
                                     Match.when('vision', () => PlatformError.systemError({ _tag: 'Unknown', ...call(start.name), description: $error.message, cause: $error })),
                                     Match.exhaustive,

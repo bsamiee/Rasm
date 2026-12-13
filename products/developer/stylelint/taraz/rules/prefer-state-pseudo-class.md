@@ -1,32 +1,26 @@
 # [PREFER_STATE_PSEUDO_CLASS]
 
-`taraz/prefer-state-pseudo-class` reports attribute selectors that test an element state a pseudo-class states, and `stylelint --fix` rewrites each one. Reference: [HTML :open](https://html.spec.whatwg.org/multipage/semantics-other.html#selector-open).
+`taraz/prefer-state-pseudo-class` reports attribute selectors with equivalent HTML pseudo-classes. `stylelint --fix` replaces the attribute selector. See [HTML pseudo-classes](https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes).
 
 ## [01]-[REPORTS]
 
-Presence selectors report when every element the compound, its `:is()` or `:where()` list, or the enclosing rule names supports the state:
+Presence selectors report when the compound or nesting restricts every match to the listed elements.
 
-| [INDEX] | [ATTRIBUTE]  | [PSEUDO]    | [ELEMENTS]                                                                |
-| :-----: | :----------- | :---------- | :------------------------------------------------------------------------ |
-|  [01]   | `[open]`     | `:open`     | `details`, `dialog`, `select`                                             |
-|  [02]   | `[disabled]` | `:disabled` | `button`, `input`, `select`, `textarea`, `fieldset`, `optgroup`, `option` |
-|  [03]   | `[checked]`  | `:checked`  | `input`, `option`                                                         |
-|  [04]   | `[required]` | `:required` | `input`, `select`, `textarea`                                             |
+| [INDEX] | [ATTRIBUTE]  | [PSEUDO]    | [ELEMENTS]           |
+| :-----: | :----------- | :---------- | :------------------- |
+|  [01]   | `[open]`     | `:open`     | `details`, `dialog`   |
+|  [02]   | `[required]` | `:required` | `select`, `textarea` |
 
-Selectors naming no element or another element stay unreported. Takes no options.
+Checkedness can change independently of `[checked]`. Controls without a `[disabled]` attribute can inherit `:disabled`.
 
 ## [02]-[EXAMPLES]
 
-Rejected:
-
 ```css
 details[open] > summary { font-weight: 600; }
-:is(button, input)[disabled] { opacity: 0.5; }
+:is(select, textarea)[required] { outline-width: 2px; }
 ```
-
-Fixed:
 
 ```css
 details:open > summary { font-weight: 600; }
-:is(button, input):disabled { opacity: 0.5; }
+:is(select, textarea):required { outline-width: 2px; }
 ```

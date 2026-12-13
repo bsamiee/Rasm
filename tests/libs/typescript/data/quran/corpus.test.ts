@@ -62,7 +62,7 @@ it.effect(
 it.effect(
     'uses the supplied mushaf JSON and applies marks and line-break render flags',
     Effect.fnUntraced(function* () {
-        const json = yield* Effect.promise(() => readFile(new URL('./data/hafs.json', import.meta.resolve('@quran.ws/text')), 'utf-8'));
+        const json = yield* Effect.promise((signal) => readFile(new URL('./data/hafs.json', import.meta.resolve('@quran.ws/text')), { encoding: 'utf-8', signal }));
         const document = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))(json);
         const words = yield* Schema.decodeUnknownEffect(Schema.Array(Schema.String))(document['words']);
         const custom = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({ ...document, words: ['fixture', ...words.slice(1)] });

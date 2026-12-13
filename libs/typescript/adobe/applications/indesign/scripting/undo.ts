@@ -1,21 +1,23 @@
 import type indesign from 'adobe:indesign';
-import { MutableRef, Result } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const runInUndoStep = <A>({ app, ScriptLanguage, UndoModes, UserInteractionLevels }: Pick<typeof indesign, 'app' | 'ScriptLanguage' | 'UndoModes' | 'UserInteractionLevels'>, body: () => A, label: string): A => {
     const { scriptPreferences } = app;
     const level = scriptPreferences.userInteractionLevel;
-    const outcome = MutableRef.make<Result.Result<A, unknown> | undefined>(undefined);
-    Object.assign(scriptPreferences, { userInteractionLevel: UserInteractionLevels.NEVER_INTERACT });
+    const completion: { read?: () => A } = {};
+    const refused = (error: unknown) => () => {
+        throw error;
+    };
     try {
+        Object.assign(scriptPreferences, { userInteractionLevel: UserInteractionLevels.NEVER_INTERACT });
         app.doScript(
             () => {
                 try {
                     const value = body();
-                    MutableRef.update(outcome, (first) => first ?? Result.succeed(value));
+                    completion.read ??= () => value;
                 } catch (error) {
-                    MutableRef.update(outcome, (first) => first ?? Result.fail(error));
+                    completion.read ??= refused(error);
                     throw error;
                 }
             },
@@ -25,11 +27,11 @@ const runInUndoStep = <A>({ app, ScriptLanguage, UndoModes, UserInteractionLevel
             label,
         );
     } catch (error) {
-        MutableRef.update(outcome, (first) => first ?? Result.fail(error));
+        completion.read ??= refused(error);
     } finally {
         Object.assign(scriptPreferences, { userInteractionLevel: level });
     }
-    return Result.getOrThrowWith(MutableRef.get(outcome) ?? Result.fail(new Error('doScript returned before its function ran')), (error) => error);
+    return (completion.read ?? refused(new Error('doScript returned before its function ran')))();
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

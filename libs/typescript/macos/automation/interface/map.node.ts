@@ -74,7 +74,6 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
     });
 class Entry extends Schema.Opaque<Entry>()(Element.Condition.pipe(Schema.Array, entry)) {}
 const sameEntry = Schema.toEquivalence(Entry);
-class Coverage extends Schema.Opaque<Coverage>()(Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural })) {}
 class ApplicationState extends Schema.Opaque<ApplicationState>()(
     Schema.Struct({
         builds: Schema.Array(Schema.String),
@@ -162,7 +161,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
                 ),
             ).map((control) => ({ container, control })),
         );
-        const coverage: Coverage = {
+        const coverage: typeof InterfaceMap.Coverage.Type = {
             containers: Record.map(
                 Array.groupBy(Record.values(current), ({ container }): string => container.kind),
                 Array.length,
@@ -431,7 +430,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
     // --- [STORAGE]
 
     static readonly Entry = Entry;
-    static readonly Coverage = Coverage;
+    static readonly Coverage = Schema.Struct({ containers: Schema.Record(Schema.String, Schema.Natural), earlier: Schema.Natural, unopened: Schema.Natural });
     static readonly catalog = Catalog.make({ tables: [applications, containers] });
     static readonly Store = Context.Service<
         InterfaceMap,

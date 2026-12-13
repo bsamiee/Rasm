@@ -248,7 +248,7 @@ it.effect(
 
         const outsideFiles = yield* Effect.promise(() => readdir(outside));
         assert.deepStrictEqual(outsideFiles, ['fixture.txt']);
-        assert.strictEqual(yield* Effect.promise(() => readFile(outsideFile, 'utf-8')), 'original fixture');
+        assert.strictEqual(yield* Effect.promise((signal) => readFile(outsideFile, { encoding: 'utf-8', signal })), 'original fixture');
     }),
 );
 

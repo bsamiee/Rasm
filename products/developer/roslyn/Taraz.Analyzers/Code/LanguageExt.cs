@@ -652,24 +652,32 @@ public sealed class PreludeShadowAnalyzer() : RuleAnalyzer(Descriptors.PreludeSh
         return prelude is null ? [] : [new Rule.Nodes([
             SyntaxKind.VariableDeclarator, SyntaxKind.Parameter, SyntaxKind.SingleVariableDesignation, SyntaxKind.ForEachStatement, SyntaxKind.FromClause, SyntaxKind.LetClause,
             SyntaxKind.JoinClause, SyntaxKind.JoinIntoClause, SyntaxKind.QueryContinuation, SyntaxKind.LocalFunctionStatement, SyntaxKind.PropertyDeclaration, SyntaxKind.CatchDeclaration,
-        ], (declared, node) =>
-            (declared switch {
-                VariableDeclaratorSyntax declarator => [declarator.Identifier],
-                ParameterSyntax parameter => [parameter.Identifier],
-                SingleVariableDesignationSyntax designation => [designation.Identifier],
-                ForEachStatementSyntax each => [each.Identifier],
-                FromClauseSyntax range => [range.Identifier],
-                LetClauseSyntax range => [range.Identifier],
-                JoinClauseSyntax range => [range.Identifier],
-                JoinIntoClauseSyntax range => [range.Identifier],
-                QueryContinuationSyntax range => [range.Identifier],
-                LocalFunctionStatementSyntax local => [local.Identifier],
-                PropertyDeclarationSyntax property => [property.Identifier],
-                CatchDeclarationSyntax caught => [caught.Identifier],
-                _ => Enumerable.Empty<SyntaxToken>(),
-            }).Where(name => values.Contains(name.ValueText)
-                && node.SemanticModel.GetImportScopes(declared.SpanStart, node.CancellationToken).SelectMany(static scope => scope.Imports).Any(import => Same(import.NamespaceOrType, prelude)))
-                .Select(static name => Diagnostic.Create(Descriptors.PreludeShadow, name.GetLocation(), name.ValueText)))];
+        ], (declared, node) => {
+            SyntaxToken name = declared switch {
+                VariableDeclaratorSyntax declarator => declarator.Identifier,
+                ParameterSyntax parameter => parameter.Identifier,
+                SingleVariableDesignationSyntax designation => designation.Identifier,
+                ForEachStatementSyntax each => each.Identifier,
+                FromClauseSyntax range => range.Identifier,
+                LetClauseSyntax range => range.Identifier,
+                JoinClauseSyntax range => range.Identifier,
+                JoinIntoClauseSyntax range => range.Identifier,
+                QueryContinuationSyntax range => range.Identifier,
+                LocalFunctionStatementSyntax local => local.Identifier,
+                PropertyDeclarationSyntax propertyName => propertyName.Identifier,
+                CatchDeclarationSyntax caught => caught.Identifier,
+                _ => default,
+            };
+            return values.Contains(name.ValueText)
+                && node.SemanticModel.GetImportScopes(declared.SpanStart, node.CancellationToken).SelectMany(static scope => scope.Imports).Any(import => Same(import.NamespaceOrType, prelude))
+                && !(declared is PropertyDeclarationSyntax property
+                    && node.SemanticModel.GetDeclaredSymbol(property, node.CancellationToken) is { ContainingType: var owner } member
+                    && (member.IsOverride || !member.ExplicitInterfaceImplementations.IsEmpty
+                        || owner.AllInterfaces.SelectMany(face => face.GetMembers(member.Name)).OfType<IPropertySymbol>()
+                            .Any(contract => Same(owner.FindImplementationForInterfaceMember(contract), member))))
+                ? [Diagnostic.Create(Descriptors.PreludeShadow, name.GetLocation(), name.ValueText)]
+                : [];
+        })];
     }
 }
 

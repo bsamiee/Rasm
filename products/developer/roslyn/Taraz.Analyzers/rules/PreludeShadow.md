@@ -15,7 +15,7 @@ Declaration hides a `Prelude` member, rename it.
 
 ## [02]-[REFUSES]
 
-Locals, parameters, range variables, and properties named after a static member of `LanguageExt.Prelude` hide it in every expression of their scope.
+Rename locals, parameters, range variables, and properties that hide an imported `LanguageExt.Prelude` member. Properties implementing an interface or overriding a base member keep their contract names.
 
 ## [03]-[MESSAGE]
 

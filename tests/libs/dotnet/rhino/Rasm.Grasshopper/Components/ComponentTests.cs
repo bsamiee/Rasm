@@ -77,8 +77,7 @@ public sealed class ComponentTests {
     public Task SubtrahendAboveItsMinuendFailsTheSolutionWithTheFullComponentMessage() =>
         Gen.Int[-1_000_000, 1_000_000].Select(Gen.Int[1, 1_000_000]).SampleAsync(static async (minuend, excess) => {
             double subtrahend = (minuend + excess) * ModelGrid.Model.Absolute;
-            Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(
-                Subtraction.Placed([minuend * ModelGrid.Model.Absolute], [subtrahend]).Bind(static placed => Solutions.Run(placed.Document, SolutionMode.Headless)).Bracket());
+            Fault<RhinoReason> fault = await Subtraction.Placed([minuend * ModelGrid.Model.Absolute], [subtrahend]).Bind(static placed => Solutions.Run(placed.Document, SolutionMode.Headless)).Bracket().FailAsync<Fault<RhinoReason>>();
             Assert.Equal(RhinoReason.Unfinished, fault.Reason);
             Assert.Equal(
                 [string.Create(CultureInfo.InvariantCulture, $"({nameof(Subtraction)}, {subtrahend} {RhinoReason.Invalid.Message}) {RhinoReason.Unfinished.Message}")],
@@ -93,7 +92,7 @@ public sealed class ComponentTests {
 
     [Fact]
     public async Task IdentityWithoutAnOwnerFailsAsMissing() =>
-        Assert.Equal(RhinoReason.Missing, (await Expect<Fault<RhinoReason>>.FailAsync(IO.lift(static () => new ValueParameter<double>().CustomIoId).OnUiThread())).Reason);
+        Assert.Equal(RhinoReason.Missing, (await IO.lift(static () => new ValueParameter<double>().CustomIoId).OnUiThread().FailAsync<Fault<RhinoReason>>()).Reason);
 
     // --- [GENERATORS]
 

@@ -18,7 +18,7 @@ import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
 import { TestClock, TestSchema } from 'effect/testing';
 import { type AtRule, type ChildNode, type Declaration, parse, type Rule } from 'postcss';
-import { describe, vi } from 'vitest';
+import { describe } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

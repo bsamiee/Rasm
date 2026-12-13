@@ -129,7 +129,7 @@ class BrowserTelemetry extends Context.Service<
             },
     ) {
         const exporters = yield* Effect.gen(function* () {
-            const page = yield* Effect.fromOption(Option.liftPredicate(globalThis, Predicate.hasProperty('document'))).pipe(Effect.map(Struct.get('document')));
+            const page = yield* Effect.fromNullishOr(globalThis.document);
             const configs = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
             const base = yield* Option.fromUndefinedOr(options.baseUrl).pipe(
                 Option.map((url) => parseUrl(url, page.baseURI, 'baseUrl')),

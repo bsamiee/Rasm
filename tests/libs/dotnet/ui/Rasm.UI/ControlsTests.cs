@@ -85,7 +85,7 @@ public sealed class ControlsTests {
         using SKImage imgB = SolidImage(SKColors.Blue);
 
         (TileCache<string> cache1, Seq<Tile<string>> wanted1, Seq<SKImage> released1) =
-            TileCache<string>.Empty.Requested([(a, "alpha"), (b, "beta")], s_tileSize);
+            new TileCache<string>().Requested([(a, "alpha"), (b, "beta")], s_tileSize);
         Assert.Equal(2, wanted1.Count);
         Assert.Empty(released1);
 
@@ -149,7 +149,7 @@ public sealed class ControlsTests {
         TreeItem root = new("root", [branch1, branch2]);
 
         HashSet<string> opened = ["root", "branch-1"];
-        Seq<Row<TreeItem>> rows = Row<TreeItem>.Flatten(
+        Seq<Row<TreeItem>> rows = Row.Flatten<TreeItem>(
             [root],
             static node => node.Children,
             static node => new Key.Named(node.Name),
@@ -647,7 +647,7 @@ public sealed class ControlsTests {
         float value = 20f;
         Seq<EditPhase> phases = [];
         View Make() => new View.Flex(PhysicalAxis.Vertical, [
-            new Handles<float>(value, Points<float>.Scalar(plane, Lens.identity<float>()), edit => IO.lift(() => {
+            new Handles<float>(value, Points.Scalar(plane, Lens.identity<float>()), edit => IO.lift(() => {
                 phases = phases.Add(edit.Phase);
                 edit.Value.IfSome(next => value = next);
                 return unit;

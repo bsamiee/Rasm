@@ -1,4 +1,4 @@
-import { Array, Filter, Function, Match, Option, pipe } from 'effect';
+import { Array, Function, Match, Option } from 'effect';
 import { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -58,30 +58,6 @@ const element = (node: selectorParser.Node, scope: Option.Option<ReadonlySet<str
     );
 };
 
-const states = (rule: Rule, ast: selectorParser.Root): readonly { readonly attribute: selectorParser.Attribute; readonly pseudo: string }[] =>
-    Array.match(
-        Array.filterMap(
-            Selector.nodes(ast),
-            Filter.fromPredicateOption((node: selectorParser.Node) =>
-                Option.liftPredicate(node, (item): item is selectorParser.Attribute => selectorParser.isAttribute(item) && item.operator === undefined && item.namespace === undefined).pipe(
-                    Option.bindTo('attribute'),
-                    Option.bind('state', ({ attribute }) => Option.fromUndefinedOr(STATES.get(attribute.attribute.toLowerCase()))),
-                ),
-            ),
-        ),
-        {
-            onEmpty: Array.empty,
-            onNonEmpty: (candidates) =>
-                pipe(
-                    Array.findFirst(Sheet.ancestors(rule), (node) => node instanceof Rule || Sheet.at('scope')(node)),
-                    Option.filter((node) => node instanceof Rule),
-                    Option.flatMap(Selector.resolve),
-                    Option.flatMap((outer) => alternatives(outer.nodes, Option.none())),
-                    (scope) => candidates.filter(({ attribute, state }) => Option.exists(element(attribute, scope), (allowed) => allowed.size > 0 && allowed.isSubsetOf(state.elements))),
-                ).map(({ attribute, state }) => ({ attribute, pseudo: state.pseudo })),
-        },
-    );
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const preferStatePseudoClass = LintRule.make({
@@ -98,22 +74,42 @@ const preferStatePseudoClass = LintRule.make({
             : sheet.rules.flatMap((rule) =>
                   Option.match(Selector.parse(rule), {
                       onNone: Array.empty,
-                      onSome: (ast) =>
-                          states(rule, ast)
-                              .toSorted((left, right) => right.attribute.sourceIndex - left.attribute.sourceIndex)
-                              .map(({ attribute, pseudo }) => {
-                                  const start = attribute.sourceIndex;
-                                  const end = start + attribute.toString().trim().length;
-                                  return {
-                                      node: rule,
-                                      message: 'rejected' as const,
-                                      args: [attribute.attribute, pseudo] as const,
-                                      ...(rule.raws.selector === undefined && {
-                                          span: { start, end },
-                                          fix: () => rule.assign({ selector: `${rule.selector.slice(0, start)}${pseudo}${rule.selector.slice(end)}` }),
-                                      }),
-                                  };
-                              }),
+                      onSome: (ast) => {
+                          const candidates = Selector.nodes(ast).flatMap((node) =>
+                              selectorParser.isAttribute(node) && node.operator === undefined && node.qualifiedAttribute === node.attribute
+                                  ? Option.fromUndefinedOr(STATES.get(node.attribute.toLowerCase())).pipe(Option.map((state) => ({ attribute: node, state })), Option.toArray)
+                                  : [],
+                          );
+                          return Array.match(candidates, {
+                              onEmpty: Array.empty,
+                              onNonEmpty: (found) => {
+                                  const scope = Array.findFirst(Sheet.ancestors(rule), (node) => node instanceof Rule || Sheet.at('scope')(node)).pipe(
+                                      Option.filter((node) => node instanceof Rule),
+                                      Option.flatMap(Selector.resolve),
+                                      Option.flatMap((outer) => alternatives(outer.nodes, Option.none())),
+                                  );
+                                  return found
+                                      .toSorted((left, right) => right.attribute.sourceIndex - left.attribute.sourceIndex)
+                                      .flatMap(({ attribute, state: { elements, pseudo } }) => {
+                                          const start = attribute.sourceIndex;
+                                          const end = start + attribute.toString().trim().length;
+                                          return Option.exists(element(attribute, scope), (allowed) => allowed.size > 0 && allowed.isSubsetOf(elements))
+                                              ? [
+                                                    {
+                                                        node: rule,
+                                                        message: 'rejected' as const,
+                                                        args: [attribute.attribute, pseudo] as const,
+                                                        ...(rule.raws.selector === undefined && {
+                                                            span: { start, end },
+                                                            fix: () => rule.assign({ selector: `${rule.selector.slice(0, start)}${pseudo}${rule.selector.slice(end)}` }),
+                                                        }),
+                                                    },
+                                                ]
+                                              : [];
+                                      });
+                              },
+                          });
+                      },
                   }),
               ),
 });

@@ -158,7 +158,7 @@ it.effect(
                 fetch.mock.calls.map(([request]) => request.url),
                 ['http://localhost/plans/', 'http://localhost/plans/'],
             );
-        }).pipe(Effect.provide(Layer.effect(Renderer, Renderer.make({ fetch }))));
+        }).pipe(Effect.provideServiceEffect(Renderer, Renderer.make({ fetch })));
     }),
 );
 
@@ -170,7 +170,7 @@ it.effect(
             const renderer = yield* Renderer;
             assert.strictEqual(yield* renderer.shell('/plans/'), 'first revision');
             assert.strictEqual(yield* renderer.shell('/plans/'), 'second revision');
-        }).pipe(Effect.provide(Layer.effect(Renderer, Renderer.make({ fetch }, { cache: false }))));
+        }).pipe(Effect.provideServiceEffect(Renderer, Renderer.make({ fetch }, { cache: false })));
     }),
 );
 
@@ -182,7 +182,7 @@ it.effect.each([
     'resolves a $template shell to $file',
     Effect.fnUntraced(function* ({ template, file }) {
         const renderer = yield* Path.Path.pipe(
-            Effect.flatMap((path) => Renderer.make({ root: '/shell', path, fileSystem: FileSystem.makeNoop({ readFileString: (requested) => requested === file ? Effect.succeed(SHELL) : Effect.die(`Unexpected shell path: ${requested}`) }) })),
+            Effect.flatMap((path) => Renderer.make({ root: '/shell', path, fileSystem: FileSystem.makeNoop({ readFileString: (requested) => (requested === file ? Effect.succeed(SHELL) : Effect.die(`Unexpected shell path: ${requested}`)) }) })),
             Effect.provide(Path.layer),
         );
         const shell = yield* renderer.shell(template);
@@ -207,7 +207,10 @@ it.effect(
     Effect.fnUntraced(function* () {
         const props: DrawingsProps = { title: 'Drawings', sheet: 'A-103' };
         const options = { status: 202, tags: ['drawing-3', 'plans'], cookies: Cookies.setUnsafe(Cookies.empty, 'layout', 'grid', { path: '/' }) };
-        const renderer = Layer.effect(Renderer, Renderer.make(() => Effect.succeed(SHELL), { cacheControl: { public: true, 'max-age': Duration.minutes(2) } }));
+        const renderer = Layer.effect(
+            Renderer,
+            Renderer.make(() => Effect.succeed(SHELL), { cacheControl: { public: true, 'max-age': Duration.minutes(2) } }),
+        );
         const normalResponse = yield* Renderer.render(DrawingsPage, props, options).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
         const overriddenResponse = yield* Renderer.render(DrawingsPage, props, { ...options, tags: [], headers: { 'Cache-Control': 'no-store' } }).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
         const normal = HttpServerResponse.toWeb(normalResponse);

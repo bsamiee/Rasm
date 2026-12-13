@@ -28,9 +28,7 @@ public abstract record Field {
     public bool Visible { get; init; } = true;
     public bool Overridden { get; init; }
 
-    private protected virtual bool Modified => false;
-
-    internal virtual Option<IO<Unit>> Reset => None;
+    internal abstract Option<IO<Unit>> Reset { get; }
 
     private protected static View Mixed { get; } = new View.Flex(PhysicalAxis.Horizontal, [new View.Box { Role = StyleRole.Checkmark, States = [StyleState.Mixed] }]) { Role = StyleRole.Field, Width = Sizing.Grow.Unit, States = [StyleState.Mixed] };
 
@@ -55,8 +53,6 @@ public abstract record Field {
         public Option<T> Value { get; init; }
         public Func<Edit<T>, IO<Unit>> Edited { get; init; }
         public Option<T> Rest { get; init; }
-
-        private protected override bool Modified => Edit.Restoring(Rest, Value).IsSome;
 
         internal override Option<IO<Unit>> Reset => Edit.Restoring(Rest, Value).Filter(_ => !ReadOnly).Map(rest => Edited(Edit.Of(EditPhase.Commit, rest)));
 
@@ -106,8 +102,6 @@ public abstract record Field {
 
     public sealed record Vector(string Label, Seq<Number> Components) : Field(Label) {
         public Option<Boolean> Linked { get; init; }
-
-        private protected override bool Modified => Components.Exists(static component => component.Modified);
 
         internal override Option<IO<Unit>> Reset => ReadOnly ? None : Sequenced(Components);
 
@@ -224,6 +218,8 @@ public abstract record Field {
     }
 
     public sealed record Button(string Label, Func<SKRect, IO<Unit>> Run) : Field(Label) {
+        internal override Option<IO<Unit>> Reset => None;
+
         public override View Drawn(CultureInfo culture) =>
             new Part.Press(Run).Drawn(new View.Flex(PhysicalAxis.Horizontal, [new View.Text([Label]) { MaxLines = 1 }]) { Role = StyleRole.Button, Width = Sizing.Grow.Unit });
 
@@ -231,14 +227,14 @@ public abstract record Field {
     }
 
     public sealed record Custom(string Label, View Content) : Field(Label) {
+        internal override Option<IO<Unit>> Reset => None;
+
         public override View Drawn(CultureInfo culture) => Content;
     }
 
     public sealed record Group(string Label, Seq<Field> Fields) : Field(Label) {
         public bool Expanded { get; init; } = true;
         public Option<Func<Edit<bool>, IO<Unit>>> Edited { get; init; }
-
-        private protected override bool Modified => Fields.Exists(static held => held.Modified);
 
         internal override Option<IO<Unit>> Reset => ReadOnly ? None : Sequenced(Fields);
 
@@ -264,7 +260,7 @@ public sealed record Inspector(Seq<Field> Fields) {
     public View Drawn(CultureInfo culture) {
         Search query = Search.Of(Filter);
         Seq<Field> kept = Kept(Fields, query, culture);
-        Seq<Field> pinned = Row<Field>.Flatten(kept.Filter(static field => field.Visible), static field => (field is Field.Group group ? group.Fields : []).Filter(static held => held.Visible), static field => field.Key, static _ => true, static _ => true)
+        Seq<Field> pinned = Row.Flatten(kept.Filter(static field => field.Visible), static field => (field is Field.Group group ? group.Fields : []).Filter(static held => held.Visible), static field => field.Key, static _ => true, static _ => true)
             .Map(static row => row.Item).Filter(field => Pinned.Contains(field.Key));
         View body = new View.Flex(PhysicalAxis.Vertical,
             (pinned.IsEmpty ? [] : Seq<View>(new View.Flex(PhysicalAxis.Vertical, [
@@ -275,7 +271,7 @@ public sealed record Inspector(Seq<Field> Fields) {
             Width = Sizing.Grow.Unit,
         };
         return new View.Flex(PhysicalAxis.Vertical, Filter.Map(static field => field.Drawn).ToSeq().Add(Resized.Match(
-            Some: resized => Split.Divided(new Handles<float>((float)LabelWidth, Points<float>.Scalar(s_divider, Lens.identity<float>()),
+            Some: resized => Split.Divided(new Handles<float>((float)LabelWidth, Points.Scalar(s_divider, Lens.identity<float>()),
                 edit => resized(edit.Choose(static at => Fraction.Validated(at).ToOption()))), s_divider, body),
             None: () => body))) {
             Role = StyleRole.Section,

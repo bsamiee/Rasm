@@ -29,14 +29,14 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     [Fact]
     public async Task EvaluateOfAnInputTheDefinitionLacksFailsAsMissing() {
         Document document = await fixtures.TakeAsync(Relayed(Seq("x")));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Evaluated(document, "z", Seq(1.0)));
+        Fault<RhinoReason> fault = await Evaluated(document, "z", Seq(1.0)).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((RhinoReason.Missing, (object?)"z"), (fault.Reason, fault.Subject));
     }
 
     [Fact]
     public async Task EvaluateOfTwoInputsOfOneNameFailsAsRepeated() {
         Document document = await fixtures.TakeAsync(Relayed(Seq("x", "x")));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Evaluated(document, "x", Seq(1.0)));
+        Fault<RhinoReason> fault = await Evaluated(document, "x", Seq(1.0)).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((RhinoReason.Repeated, "x"), (fault.Reason, fault.Subject as string));
     }
 
@@ -96,7 +96,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
             })
             from recovered in Solutions.Run(placed.Document, SolutionMode.Headless)
             select (stopped.result, stopped.HostCanceled, Subtraction.Solved(placed.Component))).Bracket());
-        Assert.True(Expect<Error>.Failed(canceled).Is(Errors.Cancelled));
+        Assert.True(canceled.Failed<Error>().Is(Errors.Cancelled));
         Assert.True(hostCanceled);
         Assert.Equal(Seq(3.0, 9.25), outputs);
     }
@@ -108,7 +108,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
         Document owner = await fixtures.TakeAsync(Inert);
         Document other = await fixtures.TakeAsync(Inert);
         Relay relay = await RhinoHost.RunAsync(DocumentEdits.Add(owner, new Relay()));
-        Fault<RhinoReason>[] faults = [await Expect<Fault<RhinoReason>>.FailAsync(DocumentEdits.Add(owner, relay)), await Expect<Fault<RhinoReason>>.FailAsync(DocumentEdits.Add(other, relay))];
+        Fault<RhinoReason>[] faults = [await DocumentEdits.Add(owner, relay).FailAsync<Fault<RhinoReason>>(), await DocumentEdits.Add(other, relay).FailAsync<Fault<RhinoReason>>()];
         Assert.All(faults, static fault => Assert.Equal((RhinoReason.Declined, true), (fault.Reason, fault.Inner.Exists(static inner => inner.HasException<LoggedException>()))));
         Assert.Equal((true, false), await RhinoHost.RunAsync(IO.lift(() => (owner.Objects.Find(relay.InstanceId) is not null, other.Objects.Find(relay.InstanceId) is not null))));
     }

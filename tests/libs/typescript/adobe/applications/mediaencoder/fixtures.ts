@@ -1,7 +1,7 @@
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Deferred, Effect, Struct } from 'effect';
+import { Deferred, Effect, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,7 +10,7 @@ type ObservedEmitter = EventTarget & { readonly subscribeToEvent: (name: string)
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EVENTS = { status: 'RenderQueueStatusEvent', next: 'RenderNextJobEvent', created: 'RenderMediaInfoCreatedEvent', complete: 'RenderQueueEncodeCompleteEvent', watched: 'WatchFolderStatusEvent' } as const;
-const QUEUE_EVENTS = Object.values(Struct.omit(EVENTS, ['watched']));
+const QUEUE_EVENTS = Record.values(Struct.omit(EVENTS, ['watched']));
 const GROUP = { id: 'g1', getOutputCount: () => 1 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -54,9 +54,7 @@ const Fixture = {
         const queue: ObservedEmitter = UxpHostFixture.makeEmitter({
             accepts,
             onAdd: () => {
-                if (QUEUE_EVENTS.every((name) => queue.listenerCount(name) > 0)) {
-                    Deferred.doneUnsafe(queueReady, Effect.void);
-                }
+                QUEUE_EVENTS.every((name) => queue.listenerCount(name) > 0) && Deferred.doneUnsafe(queueReady, Effect.void);
             },
         });
         const folder: ObservedEmitter = UxpHostFixture.makeEmitter({

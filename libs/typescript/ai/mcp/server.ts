@@ -50,14 +50,13 @@ class HandleRecord extends Schema.Opaque<HandleRecord>()(
 const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, inProgress: 0, running: [] };
 const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
-const Implementation = Context.Service<McpSchema.Implementation, McpSchema.Implementation>('@rasm/mcp/server/Implementation');
 const Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
 const Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
 const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Scheme extends Schema.Opaque<Scheme>()(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.\-]*$/u)).pipe(Schema.brand('Scheme'))) {}
+const Scheme = Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.A-Za-z-]*$/u)).pipe(Schema.brand('Scheme'));
 
 const ResumedState = Schema.Struct({ handle: Schema.String, issued: Schema.Boolean, state: Schema.OptionFromOptionalKey(Schema.String), aud: Schema.String });
 const Leading = Schema.Struct({
@@ -232,7 +231,7 @@ const openServerState = Effect.fnUntraced(function* ({
     state,
     draining,
 }: {
-    readonly implementation: McpSchema.Implementation & { readonly name: Scheme };
+    readonly implementation: McpSchema.Implementation & { readonly name: typeof Scheme.Type };
     readonly retention: Duration.Duration;
     readonly limit: number;
     readonly within: Duration.Duration;
@@ -453,6 +452,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
 const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServerState>[0]) {
     const state = yield* openServerState(settings);
     const service = {
+        implementation: McpSchema.Implementation.make(state.implementation),
         uri: (path: string) => `${state.implementation.name}://${path}`,
         events: <A>({ stream, route }: { readonly stream: Stream.Stream<A>; readonly route: (event: A, state: Context.Context<never>) => Routed }) =>
             Stream.runForEach(stream, (event) =>
@@ -523,10 +523,8 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
             );
         }),
 
-        install: <E, R>(app: Layer.Layer<never, E, R>): Effect.Effect<void, E, Scope.Scope | Exclude<R, Server | McpServer.McpServer | McpSchema.Implementation | McpServer.McpRequest.From<'Requires', Handle>>> =>
-            Layer.build(app.pipe(Layer.provide([handleMiddleware.layer, Layer.succeedContext(Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Implementation, state.implementation)))]))).pipe(
-                Effect.andThen(Effect.addFinalizer(() => service.drain)),
-            ),
+        install: <E, R>(app: Layer.Layer<never, E, R>): Effect.Effect<void, E, Scope.Scope | Exclude<R, Server | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>>> =>
+            Layer.build(app.pipe(Layer.provide([handleMiddleware.layer, Layer.succeedContext(Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service)))]))).pipe(Effect.andThen(Effect.addFinalizer(() => service.drain))),
     } as const;
     const served = McpServer.McpServer.of({
         ...state.server,
@@ -556,7 +554,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
     return service;
 });
 const prepare = Effect.fnUntraced(function* <E, R>(
-    manifest: { readonly name: Scheme } & Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'>,
+    manifest: { readonly name: typeof Scheme.Type } & Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'>,
     { instructions, ...settings }: Omit<Parameters<typeof make>[0], 'implementation'> & { readonly instructions: readonly string[] },
     app: Layer.Layer<never, E, R>,
 ) {
@@ -599,7 +597,6 @@ class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
         ),
     );
     static readonly scheme = Schema.decodeEffect(Scheme);
-    static readonly Implementation = Implementation;
     static readonly Instructions = Instructions;
     static readonly Visibility = Visibility;
     static readonly orInternalError = orInternalError;

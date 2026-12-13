@@ -128,6 +128,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Array } from 'effect'; Array.getSomes(Iterator.from(rows).map(read));`,
             `const list = [3, 1]; const first = list.sort()[0]; save(list, first);`,
             `const cache = { toSorted: render }; cache.toSorted()[0];`,
+            `import { Array } from 'effect'; helper.at(Array.sort(list, order), 0); [3, 1].toSorted()['head'];`,
             `new Map([...rows].map((row, index, list) => [index, list.length - row]));`,
             `function setup(Map) { return new Map([...keys].map((key) => [key, key])); }`,
             `import { Record } from 'effect'; const a = Record.getSomes(record);`,
@@ -388,7 +389,7 @@ const CASES: Record.ReadonlyRecord<
                 errors: [['eager', 2], ['eager', 4]],
             },
             {
-                code: `import { acquireDisposable, succeed } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = succeed(fd(path));\nacquireDisposable(alreadyOpen);`,
+                code: `import { acquireRelease, succeed } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = succeed(fd(path, 'r'));\nacquireRelease(alreadyOpen, close);`,
                 errors: [['eager', 3]],
             },
         ],
@@ -429,6 +430,14 @@ const CASES: Record.ReadonlyRecord<
                     ['copied', 6],
                 ],
             },
+            {
+                code: `import { Duration, Effect, Schedule, Stream } from 'effect';\nStream.make(1).pipe(Stream.forever, Stream.runCollect);\nStream.runCollect(Stream.repeat(Stream.succeed(1), Schedule.forever));\nStream.fromSchedule(Schedule.forever).pipe(Stream.runCollect, Effect.timeout(Duration.infinity));`,
+                errors: [
+                    ['unbounded', 2],
+                    ['unbounded', 3],
+                    ['unbounded', 4],
+                ],
+            },
         ],
     },
     'no-ignored-exit-code': {
@@ -440,6 +449,31 @@ const CASES: Record.ReadonlyRecord<
                     ['ignored', 3],
                     ['ignored', 5],
                     ['ignored', 7],
+                ],
+            },
+        ],
+    },
+    'no-ineffective-retry-limit': {
+        valid: [
+            `import { Effect, Schedule } from 'effect'; Effect.retry(work, Schedule.forever);`,
+            `import { Effect, Schedule } from 'effect'; Effect.retry(work, { schedule: Schedule.spaced(100), times: 3 });`,
+            `import { Duration, Effect, Schedule } from 'effect'; work.pipe(Effect.retry(Schedule.spaced(10).pipe(Schedule.upTo({ duration: Duration.infinity, times: 5 }))));`,
+            `import { Effect, Schedule } from 'effect'; Effect.retryOrElse(work, Schedule.max([Schedule.forever, Schedule.recurs(3)]), rescue);`,
+            `import { Effect } from 'effect'; Effect.retry(work, { times: Infinity, schedule: imported });`,
+            `import { Effect } from 'effect'; function f(Infinity: number) { return Effect.retry(work, { times: Infinity }); }`,
+            `import { Effect } from 'effect'; Effect.retry(work, { times: Infinity, ...options });`,
+            `import { Effect } from 'effect'; Effect.retry(work, { times: Infinity, until: enough });`,
+        ],
+        invalid: [
+            {
+                code: `import { Duration, Effect, Schedule, Stream, pipe } from 'effect';\nconst limit = Schedule.spaced(10).pipe(Schedule.upTo({ duration: Duration.infinity }));\nwork.pipe(Effect.retry(limit));\nStream.retry(source, Schedule.recurs(Number.POSITIVE_INFINITY));\nEffect.retry(work, { times: Infinity });\nEffect.retryOrElse(work, Schedule.min([Schedule.recurs(1), Schedule.forever]), recover);\nEffect.retry(work, pipe(Schedule.forever, Schedule.upTo({})));\nEffect.retry(work, Schedule.upTo(Schedule.forever, { duration: 'Infinity' }));`,
+                errors: [
+                    ['ineffective', 3],
+                    ['ineffective', 4],
+                    ['ineffective', 5],
+                    ['unreachable', 6],
+                    ['ineffective', 7],
+                    ['ineffective', 8],
                 ],
             },
         ],
@@ -494,6 +528,26 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { NodeRuntime } from '@effect/platform-node';\nexport const a = 1;\nNodeRuntime.runMain(a);`, errors: [['outside', 3]] },
         ],
     },
+    'no-single-read-cache': {
+        valid: [
+            `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); return { load }; }`,
+            `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); const first = yield* load; return [first, yield* load]; }`,
+            `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); for (; yield* load; ) { step(); } }`,
+            `import { Effect } from 'effect'; function* pass() { const load = yield* Effect.cached(work); return function* task() { yield* load; }; }`,
+            `import { ScopedCache } from 'effect'; function* pass() { const cache = yield* ScopedCache.make(options); return yield* ScopedCache.get(cache, key); }`,
+            `import { Effect } from 'effect'; function* pass(Effect) { const load = yield* Effect.cached(work); return yield* load; }`,
+        ],
+        invalid: [
+            {
+                code: `import { Cache, Effect } from 'effect';\nfunction* pass() { const load = yield* work.pipe(Effect.cached); return yield* load; }\nconst direct = Effect.flatten(Effect.cached(work));\nfunction* lookup() { const cache = yield* Cache.make(options); return yield* Cache.get(cache, key); }`,
+                errors: [
+                    ['single', 2],
+                    ['single', 3],
+                    ['single', 4],
+                ],
+            },
+        ],
+    },
     'no-untraced-trailing-step': {
         valid: [`import { Effect } from 'effect'; Effect.fn('a')(function* () {}, Effect.scoped);`],
         invalid: [{ code: `import { Effect, Stream } from 'effect';\nEffect.fn('a')(function* () {}, Stream.unwrap);`, errors: [['untraced', 2]] }],
@@ -519,8 +573,8 @@ const CASES: Record.ReadonlyRecord<
                 errors: [['dropped', 4], ['timeout', 5], ['dropped', 6]],
             },
             {
-                code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { signal, ...known, signal: undefined }));\nEffect.promise(() => fetch(new Request('https://example.test')));`,
-                errors: [['dropped', 2], ['dropped', 3]],
+                code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise(() => fetch(new Request('https://example.test')));\nEffect.promise((...signals) => fetch('https://example.test', { signal: signals[0] }));`,
+                errors: [['dropped', 2], ['dropped', 3], ['defaulted', 4]],
             },
         ],
     },

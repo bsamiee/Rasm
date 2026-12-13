@@ -47,25 +47,32 @@ internal static class Marks {
             points: static (held, points) => Points(held.Canvas, held.Pass, held.Layout, held.Context, held.Key, points, held.Lead),
             field: static (held, field) => Field(held.Canvas, held.Pass, held.Layout, held.Key, field, held.Lead));
 
-    private static void Points(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Figure.Points points, Option<SKColorF> lead) =>
+    private static void Points(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Figure.Points points, Option<SKColorF> lead) {
         (points is { Marker.IsNone: true, Sizes.IsNone: true, Values.IsNone: true, Opacity.IsNone: true }
-            ? Some(pass.Cache.Dots.GetOrAdd((key, Edged(pass, layout, context, points, key.Frame, key.Pen)), () => {
+            ? Some(Dots())
+            : lead.Bind(color => Sprites(pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen))))
+            .Iter(picture => canvas.DrawPicture(picture));
+
+        SKPicture Dots() {
+            Seq<SKPaint> paints = Edged(pass, layout, context, points, key.Frame, key.Pen);
+            return pass.Cache.Dots.GetOrAdd((key, paints), () => {
                 SKPoint[] at = [.. points.At.Map(key.Frame.Point)];
                 using SKPictureRecorder recorder = new();
                 SKCanvas recording = recorder.BeginRecording(Reach(at, key.Pen.Stroke));
-                Edged(pass, layout, context, points, key.Frame, key.Pen).Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint));
+                paints.Iter(paint => recording.DrawPoints(SKPointMode.Points, at, paint));
                 return recorder.EndRecording();
-            }))
-            : lead.Bind(color => Sprites(pass, layout, key, color, points.Marker, Placed(points, key.Frame, key.Pen))))
-        .Iter(picture => canvas.DrawPicture(picture));
+            });
+        }
+    }
 
     private static void Traced(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, Context context, MarkKey key, Option<SKColorF> lead) {
         (RoleStyle style, PaintCache cache, Figure figure, PlotFrame frame, Pen pen) = (layout.Style, pass.Cache, key.Figure, key.Frame, key.Pen);
         Seq<Material> materials = style.Fills;
         (materials.IsEmpty ? None : Some(cache.Interiors.GetOrAdd(key, () => Outline.Of(path => figure.Interior(path, frame, pen))))).Iter(interior => {
             SKRect bounds = interior.Path.Bounds;
+            Seq<Action<SKCanvas>> fills = materials.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, bounds, index) { Blend = style.Cascaded.Blend }, fill, interior)).Somes().Strict();
             using SKAutoCanvasRestore covered = new(canvas);
-            materials.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, bounds, index) { Blend = style.Cascaded.Blend }, fill, interior)).Somes().Iter(fill => fill(canvas));
+            fills.Iter(fill => fill(canvas));
         });
         Outline.Traced edge = cache.Contours.GetOrAdd(key, () => Outline.Of(path => figure.Edges(path, frame, pen)));
         Edged(pass, layout, context, figure, frame, pen).Iter(paint => canvas.DrawPath(edge.Path, paint));

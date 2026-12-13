@@ -8,14 +8,6 @@ import { sdk } from '#/sdk';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeAdvisory = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Int));
-class Pressure extends Schema.Opaque<Pressure>()(
-    Schema.Struct({
-        memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
-        thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),
-        advisory: Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel))),
-        lowPowerMode: Schema.Boolean,
-    }),
-) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -77,7 +69,7 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
                 };
             }).pipe(Effect.scoped),
         };
-        const pressure = Effect.all(Struct.omit(readers, ['power'])) satisfies Effect.Effect<Pressure, unknown>;
+        const pressure = Effect.all(Struct.omit(readers, ['power']));
         const state = Effect.all(readers);
         const observe = <A, E>(method: string, names: readonly string[], read: Effect.Effect<A, E>) =>
             Stream.unwrap(
@@ -121,7 +113,12 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
         return { ...readers, pressure, state, pressureChanges: observe('pressureChanges', [notify.kIOSystemLoadAdvisoryNotifyName, notify.kOSThermalNotificationPressureLevelName], pressure), changes: observe('changes', Record.values(notify), state) };
     }),
 }) {
-    static readonly Pressure = Pressure;
+    static readonly Pressure = Schema.Struct({
+        memory: Schema.Struct({ pressure: Schema.Literals(Struct.keys(sdk.enumerations.dispatch_source_memorypressure_flags_t)), freePercentage: Schema.Natural }),
+        thermal: Schema.Literals(Struct.keys(sdk.enumerations.OSThermalPressureLevel)),
+        advisory: Schema.Record(Schema.String, Schema.Literals(Struct.keys(sdk.enumerations.IOSystemLoadAdvisoryLevel))),
+        lowPowerMode: Schema.Boolean,
+    });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

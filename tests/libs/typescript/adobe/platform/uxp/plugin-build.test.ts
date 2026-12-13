@@ -18,6 +18,7 @@ const PANEL = { id: 'typesetting', label: 'Typesetting', type: 'panel' } as cons
 const ADDON = { addon: { name: 'Typesetting' } } as const;
 const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,15 +41,15 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
     yield* fs.makeDirectory(path.join(folder, 'icons'));
-    const json = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
     const link = options === undefined ? new URL(LINK.url) : options.link;
     const config = path.join(folder, '.mcp.json');
     yield* Effect.all(
         [
-            fs.writeFileString(path.join(folder, 'manifest.json'), yield* json(manifest)),
+            fs.writeFileString(path.join(folder, UxpManifest.file), yield* encodeJson(manifest)),
+            fs.writeFileString(path.join(folder, 'package.json'), yield* encodeJson({ name: STATED.id, version: STATED.version })),
             fs.writeFileString(path.join(folder, 'main.ts'), main),
             fs.writeFileString(path.join(folder, 'icons', `${PANEL.id}.svg`), options?.icon ?? ICON),
-            ...Array.fromNullishOr(link).map((url) => Effect.flatMap(json({ mcpServers: { [LINK.server]: { url: url.href } } }), (text) => fs.writeFileString(config, text))),
+            ...Array.fromNullishOr(link).map((url) => Effect.flatMap(encodeJson({ mcpServers: { [LINK.server]: { url: url.href } } }), (text) => fs.writeFileString(config, text))),
         ],
         { discard: true },
     );

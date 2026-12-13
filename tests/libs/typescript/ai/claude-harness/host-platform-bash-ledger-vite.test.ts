@@ -380,10 +380,7 @@ describe('Bash session', () => {
                             MutableRef.update(dialectSources, Chunk.append(source));
                             return Dialect.posix('/bin/sh', {});
                         }),
-                }).pipe(
-                    Effect.provideService(Engine, service),
-                    Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({ CLAUDE_PLUGIN_DATA: '/fixture/data', CLAUDE_PID: '12' })),
-                );
+                }).pipe(Effect.provideService(Engine, service), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({ CLAUDE_PLUGIN_DATA: '/fixture/data', CLAUDE_PID: '12' })));
                 const context = yield* bash.shell(Option.none());
 
                 expect((yield* context.environment).cwd).toBe('/fixture');

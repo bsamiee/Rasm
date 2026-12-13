@@ -123,9 +123,9 @@ public sealed partial class Summary : IInterpolated<Summary> {
     public float Upper { get; }
     public float Maximum { get; }
 
-    public static Fin<Summary> Validated(float minimum, float lower, float median, float upper, float maximum) =>
-        Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= lower && lower <= median && median <= upper && upper <= maximum, UIReason.Order, (minimum, lower, median, upper, maximum))
-            .Map(_ => new Summary(minimum, lower, median, upper, maximum));
+    public static Fin<Summary> Validated(float minimum, float firstQuartile, float median, float thirdQuartile, float maximum) =>
+        Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= firstQuartile && firstQuartile <= median && median <= thirdQuartile && thirdQuartile <= maximum, UIReason.Order, (minimum, firstQuartile, median, thirdQuartile, maximum))
+            .Map(_ => new Summary(minimum, firstQuartile, median, thirdQuartile, maximum));
 
     public static Fin<Summary> Of(Samples samples) =>
         samples.Finite.AsIterableNE().ToFin(Fault.Of(UIReason.Missing, nameof(samples))).Map(static values => values.FiveNumberSummary() switch {

@@ -31,7 +31,6 @@ const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-
 class Identity extends Data.Class<{ readonly digest: string; readonly selection: (typeof Face.Source.Type)['postscriptName']; readonly instance: typeof Face.Instance.Type; readonly data: Uint8Array }> {
     [Equal.symbol](that: Equal.Equal) {
         return that instanceof Identity && this.pipe(Struct.pick(IDENTITY), Equal.equals(Struct.pick(that, IDENTITY)));

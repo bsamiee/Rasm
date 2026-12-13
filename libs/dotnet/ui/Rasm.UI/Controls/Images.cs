@@ -51,7 +51,7 @@ public abstract partial record ImageTool {
         public Option<float> Aspect { get; init; }
 
         internal override View Drawn(PlotPlane view, Vector2 extent) =>
-            new Handles<ImageRegion>(Value, Points<ImageRegion>.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
+            new Handles<ImageRegion>(Value, Points.Fixed(s_handlePositions.Map(anchor => Lens<ImageRegion, Vector2>.New(
                     held => Vector2.Lerp(new Vector2(held.Bounds.Left, held.Bounds.Top), new Vector2(held.Bounds.Right, held.Bounds.Bottom), anchor) * extent,
                     to => held => held.Moved(anchor, to / extent, Aspect.Map(wide => wide * extent.Y / extent.X)).IfNone(held)))) with { Placed = static (_, _, _) => None },
                 Edited).Drawn(view, Figure.Region.Spanning(Value.Bounds.Left * extent.X, Value.Bounds.Right * extent.X, Value.Bounds.Top * extent.Y, Value.Bounds.Bottom * extent.Y)
@@ -71,7 +71,7 @@ public abstract partial record ImageTool {
     public sealed record Compare(Content<ImageSource> Before, Fraction At, Func<Edit<Fraction>, IO<Unit>> Edited) : ImageTool {
         internal override View Drawn(PlotPlane view, Vector2 extent) =>
             ((float)At * extent.X) switch {
-                var split => new Handles<Fraction>(At, Points<Fraction>.Fixed([Lens<Fraction, Vector2>.New(
+                var split => new Handles<Fraction>(At, Points.Fixed([Lens<Fraction, Vector2>.New(
                         at => new Vector2((float)at * extent.X, extent.Y / 2f),
                         to => held => Fraction.Validated(to.X / extent.X).ToOption().IfNone(held))]), Edited)
                     .Drawn(view, Before.Current.Bind(source => ImagePlot.Clipped(new SKRect(0f, 0f, split, extent.Y), extent, new View.Image(source) { Rendering = ImageRendering.Pixelated })).ToSeq()
@@ -151,8 +151,6 @@ public sealed record Tile<TItem>(Key Key, TItem Item, SKSizeI Pixels) where TIte
 }
 
 public sealed record TileCache<TItem> where TItem : notnull {
-    public static TileCache<TItem> Empty { get; } = new();
-
     private HashMap<Key, Tile<TItem>> Tiles { get; init; }
     private int Revision { get; init; }
 
@@ -193,13 +191,12 @@ public sealed record Gallery<TItem>(Seq<TItem> Items, Func<TItem, Key> Keyed, Fu
         Seq<(Key Key, TItem Item, int Number)> entries = Items.Map((item, index) => (Key: Keyed(item), Item: item, Number: index + 1)).Strict();
         HashMap<Key, (Key Key, TItem Item, int Number)> keyed = toHashMap(entries.Map(static entry => (entry.Key, entry)));
         return new View.Scroll(PhysicalAxis.Vertical, (Choice(entries.Map(static entry => entry.Key)).Drawn(
-            key => keyed[key] switch {
-                var entry => Label(entry.Item) switch {
-                    var label => new View.Overlay(new ImageTile(Tiles.Shown(entry.Key)).Drawn,
+            keyed,
+            entry => Label(entry.Item) switch {
+                var label => new View.Overlay(new ImageTile(Tiles.Shown(entry.Key)).Drawn,
                     (Numbered ? Seq<View>(new View.Text([entry.Number.ToString(culture)]) { Role = StyleRole.OverlayCaption }) : [])
                     + Overlay(entry.Item).Add(new View.Text([label]) { Role = StyleRole.OverlayCaption, MaxLines = 1, Width = Sizing.Grow.Unit, Align = UnitPoint.Bottom })) {
-                        Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + entry.Number, KeyModifiers.Empty)) : None },
-                    },
+                    Accessible = new Accessible { Label = label, Shortcut = Numbered && entry.Number <= 9 ? Some(new Shortcut(ConsoleKey.D0 + entry.Number, KeyModifiers.Empty)) : None },
                 },
             }, PhysicalAxis.Vertical, new Tracks([new Sizing.Fixed(TileSide)]) { AutoFill = true }, Realized) with {
             Extent = TileSide / (float)Aspect,

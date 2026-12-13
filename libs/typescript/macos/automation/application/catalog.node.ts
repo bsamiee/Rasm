@@ -6,10 +6,6 @@ import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Option, 
 import { Installation } from '#/application/installation';
 import { AutomationClient } from '#/client.node';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Lister<E extends Error, R> = (offered: readonly Installation[]) => Effect.Effect<readonly Omit<Application, 'drivenBy'>[], E, R>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Location: Schema.Codec<URL, string> = Schema.String.pipe(
@@ -21,25 +17,28 @@ const Location: Schema.Codec<URL, string> = Schema.String.pipe(
         encode: SchemaGetter.transform((url: URL) => url.href),
     }),
 );
-class Application extends Schema.Opaque<Application>()(Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Schema.Literals(['release', 'beta'])), drivenBy: Installation.fields.claim })) {}
+
+const Application = Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Schema.Literals(['release', 'beta'])), drivenBy: Installation.fields.claim });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeLocation = Schema.decodeOption(Location);
 
 const hrefOf = (row: Pick<Installation, 'url'>) => row.url.href;
-const indexByBundle = Function.memoize((rows: readonly Application[]) => Record.fromIterableBy(rows, hrefOf));
 const sameBundle = Equivalence.mapInput(Equivalence.String, hrefOf);
-const currentEntries = Function.memoize(({ listed, kept }: { readonly listed: readonly Application[]; readonly kept: readonly Application[] }) => Array.unionWith(listed, kept, sameBundle));
+const snapshot = (listed: readonly (typeof Application.Type)[], kept: readonly (typeof Application.Type)[]) => {
+    const entries = Array.unionWith(listed, kept, sameBundle);
+    return { listed, kept, entries, byBundle: Record.fromIterableBy(entries, hrefOf) };
+};
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
-const matchesForm = (row: Application, query: string) => Array.containsWith(Query.default.equivalence)([row.name, row.identifier, row.url.href], query);
-const matchesAny = (row: Application, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
-const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = HashSet.empty() }: { readonly rows: readonly Application[]; readonly query: string; readonly further: Effect.Effect<readonly Application[], E>; readonly prefer?: HashSet.HashSet<string> | undefined }) {
-    const isPreferred = (row: Application) => HashSet.has(prefer, row.url.href) && matchesForm(row, query);
+const matchesForm = (row: Installation, query: string) => Array.containsWith(Query.default.equivalence)([row.name, row.identifier, row.url.href], query);
+const matchesAny = (row: typeof Application.Type, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
+const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = HashSet.empty() }: { readonly rows: readonly (typeof Application.Type)[]; readonly query: string; readonly further: Effect.Effect<readonly (typeof Application.Type)[], E>; readonly prefer?: HashSet.HashSet<string> | undefined }) {
+    const isPreferred = (row: Installation) => HashSet.has(prefer, row.url.href) && matchesForm(row, query);
     const hasPrefer = HashSet.size(prefer) > 0;
     const preferred = hasPrefer ? rows.filter(isPreferred) : [];
     const listed = Array.isReadonlyArrayNonEmpty(preferred) ? preferred : rows.filter((row) => matchesAny(row, query));
-    const missingPreferred = hasPrefer && Array.isReadonlyArrayEmpty(preferred) && HashSet.some(prefer, (href) => !Record.has(indexByBundle(rows), href));
+    const missingPreferred = hasPrefer && Array.isReadonlyArrayEmpty(preferred) && !HashSet.isSubset(prefer, HashSet.fromIterable(rows.values().map(hrefOf)));
     const more = Array.isReadonlyArrayEmpty(listed) || missingPreferred ? yield* further : [];
     const all = Array.isReadonlyArrayEmpty(more) ? rows : [...rows, ...more];
     const attached = hasPrefer ? Array.dedupeWith([...preferred, ...more.filter(isPreferred)], sameBundle) : [];
@@ -63,14 +62,14 @@ const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = 
     });
 });
 const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
-    lister: Lister<E, R> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() }))),
+    lister: (offered: readonly Installation[]) => Effect.Effect<readonly Omit<typeof Application.Type, 'drivenBy'>[], E, R> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() }))),
 ) {
     const [server, services] = yield* Effect.all([AutomationClient, Effect.context<R>()]);
     const installations = server.installed.pipe(SubscriptionRef.get, Effect.map(Struct.get('installations')));
     const offer = (base: readonly Installation[]) => (found: readonly Installation[]) =>
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
             Effect.provideContext(services),
-            Effect.map((rows): readonly Application[] => {
+            Effect.map((rows) => {
                 const byPrefix = Array.filterMap([...base, ...found], ({ claim }) => Result.fromOption(claim, Function.constVoid)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
                 return rows.map((row) => ({
                     ...row,
@@ -81,15 +80,16 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
                 }));
             }),
         );
-    const list = Effect.flatMap(installations, offer([]));
-    const state = yield* SubscriptionRef.make({ listed: yield* list, kept: Array.empty<Application>() });
+    const list = offer([]);
+    const initial = yield* SubscriptionRef.get(server.installed);
+    const state = yield* SubscriptionRef.make(snapshot(yield* list(initial.installations), []));
     yield* SubscriptionRef.changes(server.installed).pipe(
-        Stream.drop(1),
-        Stream.mapEffect(() => Effect.result(list)),
+        Stream.dropWhile((current) => current === initial),
+        Stream.mapEffect(({ installations: updated }) => Effect.result(list(updated))),
         Stream.runForEach(
             Result.match({
                 onFailure: (error) => Effect.logError('application listing failed, last listing stands', error),
-                onSuccess: (rows) => SubscriptionRef.update(state, Struct.evolve({ listed: Function.constant(rows) })),
+                onSuccess: (rows) => SubscriptionRef.update(state, ({ kept }) => snapshot(rows, kept)),
             }),
         ),
         Effect.forkScoped,
@@ -101,32 +101,30 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
         Stream.runForEach((failure) => Effect.logWarning('application bundle left out of listing', Cause.fail(failure))),
         Effect.forkScoped,
     );
-    const remember = (listed: Record.ReadonlyRecord<string, Application>, row: Application) => (Record.has(listed, row.url.href) ? Effect.succeed(row) : SubscriptionRef.update(state, Struct.evolve({ kept: (held) => Array.unionWith(held, [row], sameBundle) })).pipe(Effect.as(row)));
+    const remember = (row: typeof Application.Type) => SubscriptionRef.updateSome(state, ({ listed, kept, byBundle }) => (Record.has(byBundle, row.url.href) ? Option.none() : Option.some(snapshot(listed, [...kept, row])))).pipe(Effect.as(row));
     const find = Effect.fnUntraced(function* (given: string, prefer: HashSet.HashSet<string> = HashSet.empty()) {
-        const [snapshot, installed, instances] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running)]);
-        const rows = currentEntries(snapshot);
-        const listed = indexByBundle(rows);
+        const [{ entries, byBundle }, installed, instances] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running)]);
         return yield* decodeLocation(given).pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
             Option.match({
                 onNone: Effect.fnUntraced(function* () {
-                    const unlisted = Array.dedupeWith(Array.differenceWith<Pick<Installation, 'url'>>(sameBundle)(instances, rows), sameBundle);
+                    const unlisted = Array.dedupeWith(Array.differenceWith<Pick<Installation, 'url'>>(sameBundle)(instances, entries), sameBundle);
                     const further = Effect.all([Effect.map(server.installations({ name: given }), Struct.get('installations')), Effect.filterMapEffect(unlisted, Function.flow(Struct.pick(['url']), server.installation, Effect.tapError(Effect.logWarning), Effect.result), { concurrency: 'unbounded' })], {
                         concurrency: 'unbounded',
-                    }).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(rows)), Effect.flatMap(offer(installed)));
-                    return yield* remember(listed, yield* lookup({ rows, query: given, further, prefer }));
+                    }).pipe(Effect.map(Array.flatten), Effect.map(Record.fromIterableBy<Installation, string>(hrefOf)), Effect.map(Record.values), Effect.map(Array.differenceWith<Installation>(sameBundle)(entries)), Effect.flatMap(offer(installed)));
+                    return yield* remember(yield* lookup({ rows: entries, query: given, further, prefer }));
                 }),
                 onSome: (bundle) =>
-                    Option.match(Record.get(listed, bundle.href), {
+                    Option.match(Record.get(byBundle, bundle.href), {
                         onSome: Effect.succeed,
                         onNone: Effect.fnUntraced(function* () {
                             const stated = yield* server.installation({ url: bundle }).pipe(Effect.filterOrFail(Predicate.not(backgroundOnly), (entry) => new Cause.IllegalArgumentError(`${entry.name}: activation policy ${entry.activationPolicy}, no window to drive`)));
-                            return yield* Option.match(Record.get(listed, stated.url.href), {
+                            return yield* Option.match(Record.get(byBundle, stated.url.href), {
                                 onSome: Effect.succeed,
                                 onNone: () =>
                                     offer(installed)([stated]).pipe(
                                         Effect.flatMap((offered) => Effect.fromOption(Array.head(offered), () => SearchError.of({ subject: 'listed application', query: Option.some(given) }))),
-                                        Effect.flatMap((head) => remember(listed, head)),
+                                        Effect.flatMap(remember),
                                     ),
                             });
                         }),
@@ -134,11 +132,10 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
             }),
         );
     });
-    const entries = state.pipe(SubscriptionRef.get, Effect.map(currentEntries));
     return {
-        entries,
-        byBundle: Effect.map(entries, indexByBundle),
-        changes: SubscriptionRef.changes(state).pipe(Stream.map(currentEntries)),
+        entries: state.pipe(SubscriptionRef.get, Effect.map(Struct.get('entries'))),
+        byBundle: state.pipe(SubscriptionRef.get, Effect.map(Struct.get('byBundle'))),
+        changes: SubscriptionRef.changes(state).pipe(Stream.map(Struct.get('entries'))),
         find,
         resolve: Effect.fnUntraced(function* (given: string, prefer?: HashSet.HashSet<string>) {
             const row = yield* find(given, prefer);

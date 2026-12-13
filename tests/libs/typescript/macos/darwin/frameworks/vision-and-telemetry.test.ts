@@ -52,16 +52,15 @@ const renderedText = Effect.gen(function* () {
     return yield* Raster.bitmap(decoded);
 }).pipe(Effect.scoped);
 
-const withFfi = <A, E, R>(layer: Layer.Layer<A, E, R>, change: (native: Ffi['Service']) => Effect.Effect<Ffi['Service']>) =>
-    Layer.build(layer.pipe(Layer.provide(Layer.effect(Ffi, Effect.flatMap(Ffi.make, change)))));
+const withFfi = <A, E, R>(layer: Layer.Layer<A, E, R>, change: (native: Ffi['Service']) => Effect.Effect<Ffi['Service']>) => Layer.build(layer.pipe(Layer.provide(Layer.effect(Ffi, Ffi.make.pipe(Effect.flatMap(change))))));
 
 const coreFoundation = Layer.effect(CoreFoundation, CoreFoundation.make);
 const notifications = Layer.mergeAll(coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto);
-const vision = Layer.effect(Vision, Vision.make).pipe(Layer.provide(notifications));
+const liveRecognition = Vision.make.pipe(Layer.effect(Vision), Layer.provide(notifications));
 
 const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown, request: unknown) =>
     withFfi(
-        VisionRecognizer(options).pipe(Layer.provide(vision)),
+        VisionRecognizer(options).pipe(Layer.provide(liveRecognition)),
         Effect.fnUntraced(function* (native) {
             const cf = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native), Effect.orDie);
             const run = Object.assign(
@@ -104,7 +103,7 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(vision.pipe(Layer.provide(Layer.effect(Ffi, Ffi.make))))('Vision native image boundary', (suite) => {
+it.layer(liveRecognition.pipe(Layer.provide(Layer.effect(Ffi, Ffi.make))), { excludeTestServices: true })('Vision native image boundary', (suite) => {
     suite.effect(
         'recognizes rendered PNG text at its original image coordinates',
         Effect.fnUntraced(function* () {
@@ -230,7 +229,7 @@ it.effect(
 it.effect(
     'translates an unsupported Vision locale into the recognizer error contract',
     Effect.fnUntraced(function* () {
-        const recognizer = yield* recognizing({ request: 'Text' }, { $error: { _tag: 'DarwinExportsError', subject: 'synthetic', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, { languages: ['tlh'], words: [], level: 'Accurate' });
+        const recognizer = yield* recognizing({ request: 'Text' }, { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, { languages: ['tlh'], words: [], level: 'Accurate' });
         const denied = yield* Effect.flip(recognizer.recognize(IMAGE, { languages: [UNSUPPORTED] }));
         assert.deepStrictEqual(denied.reason, { _tag: 'Unsupported', engine: 'vision' });
     }),

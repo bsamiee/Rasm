@@ -25,18 +25,18 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
             Effect.sync(() => new Set<Worker>()),
             (workers) => Effect.sync(() => workers.forEach((worker) => worker.terminate())),
         );
-        const client = yield* RpcClient.make(Rpcs).pipe(
-            Effect.provide(
-                RpcClient.layerProtocolWorker({ size: 1 }).pipe(
-                    Layer.provide(layer(() => {
-                        const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
-                        spawned.add(worker);
-                        return worker;
-                    })),
-                ),
+        const protocol = yield* RpcClient.layerProtocolWorker({ size: 1 }).pipe(
+            Layer.provide(
+                layer(() => {
+                    const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
+                    spawned.add(worker);
+                    return worker;
+                }),
             ),
+            Layer.build,
             Effect.orDie,
         );
+        const client = yield* RpcClient.make(Rpcs).pipe(Effect.provideContext(protocol));
         return { probe: (...[file, options]: Parameters<typeof probe>) => client.probe({ file, ...options }).pipe(Effect.catchTag('RpcClientError', MediaError.from({ _tag: 'Unavailable' }, file.name))) };
     }),
 }) {

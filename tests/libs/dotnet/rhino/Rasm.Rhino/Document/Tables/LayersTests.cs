@@ -40,7 +40,7 @@ public sealed class LayersTests {
     [Fact]
     public Task ReconcileOfAMalformedLeafFailsAsUnqualifiedBeforeWritingAnyLayer() =>
         RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from fault in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await Rows.Reconcile(doc, Layers.Kind, Seq("Good", "").Map(static key => new RowSpec<Layer>(key, [])), Prune.Keep, new RedrawPolicy.Silent()).RunSafeAsync(environment)))
+            from fault in IO.liftVAsync(async environment => (await Rows.Reconcile(doc, Layers.Kind, Seq("Good", "").Map(static key => new RowSpec<Layer>(key, [])), Prune.Keep, new RedrawPolicy.Silent()).RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
             from verified in IO.lift(() => {
                 Assert.Equal((RhinoReason.Unqualified, (object?)""), (fault.Reason, fault.Subject));
                 Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("Good", RhinoMath.UnsetIntIndex));
@@ -88,13 +88,11 @@ public sealed class LayersTests {
 
     [Fact]
     public async Task UnknownLayerPathFailsAsMissing() =>
-        Assert.Equal(RhinoReason.Missing, (await Expect<Fault<RhinoReason>>.FailAsync(
-            RhinoHost.Headless(static doc => Layers.Resolve(doc, new LayerRef.Path($"Absent{ModelComponent.NamePathSeparator}Layer"))))).Reason);
+        Assert.Equal(RhinoReason.Missing, (await RhinoHost.Headless(static doc => Layers.Resolve(doc, new LayerRef.Path($"Absent{ModelComponent.NamePathSeparator}Layer"))).FailAsync<Fault<RhinoReason>>()).Reason);
 
     [Fact]
     public async Task LayerLookupByNameFailsAsUnsupported() =>
-        Assert.Equal(RhinoReason.Unsupported, (await Expect<Fault<RhinoReason>>.FailAsync(
-            RhinoHost.Headless(static doc => Rows.Find(doc.Layers, new ComponentRef<Layer>.ByName("Default"))))).Reason);
+        Assert.Equal(RhinoReason.Unsupported, (await RhinoHost.Headless(static doc => Rows.Find(doc.Layers, new ComponentRef<Layer>.ByName("Default"))).FailAsync<Fault<RhinoReason>>()).Reason);
 
     // --- [EDITS]
 
@@ -144,7 +142,7 @@ public sealed class LayersTests {
             from source in Layers.Resolve(doc, new LayerRef.Path("S"))
             from current in Products.Accepted(() => doc.Layers.SetCurrentLayerIndex(source.Index, quiet: true))
             let point = doc.Objects.AddPoint(Point3d.Origin, new ObjectAttributes { LayerIndex = source.Index })
-            from fault in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await Layers.Merge(doc, new LayerRef.Path("S"), new LayerRef.Path("K"), "Merge", new RedrawPolicy.Silent()).RunSafeAsync(environment)))
+            from fault in IO.liftVAsync(async environment => (await Layers.Merge(doc, new LayerRef.Path("S"), new LayerRef.Path("K"), "Merge", new RedrawPolicy.Silent()).RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
             from child in Layers.Resolve(doc, new LayerRef.Path($"S{ModelComponent.NamePathSeparator}C"))
             from target in Layers.Resolve(doc, new LayerRef.Path("K"))
             from checkedState in IO.lift(() => {
@@ -163,7 +161,7 @@ public sealed class LayersTests {
             from source in Layers.Resolve(doc, new LayerRef.Path("S"))
             let point = doc.Objects.AddPoint(Point3d.Origin, new ObjectAttributes { LayerIndex = source.Index })
             let records = doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray()
-            from fault in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await Layers.Merge(doc, new LayerRef.Path("S"), new LayerRef.Path(target), "Merge", new RedrawPolicy.Silent()).RunSafeAsync(environment)))
+            from fault in IO.liftVAsync(async environment => (await Layers.Merge(doc, new LayerRef.Path("S"), new LayerRef.Path(target), "Merge", new RedrawPolicy.Silent()).RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
             from child in Layers.Resolve(doc, new LayerRef.Path("S::C"))
             from verified in IO.lift(() => {
                 Assert.Equal(RhinoReason.Invalid, fault.Reason);

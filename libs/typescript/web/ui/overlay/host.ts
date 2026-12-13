@@ -176,10 +176,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
         const registry = yield* AtomRegistry.AtomRegistry;
         const counter = yield* Ref.make(0);
         const mutate = (change: (layers: readonly LayerEntry[]) => readonly LayerEntry[]) => Effect.sync(() => registry.update(Overlay.stack, change));
-        const complete = (id: number, outcome: Option.Option<unknown>) =>
-            Effect.sync(() => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id)).pipe(
-                Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: ({ done }) => Deferred.succeed(done, outcome).pipe(Effect.asVoid) })),
-            );
+        const complete = (id: number, outcome: Option.Option<unknown>) => Effect.sync(() => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id)).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: ({ done }) => Deferred.succeed(done, outcome).pipe(Effect.asVoid) })));
         const resolve = Outcome.match({ Answered: ({ id, value }) => complete(id, Option.some(value)), Dismissed: ({ id }) => complete(id, Option.none()), Closed: ({ id }) => mutate(Array.filter((held) => held.id !== id)) });
         const open = Effect.fnUntraced(function* <A, P, E>({ kind, result, content, props, resolve: answer }: Spec<A, P, E>) {
             const id = yield* Ref.getAndUpdate(counter, Number.increment);

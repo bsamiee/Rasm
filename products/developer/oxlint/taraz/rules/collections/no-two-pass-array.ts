@@ -7,7 +7,16 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const AT = new Set(['at']);
+const ENDS = new Map<number | string, 'first' | 'last'>([
+    [0, 'first'],
+    [-1, 'last'],
+    ['head', 'first'],
+    ['headNonEmpty', 'first'],
+    ['last', 'last'],
+    ['lastNonEmpty', 'last'],
+    ['take', 'first'],
+    ['takeRight', 'last'],
+]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,7 +24,7 @@ const array = (sourceCode: SourceCode, source: ESTree.Node) => {
     const subject = Nodes.unwrap(source);
     const declaration = Scopes.definition(Scopes.resolve(sourceCode, subject));
     const annotation = declaration?.name.typeAnnotation?.typeAnnotation;
-    const made = declaration?.node.type === 'VariableDeclarator' && declaration.node.parent.kind === 'const' && declaration.node.init !== null ? Nodes.unwrap(declaration.node.init) : subject;
+    const made = declaration?.node.type === 'VariableDeclarator' && declaration.node.parent.type === 'VariableDeclaration' && declaration.node.parent.kind === 'const' && declaration.node.init !== null ? Nodes.unwrap(declaration.node.init) : subject;
     return (
         made.type === 'ArrayExpression' ||
         (made.type === 'CallExpression' && Members.is(sourceCode, made.callee, { Array: ['map', 'filter', 'filterMap', 'sort', 'sortWith', 'range', 'make', 'makeBy', 'fromIterable'] })) ||
@@ -23,22 +32,6 @@ const array = (sourceCode: SourceCode, source: ESTree.Node) => {
         annotation?.type === 'TSTupleType' ||
         (annotation?.type === 'TSTypeReference' && annotation.typeName.type === 'Identifier' && (annotation.typeName.name === 'Array' || annotation.typeName.name === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(subject), annotation.typeName.name))
     );
-};
-
-const edge = (sourceCode: SourceCode, node: ESTree.CallExpression) => {
-    const { parent } = node;
-    const next = Pipes.next(sourceCode, node);
-    const at = next === undefined ? undefined : Pipes.method(sourceCode, next.node, AT);
-    const position = Scopes.value(sourceCode, at?.rest[0])?.value;
-    const taken = Scopes.value(sourceCode, next?.rest[0])?.value === 1;
-    return (parent.type === 'MemberExpression' && parent.object === node && parent.computed && Scopes.value(sourceCode, parent.property)?.value === 0) ||
-        position === 0 ||
-        Members.is(sourceCode, next?.callee, { Array: ['head', 'headNonEmpty'] }) ||
-        (taken && Members.is(sourceCode, next?.callee, { Array: ['take'] }))
-        ? 'first'
-        : position === -1 || Members.is(sourceCode, next?.callee, { Array: ['last', 'lastNonEmpty'] }) || (taken && Members.is(sourceCode, next?.callee, { Array: ['takeRight'] }))
-          ? 'last'
-          : undefined;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -55,13 +48,22 @@ const noTwoPassArray = Rule.make(import.meta.url, {
         CallExpression: (node, { sourceCode }) => {
             const { callee, parent } = node;
             const method = callee.type === 'MemberExpression' && !node.optional && !callee.optional ? Nodes.key(callee) : undefined;
-            const mapped = Members.is(sourceCode, callee, { Array: ['map'] }) || (callee.type === 'MemberExpression' && method === 'map' && array(sourceCode, callee.object));
+            const mapped = Members.is(sourceCode, callee, { Array: ['map'] });
+            const sorted = Members.is(sourceCode, callee, { Array: ['sort', 'sortBy', 'sortWith'] });
+            const copied = sorted || method === 'toSorted';
+            const next = mapped || copied || method === 'map' ? Pipes.next(sourceCode, node) : undefined;
             const flowed = mapped && parent.type === 'CallExpression' && Members.is(sourceCode, parent.callee, { Function: ['flow'] }) ? parent.arguments[parent.arguments.indexOf(node) + 1] : undefined;
-            const sorted = Members.is(sourceCode, callee, { Array: ['sort', 'sortBy', 'sortWith'] }) || (callee.type === 'MemberExpression' && method === 'toSorted' && array(sourceCode, callee.object));
-            const end = sorted ? edge(sourceCode, node) : undefined;
+            const collects = (mapped || method === 'map') && [next?.callee, flowed].some((step) => Members.is(sourceCode, step, { Array: ['getSomes'] }));
+            const access = copied && parent.type === 'MemberExpression' && parent.object === node ? parent : undefined;
+            const index = access?.computed === true ? Scopes.value(sourceCode, access.property)?.value : undefined;
+            const read = Members.of(sourceCode, next?.callee);
+            const at = next?.callee === access && Nodes.key(access) === 'at' ? Scopes.value(sourceCode, next?.rest[0])?.value : undefined;
+            const select = read?.module === 'Array' && (!['take', 'takeRight'].includes(read.name) || Scopes.value(sourceCode, next?.rest[0])?.value === 1) ? read.name : undefined;
+            const position = index ?? at;
+            const edge = ENDS.get(typeof position === 'number' ? position : (select ?? ''));
             return [
-                end === undefined ? [] : [{ node, messageId: 'sorted', data: { edge: end } }],
-                mapped && [Pipes.next(sourceCode, node)?.callee, flowed].some((step) => Members.is(sourceCode, step, { Array: ['getSomes'] })) ? [{ node, messageId: 'twoPass' }] : [],
+                edge !== undefined && (sorted || (callee.type === 'MemberExpression' && array(sourceCode, callee.object))) ? [{ node, messageId: 'sorted', data: { edge } }] : [],
+                collects && (mapped || (callee.type === 'MemberExpression' && array(sourceCode, callee.object))) ? [{ node, messageId: 'twoPass' }] : [],
             ];
         },
         NewExpression: ({ callee, arguments: [input] }, { sourceCode }) => {

@@ -49,13 +49,10 @@ const AutomationTools = {
     }: { readonly descriptions?: Readonly<Partial<Record<Exclude<Extract<(typeof Tools)[keyof typeof Tools], Tool.Any>['name'], typeof Tools.execute_script.name>, string>>> } & { readonly [Name in keyof typeof SEAMS]?: Context.Service.Shape<(typeof SEAMS)[Name]> } = {}): Layer.Layer<
         never,
         Layer.Error<ReturnType<typeof InterfaceMap.layer>>,
-        Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | McpServer.McpServer
+        Layer.Services<ReturnType<typeof InterfaceMap.layer>> | Layer.Services<typeof Target.layer> | Context.Service.Identifier<typeof View.Side> | Cli | Host | McpServer.McpServer | McpServer.McpRequest.From<'Requires', Handle>
     > => {
         const options = { descriptions: { ...descriptions, [Tools.execute_script.name]: (seams.script ?? ExecuteScript.Script.defaultValue()).description }, alwaysLoad: [Tools.applications.name, Tools.view.name, Tools.inspect.name, Tools.act.name] };
-        return Layer.merge(
-            seams.render === undefined ? Layer.effectDiscard(ToolCall.register(tools, options)).pipe(Layer.provide(tools.toLayer(handlers))) : Layer.effectDiscard(ToolCall.register(rendering, options)).pipe(Layer.provide(rendering.toLayer(handlers))),
-            Notices.layer,
-        ).pipe(
+        return Layer.merge(seams.render === undefined ? Layer.effectDiscard(ToolCall.register(tools, options)).pipe(Layer.provide(tools.toLayer(handlers))) : Layer.effectDiscard(ToolCall.register(rendering, options)).pipe(Layer.provide(rendering.toLayer(handlers))), Notices.layer).pipe(
             Layer.provide(Target.layer),
             Layer.provide(
                 Layer.succeedContext(

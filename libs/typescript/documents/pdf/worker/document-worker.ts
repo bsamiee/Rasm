@@ -35,20 +35,18 @@ const Bytes = Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(
 
 const Model = Schema.Union([Schema.String, Schema.instanceOf(ArrayBuffer).pipe(Transferable.schema(Array.empty))]);
 
-class Settings extends Schema.Opaque<Settings>()(
-    Schema.Struct({
-        recognizer: Schema.Option(Schema.TaggedUnion({ Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) }, Vision: { options: Recognizer.VisionOptions } })),
-    }),
-) {}
+const Engine = Schema.TaggedUnion({
+    Paddle: { model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) },
+    Vision: { options: Recognizer.VisionOptions },
+});
+const Initial = Schema.Option(Engine);
 
-class Opening extends Schema.Opaque<Opening>()(
-    Schema.Struct({
-        source: Schema.Union([Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]),
-        password: Schema.optional(Schema.String),
-    }),
-) {}
+const Opening = Schema.Struct({
+    source: Schema.Union([Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array).pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]),
+    password: Schema.optional(Schema.String),
+});
 
-class Opened extends Data.Class<{ readonly id: string; readonly opening: Option.Option<Opening> }> implements Equal.Equal {
+class Opened extends Data.Class<{ readonly id: string; readonly opening: Option.Option<typeof Opening.Type> }> implements Equal.Equal {
     [Equal.symbol](that: Equal.Equal): boolean {
         return that instanceof Opened && that.id === this.id;
     }
@@ -81,14 +79,14 @@ const Rpcs = RpcGroup.make(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | Omit<Parameters<typeof Pool.makeWithTTL>[0], 'acquire'>, settings: Settings) {
-    const initial = yield* RpcWorker.makeInitialMessage(Settings, Effect.succeed(settings));
+const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | Omit<Parameters<typeof Pool.makeWithTTL>[0], 'acquire'>, engine?: typeof Engine.Type) {
+    const initial = yield* RpcWorker.makeInitialMessage(Initial, Effect.succeed(Option.fromUndefinedOr(engine)));
     const acquire = RpcClient.make(Rpcs).pipe(Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1, concurrency: Number.Number.POSITIVE_INFINITY })), Effect.provideService(RpcWorker.InitialMessage, Effect.succeed(initial)));
     const pool = yield* 'timeToLive' in sizing ? Pool.makeWithTTL({ ...sizing, acquire }) : Pool.make({ ...sizing, acquire });
     const scope = yield* Effect.scope;
     return {
         open: Effect.fn('DocumentWorker.open')(
-            function* (source: Opening['source'], password?: string) {
+            function* (source: typeof Opening.Type['source'], password?: string) {
                 const client = yield* Pool.get(pool);
                 const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => Effect.ignore(client.Close({ id: opened })));
                 return {
@@ -112,7 +110,6 @@ const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.ma
 class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker/document-worker/DocumentWorker', { make }) {
     // --- [CLIENT]
 
-    static readonly Settings = Settings;
     static readonly spawn = () => new Worker(new URL('@rasm/pdf/worker/runner.worker', import.meta.url), { type: 'module' });
 
     // --- [RUNNER]
@@ -121,19 +118,19 @@ class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker
         readonly runner: Layer.Layer<WorkerRunner.WorkerRunnerPlatform>;
         readonly blob?: Opener<Blob>;
         readonly path?: Opener<string>;
-        readonly paddle: (settings: { readonly model: Extract<Option.Option.Value<Settings['recognizer']>, { readonly _tag: 'Paddle' }>['model'] }) => Layer.Layer<Recognizer, PdfError>;
+        readonly paddle: (settings: typeof Engine.cases.Paddle.Type) => Layer.Layer<Recognizer, PdfError>;
         readonly vision?: (options: typeof Recognizer.VisionOptions.Type) => Layer.Layer<Recognizer, PdfError>;
     }) =>
         RpcServer.layer(Rpcs, { disableFatalDefects: true }).pipe(
             Layer.provide(
                 Rpcs.toLayer(
                     Effect.gen(function* () {
-                        const { recognizer } = yield* Settings.pipe(RpcWorker.initialMessage, Effect.orDie);
+                        const recognizer = yield* Initial.pipe(RpcWorker.initialMessage, Effect.orDie);
                         const recognizing = yield* RcRef.make({
                             acquire: Effect.fromOption(recognizer, () => PdfError.of({ _tag: 'Missing' }, 'recognizer')).pipe(
                                 Effect.flatMap((chosen) =>
                                     Match.valueTags(chosen, {
-                                        Paddle: ({ model }) => Layer.build(runtime.paddle({ model })),
+                                        Paddle: (settings) => Layer.build(runtime.paddle(settings)),
                                         Vision: ({ options }) => (runtime.vision === undefined ? Effect.fail(PdfError.of({ _tag: 'Unsupported', engine: 'vision' }, 'recognizer')) : Layer.build(runtime.vision(options))),
                                     }),
                                 ),

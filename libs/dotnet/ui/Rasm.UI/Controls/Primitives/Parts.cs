@@ -101,12 +101,14 @@ public abstract record Part {
                 var node => _members.Contains(key) ? node : node.WithState(StyleState.Disabled),
             })));
 
-        public View.Lazy Drawn(Func<Key, View> item, PhysicalAxis axis, Tracks across, HashSet<Key> realized) =>
-            new(axis, across, Items) {
-                Realized = toHashMap(Items.Filter(realized.Contains).Map(key => (key, Member(item(key), key, None)))),
-                Part = this,
+        public View.Lazy Drawn<T>(HashMap<Key, T> items, Func<T, View> face, PhysicalAxis axis, Tracks across, HashSet<Key> realized) where T : notnull {
+            Seq<Key> shown = Items.Filter(items.ContainsKey).Strict();
+            return new(axis, across, shown) {
+                Realized = toHashMap(shown.Filter(realized.Contains).Choose(key => items.Find(key).Map(item => (key, Member(face(item), key, None))))),
+                Part = shown == Items ? this : this with { Items = shown },
                 Accessible = new Accessible { Role = Composite },
             };
+        }
 
         private View Member(View node, Key key, Option<StyleRole> row) =>
             node with {

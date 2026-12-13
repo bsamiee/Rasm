@@ -57,7 +57,12 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
     it('declares outputs apart from test that hold every file its run writes, leaving the files test wrote as they were', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media', "[['html', { open: 'never' }]]") }).graph(plugin, routed);
         const ran = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
-        const tested = new Map([...workspace.cached({ graph, project: 'e2e', target: 'test' })].map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]));
+        const tested = new Map(
+            workspace
+                .cached({ graph, project: 'e2e', target: 'test' })
+                .values()
+                .map((file) => [file, readFileSync(join(workspace.root, file), 'utf-8')]),
+        );
         const before = workspace.files('node_modules', 'tmp');
 
         const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });

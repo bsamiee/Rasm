@@ -11,29 +11,34 @@ type Run<O extends Options> = (input: Uint8Array, level: Option.Option<Standard 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REJECTIONS = new Map(Record.collect({
-    Malformed: ['PARSE_ERROR', 'NESTING_TOO_DEEP'],
-    Missing: ['ICC_PROFILE_MISSING'],
-    Unavailable: ['CONVERT_TIMEOUT'],
-    PasswordRequired: ['PASSWORD_REQUIRED'],
-    Unsupported: ['BAD_LEVEL', 'RASTERIZER_UNAVAILABLE', 'ENCRYPTED_ADEPT', 'ENCRYPTED_UNSUPPORTED'],
-    Nonconforming: [
-        'LEVEL_VERIFY_ONLY',
-        'UA_UNSUPPORTED_LEVEL',
-        'TRANSPARENCY_P1',
-        'JBIG2_NOT_ALLOWED',
-        'JPX_UNREADABLE',
-        'CMYK_MIXED_P1',
-        'RGB_UNDER_CMYK_P1',
-        'X1A_COLOR_UNCONVERTIBLE',
-        'FACTURX_REQUIRES_PDFA3',
-        'FONT_FORMAT_NOT_ALLOWED',
-        'FONT_UNEMBEDDABLE',
-        'IMAGE_DEPTH_UNSUPPORTED',
-        'EMBED_SOURCE_UNSUPPORTED_LEVEL',
-        'NOT_PDFA',
-    ],
-} as const satisfies Partial<Record<PdfError['reason']['_tag'], readonly string[]>>, (tag, codes) => codes.map((code: string) => [code, tag] as const)).flat());
+const REJECTIONS = new Map(
+    Record.collect(
+        {
+            Malformed: ['PARSE_ERROR', 'NESTING_TOO_DEEP'],
+            Missing: ['ICC_PROFILE_MISSING'],
+            Unavailable: ['CONVERT_TIMEOUT'],
+            PasswordRequired: ['PASSWORD_REQUIRED'],
+            Unsupported: ['BAD_LEVEL', 'RASTERIZER_UNAVAILABLE', 'ENCRYPTED_ADEPT', 'ENCRYPTED_UNSUPPORTED'],
+            Nonconforming: [
+                'LEVEL_VERIFY_ONLY',
+                'UA_UNSUPPORTED_LEVEL',
+                'TRANSPARENCY_P1',
+                'JBIG2_NOT_ALLOWED',
+                'JPX_UNREADABLE',
+                'CMYK_MIXED_P1',
+                'RGB_UNDER_CMYK_P1',
+                'X1A_COLOR_UNCONVERTIBLE',
+                'FACTURX_REQUIRES_PDFA3',
+                'FONT_FORMAT_NOT_ALLOWED',
+                'FONT_UNEMBEDDABLE',
+                'IMAGE_DEPTH_UNSUPPORTED',
+                'EMBED_SOURCE_UNSUPPORTED_LEVEL',
+                'NOT_PDFA',
+            ],
+        } as const satisfies Partial<Record<PdfError['reason']['_tag'], readonly string[]>>,
+        (tag, codes) => codes.map((code: string) => [code, tag] as const),
+    ).flat(),
+);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -58,12 +63,16 @@ const wasm = Effect.tryPromise({ try: () => import('kura-pdf-wasm/engine/kura.js
             const now = yield* DateTime.now;
             return yield* Effect.try({
                 try: () =>
-                    engine.convert(input, Option.getOrElse(level, () => ''), {
-                        ...options,
-                        ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => Array.isArray(objects) ? objects.join(',') : objects) }),
-                        now: `D:${DateTime.formatIso(now).replaceAll(/[-:T]|\.\d+/gu, '')}`,
-                        ...(embedSource === true ? { embedSource: input } : {}),
-                    }),
+                    engine.convert(
+                        input,
+                        Option.getOrElse(level, () => ''),
+                        {
+                            ...options,
+                            ...Record.getSomes({ convertObjects: Option.map(Option.fromUndefinedOr(convertObjects), (objects) => (Array.isArray(objects) ? objects.join(',') : objects)) }),
+                            now: `D:${DateTime.formatIso(now).replaceAll(/[-:T]|\.\d+/gu, '')}`,
+                            ...(embedSource === true ? { embedSource: input } : {}),
+                        },
+                    ),
                 catch: PdfError.from({ _tag: 'Engine', engine: 'kura' }, 'document'),
             });
         }),
@@ -112,7 +121,7 @@ class Kura extends Context.Service<Kura>()('@rasm/pdf/conformance/kura', {
                     const { compliant, issues, analysis } = yield* check(bytes, target, { ...options, check: true });
                     return { compliant, findings: [...issues, ...analysis] };
                 }),
-            };
+            } as const;
         }),
 }) {}
 

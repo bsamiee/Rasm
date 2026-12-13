@@ -20,11 +20,13 @@ const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) 
           )
         : MetadataEngine.use((engine) => engine.strip(file)).pipe(
               Effect.catchReason('MediaError', 'Unsupported', () => Effect.succeed(file)),
-              Effect.flatMap(Effect.fnUntraced(function* (stripped) {
-                  const ingest = yield* IngestWorker.make;
-                  const probed = yield* ingest.probe(stripped, { ladder: Rendition.Ladder.make({ widths: { _tag: 'Bytes', minimum: 256, step: ByteSize.kilobytes(20), limit: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8, buckets: 1800 });
-                  return { ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity), original: stripped };
-              }, Effect.scoped)),
+              Effect.flatMap(
+                  Effect.fnUntraced(function* (stripped) {
+                      const ingest = yield* IngestWorker.make;
+                      const probed = yield* ingest.probe(stripped, { ladder: Rendition.Ladder.make({ widths: { _tag: 'Bytes', minimum: 256, step: ByteSize.kilobytes(20), limit: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8, buckets: 1800 });
+                      return { ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity), original: stripped };
+                  }, Effect.scoped),
+              ),
           );
     return {
         original,

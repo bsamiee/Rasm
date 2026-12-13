@@ -1,7 +1,7 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Deferred, Effect, Function, Layer, Path } from 'effect';
+import { Deferred, Effect, Function, Layer, Path, Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -79,12 +79,10 @@ const Fixture = {
         const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(Function.constant(Promise.resolve(answer)));
         const ready = Deferred.makeUnsafe<void>();
         const constants = options.constants ?? Constants;
-        const names = [...Object.values(constants.ProjectEvent), ...Object.values(constants.SequenceEvent)];
+        const names = [...Record.values(constants.ProjectEvent), ...Record.values(constants.SequenceEvent)];
         const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
             onAdd: () => {
-                if (names.every((name) => emitter.listenerCount(String(name)) > 0)) {
-                    Deferred.doneUnsafe(ready, Effect.void);
-                }
+                names.every((name) => emitter.listenerCount(String(name)) > 0) && Deferred.doneUnsafe(ready, Effect.void);
             },
         });
         const EventManager = {

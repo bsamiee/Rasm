@@ -25,22 +25,22 @@ public sealed class ExpectTests {
     [Fact]
     public void FailedReturnsSingleDirectError() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Missing, "entry");
-        Assert.Same(fault, Expect<Fault<ProbeReason>>.Failed(Fin.Fail<int>(fault)));
+        Assert.Same(fault, Fin.Fail<int>(fault).Failed<Fault<ProbeReason>>());
     }
 
     [Fact]
     public void FailedExtractsSingleMatchingErrorFromManyErrors() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Invalid, "entry");
         Error combined = Error.Many(Error.New("unrelated"), fault);
-        Assert.Same(fault, Expect<Fault<ProbeReason>>.Failed(Fin.Fail<int>(combined)));
+        Assert.Same(fault, Fin.Fail<int>(combined).Failed<Fault<ProbeReason>>());
     }
 
     [Fact]
     public void FailedRejectsSuccessAndMultipleMatchingErrors() {
-        Assert.Throws<FailException>(static () => Expect<Fault<ProbeReason>>.Failed(Fin.Succ(42)));
-        Assert.Throws<FailException>(static () => Expect<Fault<ProbeReason>>.Failed(Fin.Fail<int>(Error.New("plain"))));
+        Assert.Throws<FailException>(static () => Fin.Succ(42).Failed<Fault<ProbeReason>>());
+        Assert.Throws<FailException>(static () => Fin.Fail<int>(Error.New("plain")).Failed<Fault<ProbeReason>>());
         Error duplicated = Error.Many(Fault.Of(ProbeReason.Missing, "a"), Fault.Of(ProbeReason.Invalid, "b"));
-        Assert.Throws<FailException>(() => Expect<Fault<ProbeReason>>.Failed(Fin.Fail<int>(duplicated)));
+        Assert.Throws<FailException>(() => Fin.Fail<int>(duplicated).Failed<Fault<ProbeReason>>());
     }
 
     // --- [FAILED_ALL]
@@ -52,14 +52,14 @@ public sealed class ExpectTests {
             Seq<Error> matched = matching.Map<Error>(static fault => fault).Strict();
             Seq<Error> noise = toSeq(Enumerable.Range(0, noiseCount).Select(static index => (Error)Fault.Of(OtherReason.Denied, index))).Strict();
             Error nested = Error.Many(Error.Many(matched.Take(1) + noise), Error.Many(matched.Tail));
-            Assert.Equal(matching, Expect<Fault<ProbeReason>>.FailedAll(Fin.Fail<int>(nested)));
+            Assert.Equal(matching, Fin.Fail<int>(nested).FailedAll<Fault<ProbeReason>>());
         });
 
     [Fact]
     public void FailedAllRejectsSuccessEmptyManyErrorsAndUnmatchedErrors() {
-        Assert.Throws<FailException>(static () => Expect<Fault<ProbeReason>>.FailedAll(Fin.Succ(7)));
-        Assert.Throws<FailException>(static () => Expect<Error>.FailedAll(Fin.Fail<int>(ManyErrors.Empty)));
-        Assert.Throws<FailException>(static () => Expect<Fault<ProbeReason>>.FailedAll(Fin.Fail<int>(Fault.Of(OtherReason.Denied, "x"))));
+        Assert.Throws<FailException>(static () => Fin.Succ(7).FailedAll<Fault<ProbeReason>>());
+        Assert.Throws<FailException>(static () => Fin.Fail<int>(ManyErrors.Empty).FailedAll<Error>());
+        Assert.Throws<FailException>(static () => Fin.Fail<int>(Fault.Of(OtherReason.Denied, "x")).FailedAll<Fault<ProbeReason>>());
     }
 
     // --- [FAILED_REASON]
@@ -86,10 +86,10 @@ public sealed class ExpectTests {
     [Fact]
     public async Task FailAsyncAndFailReasonAsyncCaptureExpectedAndThrownFailures() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Taken, "slot");
-        Assert.Same(fault, await Expect<Fault<ProbeReason>>.FailAsync(IO.fail<int>(Error.Many(Error.New("other"), fault))));
+        Assert.Same(fault, await IO.fail<int>(Error.Many(Error.New("other"), fault)).FailAsync<Fault<ProbeReason>>());
         Assert.Same(fault, await Expect.FailReasonAsync(IO.fail<int>(Error.Many(Error.New("other"), fault)), ProbeReason.Taken));
         InvalidOperationException thrown = new("boom");
-        Assert.Same(thrown, (await Expect<Error>.FailAsync(IO.lift<int>(() => throw thrown))).ToException());
-        await Assert.ThrowsAsync<FailException>(static () => Expect<Error>.FailAsync(IO.pure(1)));
+        Assert.Same(thrown, (await IO.lift<int>(() => throw thrown).FailAsync<Error>()).ToException());
+        await Assert.ThrowsAsync<FailException>(static () => IO.pure(1).FailAsync<Error>());
     }
 }

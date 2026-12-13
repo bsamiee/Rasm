@@ -24,16 +24,16 @@ public sealed record Column<TRow>(Key Key, View Header) where TRow : notnull {
     public bool Hidden { get; init; }
     public bool Pinned { get; init; }
 
-    public static Column<TRow> Toggled(Key key, string label, StyleRole glyph, Func<TRow, Check> value, Func<TRow, Edit<Check>, IO<Unit>> edited) =>
-        new(key, new View.Flex(PhysicalAxis.Horizontal, [Toggle.Glyphed(glyph, Check.On) with { Accessible = new Accessible { Role = AccessRole.Image, Label = label } }]) { Role = StyleRole.Button }) {
-            Cell = Some<Func<TRow, View>>(row => value(row) switch {
-                var check => new Toggle(check, edit => edited(row, edit)) { Kind = ToggleKind.Button, Content = [Toggle.Glyphed(glyph, check)] }.Drawn switch {
-                    var drawn => drawn with { States = drawn.States.TryAdd(StyleState.Borderless), Accessible = drawn.Accessible.Combine(new Accessible { Label = label }) },
-                },
-            }),
-            Order = Some<Comparison<TRow>>((left, right) => Rank(value(left)).CompareTo(Rank(value(right)))),
-            Width = Sizing.Fit.Content,
-        };
+    public Column(Key key, string label, StyleRole glyph, Func<TRow, Check> value, Func<TRow, Edit<Check>, IO<Unit>> edited)
+        : this(key, new View.Flex(PhysicalAxis.Horizontal, [Toggle.Glyphed(glyph, Check.On) with { Accessible = new Accessible { Role = AccessRole.Image, Label = label } }]) { Role = StyleRole.Button }) {
+        Cell = Some<Func<TRow, View>>(row => value(row) switch {
+            var check => new Toggle(check, edit => edited(row, edit)) { Kind = ToggleKind.Button, Content = [Toggle.Glyphed(glyph, check)] }.Drawn switch {
+                var drawn => drawn with { States = drawn.States.TryAdd(StyleState.Borderless), Accessible = drawn.Accessible.Combine(new Accessible { Label = label }) },
+            },
+        });
+        Order = Some<Comparison<TRow>>((left, right) => Rank(value(left)).CompareTo(Rank(value(right))));
+        Width = Sizing.Fit.Content;
+    }
 
     private static int Rank(Check check) => check.Map(off: 0, on: 2, mixed: 1);
 }
@@ -91,7 +91,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
             None: () => Sorted(current).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row)));
         Seq<Either<IGrouping<Key, TRow>, TRow>> Below(Either<IGrouping<Key, TRow>, TRow> item) =>
             item.Match(Left: static group => toSeq(group), Right: row => Children.Map(children => Sorted(children(row))).IfNone([])).Map(static row => Either.Right<IGrouping<Key, TRow>, TRow>(row));
-        return Row<Either<IGrouping<Key, TRow>, TRow>>.Flatten(roots, Below, Itemized, item => !Filter.Terms.IsEmpty || Open.Contains(Itemized(item)), item => item.ToOption().Exists(kept));
+        return Row.Flatten(roots, Below, Itemized, item => !Filter.Terms.IsEmpty || Open.Contains(Itemized(item)), item => item.ToOption().Exists(kept));
     }
 
     private Key Itemized(Either<IGrouping<Key, TRow>, TRow> item) => item.Match(Left: static group => group.Key, Right: Keyed);
@@ -122,7 +122,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
                 }.Grown,
                 None: () => line with { Accessible = accessible });
         }
-        return new View.Scroll(PhysicalAxis.Vertical, Row<Either<IGrouping<Key, TRow>, TRow>>.Drawn(rows, Choice, Lined, Realized) with {
+        return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, Lined, Realized) with {
             Width = Sizing.Grow.Unit,
             Lift = Moved.Map(static _ => Lift.Of(static keys => new Transfer.Keys(keys.Map(static key => Seq(key))))),
             Accessible = new Accessible { Role = Children.IsSome ? AccessRole.Tree : AccessRole.Grid },
@@ -197,7 +197,7 @@ public sealed record Table<TRow>(Content<Seq<TRow>> Rows, Func<TRow, Key> Keyed,
         from width in Optional(column.Width as Sizing.Fixed)
         from domain in AxisRange.Validated(width.Limits.Min, float.Min(width.Limits.Max, float.MaxValue)).ToOption()
         let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(domain))
-        select new Handles<float>(width.Extent, Points<float>.Scalar(plane, Lens.identity<float>()), Arranging<float>(arranged, extent => Changed(column.Key, held => held with { Width = new Sizing.Fixed(extent) { Limits = width.Limits } }))) {
+        select new Handles<float>(width.Extent, Points.Scalar(plane, Lens.identity<float>()), Arranging<float>(arranged, extent => Changed(column.Key, held => held with { Width = new Sizing.Fixed(extent) { Limits = width.Limits } }))) {
             Gearing = Some(1f),
             Handle = (_, _) => new View.Pin(new Vector2(domain.Low, 0f), new View.Box().Grown) { Span = new Vector2(domain.Span, 1f) },
         }.Drawn(plane, [new View.Box { Role = StyleRole.Grip }]) with {

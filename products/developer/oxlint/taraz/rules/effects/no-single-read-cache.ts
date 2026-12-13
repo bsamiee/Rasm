@@ -21,15 +21,15 @@ const noSingleReadCache = Rule.make(import.meta.url, {
                 const next = Pipes.next(sourceCode, built);
                 const result = Pipes.result(sourceCode, built);
                 const declaration = result.parent?.type === 'YieldExpression' ? result.parent.parent : null;
-                const variable = declaration?.type === 'VariableDeclarator' && declaration.id.type === 'Identifier' && declaration.parent.kind === 'const'
-                    ? sourceCode.getDeclaredVariables(declaration)[0]
-                    : undefined;
+                const variable = declaration?.type === 'VariableDeclarator' && declaration.id.type === 'Identifier' && declaration.parent.type === 'VariableDeclaration' && declaration.parent.kind === 'const' ? sourceCode.getDeclaredVariables(declaration)[0] : undefined;
                 const reads = variable?.references.filter((reference) => reference.isRead()) ?? [];
                 const use = reads.length === 1 ? reads[0]?.identifier : undefined;
                 const get = use === undefined || isCachedEffect ? undefined : Pipes.next(sourceCode, use);
-                const execution = get === undefined ? use : Members.is(sourceCode, get.callee, { Cache: ['get'] }) ? Pipes.result(sourceCode, get.node) : undefined;
+                const lookedUp = get !== undefined && Members.is(sourceCode, get.callee, { Cache: ['get'] }) ? Pipes.result(sourceCode, get.node) : undefined;
+                const execution = isCachedEffect ? use : lookedUp;
                 const inBlock = declaration === null ? undefined : Nodes.closest(declaration, Nodes.is('BlockStatement'));
-                const once = execution?.parent?.type === 'YieldExpression' && inBlock !== undefined && inBlock === Nodes.closest(execution, Nodes.is('BlockStatement'));
+                const statement = execution?.parent?.type === 'YieldExpression' ? execution.parent.parent : undefined;
+                const once = inBlock !== undefined && (((statement?.type === 'ReturnStatement' || statement?.type === 'ExpressionStatement') && statement.parent === inBlock) || (statement?.type === 'VariableDeclarator' && statement.parent.parent === inBlock));
                 return once || (isCachedEffect && Members.is(sourceCode, next?.callee, { Effect: ['flatten'] })) ? [{ node: built, messageId: 'single' }] : [];
             }),
     },

@@ -144,7 +144,7 @@ describe('notifications', () => {
                 host.emit('save', { documentID: 'invalid' });
                 host.emit('close', { documentID: 41 });
                 return yield* Fiber.join(fiber);
-            }).pipe(Effect.provideServiceEffect(Notifications, Notifications.make));
+            }).pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.scoped);
             assert.deepStrictEqual(collected, [
                 { name: 'open', target: Option.some('/document[@id=23]'), detail: Option.none() },
                 { name: 'save', target: Option.none(), detail: Option.none() },
@@ -184,7 +184,7 @@ describe('notifications', () => {
                         assert.deepStrictEqual(yield* Queue.take(observations), [true, expected]);
                     }),
                 );
-            }).pipe(Effect.provideServiceEffect(Notifications, Notifications.make));
+            }).pipe(Effect.provideServiceEffect(Notifications, Notifications.make), Effect.scoped);
         }),
     );
 });

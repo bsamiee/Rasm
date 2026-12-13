@@ -44,12 +44,12 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                             ? Effect.gen(function* () {
                                   const [end, answer, bash] = yield* Effect.all([DateTime.now, Ref.get(captured), Effect.serviceOption(Bash)]);
                                   const ran = Option.filter(answer, ({ deny }) => deny === undefined);
-                                  const parsed: Facts = yield* Option.match(Option.all({ text: command, ran, bash }), {
+                                  const parsed: Facts = yield* Option.match(Option.all({ command, ran, session: bash }), {
                                       onNone: () => Effect.succeed({}),
                                       onSome: Effect.fnUntraced(
-                                          function* ({ bash, text }) {
-                                              const context = yield* bash.shell(use.agent);
-                                              const script = yield* context.read(text);
+                                          function* ({ session, command: source }) {
+                                              const context = yield* session.shell(use.agent);
+                                              const script = yield* context.read(source);
                                               const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                               return {
                                                   programs: Array.filterMap(invocations, (invocation) =>

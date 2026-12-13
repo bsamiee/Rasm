@@ -21,6 +21,7 @@ const Pipes = {
         const method = isCall && node.callee.type === 'MemberExpression' && Nodes.key(node.callee) === 'pipe' ? [node.callee.object, ...node.arguments] : [];
         return isCall && Members.is(sourceCode, node.callee, { Function: ['pipe'] }) ? node.arguments : method;
     },
+    result: (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node => (node.parent !== null && Pipes.steps(sourceCode, node.parent).at(-1) === node ? Pipes.result(sourceCode, node.parent) : node),
     applied: (sourceCode: SourceCode, callee: ESTree.Node): Step | undefined => {
         const node = Nodes.call(callee) ?? callee;
         const steps = Pipes.steps(sourceCode, node.parent);

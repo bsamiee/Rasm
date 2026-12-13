@@ -10,7 +10,9 @@ import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Host } from '@rasm/darwin/host';
 import { Launchd } from '@rasm/darwin/launchd';
+import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
@@ -26,7 +28,7 @@ import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Digest, SecureRandom } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { AppServers } from '#/app-servers';
 import { Applications } from '#/applications';
@@ -113,7 +115,12 @@ Effect.gen(function* () {
     });
 }).pipe(
     Effect.provide(
-        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), UnifiedLog, KernelStatistics, Digest.layerWebCrypto).pipe(Layer.provide(Layer.effect(Processes, Processes.make)), Layer.provide(Layer.effect(CoreFoundation, CoreFoundation.make)), Layer.provide(Layer.effect(Ffi, Ffi.make)), Layer.provideMerge(layer)),
+        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics, Digest.layerWebCrypto).pipe(
+            Layer.provide(Layer.effect(Processes, Processes.make)),
+            Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]),
+            Layer.provide(Layer.effect(Ffi, Ffi.make)),
+            Layer.provideMerge(layer),
+        ),
     ),
     runMain({ teardown: NodeTelemetry.teardown }),
 );

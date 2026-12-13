@@ -53,13 +53,11 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const stack = Atom.make<readonly { readonly scope: number; readonly blocks: boolean }[]>([]).pipe(Atom.keepAlive);
     const holds = (scope: unknown) => {
         const held = registry.get(stack);
-        const top = Array.findLastIndex(held, ({ blocks }) => blocks);
-        const boundary = Option.getOrElse(top, () => 0);
         return (
             Option.isOption(scope) &&
             Option.match(scope, {
-                onNone: () => Option.isNone(top),
-                onSome: (id) => held.some(({ scope: layer }, index) => index >= boundary && id === layer),
+                onNone: () => !held.some(({ blocks }) => blocks),
+                onSome: (id) => typeof id === 'number' && held.findLast(({ blocks, scope: layer }) => blocks || layer === id)?.scope === id,
             })
         );
     };
@@ -144,7 +142,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             }),
         keys: (action: Action) => actions[action] ?? ACTIONS[action].keys,
         display: (key: string) => keymap.formatKey(key),
-        scopes: (layers: readonly { readonly scope: number; readonly blocks: boolean }[]) => {
+        scopes: (layers: Atom.Type<typeof stack>) => {
             registry.set(stack, layers);
         },
         live: holds,

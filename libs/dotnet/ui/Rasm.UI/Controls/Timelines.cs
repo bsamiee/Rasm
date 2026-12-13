@@ -67,7 +67,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
             ];
             return new View.Scroll(PhysicalAxis.Vertical, new View.Grid(
                 new Tracks([Sizing.Fit.Content, Sizing.Grow.Unit]),
-                ruled.Cons(Row<Lane<TItem>>.Flatten(Lanes, static lane => lane.Children, static lane => lane.Key, static lane => !lane.Collapsed, static _ => true).Map(row => Seq<View>(Header(row), Track(row.Item, navigation))))) {
+                ruled.Cons(Row.Flatten(Lanes, static lane => lane.Children, static lane => lane.Key, static lane => !lane.Collapsed, static _ => true).Map(row => Seq<View>(Header(row), Track(row.Item, navigation))))) {
                 Width = Sizing.Grow.Unit,
                 Accessible = new Accessible { Role = AccessRole.Tree },
             }).Grown;
@@ -78,7 +78,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
         Seq<View> shade = Preview.Map(static span => (View)new View.Mark(new Figure.Region { First = span }) { Role = StyleRole.Selection }).ToSeq();
         return new View.Plot(Plane, Playhead.Match(
             Some: at => Scrubbed.Match(
-                Some: scrubbed => Seq(new Handles<float>(at, Points<float>.Scalar(Plane, Lens.identity<float>()), scrubbed).Drawn(Plane, shade)),
+                Some: scrubbed => Seq(new Handles<float>(at, Points.Scalar(Plane, Lens.identity<float>()), scrubbed).Drawn(Plane, shade)),
                 None: () => shade.Add(Needle(at))),
             None: () => shade)) {
             Role = StyleRole.Lane,
@@ -102,19 +102,19 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
     private View.Plot Track(Lane<TItem> lane, Option<Part.Viewport> navigation) {
         Seq<(HandlePoint Point, int Item, int Handle)> placed = Placed(lane.Items).Strict();
         HashMap<Key, (int Item, int Handle)> slots = toHashMap(placed.Map(static held => (held.Point.Key, (held.Item, held.Handle))));
-        HashMap<Key, View.Pin> faces = toHashMap(placed.Map(held => (held.Point.Key, Faced(lane, lane.Items[held.Item], held.Point, held.Handle is 0))));
+        View.Pin Draw(HandlePoint point, int item, int handle) => Faced(lane, lane.Items[item], point, handle is 0);
         Seq<View> under = Playhead.Map(Needle).ToSeq();
         return new View.Plot(Plane, lane.Locked
-            ? under + placed.Filter(static held => held.Handle is 0).Map(held => (View)faces[held.Point.Key])
+            ? under + placed.Filter(static held => held.Handle is 0).Map(held => (View)Draw(held.Point, held.Item, held.Handle))
             : Seq(new Handles<Seq<TItem>>(lane.Items, new Points<Seq<TItem>>(items => Placed(items).Map(static held => held.Point), (items, targets, _) =>
-                toHashMap(targets.Map(target => (Slot: slots[target.Key], target.At)).GroupBy(static target => target.Slot.Item).Select(static group => (group.Key, Moves: toSeq(group)))) switch {
+                toHashMap(targets.Choose(target => slots.Find(target.Key).Map(slot => (Slot: slot, target.At))).GroupBy(static target => target.Slot.Item).Select(static group => (group.Key, Moves: toSeq(group)))) switch {
                     var grouped => (items.Map((item, index) => grouped.Find(index)
                         .Map(moves => Timed.Set(Timed.Get(item).Moved(moves.Map(static move => (move.Slot.Handle, move.At.X))), item)).IfNone(item)), HashMap<Key, Option<Key>>()),
                 }), edit => Edited(edit.Map(items => lane with { Items = items }).As())) {
                 Selection = new Selection.Many(toHashSet(placed.Filter(held => held.Handle is 0 && Selection.Holds(Keyed(lane.Items[held.Item]))).Map(static held => held.Point.Key))),
                 Selected = Some<Func<Edit<Selection>, IO<Unit>>>(edit => Selected(edit.Map(held => held.Renamed(toHashMap(placed.Map(point => (point.Point.Key, Some(Keyed(lane.Items[point.Item]))))))).As())),
                 Marquee = Marquee.Box,
-                Handle = (key, _) => faces[key],
+                Handle = (key, at) => slots.Find(key).Map(slot => (View)Draw(new HandlePoint(key, at), slot.Item, slot.Handle)).IfNone(() => new View.Pin(at, new View.Box())),
             }.Drawn(Plane, under))) {
             Key = lane.Key,
             Role = StyleRole.Lane,

@@ -15,7 +15,9 @@ Throwing member with a `Try` sibling, call the `Try` form.
 
 ## [02]-[REFUSES]
 
-Members whose declaring type also declares `Try<Name>` (`TryGetValue` for an indexer) taking the member's parameters, then an `out` of its result, and returning `bool` throw on the input the sibling refuses, which the sibling turns into a value the caller handles.
+The rule reports an unchecked lookup into a caller-supplied dictionary, a parse of caller-supplied input, or a binary read with insufficient or unverified width. It also reports calls to source methods that delegate to a matching `Try` operation and throw when it returns false.
+
+The replacement must be accessible and return `bool` with the same inputs and an `out` parameter for the result. Proven width, a matching key guard, and keys carried by a derived table leave the access direct.
 
 ## [03]-[MESSAGE]
 

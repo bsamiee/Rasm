@@ -20,7 +20,7 @@ const DialogFixture = Html.component({ name: 'DialogFixture', props: Dialog.prop
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const runtime = Layer.merge(Layer.effectContext(Overlay.make), Toaster.layer).pipe(Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
+const runtime = Overlay.make.pipe(Layer.effectContext, Layer.merge(Toaster.layer), Layer.provideMerge(AtomRegistry.layer), Layer.provideMerge(TestHost.layer()));
 
 describe('dismissible surfaces', () => {
     it.effect(

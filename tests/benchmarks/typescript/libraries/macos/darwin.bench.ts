@@ -77,7 +77,7 @@ describe('@rasm/darwin', () => {
 
     it('Vision text recognition through CGImageCreate and darwin_vision polling', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(Layer.effect(Vision, Vision.make).pipe(Layer.provide([coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]), Layer.provide(ffi))));
+            const run = Effect.runPromiseWith(yield* Layer.build(Vision.make.pipe(Layer.effect(Vision), Layer.provide([coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]), Layer.provide(ffi))));
             const rows = Array.map(FRAMES, ({ width, height }) => {
                 const image = { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) };
                 return [

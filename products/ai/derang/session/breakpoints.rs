@@ -248,7 +248,9 @@ impl Registry {
         removed.iter().find(|name| !held.contains(name)).map_or(Ok(()), |given| Err(Fault::Absent { given: given.clone(), held }))?;
         let same = |own: &Breakpoint, other: &Breakpoint| match &own.spec {
             BreakpointSpec::Number { .. } | BreakpointSpec::Statement { .. } => own.at == other.at,
-            BreakpointSpec::Function { function, .. } => matches!(&other.spec, BreakpointSpec::Function { function: given, .. } if function == given),
+            BreakpointSpec::Function { function, .. } => {
+                matches!(&other.spec, BreakpointSpec::Function { function: given, .. } if function == given)
+            }
             BreakpointSpec::Data { watch, reference, access, .. } => {
                 let program = own.data.as_ref().map(|(index, _)| index);
                 let other_program = other.data.as_ref().map(|(index, _)| index);
@@ -413,17 +415,12 @@ pub(super) async fn until(session: &Arc<Core>, index: usize, Location { file, li
     let mut armed = Registry { requested: vec![asked], .. };
     let added = session.state.send_if_modified(|held| {
         let until = held.registry.until.entry(index).or_default();
-        match until.iter_mut().find(|(point, _)| point.at == position) {
-            Some((_, waiters)) => {
-                *waiters = waiters.strict_add(1);
-                false
-            }
-            None => {
-                let active = |set: &Breakpoint| set.capabilities().next().is_none() && set.bindings.get(&index).is_some_and(|binding| binding.state != BindingState::Failed);
-                armed.requested.retain(|own| !held.registry.requested.iter().any(|set| set.at == own.at && active(set)));
-                until.extend(armed.requested.iter().cloned().map(|point| (point, 1)));
-                !armed.requested.is_empty()
-            }
+        let waiting = until.iter_mut().find(|(point, _)| point.at == position).map(|(_, waiters)| *waiters = waiters.strict_add(1));
+        waiting.is_none() && {
+            let active = |set: &Breakpoint| set.capabilities().next().is_none() && set.bindings.get(&index).is_some_and(|binding| binding.state != BindingState::Failed);
+            armed.requested.retain(|own| !held.registry.requested.iter().any(|set| set.at == own.at && active(set)));
+            until.extend(armed.requested.iter().cloned().map(|point| (point, 1)));
+            !armed.requested.is_empty()
         }
     });
     let owner = Arc::clone(session);

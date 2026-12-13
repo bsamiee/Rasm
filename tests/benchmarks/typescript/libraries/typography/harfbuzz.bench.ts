@@ -27,7 +27,7 @@ describe('@rasm/harfbuzz', () => {
     });
 
     it('shapes Latin, Naskh and Nastaliq in warm buffers', async ({ bench, onTestFinished }) => {
-        const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
+        const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
         const sources = {
             latin: { face: fonts.inter, corpus: TypographyCorpus.latin },
             naskh: { face: fonts.naskh, corpus: TypographyCorpus.persian },

@@ -49,7 +49,7 @@ public sealed class DataTypesAndMetaTests {
     [Fact]
     public async Task InvalidSiteRuleReportsUnreadableRatherThanReturningAnEmptyTree() {
         Fin<Tree<int>> result = await RhinoHost.RunAsync(IO.lift(static () => Fin.Succ(Garden.TreeFromList([2, 7, 11]).Matching("{[?"))));
-        Fault<RhinoReason> error = Expect<Fault<RhinoReason>>.Failed(result);
+        Fault<RhinoReason> error = result.Failed<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Unreadable, error.Reason);
         Assert.Equal("{[?", error.Subject);
     }

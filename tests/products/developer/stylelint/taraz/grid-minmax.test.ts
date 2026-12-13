@@ -23,6 +23,7 @@ testRule({
         { description: 'named grid line containing fr', code: '.grid { grid-template-columns: [col-1fr] minmax(0, 1fr); }' },
         { description: 'auto-fit with min(100%, ...)', code: '.grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }' },
         { description: 'subgrid value', code: '.grid { grid-template-columns: subgrid; }' },
+        { description: 'flex dimension inside a custom function argument', code: '.grid { grid-template-columns: --tracks(1fr); }' },
     ],
     reject: [
         {
@@ -81,6 +82,28 @@ testRule({
             fix: { range: [23, 26], text: 'minmax(0, 1fr)' },
         },
         {
+            description: 'fixes both shorthand axes in source order',
+            code: '.grid { grid-template: 1fr / 2fr; }',
+            fixed: '.grid { grid-template: minmax(0, 1fr) / minmax(0, 2fr); }',
+            warnings: [
+                {
+                    message: `Unexpected track size "1fr" outside minmax(). Use "minmax(0, 1fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+                    line: 1,
+                    column: 24,
+                    endLine: 1,
+                    endColumn: 27,
+                    fix: { range: [23, 26], text: 'minmax(0, 1fr)' },
+                },
+                {
+                    message: `Unexpected track size "2fr" outside minmax(). Use "minmax(0, 2fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+                    line: 1,
+                    column: 30,
+                    endLine: 1,
+                    endColumn: 33,
+                },
+            ],
+        },
+        {
             description: 'unbounded fixed minimum inside auto-fill repeat',
             code: '.grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }',
             fixed: '.grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }',
@@ -133,6 +156,28 @@ testRule({
             endLine: 1,
             endColumn: 33,
             fix: { range: [29, 32], text: 'minmax(0, 2fr)' },
+        },
+        {
+            description: 'follows the column axis inside each shorthand branch',
+            code: '.grid { grid-template: if(style(--dense: 1): 1fr / 2fr; else: 3fr / 4fr); }',
+            fixed: '.grid { grid-template: if(style(--dense: 1): 1fr / minmax(0, 2fr); else: 3fr / minmax(0, 4fr)); }',
+            warnings: [
+                {
+                    message: `Unexpected track size "2fr" outside minmax(). Use "minmax(0, 2fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+                    line: 1,
+                    column: 52,
+                    endLine: 1,
+                    endColumn: 55,
+                    fix: { range: [51, 54], text: 'minmax(0, 2fr)' },
+                },
+                {
+                    message: `Unexpected track size "4fr" outside minmax(). Use "minmax(0, 4fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+                    line: 1,
+                    column: 69,
+                    endLine: 1,
+                    endColumn: 72,
+                },
+            ],
         },
     ],
 });

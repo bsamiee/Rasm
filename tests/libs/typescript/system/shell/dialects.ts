@@ -1,14 +1,13 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Context, Effect, Layer, Option, Record } from 'effect';
+import { Context, Effect, Layer, Option, Record, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { inject } from 'vitest';
 import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ShellName = 'sh' | '/bin/sh' | 'bash' | 'zsh' | 'dash';
 type DialectPayload = Omit<ConstructorParameters<typeof Dialect>[0], 'variables'> & {
     readonly variables: ReadonlyMap<string, string | undefined>;
 };
@@ -16,11 +15,15 @@ type DialectPayload = Omit<ConstructorParameters<typeof Dialect>[0], 'variables'
 declare module 'vitest' {
     interface ProvidedContext {
         readonly dialects: {
-            readonly named: Record<ShellName, DialectPayload>;
-            readonly localized: Record<keyof typeof Oracle.charsets, Record<ShellName, DialectPayload>>;
+            readonly named: Record<(typeof PROGRAMS)[number], DialectPayload>;
+            readonly localized: Record<keyof typeof Oracle.charsets, Record<(typeof PROGRAMS)[number], DialectPayload>>;
         };
     }
 }
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const PROGRAMS = ['sh', '/bin/sh', 'bash', 'zsh', 'dash'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,7 +74,11 @@ class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/dialects', 
     static readonly probe = Effect.gen(function* () {
         const [shell, oracle] = yield* Effect.all([Shell, Oracle]);
         const probed = probe(shell, oracle);
-        const named = (given: Readonly<Record<string, string>>) => Effect.all({ sh: probed('sh', given), '/bin/sh': probed('/bin/sh', given), bash: probed('bash', given), zsh: probed('zsh', given), dash: probed('dash', given) }, { concurrency: 'unbounded' });
+        const named = (given: Readonly<Record<string, string>>) =>
+            Effect.all(
+                Record.map(Struct.Record(PROGRAMS, given), (environment, program) => probed(program, environment)),
+                { concurrency: 'unbounded' },
+            );
         const [inherited, localized] = yield* Effect.all([named({}), Effect.all(Record.map(Oracle.charsets, named), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
         return { named: Record.map(inherited, dehydrate), localized: Record.map(localized, (group) => Record.map(group, dehydrate)) };
     }).pipe(Effect.provide(host));

@@ -12,12 +12,12 @@ public sealed class PlanarAndFieldsTests {
 
     [Fact]
     public void EmptyPlanarGeometryIsMissing() =>
-        Assert.Equal(RhinoReason.Missing, Expect<Fault<RhinoReason>>.Failed(PlanarGeometry.Validated([], [], [])).Reason);
+        Assert.Equal(RhinoReason.Missing, PlanarGeometry.Validated([], [], []).Failed<Fault<RhinoReason>>().Reason);
 
     [Fact]
     public void OpenOuterBoundaryIsInvalid() {
         using LineCurve open = new(Point3d.Origin, new Point3d(5, 2, 0));
-        Assert.Equal(RhinoReason.Invalid, Expect<Fault<RhinoReason>>.Failed(PlanarRegion.Validated(open, [])).Reason);
+        Assert.Equal(RhinoReason.Invalid, PlanarRegion.Validated(open, []).Failed<Fault<RhinoReason>>().Reason);
     }
 
     [Fact]
@@ -25,7 +25,7 @@ public sealed class PlanarAndFieldsTests {
         using PolylineCurve shell = Square(Plane.WorldXY, 5d);
         using PolylineCurve closed = Square(Plane.WorldXY, 1d);
         using LineCurve open = new(new Point3d(2, 0, 0), new Point3d(3, 1, 0));
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(PlanarRegion.Validated(shell, [closed, open]));
+        Fault<RhinoReason> fault = PlanarRegion.Validated(shell, [closed, open]).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Invalid), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -45,14 +45,14 @@ public sealed class PlanarAndFieldsTests {
     [InlineData(2d)]
     public async Task PointBeyondPlaneToleranceIsRejectedAtItsIndex(double multiple) {
         PlanarGeometry input = PlanarGeometry.Validated([Point3d.Origin, new Point3d(7, -3, multiple * ModelGrid.Model.Absolute)], [], []).ThrowIfFail();
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(Planar.EnclosingRectangle(ModelGrid.Model, Plane.WorldXY, input)));
+        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(Planar.EnclosingRectangle(ModelGrid.Model, Plane.WorldXY, input))).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
     [Fact]
     public async Task InvalidPlaneIsRejectedBeforeAnalysis() {
         PlanarGeometry input = PlanarGeometry.Validated([Point3d.Origin], [], []).ThrowIfFail();
-        Assert.Equal(RhinoReason.Invalid, Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(Planar.EnclosingRectangle(ModelGrid.Model, Plane.Unset, input))).Reason);
+        Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(Planar.EnclosingRectangle(ModelGrid.Model, Plane.Unset, input))).Failed<Fault<RhinoReason>>().Reason);
     }
 
     // --- [ENCLOSURES]
@@ -119,8 +119,8 @@ public sealed class PlanarAndFieldsTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public async Task ConcaveRatioOutsideUnitIntervalIsOutOfRange(double ratio) =>
-        Assert.Equal(RhinoReason.OutOfRange, Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(
-            Planar.ConcaveBoundary(ModelGrid.Model, Plane.WorldXY, [new(1, 1, 0), new(8, 1, 0), new(8, 5, 0), new(1, 5, 0)], new ConcaveCriterion.MaximumEdgeLengthRatio(ratio), holesAllowed: false))).Reason);
+        Assert.Equal(RhinoReason.OutOfRange, (await RhinoHost.RunSafeAsync(
+            Planar.ConcaveBoundary(ModelGrid.Model, Plane.WorldXY, [new(1, 1, 0), new(8, 1, 0), new(8, 5, 0), new(1, 5, 0)], new ConcaveCriterion.MaximumEdgeLengthRatio(ratio), holesAllowed: false))).Failed<Fault<RhinoReason>>().Reason);
 
     [Theory]
     [InlineData(0d)]
@@ -160,7 +160,7 @@ public sealed class PlanarAndFieldsTests {
     [Fact]
     public async Task SiteOutsideTheClippingFrameIsRejectedAtItsIndex() {
         Rectangle3d frame = new(Plane.WorldXY, 10d, 6d);
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(Planar.Voronoi(ModelGrid.Model, frame, [new(2, 3, 0), new(10d + ModelGrid.Model.Absolute, 3, 0)])));
+        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(Planar.Voronoi(ModelGrid.Model, frame, [new(2, 3, 0), new(10d + ModelGrid.Model.Absolute, 3, 0)]))).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -217,8 +217,8 @@ public sealed class PlanarAndFieldsTests {
     [Fact]
     public async Task DegenerateMeshingBoxIsInvalid() {
         ScalarField field = ScalarField.Ball.Validated(new(0, 0, 0), 4d).ThrowIfFail();
-        Assert.Equal(RhinoReason.Invalid, Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(ScalarFields.Isosurface(field, 16, 4,
-            Some(new BoundingBox(-6, -6, 0, 6, 6, 0))))).Reason);
+        Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(ScalarFields.Isosurface(field, 16, 4,
+            Some(new BoundingBox(-6, -6, 0, 6, 6, 0))))).Failed<Fault<RhinoReason>>().Reason);
     }
 
     [Theory]
@@ -227,8 +227,8 @@ public sealed class PlanarAndFieldsTests {
     [InlineData(double.NegativeInfinity)]
     public async Task AnyNonFiniteSampleInvalidatesTheIsosurface(double nonFinite) {
         ScalarField field = new ScalarField.Measured(point => point.X > 5d ? nonFinite : Math.Sqrt((point.X * point.X) + (point.Y * point.Y) + (point.Z * point.Z)) - 4d, None);
-        Assert.Equal(RhinoReason.Invalid, Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(ScalarFields.Isosurface(field, 16, 4,
-            Some(new BoundingBox(-6, -6, -6, 6, 6, 6))))).Reason);
+        Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(ScalarFields.Isosurface(field, 16, 4,
+            Some(new BoundingBox(-6, -6, -6, 6, 6, 6))))).Failed<Fault<RhinoReason>>().Reason);
     }
 
     // --- [GEOMETRY]

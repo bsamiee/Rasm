@@ -96,24 +96,29 @@ internal static class Painter {
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(at);
         Context own = context.Translated(at);
-        if (pass.Live.Contains(layout.Path) || (layout.View.Role.IsNone && !context.StateLayers.IsEmpty)) {
+        SKDrawable drawable = pass.Live.Contains(layout.Path) || (layout.View.Role.IsNone && !context.StateLayers.IsEmpty) ? Live() : Recorded();
+        canvas.DrawDrawable(drawable, 0f, 0f);
+
+        Leaf Live() {
             Leaf leaf = pass.Cache.Leaves.GetOrAdd(layout, () => new Leaf(layout, pass, own));
             leaf.Drawn.Swap(held => held with { Context = own });
-            canvas.DrawDrawable(leaf, 0f, 0f);
-            return;
+            return leaf;
         }
-        Context still = own with { StateLayers = [] };
-        float alpha = layout.Alpha(pass.Cache.Space);
-        SKDrawable recorded = pass.Cache.Recordings.GetOrAdd(
-            (layout, still with { Device = own.Device with { TransX = own.Device.TransX - MathF.Floor(own.Device.TransX), TransY = own.Device.TransY - MathF.Floor(own.Device.TransY) } }, alpha,
-                pass.Live.Filter(held => held.StartsWith(layout.Path))),
-            () => {
-                using SKPictureRecorder recorder = new();
-                DrawSelf(recorder.BeginRecording(layout.LocalSubtreeBounds, useRTree: true), pass, layout, still, alpha);
-                return recorder.EndRecordingAsDrawable();
-            });
-        layout.Transform.Iter(turn => canvas.Concat((SKMatrix44)turn));
-        canvas.DrawDrawable(recorded, 0f, 0f);
+
+        SKDrawable Recorded() {
+            Context still = own with { StateLayers = [] };
+            float alpha = layout.Alpha(pass.Cache.Space);
+            SKDrawable recorded = pass.Cache.Recordings.GetOrAdd(
+                (layout, still with { Device = own.Device with { TransX = own.Device.TransX - MathF.Floor(own.Device.TransX), TransY = own.Device.TransY - MathF.Floor(own.Device.TransY) } }, alpha,
+                    pass.Live.Filter(held => held.StartsWith(layout.Path))),
+                () => {
+                    using SKPictureRecorder recorder = new();
+                    DrawSelf(recorder.BeginRecording(layout.LocalSubtreeBounds, useRTree: true), pass, layout, still, alpha);
+                    return recorder.EndRecordingAsDrawable();
+                });
+            layout.Transform.Iter(turn => canvas.Concat((SKMatrix44)turn));
+            return recorded;
+        }
     }
 
     private static void DrawLive(SKCanvas canvas, Pass pass, LayoutNode layout, Context context, Option<Tween> tween) {
@@ -151,7 +156,7 @@ internal static class Painter {
         fade.Iter(_ => canvas.SaveLayer(local, paint: null));
         toSeq(layout.Children.GroupAdjacent(child => layout.View.Clips(child.View))).Iter(run => {
             using SKAutoCanvasRestore clipped = new(canvas, doSave: run.Key);
-            if (run.Key) pass.Outlined(layout, local, 0f).Iter(shape => shape.Clip(canvas, SKClipOperation.Intersect));
+            (run.Key ? pass.Outlined(layout, local, 0f) : None).Iter(shape => shape.Clip(canvas, SKClipOperation.Intersect));
             toSeq(run).Iter(child => DrawNode(canvas, pass, child, inner, pass.Mount.Scene.Shift(layout, child)));
         });
         fade.Iter(mask => canvas.DrawRect(local, mask));
@@ -200,12 +205,12 @@ internal static class Painter {
         shadows.Head.Iter(lead => pass.Outlined(layout, frame, 0f).Iter(shape => shape.Clip(canvas, lead.Shadow.Inside ? SKClipOperation.Intersect : SKClipOperation.Difference)));
         shadows.Iter(held => {
             using SKAutoCanvasRestore moved = new(canvas);
-            canvas.Translate(held.Shadow.X, held.Shadow.Y);
-            pass.Outlined(layout, frame, held.Shadow.Inside ? -held.Shadow.Spread : held.Shadow.Spread).Iter(shape => {
-                if (!held.Shadow.Inside) shape.Draw(canvas, pass.Cache.Shadowed(held));
-                else shape.Inset(canvas, Shadow.Outset([held.Shadow with { Inside = false, Spread = MathF.Abs(held.Shadow.Spread) }]) switch {
-                    var reach => SKRect.Inflate(frame, reach, reach),
-                }, pass.Cache.Shadowed(held));
+            Shadow shadow = held.Shadow;
+            canvas.Translate(shadow.X, shadow.Y);
+            pass.Outlined(layout, frame, shadow.Inside ? -shadow.Spread : shadow.Spread).Iter(shape => {
+                SKPaint paint = pass.Cache.Shadowed(held);
+                Option<float> inset = shadow.Inside ? Some(Shadow.Outset([shadow with { Inside = false, Spread = MathF.Abs(shadow.Spread) }])) : None;
+                inset.Match(Some: reach => shape.Inset(canvas, SKRect.Inflate(frame, reach, reach), paint), None: () => shape.Draw(canvas, paint));
             });
         });
     }
@@ -256,16 +261,16 @@ internal static class Painter {
             image: static (held, image) => Image(held.Canvas, held.Pass, held.Layout, held.Context, image));
 
     private static void DrawText(SKCanvas canvas, Pass pass, LayoutNode.Text layout, Context context, SKColorF under) =>
-        context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, Tone.Text)).Iter(legible => {
-            if (layout.View is View.Mark { Figure: Figure.Label label }) Marks.Label(canvas, pass, layout, context, label, legible);
-            else layout.Typeset.Style.Stroked.Match(
+        context.Color(layout.Style.Text, layout).Map(resolved => layout.Cascade.Theme.Legible(layout.Style, under, resolved, Tone.Text)).Iter(legible =>
+            layout.View.Traced.Bind(static figure => Optional(figure as Figure.Label)).Match(
+                Some: label => Marks.Label(canvas, pass, layout, context, label, legible),
+                None: () => layout.Typeset.Style.Stroked.Match(
                 Some: width => {
                     using SKAutoCanvasRestore placed = new(canvas);
                     canvas.Translate(layout.Origin);
                     canvas.DrawPath(pass.Cache.TextOutlines.GetOrAdd(layout.Typeset, () => Typesetting.Outline(layout.Typeset)), pass.Cache.Stroke(new Stroke(layout.Style.Text), legible, width, 0u, 0f, None));
                 },
-                None: () => Typesetting.Paint(canvas, layout.Typeset, layout.Origin, pass.Cache.Raster, legible, pass.Cache.Blobs));
-        });
+                None: () => Typesetting.Paint(canvas, layout.Typeset, layout.Origin, pass.Cache.Raster, legible, pass.Cache.Blobs))));
 
     // --- [IMAGES]
 

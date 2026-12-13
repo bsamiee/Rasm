@@ -1,7 +1,7 @@
 import type { RateLimitBindingOptions } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { type Array, type ByteSize, Data, Duration, flow, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { type Array, type ByteSize, Cron, Data, Duration, flow, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import type { Entity } from 'effect/cluster';
 import { HostingError } from '#/errors';
 
@@ -22,7 +22,7 @@ type Binding = Data.TaggedEnum<{
     Images: object;
     RateLimit: RateLimitBindingOptions['simple'];
 }>;
-type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: App['responses']; readonly limits?: App['limits'] };
+type Declared = { readonly cache?: Partial<App['cache']>; readonly responses?: App['responses']; readonly limits?: App['limits']; readonly schedules?: App['schedules'] };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,6 +43,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     readonly cache: Record.ReadonlyRecord<'document' | 'hashedAsset' | 'publicAsset' | 'api', CacheControl>;
     readonly responses: ResponsePolicy | false;
     readonly limits: { readonly cpus: number; readonly memory: ByteSize.ByteSize } | undefined;
+    readonly schedules: Record.ReadonlyRecord<string, string>;
 }> {
     // --- [DESCRIPTORS]
 
@@ -76,25 +77,27 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
     static readonly #reservedVariables: ReadonlySet<string> = new Set([App.environmentVariable, App.workerAssets.variable]);
 
-    private constructor(props: Pick<App<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses' | 'limits'>) {
+    private constructor(props: Pick<App<E, A>, 'name' | 'env' | 'access' | 'cache' | 'responses' | 'limits' | 'schedules'>) {
         super(props);
     }
 
     static make<const B extends Record.ReadonlyRecord<string, Binding>>(props: Pick<App<B>, 'name' | 'env'> & Declared): App<B, undefined>;
     static make<const B extends Record.ReadonlyRecord<string, Binding>, const C extends Access>(props: Pick<App<B, C>, 'name' | 'env' | 'access'> & Declared): App<B, C>;
-    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}), limits }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: Access }): App<B> {
+    static make<const B extends Record.ReadonlyRecord<string, Binding>>({ name, env, access, cache, responses = ResponsePolicy.make({}), limits, schedules = {} }: Pick<App<B>, 'name' | 'env'> & Declared & { readonly access?: Access }): App<B> {
         const app = new App({
             name,
             env,
             access,
             responses,
             limits,
+            schedules,
             cache: { document: { private: true, 'no-cache': true }, hashedAsset: { public: true, 'max-age': Duration.days(365), immutable: true }, publicAsset: { public: true, 'max-age': Duration.zero, 'must-revalidate': true }, api: CacheControl.noStore, ...cache },
         });
         const fits = (...variables: readonly string[]) => Struct.keys(App.environments).every((environment) => app.resourceName(environment, ...variables).length <= 63);
         return Result.all([
             APP_NAME.test(name) && fits() ? Result.void : Result.fail(HostingError.of({ _tag: 'Invalid' }, 'name')),
             App.#decodeAccess(access).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, 'access'))),
+            ...Record.collect(schedules, (schedule, expression) => Cron.parse(expression).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `schedules.${schedule}`)))),
             ...Record.collect(app.cache, (routeClass, policy) => encodeCacheControl(policy).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `cache.${routeClass}`)))),
             ...Record.collect(env, (variable, binding) =>
                 Result.all([ENV_VARIABLE.test(variable) && !App.#reservedVariables.has(variable) && fits(variable) ? Result.void : Result.failVoid, App.Binding.$is('Bucket')(binding) ? App.#decodeBucket(binding) : Result.void]).pipe(Result.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`))),

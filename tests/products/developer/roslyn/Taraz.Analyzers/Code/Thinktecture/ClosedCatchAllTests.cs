@@ -77,4 +77,51 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
         Diagnostic("TRZ1101").WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "Switch"),
         Diagnostic("TRZ1101").WithLocation(7).WithArguments("Catch-all arm", "Shape", "Switch"),
         Diagnostic("TRZ1101").WithLocation(8).WithArguments("Catch-all arm", "Shape", "Switch"));
+
+    [Fact]
+    public Task ReportsConditionalDispatchAndAllowsCaseProjectionsAndSameCasePairing() => VerifyThinktectureAnalyzerAsync(
+        """
+        using Thinktecture;
+
+        [RegularUnion]
+        internal abstract partial record Shape {
+            internal sealed record Circle(double Radius) : Shape;
+            internal sealed record Square(double Side) : Shape;
+            internal sealed record Point : Shape;
+        }
+
+        [RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None)]
+        internal abstract partial record Measure {
+            internal sealed record Pixels(double Size) : Measure;
+            internal sealed record Points(double Size) : Measure;
+        }
+
+        internal static class Choices {
+            internal static double Conditional(Shape shape) =>
+                {|#0:shape is Shape.Circle circle|} ? circle.Radius : shape is Shape.Square square ? square.Side : 0d;
+
+            internal static Shape Coalesced(Shape shape) =>
+                ({|#1:shape as Shape.Circle|}) ?? (shape as Shape.Square) ?? shape;
+
+            internal static double? Radius(Shape shape) =>
+                shape is Shape.Circle { Radius: > 0d } circle ? circle.Radius : null;
+
+            internal static bool Matches(Shape shape) =>
+                shape is Shape.Circle or Shape.Square ? true : false;
+
+            internal static double? Pair(Shape from, Shape to) =>
+                from is Shape.Circle first && to is Shape.Circle last ? last.Radius - first.Radius : null;
+
+            internal static double Independent(Shape from, Shape to) =>
+                from is Shape.Circle first ? first.Radius : to is Shape.Square last ? last.Side : 0d;
+
+            internal static double Guarded(Shape shape) =>
+                shape is Shape.Circle { Radius: > 0d } ? 1d : shape is Shape.Circle ? 2d : 0d;
+
+            internal static double NoSwitch(Measure measure) =>
+                measure is Measure.Pixels pixels ? pixels.Size : measure is Measure.Points points ? points.Size : 0d;
+        }
+        """,
+        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Conditional dispatch", "Shape", "Switch"),
+        Diagnostic("TRZ1101").WithLocation(1).WithArguments("Conditional dispatch", "Shape", "Switch"));
 }

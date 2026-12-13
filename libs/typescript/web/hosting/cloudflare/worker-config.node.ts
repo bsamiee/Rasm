@@ -1,4 +1,4 @@
-import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, type WorkerConfig } from '@cloudflare/config/public';
+import { type BindingDevOptions, bindings, exports, type HyperdriveBindingOptions, triggers, type WorkerConfig } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Array, Function, Hash, Option, Predicate, Record, Result, Struct } from 'effect';
 import { CorePaths } from 'miniflare';
@@ -54,6 +54,7 @@ const cloudflareConfig = <const E extends Record.ReadonlyRecord<string, App['env
                         ...worker,
                         ...(Record.some(app.env, App.clustered) && { exports: { ...Record.fromIterableWith(Record.values(App.clusterObjects), (exported) => [exported, exports.durableObject({ storage: 'sqlite' })]), ...worker.exports } }),
                         name,
+                        ...(!Record.isEmptyRecord(app.schedules) && { triggers: [...(worker.triggers ?? []), ...Array.dedupe(Record.values(app.schedules)).map((schedule) => triggers.scheduled({ schedule }))] }),
                         ...(worker.compatibilityFlags === undefined && added.length === 0 ? {} : { compatibilityFlags: Array.dedupe([...flags, ...added]) }),
                         env: {
                             ...localSigning,

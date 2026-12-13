@@ -9,10 +9,11 @@ import { Effect, Layer } from 'effect';
 
 UxpPlugin.serve({
     layer: Layer.effect(MediaEncoder, MediaEncoder.make),
-    connect: (manifest) => UxpPeer.connect(manifest, {
-        application: UxpHost.application,
-        group: UxpPeer.Evaluate,
-        handlers: UxpPeer.Evaluate.layer(MediaEncoder.execute),
-        events,
-    }),
+    connect: (manifest) =>
+        UxpPeer.connect(manifest, {
+            application: UxpHost.application,
+            group: UxpPeer.Evaluate,
+            handlers: UxpPeer.Evaluate.layer(MediaEncoder.execute),
+            events,
+        }),
 }).pipe(Effect.runFork);

@@ -119,16 +119,17 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     );
     yield* UxpPlugin.serve({
         layer: sockets,
-        connect: (manifest) => UxpPeer.connect(manifest, {
-            application: Effect.succeed('Suite Host'),
-            group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
-            handlers: Layer.merge(
-                UxpPeer.Evaluate.layer(() => Effect.asSome(observe)),
-                described.handlers,
-            ),
-            events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }),
-            dialogs: dialogs(host),
-        }),
+        connect: (manifest) =>
+            UxpPeer.connect(manifest, {
+                application: Effect.succeed('Suite Host'),
+                group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
+                handlers: Layer.merge(
+                    UxpPeer.Evaluate.layer(() => Effect.asSome(observe)),
+                    described.handlers,
+                ),
+                events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }),
+                dialogs: dialogs(host),
+            }),
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(created).pipe(Effect.timeout('20 seconds'));
     yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));

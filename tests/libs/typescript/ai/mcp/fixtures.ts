@@ -176,7 +176,14 @@ const upstream = (protocol: McpProtocol.ProtocolAdapter, { token, rejected, avai
 
 const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Settings> = {}) {
     const [probe, name, address] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Effect.fromResult(Host.hostPortFromString(bound))]);
-    return { probe, layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(Layer.unwrap, Layer.provide([McpServer.McpServer.layer, layerAead, layerSecureRandom, HttpServer.layerServices]), Layer.orDie) };
+    return {
+        probe,
+        layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(
+            Layer.unwrap,
+            Layer.provide([McpServer.McpServer.layer, layerAead, layerSecureRandom, HttpServer.layerServices]),
+            Layer.orDie,
+        ),
+    };
 });
 const messages = (response: Response) =>
     Effect.promise(() => response.text()).pipe(

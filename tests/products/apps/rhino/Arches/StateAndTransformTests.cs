@@ -18,14 +18,14 @@ public sealed class StateAndTransformTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void KeystoneWidthMustBePositiveAndFinite(double width) =>
-        Assert.Equal(ArchReason.KeystoneOutside, Expect<Fault<ArchReason>>.Failed(Keystone.Validated(width, 0.2)).Reason);
+        Assert.Equal(ArchReason.KeystoneOutside, Keystone.Validated(width, 0.2).Failed<Fault<ArchReason>>().Reason);
 
     [Theory]
     [InlineData(-0.1)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void KeystoneProjectionMustBeNonnegativeAndFinite(double projection) =>
-        Assert.Equal(ArchReason.KeystoneOutside, Expect<Fault<ArchReason>>.Failed(Keystone.Validated(1.5, projection)).Reason);
+        Assert.Equal(ArchReason.KeystoneOutside, Keystone.Validated(1.5, projection).Failed<Fault<ArchReason>>().Reason);
 
     [Theory]
     [InlineData(0d)]
@@ -33,20 +33,20 @@ public sealed class StateAndTransformTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void RingMustBePositiveAndFinite(double ring) =>
-        Assert.Equal(ArchReason.RingOutside, Expect<Fault<ArchReason>>.Failed(ArchBody.Validated(ring, 2d, 3, None)).Reason);
+        Assert.Equal(ArchReason.RingOutside, ArchBody.Validated(ring, 2d, 3, None).Failed<Fault<ArchReason>>().Reason);
 
     [Theory]
     [InlineData(0d)]
     [InlineData(double.NaN)]
     [InlineData(double.NegativeInfinity)]
     public void DepthMustBeNonzeroAndFinite(double depth) =>
-        Assert.Equal(ArchReason.DepthOutside, Expect<Fault<ArchReason>>.Failed(ArchBody.Validated(1d, depth, 3, None)).Reason);
+        Assert.Equal(ArchReason.DepthOutside, ArchBody.Validated(1d, depth, 3, None).Failed<Fault<ArchReason>>().Reason);
 
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
     public void VoussoirsMustIncludeAtLeastOneStone(int count) =>
-        Assert.Equal(ArchReason.VoussoirsOutside, Expect<Fault<ArchReason>>.Failed(ArchBody.Validated(1d, 2d, count, None)).Reason);
+        Assert.Equal(ArchReason.VoussoirsOutside, ArchBody.Validated(1d, 2d, count, None).Failed<Fault<ArchReason>>().Reason);
 
     [Theory]
     [InlineData(1, 1)]
@@ -78,7 +78,7 @@ public sealed class StateAndTransformTests {
     [InlineData(-5d)]
     [InlineData(5.001)]
     public void ExplicitRisenRejectsValuesOutsideTheToleranceInset(double requested) =>
-        Assert.Equal(ArchReason.RiseOutside, Expect<Fault<ArchReason>>.Failed(Segmental(3d).Risen(s_tolerance, requested)).Reason);
+        Assert.Equal(ArchReason.RiseOutside, Segmental(3d).Risen(s_tolerance, requested).Failed<Fault<ArchReason>>().Reason);
 
     [Theory]
     [InlineData(0.001)]
@@ -137,7 +137,7 @@ public sealed class StateAndTransformTests {
 
     [Fact]
     public void SingularTransformCollapsingBaselineFailsAsDegenerate() =>
-        Assert.Equal(ArchReason.Degenerate, Expect<Fault<ArchReason>>.Failed(ArchState.Definition.Transformed(Segmental(3d), Transform.Scale(Plane.WorldXY, 0d, 1d, 1d))).Reason);
+        Assert.Equal(ArchReason.Degenerate, ArchState.Definition.Transformed(Segmental(3d), Transform.Scale(Plane.WorldXY, 0d, 1d, 1d)).Failed<Fault<ArchReason>>().Reason);
 
     // --- [FIXTURES]
 

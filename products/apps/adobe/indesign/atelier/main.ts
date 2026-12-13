@@ -17,22 +17,26 @@ import { typesetting } from '#/typesetting';
 const permit = Semaphore.makeUnsafe(1);
 const scripting = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(InDesign.suppressDialogs), Effect.asVoid);
 const described = InterfaceDescription.serve(InterfaceDescription.merge(InterfaceDescription.fromToolbar(Controls.toolbar), Controls.workspace));
+const decodeApplication = Schema.decodeUnknownEffect(UxpHost.Application);
 
 UxpPlugin.serve({
     layer: Layer.effect(InDesign, InDesign.make),
-    connect: (manifest) => UxpPeer.connect(manifest, {
-        application: InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(UxpHost.Application)), Effect.map(Struct.get('url'))),
-        group: UxpPeer.Render.merge(InterfaceDescription.Rpcs, PeerTools.Rpcs),
-        handlers: Layer.mergeAll(
-            InDesignTools,
-            UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file.nativePath))),
-            described.handlers,
-        ),
-        events: Stream.merge(
-            events(({ app, Document }) => [app, [Document.AFTER_OPEN, Document.AFTER_SAVE, Document.BEFORE_CLOSE]]).pipe(Stream.filterMap(({ eventType, target }) => (InDesign.document(target) ? Result.succeed({ name: eventType, target: Option.some(target.toSpecifier()), detail: Option.none() }) : Result.failVoid))),
-            described.pointer,
-        ),
-        dialogs: scripting,
-    }),
+    connect: (manifest) =>
+        UxpPeer.connect(manifest, {
+            application: InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(decodeApplication), Effect.map(Struct.get('url'))),
+            group: UxpPeer.Render.merge(InterfaceDescription.Rpcs, PeerTools.Rpcs),
+            handlers: Layer.mergeAll(
+                InDesignTools,
+                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file.nativePath))),
+                described.handlers,
+            ),
+            events: Stream.merge(
+                events(({ app, Document }) => [app, [Document.AFTER_OPEN, Document.AFTER_SAVE, Document.BEFORE_CLOSE]]).pipe(
+                    Stream.filterMap(({ eventType, target }) => (InDesign.document(target) ? Result.succeed({ name: eventType, target: Option.some(target.toSpecifier()), detail: Option.none() }) : Result.failVoid)),
+                ),
+                described.pointer,
+            ),
+            dialogs: scripting,
+        }),
     panels: { typesetting: typesetting(scripting) },
 }).pipe(Effect.runFork);

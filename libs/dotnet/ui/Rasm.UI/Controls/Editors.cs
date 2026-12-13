@@ -31,8 +31,8 @@ public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Un
         };
 
     private static Points<ColorRamp> Stops { get; } =
-        Points<ColorRamp>.Listed(
-            static ramp => ramp.Stops,
+        Points.Listed(
+            static (ColorRamp ramp) => ramp.Stops,
             static stop => new Vector2((float)stop.At, 0.5f),
             static (stop, to) => Fraction.Validated(to.X).ToOption().Map(at => stop with { At = at }),
             static (ramp, stops) => stops.IsEmpty ? None : Some((ramp.WithStops(stops.Map(static held => held.Item)), stops.Map(static held => held.Key))),
@@ -43,7 +43,7 @@ public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Un
             order: Some<Comparison<Stop>>(static (left, right) => left.At.CompareTo(right.At)));
 }
 
-public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Points, Func<float, float> Fit, Func<Edit<Seq<Vector2>>, IO<Unit>> Edited) {
+public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Knots, Func<float, float> Fit, Func<Edit<Seq<Vector2>>, IO<Unit>> Edited) {
     public Seq<Func<float, float>> References { get; init; }
     public Option<Samples> Underlay { get; init; }
     public Seq<View> Background { get; init; }
@@ -52,8 +52,8 @@ public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Points,
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
     public View Drawn =>
-        new Handles<Seq<Vector2>>(Points, Points<Seq<Vector2>>.Listed(
-            static knots => knots,
+        new Handles<Seq<Vector2>>(Knots, Points.Listed(
+            static (Seq<Vector2> knots) => knots,
             static knot => knot,
             static (_, to) => Some(to),
             static (_, knots) => Some((knots.Map(static held => held.Item), knots.Map(static held => held.Key))),
@@ -130,13 +130,13 @@ public sealed record Slider(PhysicalAxis Along, AxisRange Domain, Seq<float> Val
                 ? Some<(Seq<float> Value, Key Key)>((Seq(Quantized(Along.Of(at))), new Key.Ordinal(0u)))
                 : nearest.Map(key => (Moved(values, key, Along.Of(at)), key)),
             Incremented = (values, key, sign) =>
-                from index in Optional(key as Key.Ordinal)
+                from index in Optional(key as Key.Ordinal).Filter(index => index.Index < (uint)values.Count)
                 from value in values.At((int)index.Index)
                 select Moved(values, key, value + (sign * ValidStep.IfNone(() => MathF.Pow(10f, -plane.Axis.Decimals)))),
         };
 
     private Seq<float> Moved(Seq<float> values, Key key, float to) =>
-        key is Key.Ordinal { Index: var index }
+        key is Key.Ordinal { Index: var index } && index < (uint)values.Count
             ? values.Map((value, at) => at == (int)index
                 ? float.Max(Neighbor(values, at - 1, Domain.Low), float.Min(Neighbor(values, at + 1, Domain.High), Quantized(to)))
                 : value)
@@ -199,7 +199,7 @@ public sealed record ColorPicker(Unicolour Value, Func<Edit<Unicolour>, IO<Unit>
         double hue = double.IsNaN(read) ? 0d : read;
         double alpha = Value.Alpha.A;
         return new View.Flex(PhysicalAxis.Vertical,
-            Seq(new Handles<Unicolour>(Value, Points<Unicolour>.Fixed([Lens<Unicolour, Vector2>.New(static held => held.Hsb switch { var read => new Vector2((float)read.S, (float)read.B) }, at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
+            Seq(new Handles<Unicolour>(Value, Points.Fixed([Lens<Unicolour, Vector2>.New(static held => held.Hsb switch { var read => new Vector2((float)read.S, (float)read.B) }, at => _ => Colored(hue, at.X, at.Y, alpha))]), Edited) {
                 Rest = Rest,
             }.Drawn(PlotPlane.Cartesian.Unit, [Swatch.Patch([Spread(new ColorValue.Fixed(Css.White), new ColorValue.Fixed(Colored(hue, 1d, 1d, 1d)), PhysicalAxis.Horizontal), s_shade])]) with {
                 Aspect = Factor.Unit,
@@ -234,7 +234,7 @@ public sealed record Dial(Axis.Periodic Axis, float Value, Func<Edit<float>, IO<
     private PlotPlane.Polar Plane => new(Axis, None);
 
     public View Drawn =>
-        new Handles<float>(Value, Points<float>.Fixed([Lens<float, Vector2>.New(static held => new Vector2(held, 1f), at => _ => Axis.Constrained(at.X))]), Edited) { Rest = Rest }
+        new Handles<float>(Value, Points.Fixed([Lens<float, Vector2>.New(static held => new Vector2(held, 1f), at => _ => Axis.Constrained(at.X))]), Edited) { Rest = Rest }
             .Drawn(Plane, [
                 new View.Mark(new Figure.Region()) { Role = StyleRole.Track },
                 new View.Mark(new Figure.Path([new Vector2(Value, 0f), new Vector2(Value, 1f)])) { Role = StyleRole.Needle },
@@ -250,7 +250,7 @@ public sealed record Scrub(string Label, AxisRange Domain, float Value, Func<Edi
 
     public View Handle =>
         new PlotPlane.Track(PhysicalAxis.Horizontal, Track(Domain)) switch {
-            var plane => new Handles<float>(Value, Points<float>.Scalar(plane, Lens.identity<float>()), Edited) {
+            var plane => new Handles<float>(Value, Points.Scalar(plane, Lens.identity<float>()), Edited) {
                 Gearing = Gearing,
                 Rest = Rest,
                 Handle = (_, _) => new View.Pin(new Vector2(Domain.Low, 0f), new View.Box().Grown) {

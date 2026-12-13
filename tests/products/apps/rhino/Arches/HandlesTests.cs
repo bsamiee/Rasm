@@ -43,7 +43,7 @@ public sealed class HandlesTests {
     public void BodyRingEditRefusesAThicknessThatErasesAConcaveSoffit() {
         ArchState state = State(Arch.Tented, ArchForm.Body, keyed: false);
         DeclaredProperty<ArchState> ring = Declared(state).Single(static property => property.Caption.Equals(nameof(ArchBody.Ring), StringComparison.Ordinal));
-        Assert.Equal(ArchReason.RingThick, Expect<Fault<ArchReason>>.Failed(ring.With(0, 5d)(state)).Reason);
+        Assert.Equal(ArchReason.RingThick, ring.With(0, 5d)(state).Failed<Fault<ArchReason>>().Reason);
         Assert.Equal(1.5, ring.With(0, 1.5)(state).ThrowIfFail().Body.Ring);
     }
 
@@ -53,7 +53,7 @@ public sealed class HandlesTests {
         Seq<DeclaredProperty<ArchState>> controls = Declared(state);
         DeclaredProperty<ArchState> form = controls.Single(static property => property.Caption.Equals(nameof(ArchState.Form), StringComparison.Ordinal));
         int bodyChoice = ArchForm.Items.TakeWhile(static item => item != ArchForm.Body).Count();
-        Assert.Equal(ArchReason.RingThick, Expect<Fault<ArchReason>>.Failed(form.With(0, bodyChoice)(state)).Reason);
+        Assert.Equal(ArchReason.RingThick, form.With(0, bodyChoice)(state).Failed<Fault<ArchReason>>().Reason);
         DeclaredProperty<ArchState> type = controls.Single(static property => property.Caption.Equals(nameof(ArchChoice.Type), StringComparison.Ordinal));
         int keelChoice = Arch.Items.TakeWhile(static item => item != Arch.Keel).Count();
         ArchState changed = type.With(0, keelChoice)(state).ThrowIfFail();

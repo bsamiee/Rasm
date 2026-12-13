@@ -76,7 +76,7 @@ const freshFaces = Face.layer(4).pipe(Layer.provide(Digest.layerWebCrypto), Laye
 
 describe('@rasm/typography', () => {
     it('shapes mixed bidi text through font fallback and variation resolution', { timeout: 300_000 }, async ({ bench }) => {
-        const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
+        const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
         const stack = FontStack.of([fonts.inter], [fonts.naskh]);
         const rows = Array.map(SIZES, (length) => {
             const text = TypographyCorpus.text(TypographyCorpus.mixed, length);
@@ -106,7 +106,7 @@ describe('@rasm/typography', () => {
     });
 
     it.for([TYPOGRAPHY.breaking.schema.cases.FirstFit.make({}), TYPOGRAPHY.breaking.schema.cases.TotalFit.make({})])('builds and composes justified multilingual paragraphs with optical margins and kashida in $_tag', { timeout: 900_000 }, async (breaking, { bench }) => {
-        const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
+        const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
         const stack = FontStack.of([fonts.serif], [fonts.naskh], [fonts.inter]);
         const rows = await Effect.runPromise(
             Effect.forEach(Array.make(10, 200), (count) =>
@@ -132,7 +132,7 @@ describe('@rasm/typography', () => {
     });
 
     it('computes outline-derived optical kerning and multilingual fallback runs', async ({ bench }) => {
-        const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
+        const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
         const stack = FontStack.of([fonts.serif], [fonts.naskh], [fonts.inter]);
         const styles = [24, 14].map((size) => CharacterStyle.make({ size, kerning: 'optical', language: Option.some('en') }));
         const kerner = OpticalKerning.make({ prior: Option.some({ depth: 0.25, scale: 0.5, residual: 0 }) });
@@ -176,7 +176,7 @@ describe('@rasm/typography', () => {
 
     it('loads WOFF2 faces and pins variable subsets encoded as WOFF2', ({ bench }) =>
         Effect.gen(function* () {
-            const data = yield* TypographyCorpus.read();
+            const data = yield* TypographyCorpus.read;
             const fonts = yield* TypographyCorpus.open(data);
             const subsetter = yield* Subset.make;
             const runSync = Effect.runSyncWith(Subset.context(subsetter));
@@ -246,7 +246,7 @@ describe('@rasm/typography', () => {
         }).pipe(Effect.scoped, Effect.runPromise));
 
     it('builds outlines for display text with the variable serif face', async ({ bench }) => {
-        const fonts = await Effect.runPromise(TypographyCorpus.read().pipe(Effect.flatMap(TypographyCorpus.open)));
+        const fonts = await Effect.runPromise(TypographyCorpus.read.pipe(Effect.flatMap(TypographyCorpus.open)));
         const rows = Array.map(Array.make('AVATAR WAVE', 'AVATAR WAVE TYPOGRAPHY ARCHITECTURAL DRAFTING OFFICE FLOOR PLAN'), (text) => {
             const shaped = ShapedText.of(fonts.serif, ShapedText.Run.make({ text }), SHAPING_STYLE);
             const placed = shaped.placed(Point.zero);

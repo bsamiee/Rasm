@@ -63,7 +63,7 @@ const MOVED_TABLE_SCHEMA = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const refused = (errorCode: string, { password, suggestedLevel, target = '2b' }: { readonly password?: string; readonly suggestedLevel?: string; readonly target?: Standard } = {}) =>
+const kuraRejection = (errorCode: string, { password, suggestedLevel, target = '2b' }: { readonly password?: string; readonly suggestedLevel?: string; readonly target?: Standard } = {}) =>
     Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel === undefined ? {} : { suggestedLevel }) })).pipe(
         Effect.flatMap(({ check }) => check(new Uint8Array(), Option.some(target), password === undefined ? {} : { password })),
         Effect.flip,
@@ -261,34 +261,37 @@ describe('Standard bijection, Kura WASM, Preflight, and Validation', () => {
 
     it.effect(
         'verifies passwords through Kura WASM and converts and validates PDF/A-2b',
-        Effect.fnUntraced(function* () {
-            const plain = yield* Fixtures.singlePage('Archive candidate');
-            const locked = yield* Encryption.protect(plain, { userPassword: 'open-me', ownerPassword: 'own-me' });
-            assert.isTrue(yield* Effect.promise(() => verifyPassword(locked, 'open-me')));
-            assert.isFalse(yield* Effect.promise(() => verifyPassword(locked, 'wrong-pw')));
+        Effect.fnUntraced(
+            function* () {
+                const plain = yield* Fixtures.singlePage('Archive candidate');
+                const locked = yield* Encryption.protect(plain, { userPassword: 'open-me', ownerPassword: 'own-me' });
+                assert.isTrue(yield* Effect.promise(() => verifyPassword(locked, 'open-me')));
+                assert.isFalse(yield* Effect.promise(() => verifyPassword(locked, 'wrong-pw')));
 
-            const converted = yield* Kura.use((kura) => kura.convert(plain, Option.some('2b')));
-            const checked = yield* Kura.use((kura) => kura.check(converted.pdf, Option.some('2b')));
-            assert.isTrue(checked.compliant);
+                const converted = yield* Kura.use((kura) => kura.convert(plain, Option.some('2b')));
+                const checked = yield* Kura.use((kura) => kura.check(converted.pdf, Option.some('2b')));
+                assert.isTrue(checked.compliant);
 
-            const validated = yield* Validation.validate(converted.pdf, '2b');
-            assert.isTrue(validated.compliant);
-        }, Effect.provideServiceEffect(Kura, Kura.make())),
+                const validated = yield* Validation.validate(converted.pdf, '2b');
+                assert.isTrue(validated.compliant);
+            },
+            Effect.provideServiceEffect(Kura, Kura.make()),
+        ),
     );
 
     it.effect(
         'maps Kura error codes cleanly to PdfError reasons and filters Preflight reports by page',
         Effect.fnUntraced(function* () {
-            const malformed = yield* refused('PARSE_ERROR');
+            const malformed = yield* kuraRejection('PARSE_ERROR');
             assert.strictEqual(malformed.reason._tag, 'Malformed');
 
-            const pwRequired = yield* refused('PASSWORD_REQUIRED');
+            const pwRequired = yield* kuraRejection('PASSWORD_REQUIRED');
             assert.strictEqual(pwRequired.reason._tag, 'PasswordRequired');
 
-            const pwRejected = yield* refused('PASSWORD_REQUIRED', { password: 'bad' });
+            const pwRejected = yield* kuraRejection('PASSWORD_REQUIRED', { password: 'bad' });
             assert.strictEqual(pwRejected.reason._tag, 'PasswordRejected');
 
-            const nonconforming = yield* refused('NOT_PDFA', { suggestedLevel: '2b', target: '1b' });
+            const nonconforming = yield* kuraRejection('NOT_PDFA', { suggestedLevel: '2b', target: '1b' });
             assert.deepStrictEqual(nonconforming.reason, { _tag: 'Nonconforming', engine: 'kura', suggested: '2b' });
 
             const kura = yield* Kura.make(() =>

@@ -1,3 +1,4 @@
+import { isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
 import { Array, Data, Match, Option, Predicate, pipe, Result, Schema } from 'effect';
 import { type Node, Rule } from 'postcss';
@@ -5,7 +6,6 @@ import selectorParser from 'postcss-selector-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WHITESPACE = /\s+/gu;
 const SHADOW_HINT = /:(?:host(?:-context)?|:slotted)/iu;
 const SHADOW_PSEUDOS = new Set([':host', ':host-context', '::slotted']);
 
@@ -106,19 +106,24 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
         return Selector.of(rule).canonical;
     }
 
-    family<V extends string | number>(pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>): Option.Option<{ readonly family: string; readonly variant: V; readonly ast: selectorParser.Root }> {
-        return this.resolved.pipe(
-            Option.filter((ast) => ast.nodes.length === 1),
-            Option.flatMap((ast) => Array.findFirst(Selector.nodes(ast), (node) => Option.map(pick(node), ({ wildcard, variant }) => ({ family: Selector.#normalize(Selector.replace(ast, node, wildcard)), variant, ast })))),
+    static families<V extends string | number>(rule: Rule, pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>) {
+        return Option.toArray(Selector.resolve(rule)).flatMap((ast) =>
+            ast.nodes.length === 1
+                ? Selector.nodes(ast).flatMap((node) =>
+                      pick(node).pipe(
+                          Option.map(({ wildcard, variant }) => ({ family: Selector.#normalize(Selector.replace(ast, node, wildcard)), variant, node, ast })),
+                          Option.toArray,
+                      ),
+                  )
+                : [],
         );
     }
 
-    static family<V extends string | number>(rule: Rule, pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>): Option.Option<{ readonly family: string; readonly variant: V; readonly ast: selectorParser.Root }> {
-        return Selector.of(rule).family(pick);
-    }
-
     static #normalize(text: string): string {
-        return text.replaceAll(WHITESPACE, ' ').trim();
+        return tokenize({ css: text })
+            .map((token) => (isTokenWhitespace(token) ? ' ' : token[1]))
+            .join('')
+            .trim();
     }
 
     // --- [CONTEXT]

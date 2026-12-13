@@ -199,15 +199,19 @@ const plugin = Plugin({
                 ],
             });
         const base = join(workspaceRoot, MANIFEST);
-        const roots = new Set([...new Set(context.configFiles.map(posix.dirname))].filter((root) => (root === '.' ? context.configFiles.includes(MANIFEST) : isProject(root))));
-        const owners = new Map([...roots].map((root) => [root, root] as const));
-        const tsRoots = new Set(context.configFiles.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))).map(posix.dirname));
-        const manifestFiles = context.configFiles.filter((file) => posix.basename(file) === MANIFEST && roots.has(posix.dirname(file)));
+        const owners = new Map(
+            new Set(context.configFiles.values().map(posix.dirname))
+                .values()
+                .filter((root) => (root === '.' ? context.configFiles.includes(MANIFEST) : isProject(root)))
+                .map((root) => [root, root] as const),
+        );
+        const tsRoots = new Set(context.configFiles.filter((file) => posix.basename(file) === TSCONFIG && owners.has(posix.dirname(file))).map(posix.dirname));
+        const manifestFiles = context.configFiles.filter((file) => posix.basename(file) === MANIFEST && owners.has(posix.dirname(file)));
         const rootMissed = missed.includes(MANIFEST);
         const rootTsconfig = NxWorkspace.rootTsconfig(workspaceRoot);
         const manifests = new Map<string, Partial<PackageJson> & { readonly os?: readonly string[] }>();
         const manifestOf = (root: string): Partial<PackageJson> & { readonly os?: readonly string[] } => manifests.getOrInsertComputed(root, (at) => readJsonFile(join(workspaceRoot, at, MANIFEST)));
-        const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && roots.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
+        const missedTsconfigs = Array.dedupe([...missed.filter((file) => posix.basename(file) === TSCONFIG && owners.has(posix.dirname(file))), ...(rootMissed && tsRoots.has('.') ? [TSCONFIG] : [])]);
         const namedInputs = context.nxJsonConfiguration.namedInputs ?? {};
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : `^{projectRoot}/${MANIFEST}`;
         const programs = yield* Array.match(missedTsconfigs, {
@@ -407,7 +411,11 @@ const plugin = Plugin({
         const catalogInputs = (getCatalogManager(workspaceRoot)?.getCatalogDefinitionFilePaths() ?? []).map((file) => (file === MANIFEST ? { json: NxWorkspace.fileset(file), fields: ['catalog', 'catalogs', 'workspaces'] } : NxWorkspace.fileset(file)));
         const compilerDeps = [context.options.compiler, ...Array.fromNullishOr(context.options.supported?.package)];
         const manifestRoots = new Set(manifestFiles.map(posix.dirname));
-        const projectAncestors = [...roots].filter((at) => at !== '.').map((at) => [at, new Set(NxWorkspace.ancestors(at))] as const);
+        const projectAncestors = owners
+            .keys()
+            .filter((at) => at !== '.')
+            .map((at) => [at, new Set(NxWorkspace.ancestors(at))] as const)
+            .toArray();
         const execWords = context.execWords();
         const emptyStylelint = { check: Option.none(), fix: Option.none(), sources: Array.empty<string>(), installed: Array.empty<string>() };
         const stylelintTargets = (root: string) =>
@@ -782,7 +790,7 @@ const plugin = Plugin({
         };
         return (file: string) => {
             const root = posix.dirname(file);
-            return handleNode[classifyNode({ registered: roots.has(root), name: posix.basename(file), root, manifested: manifestRoots.has(root), foreign: manifestRoots.has(root) && isForeign(manifestOf(root)) })](file, root);
+            return handleNode[classifyNode({ registered: owners.has(root), name: posix.basename(file), root, manifested: manifestRoots.has(root), foreign: manifestRoots.has(root) && isForeign(manifestOf(root)) })](file, root);
         };
     }),
 });

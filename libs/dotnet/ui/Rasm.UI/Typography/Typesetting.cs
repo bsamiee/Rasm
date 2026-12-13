@@ -315,8 +315,8 @@ internal static class Typesetting {
             float headBudget = headShare is 0f ? 0f : budget * headShare;
             Seq<(int At, float Prefix, float Suffix)> stops = toSeq(entries.Bind(static run => run.Stops).Distinct().Order())
                 .Map(stop => (At: stop,
-                    Prefix: entries.AsEnumerable().Where(run => run.Text.Start < stop).Aggregate(0f, (sum, run) => sum + run.Advance(run.Text.Start, Math.Min(stop, run.End))),
-                    Suffix: entries.AsEnumerable().Where(run => run.End > stop).Aggregate(0f, (sum, run) => sum + run.Advance(Math.Max(stop, run.Text.Start), run.End)))).Strict();
+                    Prefix: entries.AsEnumerable().Where(run => run.Text.Start < stop).Sum(run => run.Advance(run.Text.Start, Math.Min(stop, run.End))),
+                    Suffix: entries.AsEnumerable().Where(run => run.End > stop).Sum(run => run.Advance(Math.Max(stop, run.Text.Start), run.End)))).Strict();
             return (from head in stops.Rev()
                     where head.Prefix <= headBudget
                     let prefix = entries.Filter(run => run.Text.Start < head.At).Map(run => run.Slice(run.Text.Start, Math.Min(head.At, run.End), run.Kind))
@@ -343,10 +343,10 @@ internal static class Typesetting {
         }
 
         Typeset.Line Positioned((int Start, int End, Seq<Typeset.Run> Runs) plan, float top) {
-            float origin = (float.IsFinite(box) ? Alignment(text.Alignment, source.BaseDirection) * (box - Width(plan.Runs)) : 0f) - (source.BaseDirection is TextDirection.RTL ? plan.Runs.AsEnumerable().Where(static run => run.Kind is FontRunKind.TrailingWhitespace).Aggregate(0f, static (sum, run) => sum + run.Width) : 0f);
+            float origin = (float.IsFinite(box) ? Alignment(text.Alignment, source.BaseDirection) * (box - Width(plan.Runs)) : 0f) - (source.BaseDirection is TextDirection.RTL ? plan.Runs.AsEnumerable().Where(static run => run.Kind is FontRunKind.TrailingWhitespace).Sum(static run => run.Width) : 0f);
             Seq<(TextDirection Direction, Seq<Typeset.Run> Runs, float Width)> groups = toSeq(plan.Runs.AsEnumerable().GroupAdjacent(static run => run.Direction,
-                static (direction, members) => (direction, toSeq(members), members.Aggregate(0f, static (sum, run) => sum + run.Width)))).Strict();
-            float extent = groups.AsEnumerable().Aggregate(0f, static (sum, group) => sum + group.Width);
+                static (direction, members) => (direction, toSeq(members), members.Sum(static run => run.Width)))).Strict();
+            float extent = groups.AsEnumerable().Sum(static group => group.Width);
             return new Typeset.Line(toSeq(
                 from runGroup in groups.Zip(groups.Scan(0f, static (sum, directional) => sum + directional.Width)).AsEnumerable()
                 let left = origin + (source.BaseDirection is TextDirection.LTR ? runGroup.Second : extent - runGroup.Second - runGroup.First.Width)
@@ -355,7 +355,7 @@ internal static class Typesetting {
         }
     }
 
-    internal static float Width(IEnumerable<Typeset.Run> runs) => runs.Aggregate(0f, static (sum, run) => run.Kind is FontRunKind.TrailingWhitespace ? sum : sum + run.Width);
+    internal static float Width(IEnumerable<Typeset.Run> runs) => runs.Sum(static run => run.Kind is FontRunKind.TrailingWhitespace ? 0f : run.Width);
 
     private static float Alignment(TextAlignment alignment, TextDirection direction) => (alignment, direction) switch {
         (TextAlignment.Center, _) => 0.5f,
@@ -367,62 +367,65 @@ internal static class Typesetting {
 
     private static Typeset.Run Shaped(Shaping shaping, Slice<int> text, Slice<int> context, int offset, TextStyle style, SKTypeface typeface, TextDirection direction, CultureInfo culture, FontRunKind kind = FontRunKind.Normal) {
         Font font = shaping.HarfBuzzFont(typeface);
-        if (style.ReplacementCharacter is not '\0') return Replacement();
-        HarfBuzzSharp.Buffer buffer = shaping.Buffer;
-        using Language language = new(style.Language.IfNone(culture).IetfLanguageTag);
-        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Bind(s_variants.Find);
-        uint[] unfeatured = variant.IsSome ? GlyphIds(Shape([.. style.Features])) : [];
-        ReadOnlySpan<GlyphInfo> infos = Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
-        ReadOnlySpan<GlyphPosition> at = buffer.GetGlyphPositionSpan();
-        bool same = variant.IsSome && unfeatured.AsSpan().SequenceEqual(GlyphIds(infos));
-        float scale = PerUnit(typeface, style.FontSize);
-        (float em, float raised) = (from value in variant
-                                    where same
-                                    from size in Position(font, value.Size)
-                                    from rise in Position(font, value.Offset)
-                                    select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale)).IfNone((Em: 1f, Rise: 0f));
-        using SKFont native = new(typeface, style.FontSize * em);
-        ushort[] glyphs = new ushort[infos.Length];
-        SKPoint[] positions = new SKPoint[infos.Length];
-        int[] clusters = new int[infos.Length];
-        float[] carets = new float[text.Length + 1];
-        LanguageExt.HashSet<int> unsafeBreaks = [];
-        bool rtl = direction is TextDirection.RTL;
-        float? cellWidth = style.Cell.ToNullable();
-        float pen = 0f;
-        for (int first = 0; first < infos.Length;) {
-            int end = first + 1;
-            while (end < infos.Length && infos[end].Cluster == infos[first].Cluster) end++;
-            int cluster = (int)infos[first].Cluster - offset + text.Start;
-            float opened = pen;
-            for (int index = first; index < end; index++) {
-                glyphs[index] = (ushort)infos[index].Codepoint;
-                clusters[index] = cluster;
-                unsafeBreaks = infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak) ? unsafeBreaks.TryAdd(cluster) : unsafeBreaks;
-                positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
-                pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
-            }
-            float advance = pen + style.LetterSpacing - opened;
-            float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
-            for (int glyph = first; glyph < end; glyph++) positions[glyph].X += (snapped - advance) / 2f;
-            pen = opened + snapped;
-            int stop = rtl ? first is 0 ? text.Start + text.Length : (int)infos[first - 1].Cluster - offset + text.Start : end == infos.Length ? text.Start + text.Length : (int)infos[end].Cluster - offset + text.Start;
-            carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
-            first = end;
-        }
-        carets[^1] = rtl ? 0f : pen;
-        return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, unsafeBreaks, native.Metrics, em, raised, kind);
+        return style.ReplacementCharacter is '\0' ? Natural() : Replacement();
 
-        ReadOnlySpan<GlyphInfo> Shape(Feature[] features) {
-            buffer.Reset();
-            buffer.Flags = (offset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
-                | (offset + text.Length == context.Length ? BufferFlags.EndOfText : BufferFlags.Default);
-            buffer.Direction = direction is TextDirection.RTL ? Direction.RightToLeft : Direction.LeftToRight;
-            buffer.Language = language;
-            buffer.AddUtf32(context.AsSpan(), offset, text.Length);
-            buffer.GuessSegmentProperties();
-            font.Shape(buffer, features);
-            return buffer.GetGlyphInfoSpan();
+        Typeset.Run Natural() {
+            HarfBuzzSharp.Buffer buffer = shaping.Buffer;
+            using Language language = new(style.Language.IfNone(culture).IetfLanguageTag);
+            Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Bind(s_variants.Find);
+            uint[] unfeatured = variant.IsSome ? GlyphIds(Shape([.. style.Features])) : [];
+            ReadOnlySpan<GlyphInfo> infos = Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
+            ReadOnlySpan<GlyphPosition> at = buffer.GetGlyphPositionSpan();
+            bool same = variant.IsSome && unfeatured.AsSpan().SequenceEqual(GlyphIds(infos));
+            float scale = PerUnit(typeface, style.FontSize);
+            (float em, float raised) = (from value in variant
+                                        where same
+                                        from size in Position(font, value.Size)
+                                        from rise in Position(font, value.Offset)
+                                        select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale)).IfNone((Em: 1f, Rise: 0f));
+            using SKFont native = new(typeface, style.FontSize * em);
+            ushort[] glyphs = new ushort[infos.Length];
+            SKPoint[] positions = new SKPoint[infos.Length];
+            int[] clusters = new int[infos.Length];
+            float[] carets = new float[text.Length + 1];
+            LanguageExt.HashSet<int> unsafeBreaks = [];
+            bool rtl = direction is TextDirection.RTL;
+            float? cellWidth = style.Cell.ToNullable();
+            float pen = 0f;
+            for (int first = 0; first < infos.Length;) {
+                int end = first + 1;
+                while (end < infos.Length && infos[end].Cluster == infos[first].Cluster) end++;
+                int cluster = (int)infos[first].Cluster - offset + text.Start;
+                float opened = pen;
+                for (int index = first; index < end; index++) {
+                    glyphs[index] = (ushort)infos[index].Codepoint;
+                    clusters[index] = cluster;
+                    unsafeBreaks = infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak) ? unsafeBreaks.TryAdd(cluster) : unsafeBreaks;
+                    positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
+                    pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
+                }
+                float advance = pen + style.LetterSpacing - opened;
+                float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
+                for (int glyph = first; glyph < end; glyph++) positions[glyph].X += (snapped - advance) / 2f;
+                pen = opened + snapped;
+                int stop = rtl ? first is 0 ? text.Start + text.Length : (int)infos[first - 1].Cluster - offset + text.Start : end == infos.Length ? text.Start + text.Length : (int)infos[end].Cluster - offset + text.Start;
+                carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
+                first = end;
+            }
+            carets[^1] = rtl ? 0f : pen;
+            return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, unsafeBreaks, native.Metrics, em, raised, kind);
+
+            ReadOnlySpan<GlyphInfo> Shape(Feature[] features) {
+                buffer.Reset();
+                buffer.Flags = (offset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
+                    | (offset + text.Length == context.Length ? BufferFlags.EndOfText : BufferFlags.Default);
+                buffer.Direction = direction is TextDirection.RTL ? Direction.RightToLeft : Direction.LeftToRight;
+                buffer.Language = language;
+                buffer.AddUtf32(context.AsSpan(), offset, text.Length);
+                buffer.GuessSegmentProperties();
+                font.Shape(buffer, features);
+                return buffer.GetGlyphInfoSpan();
+            }
         }
 
         Typeset.Run Replacement() {
@@ -456,23 +459,25 @@ internal static class Typesetting {
 
     internal static SKRect Bounds(Typeset set) {
         using SKTextBlobBuilder builder = new();
-        foreach ((Typeset.Run run, SKPoint origin) in GlyphRuns(set)) {
+        GlyphRuns(set).ForEach(held => {
+            (Typeset.Run run, SKPoint origin) = held;
             using SKFont font = new(run.Typeface, run.FontSize);
             SKRawRunBuffer<SKPoint> allocated = builder.AllocateRawPositionedRun(font, run.Glyphs.Length);
             run.Glyphs.Span.CopyTo(allocated.Glyphs);
             SKMatrix.CreateTranslation(origin.X, origin.Y).MapPoints(allocated.Positions, run.Positions.Span);
-        }
+        });
         using SKTextBlob? blob = builder.Build();
         return blob?.Bounds ?? SKRect.Empty;
     }
 
     internal static SKPath Outline(Typeset set) {
         using SKPathBuilder builder = new();
-        foreach ((Typeset.Run run, SKPoint origin) in GlyphRuns(set)) {
+        GlyphRuns(set).ForEach(held => {
+            (Typeset.Run run, SKPoint origin) = held;
             using SKFont font = new(run.Typeface, run.FontSize);
             using SKPath glyphs = font.GetTextPath(MemoryMarshal.AsBytes(run.Glyphs.Span), SKTextEncoding.GlyphId, run.Positions.Span);
             builder.AddPath(glyphs, origin.X, origin.Y);
-        }
+        });
         return builder.Detach();
     }
 
@@ -480,13 +485,14 @@ internal static class Typesetting {
         using SKTextBlobBuilder builder = new();
         using SKPathMeasure measure = new(path);
         float baseline = set.At(Baseline.First).IfNone(0f);
-        foreach ((Typeset.Run run, SKPoint origin) in GlyphRuns(set)) {
+        GlyphRuns(set).ForEach(held => {
+            (Typeset.Run run, SKPoint origin) = held;
             float[] widths = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(static point => point.X).Append(run.Origin + run.Width).Window(2, static pair => pair[1] - pair[0])];
             SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(point => new SKPoint(point.X - run.Origin, point.Y + origin.Y - baseline))];
             using SKPath along = measure.GetSegment(offset + origin.X + run.Origin, measure.Length, startWithMoveTo: true);
             using SKFont font = new(run.Typeface, run.FontSize);
             builder.AddPathPositionedRun(run.Glyphs.Span, font, widths, offsets, along);
-        }
+        });
         return Optional(builder.Build());
     }
 
@@ -505,48 +511,50 @@ internal static class Typesetting {
         canvas.Translate(origin);
         using SKPaint background = new();
         using SKPaint handle = new() { Color = raster.SelectionHandleColor };
-        foreach (Typeset.Line line in set.Lines) {
-            float height = line.Metrics.Height;
-            foreach ((Typeset.Run run, float x) in line.Runs) {
-                if (run.Kind is FontRunKind.Normal && run.Style.BackgroundColor != SKColors.Transparent) {
-                    background.ColorF = run.Style.BackgroundColor;
-                    canvas.DrawRect(SKRect.Create(x, line.Y, run.Width, height), background);
-                }
-                if (set.Selection.ToNullable() is not (TextRange range, SKColorF color) || run.Kind is FontRunKind.Ellipsis || range.Maximum <= run.Text.Start || range.Minimum >= run.End) continue;
-                float from = x + run.Caret(int.Max(run.Text.Start, range.Minimum));
-                float to = x + run.Caret(int.Min(run.End, range.Maximum));
-                background.ColorF = color;
-                canvas.DrawRect(new SKRect(float.Min(from, to), line.Y, float.Max(from, to), line.Y + height), background);
-                if (raster.SelectionHandleScale <= 0f) continue;
-                float scale = raster.SelectionHandleScale;
-                if (range.Minimum >= run.Text.Start && range.Minimum < run.End) Handle(new SKPoint(from, line.Y));
-                if (range.Maximum > run.Text.Start && range.Maximum <= run.End) Handle(new SKPoint(to, line.Y + height));
-
-                void Handle(SKPoint edge) {
-                    canvas.DrawRect(new SKRect(edge.X - scale, line.Y, edge.X + scale, line.Y + height), handle);
-                    canvas.DrawCircle(edge, 5f * scale, handle);
-                }
+        float scale = raster.SelectionHandleScale;
+        (from line in set.Lines.AsEnumerable() from run in line.Runs.AsEnumerable() select (line.Y, line.Metrics.Height, run.Run, run.X)).ForEach(held => {
+            (float top, float height, Typeset.Run run, float x) = held;
+            if (run.Kind is FontRunKind.Normal && run.Style.BackgroundColor != SKColors.Transparent) {
+                background.ColorF = run.Style.BackgroundColor;
+                canvas.DrawRect(SKRect.Create(x, top, run.Width, height), background);
             }
-        }
+            (from selected in set.Selection
+             where run.Kind is not FontRunKind.Ellipsis && selected.Range.Maximum > run.Text.Start && selected.Range.Minimum < run.End
+             let startX = x + run.Caret(int.Max(run.Text.Start, selected.Range.Minimum))
+             let endX = x + run.Caret(int.Min(run.End, selected.Range.Maximum))
+             select (selected.Range, selected.Color, From: startX, To: endX)).Iter(selected => {
+                 float bottom = top + height;
+                 background.ColorF = selected.Color;
+                 canvas.DrawRect(new SKRect(float.Min(selected.From, selected.To), top, float.Max(selected.From, selected.To), bottom), background);
+                 if (scale > 0f && selected.Range.Minimum >= run.Text.Start && selected.Range.Minimum < run.End) Handle(new SKPoint(selected.From, top));
+                 if (scale > 0f && selected.Range.Maximum > run.Text.Start && selected.Range.Maximum <= run.End) Handle(new SKPoint(selected.To, bottom));
+
+                 void Handle(SKPoint edge) {
+                     canvas.DrawRect(new SKRect(edge.X - scale, top, edge.X + scale, bottom), handle);
+                     canvas.DrawCircle(edge, 5f * scale, handle);
+                 }
+             });
+        });
         using SKPaint fill = new() { IsAntialias = raster.Edging is not SKFontEdging.Alias };
         using SKPaint halo = new() { Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, IsAntialias = fill.IsAntialias };
-        foreach ((Typeset.Run run, SKPoint at, SKTextBlob blob) in from held in GlyphRuns(set) from blob in blobs(held.Run).ToSeq() select (held.Run, held.Origin, blob)) {
+        float alignment = Alignment(set.Text.Alignment, set.Source.BaseDirection);
+        (from held in GlyphRuns(set) from blob in blobs(held.Run).ToSeq() select (held.Run, held.Origin, Blob: blob)).ForEach(held => {
+            (Typeset.Run run, SKPoint at, SKTextBlob blob) = held;
+            bool outlined = run.Style.HaloColor != SKColors.Transparent;
             fill.ColorF = run.Style.TextColor == set.Style.TextColor ? tint : run.Style.TextColor;
             fill.PathEffect = null;
             halo.ColorF = run.Style.HaloColor;
             halo.StrokeWidth = run.Style.HaloWidth;
             halo.PathEffect = null;
-            using SKMaskFilter? blur = run.Style.HaloBlur switch { > 0f and var sigma => SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma), _ => null };
+            using SKMaskFilter? blur = (outlined, run.Style.HaloBlur) switch { (true, > 0f and var sigma) => SKMaskFilter.CreateBlur(SKBlurStyle.Normal, sigma), _ => null };
             halo.MaskFilter = blur;
-            if (run.Style.HaloColor != SKColors.Transparent) canvas.DrawText(blob, at.X, at.Y, halo);
+            if (outlined) canvas.DrawText(blob, at.X, at.Y, halo);
             canvas.DrawText(blob, at.X, at.Y, fill);
-            if (run.Kind is FontRunKind.Normal) {
-                float inset = run.Style.LetterSpacing * Alignment(set.Text.Alignment, set.Source.BaseDirection);
-                Decorated(run, blob, at - new SKPoint(inset, 0f), inset);
-            }
-        }
+            (run.Kind is FontRunKind.Normal ? Some(run.Style.LetterSpacing * alignment) : None)
+                .Iter(inset => Decorated(run, blob, at - new SKPoint(inset, 0f), inset, outlined));
+        });
 
-        void Decorated(Typeset.Run run, SKTextBlob blob, SKPoint at, float inset) {
+        void Decorated(Typeset.Run run, SKTextBlob blob, SKPoint at, float inset, bool outlined) {
             if (run.Style.StrikeThrough is not StrikeThroughStyle.None)
                 Rule((run.Metrics.StrikeoutPosition ?? 0f) - run.Rise, float.Max(1f, run.Metrics.StrikeoutThickness ?? 1f), dashed: false);
             if (run.Style.Underline is UnderlineStyle.None) return;
@@ -557,8 +565,9 @@ internal static class Typesetting {
                 return;
             }
             float[][] gaps = [.. blob.GetIntercepts(y - (thickness / 2f), y + thickness).Chunk(2)];
-            foreach ((float from, float to) in gaps.Select(gap => gap[1] + inset + thickness).Prepend(run.Origin).Zip(gaps.Select(gap => gap[0] + inset - thickness).Append(run.Origin + run.Width)))
-                Stroke(from, to, y, thickness);
+            gaps.Select(gap => gap[1] + inset + thickness).Prepend(run.Origin)
+                .Zip(gaps.Select(gap => gap[0] + inset - thickness).Append(run.Origin + run.Width))
+                .ForEach(gap => Stroke(gap.First, gap.Second, y, thickness));
 
             void Rule(float position, float weight, bool dashed) {
                 using SKPathEffect? dash = dashed ? SKPathEffect.CreateDash([weight, weight], weight) : null;
@@ -573,7 +582,7 @@ internal static class Typesetting {
                 halo.StrokeWidth = weight + run.Style.HaloWidth;
                 SKPoint start = new(at.X + from, at.Y + position);
                 SKPoint end = new(at.X + to, at.Y + position);
-                if (run.Style.HaloColor != SKColors.Transparent) canvas.DrawLine(start, end, halo);
+                if (outlined) canvas.DrawLine(start, end, halo);
                 canvas.DrawLine(start, end, fill);
             }
         }

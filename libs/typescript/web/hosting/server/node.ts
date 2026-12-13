@@ -4,7 +4,7 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, type Predicate, Record, Schema } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, type Predicate, Record, Schedule, Schema } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { PersistedQueue, RateLimiter } from 'effect/persistence';
@@ -42,7 +42,7 @@ const serve = Function.flow(
                             ? Effect.map(sqlite(variable), (database) => PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()), Layer.provide(database)))
                             : Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)),
                 },
-                services: Layer.merge(Layer.effect(Renderer, Renderer.make({ root, fileSystem: fs, path }, options.renderer)), layerNodeHttpOptions({ keepAlive: true })),
+                services: Renderer.make({ root, fileSystem: fs, path }, options.renderer).pipe(Layer.effect(Renderer), Layer.merge(layerNodeHttpOptions({ keepAlive: true }))),
                 router: Layer.mergeAll(
                     HttpRouter.middleware<{ provides: Mount }>()(Mount.pipe(Effect.map((tasks) => (effect) => Effect.provideService(effect, Mount, tasks))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
@@ -52,12 +52,14 @@ const serve = Function.flow(
             };
         }),
     ),
-    ({ app, options, draining, served }) =>
+    ({ app, options, draining, served, schedules }) =>
         Layer.unwrap(
             Effect.gen(function* () {
                 const fibers = yield* FiberSet.make<unknown, never>();
-                return served.pipe(
+                return Layer.effectDiscard(Effect.forEach(Record.toEntries(app.schedules), ([name, expression]) => Mount.trigger([name]).pipe(Effect.ignore({ log: 'Error' }), Effect.schedule(Schedule.cron(expression)), Effect.forkScoped), { discard: true })).pipe(
+                    Layer.provideMerge(served),
                     Layer.provide(Layer.succeed(Mount, { waitUntil: (effect) => effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), FiberSet.run(fibers), Effect.asVoid) })),
+                    Layer.provide(schedules),
                     Layer.tap(() => fibers.pipe(FiberSet.awaitEmpty, Effect.timeoutOption(options.gracefulShutdownTimeout ?? Duration.seconds(20)), Effect.asVoid, Function.constant, Effect.addFinalizer)),
                 );
             }),

@@ -322,7 +322,9 @@ impl DeveloperTools {
         let pid = app.as_ref().and_then(|app| u32::try_from(app.processIdentifier()).ok()).and_then(NonZero::new);
         match (app.map(|app| (app.terminate(), app)), pid) {
             (Some((true, _)), Some(pid)) => answered(async { Ok(rasm_process::exited(pid).await?) }).await.unwrap_or_else(report),
-            (Some((_, app)), _) if !app.isTerminated() => tracing::warn!("UXP Developer Tools refused to quit"),
+            (Some((_, app)), _) if !app.isTerminated() => {
+                tracing::warn!("UXP Developer Tools refused to quit")
+            }
             (Some(_) | None, _) => {}
         }
     }
@@ -452,14 +454,15 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                 answered(async { Ok(runtime_socket.send_all(&mut stream::iter(start).map(Ok)).await?) }).await?;
                 if opened.take().is_some_and(|ready| ready.send(Ok(())).is_ok()) {
                     let serving = async {
-                        match reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await {
-                            Some(closed) => closed,
-                            None => {
-                                let Loaded { plugin_session_id } = answered(service.request("reload", json!({ "pluginSessionId": session.as_str() }))).await?;
-                                session = plugin_session_id;
-                                frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await
-                            }
-                        }
+                        let drained = reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await.transpose()?;
+                        OptionFuture::from(drained.is_none().then(|| async {
+                            let Loaded { plugin_session_id } = answered(service.request("reload", json!({ "pluginSessionId": session.as_str() }))).await?;
+                            session = plugin_session_id;
+                            frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await
+                        }))
+                        .await
+                        .transpose()
+                        .map(drop)
                     };
                     let relaying = async {
                         let debugger_socket = answered(async {
@@ -474,27 +477,36 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                             texts(debugger_source).map_ok(|message| Some(Either::Right(message))).chain(ended()),
                         );
                         let heard = heard.try_take_while(|message| ready(Ok(message.is_some()))).try_filter_map(|message| ready(Ok(message)));
-                        let relayed = heard.try_fold((Run::Held(Vec::new()), false, host_sink, debugger_sink), async |(run, entered, mut host, mut debugger), message| match message {
-                            Either::Left(message) => {
-                                let inspected = decode::<Inspected>("DevTools protocol message", &message)?;
-                                let entered = entered || matches!(inspected, Inspected { method: Method::Paused, params: Params { reason: Reason::Instrumentation }, .. });
-                                let run = match (run, inspected) {
-                                    (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { id: Some(RELAY), .. }) | (run @ Run::Replaced, Inspected { method: Method::Resumed, .. }) => run,
-                                    (Run::Held(events), Inspected { method: Method::ScriptParsed | Method::Paused | Method::Resumed, .. }) => Run::Held(events.into_iter().chain([message]).collect()),
-                                    (Run::Replaced, Inspected { method: Method::Paused, .. }) => {
-                                        host.send(request("Debugger.resume", &json!({}))).await?;
-                                        Run::Replaced
-                                    }
-                                    (Run::Replaced, Inspected { method: Method::ExecutionContextDestroyed, .. }) => Run::Debugged,
-                                    (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { .. }) => {
-                                        debugger.send(Message::Text(message)).await?;
-                                        run
-                                    }
-                                };
-                                Ok((run, entered, host, debugger))
-                            }
-                            Either::Right(message) => match decode::<Inspected>("DevTools protocol message", &message)? {
-                                Inspected { id, method: Method::RunIfWaitingForDebugger, .. } => {
+                        let relayed = heard.try_fold((Run::Held(Vec::new()), false, host_sink, debugger_sink), async |(run, entered, mut host, mut debugger), message| {
+                            let inspected: Inspected = decode(
+                                "DevTools protocol message",
+                                match &message {
+                                    Either::Left(body) | Either::Right(body) => body,
+                                },
+                            )?;
+                            match (message, inspected) {
+                                (Either::Left(message), inspected) => {
+                                    let entered = entered || matches!(inspected, Inspected { method: Method::Paused, params: Params { reason: Reason::Instrumentation }, .. });
+                                    let run = match (run, inspected) {
+                                        (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { id: Some(RELAY), .. })
+                                        | (run @ Run::Replaced, Inspected { method: Method::Resumed, .. }) => run,
+                                        (Run::Held(mut events), Inspected { method: Method::ScriptParsed | Method::Paused | Method::Resumed, .. }) => {
+                                            events.push(message);
+                                            Run::Held(events)
+                                        }
+                                        (Run::Replaced, Inspected { method: Method::Paused, .. }) => {
+                                            host.send(request("Debugger.resume", &json!({}))).await?;
+                                            Run::Replaced
+                                        }
+                                        (Run::Replaced, Inspected { method: Method::ExecutionContextDestroyed, .. }) => Run::Debugged,
+                                        (run @ (Run::Held(_) | Run::Replaced | Run::Debugged), Inspected { .. }) => {
+                                            debugger.send(Message::Text(message)).await?;
+                                            run
+                                        }
+                                    };
+                                    Ok((run, entered, host, debugger))
+                                }
+                                (Either::Right(_), Inspected { id, method: Method::RunIfWaitingForDebugger, .. }) => {
                                     debugger.send(text(&json!({ "id": id, "result": {} }))).await?;
                                     let run = match (run, reloading.filter(|_| !entered)) {
                                         (Run::Held(_), Some(restart)) => {
@@ -510,11 +522,11 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                                     };
                                     Ok((run, entered, host, debugger))
                                 }
-                                Inspected { .. } => {
+                                (Either::Right(message), Inspected { .. }) => {
                                     host.send(Message::Text(message)).await?;
                                     Ok((run, entered, host, debugger))
                                 }
-                            },
+                            }
                         });
                         relayed.await.map(drop)
                     };

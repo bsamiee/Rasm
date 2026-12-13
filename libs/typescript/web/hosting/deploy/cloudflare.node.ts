@@ -230,6 +230,13 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 const workerName = qualify(config.name);
                 const stagedAssets = assetsDir === undefined ? undefined : yield* stageAssetTree(assetsDir, path.join(root, '.cloudflare', 'staged', environment, directory));
                 const headers = yield* Effect.filter(Array.fromNullishOr(UndefinedOr.map(assetsDir, (assets) => path.join(assets, App.workerAssets.headers))), (file) => fs.exists(file));
+                const modules = yield* Effect.forEach(
+                    [
+                        ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], file: path.join(bundle, module) }))) ?? []),
+                        ...headers.map((file) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, file })),
+                    ],
+                    ({ file, ...module }) => Effect.map(fs.readFile(file), (bytes) => ({ ...module, contentBase64: bytes.toBase64() })),
+                );
                 const triggers = config.triggers ?? [];
                 const exported = config.exports ?? {};
                 const env = config.env ?? {};
@@ -347,14 +354,7 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                         placement: config.placement,
                         cacheOptions: config.cache,
                         mainModule: config.manifest?.mainModule,
-                        modules: pipe(
-                            [
-                                ...(UndefinedOr.map(bundleDir, (bundle) => Record.collect(config.manifest?.modules ?? {}, (module, { type }) => ({ name: module, contentType: MODULE_CONTENT_TYPES[type], contentFile: path.join(bundle, module) }))) ?? []),
-                                ...headers.map((contentFile) => ({ name: App.workerAssets.headers, contentType: MODULE_CONTENT_TYPES.text, contentFile })),
-                            ],
-                            Option.liftPredicate(Array.isArrayNonEmpty),
-                            Option.getOrUndefined,
-                        ),
+                        modules: pipe(modules, Option.liftPredicate(Array.isArrayNonEmpty), Option.getOrUndefined),
                         assets: UndefinedOr.map(stagedAssets, (assets) => ({ directory: assets, config: config.assets })),
                         bindings: [...resolved, ...Record.collect(managed, (variable, binding) => ({ ...binding, name: variable }))],
                         exports: pipe(

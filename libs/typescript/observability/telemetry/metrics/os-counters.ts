@@ -1,5 +1,5 @@
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ByteSize, Context, Effect, FileSystem, Function, Option, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String } from 'effect';
+import { Array, ByteSize, Context, Effect, FileSystem, Option, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,20 +15,20 @@ const ProcStatus = Schema.Struct({
     virtual: Schema.optionalKey(UnsignedBigInt.pipe(Schema.decodeTo(Schema.ByteSize, SchemaTransformation.transform({ decode: ByteSize.kibibytes, encode: (size) => ByteSize.toBigInt(size) / 1024n })))),
 }).pipe(Schema.encodeKeys({ threads: 'Threads', virtual: 'VmSize' }));
 const ProcDiskIo = Schema.Struct({ [DISK_IO_DIRECTION_VALUE_READ]: UnsignedBytes, [DISK_IO_DIRECTION_VALUE_WRITE]: UnsignedBytes }).pipe(Schema.encodeKeys({ [DISK_IO_DIRECTION_VALUE_READ]: 'read_bytes', [DISK_IO_DIRECTION_VALUE_WRITE]: 'write_bytes' }));
-const decodeTraffic = Schema.decodeUnknownResult(Schema.Tuple([...TrafficColumns, ...IgnoredColumns, ...TrafficColumns, ...IgnoredColumns]));
+const decodeTraffic = Schema.decodeUnknownOption(Schema.Tuple([...TrafficColumns, ...IgnoredColumns, ...TrafficColumns, ...IgnoredColumns]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ignoreMissing = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>): Effect.Effect<Option.Option<A>, PlatformError.PlatformError> => effect.pipe(Effect.asSome, Effect.catchReasons('PlatformError', { NotFound: () => Effect.succeedNone, PermissionDenied: () => Effect.succeedNone }));
 
-const readProcFields = <A>(files: FileSystem.FileSystem, path: string, schema: Schema.Decoder<A>) =>
-    ignoreMissing(files.readFileString(path)).pipe(
+const readProcFields = <A>(files: FileSystem.FileSystem, path: string, schema: Schema.Decoder<A>) => {
+    const decode = Schema.decodeOption(schema);
+    return ignoreMissing(files.readFileString(path)).pipe(
         Effect.map(
             Option.flatMap((content) =>
-                Schema.decodeOption(schema)(
+                decode(
                     Record.fromEntries(
-                        content
-                            .split('\n')
+                        Iterator.from(String.linesIterator(content))
                             .map((line) => line.trim().split(/:?\s+/u, 2))
                             .filter(Predicate.isTupleOf(2)),
                     ),
@@ -36,18 +36,30 @@ const readProcFields = <A>(files: FileSystem.FileSystem, path: string, schema: S
             ),
         ),
     );
+};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const make = FileSystem.FileSystem.useSync((files) => ({
     interfaces: ignoreMissing(files.readFileString('/proc/net/dev')).pipe(
-        Effect.map(Function.flow(Option.toArray, Array.flatMap(String.split('\n')), Array.map(String.split(':')), Array.filter(Predicate.isTupleOf(2)))),
         Effect.map(
-            Array.filterMap(([name, counters]) =>
-                decodeTraffic(counters.trim().split(/\s+/u)).pipe(
-                    Result.map((row) => ({ name: name.trim(), traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] }, [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] } } })),
-                ),
-            ),
+            Option.match({
+                onNone: Array.empty,
+                onSome: (content) =>
+                    Array.getSomes(
+                        Iterator.from(String.linesIterator(content)).map((line) => {
+                            const columns = line.split(':');
+                            return Predicate.isTupleOf(2)(columns)
+                                ? decodeTraffic(columns[1].trim().split(/\s+/u)).pipe(
+                                      Option.map((row) => ({
+                                          name: columns[0].trim(),
+                                          traffic: { [NETWORK_IO_DIRECTION_VALUE_RECEIVE]: { bytes: row[0], packets: row[1], errors: row[2], dropped: row[3] }, [NETWORK_IO_DIRECTION_VALUE_TRANSMIT]: { bytes: row[8], packets: row[9], errors: row[10], dropped: row[11] } },
+                                      })),
+                                  )
+                                : Option.none();
+                        }),
+                    ),
+            }),
         ),
     ),
     memory: readProcFields(files, '/proc/vmstat', ProcVmStat).pipe(Effect.map((paging) => ({ paging: Option.getOrUndefined(paging) }))),

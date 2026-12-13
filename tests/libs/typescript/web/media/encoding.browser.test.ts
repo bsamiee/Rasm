@@ -5,6 +5,7 @@ import { assert, describe, expect, it } from '@effect/vitest';
 import { Accessibility } from '@rasm/testing/web/accessibility';
 import { assertValidHtml } from '@rasm/testing/web/html';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
+import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
@@ -95,7 +96,7 @@ const blobToDataUrl = (blob: Blob) => Effect.promise(() => blob.arrayBuffer()).p
 
 describe('encoder', () => {
     it.live(
-        'encodes WebP and PNG with 16:10 crop and srgb/display-p3 surfaces',
+        'encodes cropped WebP and display-p3 PNG and probes PNG in a scoped worker',
         Effect.fnUntraced(function* () {
             const formats = yield* Encoder.formats;
             assert.isTrue(formats.has('image/webp'));
@@ -130,6 +131,19 @@ describe('encoder', () => {
             assert.strictEqual(topSample.height, 200);
             assert.isAbove(topRed, 180);
             assert.isBelow(topBlue, 80);
+
+            const ingest = yield* IngestWorker.make;
+            const png = yield* Effect.promise(() => sourceCanvas.convertToBlob());
+            const ingested = yield* ingest.probe(new File([png], 'drawing.png', { type: png.type }), {
+                ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 160, maximum: 160 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/webp', quality: 0.9 }] }),
+                concurrency: 1,
+                buckets: 1,
+            });
+            assert.include(ingested.asset, { kind: 'image', mime: 'image/png', width: 1600, height: 1200 });
+            assert.deepStrictEqual(
+                ingested.encoded.map(({ rendition }) => [rendition.width, rendition.height, rendition.mime]),
+                [[160, 120, 'image/webp']],
+            );
 
             const p3Png = yield* Encoder.transcode(sourceCanvas, {
                 width: 160,

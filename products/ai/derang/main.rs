@@ -1,4 +1,15 @@
-#![feature(default_field_values, deref_patterns, error_reporter, integer_casts, iter_order_by, lock_value_accessors, nonpoison_mutex, sync_nonpoison, try_blocks_heterogeneous, type_changing_struct_update)]
+#![feature(
+    default_field_values,
+    deref_patterns,
+    error_reporter,
+    integer_casts,
+    iter_order_by,
+    lock_value_accessors,
+    nonpoison_mutex,
+    sync_nonpoison,
+    try_blocks_heterogeneous,
+    type_changing_struct_update
+)]
 
 use core::fmt;
 use core::net::SocketAddr;

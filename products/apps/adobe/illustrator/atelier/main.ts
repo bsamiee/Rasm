@@ -13,16 +13,17 @@ const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar(to
 
 UxpPlugin.serve({
     layer: Layer.effect(Illustrator, Illustrator.make),
-    connect: (manifest) => UxpPeer.connect(manifest, {
-        application: Illustrator.application,
-        group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
-        handlers: Layer.mergeAll(
-            UxpPeer.Evaluate.layer(Illustrator.execute),
-            UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
-            described.handlers,
-        ),
-        events: described.pointer,
-        dialogs: Illustrator.suppressDialogs,
-    }),
+    connect: (manifest) =>
+        UxpPeer.connect(manifest, {
+            application: Illustrator.application,
+            group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
+            handlers: Layer.mergeAll(
+                UxpPeer.Evaluate.layer(Illustrator.execute),
+                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
+                described.handlers,
+            ),
+            events: described.pointer,
+            dialogs: Illustrator.suppressDialogs,
+        }),
     commands: { atelier: Effect.void },
 }).pipe(Effect.runFork);

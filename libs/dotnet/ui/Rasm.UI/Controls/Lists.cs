@@ -15,8 +15,10 @@ namespace Rasm.UI.Controls;
 
 public sealed record Row<TItem>(TItem Item, Key Key, int Depth, Option<bool> Open) where TItem : notnull {
     public Seq<View> Lead(Option<IO<Unit>> toggle) => LanguageExt.Seq.repeat(Disclosure.Chevron(None, None), Depth).Add(Disclosure.Chevron(Open, toggle));
+}
 
-    public static Seq<Row<TItem>> Flatten(Seq<TItem> roots, Func<TItem, Seq<TItem>> children, Func<TItem, Key> key, Func<TItem, bool> open, Func<TItem, bool> keep) {
+public static class Row {
+    public static Seq<Row<TItem>> Flatten<TItem>(Seq<TItem> roots, Func<TItem, Seq<TItem>> children, Func<TItem, Key> key, Func<TItem, bool> open, Func<TItem, bool> keep) where TItem : notnull {
         return roots.Filter(Holds).Bind(root => toSeq(SuperEnumerable.TraverseDepthFirst(Laid(root, 0), node => node.Opened
                 ? node.Members.Map(item => Laid(item, node.Depth + 1))
                 : [])))
@@ -27,14 +29,15 @@ public sealed record Row<TItem>(TItem Item, Key Key, int Depth, Option<bool> Ope
         (TItem Item, int Depth, Seq<TItem> Members, bool Opened) Laid(TItem item, int depth) => (item, depth, children(item).Filter(Holds), open(item));
     }
 
-    public static View Drawn(Seq<Row<TItem>> rows, Func<Seq<Key>, Part.Choice> choice, Func<Row<TItem>, View> drawn, HashSet<Key> realized, bool wraps = false) {
+    public static View Drawn<TItem>(Seq<Row<TItem>> rows, Func<Seq<Key>, Part.Choice> choice, Func<Row<TItem>, View> drawn, HashSet<Key> realized, bool wraps = false) where TItem : notnull {
         HashMap<Key, Row<TItem>> keyed = toHashMap(rows.Map(static row => (row.Key, row)));
         Part.Choice chosen = choice(rows.Map(static row => row.Key));
-        View Face(Key key) => keyed[key] switch { var row => drawn(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) } };
+        View Face(Row<TItem> row) => drawn(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) };
         return wraps
-            ? chosen.Drawn(Face, static members => new View.Flex(PhysicalAxis.Vertical, members) { Width = Sizing.Grow.Unit })
-            : chosen.Drawn(Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), realized) switch {
-                var lazy => rows.Head.Bind(row => Face(row.Key).Role).Match(Some: role => lazy with { Rows = role }, None: () => lazy),
+            ? (chosen with { Items = chosen.Items.Filter(keyed.ContainsKey).Strict() }).Drawn(member =>
+                new View.Flex(PhysicalAxis.Vertical, chosen.Items.Choose(key => keyed.Find(key).Map(row => member(Face(row), key)))) { Width = Sizing.Grow.Unit })
+            : chosen.Drawn(keyed, Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), realized) switch {
+                var lazy => rows.Head.Bind(row => Face(row).Role).Match(Some: role => lazy with { Rows = role }, None: () => lazy),
             };
     }
 }
@@ -103,12 +106,12 @@ public sealed record ValueTree<TItem>(Seq<TItem> Roots, Func<TItem, Key> Keyed, 
     public HashSet<Key> Realized { get; init; }
 
     public HashSet<Key> Opened(int depth) =>
-        toHashSet(Row<TItem>.Flatten(Roots, Children, Keyed, static _ => true, static _ => true).Filter(row => row.Depth < depth && row.Open.IsSome).Map(static row => row.Key));
+        toHashSet(Row.Flatten(Roots, Children, Keyed, static _ => true, static _ => true).Filter(row => row.Depth < depth && row.Open.IsSome).Map(static row => row.Key));
 
     public View Drawn(CultureInfo culture) {
-        Seq<Row<TItem>> rows = Row<TItem>.Flatten(Roots, Children, Keyed, item => !Find.Terms.IsEmpty || Open.Contains(Keyed(item)), item => Find.Terms.IsEmpty || Find.Matches(Name(item), culture) || Find.Matches(Value(item), culture));
+        Seq<Row<TItem>> rows = Row.Flatten(Roots, Children, Keyed, item => !Find.Terms.IsEmpty || Open.Contains(Keyed(item)), item => Find.Terms.IsEmpty || Find.Matches(Name(item), culture) || Find.Matches(Value(item), culture));
         HashMap<Key, Seq<TItem>> chains = toHashMap(rows.Zip(rows.Scan(Seq<TItem>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item)).Tail).Map(static held => (held.First.Key, held.Second)));
-        return new View.Scroll(PhysicalAxis.Vertical, Row<TItem>.Drawn(rows, Choice, row => Face(row, culture), Realized) with {
+        return new View.Scroll(PhysicalAxis.Vertical, Row.Drawn(rows, Choice, row => Face(row, culture), Realized) with {
             Lift = Lift.Text(key => chains.Find(key).Bind(chain => Path.Map(path => path(chain)) || chain.Last.Map(Value))),
             Accessible = new Accessible { Role = AccessRole.Tree },
         }).Grown;
@@ -153,7 +156,7 @@ public sealed record Log<TEntry>(Seq<TEntry> Entries, Func<TEntry, Key> Keyed, F
             : kept.Map(static entry => (Entry: entry, Count: 1));
         Seq<Row<(TEntry Entry, int Count)>> rows = runs.Map(run => new Row<(TEntry Entry, int Count)>(run, Keyed(run.Entry), 0, None));
         HashMap<Key, TEntry> keyed = toHashMap(rows.Map(static row => (row.Key, row.Item.Entry)));
-        View listed = Row<(TEntry Entry, int Count)>.Drawn(rows, Choice, row => Line(row.Item.Entry, row.Item.Count, query, culture), Realized, Wrap) with {
+        View listed = Row.Drawn(rows, Choice, row => Line(row.Item.Entry, row.Item.Count, query, culture), Realized, Wrap) with {
             Lift = Lift.Text(key => keyed.Find(key).Map(entry => string.Join(' ', Stamp.Map(pattern => Stamped(pattern, entry, culture)).ToSeq() + Source(entry).ToSeq() + Seq(Message(entry))))),
         };
         Seq<View> bar = Levels.Map(levels => toSeq(Entries.GroupBy(Level).OrderBy(static group => group.Key)).Map(group => new Toggle(levels.Shown.Contains(group.Key),

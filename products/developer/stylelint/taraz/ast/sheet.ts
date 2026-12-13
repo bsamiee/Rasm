@@ -32,9 +32,7 @@ class Registry extends Data.Class<{
         const registered = new Map(
             atRules.filter(Sheet.at('property')).flatMap((property) => {
                 const descriptors = Sheet.declarations(property);
-                const syntax = Array.findFirst(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(
-                    Option.flatMap((decl) => Array.findFirst(Value.of(decl), (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some(item.value[4].value.trim()) : Option.none()))),
-                );
+                const syntax = Array.findFirst(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(Option.flatMap((decl) => Array.findFirst(Value.of(decl), (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some(item.value[4].value.trim()) : Option.none()))));
                 const initialValue = Array.findFirst(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value');
                 const typed = Option.exists(syntax, (text) => text.length > 0 && text !== '*');
                 return Sheet.propertyNames(property).map((name) => [name, { name, syntax, initialValue, typed }] as const);
@@ -42,7 +40,15 @@ class Registry extends Data.Class<{
         );
         const order = atRules.filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined).flatMap((atRule) => Sheet.layerNames(atRule).map((name) => Sheet.layerSteps(atRule, name)));
         return new Registry({
-            customProperties: new Set([...declarations.values().flatMap((decl) => Option.toArray(Option.filter(Sheet.customProperty(decl), () => Option.isNone(Sheet.enclosingFunction(decl))))), ...registered.keys()]),
+            customProperties: new Set([
+                ...declarations.values().flatMap((decl) =>
+                    Option.match(Sheet.customProperty(decl), {
+                        onNone: Array.empty,
+                        onSome: (name) => (Option.isNone(Sheet.enclosingFunction(decl)) ? [name] : []),
+                    }),
+                ),
+                ...registered.keys(),
+            ]),
             registered,
             customMedia: new Set(
                 Array.filterMap(
@@ -55,7 +61,13 @@ class Registry extends Data.Class<{
                     ),
                 ),
             ),
-            functions: Map.groupBy(atRules.values().filter(Sheet.at('function')).flatMap((atRule) => Option.toArray(Sheet.signature(atRule))), (definition) => definition.getName()),
+            functions: Map.groupBy(
+                atRules
+                    .values()
+                    .filter(Sheet.at('function'))
+                    .flatMap((atRule) => Option.toArray(Sheet.signature(atRule))),
+                (definition) => definition.getName(),
+            ),
             layers: { declared: new Set(order.flatMap((steps) => steps.slice(1))), scopes: new Set(order.flatMap((steps) => steps.slice(0, -1))) },
             scrollStateContainer: declarations.some((decl) => CONTAINER_PROP.test(decl.prop) && Value.idents(decl).has('scroll-state')),
             directionProperties: new Set(declarations.filter((decl) => decl.prop.startsWith('--') && decl.parent instanceof Rule && Option.isSome(Selector.direction(decl.parent))).map((decl) => decl.prop)),
@@ -68,7 +80,10 @@ class Registry extends Data.Class<{
             customProperties: new Set(each((entry) => entry.customProperties)),
             registered: new Map(each((entry) => entry.registered)),
             customMedia: new Set(each((entry) => entry.customMedia)),
-            functions: Map.groupBy(each((entry) => entry.functions.values()).flatMap((definitions) => definitions), (definition) => definition.getName()),
+            functions: Map.groupBy(
+                each((entry) => entry.functions.values()).flatMap((definitions) => definitions.values()),
+                (definition) => definition.getName(),
+            ),
             layers: { declared: new Set(each((entry) => entry.layers.declared)), scopes: new Set(each((entry) => entry.layers.scopes)) },
             scrollStateContainer: registries.some((entry) => entry.scrollStateContainer),
             directionProperties: new Set(each((entry) => entry.directionProperties)),
@@ -228,12 +243,7 @@ class Sheet extends Data.Class<{
     }
 
     static functionScope(atRule: AtRule): ReadonlySet<string> {
-        return new Set(
-            [
-                ...Option.toArray(Sheet.signature(atRule)).flatMap((fn) => fn.parameters.map((param) => param.getName())),
-                ...Sheet.#tree(atRule).flatMap((child) => child instanceof Declaration && Option.contains(Sheet.enclosingFunction(child), atRule) ? Option.toArray(Sheet.customProperty(child)) : []),
-            ],
-        );
+        return new Set([...Option.toArray(Sheet.signature(atRule)).flatMap((fn) => fn.parameters.map((param) => param.getName())), ...Sheet.#tree(atRule).flatMap((child) => (child instanceof Declaration && Option.contains(Sheet.enclosingFunction(child), atRule) ? Option.toArray(Sheet.customProperty(child)) : []))]);
     }
 
     static customProperty(decl: Declaration): Option.Option<string> {
@@ -241,7 +251,10 @@ class Sheet extends Data.Class<{
     }
 
     static propertyNames(atRule: AtRule): readonly string[] {
-        return Array.filterMap(Value.of(atRule), Filter.fromPredicateOption((item) => Option.map(Value.dashed(item), ({ name }) => name)));
+        return Array.filterMap(
+            Value.of(atRule),
+            Filter.fromPredicateOption((item) => Option.map(Value.dashed(item), ({ name }) => name)),
+        );
     }
 
     static propertyName(atRule: AtRule): Option.Option<string> {

@@ -1,5 +1,5 @@
-import { env, exports } from 'cloudflare:workers';
 import { layer } from '@effect/platform-cloudflare/CloudflareTracer';
+import { env, exports } from 'cloudflare:workers';
 import { type Array, Config, Effect, Function, Layer, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { App } from '#/app';
@@ -58,7 +58,12 @@ const serve = Function.flow(
                     cluster: (binding: Predicate.Refinement.Out<typeof App.clustered>) =>
                         decodeClusterObjects(exports).pipe(
                             Effect.mapBoth({ onFailure: HostingError.from({ _tag: 'Invalid' }, `exports.${binding._tag}`), onSuccess: (objects) => Record.map(App.clusterObjects, (exported) => objects[exported]) }),
-                            Effect.flatMap((namespaces) => Effect.map(Effect.promise(() => import('#/cloudflare/cluster')), ({ clusterLayers }) => clusterLayers(binding, namespaces))),
+                            Effect.flatMap((namespaces) =>
+                                Effect.flatMap(
+                                    Effect.promise(() => import('#/cloudflare/cluster')),
+                                    ({ clusterLayers }) => clusterLayers(binding, namespaces),
+                                ),
+                            ),
                         ),
                     rateLimit: (variable: string) =>
                         Effect.map(
@@ -73,7 +78,7 @@ const serve = Function.flow(
                                 ),
                         ),
                 },
-                services: Layer.merge(Layer.effect(Renderer, Renderer.make(assets ?? ((path) => Effect.fail(HostingError.of({ _tag: 'Unavailable' }, path))), options.renderer)), FetchHttpClient.layer),
+                services: Renderer.make(assets ?? ((path) => Effect.fail(HostingError.of({ _tag: 'Unavailable' }, path))), options.renderer).pipe(Layer.effect(Renderer), Layer.merge(FetchHttpClient.layer)),
                 router: HttpRouter.middleware<{ provides: Mount }>()(
                     (effect) =>
                         Effect.provideServiceEffect(
@@ -97,11 +102,13 @@ const serve = Function.flow(
             };
         }),
     ),
-    ({ app, options, served }) =>
-        Worker.make(
-            Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry }) => OtlpTelemetry.layerFromConfig({ resource: { serviceName: app.name }, runtimeMetrics: false })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer])),
-            { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served },
-        ),
+    ({ app, options, served, schedules }) =>
+        Worker.make(Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry }) => OtlpTelemetry.layerFromConfig({ resource: { serviceName: app.name }, runtimeMetrics: false })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer]), Layer.merge(schedules)), {
+            ...options.worker,
+            fetchMiddleware: HttpMiddleware.decompression(),
+            fetch: served,
+            ...(Record.isEmptyRecord(app.schedules) ? {} : { scheduled: ({ cron }: ScheduledController) => Mount.trigger(Record.keys(Record.filter(app.schedules, (expression) => expression === cron))) }),
+        }),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

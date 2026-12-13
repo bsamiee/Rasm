@@ -41,7 +41,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 Assert.Equal(new Point3d(3, 0, 0), Assert.Single(changes.Value));
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
             }).OnUiThread()
-            from discarded in IO.liftVAsync(async environment => Expect<Fault<RhinoReason>>.Failed(await shown.Bounds.RunSafeAsync(environment)))
+            from discarded in IO.liftVAsync(async environment => (await shown.Bounds.RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
             from missing in IO.lift(() => Assert.Equal(RhinoReason.Missing, discarded.Reason))
             select unit));
     }

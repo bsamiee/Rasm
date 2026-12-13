@@ -57,7 +57,7 @@ describe('Document, DocumentFile, and PdfError contracts', () => {
         'releases a failed open before reusing a single worker for a readable document',
         Effect.fnUntraced(
             function* () {
-                const worker = yield* DocumentWorker.make({ size: 1 }, DocumentWorker.Settings.make({ recognizer: Option.none() }));
+                const worker = yield* DocumentWorker.make({ size: 1 });
                 const failure = yield* Effect.flip(worker.open(CORRUPT));
                 assert.instanceOf(failure, PdfError);
                 assert.strictEqual(failure.reason._tag, 'Malformed');

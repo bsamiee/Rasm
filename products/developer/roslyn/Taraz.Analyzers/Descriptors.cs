@@ -185,7 +185,7 @@ internal static class Descriptors {
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Locals, parameters, range variables, and properties named after a static member of `LanguageExt.Prelude` hide it in every expression of their scope.",
+        "Rename locals, parameters, range variables, and properties that hide an imported `LanguageExt.Prelude` member. Properties implementing an interface or overriding a base member keep their contract names.",
         Link());
 
     internal static readonly DiagnosticDescriptor ReadThenSwap = new(
@@ -500,7 +500,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Members whose declaring type also declares `Try<Name>` (`TryGetValue` for an indexer) taking the member's parameters, then an `out` of its result, and returning `bool` throw on the input the sibling refuses, which the sibling turns into a value the caller handles.",
+        "A callable `Try` counterpart exposes a rejected input as data at an unchecked lookup, parse, or binary read. A source member shows the same contract when it delegates to the counterpart and throws on failure.",
         Link());
 
     internal static readonly DiagnosticDescriptor EncodedHandoff = new(
@@ -550,7 +550,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Loops become queries and folds, statement conditionals become `switch` or `?:` expressions, and reassigned locals become one binding per value. Ref locals and span element writes in methods taking a span, and `void` overrides of a referenced type's member, stay. Conditionals and switches `IDE0045`, `IDE0046`, and `IDE0066` report stay theirs.",
+        "Use queries and folds for traversal, expressions for decisions, and one binding per value. Direct buffer kernels keep their loop and the state its writes need.",
         Link());
 
     internal static readonly DiagnosticDescriptor Suppression = new(

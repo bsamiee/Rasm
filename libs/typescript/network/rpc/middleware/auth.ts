@@ -7,6 +7,8 @@ import { RpcError } from '#/errors';
 
 type ServerContext = Parameters<RpcMiddleware.RpcMiddleware<never, RpcError, never>>[1];
 
+type AuthId<I, Name extends string> = RpcMiddleware.ServiceClass<never, Name, I, typeof RpcError, never, never, false> extends abstract new (_: never) => infer Id ? Id : never;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BEARER_PATTERN = /^[ \t]*Bearer[ \t]+(?<token>[\u0021-\u007E]+)[ \t]*$/iu;
@@ -14,8 +16,8 @@ const BEARER_PATTERN = /^[ \t]*Bearer[ \t]+(?<token>[\u0021-\u007E]+)[ \t]*$/iu;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 const Auth = <I, S, const Name extends string>(tag: Context.Key<I, S>, id: Name) => {
-    const middleware = RpcMiddleware.Service<InstanceType<RpcMiddleware.ServiceClass<never, Name, I, typeof RpcError, never, never, false>>, { readonly provides: I }>()(id, { error: RpcError });
-    const server = <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>) =>
+    const middleware = RpcMiddleware.Service<AuthId<I, Name>, { readonly provides: I }>()(id, { error: RpcError });
+    const server = <R = never>(verify: (context: ServerContext) => Effect.Effect<S, RpcError, R | Scope.Scope>): Effect.Effect<AuthId<I, Name>['Service'], never, R> =>
         Effect.map(Effect.context<R>(), (services) =>
             middleware.of((effect, context) =>
                 Effect.provideServiceEffect(

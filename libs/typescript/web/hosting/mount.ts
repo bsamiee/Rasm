@@ -71,6 +71,8 @@ const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Sign
 
 class Untraced extends Context.Service<Untraced, FindMyWay.Router<true>>()('@rasm/web-hosting/mount/Untraced') {}
 
+class Schedules extends Context.Service<Schedules, Ref.Ref<Record.ReadonlyRecord<string, Effect.Effect<void>>>>()('@rasm/web-hosting/mount/Schedules') {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>, prefix: Option.Option<string>): HttpRouter.HttpRouter => {
@@ -125,7 +127,7 @@ class Mount extends Context.Service<
             app: App<E>,
             routes: (
                 bound: Schema.Struct<{ readonly [K in keyof E]: BoundSchemas<TImages>[E[K]['_tag']] }>['Type'],
-            ) => Layer.Layer<never, Err, Shared | Untraced | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | Mount>>,
+            ) => Layer.Layer<never, Err, Shared | Untraced | Schedules | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', Shared | Mount>>,
             options: Options<ReadinessErr> = {},
         ) => {
             const draining = Ref.makeUnsafe(false);
@@ -150,6 +152,7 @@ class Mount extends Context.Service<
                 app,
                 options,
                 draining: Ref.set(draining, true),
+                schedules: Layer.effect(Schedules, Ref.make(Record.empty<string, Effect.Effect<void>>())),
                 served: Layer.unwrap(
                     Effect.gen(function* () {
                         const { runtime, services, router } = yield* bindings({ app, options: { ...options, renderer: { cacheControl: app.cache.document, ...(app.responses && { responses: app.responses }), ...options.renderer } } });
@@ -208,6 +211,19 @@ class Mount extends Context.Service<
                 ),
             };
         };
+
+    // --- [SCHEDULES]
+
+    static readonly schedule = Effect.fnUntraced(function* <A, E, R>(name: string, task: Effect.Effect<A, E, R>) {
+        const [registry, services] = yield* Effect.all([Schedules, Effect.context<Exclude<R, Scope.Scope>>()]);
+        yield* Ref.update(registry, Record.set(name, task.pipe(Effect.scoped, Effect.provide(services), Effect.ignore({ log: 'Error' }), Effect.annotateLogs({ 'schedule.name': name }), Effect.withSpan(`schedule ${name}`))));
+    });
+
+    static readonly trigger = (names: Iterable<string>) =>
+        Schedules.pipe(
+            Effect.flatMap(Ref.get),
+            Effect.flatMap((tasks) => Effect.forEach(names, (name) => Option.getOrElse(Record.get(tasks, name), () => Effect.fail(HostingError.of({ _tag: 'Missing' }, `schedules.${name}`))), { concurrency: 'unbounded', discard: true })),
+        );
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

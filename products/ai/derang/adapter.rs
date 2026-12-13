@@ -17,7 +17,7 @@ use std::{env, fs, io, panic};
 use camino::{FromPathBufError, Utf8Path, Utf8PathBuf};
 use dap_types::ExceptionBreakpointsFilter;
 use futures::future::OptionFuture;
-use futures::{StreamExt as _, TryStreamExt as _, stream};
+use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
 use itertools::{Either, Itertools as _};
 use memchr::memmem;
 use netstat2::{AddressFamilyFlags, ProtocolFlags, ProtocolSocketInfo, TcpSocketInfo, TcpState};
@@ -396,29 +396,27 @@ impl Environment {
     }
 
     async fn interpreter(&self, python: Option<&Utf8Path>, script: Option<&Utf8Path>) -> Result<Utf8PathBuf, DerangError> {
-        match python {
-            Some(python) => Ok(python.to_owned()),
-            None => {
-                let read = OptionFuture::from(script.map(async |path| {
-                    let text = fs_err::tokio::read_to_string(path).await?;
-                    Ok::<_, DerangError>(text.lines().any(|line| line.trim_end() == "# /// script").then_some(path))
-                }));
-                let request = match (read.await.transpose()?.flatten(), self.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT"))) {
-                    (Some(inline), _) => {
-                        let locked = fs_err::tokio::try_exists(inline.with_added_extension("lock")).await?.then_some("--locked");
-                        Invocation::new("uv", iter::chain(["sync", "--script", inline.as_str()], locked)).run(self).await?;
-                        vec![Cow::Borrowed("--script"), Cow::Borrowed(inline.as_str())]
-                    }
-                    (None, Some(environment)) => {
-                        let environment = Utf8PathBuf::try_from(Path::new(environment).to_owned()).map_err(FromPathBufError::into_io_error)?;
-                        let installation = if environment.is_relative() { Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(self).await?).join(environment) } else { environment };
-                        vec![Cow::Owned(installation.into_string())]
-                    }
-                    (None, None) => Vec::new(),
-                };
-                Ok(Invocation::new("uv", iter::chain([Cow::Borrowed("python"), Cow::Borrowed("find")], request)).run(self).await?.into())
-            }
-        }
+        let resolve = async {
+            let read = OptionFuture::from(script.map(async |path| {
+                let text = fs_err::tokio::read_to_string(path).await?;
+                Ok::<_, DerangError>(text.lines().any(|line| line.trim_end() == "# /// script").then_some(path))
+            }));
+            let request = match (read.await.transpose()?.flatten(), self.variables.get(OsStr::new("UV_PROJECT_ENVIRONMENT"))) {
+                (Some(inline), _) => {
+                    let locked = fs_err::tokio::try_exists(inline.with_added_extension("lock")).await?.then_some("--locked");
+                    Invocation::new("uv", iter::chain(["sync", "--script", inline.as_str()], locked)).run(self).await?;
+                    vec![Cow::Borrowed("--script"), Cow::Borrowed(inline.as_str())]
+                }
+                (None, Some(environment)) => {
+                    let environment = Utf8PathBuf::try_from(Path::new(environment).to_owned()).map_err(FromPathBufError::into_io_error)?;
+                    let installation = if environment.is_relative() { Utf8PathBuf::from(Invocation::new("uv", ["workspace", "dir"]).run(self).await?).join(environment) } else { environment };
+                    vec![Cow::Owned(installation.into_string())]
+                }
+                (None, None) => Vec::new(),
+            };
+            Ok(Invocation::new("uv", iter::chain([Cow::Borrowed("python"), Cow::Borrowed("find")], request)).run(self).await?.into())
+        };
+        python.map_or_else(|| resolve.left_future(), |python| ready(Ok(python.to_owned())).right_future()).await
     }
 
     async fn debugpy(&self, interpreter: Option<&Utf8Path>) -> Result<Debugpy, DerangError> {
@@ -643,41 +641,39 @@ impl TargetProcess {
 
     async fn debugpy(&self, environment: &Environment, children: bool) -> Result<SocketAddr, DerangError> {
         const INJECTED: Duration = Duration::from_secs(10);
-        match self.find_adapter().await? {
-            Some(address) => Ok(address),
-            None => {
-                let refused = |cause| DerangError::from(Fault::Debugpy { pid: self.pid, cause });
-                let python = self.executable.as_deref().ok_or_else(|| refused(DebugpyFailure::Unread))?;
-                search_image(python, |image| imports_or_exports(image, PYTHON_MAIN)).await?.ok_or_else(|| refused(DebugpyFailure::Embedded(python.to_owned())))?;
-                let Debugpy { version, site, .. } = environment.debugpy(Some(python)).await?;
-                let held = tempfile::Builder::new().prefix("derang-").tempdir_in(&self.temporary)?;
-                let folder = Utf8PathBuf::try_from(held.path().to_owned()).map_err(FromPathBufError::into_io_error)?;
-                let script = folder.join("inject.py");
-                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-                let injected = json!({ "site": site, "host": Ipv4Addr::LOCALHOST, "answer": listener.local_addr()?.port(), "folder": folder, "children": children });
-                fs_err::tokio::write(&script, format!("{}inject(**json.loads({}))\n", include_str!("inject.py"), Value::String(injected.to_string()))).await?;
-                let executed = "import sys; sys.remote_exec(int(sys.argv[1]), sys.argv[2])";
-                let remote = Invocation::new("sudo", ["-n", python.as_str(), "-c", executed, self.pid.format_into(&mut fmt::NumBuffer::new()), script.as_str()]);
-                let Output { status, stderr, .. } = remote.output(environment).await?;
-                status.success().ok_or_else(|| {
-                    let arguments = self.arguments.iter().skip(1).cloned().collect();
-                    refused(DebugpyFailure::Remote { stderr, executable: python.to_owned(), debugpy: site.join("debugpy"), arguments })
-                })?;
-                drop(held.keep());
-                let answered = async {
-                    let (mut stream, _) = listener.accept().await?;
-                    let mut text = String::new();
-                    stream.read_to_string(&mut text).await.map(|_| text)
-                };
-                let waited = time::timeout(INJECTED, answered).await;
-                let text = waited.map_err(|time::error::Elapsed { .. }| refused(DebugpyFailure::Blocked { pid: self.pid, executable: python.to_owned(), version, limit: INJECTED }))??;
-                match remote.decode(&folder, &text)? {
-                    InjectionAnswer::Listening(host, port) => Ok(SocketAddr::new(host, port)),
-                    InjectionAnswer::Listened => self.find_adapter().await?.ok_or_else(|| refused(DebugpyFailure::Unserved)),
-                    InjectionAnswer::Refused(refusal) => Err(Fault::Injection { pid: self.pid, refusal }.into()),
-                }
+        let inject = async {
+            let refused = |cause| DerangError::from(Fault::Debugpy { pid: self.pid, cause });
+            let python = self.executable.as_deref().ok_or_else(|| refused(DebugpyFailure::Unread))?;
+            search_image(python, |image| imports_or_exports(image, PYTHON_MAIN)).await?.ok_or_else(|| refused(DebugpyFailure::Embedded(python.to_owned())))?;
+            let Debugpy { version, site, .. } = environment.debugpy(Some(python)).await?;
+            let held = tempfile::Builder::new().prefix("derang-").tempdir_in(&self.temporary)?;
+            let folder = Utf8PathBuf::try_from(held.path().to_owned()).map_err(FromPathBufError::into_io_error)?;
+            let script = folder.join("inject.py");
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let injected = json!({ "site": site, "host": Ipv4Addr::LOCALHOST, "answer": listener.local_addr()?.port(), "folder": folder, "children": children });
+            fs_err::tokio::write(&script, format!("{}inject(**json.loads({}))\n", include_str!("inject.py"), Value::String(injected.to_string()))).await?;
+            let executed = "import sys; sys.remote_exec(int(sys.argv[1]), sys.argv[2])";
+            let remote = Invocation::new("sudo", ["-n", python.as_str(), "-c", executed, self.pid.format_into(&mut fmt::NumBuffer::new()), script.as_str()]);
+            let Output { status, stderr, .. } = remote.output(environment).await?;
+            status.success().ok_or_else(|| {
+                let arguments = self.arguments.iter().skip(1).cloned().collect();
+                refused(DebugpyFailure::Remote { stderr, executable: python.to_owned(), debugpy: site.join("debugpy"), arguments })
+            })?;
+            drop(held.keep());
+            let answered = async {
+                let (mut stream, _) = listener.accept().await?;
+                let mut text = String::new();
+                stream.read_to_string(&mut text).await.map(|_| text)
+            };
+            let waited = time::timeout(INJECTED, answered).await;
+            let text = waited.map_err(|time::error::Elapsed { .. }| refused(DebugpyFailure::Blocked { pid: self.pid, executable: python.to_owned(), version, limit: INJECTED }))??;
+            match remote.decode(&folder, &text)? {
+                InjectionAnswer::Listening(host, port) => Ok(SocketAddr::new(host, port)),
+                InjectionAnswer::Listened => self.find_adapter().await?.ok_or_else(|| refused(DebugpyFailure::Unserved)),
+                InjectionAnswer::Refused(refusal) => Err(Fault::Injection { pid: self.pid, refusal }.into()),
             }
-        }
+        };
+        self.find_adapter().await?.map_or_else(|| inject.left_future(), |address| ready(Ok(address)).right_future()).await
     }
 
     async fn find_adapter(&self) -> Result<Option<SocketAddr>, DerangError> {
@@ -703,25 +699,23 @@ impl TargetProcess {
         const OPENED: Duration = Duration::from_secs(5);
         let client = Client::builder().no_proxy().redirect(redirect::Policy::none()).timeout(Duration::from_millis(250)).build().map_err(io::Error::other)?;
         let existing = self.listeners().await?;
-        match Self::inspection(&client, existing.iter().copied()).await {
-            Some(address) => Ok((address, None)),
-            None => {
-                let refused = |cause| DerangError::from(Fault::Inspector { pid: self.pid, cause });
-                let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
-                let options = self.node_options.iter().flat_map(|options| options.split_ascii_whitespace()).map(|option| OsStr::new(option.trim_matches('"')));
-                (!self.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled)).ok_or_else(|| refused(InspectorFailure::Disabled))?;
-                let executable = self.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
-                search_image(executable, |image| imports_or_exports(image, NODE_START)).await?.ok_or_else(|| refused(InspectorFailure::Executable))?;
-                Invocation::new("node", ["-e", format!("process._debugProcess({})", self.pid).as_str()]).run(environment).await?;
-                let probes = IntervalStream::new(time::interval(Duration::from_millis(100))).then(async |_| {
-                    let added = &self.listeners().await? - &existing;
-                    Ok::<_, DerangError>(Self::inspection(&client, added.into_iter()).await)
-                });
-                let opened = time::timeout(OPENED, pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next()).await.ok().transpose()?.flatten();
-                let address = opened.ok_or_else(|| refused(InspectorFailure::Unanswered { limit: OPENED }))?;
-                Ok((address, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())")))
-            }
-        }
+        let open = async {
+            let refused = |cause| DerangError::from(Fault::Inspector { pid: self.pid, cause });
+            let disabled = |argument: &OsStr| matches!(argument.to_str(), Some("--disable-sigusr1" | "--disable_sigusr1"));
+            let options = self.node_options.iter().flat_map(|options| options.split_ascii_whitespace()).map(|option| OsStr::new(option.trim_matches('"')));
+            (!self.arguments.iter().map(OsString::as_os_str).chain(options).any(disabled)).ok_or_else(|| refused(InspectorFailure::Disabled))?;
+            let executable = self.executable.as_deref().ok_or_else(|| refused(InspectorFailure::Executable))?;
+            search_image(executable, |image| imports_or_exports(image, NODE_START)).await?.ok_or_else(|| refused(InspectorFailure::Executable))?;
+            Invocation::new("node", ["-e", format!("process._debugProcess({})", self.pid).as_str()]).run(environment).await?;
+            let probes = IntervalStream::new(time::interval(Duration::from_millis(100))).then(async |_| {
+                let added = &self.listeners().await? - &existing;
+                Ok::<_, DerangError>(Self::inspection(&client, added.into_iter()).await)
+            });
+            let opened = time::timeout(OPENED, pin!(probes.try_filter_map(|found| ready(Ok(found)))).try_next()).await.ok().transpose()?.flatten();
+            let address = opened.ok_or_else(|| refused(InspectorFailure::Unanswered { limit: OPENED }))?;
+            Ok((address, Some("setImmediate(() => process.getBuiltinModule('node:inspector').close())")))
+        };
+        Self::inspection(&client, existing.iter().copied()).await.map_or_else(|| open.left_future(), |address| ready(Ok((address, None))).right_future()).await
     }
 
     async fn listeners(&self) -> Result<BTreeSet<SocketAddr>, DerangError> {

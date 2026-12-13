@@ -4,4 +4,6 @@
 
 mod workloads;
 
-fn main() { rasm_bench::must(rasm_bench::timing(workloads::cases())) }
+fn main() {
+    rasm_bench::must(rasm_bench::timing(workloads::cases()))
+}

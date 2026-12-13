@@ -8,38 +8,43 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer> {
     [Fact]
-    public Task ReportsMembersWhoseTrySiblingTakesTheSameArgumentsAndAnOutOfTheResultAndIgnoresMismatchedSiblings() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
+    public Task ReportsMembersThatThrowOnRejectionAndLeavesUnrelatedOrInaccessibleSiblingsAlone() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
         TestCode = """
             using Catalog;
             using Rhino;
 
             internal static class Called {
-                internal static int Found(Catalog.Registry registry) => {|#0:registry.Find("unit")|};
+                internal static int Found(Catalog.Registry registry, string name) => {|#0:registry.Find(name)|};
                 internal static int Parsed(string text) => {|#1:Catalog.Registry.Parse(text)|};
-                internal static T Chosen<T>(Catalog.Registry registry) where T : struct => {|#2:registry.Pick<T>("unit")|};
-                internal static int Located(Catalog.Registry registry) => {|#3:registry.Locate("unit")|};
+                internal static T Chosen<T>(Catalog.Registry registry, string name) where T : struct => {|#2:registry.Pick<T>(name)|};
+                internal static int Located(Catalog.Registry registry, string name) => {|#3:registry.Locate(name)|};
                 internal static long Counted(Catalog.Registry registry) => registry.Count("unit");
                 internal static void Dropped(Catalog.Registry registry) => registry.Remove("unit");
                 internal static int Sized(Catalog.Registry registry) => registry.Size("unit");
                 internal static int Ranked(Catalog.Registry registry) => registry.Rank("unit");
                 internal static int Slotted(Catalog.Registry registry) => registry.Slot("unit");
                 internal static int Weighed(Catalog.Registry registry) => registry.Weigh("unit");
+                internal static int Calculated(Catalog.Registry registry) => registry.Calculate("unit");
+                internal static int Classified(Catalog.Registry registry, string name) => registry.Classify(name);
+                internal static int Known(Catalog.Registry registry) => registry.Find("unit");
                 internal static string Setting(PersistentSettings settings) => {|#4:settings.GetString("unit")|};
                 internal static string Defaulted(PersistentSettings settings) => settings.GetString("unit", "mm");
             }
 
             namespace Catalog {
                 internal static class Lookups {
-                    internal static int Locate(this Registry registry, string name) => name.Length;
+                    internal static int Locate(this Registry registry, string name) =>
+                        TryLocate(registry, name, out var location) ? location : throw new System.ArgumentException();
                     internal static bool TryLocate(this Registry registry, string name, out int located) => (located = name.Length) > 0;
                 }
 
                 internal sealed class Registry {
-                    internal int Find(string name) => name.Length;
+                    internal int Find(string name) => TryFind(name, out var found) ? found : throw new System.ArgumentException();
                     internal bool TryFind(string name, out int found) => (found = name.Length) > 0;
-                    internal static int Parse(string text) => text.Length;
+                    internal static int Parse(string text) => TryParse(text, out var parsed) ? parsed : throw new System.FormatException();
                     internal static bool TryParse(string text, out int value) => (value = text.Length) > 0;
-                    internal T Pick<T>(string name) where T : struct => default;
+                    internal T Pick<T>(string name) where T : struct =>
+                        TryPick<T>(name, out var picked) ? picked : throw new System.ArgumentException();
                     internal bool TryPick<T>(string name, out T picked) where T : struct {
                         picked = default;
                         return name.Length > 0;
@@ -56,33 +61,86 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
                     internal bool TrySlot(string name, ref int slot) => (slot = name.Length) > 0;
                     internal int Weigh(string name) => name.Length;
                     internal bool TryWeigh(object name, out int weight) => (weight = name.GetHashCode()) > 0;
+                    internal int Calculate(string name) => name.Length;
+                    internal bool TryCalculate(string name, out int count) => (count = name.Length) > 0;
+                    internal int Classify(string name) => TryClassify(name, out var count) ? count : throw new System.ArgumentException();
+                    private bool TryClassify(string name, out int count) => (count = name.Length) > 0;
                 }
             }
             """,
         ExpectedDiagnostics = {
-            Diagnostic().WithLocation(0).WithArguments("""registry.Find("unit")""", "TryFind"),
+            Diagnostic().WithLocation(0).WithArguments("registry.Find(name)", "TryFind"),
             Diagnostic().WithLocation(1).WithArguments("Catalog.Registry.Parse(text)", "TryParse"),
-            Diagnostic().WithLocation(2).WithArguments("""registry.Pick<T>("unit")""", "TryPick"),
-            Diagnostic().WithLocation(3).WithArguments("""registry.Locate("unit")""", "TryLocate"),
+            Diagnostic().WithLocation(2).WithArguments("registry.Pick<T>(name)", "TryPick"),
+            Diagnostic().WithLocation(3).WithArguments("registry.Locate(name)", "TryLocate"),
             Diagnostic().WithLocation(4).WithArguments("""settings.GetString("unit")""", "TryGetString"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task ReportsIndexerReadsWithATryGetValueSiblingAndIgnoresWrites() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
+    public Task ReportsReadsOfCallerSuppliedMapsAndLeavesDerivedTablesAndExactGuardsAlone() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
         TestCode = """
             using System.Collections.Generic;
+            using System.Linq;
             using Rhino.Collections;
 
             internal static class Indexed {
                 internal static object Read(ArchivableDictionary entries) => {|#0:entries["unit"]|};
                 internal static void Stored(ArchivableDictionary entries, object value) => entries["unit"] = value;
                 internal static int Unlisted(Dictionary<string, int> entries) => {|#1:entries["unit"]|};
+                internal static int Unrelated(IDictionary<string, int> entries, IDictionary<string, int> other, string key) =>
+                    other.ContainsKey(key) ? {|#2:entries[key]|} : -1;
+                internal static int Guarded(IDictionary<string, int> entries, string key) => entries.ContainsKey(key) ? entries[key] : -1;
+                internal static int Built(string[] names) {
+                    var table = names.ToDictionary(name => name, name => name.Length);
+                    return names.Sum(name => table[name]);
+                }
+                internal static int AlternateAlias(Dictionary<string, int> entries, string key) {
+                    var map = entries;
+                    return {|#3:map[key]|};
+                }
+                internal static IEnumerable<int> OwnKeys(IReadOnlyDictionary<string, int> entries) => entries.Keys.Select(key => entries[key]);
+                internal static IEnumerable<int> ForeignKeys(IReadOnlyDictionary<string, int> entries, IReadOnlyDictionary<string, int> other) =>
+                    other.Keys.Select(key => {|#4:entries[key]|});
             }
             """,
         ExpectedDiagnostics = {
             Diagnostic().WithLocation(0).WithArguments("""entries["unit"]""", "TryGetValue"),
             Diagnostic().WithLocation(1).WithArguments("""entries["unit"]""", "TryGetValue"),
+            Diagnostic().WithLocation(2).WithArguments("entries[key]", "TryGetValue"),
+            Diagnostic().WithLocation(3).WithArguments("map[key]", "TryGetValue"),
+            Diagnostic().WithLocation(4).WithArguments("entries[key]", "TryGetValue"),
+        },
+    }.RunAsync(TestContext.Current.CancellationToken);
+
+    [Fact]
+    public Task ChecksLiteralByteWidthAndTheLengthGuardOfTheSpanActuallyRead() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
+        TestCode = """
+            using System;
+            using System.Buffers.Binary;
+
+            internal static class Format {
+                internal static uint Header => BinaryPrimitives.ReadUInt32BigEndian("éé"u8);
+                internal static uint Short => {|#0:BinaryPrimitives.ReadUInt32BigEndian("é"u8)|};
+                internal static uint Read(ReadOnlySpan<byte> source) => {|#1:BinaryPrimitives.ReadUInt32BigEndian(source)|};
+                internal static uint Guarded(ReadOnlySpan<byte> source) => source.Length >= sizeof(uint) ? BinaryPrimitives.ReadUInt32BigEndian(source) : 0u;
+                internal static uint Other(ReadOnlySpan<byte> source, ReadOnlySpan<byte> guard) =>
+                    guard.Length >= sizeof(uint) ? {|#2:BinaryPrimitives.ReadUInt32BigEndian(source)|} : 0u;
+                internal static uint Reassigned(ReadOnlySpan<byte> source, ReadOnlySpan<byte> other) {
+                    if (source.Length < sizeof(uint)) return 0u;
+                    source = other;
+                    return {|#3:BinaryPrimitives.ReadUInt32BigEndian(source)|};
+                }
+                internal static int Number(string text) => {|#4:int.Parse(text)|};
+                internal static int FixedNumber => int.Parse("123");
+            }
+            """,
+        ExpectedDiagnostics = {
+            Diagnostic().WithLocation(0).WithArguments("""BinaryPrimitives.ReadUInt32BigEndian("é"u8)""", "TryReadUInt32BigEndian"),
+            Diagnostic().WithLocation(1).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
+            Diagnostic().WithLocation(2).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
+            Diagnostic().WithLocation(3).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
+            Diagnostic().WithLocation(4).WithArguments("int.Parse(text)", "TryParse"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 }

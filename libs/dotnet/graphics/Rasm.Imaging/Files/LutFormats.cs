@@ -399,11 +399,13 @@ public sealed partial class LutFormat {
     }
 
     private static bool Appended<T>(ReadOnlySpan<char> text, List<T> values) where T : struct, INumberBase<T> {
-        foreach (System.Range token in text.SplitAny([]))
-            if (T.TryParse(text[token], NumberStyles.Float, CultureInfo.InvariantCulture, out T value))
+        foreach (System.Range range in text.SplitAny([])) {
+            ReadOnlySpan<char> token = text[range];
+            if (T.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out T value))
                 values.Add(value);
-            else if (!text[token].IsEmpty)
+            else if (!token.IsEmpty)
                 return false;
+        }
         return true;
     }
 
@@ -419,7 +421,7 @@ public sealed partial class LutFormat {
 
     private static StringBuilder Rows<T>(StringBuilder text, ReadOnlySpan<T> values, int width) where T : INumberBase<T> {
         for (int at = 0; at < values.Length; at++)
-            text = text.Append(CultureInfo.InvariantCulture, $"{values[at]}{(at % width == width - 1 ? '\n' : ' ')}");
+            text.Append(CultureInfo.InvariantCulture, $"{values[at]}{(at % width == width - 1 ? '\n' : ' ')}");
         return text;
     }
 

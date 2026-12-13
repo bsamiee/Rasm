@@ -4,7 +4,9 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Host } from '@rasm/darwin/host';
 import { Launchd } from '@rasm/darwin/launchd';
+import { Notifications } from '@rasm/darwin/notifications';
 import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
@@ -13,6 +15,7 @@ import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Duration, Effect, Layer, Option } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -34,9 +37,9 @@ Effect.gen(function* () {
     });
 }).pipe(
     Effect.provide(
-        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), UnifiedLog, KernelStatistics).pipe(
+        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics).pipe(
             Layer.provide(Layer.effect(Processes, Processes.make)),
-            Layer.provide(Layer.effect(CoreFoundation, CoreFoundation.make)),
+            Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]),
             Layer.provide(Layer.effect(Ffi, Ffi.make)),
             Layer.provideMerge(layer),
         ),

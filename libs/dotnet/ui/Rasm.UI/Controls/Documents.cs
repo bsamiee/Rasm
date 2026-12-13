@@ -64,7 +64,7 @@ public sealed record CodeView(Seq<string> Lines, Func<Seq<Key>, Part.Choice> Cho
         HashMap<int, Seq<Decoration>> marks = toHashMap(Decorations.GroupBy(static mark => mark.Line).Select(static group => (group.Key, toSeq(group))));
         HashSet<int> folds = toHashSet(Folds.Map(static fold => fold.Start.Value));
         bool glyphs = Decorations.Exists(static mark => mark.Glyph.IsSome);
-        View body = Row<Option<int>>.Drawn(rows, _ => choice, row => Lined(culture, choice.Value.Holds(row.Key), row.Item, marks, folds, glyphs), Realized, Wrap) with {
+        View body = Row.Drawn(rows, _ => choice, row => Lined(culture, choice.Value.Holds(row.Key), row.Item, marks, folds, glyphs), Realized, Wrap) with {
             Lift = Lift.Text(key => lines.Find(key).Bind(static line => line).Bind(line => Lines.At(line))),
         };
         View vertical = new View.Scroll(PhysicalAxis.Vertical, body) { Follows = follows }.Grown;

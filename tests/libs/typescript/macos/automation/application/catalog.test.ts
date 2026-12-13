@@ -23,7 +23,7 @@ const form = (installation: Installation, product = installation.identifier) => 
 
 const listing = (installations: readonly Installation[], unreadable: readonly AutomationError[] = []): typeof Installation.Listing.Type => ({ installations, unreadable });
 
-const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listing.Type, additional: readonly Installation[] = []) {
+const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listing.Type, additional: readonly Installation[] = [], lister?: (offered: SubscriptionRef.SubscriptionRef<typeof Installation.Listing.Type>) => Parameters<typeof ApplicationCatalog.make<never, never>>[0]) {
     const [offered, running, logs] = yield* Effect.all([SubscriptionRef.make(initial), SubscriptionRef.make<readonly Instance[]>([]), Queue.unbounded<Logger.Options<unknown>>()]);
     const lookup = RpcGroup.make(...Array.filter(AutomationClient.Rpcs.requests.values(), (rpc) => rpc._tag === 'installations' || rpc._tag === 'installation'));
     const found = yield* RpcTest.makeClient(lookup).pipe(
@@ -39,7 +39,7 @@ const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listin
         ),
     );
     const server = Layer.mock(AutomationClient, { installed: offered, running, ...found });
-    const service = yield* ApplicationCatalog.make().pipe(Effect.provide(server), Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
+    const service = yield* ApplicationCatalog.make(lister?.(offered)).pipe(Effect.provide(server), Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
     return { catalog: service, offered, logs };
 });
 
@@ -162,6 +162,16 @@ describe('Application catalog synchronization', () => {
                     { name: 'Shapes', drivenBy: Option.some(claim) },
                 ],
             );
+        }),
+    );
+
+    it.effect(
+        'processes a newer listing published while the initial listing is being prepared',
+        Effect.fnUntraced(function* () {
+            const { catalog: service } = yield* catalog(listing([editor]), [], (offered) => (rows) => (rows.some(({ url }) => url.href === editor.url.href) ? SubscriptionRef.set(offered, listing([palette])) : Effect.void).pipe(Effect.as(rows.map((row) => form(row)))));
+            yield* TestClock.adjust(0);
+            assert.deepStrictEqual((yield* service.entries).map(Struct.get('name')), ['Palette']);
+            assert.deepStrictEqual(Record.keys(yield* service.byBundle), [palette.url.href]);
         }),
     );
 

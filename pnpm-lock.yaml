@@ -2850,9 +2850,6 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../libs/typescript/system/process
-      '@rasm/shell':
-        specifier: workspace:*
-        version: link:../../../libs/typescript/system/shell
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)

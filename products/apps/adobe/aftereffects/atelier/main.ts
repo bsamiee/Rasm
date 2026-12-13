@@ -13,15 +13,16 @@ const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar(to
 
 UxpPlugin.serve({
     layer: Layer.effect(AfterEffects, AfterEffects.make),
-    connect: (manifest) => UxpPeer.connect(manifest, {
-        application: UxpHost.application,
-        group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
-        handlers: Layer.mergeAll(
-            UxpPeer.Evaluate.layer(AfterEffects.execute),
-            UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
-            described.handlers,
-        ),
-        events: described.pointer,
-        dialogs: AfterEffects.suppressDialogs,
-    }),
+    connect: (manifest) =>
+        UxpPeer.connect(manifest, {
+            application: UxpHost.application,
+            group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
+            handlers: Layer.mergeAll(
+                UxpPeer.Evaluate.layer(AfterEffects.execute),
+                UxpPeer.Render.layer((target) => UxpHost.renderFile((file) => render(target, file))),
+                described.handlers,
+            ),
+            events: described.pointer,
+            dialogs: AfterEffects.suppressDialogs,
+        }),
 }).pipe(Effect.runFork);

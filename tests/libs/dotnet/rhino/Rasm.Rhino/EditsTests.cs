@@ -31,9 +31,9 @@ public sealed class EditsTests {
     [Fact]
     public async Task DerivedStepFailingWithAFaultKeepsItsReasonAtTheStepPosition() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stage.InPlace<LineCurve>(), line, [
+        Fault<RhinoReason> fault = await Edits.Apply(Stage.InPlace<LineCurve>(), line, [
             Step.Of<LineCurve>(static _ => true),
-            Step.Derived<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.OutOfRange, held.GetLength())))]));
+            Step.Derived<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.OutOfRange, held.GetLength())))]).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((RhinoReason.OutOfRange, Some(1), (object?)1d), (fault.Reason, fault.Index, fault.Subject));
     }
 
@@ -41,17 +41,17 @@ public sealed class EditsTests {
     public async Task DerivedStepFailingWithAnotherErrorIsDeclinedAtItsPositionWithTheErrorInside() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
         Error inner = Error.New(nameof(DerivedStepFailingWithAnotherErrorIsDeclinedAtItsPositionWithTheErrorInside));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stage.InPlace<LineCurve>(), line, [
+        Fault<RhinoReason> fault = await Edits.Apply(Stage.InPlace<LineCurve>(), line, [
             Step.Of<LineCurve>(static _ => true),
             Step.Of<LineCurve>(static _ => true),
-            Step.Derived<LineCurve>(_ => IO.fail<LineCurve>(inner))]));
+            Step.Derived<LineCurve>(_ => IO.fail<LineCurve>(inner))]).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((RhinoReason.Declined, Some(2), Some(inner)), (fault.Reason, fault.Index, fault.Inner));
     }
 
     [Fact]
     public async Task GeometryStageFailsAsInvalidOnAnInvalidResultAndLeavesTheLiveGeometry() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Fault<RhinoReason> fault = await Expect<Fault<RhinoReason>>.FailAsync(Edits.Apply(Stage.Geometry<LineCurve>(), line, [Step.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))]));
+        Fault<RhinoReason> fault = await Edits.Apply(Stage.Geometry<LineCurve>(), line, [Step.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))]).FailAsync<Fault<RhinoReason>>();
         Assert.Equal((RhinoReason.Invalid, true), (fault.Reason, fault.Inner.IsSome));
         Assert.Equal((true, 1.0), (line.IsValid, line.GetLength()));
     }
@@ -140,7 +140,7 @@ public sealed class EditsTests {
         Assert.False(extrusion.IsCappedAtBottom || extrusion.IsCappedAtTop);
         Assert.Equal(
             new[] { (Some(RhinoReason.OutOfRange), Some(0)), (Some(RhinoReason.OutOfRange), Some(1)) },
-            Expect<Fault<RhinoReason>>.FailedAll(extrusion.Within(ComponentIndexType.ExtrusionCapSurface, [0, 1])).Map(static fault => (fault.Reason, fault.Index)));
+            extrusion.Within(ComponentIndexType.ExtrusionCapSurface, [0, 1]).FailedAll<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
     }
 
     [Theory]
@@ -162,7 +162,7 @@ public sealed class EditsTests {
         Assert.Equal(ids, subd.Within(kind, ids).ThrowIfFail());
         Assert.Equal(
             new[] { (Some(RhinoReason.OutOfRange), Some(0)), (Some(RhinoReason.OutOfRange), Some(1)) },
-            Expect<Fault<RhinoReason>>.FailedAll(subd.Within(kind, [0, int.MaxValue])).Map(static fault => (fault.Reason, fault.Index)));
+            subd.Within(kind, [0, int.MaxValue]).FailedAll<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
     }
 
     [Theory]
@@ -179,7 +179,7 @@ public sealed class EditsTests {
     [InlineData(ComponentIndexType.DimLeaderPoint)]
     public void NonGeometryComponentKindsAreMismatched(ComponentIndexType kind) {
         using LineCurve line = new(Point3d.Origin, new Point3d(2, 0, 0));
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(line.Within(kind, [0]));
+        Fault<RhinoReason> fault = line.Within(kind, [0]).Failed<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Mismatched), Some(0)), (fault.Reason, fault.Index));
     }
 
@@ -189,9 +189,9 @@ public sealed class EditsTests {
         Assert.Equal(accepted, geometry.Within(kind, accepted).ThrowIfFail());
         Assert.Equal(
             new[] { (Some(RhinoReason.OutOfRange), Some(0)), (Some(RhinoReason.OutOfRange), Some(2)) },
-            Expect<Fault<RhinoReason>>.FailedAll(geometry.Within(kind, [first - 1, last, last + 1])).Map(static fault => (fault.Reason, fault.Index)));
+            geometry.Within(kind, [first - 1, last, last + 1]).FailedAll<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
         using LineCurve unrelated = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Assert.Equal(RhinoReason.Mismatched, Expect<Fault<RhinoReason>>.Failed(unrelated.Within(kind, [first])).Reason);
+        Assert.Equal(RhinoReason.Mismatched, unrelated.Within(kind, [first]).Failed<Fault<RhinoReason>>().Reason);
     }
 
     private static Mesh TriangulatedQuad() {

@@ -110,6 +110,8 @@ enum TestError {
     #[error(transparent)]
     Service(#[from] ServiceError),
     #[error(transparent)]
+    Join(#[from] tokio::task::JoinError),
+    #[error(transparent)]
     Elapsed(#[from] time::error::Elapsed),
     #[error(transparent)]
     ParsePid(#[from] ParseIntError),
@@ -179,7 +181,9 @@ impl Paced {
         let pid = written(&mut lines).await?;
         let target = match inspector {
             None => json!({ "pid": pid.parse::<u32>()? }),
-            Some(url) => json!({ "address": url.split('/').nth(2).ok_or(TestError::InspectorAddress)? }),
+            Some(url) => {
+                json!({ "address": url.split('/').nth(2).ok_or(TestError::InspectorAddress)? })
+            }
         };
         Ok(Self { child, stdin, lines, target })
     }

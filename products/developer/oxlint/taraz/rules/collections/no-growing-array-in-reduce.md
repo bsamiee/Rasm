@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-An append per item copies every earlier append. Store the field as a `Chunk`, append each item, and convert once when the consumer needs an array.
+Appending each item copies every earlier append. Store the field as a `Chunk`, append each item, and convert once when the consumer needs an array.
 
 ## [02]-[REFUSED]
 

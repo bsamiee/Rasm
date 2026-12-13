@@ -124,7 +124,7 @@ public sealed class IntersectionsAndSearchTests {
     [InlineData(0, 0)]
     public async Task NoProjectionExistsAlongAPlaneParallelOrZeroVector(double x, double y) {
         ProjectionTargets target = new ProjectionTargets.OnPlane(Plane.WorldXY, Some(new Vector3d(x, y, 0)));
-        Fault<RhinoReason> fault = Expect<Fault<RhinoReason>>.Failed(await RhinoHost.RunSafeAsync(TargetProjections.Points(ModelGrid.Model, target, [new Point3d(1, 2, 3)])));
+        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(TargetProjections.Points(ModelGrid.Model, target, [new Point3d(1, 2, 3)]))).Failed<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Invalid, fault.Reason);
     }
 

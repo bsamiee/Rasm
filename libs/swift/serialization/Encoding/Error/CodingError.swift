@@ -1,5 +1,5 @@
 public import CasePaths
-public import Foundation
+import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

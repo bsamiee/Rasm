@@ -71,7 +71,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         },
     ) {
         const endpoint = yield* Effect.fromOption(
-            Array.findFirst(Array.ensure(manifest.requiredPermissions.network?.domains ?? []), decodeWebSocketUrl),
+            Array.findFirst(Array.ensure(manifest.requiredPermissions.network?.domains ?? []), (domain) => decodeWebSocketUrl(domain)),
             () => new Cause.NoSuchElementError(`${manifest.id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
         );
         const identity = yield* Effect.cachedWithTTL(
@@ -82,10 +82,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
             Effect.map((services) => Dialogs.of((request) => Effect.updateContext(dialogs, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope)).pipe(Effect.andThen(request), Effect.scoped))),
             Layer.effect(Dialogs),
         );
-        return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(
-            Layer.provide([handlers, gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson]),
-            Layer.launch,
-        );
+        return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([handlers, gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson]), Layer.launch);
     });
     static readonly listener = (origin: string = UxpPeer.origin) => ({
         path: UxpPeer.path,

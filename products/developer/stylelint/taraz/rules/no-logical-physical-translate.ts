@@ -1,6 +1,6 @@
 import { type ComponentValue, isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Filter, Option, Predicate, pipe, Record } from 'effect';
+import { Array, Option, Predicate, pipe, Record } from 'effect';
 import type { Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -63,12 +63,7 @@ const noLogicalPhysicalTranslate = LintRule.make({
             sheet.rules.filter((rule) => Option.isSome(Selector.direction(rule)) && Sheet.declarations(rule).some((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()))),
             (overrides) => ({
                 covered: new Set(overrides.flatMap((rule) => Sheet.related(rule).element)),
-                bases: new Set(
-                    Array.filterMap(
-                        overrides,
-                        Filter.fromPredicateOption((rule: Rule) => Selector.family(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).pipe(Option.map(({ family }) => family))),
-                    ),
-                ),
+                bases: new Set(overrides.flatMap((rule) => Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' ? Option.some({ wildcard: '', variant: node.toString() }) : Option.none())).map(({ family }) => family))),
             }),
             ({ covered, bases }) =>
                 sheet.rules

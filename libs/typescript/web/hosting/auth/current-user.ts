@@ -7,13 +7,11 @@ const AUTH_ERRORS = [HttpApiError.UnauthorizedNoContent, HttpApiError.ForbiddenN
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class User extends Schema.Opaque<User>()(
-    Schema.Struct({
-        id: Schema.NonEmptyString,
-        email: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-        name: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
-    }),
-) {}
+const User = Schema.Struct({
+    id: Schema.NonEmptyString,
+    email: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
+    name: Schema.OptionFromOptionalKey(Schema.NonEmptyString),
+});
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -25,7 +23,7 @@ class RequireAllowed extends HttpApiMiddleware.Service<RequireAllowed, { provide
     error: AUTH_ERRORS,
 }) {}
 
-class CurrentUser extends Context.Service<CurrentUser, User>()('@rasm/web-hosting/auth/current-user/CurrentUser') {
+class CurrentUser extends Context.Service<CurrentUser, typeof User.Type>()('@rasm/web-hosting/auth/current-user/CurrentUser') {
     // --- [MODELS]
 
     static readonly User = User;
