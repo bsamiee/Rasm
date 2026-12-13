@@ -141,7 +141,7 @@ class Repository extends Data.Class<{
     static readonly secrets = ['CLOUDFLARE_ACCOUNT_ID', 'GITHUB_TOKEN', 'NIX_CACHE_SIGNING_KEY', 'OP_SERVICE_ACCOUNT_TOKEN'] as const;
     static readonly read = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const sparkle = '.config/xcode/sparkle.xcconfig';
+        const sparkle = '.config/xcode/app.xcconfig';
         const [manifest, xcconfig, fleet] = yield* Effect.all([Effect.flatMap(fs.readFileString(join(workspaceRoot, 'package.json')), Schema.decodeEffect(Manifest)), fs.readFileString(join(workspaceRoot, sparkle)), readFleet], { concurrency: 'unbounded' });
         const [, { hostname }] = yield* Effect.fromOption(
             Array.findFirst(xcconfig.split(/\r?\n/u), (line) => Schema.decodeUnknownOption(Feed)(line.replace('/$()/', '//'))),

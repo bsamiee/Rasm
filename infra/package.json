@@ -59,7 +59,7 @@
                 },
                 "{workspaceRoot}/flake.nix",
                 "{workspaceRoot}/flake.lock",
-                "{workspaceRoot}/.config/xcode/sparkle.xcconfig"
+                "{workspaceRoot}/.config/xcode/app.xcconfig"
             ]
         },
         "targets": {
