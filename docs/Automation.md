@@ -154,7 +154,7 @@ Handles keep each agent's state apart:
 
 Target and attachment decide what an agent hears.
 
-- Target is the app `inspect`, `act`, `execute_script`, and `view` act on. `view` of a document captures every application showing it
+- Target is the app `inspect`, `clipboard`, `act`, `execute_script`, and `view` act on. `view` of a document captures every application showing it
 - `view` of `all` without a target captures every display, menu bar and Dock included
 - `applications open` sets the target
 - Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `diagnostics`)
