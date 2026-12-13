@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { constants, statSync, watch } from 'node:fs';
-import { glob, open, readFile, stat } from 'node:fs/promises';
+import { glob, open, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, matchesGlob, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
@@ -32,195 +32,155 @@ const report = (context) => (error) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-if (process.platform === 'darwin') {
-    const rawCooldown = Number(env.SWARM_NOTIFIER_COOLDOWN_MS);
-    const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
-    const execDir = validDir(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
-    const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/u.exec(execDir)?.groups?.parent;
-    const roots = [
-        ...new Set(
-            [validDir(env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent]
-                .filter(Boolean)
-                .map((dir) => join(dir, 'brain'))
-                .concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))),
-        ),
-    ];
+const rawCooldown = Number(env.SWARM_NOTIFIER_COOLDOWN_MS);
+const cooldown = Number.isFinite(rawCooldown) && rawCooldown > 0 ? Math.round(rawCooldown) : 30_000;
+const execDir = validDir(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR);
+const execParent = execDir === null ? undefined : /^(?<parent>.*)\/sidecar_data(?:\/|$)/u.exec(execDir)?.groups?.parent;
+const roots =
+    process.platform === 'darwin'
+        ? [
+              ...new Set(
+                  [validDir(env.ANTIGRAVITY_SIDECAR_APP_DATA_DIR), execParent === '' ? '/' : execParent]
+                      .filter(Boolean)
+                      .map((dir) => join(dir, 'brain'))
+                      .concat(['antigravity', 'antigravity-cli', 'antigravity-ide'].map((name) => join(homedir(), '.gemini', name, 'brain'))),
+              ),
+          ]
+        : [];
 
-    const decoder = new TextDecoder();
-    const controller = new AbortController();
-    const { signal } = controller;
-    const offsets = new Map();
-    const cooldowns = new Map();
-    const pending = new Map();
-    const rootWatchers = new Map();
-    const guards = new Map();
+const decoder = new TextDecoder();
+const controller = new AbortController();
+const { signal } = controller;
+const offsets = new Map();
+const cooldowns = new Map();
+const pending = new Map();
+const rootWatchers = new Map();
+const guards = new Map();
 
-    const serialize = (path, operation) => {
-        const next = Promise.resolve(pending.get(path))
-            .catch(() => undefined)
-            .then(operation)
-            .finally(() => {
-                if (pending.get(path) === next) {
-                    pending.delete(path);
-                }
-            });
-        pending.set(path, next);
-        return next;
-    };
+const serialize = (path, operation) => {
+    const next = Promise.resolve(pending.get(path))
+        .catch(() => undefined)
+        .then(operation)
+        .finally(() => {
+            pending.set(path, pending.get(path) === next ? undefined : pending.get(path));
+        });
+    pending.set(path, next);
+    return next;
+};
 
-    const readBoard = async (boardPath, initial) => {
-        try {
-            await using handle = initial ? null : await open(boardPath, constants.O_RDONLY | constants.O_NONBLOCK);
-            const info = await (handle?.stat() ?? stat(boardPath));
-            if (!info.isFile()) {
-                offsets.delete(boardPath);
-                return '';
-            }
-            const { size, dev, ino } = info;
-            const prior = offsets.get(boardPath);
-            const priorOffset = prior?.dev === dev && prior.ino === ino && prior.offset <= size ? prior.offset : 0;
-            const start = initial ? size : priorOffset;
-            if (size === start) {
-                offsets.set(boardPath, { dev, ino, offset: start });
-                return '';
-            }
-            const { buffer, bytesRead } = await handle.read({ buffer: new Uint8Array(size - start), position: start });
-            const complete = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
-            offsets.set(boardPath, { dev, ino, offset: start + complete });
-            return decoder.decode(buffer.subarray(0, complete));
-        } catch (error) {
-            if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
-                throw error;
-            }
-            offsets.delete(boardPath);
-            return '';
-        }
-    };
-
-    const inspectBoard = (boardPath, initial = false) =>
-        serialize(boardPath, async () => {
-            const updates = signal.aborted ? '' : await readBoard(boardPath, initial);
-            const candidates = updates
-                .split('\n')
-                .values()
-                .map((line) => line.trim())
-                .filter(Boolean)
-                .map(parseJson)
-                .filter((msg) => typeof msg?.text === 'string')
-                .flatMap(({ agent, text: raw }) => {
-                    const text = raw.trim();
-                    const stall = /\[stall\]/iu.test(text);
-                    const done = agent === 'coordinator' && /^\[done\](?=$|\s|[:\-—])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
-                    return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
-                })
-                .toArray();
-            if (candidates.length === 0 || signal.aborted) {
-                return;
-            }
-            const swarmDir = dirname(boardPath);
-            const { title, members } = parseJson(await readFile(join(swarmDir, 'members.json'), 'utf-8').catch(() => '')) ?? {};
-            const subtitle = (typeof title === 'string' && title.trim()) || 'Swarm';
-            const swarmId = basename(dirname(dirname(swarmDir)));
-            const coordinatorId = members?.coordinator?.conversation_id;
-            if (typeof coordinatorId === 'string' && coordinatorId !== '' && coordinatorId !== swarmId) {
-                return;
-            }
-            const now = performance.now();
-            cooldowns
-                .entries()
-                .filter(([, at]) => now - at >= cooldown)
-                .forEach(([expired]) => cooldowns.delete(expired));
-            candidates.forEach(({ agent, text, stall, done }) => {
+const inspectBoard = (boardPath, initial = false) =>
+    serialize(boardPath, async () => {
+        const info = statSync(boardPath, { throwIfNoEntry: false });
+        const size = info?.isFile() ? info.size : 0;
+        const prior = offsets.get(boardPath);
+        const priorOffset = prior !== undefined && prior.dev === info?.dev && prior.ino === info?.ino && prior.offset <= size ? prior.offset : 0;
+        const start = initial ? size : priorOffset;
+        await using handle = size > start ? await open(boardPath, constants.O_RDONLY | constants.O_NONBLOCK) : null;
+        const { buffer, bytesRead } = handle === null ? { buffer: new Uint8Array(0), bytesRead: 0 } : await handle.read({ buffer: new Uint8Array(size - start), position: start });
+        const complete = buffer.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
+        offsets.set(boardPath, info?.isFile() ? { dev: info.dev, ino: info.ino, offset: start + complete } : undefined);
+        const candidates = decoder
+            .decode(buffer.subarray(0, complete))
+            .split('\n')
+            .values()
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map(parseJson)
+            .filter((msg) => typeof msg?.text === 'string')
+            .flatMap(({ agent, text: raw }) => {
+                const text = raw.trim();
+                const stall = /\[stall\]/iu.test(text);
+                const done = agent === 'coordinator' && /^\[done\](?=$|\s|[:\-—])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
+                return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
+            })
+            .toArray();
+        const swarmDir = dirname(boardPath);
+        const { title, members } = parseJson(candidates.length === 0 || signal.aborted ? '' : await readFile(join(swarmDir, 'members.json'), 'utf-8').catch(() => '')) ?? {};
+        const subtitle = (typeof title === 'string' && title.trim()) || 'Swarm';
+        const swarmId = basename(dirname(dirname(swarmDir)));
+        const coordinatorId = members?.coordinator?.conversation_id;
+        const isOwned = !(typeof coordinatorId === 'string' && coordinatorId !== '' && coordinatorId !== swarmId);
+        const now = performance.now();
+        cooldowns
+            .entries()
+            .filter(([, at]) => now - at >= cooldown)
+            .forEach(([expired]) => cooldowns.delete(expired));
+        candidates
+            .map(({ agent, text, stall, done }) => {
                 const role = members?.[agent]?.role;
                 const canInferMonitor = typeof role !== 'string' || role === '' || role === 'worker';
-                const monitor = role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent));
-                const monitorStall = stall && monitor;
-                if ((!monitorStall && !done) || signal.aborted) {
-                    return;
-                }
+                const monitorStall = stall && (role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent)));
                 const heading = monitorStall ? 'Antigravity Swarm Stall' : 'Antigravity Swarm Done';
-                const key = JSON.stringify([swarmId, heading]);
-                if (cooldowns.has(key)) {
-                    return;
-                }
+                return { text, heading, key: JSON.stringify([swarmId, heading]), isNotice: monitorStall || done };
+            })
+            .filter(({ isNotice, key }, index, notices) => isNotice && isOwned && !signal.aborted && !cooldowns.has(key) && notices.findIndex((notice) => notice.isNotice && notice.key === key) === index)
+            .forEach(({ text, heading, key }) => {
                 cooldowns.set(key, now);
                 const clean = text.replaceAll(/\s+/gu, ' ').trim();
                 const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\uD800-\uDBFF]$/u, '')}…` : clean;
-                execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) => {
-                    if (error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR') {
-                        const detail = typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : '';
-                        report(`osascript failed${detail}`)(error);
-                    }
-                });
+                execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) =>
+                    error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
+                );
             });
-        }).catch(report(`failed inspecting ${boardPath}`));
+    }).catch(report(`failed inspecting ${boardPath}`));
 
-    const scanRoot = async (root, initial, patterns = boardPatterns) => {
-        const files = await Array.fromAsync(glob(patterns, { cwd: root }));
-        await Promise.all(files.map((rel) => inspectBoard(join(root, rel), initial)));
-    };
+const scanRoot = async (root, initial, patterns = boardPatterns) => {
+    const files = await Array.fromAsync(glob(patterns, { cwd: root }));
+    await Promise.all(files.map((rel) => inspectBoard(join(root, rel), initial)));
+};
 
-    const scanEvent = async (root, watcher, filename) => {
-        await rootWatchers.get(root)?.opened;
-        if (rootWatchers.get(root)?.watcher !== watcher) {
-            return;
-        }
-        if (!filename) {
-            return scanRoot(root, false);
-        }
-        const depth = filename.split(sep).length;
-        const path = join(root, filename);
-        return Promise.all(
-            boardLayouts
-                .values()
-                .filter((layout) => depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth))))
-                .map((layout) => {
-                    const remaining = layout.slice(depth);
-                    return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
-                }),
-        );
-    };
+const scanEvent = async (root, watcher, filename) => {
+    await rootWatchers.get(root)?.opened;
+    const depth = filename ? filename.split(sep).length : 0;
+    const path = join(root, filename ?? '');
+    return rootWatchers.get(root)?.watcher === watcher
+        ? Promise.all(
+              boardLayouts
+                  .values()
+                  .filter((layout) => !filename || (depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth)))))
+                  .map((layout) => {
+                      const remaining = layout.slice(depth);
+                      return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
+                  }),
+          )
+        : undefined;
+};
 
-    const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
+const nearest = (path) => (statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : nearest(dirname(path)));
 
-    const hold = (held, root, identity, start) => {
-        const current = held.get(root);
-        if (current?.identity !== identity) {
-            current?.watcher.close();
-            held.delete(root);
-        }
-        if (identity !== null && !held.has(root)) {
-            const { watcher, opened } = start();
-            watcher.on('error', (error) => {
-                if (held.get(root)?.watcher === watcher) {
-                    held.delete(root);
-                }
-                watcher.close();
-                report(`failed watching ${root}`)(error);
+const hold = (held, root, identity, start) => {
+    const current = held.get(root);
+    const kept = current?.identity === identity ? current : undefined;
+    (current === kept ? undefined : current)?.watcher.close();
+    const started = kept === undefined && identity !== null ? { identity, ...start() } : undefined;
+    started?.watcher.on('error', (error) => {
+        held.set(root, held.get(root)?.watcher === started.watcher ? undefined : held.get(root));
+        started.watcher.close();
+        report(`failed watching ${root}`)(error);
+    });
+    held.set(root, kept ?? started);
+    return held.get(root)?.opened;
+};
+
+const refreshRoot = (root, initial) =>
+    Promise.try(() => {
+        const info = statSync(root, { bigint: true, throwIfNoEntry: false });
+        const anchor = nearest(dirname(root));
+        hold(guards, root, signal.aborted ? null : anchor, () => ({
+            watcher: watch(anchor, { signal }, () => {
+                refreshRoot(root, false);
+            }),
+        }));
+        return hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
+            const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
+                scanEvent(root, watcher, filename).catch(report(`failed scanning ${root}`));
             });
-            held.set(root, { identity, watcher, opened });
-        }
-        return held.get(root)?.opened;
-    };
+            return { watcher, opened: scanRoot(root, initial) };
+        });
+    }).catch(report(`failed watching ${root}`));
 
-    const refreshRoot = (root, initial) =>
-        Promise.try(() => {
-            const info = statSync(root, { bigint: true, throwIfNoEntry: false });
-            const anchor = nearest(dirname(root));
-            hold(guards, root, signal.aborted ? null : anchor, () => ({ watcher: watch(anchor, { signal }, () => refreshRoot(root, false)) }));
-            return hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
-                const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
-                    scanEvent(root, watcher, filename).catch(report(`failed scanning ${root}`));
-                });
-                return { watcher, opened: scanRoot(root, initial) };
-            });
-        }).catch(report(`failed watching ${root}`));
+process.once('SIGTERM', () => controller.abort());
+process.once('SIGINT', () => controller.abort());
 
-    process.once('SIGTERM', () => controller.abort());
-    process.once('SIGINT', () => controller.abort());
-
-    await Promise.all(roots.map((root) => refreshRoot(root, true)));
-    if (!signal.aborted) {
-        process.stdout.write(`[swarm_notifier] watching ${roots.join(', ')}\n`);
-    }
-}
+await Promise.all(roots.map((root) => refreshRoot(root, true)));
+process.stdout.write(signal.aborted || roots.length === 0 ? '' : `[swarm_notifier] watching ${roots.join(', ')}\n`);
