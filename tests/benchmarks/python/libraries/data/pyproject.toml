@@ -1,0 +1,14 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bench-data"
+version = "0.1.0"
+
+dependencies = [
+    "expression",   # Results the record stores and trees answer in
+    "msgspec",      # Record codecs the stores and trees encode
+    "numpy",        # Image planes the content hash arrays benchmark hashes
+    "pytest",       # Benchmark discovery, parametrization, and fixtures
+    "rasm-records", # Keyed owner trees, record files, and BLAKE2b content hashes under test
+    "rasm-testing", # Outcome settlement and benchmark passes
+]

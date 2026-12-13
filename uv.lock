@@ -24,11 +24,13 @@ prerelease-mode = "allow"
 [manifest]
 members = [
     "rasm",
+    "rasm-bench-data",
+    "rasm-bench-graphics",
+    "rasm-bench-runtime",
     "rasm-cli",
     "rasm-cli-tests",
     "rasm-foundry",
     "rasm-foundry-tests",
-    "rasm-libraries-bench",
     "rasm-records",
     "rasm-records-tests",
     "rasm-refurb",
@@ -7535,6 +7537,50 @@ visualization = [
 ]
 
 [[package]]
+name = "rasm-bench-data"
+version = "0.1.0"
+source = { virtual = "tests/benchmarks/python/libraries/data" }
+dependencies = [
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "numpy" },
+    { name = "pytest" },
+    { name = "rasm-records" },
+    { name = "rasm-testing" },
+]
+
+[[package]]
+name = "rasm-bench-graphics"
+version = "0.1.0"
+source = { virtual = "tests/benchmarks/python/libraries/graphics" }
+dependencies = [
+    { name = "expression" },
+    { name = "fonttools" },
+    { name = "msgspec" },
+    { name = "pytest" },
+    { name = "rasm-records" },
+    { name = "rasm-testing", extra = ["fonts"] },
+    { name = "rasm-typography" },
+    { name = "uharfbuzz" },
+]
+
+[[package]]
+name = "rasm-bench-runtime"
+version = "0.1.0"
+source = { virtual = "tests/benchmarks/python/libraries/runtime" }
+dependencies = [
+    { name = "cyclopts" },
+    { name = "expression" },
+    { name = "msgspec" },
+    { name = "opentelemetry-sdk" },
+    { name = "pytest" },
+    { name = "rasm-cli" },
+    { name = "rasm-records" },
+    { name = "rasm-telemetry" },
+    { name = "rasm-testing", extra = ["telemetry"] },
+]
+
+[[package]]
 name = "rasm-cli"
 version = "0.1.0"
 source = { editable = "libs/python/runtime/cli" }
@@ -7604,32 +7650,6 @@ dependencies = [
     { name = "rasm-records" },
     { name = "rasm-testing", extra = ["fonts"] },
     { name = "sysexits" },
-]
-
-[[package]]
-name = "rasm-libraries-bench"
-version = "0.1.0"
-source = { virtual = "tests/benchmarks/python/libraries" }
-dependencies = [
-    { name = "anyio" },
-    { name = "cyclopts" },
-    { name = "expression" },
-    { name = "fonttools" },
-    { name = "msgspec" },
-    { name = "opentelemetry-api" },
-    { name = "opentelemetry-exporter-otlp-proto-common" },
-    { name = "opentelemetry-proto" },
-    { name = "opentelemetry-sdk" },
-    { name = "pydantic" },
-    { name = "pyicu" },
-    { name = "pytest" },
-    { name = "python-bidi" },
-    { name = "rasm-cli" },
-    { name = "rasm-records" },
-    { name = "rasm-telemetry" },
-    { name = "rasm-testing", extra = ["fonts", "telemetry"] },
-    { name = "rasm-typography" },
-    { name = "uharfbuzz" },
 ]
 
 [[package]]

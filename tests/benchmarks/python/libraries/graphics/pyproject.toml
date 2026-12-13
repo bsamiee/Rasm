@@ -1,0 +1,16 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-bench-graphics"
+version = "0.1.0"
+
+dependencies = [
+    "expression",            # Results the typography operations answer in
+    "fonttools",             # Compiled font tables the plan and build oracles read
+    "msgspec",               # Records the plans and builds hold
+    "pytest",                # Benchmark discovery, parametrization, and fixtures
+    "rasm-records",          # Fault results and content hashes
+    "rasm-testing[fonts]",   # Probe fonts and benchmark passes
+    "rasm-typography",       # Shaping, outlines, rules, coverage, and builds under test
+    "uharfbuzz",             # Independent shaping oracle
+]
