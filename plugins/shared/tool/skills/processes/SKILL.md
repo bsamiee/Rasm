@@ -92,7 +92,7 @@ log show --last "${minutes}m" --predicate 'process == "launchd" AND eventMessage
 |  [03]   | Free memory percent        | Stays high while swap grows                        | Swap, compressor, pressure level       |
 |  [04]   | `ps -o etimes`, `ps -uxww` | Absent or failing on macOS                         | `lstart`, `ps -ww -U "$(id -u)"`       |
 |  [05]   | Working folder `$HOME`     | Every detached harness helper reports it           | Parent chain and environment by [02]   |
-|  [06]   | Idle CPU of a pane         | Holds an unsent prompt no store keeps              | Owner's account of his sessions        |
+|  [06]   | Idle CPU of a pane         | Holds an unsent prompt no store keeps              | Owner's account of each session        |
 |  [07]   | Load as hang proof         | Accessibility and app reads slow down under load   | Load against cores, then a stack       |
 |  [08]   | Activity Monitor, probes   | Screen reads and one-off scripts settle nothing    | Reads above                            |
 |  [09]   | `top` COMMAND              | Shows a process title, a version or a wrapper name | `ps -o comm=`, its executable path     |
