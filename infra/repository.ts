@@ -53,7 +53,7 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
     );
     const feed = yield* need(Option.fromNullishOr(/^SPARKLE_FEED_URL = https:\/\$\(\)\/(?<host>[^/]+)/mu.exec(xcconfig)?.groups?.['host']), 'SPARKLE_FEED_URL of app.xcconfig');
     const platform = yield* need(Record.get(fleet.repositories, fleet.platform), `Repository row of ${fleet.platform}`);
-    const receiver = yield* Hosting.receiver(secrets.TAILSCALE_WEBHOOK_SECRET.item);
+    const { events } = yield* Tailnet({ serverTags: fleet.serverTags, repository: `${account}/${name}`, receiver: yield* Hosting.receiver(secrets.TAILSCALE_WEBHOOK_SECRET.item) });
 
     // --- [CACHES]
 
@@ -140,7 +140,6 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
     const updates = new R2Bucket(`${name}-updates`, { accountId, name: `${name.toLowerCase()}-updates` }, { protect: true });
     const published = R2Credentials(`${name}-updates-r2`, { buckets: [updates], access: ['Read', 'Write'], title: `${name} updates R2` });
     const { zoneId, acme } = Zone(fleet);
-    const { events } = yield* Tailnet({ serverTags: fleet.serverTags, repository: home.fullName, receiver });
     const federation = Federation(cloud, {
         name,
         repoId: home.repoId,

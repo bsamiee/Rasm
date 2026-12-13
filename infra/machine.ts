@@ -3,7 +3,7 @@ import dockerBuild from '@pulumi/docker-build';
 import { type CustomResourceOptions, getOrganization, getProject, type Input, interpolate, jsonStringify, output, secret, StackReference } from '@pulumi/pulumi';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
-import { Config, Data, Effect, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Config, Data, Effect, Option, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,7 +13,11 @@ const { images } = manifest.nx.metadata.docker;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Hub = Schema.Struct(Struct.Record(['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'], Schema.NonEmptyString)).pipe(Config.schema);
+const Hub = Config.all({ username: Config.NonEmptyString('DOCKERHUB_USERNAME'), token: Config.Redacted('DOCKERHUB_TOKEN') }).pipe(
+    Config.map(({ username, token }) => [{ address: 'registry-1.docker.io', username, password: secret(Redacted.value(token)) }]),
+    Config.option,
+    Config.map(Option.getOrUndefined),
+);
 const Authelia = Schema.Struct(Struct.Record(['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY'], Schema.NonEmptyString)).pipe(Config.schema);
 const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
@@ -29,9 +33,8 @@ class Machine extends Data.Class<{
 
     static readonly host = (zone: string) => `local.${zone}`;
     static readonly #connect = Effect.fnUntraced(function* (zone: string, network: (host: string, provider: Provider) => Input<string>) {
-        const hub = yield* Hub;
         const host = Machine.host(zone);
-        const provider = new Provider(host, { registryAuth: [{ address: 'registry-1.docker.io', username: hub.DOCKERHUB_USERNAME, password: secret(hub.DOCKERHUB_TOKEN) }] });
+        const provider = new Provider(host, { registryAuth: yield* Hub });
         return new Machine({ zone, provider, builder: new dockerBuild.Provider(host), network: network(host, provider) });
     });
     static readonly join = (zone: string) => Machine.#connect(zone, (host) => new StackReference(`${getOrganization()}/${getProject()}/${host}`).requireOutput('network').apply(decodeNetwork));
@@ -61,17 +64,12 @@ class Machine extends Data.Class<{
 
     // --- [CONTAINERS]
 
-    #pin(image: string) {
-        return interpolate`${image}@${getRegistryImageOutput({ name: image }, { provider: this.provider }).sha256Digest}`;
-    }
-
     pull(image: string) {
-        return new RemoteImage(`local-${image}`, { name: this.#pin(image) }, { provider: this.provider }).repoDigest;
+        return new RemoteImage(`local-${image}`, { name: interpolate`${image}@${getRegistryImageOutput({ name: image }, { provider: this.provider }).sha256Digest}` }, { provider: this.provider }).repoDigest;
     }
 
-    buildImage(name: string, { base, dockerfile, context }: Effect.Success<ReturnType<typeof planContainer>>['image']) {
-        const inline = this.#pin(base).apply((pinned) => dockerfile.replaceAll(base, pinned));
-        return new dockerBuild.Image(`local-${name}`, { dockerfile: { inline }, context, tags: [name], push: false, load: true, buildOnPreview: false, buildArgs: { BUILDKIT_DOCKERFILE_CHECK: 'error=true' } }, { provider: this.builder }).digest;
+    buildImage(name: string, { dockerfile, context }: Effect.Success<ReturnType<typeof planContainer>>['image']) {
+        return new dockerBuild.Image(`local-${name}`, { dockerfile: { inline: dockerfile }, context, tags: [name], push: false, load: true, buildOnPreview: false, buildArgs: { BUILDKIT_DOCKERFILE_CHECK: 'error=true' } }, { provider: this.builder }).digest;
     }
 
     createVolume(volume: string, options: CustomResourceOptions = {}) {

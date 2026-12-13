@@ -78,7 +78,6 @@ const planContainer = Effect.fn('planContainer')(function* ({
     });
     return {
         image: {
-            base: manifest.nx.metadata.docker.images.debian,
             dockerfile: [
                 '# syntax=docker/dockerfile:1',
                 ...archives,

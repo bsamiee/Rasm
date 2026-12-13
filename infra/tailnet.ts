@@ -1,13 +1,13 @@
 import { relative } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
-import { type Input, interpolate, jsonStringify } from '@pulumi/pulumi';
+import { interpolate, jsonStringify } from '@pulumi/pulumi';
 import { Acl, DeviceKey, DnsConfiguration, getDevices, getUsersOutput, TailnetSettings, Webhook } from '@pulumi/tailscale';
 import { Cause, Effect, Record, Struct } from 'effect';
 import type { Fleet } from '#/fleet';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Tailnet = Effect.fnUntraced(function* ({ serverTags, repository, receiver }: Pick<Fleet, 'serverTags'> & { readonly repository: Input<string>; readonly receiver: Input<string> }) {
+const Tailnet = Effect.fnUntraced(function* ({ serverTags, repository, receiver }: Pick<Fleet, 'serverTags'> & Readonly<Record<'repository' | 'receiver', string>>) {
     const { devices = [] } = yield* Effect.tryPromise({ try: () => getDevices(), catch: (cause) => new Cause.UnknownError(cause, 'Tailnet devices are unreadable') });
     const owners = getUsersOutput({ role: 'owner' }).apply(({ users = [] }) => users.map(Struct.get('loginName')));
     return {
@@ -31,7 +31,7 @@ const Tailnet = Effect.fnUntraced(function* ({ serverTags, repository, receiver 
                 '\t',
             )}\n`,
         }),
-        settings: new TailnetSettings('tailnet', { devicesApprovalOn: false, devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: interpolate`https://github.com/${repository}/blob/HEAD/${relative(workspaceRoot, import.meta.filename)}` }),
+        settings: new TailnetSettings('tailnet', { devicesApprovalOn: false, devicesAutoUpdatesOn: true, httpsEnabled: true, usersApprovalOn: false, aclsExternallyManagedOn: true, aclsExternalLink: `https://github.com/${repository}/blob/HEAD/${relative(workspaceRoot, import.meta.filename)}` }),
         dns: new DnsConfiguration('tailnet', {}, { retainOnDelete: true, aliases: [{ type: 'tailscale:index/dnsPreferences:DnsPreferences' }] }),
         personal: devices.filter(({ tags, isExternal }) => tags.length === 0 && !isExternal).map(({ name, nodeId }) => new DeviceKey(name, { deviceId: nodeId, keyExpiryDisabled: true })),
         events: new Webhook('tailnet', { endpointUrl: receiver, subscriptions: ['categoryTailnetManagement', 'categoryDeviceMisconfigurations'] }),

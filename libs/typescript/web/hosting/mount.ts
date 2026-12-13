@@ -33,6 +33,17 @@ type Options<ReadinessErr = never> = {
     readonly worker?: { readonly disableLogger?: boolean; readonly passThroughOnException?: boolean; readonly flushTimeout?: Duration.Input };
 };
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const STATUSES = {
+    Unavailable: 'ServiceUnavailable',
+    Unconfigured: 'ServiceUnavailable',
+    Missing: 'InternalServerError',
+    Invalid: 'InternalServerError',
+    Unsupported: 'InternalServerError',
+    Limited: 'TooManyRequests',
+} as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const boundSchemas = <TImages extends { readonly input: (...args: never[]) => unknown }>() =>
@@ -52,6 +63,7 @@ const boundSchemas = <TImages extends { readonly input: (...args: never[]) => un
         RateLimit: Schema.declare((value): value is (key: string) => Effect.Effect<void, HostingError> => Predicate.isFunction(value)),
     }) as const satisfies Record<Binding['_tag'], Schema.Top>;
 const JsonString = Schema.fromJsonString(Schema.Json);
+const encodeCacheControl = Schema.encodeEffect(CacheControl);
 
 const webCrypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto, Aead.layerWebCrypto, Cipher.layerWebCrypto, Kdf.layerWebCrypto, KeyAgreement.layerWebCrypto, KeyWrap.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 
@@ -74,6 +86,11 @@ const recording = (router: HttpRouter.HttpRouter, routes: FindMyWay.Router<true>
         add: (method, path, handler, options) => addAll([HttpRouter.route(method, path, handler, options)]),
     });
 };
+
+const problems = HttpRouter.middleware(
+    Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(STATUSES[held.reason._tag])))),
+    { global: true },
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -117,10 +134,13 @@ class Mount extends Context.Service<
             const probe = (options.readiness ?? Effect.void).pipe(Effect.tapError(Effect.logWarning), Effect.match({ onFailure: () => serviceUnavailable, onSuccess: () => noContent }));
             const schemas = boundSchemas<TImages>();
             const hosted = Layer.mergeAll(
-                Mount.untraced(HttpRouter.addAll([HttpRouter.route('GET', App.probes.liveness, noContent), HttpRouter.route('GET', App.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(Layer.provide(HttpRouter.disableLogger))),
-                Mount.#problems,
+                HttpRouter.addAll([HttpRouter.route('GET', App.probes.liveness, noContent), HttpRouter.route('GET', App.probes.readiness, Ref.get(draining).pipe(Effect.flatMap((closing) => (closing ? Effect.succeed(serviceUnavailable) : probe))))]).pipe(
+                    Layer.provide(HttpRouter.disableLogger),
+                    Layer.provide(Layer.effect(HttpRouter.HttpRouter, Effect.all([HttpRouter.HttpRouter, Untraced]).pipe(Effect.map(([router, held]) => recording(router, held, Option.none()))))),
+                ),
+                problems,
                 app.responses === false ? Layer.empty : HttpRouter.middleware(app.responses.middleware(), { global: true }),
-                Schema.encodeEffect(CacheControl)(app.cache.api).pipe(
+                encodeCacheControl(app.cache.api).pipe(
                     Effect.orDie,
                     Effect.map((header) => HttpRouter.middleware(HttpMiddleware.make(HttpEffect.withPreResponseHandler((_, response) => Effect.succeed(Headers.has(response.headers, 'Cache-Control') ? response : HttpServerResponse.setHeader(response, 'Cache-Control', header)))), { global: true })),
                     Layer.unwrap,
@@ -188,26 +208,6 @@ class Mount extends Context.Service<
                 ),
             };
         };
-
-    // --- [PROBLEMS]
-
-    static readonly #statuses = {
-        Unavailable: 'ServiceUnavailable',
-        Unconfigured: 'ServiceUnavailable',
-        Missing: 'InternalServerError',
-        Invalid: 'InternalServerError',
-        Unsupported: 'InternalServerError',
-        Limited: 'TooManyRequests',
-    } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
-
-    static readonly #problems = HttpRouter.middleware(
-        Problem.middleware((error) => Filter.instanceOf(HostingError)(error).pipe(Result.map((held) => Problem.blank(Mount.#statuses[held.reason._tag])))),
-        { global: true },
-    );
-
-    // --- [ROUTES]
-
-    static readonly untraced = <A, E, R>(layer: Layer.Layer<A, E, R>) => layer.pipe(Layer.provide(Layer.effect(HttpRouter.HttpRouter, Effect.all([HttpRouter.HttpRouter, Untraced]).pipe(Effect.map(([router, held]) => recording(router, held, Option.none()))))));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -21,7 +21,7 @@ const PORT = 8080;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
-const decodeOrigin = Schema.decodeUnknownPromise(Schema.URLFromString);
+const decodeOrigin = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.URLFromString }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,10 +44,8 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
             Array.findFirst(hosted, ({ app }) => Option.map(Option.liftPredicate(app.env[variable], App.Binding.$is('Webhook')), ({ path: mounted }) => ({ path: mounted, stack: Hosting.#cloudName(app, 'production') }))),
             () => new Cause.NoSuchElementError(`No hosted app binds the webhook ${variable}`),
         );
-        return new StackReference(`${getOrganization()}/${getProject()}/${stack}`)
-            .requireOutput('origin')
-            .apply(decodeOrigin)
-            .apply((origin) => new URL(path, origin).href);
+        const { value } = yield* Effect.tryPromise({ try: () => new StackReference(`${getOrganization()}/${getProject()}/${stack}`).getOutputDetails('origin'), catch: (cause) => new Cause.UnknownError(cause, `${stack} has no readable origin`) }).pipe(Effect.flatMap(decodeOrigin));
+        return new URL(path, value).href;
     });
 
     cloud(environment: keyof typeof App.environments) {
