@@ -33,29 +33,23 @@ const bench = executor(
             benchmarkArtifacts: Option.isSome(artifactDirectory),
             group: [{ id: `${project.name}:${targetName}`, options: { config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) } }],
         });
-        const roundResults = yield* Effect.forEach(
-            Array.makeBy(smoke ? 1 : rounds, (index) => index),
-            Effect.fnUntraced(function* () {
-                yield* artifactDirectory.pipe(Option.map(Artifacts.clear), Effect.transposeOption);
-                const outcome = yield* Request.fork(request, { BENCH_SMOKE: smoke ? '1' : '0' });
-                const results = outcome.ok ? outcome.results : yield* NxError.of({ _tag: 'Refused', detail: outcome.error }, project.name);
-                const { benchmarks = [], host } = yield* Effect.fromOption(
-                    Array.findFirst(results, ({ task }) => task === request.group[0].id),
-                    () => NxError.of({ _tag: 'Missing', expected: 'Vitest benchmark task result' }, suiteName),
-                ).pipe(
-                    Effect.map(Struct.get('result')),
-                    Effect.filterOrFail(
-                        ({ success }) => success,
-                        ({ terminalOutput }) => NxError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name),
-                    ),
-                );
-                const captured = yield* Option.match(artifactDirectory, {
-                    onNone: () => Effect.succeed({ benchmarks, ...(host !== undefined && { host }) }),
-                    onSome: (dir) => Artifacts.capture(dir, { ecosystem, suite: suiteName, measured: benchmarks }),
-                });
-                return yield* Schema.decodeEffect(Suite)({ ecosystem, suite: suiteName, ...captured }).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [config] }, suiteName)));
-            }),
-        );
+        const roundResults = yield* Effect.gen(function* () {
+            yield* artifactDirectory.pipe(Option.map(Artifacts.clear), Effect.transposeOption);
+            const outcome = yield* Request.fork(request, { BENCH_SMOKE: smoke ? '1' : '0' });
+            const results = outcome.ok ? outcome.results : yield* NxError.of({ _tag: 'Refused', detail: outcome.error }, project.name);
+            const { benchmarks = [], host } = yield* Effect.fromOption(
+                Array.findFirst(results, ({ task }) => task === request.group[0].id),
+                () => NxError.of({ _tag: 'Missing', expected: 'Vitest benchmark task result' }, suiteName),
+            ).pipe(
+                Effect.map(Struct.get('result')),
+                Effect.filterOrFail(Struct.get('success'), ({ terminalOutput }) => NxError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)),
+            );
+            const captured = yield* Option.match(artifactDirectory, {
+                onNone: () => Effect.succeed({ benchmarks, ...(host !== undefined && { host }) }),
+                onSome: (dir) => Artifacts.capture(dir, { ecosystem, suite: suiteName, measured: benchmarks }),
+            });
+            return yield* Schema.decodeEffect(Suite)({ ecosystem, suite: suiteName, ...captured }).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [config] }, suiteName)));
+        }).pipe(Effect.replicateEffect(smoke ? 1 : rounds));
         yield* mergeRounds(roundResults, ecosystem, suiteName).pipe(Effect.flatMap(gate.check));
     },
 );
