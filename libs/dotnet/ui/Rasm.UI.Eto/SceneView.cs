@@ -25,8 +25,8 @@ public sealed class SceneView : Drawable {
                     from target in IO.lift(() => _held.Filter(bitmap => bitmap.Size == pixels).IfNone(() => Allocated(pixels)))
                     from _ in (from data in use(target.Lock)
                                let strip = data.Flipped ? (Reads: pixels.Height, Rows: 1, Last: pixels.Height - 1) : (Reads: 1, Rows: pixels.Height, Last: 0)
-                               from read in IO.lift(() => Range(0, strip.Reads).ForAll(row =>
-                                   surface.ReadPixels(format.WithSize(pixels.Width, strip.Rows), data.Data + ((strip.Last - row) * data.ScanWidth), data.ScanWidth, 0, row)))
+                               from read in IO.lift(Fault.Unless(Range(0, strip.Reads).ForAll(row =>
+                                   surface.ReadPixels(format.WithSize(pixels.Width, strip.Rows), data.Data + ((strip.Last - row) * data.ScanWidth), data.ScanWidth, 0, row)), UIReason.Refused, pixels))
                                select read).Bracket()
                     from drawn in IO.lift(() => {
                         graphics.ImageInterpolation = ImageInterpolation.None;
@@ -77,10 +77,10 @@ public sealed class SceneView : Drawable {
 
     public SceneView(StyleSheet sheet, TimeProvider clock, Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
         (_sheet, _faulted) = (sheet, faulted);
-        _format = (from probe in use(static () => new Bitmap(1, 1, PixelFormat.Format32bppRgba))
-                   from data in use(probe.Lock)
-                   select new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
-                       data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, SKColorSpace.CreateSrgb())).Bracket().Run();
+        using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
+        using (BitmapData data = probe.Lock())
+            _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
+                data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, SKColorSpace.CreateSrgb());
         _backing = new Backing(_format);
         _host = new SceneHost(new SceneBackend(_format, static info => Optional(SKSurface.Create(info)).ToFin(Fault.Of(UIReason.Refused, info)), Invalidated, Linked) { Applied = Applied }, clock, embedded);
         _controls = new PlacedControls<Placed>(Added, Moved, Removed);
@@ -125,9 +125,9 @@ public sealed class SceneView : Drawable {
         });
 
     private IO<Func<bool, IO<Unit>>> Linked(Func<Duration, IO<Unit>> tick) =>
-        IO.lift(() => {
+        IO.lift<Func<bool, IO<Unit>>>(() => {
             _ticking = tick;
-            return fun((bool animating) => when(IO.lift(() => _frames.Started != animating), iff(animating, IO.lift(_frames.Start), IO.lift(_frames.Stop))).As());
+            return animating => when(IO.lift(() => _frames.Started != animating), iff(animating, IO.lift(_frames.Start), IO.lift(_frames.Stop))).As();
         });
 
     private IO<Unit> Applied(Mount mount) =>
@@ -171,22 +171,22 @@ public sealed class SceneView : Drawable {
 
     private TextBox Entry(Seq<Key> path, View.Text text) {
         TextBox box = new() { Text = text.Content, PlaceholderText = text.Placeholder.ValueUnsafe() };
-        box.TextChanged += (_, _) => Edited(path, EditPhase.Step, box.Text);
-        box.LostFocus += (_, _) => Edited(path, EditPhase.Commit, box.Text);
+        box.TextChanged += (_, _) => Run(Edited(path, EditPhase.Step, box.Text));
+        box.LostFocus += (_, _) => Run(Edited(path, EditPhase.Commit, box.Text));
         box.KeyDown += (_, args) => {
             args.Handled = args.Key is Keys.Enter;
-            if (args.Handled) Edited(path, EditPhase.Commit, box.Text);
+            Run(when(args.Handled, Edited(path, EditPhase.Commit, box.Text)).As());
         };
         return box;
     }
 
-    private Option<Unit> Edited(Seq<Key> path, EditPhase phase, string value) =>
-        Run(_controls.Controls.Find(path).Bind(static held => held.Slot.Entry).Bind(static text => text.Edited).Traverse(edited => edited(Edit.Of(phase, value))).As());
+    private IO<Unit> Edited(Seq<Key> path, EditPhase phase, string value) =>
+        _controls.Controls.Find(path).Bind(static held => held.Slot.Entry).Bind(static text => text.Edited).Traverse(edited => edited(Edit.Of(phase, value))).IgnoreF().As();
 
     // --- [POPUPS]
 
     private HashMap<Seq<Key>, Popped> Reopened(Mount mount) {
-        HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.Choose(static hosted => Optional(hosted as Hosted.Popup)).Map(static popup => (popup.Path, popup)));
+        HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.Choose(static hosted => hosted.Switch<Option<Hosted.Popup>>(slot: static _ => None, backdrop: static _ => None, popup: static popup => Some(popup))).Map(static popup => (popup.Path, popup)));
         _popups.Filter((path, _) => !wanted.ContainsKey(path)).Iter(static (_, held) => held.Dispose());
         return wanted.Map((path, popup) => Framed(_popups.Find(path).Map(held => held with { Popup = popup }).IfNone(() => Opened(popup))));
     }
@@ -212,12 +212,12 @@ public sealed class SceneView : Drawable {
             .As());
         surface.MouseDown += (_, args) => {
             args.Handled = Pointed(popup, EditPhase.Begin, 1, args);
-            if (args.Handled && args.Buttons.HasFlag(MouseButtons.Primary)) surface.CaptureMouse();
+            Run(when(args.Handled && args.Buttons.HasFlag(MouseButtons.Primary), IO.lift(() => ignore(surface.CaptureMouse()))).As());
         };
         surface.MouseDoubleClick += (_, args) => args.Handled = Pointed(popup, EditPhase.Begin, 2, args);
         surface.MouseMove += (_, args) => args.Handled = Pointed(popup, EditPhase.Step, 0, args);
         surface.MouseUp += (_, args) => {
-            if (surface.IsMouseCaptured && args.Buttons.HasFlag(MouseButtons.Primary)) surface.ReleaseMouseCapture();
+            Run(when(surface.IsMouseCaptured && args.Buttons.HasFlag(MouseButtons.Primary), IO.lift(surface.ReleaseMouseCapture)).As());
             args.Handled = Pointed(popup, EditPhase.Commit, 0, args);
         };
         surface.MouseLeave += (_, args) => args.Handled = Received(new InputEvent.Hover(None));
