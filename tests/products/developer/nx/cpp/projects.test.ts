@@ -62,8 +62,9 @@ describe('inferred projects', () => {
         });
         const graph = await workspace.write({ ...tree, 'CMakePresets.json': lineagePresets }).graph(cpp);
         const configure = graph.nodes['Fixture']?.data.targets?.['configure'];
+        const lineage: unknown = configure?.metadata?.['lineage'];
 
-        expect({ configurations: configure?.configurations, lineage: configure?.metadata?.['lineage'] }).toStrictEqual({
+        expect({ configurations: configure?.configurations, lineage }).toStrictEqual({
             configurations: {
                 alpha: { presets: [{ configure: 'alpha' }] },
                 'alpha-debug': { presets: [{ configure: 'alpha-debug' }] },
