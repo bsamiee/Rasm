@@ -16,8 +16,6 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use super::refused;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -57,7 +55,7 @@ impl Weighting {
         let weights = DVector::from_fn(samples, |sample, _| ((sample % 9) as f64).mul_add(0.25, 0.5));
         Surface {
             weighting: self,
-            observations: must(Observations::new(sites, measured, Some(weights)).map_err(|errors| refused(&errors))),
+            observations: must(Observations::new(sites, measured, Some(weights)).map_err(|errors| Refused::joined("surface sites and responses pair", errors))),
             exponents: total_degree(DIMENSIONS, DEGREE),
             clean,
         }
@@ -87,7 +85,7 @@ impl Fitting {
                 span.mul_add((start + 1) as f64 / (STARTS + 1) as f64, floor)
             }),
             fitting: self,
-            observations: must(Observations::new(sites, values, None).map_err(|errors| refused(&errors))),
+            observations: must(Observations::new(sites, values, None).map_err(|errors| Refused::joined("decay sites and values pair", errors))),
             space,
         }
     }
@@ -123,8 +121,9 @@ impl Sandwich {
         };
         let response = DVector::from_iterator(samples, iter::zip(sites.column_iter(), noise).map(|(site, error)| quadric(site) + error));
         let exponents = total_degree(DIMENSIONS, DEGREE);
-        let observations = must(Observations::new(sites.clone(), DMatrix::from_row_slice(1, samples, response.as_slice()), None).map_err(|errors| refused(&errors)));
-        let (_, estimate) = must(fit(&observations, exponents.clone(), Options { .. }, (None, None)).map_err(|errors| refused(&errors)));
+        let observations =
+            must(Observations::new(sites.clone(), DMatrix::from_row_slice(1, samples, response.as_slice()), None).map_err(|errors| Refused::joined("noisy sites and responses pair", errors)));
+        let (_, estimate) = must(fit(&observations, exponents.clone(), Options { .. }, (None, None)).map_err(|errors| Refused::joined("noisy response fits", errors)));
         Residuals { sandwich: self, estimate, design: monomials(&exponents, &sites), response }
     }
 }
@@ -132,7 +131,7 @@ impl Sandwich {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SEED: u64 = 0x7265_6772_6573_7321;
-const SAMPLES: [usize; 2] = [1024, 20_000];
+const SAMPLES: [usize; 2] = [1024, 102_400];
 const DIMENSIONS: usize = 3;
 const DEGREE: u8 = 2;
 const OUTLIER: f64 = 15.0;
@@ -174,10 +173,10 @@ struct Surface {
 }
 
 struct Decay {
+    starts: DMatrix<f64>,
     fitting: Fitting,
     observations: Observations,
     space: NEBTreeMap<usize, Bounds>,
-    starts: DMatrix<f64>,
 }
 
 struct Residuals {
@@ -194,9 +193,7 @@ impl Residuals {
         let residuals = &self.response - design * (&inverse * design.tr_mul(&self.response));
         let meat = match self.sandwich {
             Sandwich::Hc3 => {
-                let scores = DMatrix::from_fn(samples, terms, |row, column| {
-                    design[(row, column)] * residuals[row] / (1.0 - (design.row(row) * &inverse).dot(&design.row(row)))
-                });
+                let scores = DMatrix::from_fn(samples, terms, |row, column| design[(row, column)] * residuals[row] / (1.0 - (design.row(row) * &inverse).dot(&design.row(row))));
                 scores.tr_mul(&scores)
             }
             Sandwich::NeweyWest => {
@@ -235,15 +232,16 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             move || weighting.surface(samples),
             |surface| fit(&surface.observations, surface.exponents.clone(), surface.weighting.options(), (None, None)),
             |surface, fitted| {
-                let (polynomial, estimate) = fitted.as_ref().map_err(refused)?;
+                let (polynomial, estimate) = fitted.as_ref().map_err(|errors| Refused::joined("polynomial fits", errors))?;
                 Refused::equal(estimate.rank(), surface.exponents.ncols(), "design rank equals the independent basis")?;
-                let predictions = evaluate(polynomial, &surface.observations.sites).map_err(|errors| refused(&errors))?;
+                let predictions = evaluate(polynomial, &surface.observations.sites).map_err(|errors| Refused::joined("polynomial evaluates its sites", errors))?;
                 Refused::unless(predictions.shape() == surface.clean.shape(), "fit predicts every sample")?;
                 iter::zip(predictions.iter(), surface.clean.iter())
                     .try_for_each(|(&actual, &clean)| Refused::near(actual, clean, surface.weighting.tolerance(), "fit recovers the uncontaminated response"))?;
                 Ok(digest(polynomial.coefficients.iter().map(|value| value.to_le_bytes())))
             },
         )
+        .concurrent()
     });
     let nonlinear = iproduct!(Fitting::VARIANTS, SAMPLES).map(|(&fitting, samples)| {
         Case::new(
@@ -255,7 +253,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Fitting::VariableProjection => separable(&Exponential, &decay.observations, &decay.space, decay.starts.as_view(), Options { .. }, (None, None)),
             },
             |_, solved| {
-                let solved = solved.as_ref().map_err(refused)?;
+                let solved = solved.as_ref().map_err(|errors| Refused::joined("nonlinear fit converges", errors))?;
                 let parameters = &solved.estimate.parameters;
                 Refused::equal(parameters.len(), DECAY.len(), "fit returns every exponential parameter")?;
                 iter::zip(parameters.iter(), DECAY).try_for_each(|(&actual, exact)| Refused::near(actual, exact, 1.0e-5, "fit recovers the analytic parameters"))?;
@@ -272,7 +270,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             move || sandwich.residuals(samples),
             |residuals| uncertainty(&residuals.estimate, residuals.sandwich.estimator()),
             |residuals, uncertainties| {
-                let covariance = match uncertainties.as_ref().map_err(refused)?.as_slice() {
+                let covariance = match uncertainties.as_ref().map_err(|errors| Refused::joined("sandwich estimates", errors))?.as_slice() {
                     [uncertainty] => Ok(&uncertainty.covariance),
                     _ => Err(Refused::from("covariance covers one response")),
                 }?;
@@ -283,6 +281,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(covariance.iter().map(|value| value.to_le_bytes())))
             },
         )
+        .concurrent()
     });
     polynomials.chain(nonlinear).chain(covariances)
 }

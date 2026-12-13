@@ -20,8 +20,6 @@ use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-use super::refused;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -38,7 +36,7 @@ impl Fit {
             Self::Monotone => {
                 let mut position = jittered(&mut rng, sites);
                 let located = DMatrix::from_fn(1, sites, |_, column| position(column));
-                Samples::Curve(must(Observations::new(located.clone(), located.map(cubic), None).map_err(|errors| refused(&errors))))
+                Samples::Curve(must(Observations::new(located.clone(), located.map(cubic), None).map_err(|errors| Refused::joined("jittered sites and their cubic samples pair", errors))))
             }
             Self::Smoothing => {
                 let side = sites.isqrt();
@@ -64,10 +62,10 @@ impl Extent {
         match self {
             Self::Line => {
                 let breaks = DMatrix::from_fn(1, BREAKS, |_, column| column as f64 / (BREAKS - 1) as f64);
-                let observations = must(Observations::new(breaks.clone(), breaks.map(f64::exp), None).map_err(|errors| refused(&errors)));
+                let observations = must(Observations::new(breaks.clone(), breaks.map(f64::exp), None).map_err(|errors| Refused::joined("breaks and their exponentials pair", errors)));
                 let sites = DMatrix::from_fn(1, queries, |_, _| rng.random::<f64>());
                 Probe {
-                    spline: must(curve(&observations, Method::Monotone, None, (None, None)).map_err(|errors| refused(&errors))),
+                    spline: must(curve(&observations, Method::Monotone, None, (None, None)).map_err(|errors| Refused::joined("monotone spline fits", errors))),
                     expected: sites.row(0).transpose().map(f64::exp),
                     queries: sites,
                     readings: vec![Reading::Value],
@@ -80,7 +78,7 @@ impl Extent {
                 let line = GridAxis { sites: axis.view(), method: INTERPOLATING, .. };
                 let sites = DMatrix::from_fn(3, queries, |_, _| rng.random::<f64>());
                 Probe {
-                    spline: must(grid(nev![line, line, line].as_nonempty_slice(), values.view(), (None, None)).map_err(|errors| refused(&errors))),
+                    spline: must(grid(nev![line, line, line].as_nonempty_slice(), values.view(), (None, None)).map_err(|errors| Refused::joined("trilinear grid fits", errors))),
                     expected: DVector::from_iterator(queries, sites.column_iter().map(|site| trilinear([site[0], site[1], site[2]]))),
                     queries: sites,
                     readings: vec![Reading::Value; 3],
@@ -116,9 +114,9 @@ impl Profile {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SEED: u64 = 0x616e_616c_7973_6973;
+const SEED: u64 = 0x616E_616C_7973_6973;
 const INTERPOLATING: Method = Method::Smoothing(Some(NormalizedF64::ONE));
-const FIT_SITES: [usize; 2] = [1024, 16_384];
+const FIT_SITES: [usize; 2] = [256, 25_600];
 const QUERY_SITES: [usize; 2] = [10_000, 1_000_000];
 const BREAKS: usize = 1024;
 const AXIS_SITES: usize = 8;
@@ -129,7 +127,7 @@ const INTEGRANDS: [usize; 2] = [10, 1000];
 const QUADRATURE_REACH: f64 = 60.0;
 const QUADRATURE_ABSOLUTE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-9);
 const QUADRATURE_LIMIT: NonZero<usize> = NonZero::new(400).unwrap();
-const KRIGING_SITES: [usize; 2] = [200, 5000];
+const KRIGING_SITES: [usize; 2] = [50, 5000];
 const KRIGING_QUERIES: usize = 256;
 const KRIGING_LENGTH: f64 = 0.6;
 const KRIGING_VARIANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0);
@@ -157,16 +155,16 @@ impl Samples {
 
 struct Probe {
     spline: Spline,
+    expected: DVector<f64>,
     queries: DMatrix<f64>,
     readings: Vec<Reading>,
-    expected: DVector<f64>,
     tolerance: f64,
 }
 
 struct Moments {
     domain: [Domain; 1],
-    exponents: Vec<f64>,
     offsets: Vec<f64>,
+    exponents: Vec<f64>,
     rate: f64,
 }
 
@@ -185,7 +183,7 @@ impl Field {
         let centers = [points / 3, points * 2 / 3].map(|point| [sites[(0, point)], sites[(1, point)]]);
         let values = DMatrix::from_iterator(1, points, sites.column_iter().map(|site| radial(centers, site[0], site[1])));
         Self {
-            observations: must(Observations::new(sites, values, None).map_err(|errors| refused(&errors))),
+            observations: must(Observations::new(sites, values, None).map_err(|errors| Refused::joined("field sites and values pair", errors))),
             queries: DMatrix::from_fn(2, KRIGING_QUERIES, |row, query| 1.1_f64.mul_add(2.0_f64.mul_add(rng.random::<f64>(), -1.0), centers[query % 2][row])),
             centers,
             lengths: [as_const!(StrictlyPositiveFinite, KRIGING_LENGTH); 2],
@@ -237,14 +235,16 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 }
             },
             |samples, spline| {
-                let spline = spline.as_ref().map_err(refused)?;
+                let spline = spline.as_ref().map_err(|errors| Refused::joined("spline fits the samples", errors))?;
                 let (sites, expected) = samples.located();
-                let values = evaluate(spline, sites.as_view(), &vec![Reading::Value; sites.nrows()], Extrapolation::Refuse).map_err(|errors| refused(&errors))?;
+                let values =
+                    evaluate(spline, sites.as_view(), &vec![Reading::Value; sites.nrows()], Extrapolation::Refuse).map_err(|errors| Refused::joined("spline answers its own sites", errors))?;
                 Refused::equal(values.len(), expected.len(), "spline answers every site")?;
                 iter::zip(values.iter(), expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-9, "spline reproduces every cubic sample"))?;
                 Ok(digest(spline.coefficients.iter().map(|value| value.to_le_bytes())))
             },
         )
+        .concurrent()
     });
     let evaluations = iproduct!(Extent::VARIANTS, QUERY_SITES).map(|(&extent, queries)| {
         Case::new(
@@ -253,27 +253,22 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             move || extent.probe(queries),
             |probe| evaluate(&probe.spline, probe.queries.as_view(), &probe.readings, Extrapolation::Refuse),
             |probe, values| {
-                let values = values.as_ref().map_err(refused)?;
+                let values = values.as_ref().map_err(|errors| Refused::joined("spline evaluates", errors))?;
                 Refused::equal(values.len(), probe.expected.len(), "spline answers every query")?;
                 iter::zip(values.iter(), probe.expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, probe.tolerance, "spline reads the analytic samples"))?;
                 Ok(digest(values.iter().map(|value| value.to_le_bytes())))
             },
         )
+        .concurrent()
     });
     let searches = ROOTS.into_iter().map(|count| {
         Case::new(
             Id::new("roots", "oscillatory", Size::new(count.strict_cast::<u64>(), "roots")),
             Throughput::Elements(count.strict_cast::<u64>()),
-            move || {
-                (
-                    count,
-                    must(Bounds::try_new(RangeInclusive { start: 0.1, last: (count as f64 + 0.5) * PI })),
-                    must(NonZero::new(count * ROOT_STEPS).or_refuse("root search takes a step")),
-                )
-            },
+            move || (count, must(Bounds::try_new(RangeInclusive { start: 0.1, last: (count as f64 + 0.5) * PI })), must(NonZero::new(count * ROOT_STEPS).or_refuse("root search takes a step"))),
             |(_, interval, steps)| roots::bracketed(f64::sin, *interval, *steps, Some(ROOT_TOLERANCE), (None, None)),
             |(count, _, _), found| {
-                let found = found.as_ref().map_err(refused)?;
+                let found = found.as_ref().map_err(|errors| Refused::joined("search brackets its roots", errors))?;
                 Refused::equal(found.len(), *count, "search finds every root")?;
                 found.iter().enumerate().try_for_each(|(index, &root)| Refused::near(root, (index + 1) as f64 * PI, 1.0e-7, "roots fall on multiples of pi"))?;
                 Ok(digest(found.iter().map(|root| root.to_le_bytes())))
@@ -300,12 +295,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 )
             },
             |moments, integral| {
-                let integral = integral.as_ref().map_err(refused)?;
+                let integral = integral.as_ref().map_err(|errors| Refused::joined("quadrature converges", errors))?;
                 Refused::equal(integral.estimate.len(), moments.exponents.len(), "quadrature answers every integrand")?;
                 iter::zip(integral.estimate.iter(), &moments.exponents).try_for_each(|(&actual, &exponent)| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
                 Ok(digest(integral.estimate.iter().map(|value| value.to_le_bytes())))
             },
         )
+        .concurrent()
     });
     let fittings = KRIGING_SITES.into_iter().map(|points| {
         Case::new(
@@ -313,7 +309,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Throughput::Elements(points.strict_cast::<u64>()),
             move || Field::new(points),
             |field| krige(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()),
-            |field, model| field.reproduced(&predict(model.as_ref().map_err(refused)?, field.queries.as_view()).map_err(|errors| refused(&errors))?),
+            |field, model| {
+                let model = model.as_ref().map_err(|errors| Refused::joined("kriging fits", errors))?;
+                field.reproduced(&predict(model, field.queries.as_view()).map_err(|errors| Refused::joined("kriging predicts", errors))?)
+            },
         )
         .pooled()
     });
@@ -323,11 +322,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Throughput::Elements(points.strict_cast::<u64>()),
             move || {
                 let field = Field::new(points);
-                let model = must(krige(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()).map_err(|errors| refused(&errors)));
+                let model = must(krige(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()).map_err(|errors| Refused::joined("kriging fits", errors)));
                 (field, model)
             },
             |(field, model)| predict(model, field.queries.as_view()),
-            |(field, _), predictions| field.reproduced(predictions.as_ref().map_err(refused)?),
+            |(field, _), predictions| field.reproduced(predictions.as_ref().map_err(|errors| Refused::joined("kriging predicts", errors))?),
         )
         .pooled()
     });
@@ -340,14 +339,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let sites = Matrix2xX::from_iterator(points + 4, [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0].into_iter().chain(iter::repeat_with(|| rng.random::<f64>()).take(2 * points)));
                 let values = DVector::from_iterator(sites.ncols(), sites.column_iter().map(|site| plane(site[0], site[1])));
                 let queries = Matrix2xX::from_iterator(points, iter::repeat_with(|| (1.0 - 2.0 * SCATTERED_MARGIN).mul_add(rng.random::<f64>(), SCATTERED_MARGIN)).take(2 * points));
-                (must(triangulate(sites.as_view(), values.as_view()).map_err(|errors| refused(&errors))), queries)
+                (must(triangulate(sites.as_view(), values.as_view()).map_err(|errors| Refused::joined("scattered sites triangulate", errors))), queries)
             },
             |(triangulation, queries)| interpolate(triangulation, queries.as_view(), Interpolant::NaturalNeighbor),
             |(_, queries), values| {
-                let values = values.as_ref().map_err(refused)?;
+                let values = values.as_ref().map_err(|errors| Refused::joined("interpolation runs", errors))?;
                 Refused::equal(values.len(), queries.ncols(), "interpolation answers every query")?;
-                iter::zip(values, queries.column_iter())
-                    .try_for_each(|(value, query)| Refused::near(value.or_refuse("queries inside the hull interpolate")?, plane(query[0], query[1]), 1.0e-9, "natural neighbors reproduce the linear field"))?;
+                iter::zip(values, queries.column_iter()).try_for_each(|(value, query)| {
+                    Refused::near(value.or_refuse("queries inside the hull interpolate")?, plane(query[0], query[1]), 1.0e-9, "natural neighbors reproduce the linear field")
+                })?;
                 Ok(digest(values.iter().flatten().map(|value| value.to_le_bytes())))
             },
         )

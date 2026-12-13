@@ -19,8 +19,6 @@ use rasm_stats::{Bounds, Interval, Levels, Morris, OpenUnitInterval, Saltelli, S
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use strum::{IntoStaticStr, VariantArray};
 
-use super::refused;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
@@ -96,14 +94,14 @@ const RANK_ERROR: f64 = 0.01;
 const QUANTILE_SAMPLES: [usize; 2] = [100_000, 10_000_000];
 const LEVELS: usize = 64;
 const STRIDE: usize = 7919;
-const VARIABLES: [usize; 2] = [10, 100];
+const VARIABLES: [usize; 2] = [10, 1000];
 const OBSERVATIONS: usize = 1024;
 const COUPLING: f64 = 1.0;
-const SALTELLI_SAMPLES: [usize; 2] = [10_000, 200_000];
+const SALTELLI_SAMPLES: [usize; 2] = [2000, 200_000];
 const SOBOL_SEED: u32 = 2024;
 const ISHIGAMI: [f64; 2] = [7.0, 0.1];
 const SOBOL_SPREAD: f64 = 4.0;
-const TRAJECTORIES: [u16; 2] = [10, 100];
+const TRAJECTORIES: [u16; 2] = [10, 1000];
 const EFFECTS: [f64; 6] = [1.0, -2.0, 3.0, 0.5, 0.0, 4.0];
 const MORRIS_LEVELS: u16 = 4;
 const DRAWS: [usize; 2] = [1000, 100_000];
@@ -131,9 +129,9 @@ static UNIT_SPACE: LazyLock<NEBTreeMap<usize, Bounds>> = LazyLock::new(|| {
 struct Stream {
     collection: Collection,
     values: Vec<f64>,
+    variance: f64,
     ordered: Vec<f64>,
     mean: f64,
-    variance: f64,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -195,7 +193,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::near(moments.sample_variance(), stream.variance, 1.0e-9 * stream.variance, "sketch holds the exact variance")?;
                 let sketch = TDigest::from(summary.clone());
                 Refused::unless(
-                    sketch.min_value().map(f64::to_bits) == stream.ordered.first().map(|value| value.to_bits()) && sketch.max_value().map(f64::to_bits) == stream.ordered.last().map(|value| value.to_bits()),
+                    sketch.min_value().map(f64::to_bits) == stream.ordered.first().map(|value| value.to_bits())
+                        && sketch.max_value().map(f64::to_bits) == stream.ordered.last().map(|value| value.to_bits()),
                     "sketch keeps the extrema",
                 )?;
                 let estimates = sketch.quantiles(&RANKS).or_refuse("sketch answers quantiles")?.or_refuse("sketch holds samples")?;
@@ -206,7 +205,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
         );
         match collection {
-            Collection::Sequential => case,
+            Collection::Sequential => case.concurrent(),
             Collection::Parallel => case.pooled(),
         }
     });
@@ -260,16 +259,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 }?;
                 Refused::equal(sensitivity.non_finite, 0, "Saltelli keeps every group")?;
                 let tolerance = SOBOL_SPREAD / (*points as f64).sqrt();
-                iter::zip(sensitivity.dimensions.values(), ishigami_indices())
-                    .map(|(estimate, (first, total))| {
-                        let variance = estimate.variance.population_variance();
-                        let observed = [estimate.first.population_covariance() / variance, estimate.total.mean() / variance];
-                        Refused::near(observed[0], first, tolerance, "first-order index matches Ishigami")?;
-                        Refused::near(observed[1], total, tolerance, "total-order index matches Ishigami")?;
-                        Ok(observed)
-                    })
-                    .try_collect::<Vec<_>>()
-                    .map(|observed| digest(observed.iter().flatten().map(|value| value.to_le_bytes())))
+                Iterator::try_collect::<Vec<_>>(&mut iter::zip(sensitivity.dimensions.values(), ishigami_indices()).map(|(estimate, (first, total))| {
+                    let variance = estimate.variance.population_variance();
+                    let observed = [estimate.first.population_covariance() / variance, estimate.total.mean() / variance];
+                    Refused::near(observed[0], first, tolerance, "first-order index matches Ishigami")?;
+                    Refused::near(observed[1], total, tolerance, "total-order index matches Ishigami").map(|()| observed)
+                }))
+                .map(|observed| digest(observed.iter().flatten().map(|value| value.to_le_bytes())))
             },
         )
         .pooled()
@@ -305,7 +301,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         .pooled()
     });
     let resamplings = DRAWS.into_iter().map(|draws| {
-        Case::mutating(
+        Case::per_call(
             Id::new("bootstrap", "iid", Size::new(draws.strict_cast::<u64>(), "draws")),
             Throughput::Elements(draws.strict_cast::<u64>()),
             move || {
@@ -315,12 +311,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let sample = must(NEVec::try_from_vec(gaussian.take(draws).collect()).or_refuse("bootstrap sample holds a draw"));
                 let moments = sample.iter().copied().collect::<Variance>();
                 let half = CRITICAL * moments.sample_variance().sqrt() / (draws as f64).sqrt();
-                (sample, ChaCha8Rng::seed_from_u64(SEED), [moments.mean() - half, moments.mean() + half])
+                (sample, [moments.mean() - half, moments.mean() + half])
             },
-            |(sample, rng, _)| {
-                bootstrap(&sample.as_nonempty_slice(), |draws: &mut [f64]| draws.iter().sum::<f64>() / draws.len() as f64, NonZero::<usize>::MIN, RESAMPLES, Interval::Percentile, CONFIDENCE, rng)
+            |_| ChaCha8Rng::seed_from_u64(SEED),
+            |(sample, _), mut rng| {
+                bootstrap(&sample.as_nonempty_slice(), |draws: &mut [f64]| draws.iter().sum::<f64>() / draws.len() as f64, NonZero::<usize>::MIN, RESAMPLES, Interval::Percentile, CONFIDENCE, &mut rng)
             },
-            |(_, _, [start, last]), interval| {
+            |(_, [start, last]), interval| {
                 let interval = interval.as_ref().or_refuse("bootstrap resamples the mean")?;
                 let tolerance = 0.15 * (last - start) / 2.0;
                 Refused::near(interval.start, *start, tolerance, "bootstrap lower bound matches the normal interval")?;
@@ -354,7 +351,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 )
             },
             |(space, settings, _), traces| {
-                let traces = traces.as_ref().map_err(refused)?;
+                let traces = traces.as_ref().map_err(|errors| Refused::joined("calibration samples its chains", errors))?;
                 let draws = traces.iter().map(|trace| trace.draws.ncols()).sum::<usize>();
                 Refused::equal(draws.strict_cast::<u64>(), settings.num_draws * CHAINS.strict_cast::<u64>(), "calibration keeps every draw")?;
                 let diagnostics = convergence(space, traces).or_refuse("calibration diagnoses its chains")?;

@@ -1,4 +1,3 @@
-use core::convert::Infallible;
 use core::iter;
 use core::range::RangeInclusive;
 
@@ -17,8 +16,6 @@ use rasm_stats::Bounds;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
-
-use super::refused;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,12 +53,12 @@ impl Start {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const VARIABLES: [usize; 2] = [100, 5000];
+const VARIABLES: [usize; 2] = [100, 10_000];
 const SITES: usize = 10;
 const COUPLED_ROWS: usize = 4;
 const PANEL: usize = 100;
 const SHIFT: usize = 3;
-const POINTS: [usize; 2] = [1000, 20_000];
+const POINTS: [usize; 2] = [200, 20_000];
 const FRONTS: usize = 20;
 const DIMENSIONS: [usize; 2] = [10, 1000];
 const TOLERANCE: f64 = 1.0e-6;
@@ -69,14 +66,14 @@ const TOLERANCE: f64 = 1.0e-6;
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Assignment {
+    capacities: DVector<f64>,
+    budgets: DVector<f64>,
+    objective: f64,
+    coverage: Coverage,
     costs: DMatrix<f64>,
     demands: DMatrix<f64>,
-    capacities: DVector<f64>,
     weights: DMatrix<f64>,
-    budgets: DVector<f64>,
-    coverage: Coverage,
     optimum: DMatrix<f64>,
-    objective: f64,
 }
 
 impl Assignment {
@@ -103,11 +100,11 @@ impl Assignment {
 }
 
 struct Planted {
-    point: DVector<f64>,
-    linear: Vec<f64>,
     equality: Block,
-    budgets: DVector<f64>,
     objective: f64,
+    linear: Vec<f64>,
+    point: DVector<f64>,
+    budgets: DVector<f64>,
 }
 
 impl Planted {
@@ -137,7 +134,7 @@ impl Planted {
 }
 
 struct Quadratic {
-    quadratic: CscMatrix<f64>,
+    curvature: CscMatrix<f64>,
     linear: Vec<f64>,
     blocks: [Block; 2],
     updates: Vec<Update>,
@@ -155,7 +152,7 @@ impl Quadratic {
             must(Block::new(NonnegativeConeT(variables), CscMatrix::new(variables, variables, (0..=variables).collect(), (0..variables).collect(), vec![-1.0; variables]), vec![0.0; variables]));
         let planted = (0..start.solves()).map(|solve| Planted::new(&weights, solve * SHIFT)).collect::<Vec<_>>();
         Self {
-            quadratic: CscMatrix::new_from_triplets(variables, variables, rows, columns, entries),
+            curvature: CscMatrix::new_from_triplets(variables, variables, rows, columns, entries),
             linear: planted[0].linear.clone(),
             blocks: [planted[0].equality.clone(), nonnegative.clone()],
             updates: planted[1..].iter().map(|update| Update { linear: update.linear.clone(), blocks: vec![update.equality.clone(), nonnegative.clone()], .. }).collect(),
@@ -167,7 +164,7 @@ impl Quadratic {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn rosenbrock(point: &[f64], gradient: Option<&mut [f64]>) -> Result<f64, Infallible> {
+fn rosenbrock(point: &[f64], gradient: Option<&mut [f64]>) -> Result<f64, !> {
     let pairs = point.as_chunks::<2>().0;
     gradient.into_iter().for_each(|slopes| {
         iter::zip(pairs, slopes.as_chunks_mut::<2>().0).for_each(|(&[x, y], slope)| {
@@ -210,7 +207,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 )
             },
             |assignment, solution| {
-                let solution = solution.as_ref().map_err(refused)?;
+                let solution = solution.as_ref().map_err(|errors| Refused::joined("LP solves", errors))?;
                 Refused::unless(matches!(solution.status, SolutionStatus::Optimal) && solution.duals.is_some(), "LP reaches an optimum with duals")?;
                 Refused::unless(solution.shares.shape() == assignment.optimum.shape(), "LP shares cover every item and site")?;
                 iter::zip(solution.shares.iter(), assignment.optimum.iter()).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "LP recovers the planted optimum"))?;
@@ -218,32 +215,32 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Ok(digest(iter::once(solution.objective).chain(solution.shares.iter().copied()).map(f64::to_le_bytes)))
             },
         )
+        .concurrent()
     });
     let quadratic = iproduct!(Start::VARIANTS, VARIABLES).map(|(&start, variables)| {
         Case::new(
             Id::new("qp", start.into(), Size::new(variables.strict_cast::<u64>(), "variables")),
             Throughput::Elements(variables.strict_cast::<u64>()),
             move || Quadratic::new(start, variables),
-            |problem| solve(DefaultSettings { max_threads: 1, ..DefaultSettings::default() }, |_| false, Some(&problem.quadratic), &problem.linear, &problem.blocks, &problem.updates),
+            |problem| solve(DefaultSettings { max_threads: 1, ..DefaultSettings::default() }, |_| false, Some(&problem.curvature), &problem.linear, &problem.blocks, &problem.updates),
             |problem, outcome| {
-                let solutions = outcome.as_ref().map_err(refused)?;
+                let solutions = outcome.as_ref().map_err(|errors| Refused::joined("QP accepts its problem", errors))?;
                 Refused::equal(solutions.len().get(), problem.planted.len(), "solve answers the base and every update")?;
-                iter::zip(solutions.iter(), &problem.planted)
-                    .map(|(solution, planted)| {
-                        let solution = solution.as_ref().map_err(refused)?;
-                        Refused::equal(solution.x.len(), planted.point.len(), "QP solution spans every variable")?;
-                        iter::zip(&solution.x, &planted.point).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "QP recovers the planted minimizer"))?;
-                        (&problem.weights * DVector::from_column_slice(&solution.x) - &planted.budgets)
-                            .iter()
-                            .try_for_each(|&residual| Refused::near(residual, 0.0, TOLERANCE, "QP meets its equality budgets"))?;
-                        Refused::near(solution.obj_val, planted.objective, TOLERANCE, "QP reaches the planted primal objective")?;
-                        Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")?;
-                        Ok(digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
-                    })
-                    .try_collect::<Vec<_>>()
-                    .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
+                Iterator::try_collect::<Vec<_>>(&mut iter::zip(solutions.iter(), &problem.planted).map(|(solution, planted)| {
+                    let solution = solution.as_ref().map_err(|errors| Refused::joined("QP solves", errors))?;
+                    Refused::equal(solution.x.len(), planted.point.len(), "QP solution spans every variable")?;
+                    iter::zip(&solution.x, &planted.point).try_for_each(|(&actual, &expected)| Refused::near(actual, expected, TOLERANCE, "QP recovers the planted minimizer"))?;
+                    (&problem.weights * DVector::from_column_slice(&solution.x) - &planted.budgets)
+                        .iter()
+                        .try_for_each(|&residual| Refused::near(residual, 0.0, TOLERANCE, "QP meets its equality budgets"))?;
+                    Refused::near(solution.obj_val, planted.objective, TOLERANCE, "QP reaches the planted primal objective")?;
+                    Refused::near(solution.obj_val_dual, planted.objective, TOLERANCE, "QP reaches the planted dual objective")
+                        .map(|()| digest(iter::chain([solution.obj_val, solution.obj_val_dual], solution.x.iter().copied()).map(f64::to_le_bytes)))
+                }))
+                .map(|digests| digest(digests.iter().map(|value| value.to_le_bytes())))
             },
         )
+        .concurrent()
     });
     let ranks = POINTS.into_iter().map(|points| {
         Case::new(
@@ -314,13 +311,14 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |(space, start, settings)| optimize(space, start.clone(), Target::Minimize, rosenbrock, settings),
             |(_, start, _), solution| {
-                let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| match *never {}, refused))?;
+                let solution = solution.as_ref().map_err(|failure| failure.as_ref().either(|never| *never, |errors| Refused::joined("L-BFGS descends", errors)))?;
                 Refused::equal(solution.point.len(), start.len(), "minimizer spans every dimension")?;
                 solution.point.iter().try_for_each(|&coordinate| Refused::near(coordinate, 1.0, TOLERANCE, "minimizer sits at all ones"))?;
                 Refused::near(solution.objective, 0.0, TOLERANCE, "minimum is zero")?;
                 Ok(digest(iter::once(solution.objective).chain(solution.point.iter().copied()).map(f64::to_le_bytes)))
             },
         )
+        .concurrent()
     });
     linear.chain(quadratic).chain(ranks).chain(descents)
 }
