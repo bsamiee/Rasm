@@ -34,6 +34,8 @@ const CLI_FLAGS = new Map([
     ['-w', 'watch'],
     ['--watch', 'watch'],
 ]);
+const CLI_MODES = { none: 'none', cached: 'cached', watch: 'none' };
+const CLI_VALUES = new Set(['iface', 'watch']);
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -286,30 +288,26 @@ const watchWifi = (ctx, watchMs) => {
 globalThis.run = (argv) => {
     $.signal(13, 1);
     try {
-        const { help, expect, interfaceName, watchMs, scanMode } = argv.reduce(
-            (options, arg) => {
-                const { help, expect, interfaceName, watchMs, scanMode, modeFlag } = options;
-                if (help) {
-                    return options;
-                }
-                if (expect !== undefined) {
-                    const isIface = CLI_FLAGS.get(expect) === 'iface';
-                    const ms = Number(arg);
-                    if (arg.startsWith('-') || (!isIface && (!Number.isInteger(ms) || ms <= 0))) {
-                        throw wifiError(2, arg.startsWith('-') ? `missing value for ${expect}` : `invalid value for ${expect}: ${arg}`);
-                    }
-                    return { interfaceName: isIface ? arg : interfaceName, watchMs: isIface ? watchMs : ms, scanMode, modeFlag };
-                }
+        const modeFlag = argv.find((arg, index) => CLI_MODES[CLI_FLAGS.get(arg)] !== undefined && !CLI_VALUES.has(CLI_FLAGS.get(argv[index - 1])));
+        const steps = argv
+            .map((arg, index) => {
                 const flag = CLI_FLAGS.get(arg);
-                const selectsMode = flag !== 'help' && flag !== 'iface';
-                if (flag === undefined || (selectsMode && modeFlag !== undefined && modeFlag !== arg)) {
-                    throw wifiError(2, flag === undefined ? `unknown option ${arg}` : `conflicting options ${modeFlag} ${arg}`);
-                }
-                const requestedMode = flag === 'watch' ? 'none' : flag;
-                return { help: flag === 'help', expect: flag === 'iface' || flag === 'watch' ? arg : undefined, interfaceName, watchMs, scanMode: selectsMode ? requestedMode : scanMode, modeFlag: selectsMode ? arg : modeFlag };
-            },
-            { scanMode: 'active', interfaceName: null, watchMs: null },
-        );
+                const pending = CLI_VALUES.has(CLI_FLAGS.get(argv[index - 1])) ? argv[index - 1] : undefined;
+                const ms = Number(arg);
+                return [
+                    [pending !== undefined && arg.startsWith('-'), { error: `missing value for ${pending}` }],
+                    [CLI_FLAGS.get(pending) === 'iface', { interfaceName: arg }],
+                    [CLI_FLAGS.get(pending) === 'watch' && Number.isInteger(ms) && ms > 0, { watchMs: ms }],
+                    [pending !== undefined, { error: `invalid value for ${pending}: ${arg}` }],
+                    [flag === undefined, { error: `unknown option ${arg}` }],
+                    [CLI_MODES[flag] !== undefined && arg !== modeFlag, { error: `conflicting options ${modeFlag} ${arg}` }],
+                    [flag === 'help', { help: true }],
+                    [CLI_MODES[flag] !== undefined, { scanMode: CLI_MODES[flag] }],
+                    [true, {}],
+                ].find(([hit]) => hit)[1];
+            })
+            .concat(CLI_VALUES.has(CLI_FLAGS.get(argv.at(-1))) ? [{ error: `missing value for ${argv.at(-1)}` }] : []);
+        const { help, error, interfaceName, watchMs, scanMode } = Object.assign({ scanMode: 'active', interfaceName: null, watchMs: null }, ...steps.slice(0, steps.findIndex((step) => step.help || step.error !== undefined) + 1 || steps.length));
         if (help) {
             writeFd(
                 1,
@@ -317,8 +315,8 @@ globalThis.run = (argv) => {
             );
             $.exit(0);
         }
-        if (expect !== undefined) {
-            throw wifiError(2, `missing value for ${expect}`);
+        if (error !== undefined) {
+            throw wifiError(2, error);
         }
 
         const client = $.CWWiFiClient.sharedWiFiClient;
