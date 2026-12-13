@@ -27,6 +27,7 @@ describe('live Xcode application archive and install', () => {
         const { success } = await fileWorkspace.execute(install, { graph, project: 'Viewer', target: 'install' }, { symbols, __unparsed__: [`LOCAL_APPS_DIR=${applications}`, 'DEBUG_INFORMATION_FORMAT=dwarf-with-dsym'] });
 
         const ledger = join(fileWorkspace.root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
+
         expect({ success, installed: readdirSync(applications), symbols: readdirSync(symbols), changedPreferences: existsSync(ledger) }).toStrictEqual({ success: true, installed: ['Viewer.app'], symbols: ['Viewer.app.dSYM'], changedPreferences: false });
     });
 });
