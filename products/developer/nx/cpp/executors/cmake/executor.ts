@@ -52,43 +52,40 @@ const runCmake = executor(
         presets: Schema.NonEmptyArray(CMakeTree.PresetStep).annotate({ description: 'Configure presets (and optional cmake --build arguments) run for this target' }),
         commands: Schema.NonEmptyArray(Schema.String).pipe(Schema.Array, Schema.optionalKey).annotate({ description: 'Argument lists run in order after each preset configure and optional build' }),
         installDirectory: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Configured build subdirectory whose install rules define the package' }),
-        applyFixes: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Applies exported clang-tidy YAML fixes from CMAKE_<LANG>_CLANG_TIDY_EXPORT_FIXES_DIR with clang-apply-replacements after each build' }),
         graphed: Schema.optionalKey(Schema.Literal(true)).annotate({ description: 'Fails when configuring adds a project to the graph that this run did not select' }),
         outputs: executor.outputs,
     }).annotate({
-        description: 'Configures CMake presets, records File API replies, optionally builds project targets, applies exported clang-tidy fixes, and runs follow-up commands',
+        description: 'Configures CMake presets, records File API replies, optionally builds project targets, applies the clang-tidy fixes a built preset exports, and runs follow-up commands',
     }),
-    function* ({ tree, presets, commands = [], installDirectory, applyFixes = false, graphed = false, __unparsed__: words }, context) {
+    function* ({ tree, presets, commands = [], installDirectory, graphed = false, __unparsed__: words }, context) {
         const cwd = join(context.root, tree);
         const stdio = { stdout: 'inherit', stderr: 'inherit' } as const;
         const owed = (later: boolean) => (later ? [] : words);
-        const followsBuild = applyFixes || installDirectory !== undefined || commands.length > 0;
+        const followsBuild = installDirectory !== undefined || commands.length > 0;
         const source = new CMakeTree({ workspaceRoot: context.root, tree });
         yield* source.exclusive(
             Effect.validate(
                 presets,
                 Effect.fnUntraced(function* ({ configure, build }) {
                     const { targets, fixesDirs, installPrefix } = yield* source.configure(context.project.data.root, configure, owed(build !== undefined || followsBuild));
-                    yield* Effect.forEach(Array.fromNullishOr(build), (held) => Effect.flatMap(targets, (names) => run(['cmake', '--build', ...held, '--target', ...names, ...owed(followsBuild)], { cwd, ...stdio })));
-                    if (applyFixes) {
-                        yield* Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' }).pipe(
+                    yield* Effect.forEach(Array.fromNullishOr(build), (held) =>
+                        Effect.flatMap(targets, (names) => run(['cmake', '--build', ...held, '--target', ...names, ...owed(followsBuild || fixesDirs.length > 0)], { cwd, ...stdio })).pipe(
+                            Effect.andThen(Effect.filter(fixesDirs, (dir) => FileSystem.FileSystem.use((fs) => fs.exists(dir)), { concurrency: 'unbounded' })),
                             Effect.flatMap(Effect.forEach((dir) => run(['clang-apply-replacements', '--format', '--style=file', dir, ...owed(commands.length > 0)], { cwd: join(context.root, context.project.data.root), ...stdio }), { discard: true })),
-                        );
-                    }
-                    if (installDirectory !== undefined) {
-                        yield* installMember(installDirectory, { cwd, configured: installPrefix, flags: owed(commands.length > 0) });
-                    }
+                        ),
+                    );
+                    yield* Effect.forEach(Array.fromNullishOr(installDirectory), (folder) => installMember(folder, { cwd, configured: installPrefix, flags: owed(commands.length > 0) }), { discard: true });
                     yield* Effect.forEach(commands, (argv, index) => run([...argv, ...owed(index < commands.length - 1)], { cwd, ...stdio }), { discard: true });
                 }),
                 { ...(presets.every(({ build }) => build === undefined) && !followsBuild && { concurrency: 'unbounded' }), discard: true },
             ),
         );
-        if (graphed) {
-            yield* Effect.tryPromise({ try: () => createProjectGraphAsync(), catch: (cause) => new Cause.UnknownError(cause, 'Failed to recompute Nx project graph after CMake configure') }).pipe(
-                Effect.map(({ nodes }) => Array.difference(Record.keys(nodes), Record.keys(context.projectGraph.nodes))),
-                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (joined) => new Cause.UnknownError(joined, `${joined.join(', ')}: added to the project graph by this configure, run again to select their tasks`)),
-            );
-        }
+        yield* graphed
+            ? Effect.tryPromise({ try: () => createProjectGraphAsync(), catch: (cause) => new Cause.UnknownError(cause, 'Failed to recompute Nx project graph after CMake configure') }).pipe(
+                  Effect.map(({ nodes }) => Array.difference(Record.keys(nodes), Record.keys(context.projectGraph.nodes))),
+                  Effect.filterOrFail(Array.isReadonlyArrayEmpty, (joined) => new Cause.UnknownError(joined, `${joined.join(', ')}: added to the project graph by this configure, run again to select their tasks`)),
+              )
+            : Effect.void;
     },
 );
 

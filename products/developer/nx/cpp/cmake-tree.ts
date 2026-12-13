@@ -566,16 +566,15 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 invocation !== undefined && invocation !== '' && words.length === 0
                     ? hashArray([invocation, record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'PATH']).map((name) => `${name}=${env[name] ?? ''}`)])
                     : undefined;
-            const previous = yield* runID === undefined
-                ? Effect.succeedNone
-                : fs.readFileString(record).pipe(
-                      Effect.flatMap(decode(RecordFile, record)),
-                      Effect.filterOrFail((entry) => entry.runID === runID),
-                      Effect.option,
-                  );
-            if (Option.exists(previous, ({ rejected }) => rejected === true)) {
-                return yield* new Cause.UnknownError(preset, `CMake preset ${preset} failed earlier in this run`);
-            }
+            const previous = yield* (
+                runID === undefined
+                    ? Effect.succeedNone
+                    : fs.readFileString(record).pipe(
+                          Effect.flatMap(decode(RecordFile, record)),
+                          Effect.filterOrFail((entry) => entry.runID === runID),
+                          Effect.option,
+                      )
+            ).pipe(Effect.filterOrFail(Predicate.not(Option.exists(({ rejected }) => rejected === true)), () => new Cause.UnknownError(preset, `CMake preset ${preset} failed earlier in this run`)));
             const prepared = yield* Effect.fromOption(previous).pipe(
                 Effect.flatMap(({ index }) => this.reply(record).pipe(Effect.filterOrFail((latest) => latest.failed === undefined && index === latest.index))),
                 Effect.tap(({ drift }) => drift((patterns) => Effect.forEach(patterns, (query) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [query])))).pipe(Effect.filterOrFail(Array.isReadonlyArrayEmpty))),
