@@ -118,23 +118,23 @@ internal import Testing
     @MainActor @Test func editorRetilingPreservesGutterAndClampedScrollPosition() {
         let scrollView = EditorScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 220))
         let gutter = NSHostingView(rootView: Color.clear.frame(width: 40, height: 220))
-        let document = NSTextView(frame: CGRect(x: 0, y: 0, width: 260, height: 500))
+        let document = NSView(frame: CGRect(x: 0, y: 0, width: 260, height: 500))
         scrollView.leadingGutterView = gutter
         scrollView.documentView = document
         scrollView.tile()
 
         let clip = scrollView.contentView
         expectNoDifference(clip.frame, CGRect(x: 40, y: 0, width: 260, height: 220))
-        let maxScrollY = document.bounds.maxY - clip.bounds.height
+        let bottom = CGPoint(x: 0, y: 280)
         let token = ScrollToken()
         scrollView.attachToken(token)
         token.scrollTo(.point(CGPoint(x: -20, y: 600)))
         scrollView.attachToken(token)
-        expectNoDifference(clip.bounds.origin, CGPoint(x: 0, y: maxScrollY))
+        expectNoDifference(clip.bounds.origin, bottom)
 
         scrollView.tile()
         scrollView.tile()
-        expectNoDifference(clip.bounds.origin, CGPoint(x: 0, y: maxScrollY))
+        expectNoDifference(clip.bounds.origin, bottom)
         expectNoDifference(clip.frame.minX, gutter.frame.maxX)
     }
 }
