@@ -41,8 +41,8 @@ const readCheckout = Effect.map(run(['git', '--no-optional-locks', 'status', '--
     };
 });
 const converged = Effect.fnUntraced(function* (stack: automation.Stack) {
-    const [{ head, clean }, updates] = yield* Effect.all([readCheckout, Effect.tryPromise({ try: () => stack.history(1, 1), catch: InfraError.from({ _tag: 'StackFailed', operation: 'history', step: 'run' }, stack.name) })], { concurrency: 'unbounded' });
-    return clean && Option.exists(Array.head(updates), ({ result, environment }) => result === 'succeeded' && environment['git.dirty'] === 'false' && Option.exists(head, (oid) => oid === environment['git.head']));
+    const [{ head, clean }, latest] = yield* Effect.all([readCheckout, Effect.tryPromise({ try: () => stack.info(), catch: InfraError.from({ _tag: 'StackFailed', operation: 'history', step: 'run' }, stack.name) })], { concurrency: 'unbounded' });
+    return clean && latest?.kind === 'update' && latest.result === 'succeeded' && latest.environment['git.dirty'] === 'false' && Option.exists(head, (oid) => oid === latest.environment['git.head']);
 });
 const cloudEnv = (rows: typeof Hosted.Type) => ({ ...rows, DOPPLER_TOKEN: rows.DOPPLER_IAC_TOKEN });
 const localBackend = Effect.gen(function* () {

@@ -369,25 +369,25 @@ extension ActionStep {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ActionStep {
-    // --- [STEP_EXECUTION]
-
     func run(on session: ApplicationSession, clipboard: Int?, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> StepOutcome {
         let allowed = InputRoute.Kind.allowed(from: from, through: environment.policy.through)
         switch (from, allowed.isEmpty) {
         case (.source, _), (_, true): throw .init(subject: description, reason: .undelivered(routes: [.init(route: from ?? .accessibility, failure: .init(subject: description, reason: .refused))]))
         case (_, false): break
         }
-        let path: [Int] =
+        let waypoints: [PointerTarget] =
             switch action {
-            case .input(_, let path, _, _, _, _, _, _): path.compactMap { target in target[case: \.element] }
+            case .input(_, let path, _, _, _, _, _, _): path
             case .arrange, .press, .set, .select, .replace: []
             }
+        let path = waypoints.compactMap(\.binding)
         let refs = [action.ref].compactMap(\.self) + path
-        switch (Task.isCancelled, reference) {
+        let scoped = Array(OrderedSet([reference].compactMap(\.self) + waypoints.compactMap { target in target[case: \.scoped] }))
+        let bounds = Set(scoped.map(\.binding))
+        switch (Task.isCancelled, refs.allSatisfy { ref in ref >= 0 || bounds.contains(ref) }) {
         case (true, _): throw .init(subject: description, reason: .cancelled)
-        case (false, let scope?) where scope.binding < 0 && refs.contains(scope.binding) && refs.allSatisfy({ ref in ref == scope.binding || ref >= 0 }): _ = try await session.element(scope)
-        case (false, nil) where refs.allSatisfy({ ref in ref >= 0 }): break
-        default: throw .init(subject: description, reason: .notOpen(nearest: []))
+        case (false, false): throw .init(subject: description, reason: .notOpen(nearest: []))
+        case (false, true): try await session.validate(scoped)
         }
         return switch (action, reference) {
         case let (.press(_, name), scope?) where (from ?? .accessibility) == .accessibility: try await session.invoke(name, on: scope)
@@ -399,7 +399,7 @@ extension ActionStep {
             }
         case (.press(let ref, _), _), (.set(let ref, _), _), (.select(let ref, _), _), (.replace(let ref, _, _), _), (.input(_, _, .some(let ref), _, _, _, _, _), _):
             try await reaching([ref], on: session, environment: environment)
-        case (.input(_, let path, .none, _, _, _, _, _), _): try await reaching(path.compactMap { target in target[case: \.element] }, on: session, environment: environment)
+        case (.input(_, _, .none, _, _, _, _, _), _): try await reaching(path, on: session, environment: environment)
         }
     }
 
@@ -486,7 +486,11 @@ extension ActionStep {
                 await Result { () async throws(AutomationError) in
                     switch target {
                     case .point(let sample): (sample: sample, window: CGWindowID?.none, tried: [StepOutcome.Attempt](), scrolled: StepOutcome.Scrolled?.none)
-                    case .element(let ref): try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, at: ref, by: contact) }
+                    case .element, .scoped:
+                        switch target.binding {
+                        case let ref?: try await session.perform(on: ref) { element throws(AutomationError) in try Self.reach(element, at: ref, by: contact) }
+                        case nil: throw .init(subject: description, reason: .absent)
+                        }
                     }
                 }
             }

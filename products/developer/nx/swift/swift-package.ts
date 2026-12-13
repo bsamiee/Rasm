@@ -107,15 +107,20 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
                 const dumped = yield* dump(file);
                 const { targets } = yield* Schema.decodeEffect(Dumped)(dumped);
                 const folder = dirname(file);
-                const roots = Array.dedupe(targets.map(({ path }) => join(folder, path ?? '.')));
-                const listings = roots.map((at) => join(escapeGlob(at), '**/*'));
+                const roots = Array.dedupe(targets.flatMap(({ path }) => (path === undefined || path === null ? ['Sources', 'Source', 'src', 'srcs', 'Tests', 'Plugins'] : [path])));
+                const listings = roots.map((at) => join(escapeGlob(join(folder, at)), '**/*'));
                 const inventory = yield* Effect.tryPromise({
                     try: () => multiGlobWithWorkspaceContext(workspaceRoot, listings),
                     catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package members'),
                 });
                 const decoded = yield* cache.read(
                     { file },
-                    hashObject([stampOf(file), Array.dedupe(inventory.flat()).toSorted()]),
+                    hashObject([
+                        stampOf(file),
+                        Array.dedupe(inventory.flat())
+                            .filter((entry) => !entry.endsWith('/Info.plist') && !entry.endsWith('.entitlements'))
+                            .toSorted(),
+                    ]),
                     Effect.gen(function* () {
                         const { debug, described } = yield* Effect.fromResult(Result.all(yield* Effect.all({ described: invoke(file, 'package', 'describe', '--type', 'json'), debug: bin(file) }, { concurrency: 'unbounded', mode: 'result' })));
                         return { described, dumped, debug, release: debug.endsWith('/debug') ? `${debug.slice(0, -'/debug'.length)}/release` : yield* bin(file, '--configuration', 'release') };

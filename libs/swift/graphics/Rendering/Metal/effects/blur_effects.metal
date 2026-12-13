@@ -4,6 +4,7 @@
 #include "blur_surface.h"
 #include "coverage_field.h"
 #include "effects.h"
+#include "graphics/shading/sampling.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,9 +28,40 @@ namespace {
 constexpr metal::sampler linear_clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
 
+constant bool blur_manual_filtering [[function_constant(0)]];
+
 }
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+struct Blur_mip {
+    metal::texture2d<float> image;
+    uint level;
+
+    auto get_width() const -> uint { return image.get_width(level); }
+
+    auto get_height() const -> uint { return image.get_height(level); }
+
+    auto read(const uint2 point) const -> float4 { return image.read(point, level); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
+    const bool manual = is_function_constant_defined(blur_manual_filtering) && blur_manual_filtering;
+    const auto level_sample = [&](const uint level) {
+        const Blur_mip mip{image, level};
+        const float2 size(mip.get_width(), mip.get_height());
+        return bilinear(mip, uv * size, rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp);
+    };
+    const auto filtered = [&]() {
+        const float low = metal::floor(lod);
+        const float share = lod - low;
+        const float4 finer = level_sample(uint(low));
+        return share > 0.0F ? metal::mix(finer, level_sample(uint(low) + 1U), share) : finer;
+    };
+    return manual ? filtered() : lod > 0.0F ? image.sample(mip_clamp, uv, metal::level(lod)) : image.sample(linear_clamp, uv);
+}
 
 static inline auto blur_raster_coverage(const metal::texture2d<float, metal::access::read> image, const float2 uv, const float2 extent, const shader_blur_image_field field) -> float {
     const float2 local = fitted_coverage_uv(uv, extent, field.extent.zw, float(field.fit)) * field.extent.zw - 0.5F;
@@ -102,10 +134,10 @@ template <Blur_operation Operation>
     const float2 position = uv * extent;
     const float4 bounds(0.0F, 0.0F, extent.x, extent.y);
     const Blur_domain domain{bounds, Blur_edge(uniforms.edge)};
-    const auto sample = [&](const float2 point) __attribute__((always_inline)) { return input.sample(linear_clamp, point / extent); };
+    const auto sample = [&](const float2 point) __attribute__((always_inline)) { return blur_sample(input, point / extent); };
     const bool aligned = aligned_crop.z != 0U;
     const auto raw = [&]() { return source_image.read(gid + aligned_crop.xy); };
-    const auto original = [&]() { return aligned ? blur_linear_source(raw(), uniforms.source_encoding) : source_image.sample(linear_clamp, uv); };
+    const auto original = [&]() { return aligned ? blur_linear_source(raw(), uniforms.source_encoding) : blur_sample(source_image, uv); };
     const float mask = Operation != Blur_operation::copy && uniforms.application_mask.extent.z > 0.0F ? blur_raster_coverage(application_mask, uv, extent, uniforms.application_mask) : 1.0F;
     constexpr bool variable = Operation == Blur_operation::field || Operation == Blur_operation::squircle;
     const auto radius_coverage = [&]() {
@@ -156,7 +188,7 @@ template <Blur_operation Operation>
             const auto blurred = [&]() {
                 const float support = reach * metal::rsqrt(uniforms.taps) / uniforms.pixel_length;
                 const float lod = metal::min(uniforms.max_lod, metal::log2(metal::max(1.0F, support)));
-                const auto mip = [&](const float2 point) __attribute__((always_inline)) { return lod > 0.0F ? input.sample(mip_clamp, point / extent, metal::level(lod)) : sample(point); };
+                const auto mip = [&](const float2 point) __attribute__((always_inline)) { return blur_sample(input, point / extent, lod); };
                 const bool backdrop = Operation == Blur_operation::backdrop;
                 return blur_spiral(blur_taps(mip, domain), Blur_footprint{position, reach, uniforms.taps, backdrop ? 0.55F : 0.5F, backdrop ? 1.2F : 1.0F});
             };

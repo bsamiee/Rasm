@@ -37,8 +37,6 @@ public abstract partial record SubDSymmetry {
         }) with { world = Coordinates is SubDSymmetryCoordinates.World };
 }
 
-public enum SubDPatchSize { Unset = 0, Large = 1, Medium = 2, Small = 3, Unprocessed = 4 }
-
 public sealed record SubDLimitPatch(uint Face, Seq<ushort> SubdivisionPath, NurbsSurface Surface);
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -217,11 +215,11 @@ public static class SubDs {
     // --- [LIMIT_SURFACE]
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Seq<SubDLimitPatch>> LimitPatches(SubD subd, SubDPatchSize size) =>
+    public static unsafe IO<Seq<SubDLimitPatch>> LimitPatches(SubD subd, SubD.NurbsSurfaceType size) =>
         Native.WithGeometry([subd], () => {
             using SimpleArrayInt regions = new();
             using SimpleArrayGeometryPointer surfaces = new();
-            rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_subd_patches_read((void*)Interop.NativeGeometryConstPointer(subd), checked((byte)size),
+            rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_subd_patches_read((void*)Interop.NativeGeometryConstPointer(subd), (byte)size,
                 (void*)regions.NonConstPointer(), (void*)surfaces.NonConstPointer());
             return status.ToFin(size, unit).Map(_ => Raised(regions.ToArray(), surfaces.ToNonConstArray()));
         });

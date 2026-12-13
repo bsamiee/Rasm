@@ -26,8 +26,7 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
             let interaction = context.interaction
             let point: UnitPoint =
                 switch self {
-                case .pointer where interaction.isActive, .drag where interaction.phase == .dragging:
-                    UnitPoint(x: interaction.normalizedLocation.x, y: interaction.normalizedLocation.y)
+                case .pointer where interaction.isActive, .drag where interaction.phase == .dragging: UnitPoint(x: interaction.normalizedLocation.x, y: interaction.normalizedLocation.y)
                 case .fixed(let point), .pointer(let point), .drag(let point): point
                 }
             return SIMD2(Float(point.x.isFinite ? min(max(point.x, 0), 1) : 0.5), Float(point.y.isFinite ? min(max(point.y, 0), 1) : 0.5))
@@ -78,16 +77,13 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
 
     case foil(
         variant: FoilVariant = .rainbow, intensity: CGFloat = 0.55, scale: CGFloat = 1.5, phaseShift: CGFloat = 0, tint: Color? = nil,
-        orientation: Position = .pointer(resting: UnitPoint(x: 0.8, y: 0.7)), phaseCyclesPerSecond: Double = 0.15, patternDepth: Float = 1, seed: UInt32 = 0
-    )
+        orientation: Position = .pointer(resting: UnitPoint(x: 0.8, y: 0.7)), phaseCyclesPerSecond: Double = 0.15, patternDepth: Float = 1, seed: UInt32 = 0)
     case glitter(
-        density: CGFloat = 64, threshold: CGFloat = 0.88, tint: Color? = nil, opacity: CGFloat = 0.85,
-        orientation: Position = .pointer(resting: UnitPoint(x: 0.5 + 0.2 / 1.4, y: 0.5 - 0.2 / 1.4)), seed: UInt32 = 0
-    )
+        density: CGFloat = 64, threshold: CGFloat = 0.88, tint: Color? = nil, opacity: CGFloat = 0.85, orientation: Position = .pointer(resting: UnitPoint(x: 0.5 + 0.2 / 1.4, y: 0.5 - 0.2 / 1.4)),
+        seed: UInt32 = 0)
     case metallicCoat(
         preset: MetallicPreset? = nil, roughness: CGFloat = 0.28, metalness: CGFloat = 0.75, brushAmount: CGFloat = 0.35, tint: Color? = nil, specularColor: Color? = nil,
-        highlight: Position = .pointer()
-    )
+        highlight: Position = .pointer())
     case specularSweep(angle: Angle = .degrees(35), progress: CGFloat? = nil, width: CGFloat = 0.18, intensity: CGFloat = 0.6, tint: Color? = nil)
     case pointGlare(radius: CGFloat, position: Position = .pointer(), intensity: CGFloat = 0.6, tint: Color? = nil)
 
@@ -95,8 +91,7 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
 
     public var drivers: EffectDriver {
         switch self {
-        case .foil(_, let intensity, _, _, _, let orientation, let rate, _, _) where intensity > 0:
-            orientation.drivers.union(rate.isFinite && rate != 0 ? .clock : [])
+        case .foil(_, let intensity, _, _, _, let orientation, let rate, _, _) where intensity > 0: orientation.drivers.union(rate.isFinite && rate != 0 ? .clock : [])
         case .foil: []
         case .specularSweep(_, let progress, _, _, _): progress == nil ? .clock : []
         case .glitter(_, _, _, _, let orientation, _), .metallicCoat(_, _, _, _, _, _, let orientation), .pointGlare(_, let orientation, _, _): orientation.drivers
@@ -105,8 +100,7 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .foil(_, _, _, _, let tint, _, _, _, _), .glitter(_, _, let tint, _, _, _), .specularSweep(_, _, _, _, let tint), .pointGlare(_, _, _, let tint):
-            Set([tint].compactMap(\.self))
+        case .foil(_, _, _, _, let tint, _, _, _, _), .glitter(_, _, let tint, _, _, _), .specularSweep(_, _, _, _, let tint), .pointGlare(_, _, _, let tint): Set([tint].compactMap(\.self))
         case .metallicCoat(_, _, _, _, let tint, let specular, _): Set([tint, specular].compactMap(\.self))
         }
     }
@@ -150,9 +144,7 @@ public enum SurfaceFinishEffect: InlineSurfaceEffect {
             let colors = [uniforms.primary, uniforms.secondary].map { Shader.Argument.color(EffectContext.color(inLinearDisplayP3: $0)) }
             let data = withUnsafeBytes(of: uniforms) { bytes in unsafe Data(bytes) }
             let arguments: [Shader.Argument] = [.boundingRect, .data(data)] + colors + [.float(Float(kind.rawValue))] + binding.arguments + (binding.image.map { [$0] } ?? [])
-            var shader = Shader(function: function, arguments: arguments)
-            shader.dithersColor = direct?.traits.dithersColor ?? false
-            return .color(shader)
+            return .color(Shader(function: function, arguments: arguments))
         }
     }
 

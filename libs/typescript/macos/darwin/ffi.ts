@@ -3,6 +3,8 @@ import type { DynamicLibrary, FunctionSignature, WrappedFunctionFromSignature } 
 import { findPackageJSON } from 'node:module';
 import { constants, endianness } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
+import { execPath } from 'node:process';
+import { isSea } from 'node:sea';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
@@ -70,9 +72,9 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     make: Effect.gen(function* () {
         const ffi = yield* Effect.tryPromise({ try: () => import('node:ffi'), catch: (cause): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Ffi.key, method: 'make', pathOrDescriptor: 'node:ffi', cause }) });
         const images = yield* Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
+        const directory = isSea() ? join(dirname(execPath), '..', 'Frameworks') : UndefinedOr.map(findPackageJSON(import.meta.url), dirname);
         const opened = new Map<string, DynamicLibrary>();
-        const library = (image: string) =>
-            opened.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) ? installed : UndefinedOr.match(findPackageJSON(import.meta.url), { onUndefined: () => installed, onDefined: (manifest) => join(dirname(manifest), relative('@rpath', installed)) }))));
+        const library = (image: string) => opened.getOrInsertComputed(image, (installed) => images.use(new ffi.DynamicLibrary(isAbsolute(installed) || directory === undefined ? installed : join(directory, relative('@rpath', installed)))));
         const resolve = Function.memoize((definition: Definition) => library(definition.image).getFunction<FunctionSignature>(definition.symbol, definition));
         const functions = Struct.map(
             sdk.functions,

@@ -64,7 +64,11 @@ typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(TCCServiceIdentif
     switch (service) {
         TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME, )
     default:
+#ifdef __cplusplus
+        return nullptr;
+#else
         return NULL;
+#endif
     }
 #undef TCC_SERVICE_NAME
 }

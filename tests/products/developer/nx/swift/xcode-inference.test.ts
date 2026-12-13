@@ -5,7 +5,7 @@ import { run } from '@rasm/nx-swift/executors/run/executor';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/fixtures';
 
 const { it } = Workspace;
@@ -154,6 +154,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
     });
 
     it('folds extra test plans into configurations on test alongside sanitizer switches and excludes xctestplan files from build hashing', async ({ workspace }) => {
+        vi.stubEnv('XCODE_XCCONFIG_FILE', undefined);
         const scheme = 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme';
         const planned = Fixture.XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/u, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         Fixture.modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': Fixture.PLAN, 'Performance.xctestplan': Fixture.PLAN });

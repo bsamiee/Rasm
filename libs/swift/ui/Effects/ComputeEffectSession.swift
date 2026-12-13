@@ -28,16 +28,14 @@ public final class ComputeEffectSession: Sendable {
     }
 
     /// Creates or rejoins a named simulation scope relative to this session.
-    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession {
-        ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)])
-    }
+    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)]) }
 
     /// Releases the resources for this scope and all its descendants.
     public func reset() {
         storage.held.withLock { held in
-            switch scope.isEmpty {
-            case false: held.resources = held.resources.filter { slot, _ in !slot.scope.starts(with: scope) }
-            case true: held = (nil, 0, [:])
+            switch scope.first {
+            case nil: held = (nil, 0, [:])
+            case .some: held.resources = held.resources.filter { entry in !entry.key.scope.starts(with: scope) }
             }
         }
     }

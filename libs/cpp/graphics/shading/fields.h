@@ -285,7 +285,7 @@ static inline auto spot_threshold(const rasm_metal_spot_function_code spot, cons
     const float largest = metal::max(magnitude.x, magnitude.y);
     const float arm = 1.0F - metal::min(magnitude.x, magnitude.y);
     const auto quarter = [](const float rho, const float height) {
-        const auto chord = [rho](const float at) { return metal::sqrt(metal::max(rho - at, 0.0F) * (rho + at)); };
+        const auto chord = [rho](const float distance) { return metal::sqrt(metal::max(rho - distance, 0.0F) * (rho + distance)); };
         const float reach = metal::min(rho, 1.0F);
         const float knee = metal::min(chord(height), reach);
         const float2 low = float2(chord(knee), knee);
@@ -356,7 +356,6 @@ static inline auto sdf_continuous_squircle(const float2 point, const float2 half
     const float min_side = metal::max(metal::min(half_size.x, half_size.y), 0.0F);
     const float clamped = metal::clamp(radius, 0.0F, min_side * (1.0F / extent_scale));
     const float extent = clamped * extent_scale;
-    const float2 edges = metal::abs(point) - half_size;
     const float2 q = metal::abs(point) - (half_size - extent);
     const auto corner = [&] {
         const float far = metal::max(q.x, q.y);
@@ -364,7 +363,7 @@ static inline auto sdf_continuous_squircle(const float2 point, const float2 half
         const float sum = 1.0F + powered.x;
         return (far - extent * metal::fast::powr(sum, -1.0F / exponent)) * sum * metal::fast::rsqrt(1.0F + powered.y);
     };
-    return clamped > 1e-4F && metal::all(q > 0.0F) ? corner() : metal::length(metal::max(edges, 0.0F)) + metal::min(metal::max(edges.x, edges.y), 0.0F);
+    return clamped > 1e-4F && metal::all(q > 0.0F) ? corner() : rounded_box(point, half_size, 0.0F);
 }
 
 static inline auto sdf_shape_distance(const float2 local, const float2 half_size, const float4 radii, const bool continuous) -> float {

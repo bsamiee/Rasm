@@ -17,6 +17,7 @@
     },
   ],
   "files": [
+    { "path": "../../../../libs/typescript/macos/darwin/libDarwinExports.dylib", "target-membership": [ { "build-phase": "Atelier/copy/Embed Libraries", "code-sign-on-copy": true } ] },
     { "path": "../../../../.artifacts/swift/Atelier/AppIcon.icon", "target-membership": [ "Atelier/resources" ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/server", "target-membership": [ "Atelier/copy/Embed Server" ] },
     { "path": "../../../../.artifacts/vite/@rasm/atelier/tsc", "target-membership": [ { "build-phase": "Atelier/copy/Embed Server", "code-sign-on-copy": true } ] },
@@ -41,6 +42,11 @@
         "frameworks",
         "resources",
         {
+          "kind": "copy",
+          "name": "Embed Libraries",
+          "bundle-base-path": "contents-directory",
+          "relative-path": "Frameworks",
+        }, {
           "kind": "copy",
           "name": "Embed Server",
           "bundle-base-path": "contents-directory",
@@ -70,7 +76,7 @@
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/lib.d.ts",
           ],
           "shell": "/bin/sh",
-          "script": "ln -sfh ../Resources/lib.d.ts \"$SCRIPT_OUTPUT_FILE_0\"",
+          "script": "ln -sfn ../Resources/lib.d.ts \"$SCRIPT_OUTPUT_FILE_0\"",
         },
       ],
       "package-product-members": [

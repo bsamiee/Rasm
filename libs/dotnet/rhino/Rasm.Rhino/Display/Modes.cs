@@ -174,12 +174,17 @@ public static class DisplayModes {
         Guid id, DisplayModeDescription staged, ModeTable table, HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package, bool persistent) =>
         (from before in NativeKeys(staged)
          from written in StagedRows(staged, before, table, keys, package)
-         from identitySet in IO.lift(() => NativeMethods.rasm_rhino_document_display_mode_identity((void*)NonConstPointer(staged), id, persistent ? (byte)1 : (byte)0).ToFin(id, unit))
-         from added in IO.lift(() => Conversions.Required(Conversions.Present(DisplayModeDescription.AddDisplayMode(staged))))
-         from placed in (from matched in IO.lift(() => Fault.Unless(added == id, RhinoReason.Mismatched, (id, added)))
-                         from updated in IO.lift(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false))
+         from identitySet in IO.lift(() => {
+             rasm_rhino_status status = NativeMethods.rasm_rhino_document_display_mode_identity((void*)NonConstPointer(staged), id, persistent ? (byte)1 : (byte)0);
+             GC.KeepAlive(staged);
+             return status.ToFin(id, unit);
+         })
+         from registered in IO.lift(() => DisplayModeDescription.AddDisplayMode(staged))
+         from added in IO.lift(Conversions.Required(Conversions.Present(registered), subject: id))
+         from placed in (from matched in IO.lift(Fault.Unless(added == id, RhinoReason.Mismatched, (id, added)))
+                         from updated in Products.Accepted(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false))
                          from live in Keys(added)
-                         from verified in IO.lift(() => Fault.Unless(live == written, RhinoReason.Mismatched, id))
+                         from verified in IO.lift(Fault.Unless(live == written, RhinoReason.Mismatched, id))
                          select added)
              .Catch(error => Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(added))
                  .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Guid>(error))

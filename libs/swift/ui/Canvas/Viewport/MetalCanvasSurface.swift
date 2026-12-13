@@ -67,11 +67,10 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
 
     /// Supply a revision for captured resources outside `content`. Change it when they require a full frame.
     public init(
-        viewport: Binding<CanvasViewport>, content: Content = EmptySurfaceState(), revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays,
-        configuration: MetalSurfaceConfiguration? = nil, bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true,
-        worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil }, onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil,
-        @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(MetalPipelineError) -> [Pass],
-        @ContentBuilder overlay: @escaping (CanvasPresentation<Content>) -> Overlay = { _ in EmptyView() }
+        viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
+        bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },
+        onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(MetalPipelineError) -> [Pass],
+        @ContentBuilder overlay: @escaping (CanvasPresentation<Content>) -> Overlay
     ) {
         _viewport = viewport
         self.content = content
@@ -90,10 +89,30 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
         self.overlay = overlay
     }
 
+    public init(
+        viewport: Binding<CanvasViewport>, content: Content, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil,
+        bundle: Bundle? = nil, contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, worldDamage: @escaping @Sendable (_ previous: Content, _ current: Content) -> CGRect? = { _, _ in nil },
+        onSelection: ((CGPoint, CanvasPresentation<Content>) -> Void)? = nil, @PassBuilder passes: @escaping @Sendable (CanvasFrame<Content>) throws(MetalPipelineError) -> [Pass]
+    ) where Overlay == EmptyView {
+        self.init(
+            viewport: viewport, content: content, revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds, isNavigationEnabled: isNavigationEnabled,
+            worldDamage: worldDamage, onSelection: onSelection, passes: passes, overlay: { _ in EmptyView() })
+    }
+
+    public init(
+        viewport: Binding<CanvasViewport>, revision: UInt64? = nil, mode: MetalCanvasScheduling = .synchronizedWithOverlays, configuration: MetalSurfaceConfiguration? = nil, bundle: Bundle? = nil,
+        contentBounds: CGRect? = nil, isNavigationEnabled: Bool = true, onSelection: ((CGPoint, CanvasPresentation<EmptySurfaceState>) -> Void)? = nil,
+        @PassBuilder passes: @escaping @Sendable (CanvasFrame<EmptySurfaceState>) throws(MetalPipelineError) -> [Pass],
+        @ContentBuilder overlay: @escaping (CanvasPresentation<EmptySurfaceState>) -> Overlay = { _ in EmptyView() }
+    ) where Content == EmptySurfaceState {
+        self.init(
+            viewport: viewport, content: EmptySurfaceState(), revision: revision, mode: mode, configuration: configuration, bundle: bundle, contentBounds: contentBounds,
+            isNavigationEnabled: isNavigationEnabled, onSelection: onSelection, passes: passes, overlay: overlay)
+    }
+
     public var body: some View {
         let (passes, worldDamage, displayed) = (passes, worldDamage, presented)
-        let build: @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(MetalPipelineError) -> [Pass] = {
-            frame, requested, context, budget throws(MetalPipelineError) in
+        let build: @Sendable (Frame, CanvasPresentation<Content>, EffectContext, EffectBudget) throws(MetalPipelineError) -> [Pass] = { frame, requested, context, budget throws(MetalPipelineError) in
             let viewport = requested.viewport
             let size = viewport.viewportSize
             let scale = viewport.backingScale
@@ -102,7 +121,8 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
             let expected = CGSize(width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
             return switch drawableSize {
             case expected where expected.isPositiveFinite:
-                try passes(CanvasFrame(frame: frame, viewport: viewport, content: requested.content, damage: requested.damage(from: displayed, comparing: worldDamage), context: context, budget: budget))
+                try passes(
+                    CanvasFrame(frame: frame, viewport: viewport, content: requested.content, damage: requested.damage(from: displayed, comparing: worldDamage), context: context, budget: budget))
             default: throw MetalPipelineError(subject: "MetalCanvasSurface", reason: .cancelled)
             }
         }
@@ -114,11 +134,9 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
                 let scheduling: MetalSurfaceScheduling<CanvasPresentation<Content>> =
                     switch mode {
                     case .synchronizedWithOverlays: .onDemandPasses(state: requested, bundle: bundle, revision: requested.revision, passes: build)
-                    case .dedicatedRenderThread(let stackSize):
-                        .dedicatedPasses(stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, passes: build)
+                    case .dedicatedRenderThread(let stackSize): .dedicatedPasses(stackSize: stackSize ?? MetalSurfaceRenderThread.defaultStackSize, state: requested, bundle: bundle, passes: build)
                     }
-                MetalSurface(scheduling: scheduling, configuration: configuration) { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }
-                    .allowsHitTesting(false)
+                MetalSurface(scheduling: scheduling, configuration: configuration) { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }.allowsHitTesting(false)
             }, content: { _ in displayed.map(overlay) })
     }
 }

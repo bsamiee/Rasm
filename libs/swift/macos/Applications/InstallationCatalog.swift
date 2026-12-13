@@ -101,7 +101,7 @@ extension Installation {
         defer { query.enableUpdates() }
         return (0..<query.resultCount).map { index in
             switch query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String {
-            case let path?: .success(URL(filePath: path, directoryHint: .isDirectory))
+            case let path?: return .success(URL(filePath: path, directoryHint: .isDirectory))
             case nil:
                 let name = query.value(ofAttribute: NSMetadataItemDisplayNameKey, forResultAt: index) as? String
                 return .failure(.init(subject: name.map { "Spotlight path of \($0)" } ?? "Spotlight item path", reason: .absent))
@@ -114,15 +114,16 @@ extension Installation {
             let keys: [URLResourceKey] = [.contentTypeKey]
             switch FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]) {
             case let entries?:
-                return entries.compactMap { entry in
-                    (entry as? URL).flatMap { candidate in
-                        switch Result(catching: { try candidate.resourceValues(forKeys: Set(keys)).contentType }) {
-                        case .success(let type) where type?.conforms(to: .applicationBundle) == true: .success(candidate)
-                        case .success: nil
-                        case .failure(let error): .failure(ApplicationError(subject: candidate.path(percentEncoded: false), classifying: error))
+                return Array(
+                    entries.lazy.prefix { _ in !Task.isCancelled }.compactMap { entry -> Result<URL, ApplicationError>? in
+                        (entry as? URL).flatMap { candidate in
+                            switch Result(catching: { try candidate.resourceValues(forKeys: Set(keys)).contentType }) {
+                            case .success(let type) where type?.conforms(to: .applicationBundle) == true: .success(candidate)
+                            case .success: nil
+                            case .failure(let error): .failure(ApplicationError(subject: candidate.path(percentEncoded: false), classifying: error))
+                            }
                         }
-                    }
-                }
+                    })
             case nil: return [.failure(.init(subject: root.path(percentEncoded: false), reason: .refused))]
             }
         }

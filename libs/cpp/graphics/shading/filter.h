@@ -38,8 +38,8 @@ template <typename Tap, typename Weight>
     const auto l = at(0.0F, 2.0F);
     const auto m = at(2.0F, 2.0F);
     const auto group = [&](const metal::float2x4 sum, const float weight) { return sum * (weight * response(blur_average(sum))); };
-    return blur_average(group(at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F), 0.5F) + group(a + b + f + g, 0.125F) + group(b + c + g + h, 0.125F) + group(f + g + k + l, 0.125F)
-                        + group(g + h + l + m, 0.125F));
+    const auto center = at(-1.0F, -1.0F) + at(1.0F, -1.0F) + at(-1.0F, 1.0F) + at(1.0F, 1.0F);
+    return blur_average(group(center, 0.5F) + group(a + b + f + g, 0.125F) + group(b + c + g + h, 0.125F) + group(f + g + k + l, 0.125F) + group(g + h + l + m, 0.125F));
 }
 
 template <bool Upsample, typename Tap>

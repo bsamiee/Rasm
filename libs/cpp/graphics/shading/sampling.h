@@ -53,10 +53,7 @@ static inline auto wrapped_index(const rasm_metal_wrap_mode_code wrap, const int
         const int positive = metal::select(remainder, remainder + period, remainder < 0);
         return mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return uint(index) < uint(extent)                              ? index
-           : wrap == rasm_metal_wrap_mode_code_black               ? -1
-           : wrap == rasm_metal_wrap_mode_code_periodic || mirror ? cycled()
-                                                                    : metal::clamp(index, 0, extent - 1);
+    return uint(index) < uint(extent) ? index : wrap == rasm_metal_wrap_mode_code_black ? -1 : wrap == rasm_metal_wrap_mode_code_periodic || mirror ? cycled() : metal::clamp(index, 0, extent - 1);
 }
 
 template <typename Texture>
@@ -92,7 +89,7 @@ static inline auto bilinear(const Texture texture, const float2 point, const ras
 template <typename Texture>
 static inline auto sampled(
     const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
-    const int2 size = int2(texture.get_width(), texture.get_height());
+    const int2 size = int2(uint2(texture.get_width(), texture.get_height()));
     const float support = float(reach);
     const auto confined = [pad = support + 1.0F](const rasm_metal_wrap_mode_code wrap, const float at, const float extent) {
         const float period = wrap == rasm_metal_wrap_mode_code_mirror ? 2.0F * extent : extent;

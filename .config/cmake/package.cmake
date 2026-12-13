@@ -161,10 +161,7 @@ function(set_member_options)
             foreach(map IN LISTS maps)
                 cmake_path(GET map PARENT_PATH directory)
                 cmake_path(RELATIVE_PATH directory BASE_DIRECTORY "${base}" OUTPUT_VARIABLE relative)
-                target_include_directories(
-                    ${target}
-                    INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:$<BUILD_INTERFACE:${directory}>$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${relative}>>"
-                )
+                target_include_directories(${target} INTERFACE "$<$<COMPILE_LANGUAGE:Swift>:$<BUILD_INTERFACE:${directory}>$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${relative}>>")
             endforeach()
         endif()
         set(files "")
@@ -254,10 +251,16 @@ function(set_member_options)
             list(TRANSFORM package_dependencies REPLACE "^(.+)$" "find_dependency(\\1 CONFIG)")
             list(JOIN package_dependencies "\n" requires)
             set(config_file "${CMAKE_CURRENT_BINARY_DIR}/${config}.cmake")
-            file(CONFIGURE OUTPUT "${config_file}" CONTENT [=[include(CMakeFindDependencyMacro)
+            file(
+                CONFIGURE
+                OUTPUT "${config_file}"
+                CONTENT
+                    [=[include(CMakeFindDependencyMacro)
 @requires@
 include("${CMAKE_CURRENT_LIST_DIR}/@targets@")
-]=] @ONLY)
+]=]
+                @ONLY
+            )
             install(FILES "${config_file}" DESTINATION "${destination}" COMPONENT Development)
         endif()
         set(version_file "${CMAKE_CURRENT_BINARY_DIR}/${config}Version.cmake")

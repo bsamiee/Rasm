@@ -8,21 +8,16 @@ namespace Rasm.Rhino.Viewport;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-/// <summary>Geometry to draw with a caller-supplied, nonzero pixel ID.</summary>
 public readonly record struct DepthObject(uint Id, GeometryBase Geometry);
 
-/// <summary>Offscreen geometry and projection. Supports meshes, Breps, extrusions, surfaces, SubDs, curves, points, and point clouds.</summary>
 public sealed record DepthScene(ViewportInfo Projection, Seq<DepthObject> Objects) {
-    /// <summary>Clipping planes whose normals point into the visible region.</summary>
     public Seq<Plane> InwardClippingPlanes { get; init; }
 }
 
-/// <summary>Camera-space depths in model units and object IDs, with row zero at the top. A missed pixel has ID zero and positive-infinite depth.</summary>
 public sealed record DepthImage(ReadOnlyMemory2D<double> Depth, ReadOnlyMemory2D<uint> Ids) {
 
     // --- [RENDERING]
 
-    /// <summary>Snapshots the supplied geometry on Rhino's UI thread, then rasterizes independent image bands.</summary>
     [SupportedOSPlatform("macos")]
     public static IO<DepthImage> Render(DepthScene scene, Size extent, int? workers = null) =>
         (from valid in IO.lift(() => Fault.Unless(extent is { Width: > 0, Height: > 0 }

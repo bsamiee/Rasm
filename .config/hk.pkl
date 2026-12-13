@@ -23,8 +23,9 @@ recheck_after_fix = true
 steps {
   local nativeExtensionsConfig = ".config/c-family.json"
   local nativeExtensions =
-    (new json.Parser {}.parse(read("../\(nativeExtensionsConfig)").text) as Listing<String>)
-      .join(",")
+    (new json.Parser {}.parse(read("../\(nativeExtensionsConfig)").text) as Listing<String>).join(
+      ",",
+    )
 
   // --- [CROSS_PLATFORM]
 
@@ -213,7 +214,8 @@ steps {
     recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
     local gersemi =
       #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
-        + " " + definitions.join(" ")
+        + " "
+        + definitions.join(" ")
     check = new CommandSpec {
       command = "\(gersemi) --check --diff {{files}}"
       effect = "read"
@@ -299,7 +301,14 @@ steps {
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
   ["prose"] {
-    local prose = List("uv", "run", "--locked", "--script", "plugins/shared/writing/skills/prose/scripts/prose.py")
+    local prose =
+      List(
+        "uv",
+        "run",
+        "--locked",
+        "--script",
+        "plugins/shared/writing/skills/prose/scripts/prose.py",
+      )
     exclude = "docs/research/**"
     depends = "oxfmt"
     check = new CommandSpec {
@@ -432,15 +441,14 @@ steps {
   when (platform.current.operatingSystem.name == "macOS") {
     ["metal"] = new DependencyCheck {
       local tool = "products/developer/nx/swift/metal.ts"
-      local settings = ".config/xcode/xcode.xcconfig"
-      local triggers = List(".config/hk.pkl", "nx.json", "Package.swift")
+      local manifest = "Package.swift"
+      local triggers = List(".config/hk.pkl", "nx.json")
       dependency_sources = swift.metalChecks.toList()
       local headers = swift.metalHeaders.toList() + swift.metalCheckHeaders.toList()
-      glob =
-        dependency_sources + headers
-          + swift.metalIncludes.toList().map((dir) -> "\(dir)/metal.rsp")
-          + List(tool, swift.metalConfig, settings) + triggers
-      stdin = "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
+      // A quoted compiler input may have any filename. Each Metal group filters these paths.
+      glob = "**/*"
+      stdin =
+        "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
       check = new CommandSpec {
         command = new Command {
           argv =
@@ -448,7 +456,7 @@ steps {
               "node",
               tool,
               "--config=\(swift.metalConfig)",
-              "--settings=\(settings)",
+              "--manifest=\(manifest)",
             )
               + triggers.map((path) -> "--trigger=\(path)")
               + swift.metalIncludes.toList().map((dir) -> "--include=\(dir)")

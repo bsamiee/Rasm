@@ -104,7 +104,6 @@ internal sealed class PointSpaceMorph(Func<Point3d, rasm_rhino_morph_settings?, 
 
     internal static Fin<T> WithSettings<T>(SpaceMorph morph, rasm_rhino_morph_settings settings, Func<PointSpaceMorph, Fin<T>> apply) =>
         WithSettings(morph, settings, () => {
-            // RhinoCommon calls MorphPoint from unmanaged code. Keep exceptions inside the callback.
             return apply(new PointSpaceMorph(point => morph is PointSpaceMorph managed ? managed.Map(point, settings) : morph.MorphPoint(point)) {
                 Tolerance = settings.tolerance,
                 PreserveStructure = settings.preserve_structure,
@@ -137,7 +136,7 @@ public enum ObjectMorphMode { Deform = 0, Rigid = 1 }
 
 public static class ObjectMorphs {
     public static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace) =>
-        Apply(doc, id, morph, mode, replace, null);
+        Apply(doc, id, morph, mode, replace, settings: null);
 
     internal static IO<Guid> Apply(RhinoDoc doc, Guid id, SpaceMorph morph, ObjectMorphMode mode, bool replace, rasm_rhino_morph_settings? settings) =>
         (from valid in IO.lift(() => Fault.Unless(Enum.IsDefined(mode), RhinoReason.Invalid, mode))
@@ -171,37 +170,44 @@ public static class ObjectMorphs {
         from original in IO.lift(() => Editable(doc, id))
         let serial = original.RuntimeSerialNumber
         from result in mode is ObjectMorphMode.Rigid || original is InstanceObject
-            ? from frame in IO.lift(() => original.ObjectFrame(RhinoObject.ObjectFrameFlags.ReturnUnset) is { IsValid: true } at
-                ? at
-                : new Plane(original.Geometry.GetBoundingBox(accurate: false).Center, Vector3d.ZAxis))
-              from transform in IO.lift(() => PointSpaceMorph.WithSettings(morph, settings, configured => {
-                  Plane moved = frame;
-                  return configured.Apply(() => configured.Morph(ref moved), id)
-                      .Bind(_ => Fault.Unless(moved.IsValid, RhinoReason.Invalid, id))
-                      .Map(_ => Transform.PlaneToPlane(frame, moved));
-              }))
-              from moved in IO.lift(env => {
-                  env.Token.ThrowIfCancellationRequested();
-                  return Editable(doc, id, serial).Bind(current => Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace))));
-              })
-              select moved
-            : (from copy in use(Products.Of(original.DuplicateGeometry))
-               from staged in copy is Extrusion extrusion
-                   ? from brep in use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)))
-                     from copied in IO.lift(() => UserData.Copy(extrusion, brep))
-                     select brep
-                   : IO.pure(copy)
-               let options = settings with { preserve_structure = settings.preserve_structure && copy is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
-               from morphed in IO.lift(() => PointSpaceMorph.WithSettings(morph, options, configured => configured.Apply(() => configured.Morph(staged), id)))
-               from valid in Products.Of(() => staged)
-               from written in IO.lift(env => {
-                   env.Token.ThrowIfCancellationRequested();
-                   return Editable(doc, id, serial).Bind(current => replace
-                       ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
-                       : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes))));
-               })
-               select written).Bracket()
+            ? Rigid(original, morph, settings).Bind(transform => Write(doc, id, serial, current =>
+                Conversions.Required(Conversions.Present(doc.Objects.Transform(current, transform, replace)), subject: id)))
+            : Deformed(original, morph, settings).Bind(valid => Write(doc, id, serial, current => replace
+                ? Fault.Unless(doc.Objects.Replace(id, valid, ignoreModes: false), RhinoReason.Declined, id).Map(_ => id)
+                : Conversions.Required(Conversions.Present(doc.Objects.Add(valid, current.Attributes)), subject: id))).Bracket()
         select result;
+
+    private static IO<Transform> Rigid(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings) =>
+        IO.lift<Transform>(() => {
+            Guid id = original.Id;
+            Plane frame = original.ObjectFrame(RhinoObject.ObjectFrameFlags.ReturnUnset) is { IsValid: true } existing
+                ? existing
+                : new Plane(original.Geometry.GetBoundingBox(accurate: false).Center, Vector3d.ZAxis);
+            return PointSpaceMorph.WithSettings(morph, settings, configured => {
+                Plane moved = frame;
+                return from morphed in configured.Apply(() => configured.Morph(ref moved), id)
+                       from valid in Fault.Unless(moved.IsValid, RhinoReason.Invalid, id)
+                       select Transform.PlaneToPlane(frame, moved);
+            });
+        });
+
+    private static IO<GeometryBase> Deformed(RhinoObject original, SpaceMorph morph, rasm_rhino_morph_settings settings) =>
+        from copy in use(Products.Of(original.DuplicateGeometry))
+        from staged in copy is Extrusion extrusion
+            ? from brep in use(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false)))
+              from copied in IO.lift(() => UserData.Copy(extrusion, brep))
+              select brep
+            : IO.pure(copy)
+        let options = settings with { preserve_structure = settings.preserve_structure && copy is not Extrusion && staged is not Brep { Faces.Count: > 1 } }
+        from morphed in IO.lift(Fin<Unit> () => PointSpaceMorph.WithSettings(morph, options, configured => configured.Apply(() => configured.Morph(staged), original.Id)))
+        from valid in Products.Of(() => staged)
+        select valid;
+
+    private static IO<Guid> Write(RhinoDoc doc, Guid id, uint serial, Func<RhinoObject, Fin<Guid>> write) =>
+        IO.lift<Guid>(env => {
+            env.Token.ThrowIfCancellationRequested();
+            return Editable(doc, id, serial).Bind(write);
+        });
 
     private static Fin<RhinoObject> Editable(RhinoDoc doc, Guid id, Option<uint> serial = default) =>
         from found in Conversions.Required(doc.Objects.FindId(id))

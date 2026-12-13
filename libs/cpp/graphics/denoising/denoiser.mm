@@ -236,12 +236,8 @@ auto build_filter(rasm_metal_denoiser& denoiser, const Denoise_request& request)
             return check_device(device);
         })
         .and_then([&] {
-            // A new OIDN filter waits for earlier work during its first commit.
-            // Retire that work here so sync reports its error independently of this request.
             auto previous = denoiser.submitted ? wait_for_filter(denoiser) : std::expected<void, Failure>{};
-            denoiser.deferred_failure = std::move(denoiser.deferred_failure).or_else([&]() -> std::optional<Failure> {
-                return previous ? std::nullopt : std::optional{std::move(previous).error()};
-            });
+            denoiser.deferred_failure = std::move(denoiser.deferred_failure).or_else([&] -> std::optional<Failure> { return previous ? std::nullopt : std::optional{std::move(previous).error()}; });
             filter.commit();
             return check_device(device);
         })

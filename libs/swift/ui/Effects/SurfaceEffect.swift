@@ -87,13 +87,11 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
 
     public var drivers: EffectDriver { drivers(reducesTransparency: false) }
-    public var authoredColors: Set<Color> { Set(entries.lazy.flatMap { $0.effect.authoredColors }) }
+    public var authoredColors: Set<Color> { Set(entries.lazy.flatMap(\.effect.authoredColors)) }
 
-    public var degradesOnReduceTransparency: Bool { entries.contains { $0.effect.degradesOnReduceTransparency } }
+    public var degradesOnReduceTransparency: Bool { entries.contains(where: \.effect.degradesOnReduceTransparency) }
 
-    internal func drivers(reducesTransparency: Bool) -> EffectDriver {
-        EffectDriver(entries.lazy.map(\.effect).filter { !reducesTransparency || !$0.degradesOnReduceTransparency }.map(\.drivers))
-    }
+    internal func drivers(reducesTransparency: Bool) -> EffectDriver { EffectDriver(entries.lazy.map(\.effect).filter { !reducesTransparency || !$0.degradesOnReduceTransparency }.map(\.drivers)) }
 
     internal func animationWindows(in size: CGSize, budget: EffectBudget, reducesTransparency: Bool) -> [Range<Double>]? {
         let animated = entries.compactMap { entry -> (any SurfaceEffect)? in
@@ -106,8 +104,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
         budget.permitsShaders
-            ? Array(entries.lazy.map(\.effect).filter { !context.reduceTransparency || !$0.degradesOnReduceTransparency }.flatMap { $0.passes(context: context, budget: budget) })
-            : []
+            ? Array(entries.lazy.map(\.effect).filter { !context.reduceTransparency || !$0.degradesOnReduceTransparency }.flatMap { $0.passes(context: context, budget: budget) }) : []
     }
 
     internal func resolvedPasses(context: EffectContext, budget: EffectBudget) -> [ResolvedEffectPass] {
@@ -276,8 +273,9 @@ struct EffectPassModifier: ViewModifier {
         }
         return ZStack {
             ForEach(layers, id: \.id) { layer in
-                ProceduralSurface(configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode)
-                    .renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? 1 : 0)
+                ProceduralSurface(configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode).renderActivity(
+                    layer.enabled ? .active : .paused
+                ).opacity(layer.enabled ? 1 : 0)
             }
         }
     }

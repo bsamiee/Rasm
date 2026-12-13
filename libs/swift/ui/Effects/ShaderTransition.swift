@@ -21,8 +21,7 @@ public struct ShaderTransition: Transition, Equatable, Sendable {
     }
 
     public enum Kind: Equatable, Sendable {
-        case liquidWipe(
-            edge: Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0))
+        case liquidWipe(edge: Edge = .leading, amplitude: CGFloat = 0.06, refraction: CGFloat = 8, feather: WipeWidth = .fraction(0.04), meniscus: WipeWidth = .fraction(1.0 / 24.0))
         case genie(targetX: CGFloat = 0.5)
         case crosswarp
         case swirl(radius: CGFloat = 0.75)

@@ -26,7 +26,7 @@ const clean = executor(
     Schema.Struct({
         commands: executor.defaulted(Schema.Array(executor.Command.Entry), [], 'Commands run in order up to the first failure before any removal, each accepting an argv list or an object with per-command cwd and env'),
         cwd: executor.defaulted(Schema.String, '.', 'Default folder commands run in, relative to the workspace root'),
-        folders: executor.defaulted(Schema.Array(FolderEntry), [], 'Folders emptied except for the entry holding Nx workspace data, each directory relative to its variable or, when unset, the fallback under the user home directory'),
+        folders: executor.defaulted(Schema.Array(FolderEntry), [], 'Folders emptied while preserving Nx workspace data and other project roots, each directory relative to its variable or, when unset, the fallback under the user home directory'),
         patterns: executor.defaulted(Schema.Array(Schema.String), [], 'Globs removed beside declared target outputs, relative to the workspace root'),
         cache: executor.defaulted(Schema.Boolean, false, 'Includes cacheCommands, cacheFolders, and cachePatterns when true'),
         cacheCommands: executor.defaulted(Schema.Array(executor.Command.Entry), [], 'Additional commands run when cache is true'),
@@ -71,9 +71,15 @@ const clean = executor(
                 ),
             ),
         );
-        const workspaceData = NxWorkspace.dataDirectory(root);
+        const owned = new Set([
+            NxWorkspace.dataDirectory(root),
+            ...Record.values(projectGraph.nodes)
+                .filter(({ name }) => name !== project.name)
+                .map(({ data }) => path.resolve(root, data.root)),
+        ]);
+        const ownedAncestors = new Set(Array.fromIterable(owned).flatMap(NxWorkspace.ancestorsOrSelf));
         const [emptied, unread] = yield* Effect.partition(Array.dedupe(Array.getSomes(named)), (folder) => fs.glob(PathFilter.select('*', { dot: true }), { root: folder }).pipe(Effect.map(Array.map((entry) => path.join(folder, entry)))), { concurrency: 'unbounded' });
-        const cached = emptied.flat().filter((entry) => Option.isNone(path.resolveWithin(entry, path.relative(entry, workspaceData))));
+        const cached = emptied.flat().filter((entry) => !ownedAncestors.has(entry) && NxWorkspace.ancestors(entry).every((ancestor) => !owned.has(ancestor)));
         const [, unremoved] = yield* Effect.partition([...removed, ...cached], (at) => (dryRun ? Console.log(`would remove: ${at}`) : Effect.andThen(fs.remove(path.resolve(root, at), { recursive: true, force: true }), Console.log(`removed: ${at}`))), { concurrency: 'unbounded' });
         const projectDir = path.resolve(root, project.data.root);
         const parents = dryRun

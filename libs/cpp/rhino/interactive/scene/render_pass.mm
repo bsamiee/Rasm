@@ -187,6 +187,7 @@ auto draw_offscreen_cell(CRhinoDisplayPipeline& host, ON_Viewport projection, co
         engine.FlushAll();
         const auto before = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
         const auto enclosing = frame_serial(host);
+        // The SDK advances the shared serial when this detached pass draws inside the host frame.
         const boost::scope::scope_exit preserve_frame{[&host, before, enclosing] noexcept {
             const auto after = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
             composed_frame = after != before ? std::optional{Cell_frame{.pipeline = host.RuntimeSerialNumber(), .detached = after, .host = enclosing}} : composed_frame;
@@ -235,9 +236,7 @@ public:
             flush();
             return result;
         };
-        return std::ranges::empty(members) ? std::expected<void, Refusal>{}
-               : pass_ == Pass::cell       ? draw_cells(members, *selection.port)
-                                           : with_depth(pipeline, pass_, draw_on_host);
+        return std::ranges::empty(members) ? std::expected<void, Refusal>{} : pass_ == Pass::cell ? draw_cells(members, *selection.port) : with_depth(pipeline, pass_, draw_on_host);
     }
 
 private:
@@ -384,13 +383,6 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto frame_serial(const CRhinoDisplayPipeline& pipeline) -> unsigned int {
-    const auto serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-    return composed_frame && composed_frame->detached == serial && composed_frame->pipeline == pipeline.RuntimeSerialNumber() ? composed_frame->host : serial;
-}
-
-// --- [SELECTION]
-
 auto selects(Depth depth, double occluded_opacity) noexcept -> bool {
     switch (depth) {
     case Depth::every:
@@ -406,6 +398,11 @@ auto selects(Depth depth, double occluded_opacity) noexcept -> bool {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto frame_serial(const CRhinoDisplayPipeline& pipeline) -> unsigned int {
+    const auto serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
+    return composed_frame && composed_frame->detached == serial && composed_frame->pipeline == pipeline.RuntimeSerialNumber() ? composed_frame->host : serial;
+}
 
 auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rasm_rhino_range {
     return selection.parts.value_or(rasm_rhino_range{.first = 0U, .count = static_cast<std::uint32_t>(list.rows->parts.size())});

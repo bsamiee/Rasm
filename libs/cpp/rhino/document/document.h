@@ -77,6 +77,12 @@ typedef struct rasm_rhino_document_write {
     uint8_t reserved;
 } rasm_rhino_document_write;
 
+typedef struct rasm_rhino_document_written {
+    rasm_rhino_document_write facts;
+    uint8_t accepted;
+    uint8_t reserved[3];
+} rasm_rhino_document_written;
+
 typedef struct rasm_rhino_layer_look {
     rasm_rhino_color color;
     int32_t linetype_index;
@@ -214,6 +220,8 @@ typedef struct rasm_rhino_undo_cull {
     rasm_rhino_session* session, const rasm_rhino_pick_filter* description, rasm_rhino_pick_filter_callbacks callbacks, rasm_rhino_handle* filter);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_write_read(uint32_t document, void* path, void* reason, rasm_rhino_document_write* write);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_file_write(uint32_t document, const void* target, const void* options, void* path, void* reason, rasm_rhino_document_written* result);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_linked_layers_read(uint32_t document,
     rasm_rhino_uuid definition,

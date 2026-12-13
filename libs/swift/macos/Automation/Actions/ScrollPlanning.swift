@@ -85,7 +85,7 @@ extension ActionStep {
         let process = session.instance.process.pid
         return switch action {
         case .input(.wheel(let distance, let unit), let path, .none, _, _, _, _, _):
-            try await session.perform(on: path.first?[case: \.element]) {
+            try await session.perform(on: path.first?.binding) {
                 aimed throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?) in
                 let scrolling = unit == .line && mode == .writing ? .reading : mode
                 let reached = try path.first?[case: \.point].flatMap { sample throws(AutomationError) in

@@ -277,13 +277,15 @@ extension InterfaceQuery {
             case (let refusal?, _): .refused(code: refusal.rawValue)
             }
         let batch = element.attributeBatch(withheld == nil ? asked : asked.filter(metadata.contains))
-        let incomplete = withheld != nil && filters.contains { key in !metadata.contains(key) } || batch.slots.contains { slot in
-            switch (filters.contains(slot.attribute), slot.observation) {
-            case (true, .unanswered), (true, .malformed): true
-            case (true, .refused(let answer)): answer != .noValue && answer != .attributeUnsupported
-            case (_, _): false
+        let incomplete =
+            withheld != nil && filters.contains { key in !metadata.contains(key) }
+            || batch.slots.contains { slot in
+                switch (filters.contains(slot.attribute), slot.observation) {
+                case (true, .unanswered), (true, .malformed): true
+                case (true, .refused(let answer)): answer != .noValue && answer != .attributeUnsupported
+                case (_, _): false
+                }
             }
-        }
         let values = batch.values
         let matched =
             (criteria.role.map { role in values[.role]?.text == role.rawValue } ?? true) && (criteria.identifier.map { identifier in values[.identifier]?.text == identifier } ?? true)
@@ -480,11 +482,11 @@ extension ApplicationSession {
 
     func bind(_ element: AXUIElement) -> ElementReference? { (policy.handleLimit > 0 ? ScopedQueryElement(element, in: instance.process) : nil).map(bind) }
 
-    private func bind(_ target: ScopedQueryElement) -> ElementReference {
-        ElementReference(session: referenceScope, slot: handleStore.bind(target, limiting: policy.handleLimit))
-    }
+    private func bind(_ target: ScopedQueryElement) -> ElementReference { ElementReference(session: referenceScope, slot: handleStore.bind(target, limiting: policy.handleLimit)) }
 
     func element(_ reference: ElementReference) throws(AutomationError) -> AXUIElement { try scopedElement(reference).element }
+
+    func validate(_ targets: [ElementReference]) throws(AutomationError) { _ = try targets.map { target throws(AutomationError) in try scopedElement(target) } }
 
     func scopedElement(_ reference: ElementReference) throws(AutomationError) -> ScopedQueryElement {
         switch reference.session == referenceScope ? handleStore.target(in: reference.slot, ownedBy: instance.process) : nil {

@@ -513,7 +513,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             SelectableList(
                 matches ?? items, selection: .activation(selected: selected), selectionKey: \.id, children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
                 isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) },
-                onSelectAll: selection.allowsMultiple ? { selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil
+                onSelectAll: selection.allowsMultiple ? { @MainActor @Sendable in selection.applyBulkSelection(in: bulkOptionIDs(matching: matching(query.wrappedValue)), selectOnly: true) } : nil
             ) { item, selected, highlighted in
                 CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted) {
                     HStack(spacing: theme.spacing.xs) {

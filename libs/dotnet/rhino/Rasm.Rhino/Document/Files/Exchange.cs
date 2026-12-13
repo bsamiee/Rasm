@@ -136,13 +136,15 @@ public static class Exchange {
         }));
 
     public static IO<Option<DocumentSave>> WriteFile(RhinoDoc doc, OutputPath path, Action<FileWriteOptions> options) =>
-        Written(doc, path, fileOptions => IO.lift(() => options(fileOptions)) >> ObservedWrite(doc, path, () => doc.WriteFile(path, fileOptions)));
+        Written(doc, path, fileOptions => IO.lift(() => options(fileOptions)) >> WriteFile(doc, path, fileOptions));
 
     public static IO<Option<string>> Save(RhinoDoc doc) =>
         IO.lift(() => doc.Modified || doc.IsHeadless).Bind(pending => pending
             ? from titled in IO.lift(() => Conversions.Required(Conversions.Present(doc.Path)))
-              from writable in IO.lift(Writable(doc, titled))
-              from saved in ObservedWrite(doc, titled, doc.Save)
+              from saved in Written(doc, titled, fileOptions => IO.lift(() => {
+                  fileOptions.UpdateDocumentPath = true;
+                  fileOptions.WriteSelectedObjectsOnly = false;
+              }) >> WriteFile(doc, titled, fileOptions))
               select Some(titled)
             : IO.pure(Option<string>.None));
 
@@ -151,8 +153,13 @@ public static class Exchange {
     private static IO<Committed<Unit>> Recorded(RhinoDoc doc, InputPath path, RedrawPolicy redraw, IO<Unit> read) =>
         Commits.Commit(doc, Path.GetFileName(path), redraw, read);
 
-    private static IO<T> Written<T>(RhinoDoc doc, OutputPath path, Func<FileWriteOptions, IO<T>> write) =>
+    private static IO<T> Written<T>(RhinoDoc doc, string path, Func<FileWriteOptions, IO<T>> write) =>
         IO.lift(() => Writable(doc, path)) >> use(static () => new FileWriteOptions { SuppressAllInput = true, SuppressDialogBoxes = true }).Bind(write).Bracket();
+
+    private static IO<Option<DocumentSave>> WriteFile(RhinoDoc doc, string path, FileWriteOptions options) =>
+        IO.lift(() => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
+            ? Documents.RunWrite(doc, path, options).Bind(result => WriteOutcome(path, result.Accepted, Some(result.Facts)))
+            : ObservedWrite(doc, path, () => doc.WriteFile(path, options))).Flatten();
 
     private static IO<Option<DocumentSave>> ObservedWrite(RhinoDoc doc, string path, Func<bool> write) =>
         (from destination in IO.lift(() => Path.GetFullPath(path))
@@ -163,11 +170,13 @@ public static class Exchange {
                      && string.Equals(Path.GetFullPath(file), destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)), save))
              .Attach(save => IO.lift(() => captured.Swap(_ => Some(save))).Map(unit))
          from accepted in IO.lift(write)
-         let facts = captured.Value
-         from status in accepted && !facts.Exists(static save => save.State == Some(WriteState.Failed))
-             ? IO.pure(facts)
-             : IO.fail<Option<DocumentSave>>(new WriteRefused(path, facts))
+         from status in WriteOutcome(path, accepted, captured.Value)
          select status).Bracket().OnUiThread();
+
+    private static IO<Option<DocumentSave>> WriteOutcome(string path, bool accepted, Option<DocumentSave> facts) =>
+        accepted && !facts.Exists(static save => save.State == Some(WriteState.Failed))
+            ? IO.pure(facts)
+            : IO.fail<Option<DocumentSave>>(new WriteRefused(path, facts));
 
     private static Fin<Unit> Writable(RhinoDoc doc, string target) =>
         Fault.Unless(!doc.IsReadOnly || !string.Equals(target, doc.Path, StringComparison.OrdinalIgnoreCase), RhinoReason.Unwritable, target);

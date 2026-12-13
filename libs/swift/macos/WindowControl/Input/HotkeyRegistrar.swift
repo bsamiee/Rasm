@@ -191,8 +191,10 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
                 }
                 let entry = Registration(binding: binding, generation: generation, token: token)
                 entry.native?.observeAvailability { [weak self] in
-                    guard let self, registered[shortcut]?.generation == generation else { return }
-                    broadcast.yield(.hotKeyAvailabilityChanged)
+                    switch self {
+                    case let owner? where owner.registered[shortcut]?.generation == generation: owner.broadcast.yield(.hotKeyAvailabilityChanged)
+                    default: break
+                    }
                 }
                 return (shortcut, entry)
             }
@@ -219,6 +221,18 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
             broadcast.yield(.hotKey(bindingID: entry.binding.id, shortcut: entry.binding.shortcut, kind: .cancelled))
         }
         _ = availability == registrationAvailability ? nil : broadcast.yield(.hotKeyAvailabilityChanged)
+    }
+
+    func retainPhysicalBindings(_ current: BindingStore<SystemShortcut>, declared: BindingStore<KeyChord>) -> BindingStore<SystemShortcut> {
+        let ids = Set(
+            declared.bindings.compactMap { link -> UUID? in
+                switch link.trigger.key {
+                case .character: nil
+                case .special, .code: link.id
+                }
+            })
+        commit(registered.filter { _, entry in ids.contains(entry.binding.id) }, cancelHeld: true)
+        return BindingStore(bindings: current.bindings.filter { link in ids.contains(link.id) })
     }
 
     func unregisterAll() {

@@ -184,7 +184,15 @@ extension BlurEffect {
                 stage.kernel.rawValue, output: output, inputs: [input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, original],
                 buffers: [buffer, final ? alignedCrop : sampledCrop])
         }
-        try ProceduralDispatch.encode(preparation + filtering, into: &graph, label: label)
+        switch format {
+        case .rgba32Float where !device.supports32BitFloatFiltering:
+            switch preparation.first {
+            case .some: try ProceduralDispatch.encode(preparation, into: &graph, label: label)
+            case nil: break
+            }
+            try ProceduralDispatch.encode(filtering, into: &graph, label: label, constants: [0: .bool(true)])
+        default: try ProceduralDispatch.encode(preparation + filtering, into: &graph, label: label)
+        }
     }
 
     private static func levelCount(width: Int, height: Int) -> Int { Int.bitWidth - max(width, height).leadingZeroBitCount }
@@ -282,9 +290,8 @@ extension BlurEffect {
 extension MTLTexture {
     fileprivate func blurCrop(_ pixelExtent: CGRect?, device: any MTLDevice) throws(MetalPipelineError) -> SIMD4<UInt32> {
         try PassGraph.require(
-            self.device === device && textureType == .type2D && pixelFormat.isBlurColor && (pixelFormat != .rgba32Float || device.supports32BitFloatFiltering)
-                && (usage.isEmpty || usage.contains(.shaderRead)) && !isFramebufferOnly && storageMode != .memoryless, subject: "Effects.SurfaceBlur",
-            message: "Blur requires a shader-readable, filterable color source on the command-queue device")
+            self.device === device && textureType == .type2D && pixelFormat.isBlurColor && (usage.isEmpty || usage.contains(.shaderRead)) && !isFramebufferOnly && storageMode != .memoryless,
+            subject: "Effects.SurfaceBlur", message: "Blur requires a shader-readable color source on the command-queue device")
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let extent = pixelExtent ?? bounds
         try PassGraph.require(

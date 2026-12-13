@@ -79,11 +79,13 @@ jobs:
                   stack="$(jq -r .name package.json)"
                   updates() { doppler run --config deploy -- pulumi stack history --cwd infra --stack "${stack}" --json "$@"; }
                   if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
-                      base="$(updates --page-size 20 | jq -r 'first(.[] | select(.kind == "update" and .result == "succeeded" and .environment["git.dirty"] == "false").environment["git.head"]) // empty')"
-                      if [[ -n "${base}" ]] && git merge-base --is-ancestor "${base}" HEAD &&
-                          ! pnpm exec nx show projects --affected -t deploy --base="${base}" --head=HEAD --json | jq -e 'any(. == "@rasm/infra")' > /dev/null; then
-                          printf 'Cloud inputs unchanged since the stack converged at %s.\n' "${base}" >> "${GITHUB_STEP_SUMMARY}"
-                          exit 0
+                      base="$(updates --page-size 1 | jq -r 'first(.[] | select(.kind == "update" and .result == "succeeded" and .environment["git.dirty"] == "false").environment["git.head"]) // empty')"
+                      if [[ -n "${base}" ]] && git merge-base --is-ancestor "${base}" HEAD; then
+                          affected="$(pnpm exec nx show projects --affected -t deploy --base="${base}" --head=HEAD --json | jq -er 'arrays | any(. == "@rasm/infra") | tostring')"
+                          if [[ "${affected}" == false ]]; then
+                              printf 'Cloud inputs unchanged since the stack converged at %s.\n' "${base}" >> "${GITHUB_STEP_SUMMARY}"
+                              exit 0
+                          fi
                       fi
                   fi
                   if [[ "${PREVIEW}" != true ]]; then

@@ -90,7 +90,7 @@ public struct InteractionState<Failure: Sendable>: Sendable {
         case (true, .dragging, _, _, _): .dragging
         case (true, .pressed, _, _, _): .pressed
         case (true, .hovered, _, _, _): .hovered
-        case (true, .idle, _, .keyboard, _): .focused
+        case (true, .idle, _, .keyboard, _), (true, .idle, _, .accessibility, _): .focused
         case (true, .idle, _, _, .selected): .selected
         case (true, .idle, _, _, _): .idle
         }

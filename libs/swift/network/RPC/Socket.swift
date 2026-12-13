@@ -100,6 +100,7 @@ enum RPCSocket {
         let parent = address.path.removingLastComponent()
         let directoryPath = parent.string.isEmpty ? FilePath(".") : parent
         let directory = try RPCDescriptor.owned(unsafe directoryPath.withPlatformString { path in unsafe Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }, subject: subject)
+        defer { withExtendedLifetime(directory) {} }
         let name: String =
             switch address.path.lastComponent {
             case let component?: component.string
@@ -109,12 +110,10 @@ enum RPCSocket {
         let fd = listener.descriptor.rawValue
         let directoryFD = directory.descriptor.rawValue
         let bound: Entry
-        do throws(RPCError) {
-            // A bound socket refuses connections until listen. Hold the directory lock while publishing it so another server cannot reclaim it as stale.
-            do throws(Errno) { try await directory.descriptor.lock(.exclusive) } catch {
-                throw RPCError(subject: subject, cause: Task.isCancelled ? CancellationError() : error)
-            }
-            defer { _ = try? directory.descriptor.unlock() }
+        do {
+            let claim = try RPCDescriptor.owned(unsafe Darwin.openat(directoryFD, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0), subject: subject)
+            defer { withExtendedLifetime(claim) {} }
+            do throws(Errno) { try await claim.descriptor.lock(.exclusive) } catch { throw RPCError(subject: subject, cause: Task.isCancelled ? CancellationError() : error) }
             do { try Task.checkCancellation() } catch { throw RPCError(subject: subject, cause: error) }
             try removeStale(name, in: directoryFD, address: address)
             try unsafe require(address.call { pointer, length in unsafe Darwin.bind(fd, pointer, length) }, subject: subject)
@@ -147,17 +146,13 @@ enum RPCSocket {
         }
         source.cancel()
         await withTaskCancellationShield { _ = try? await closed.wait() }
-        let cleanup = Result { () throws(RPCError) in
-            try withExtendedLifetime(listener) { () throws(RPCError) in try unlink(name, in: directoryFD, matching: bound, subject: subject) }
-        }
+        let cleanup = Result { () throws(RPCError) in try withExtendedLifetime(listener) { () throws(RPCError) in try unlink(name, in: directoryFD, matching: bound, subject: subject) } }
         let outcome: Result<Void, RPCError> =
             switch ended {
             case .success, .failure(is CancellationError): .success(())
             case .failure(let error): .failure(RPCError(subject: subject, cause: error))
             }
-        try AggregateError.reconcile(outcome, cleanup: cleanup) { primary, cleanup in
-            RPCError(subject: subject, cause: AggregateError(first: primary, remaining: [cleanup]))
-        }
+        try AggregateError.reconcile(outcome, cleanup: cleanup) { primary, cleanup in RPCError(subject: subject, cause: AggregateError(first: primary, remaining: [cleanup])) }
     }
 
     private static func open(subject: String) throws(RPCError) -> RPCDescriptor {
@@ -205,7 +200,7 @@ enum RPCSocket {
 
     private static func unlink(_ name: String, in directory: Int32, matching expected: Entry, subject: String) throws(RPCError) {
         switch try status(name, in: directory, subject: subject).map(Entry.init) {
-        case expected?: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) }, subject: subject)
+        case expected: try require(name.withCString { path in unsafe Darwin.unlinkat(directory, path, 0) }, subject: subject)
         default: break
         }
     }

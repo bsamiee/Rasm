@@ -806,7 +806,6 @@ struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: Vie
 }
 
 private struct TrackingHoverRepresentable: NSViewRepresentable {
-    // A nil gate leaves the native probe active while its owner controls delivery.
     let isEnabled: Bool?
     let options: NSTrackingArea.Options
     var trackingPath: Path?

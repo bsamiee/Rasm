@@ -63,7 +63,7 @@ public enum PipelineBlendMode: Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private let maximumColorAttachmentCount = 8
+let maximumColorAttachmentCount = 8
 
 public struct FunctionConstants: Hashable, Sendable, ExpressibleByDictionaryLiteral {
     public private(set) var values: [Int: FunctionConstantValue]
@@ -406,8 +406,9 @@ public actor PipelineLibrary {
     }
 
     public func specializeRenderPipeline(_ basePipeline: any MTLRenderPipelineState, descriptor: sending MTL4RenderPipelineDescriptor) async throws(MetalPipelineError) -> any MTLRenderPipelineState {
-        let key = SpecializationKey(basePipeline: basePipeline, descriptor: descriptor)
         let label = descriptor.label ?? "SpecializedRenderPipeline"
+        try PassGraph.require(basePipeline.device === device, subject: label, message: "Base pipeline belongs to another Metal device")
+        let key = SpecializationKey(basePipeline: basePipeline, descriptor: descriptor)
         let activeCompiler = archivingCompiler ?? compiler
         return try await specializedRenderCache.value(for: key) { Self.startSpecializedRenderTask(compiler: activeCompiler, basePipeline: basePipeline, descriptor: descriptor, label: label) }.pipeline
     }

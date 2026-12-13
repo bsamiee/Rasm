@@ -73,7 +73,7 @@ const plugin = Plugin({
                                         options: { cwd: root, command: ['vite', 'build', '--configLoader', 'native', ...outDirArgs, ...(outDir === undefined ? [] : ['--emptyOutDir'])] },
                                         dependsOn: [...configInput.dependsOn, `^${targetGlob('build')}`],
                                         cache: true,
-                                        inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }] : [])],
+                                        inputs: [...sharedInputs, ...(resolved.singleExecutable ? [{ runtime: 'node --version' }, { env: 'NODE_SEA_EXECUTABLE' }] : [])],
                                         outputs: folders.filter((to) => !folders.some((other) => other !== to && NxWorkspace.ancestors(to).includes(other))).map((at) => NxWorkspace.fileset(at)),
                                         metadata: { help: { command: `${exec()} vite build --help`, example: { args: ['--mode', 'production'] } } },
                                     } satisfies TargetConfiguration,

@@ -4,6 +4,7 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGEventTypes.h>
 #include <IOKit/IOTypes.h>
+#include <assert.h>
 #include <ptrcheck.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -22,7 +23,7 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 typedef struct CF_BRIDGED_TYPE(id) mt_device* mt_device_ref CF_SWIFT_NAME(MTDevice) CF_SWIFT_SENDABLE;
 typedef struct CF_BRIDGED_TYPE(id) mt_actuator* mt_actuator_ref CF_SWIFT_NAME(MTActuator) CF_SWIFT_SENDABLE;
-typedef struct CF_BRIDGED_TYPE(id) __IOHIDEvent* hid_event_ref CF_SWIFT_NAME(HIDEventReference);
+typedef struct CF_BRIDGED_TYPE(id) hid_event* hid_event_ref CF_SWIFT_NAME(HIDEventReference);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -62,8 +63,6 @@ MT_TOUCH_LAYOUT(MT_TOUCH_OFFSET)
 #undef MT_TOUCH_LAYOUT
 static_assert(sizeof(mt_touch) == 96, "mt_touch size");
 
-// The macOS 27.2.1 arm64e dispatcher copies 96-byte records, counts with a
-// 32-bit accumulator and forwards the 64-bit frame sequence unchanged.
 typedef int32_t (*mt_contact_frame_callback)(
     mt_device_ref device, const mt_touch* __counted_by_or_null(count) _Nullable CF_NOESCAPE touches, int32_t count, double timestamp, uint64_t frame, void* _Nullable refcon)
     CF_SWIFT_NAME(MTContactFrameCallback);
@@ -85,7 +84,6 @@ SPI_WEAK_FUNCTION(io_service_t, MTDeviceGetService, mt_device_ref device);
 SPI_WEAK_FUNCTION(int32_t, MTDeviceStart, mt_device_ref device, int32_t mode);
 SPI_WEAK_FUNCTION(int32_t, MTDeviceStop, mt_device_ref device);
 SPI_WEAK_FUNCTION(bool, MTDeviceIsRunning, mt_device_ref device);
-// On macOS 27.2.1 arm64e these functions return 0 or 1 and share the refcon callback table.
 SPI_WEAK_FUNCTION(bool, MTRegisterContactFrameCallbackWithRefcon, mt_device_ref device, mt_contact_frame_callback callback, void* _Nullable refcon);
 SPI_WEAK_FUNCTION(bool, MTUnregisterContactFrameCallback, mt_device_ref device, mt_contact_frame_callback callback);
 

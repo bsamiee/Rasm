@@ -61,9 +61,10 @@ public enum WheelOwnership<Owner> {
             case .idle: nil
             case .direct(_, let timestamp), .handoff(_, let timestamp), .momentum(_, let timestamp): timestamp
             }
+        let transfers = previous.map { policy.admitsMomentum(after: $0, at: now) } == true
         let active: Self =
             switch self {
-            case .handoff(_, let previous) where now >= previous && !policy.admitsMomentum(after: previous, at: now): .idle
+            case .handoff(_, let previous) where now >= previous && !transfers: .idle
             default: self
             }
         switch (timing.stage, active) {
@@ -79,13 +80,12 @@ public enum WheelOwnership<Owner> {
         case (.update, .direct(let owner, _)): return (.direct(owner, timestamp: now), owner, false)
         case (.release, .direct(let owner, _)): return (.handoff(owner, timestamp: now), owner, false)
         case (.cancel, .direct(let owner, _)): return (.idle, owner, false)
-        case (.momentumBegin, .direct(let owner, let previous)) where policy.admitsMomentum(after: previous, at: now), (.momentumBegin, .handoff(let owner, _)),
-            (.momentumUpdate, .handoff(let owner, _)):
+        case (.momentumBegin, .direct(let owner, _)) where transfers, (.momentumBegin, .handoff(let owner, _)), (.momentumUpdate, .handoff(let owner, _)):
             return (.momentum(owner, timestamp: now), owner, false)
         case (.momentumUpdate, .momentum(let owner, _)): return (.momentum(owner, timestamp: now), owner, false)
-        case (.momentumEnd, .momentum(let owner, _)), (.momentumCancel, .momentum(let owner, _)),
-            (.cancel, .handoff(let owner, _)), (.momentumEnd, .handoff(let owner, _)), (.momentumCancel, .handoff(let owner, _)),
-            (.momentumCancel, .direct(let owner, let previous)) where policy.admitsMomentum(after: previous, at: now):
+        case (.momentumEnd, .momentum(let owner, _)), (.momentumCancel, .momentum(let owner, _)), (.cancel, .handoff(let owner, _)), (.momentumEnd, .handoff(let owner, _)),
+            (.momentumCancel, .handoff(let owner, _)),
+            (.momentumCancel, .direct(let owner, _)) where transfers:
             return (.idle, owner, false)
         default: return (active, nil, false)
         }

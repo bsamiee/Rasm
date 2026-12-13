@@ -24,8 +24,7 @@ extension RunningApplication {
         let live: pid_t? = application.isTerminated || application.processIdentifier < 1 ? nil : application.processIdentifier
         let process: ProcessInstance =
             switch live {
-            case let pid?:
-                try ApplicationError.catching(subject: application.displayName) { try ProcessInstance(of: pid) }
+            case let pid?: try ApplicationError.catching(subject: application.displayName) { try ProcessInstance(of: pid) }
             case nil: throw .init(subject: application.displayName, reason: .notRunning)
             }
         self =
@@ -62,8 +61,7 @@ extension RunningApplication {
         let observations = [
             application.observe(termination, options: [.initial, .new]) { _, change in
                 _ = change.newValue.flatMap { terminated in terminated ? matchesTermination : nil }.map { matched in outcome.yield(matched) }
-            },
-            application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } }
+            }, application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } }
         ]
         defer { observations.forEach { observation in observation.invalidate() } }
         let matched = await outcomes.first { _ in true } ?? false

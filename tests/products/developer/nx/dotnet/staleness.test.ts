@@ -25,8 +25,16 @@ const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk" />\n';
 const SHASUM = execFileSync('sh', ['-c', 'command -v shasum'], { encoding: 'utf-8' }).trim();
 const DOTNET = execFileSync('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' }).trim();
 const PUBLISHED = {
-    'Directory.Build.props': '<Project>\n  <PropertyGroup>\n    <ArtifactsPath>$(MSBuildThisFileDirectory).artifacts</ArtifactsPath>\n    <TargetFramework>net10.0</TargetFramework>\n    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n  </PropertyGroup>\n</Project>\n',
+    'Directory.Build.props':
+        '<Project>\n  <PropertyGroup>\n    <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>\n    <ArtifactsPath>$(RepositoryRoot).artifacts</ArtifactsPath>\n    <TargetFramework>net11.0</TargetFramework>\n    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n  </PropertyGroup>\n</Project>\n',
     'Directory.Build.targets': `<Project>\n  <ItemGroup>\n    <PackageReference Remove="@(PackageReference)" />\n    <ProjectReference Include="$(MSBuildThisFileDirectory)roslyn/Rules/Rules.csproj" ReferenceOutputAssembly="false" Condition="'$(MSBuildProjectName)' != 'Rules'" />\n  </ItemGroup>\n</Project>\n`,
+    'Directory.Packages.props': '<Project />\n',
+    'global.json': '{}\n',
+    'NuGet.config': '<configuration />\n',
+    '.editorconfig': 'root = true\n',
+    '.config/.globalconfig': 'is_global = true\n',
+    '.config/ClangSharp.targets': '<Project />\n',
+    'README.md': '# Analyzer fixture\n',
     'roslyn/Rules/Rules.csproj': LIBRARY,
     'roslyn/Rules/Shapes.cs': 'namespace Rules;\n\npublic static class Shapes;\n',
     'analyzer/MsbuildAnalyzer.csproj': readFileSync(fileURLToPath(new URL('analyzer/MsbuildAnalyzer.csproj', import.meta.resolve('@rasm/nx-dotnet/package.json'))), 'utf-8'),
@@ -95,11 +103,11 @@ describe('analyzer build', () => {
         await expect(graph).rejects.toSatisfy(predates(failed));
     });
 
-    it('accepts unrelated root/Roslyn edits after a real dotnet publish, then refuses when the published project file, source, or lock file changes', async ({ workspace, analyzer, report }) => {
-        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json'];
+    it('accepts unrelated files after a real dotnet publish and refuses edits to published analyzer inputs', async ({ workspace, analyzer, report }) => {
+        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'NuGet.config', '.editorconfig', '.config/.globalconfig', '.config/ClangSharp.targets'];
         packaged(PUBLISHED);
-        execFileSync(...workspace.spawned(DOTNET, ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzerTemp.path, stdio: 'ignore' }));
-        ['Directory.Build.props', 'Directory.Build.targets', 'roslyn/Rules/Shapes.cs'].forEach((file) => appendFileSync(join(analyzerTemp.path, file), '\n'));
+        execFileSync(...workspace.spawned(DOTNET, ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzerTemp.path, stdio: 'inherit' }));
+        ['README.md', 'roslyn/Rules/Shapes.cs'].forEach((file) => appendFileSync(join(analyzerTemp.path, file), '\n'));
         const { logged } = reporting(analyzer);
 
         const graph = await workspace.write({ 'apps/App/App.csproj': LIBRARY, ...report({ 'apps/App/App.csproj': {} }) }).graph(plugin);

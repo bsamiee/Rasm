@@ -13,12 +13,11 @@ constexpr constant uint convolution_tile_capacity = 16384U / sizeof(float4);
 
 template <typename Effect>
 inline auto gathered(const metal::texture2d<float, metal::access::read> input, const Convolution parameters, const int2 first, const uint2 span, const Effect effect) {
-    const int2 bounds = int2(input.get_width(), input.get_height());
+    const int2 bounds = int2(uint2(input.get_width(), input.get_height()));
     const auto direct = [&](const uint y) { return [&, row = uint(first.y) + y](const uint x) { return input.read(uint2(uint(first.x) + x, row)); }; };
     const auto wrapped = [&](const uint y) {
-        return [&, line = wrapped_index(parameters.down, first.y + int(y), bounds.y)](const uint x) {
-            return fetched(input, int2(wrapped_index(parameters.across, first.x + int(x), bounds.x), line));
-        };
+        return
+            [&, line = wrapped_index(parameters.down, first.y + int(y), bounds.y)](const uint x) { return fetched(input, int2(wrapped_index(parameters.across, first.x + int(x), bounds.x), line)); };
     };
     return metal::simd_all(metal::all(first >= 0) && metal::all(first + int2(span) <= bounds)) ? effect(direct) : effect(wrapped);
 }

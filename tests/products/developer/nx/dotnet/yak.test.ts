@@ -9,7 +9,7 @@ import { packYak } from '@rasm/nx-dotnet/executors/pack-yak/executor';
 import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Option, Record, Schema, Stream } from 'effect';
+import { Effect, Formatter, Schema, Stream } from 'effect';
 import { Yaml, Zip } from 'effect/encoding';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 import { test } from '#/analyzer';
@@ -28,7 +28,7 @@ const CSPROJ = (version?: string) => `<Project Sdk="Microsoft.NET.Sdk">\n  <Prop
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })) });
+const Workflow = Schema.Struct({ jobs: Schema.Struct({ deliver: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }) });
 const PublishOptions = Schema.Struct({ commands: Schema.Array(Schema.String), credentials: Schema.Array(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -125,23 +125,21 @@ describe('Yak target inference', () => {
 
     test('matches the YAK_TOKEN credential configured in the release workflow', async ({ workspace, report }) => {
         const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
-        const { jobs } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
-        const variables = new Set(
-            Record.values(jobs)
-                .flatMap(({ steps }) => steps)
-                .filter(({ run }) => run?.startsWith('nx run-many --targets=nx-release-publish'))
-                .flatMap(({ env = {} }) => Record.keys(env)),
-        );
+        const {
+            jobs: { deliver },
+        } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
+        const publishing = deliver.steps.filter(({ run }) => run !== undefined && /^[\t ]*pnpm exec nx run-many --targets=nx-release-publish(?:\s|$)/mu.test(run));
         const graph = await workspace
             .write({
                 'apps/Arches/Arches.csproj': CSPROJ('0.1.0'),
                 ...report({ 'apps/Arches/Arches.csproj': { publishable: true, versioned: true, targetExt: '.rhp', platforms: ['macOS'] } }),
             })
             .graph(plugin);
-        const credentials = Option.match(Schema.decodeUnknownOption(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options), { onNone: () => [], onSome: (parsed) => parsed.credentials });
+        const { credentials } = Schema.decodeUnknownSync(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options);
 
         expect(credentials).toStrictEqual(['YAK_TOKEN']);
-        expect(credentials.every((name) => variables.has(name))).toBe(true);
+        expect(publishing.length).toBeGreaterThan(0);
+        expect(publishing.every(({ env = {} }) => credentials.every((name) => Object.hasOwn(env, name)))).toBe(true);
     });
 });
 

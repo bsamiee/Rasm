@@ -1,5 +1,5 @@
 import { basename, dirname, join, posix } from 'node:path';
-import process, { platform } from 'node:process';
+import { env, platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -40,7 +40,7 @@ const plugin = Plugin({
     dependencies: true,
     hooks: {
         preTasksExecution: (_, { id }) => {
-            process.env['NX_CPP_RUN_ID'] = id;
+            env['NX_CPP_RUN_ID'] = id;
         },
     },
     nodes: (_missed, context) =>
@@ -179,6 +179,14 @@ const plugin = Plugin({
                                                 .map((at) => NxWorkspace.fileset(at, '**/*'));
                                             return {
                                                 ...member,
+                                                install: member.install && (packed || own.length + member.artifacts.length > 0),
+                                                interfaceRoots: new Set(
+                                                    own
+                                                        .flatMap(({ interfaceLinkLibraries = [] }) => interfaceLinkLibraries)
+                                                        .flatMap(({ id }) => Array.fromNullishOr(id === undefined ? undefined : byId.get(id)))
+                                                        .filter(({ imported, root }) => imported !== true && root !== member.root)
+                                                        .map(Struct.get('root')),
+                                                ),
                                                 appRuntimeTests: member.appRuntimeTests || buildable.some(({ type, appRuntime }) => type === 'EXECUTABLE' && appRuntime),
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
@@ -225,6 +233,7 @@ const plugin = Plugin({
                     });
                     const cmake = context.executor('cmake');
                     const buildTarget = context.targetName('build');
+                    const installTarget = context.targetName('install');
                     const equivalentStep = Schema.toEquivalence(CMakeTree.PresetStep);
                     const projects = Record.fromIterableWith(roots.keys(), (root) => {
                         const clangTidy = [...NxWorkspace.ancestors(root).map((at) => NxWorkspace.fileset(at, '.clang-tidy')), NxWorkspace.fileset(root, '**', '.clang-tidy')];
@@ -240,15 +249,16 @@ const plugin = Plugin({
                             }));
                         const name = rows[0]?.member.name ?? named;
                         const contained = rows.filter(({ configuration }) => NxWorkspace.isContained(configuration.folder));
-                        const building = contained.filter(({ member, configuration }) => configuration.tidy.length === 0 && member.targets.length + member.artifacts.length > 0).toSorted((left, right) => Number(right.test !== undefined) - Number(left.test !== undefined));
+                        const runnable = contained.filter(({ configuration }) => configuration.tidy.length === 0).toSorted((left, right) => Number(right.test !== undefined) - Number(left.test !== undefined));
+                        const building = runnable.filter(({ member }) => member.targets.length + member.artifacts.length > 0);
                         const linted = contained.filter(({ member, configuration }) => configuration.tidy.length > 0 && configuration.tidy.every(({ fixesDir }) => fixesDir === undefined) && configuration.tidy.some(({ language }) => member.languages.includes(language)));
                         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
                         const tested = contained.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
-                        const installing = building.filter(({ member }) => member.install);
+                        const installing = runnable.filter(({ member }) => member.install);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
-                        const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((env) => ({ env }));
-                        const packing = building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
+                        const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable }));
+                        const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
                         const manifests = Array.dedupeWith(
                             configurations.flatMap(({ vcpkg }) => Option.toArray(vcpkg)).filter(({ manifest }) => findProjectForPath(manifest, roots) === root),
                             (left, right) => left.manifest === right.manifest,
@@ -376,19 +386,25 @@ const plugin = Plugin({
                                     },
                                 ];
                             }),
-                            ...emit(installing, (held) => [
-                                {
-                                    verb: 'install',
-                                    target: {
-                                        executor: cmake,
-                                        parallelism: false,
-                                        ...configured(held, ({ member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['cmake', '--install', locate(tree, member.directory)]] })),
-                                        dependsOn: [buildTarget],
-                                        inputs: taskInputs(held),
-                                        metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
+                            ...emit(installing, (held) => {
+                                const separateBuild = building[0]?.configuration.name === held[0].configuration.name && held.every(({ builtStep }) => builtStep.build !== undefined);
+                                const prerequisites = Array.dedupe(held.flatMap(({ member, configuration }) => configuration.members.filter((other) => other.install && member.interfaceRoots.has(other.root)).map(Struct.get('name'))));
+                                const dependsOn = [...(separateBuild ? [buildTarget] : []), ...emit(prerequisites, (dependencies) => [{ projects: [...dependencies], target: installTarget, params: 'forward' as const }])];
+                                return [
+                                    {
+                                        verb: 'install',
+                                        target: {
+                                            executor: cmake,
+                                            parallelism: false,
+                                            cache: false,
+                                            ...configured(held, ({ member, builtStep }) => ({ tree, presets: [separateBuild ? { configure: builtStep.configure } : builtStep], installDirectory: locate(tree, member.directory) })),
+                                            ...(dependsOn.length > 0 && { dependsOn }),
+                                            inputs: taskInputs(held),
+                                            metadata: describe(`Installs ${name} under the install prefix of its configure preset or a --prefix argument`, 'cmake --install', '--prefix', 'stage'),
+                                        },
                                     },
-                                },
-                            ]),
+                                ];
+                            }),
                             ...emit(packing, (held) => [
                                 {
                                     verb: 'pack',
@@ -422,7 +438,7 @@ const plugin = Plugin({
                                 }),
                             ]),
                         ];
-                        const active = [...building, ...linted, ...fixing, ...tested];
+                        const active = [...building, ...linted, ...fixing, ...tested, ...installing, ...packing];
                         const governed = active.length > 0 ? active : rows;
                         const governing = configuring ? configures : governed.map(({ configuration }) => configuration.configure);
                         const platforms = Option.all(governing.map((preset) => presets.platforms(preset))).pipe(

@@ -37,15 +37,9 @@
                 "metalConfig": ".config/xcode/metal.cfg",
                 "swiftlintConfig": ".config/swiftlint.yml",
                 "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/Rendering/Metal", "libs/swift/ui/Effects/Metal"],
-                "metalHeaders": [
-                    "libs/cpp/graphics/{imaging,shading,vector}/**/*",
-                    "libs/swift/graphics/ShaderLayout/include/**/*",
-                    "libs/swift/graphics/Rendering/Metal/**/*",
-                    "libs/swift/ui/Effects/Metal/**/*"
-                ],
+                "metalHeaders": ["libs/cpp/graphics/{imaging,shading,vector}/**/*", "libs/swift/graphics/ShaderLayout/include/**/*", "libs/swift/graphics/Rendering/Metal/**/*", "libs/swift/ui/Effects/Metal/**/*"],
                 "metalChecks": ["**/*.metal"],
-                "metalCheckHeaders": ["tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,metalh,tpp}"],
-                "metalSources": ["libs/cpp/graphics/**/*.metal", "libs/swift/graphics/Rendering/Metal/**/*.metal", "libs/swift/ui/Effects/Metal/**/*.metal"]
+                "metalCheckHeaders": ["tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,metalh,tpp}"]
             }
         },
         "@rasm/nx-rust",

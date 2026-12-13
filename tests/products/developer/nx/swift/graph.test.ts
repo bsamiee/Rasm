@@ -211,13 +211,13 @@ describe('graph cache', () => {
         });
     });
 
-    test('refuses a manifest swift package describe rejects on every graph, naming the package and the exit', async ({ workspace, swift }) => {
+    test('refuses a manifest swift package dump-package rejects on every graph, naming the package and the exit', async ({ workspace, swift }) => {
         workspace.write({ 'broken/Package.swift': `${Fixture.TOOLS}let package = Package(name: \n` });
-        const refusal = /^swift package --package-path broken .*describe --type json exited 1/u;
+        const refusal = /^swift package --package-path broken .*dump-package exited 1/u;
 
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
         await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
-        expect(swift.described()).toHaveLength(2);
+        expect(swift.calls().filter((call) => call.includes(' dump-package'))).toHaveLength(2);
     });
 });
 

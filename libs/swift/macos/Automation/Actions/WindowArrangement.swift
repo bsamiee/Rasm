@@ -40,17 +40,16 @@ extension ApplicationSession {
             case .some: throw .init(subject: "\(NSAccessibility.Attribute.position.rawValue) of \(element.diagnosticName)", reason: .refused)
             case nil: throw .init(subject: "\(NSAccessibility.Attribute.size.rawValue) of \(element.diagnosticName)", reason: .refused)
             }
-        let write = { [connection] (goal: CGRect) async throws(AutomationError) -> CGRect in
-            let (outcome, restorationFailure) = await FrameWriter(accessor: .targeted(element, windowID: number, pid: pid, connectionID: connection.sharedConnectionID), policy: policy).apply(
-                goal, to: number, pid: pid, workAreas: workAreas.map(\.displayFrame))
-            let observed: Result<CGRect, AutomationError> =
-                switch outcome {
-                case .applied(let frame): .success(frame)
-                case .failure(let error): .failure(AutomationError(error))
-                case .skippedStale: .failure(AutomationError(subject: element.diagnosticName, reason: .cancelled))
-                }
+        let writer = FrameWriter(accessor: .targeted(element, windowID: number, pid: pid, connectionID: connection.sharedConnectionID), policy: policy)
+        let displays = workAreas.map(\.displayFrame)
+        func write(_ goal: CGRect) async throws(AutomationError) -> CGRect {
+            let (outcome, restorationFailure) = await writer.apply(goal, to: number, pid: pid, workAreas: displays)
             _ = restorationFailure.map { failure in report(AutomationError(failure)) }
-            return try observed.get()
+            return switch outcome {
+            case .applied(let achieved): achieved
+            case .failure(let failure): throw AutomationError(failure)
+            case .skippedStale: throw AutomationError(subject: element.diagnosticName, reason: .cancelled)
+            }
         }
         let observed = try await Result(catching: { () async throws(AutomationError) in try await before == target ? target : write(target) }).flatMapError {
             failure -> Result<CGRect, AutomationError> in
@@ -121,8 +120,8 @@ extension ApplicationSession {
         case (.failure(let failure), _):
             let actual = current[case: \.success]?.attributes([.position, .size])
             return ActionStep.StepOutcome(
-                proof: .unanswered, frame: actual?.answer == .success ? actual?.values.frame : nil, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)],
-                restored: restored)
+                proof: .unanswered, frame: actual?.answer == .success ? actual?.values.frame : nil, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)], restored: restored
+            )
         case (.success(let settled), .failure(let failure)):
             return ActionStep.StepOutcome(proof: .unanswered, frame: settled, tried: [ActionStep.StepOutcome.Attempt(route: .accessibility, failure: failure)], restored: restored)
         case (.success(let settled), .success):

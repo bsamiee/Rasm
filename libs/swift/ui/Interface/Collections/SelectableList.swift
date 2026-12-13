@@ -90,8 +90,7 @@ private struct CollectionRowAction: ViewModifier {
                 activate(click)
             } label: {
                 content.environment(\.collectionRowInteraction, nil).contentShape(.rect)
-            }.buttonStyle(.plain).focusable(!interaction.rovesFocus, interactions: .activate).accessibilityAction(.default) { (isEnabled ? activate : nil)?(nil) }
-                .allowsWindowActivationEvents()
+            }.buttonStyle(.plain).focusable(!interaction.rovesFocus, interactions: .activate).accessibilityAction(.default) { (isEnabled ? activate : nil)?(nil) }.allowsWindowActivationEvents()
             switch interaction.hover {
             case let hover?: button.onRestFilteredHover(suppress: hover.suppress, perform: hover.perform)
             case nil: button
@@ -249,13 +248,11 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
 
     public init(
         _ items: [Item], selection: ListSelection<SelectionID>, selectionKey: KeyPath<Item, SelectionID>, children: ((Item) -> [Item]?)? = nil, expanded: Binding<Set<Item.ID>>? = nil,
-        visibleItems: [Item]? = nil, query: String = "",
-        candidate: ((Item) -> SearchableCandidate?)? = nil, isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true },
-        scrollIndicators: ScrollIndicatorVisibility = .automatic, maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil, viewport: Binding<ScrollPosition>? = nil,
-        sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectAll: (@MainActor () -> Bool)? = nil,
-        onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil,
-        onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)? = nil, canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true },
-        onMove: (@MainActor ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool)? = nil,
+        visibleItems: [Item]? = nil, query: String = "", candidate: ((Item) -> SearchableCandidate?)? = nil, isSelectable: @escaping (Item) -> Bool = { _ in true },
+        isExpandable: @escaping (Item) -> Bool = { _ in true }, scrollIndicators: ScrollIndicatorVisibility = .automatic, maxFittedHeight: CGFloat? = nil, highlightedID: Binding<Item.ID?>? = nil,
+        viewport: Binding<ScrollPosition>? = nil, sectionsByItem: [Item.ID: SectionConfiguration] = [:], onActivate: (@MainActor (Item) -> Void)? = nil, onSelectAll: (@MainActor () -> Bool)? = nil,
+        onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil, onVisibleItemsChange: (@MainActor ([Item.ID]) -> Void)? = nil,
+        canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true }, onMove: (@MainActor ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool)? = nil,
         @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent, @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search }
     ) {
         hierarchy = ListHierarchy(items, children: children)
@@ -288,16 +285,15 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
 
     public init(
         _ items: Binding<[Item]>, selection: ListSelection<SelectionID>, selectionKey: KeyPath<Item, SelectionID>, children: WritableKeyPath<Item, [Item]?>? = nil,
-        expanded: Binding<Set<Item.ID>>? = nil,
-        isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true }, highlightedID: Binding<Item.ID?>? = nil,
+        expanded: Binding<Set<Item.ID>>? = nil, isSelectable: @escaping (Item) -> Bool = { _ in true }, isExpandable: @escaping (Item) -> Bool = { _ in true }, highlightedID: Binding<Item.ID?>? = nil,
         viewport: Binding<ScrollPosition>? = nil, canMove: @escaping (Item, Item.ID?, Item.ID?) -> Bool = { _, _, _ in true }, onActivate: (@MainActor (Item) -> Void)? = nil,
         onSelectionChange: (@MainActor (Set<SelectionID>) -> Void)? = nil, @ContentBuilder row: @escaping (Item, _ isSelected: Bool, _ isHighlighted: Bool) -> RowContent,
         @ContentBuilder empty: () -> EmptyContent = { ContentUnavailableView.search }
     ) {
         let descendants: ((Item) -> [Item]?)? = children.map { path in { $0[keyPath: path] } }
         self.init(
-            items.wrappedValue, selection: selection, selectionKey: selectionKey, children: descendants, expanded: expanded, isSelectable: isSelectable, isExpandable: isExpandable, highlightedID: highlightedID,
-            viewport: viewport, onActivate: onActivate, onSelectionChange: onSelectionChange, canMove: canMove, row: row, empty: empty)
+            items.wrappedValue, selection: selection, selectionKey: selectionKey, children: descendants, expanded: expanded, isSelectable: isSelectable, isExpandable: isExpandable,
+            highlightedID: highlightedID, viewport: viewport, onActivate: onActivate, onSelectionChange: onSelectionChange, canMove: canMove, row: row, empty: empty)
         applyMove = { sources, destination in
             let current = ListHierarchy(items.wrappedValue, children: descendants)
             switch current.moving(sources, to: destination, allows: canMove) {
@@ -342,9 +338,9 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         let disclosures = Set(shown.filter { canExpand($0, filtered: included) })
         let navigable = OrderedSet(shown.filter { projected.visible[$0] != nil || disclosures.contains($0) })
         let activeID =
-            highlight.wrappedValue.flatMap { id in navigable.contains(id) ? id : hierarchy.ancestors(of: id).first(where: navigable.contains) }
-            ?? navigable.first(where: { projected.visible[$0].map(selectedIDs.contains) == true })
-            ?? navigable.first
+            highlight.wrappedValue.flatMap { id in navigable.contains(id) ? id : hierarchy.ancestors(of: id).first(where: navigable.contains) } ?? navigable.first(where: { id in
+                projected.visible[id].map(selectedIDs.contains) == true
+            }) ?? navigable.first
         let hovered = hoveredID.flatMap { navigable.contains($0) ? $0 : nil }
         let highlighted = isEnabled && !usesNativeSelection ? hovered ?? activeID : nil
         let preferred = usesNativeSelection ? nativeSelectedRows : Set(activeID.map { [$0] } ?? [])
@@ -361,16 +357,16 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
                         ForEach(section.value) { entry in
                             let key = projected.visible[entry.id]
                             let selected = key.map(selectedIDs.contains) == true
-                            let activate: (@MainActor (NSEvent?) -> Void)? =
-                                (isEnabled && !usesNativeSelection ? key : nil).map { _ in
-                                    { @MainActor click in select(entry.item, in: projected.visible, click: click) }
-                                }
+                            let activate: (@MainActor (NSEvent?) -> Void)? = (isEnabled && !usesNativeSelection ? key : nil).map { _ in
+                                { @MainActor click in select(entry.item, in: projected.visible, click: click) }
+                            }
                             let hover: (@MainActor (HoverPhase) -> Void)? = activate.map { _ in
                                 { @MainActor phase in
-                                    hoveredID = switch phase {
-                                    case .active: entry.id
-                                    case .ended: hoveredID == entry.id ? nil : hoveredID
-                                    }
+                                    hoveredID =
+                                        switch phase {
+                                        case .active: entry.id
+                                        case .ended: hoveredID == entry.id ? nil : hoveredID
+                                        }
                                 }
                             }
                             let disclosure = disclosures.contains(entry.id)
@@ -378,8 +374,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
                                 isSelectable: key != nil, hasNativeSelection: usesNativeSelection && selectedOccurrences.contains(entry.id), rovesFocus: true, activate: activate,
                                 hover: hover.map { (suppress: !appearsActive || isScrolling || isDragging, perform: $0) })
                             row(
-                                entry, interaction: interaction, selected: selected, highlighted: highlighted == entry.id, focused: activeID == entry.id,
-                                expanded: expanded.contains(entry.id), hasDisclosure: disclosure, filtered: included, canReorder: canReorder
+                                entry, interaction: interaction, selected: selected, highlighted: highlighted == entry.id, focused: activeID == entry.id, expanded: expanded.contains(entry.id),
+                                hasDisclosure: disclosure, filtered: included, canReorder: canReorder
                             ).id(entry.id).tag(entry.id).selectionDisabled(!isEnabled || key == nil)
                         }
                     } header: {
@@ -443,8 +439,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         let withNavigation = scroll.onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
             switch reorder(press, from: reorderSource) {
             case .handled: .handled
-            case .ignored where !usesNativeSelection:
-                navigate(press, id: activeID, expanded: expanded, filtered: included, navigable: navigable, eligible: projected.visible)
+            case .ignored where !usesNativeSelection: navigate(press, id: activeID, expanded: expanded, filtered: included, navigable: navigable, eligible: projected.visible)
             default: .ignored
             }
         }
@@ -470,10 +465,11 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
             default: return .ignored
             }
         }.onKeyPress(keys: [Self.selectAllShortcut.key], phases: .down) { press in
-            press.modifiers == Self.selectAllShortcut.modifiers && selectAll(in: projected.visible.values.elements, responder: NSApp.keyWindow?.firstResponder) ? .handled : .ignored
+            press.modifiers.subtracting(.capsLock) == Self.selectAllShortcut.modifiers && selectAll(in: projected.visible.values.elements, responder: NSApp.keyWindow?.firstResponder)
+                ? .handled : .ignored
         }.windowShortcutPriority { event, responder in
             let shortcut = Self.selectAllShortcut
-            let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
+            let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
             return event.charactersIgnoringModifiers?.lowercased().first == shortcut.key.character && modifiers == shortcut.modifiers
                 && selectAll(in: projected.visible.values.elements, responder: responder)
         }.onChange(of: projected.valid, initial: true) { _, ids in
@@ -490,8 +486,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
     }
 
     private func row(
-        _ entry: ListHierarchy<Item>.Row, interaction: CollectionRowInteraction, selected: Bool, highlighted: Bool, focused: Bool, expanded: Bool,
-        hasDisclosure: Bool, filtered: Set<Item.ID>?, canReorder: Bool
+        _ entry: ListHierarchy<Item>.Row, interaction: CollectionRowInteraction, selected: Bool, highlighted: Bool, focused: Bool, expanded: Bool, hasDisclosure: Bool, filtered: Set<Item.ID>?,
+        canReorder: Bool
     ) -> some View {
         let item = entry.item
 
@@ -515,8 +511,9 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
                 ).accessibilityElement(children: .ignore).accessibilityLabel(Text("Reorder", bundle: .module)).accessibilityActions { moveActions(item.id) } : nil
         }.accessibilityElement(children: .contain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityCustomContent(
             AccessibilityCustomContentKey("Level"), isHierarchical ? Text(entry.depth + 1, format: .number) : nil
-        ).padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).focusVisibleRing(isFocused: isEnabled && isFocused && !usesNativeSelection && focused)
-            .onDisappear { hoveredID = hoveredID == item.id ? nil : hoveredID }
+        ).padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).focusVisibleRing(isFocused: isEnabled && isFocused && !usesNativeSelection && focused).onDisappear {
+            hoveredID = hoveredID == item.id ? nil : hoveredID
+        }
         let drop = canReorder ? ListDropTarget(row: entry, hierarchy: hierarchy, scope: dragScope, allows: canMove, move: move) : nil
         return Group {
             switch drop {
@@ -531,8 +528,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         return Binding(
             get: { Set(projected.representatives(of: keys.wrappedValue, preferring: nativeSelectedRows)) },
             set: { ids, transaction in
-                switch isEnabled {
-                case true:
+                _ = (isEnabled ? ids : nil).map { ids in
                     let selected = Set(ids.compactMap { projected.visible[$0] })
                     let previous = Set(projected.representatives(of: keys.wrappedValue, preferring: nativeSelectedRows))
                     let added = ids.subtracting(previous)
@@ -540,7 +536,6 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
                     let preferred = ids.filter { id in added.contains(id) || projected.visible[id].map(addedKeys.contains) != true }
                     nativeSelectedRows = Set(projected.representatives(of: selected, preferring: preferred))
                     keys.transaction(transaction).wrappedValue = selected
-                case false: break
                 }
             })
     }
@@ -590,16 +585,15 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
     ) -> SelectionClickDisposition {
         eligible.index(forKey: id).map { index in
             let anchor = selectionAnchor.flatMap { eligible.index(forKey: $0) }
-            let result = changingSelection(model) {
-                model.handleClick(at: index, in: eligible.values, anchor: anchor, modifiers: modifiers, isWindowActive: isWindowActive, clickCount: clickCount)
-            }
+            let result = changingSelection(model) { model.handleClick(at: index, in: eligible.values, anchor: anchor, modifiers: modifiers, isWindowActive: isWindowActive, clickCount: clickCount) }
             let anchorKey = model.anchorID ?? model.focusID
             let retained = selectionAnchor.flatMap { eligible[$0] == anchorKey && anchorKey != nil ? $0 : nil }
             let extends = modifiers.contains(.shift) && model.allowsMultipleSelection
-            selectionAnchor = switch result {
-            case .ignore: selectionAnchor
-            case .select, .activate: (extends ? retained : nil) ?? (eligible[id] == anchorKey ? id : retained)
-            }
+            selectionAnchor =
+                switch result {
+                case .ignore: selectionAnchor
+                case .select, .activate: (extends ? retained : nil) ?? (eligible[id] == anchorKey ? id : retained)
+                }
             return result
         } ?? .ignore
     }
@@ -621,8 +615,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         case (true, [], .right, let current?, false), (true, [], .left, let current?, true): return toggle(current, filtered: filtered) ? .handled : .ignored
         case (true, [], .right, let current?, true): target = hierarchy.children(of: current).first(where: navigable.contains)
         case (true, [], .left, let current?, false): target = hierarchy.ancestors(of: current).first(where: navigable.contains)
-        case (true, let modifiers, let movement?, _, _) where modifiers.isDisjoint(with: [.option, .command, .control]):
-            target = movement.listTarget(in: navigable.elements, current: id)
+        case (true, let modifiers, let movement?, _, _) where modifiers.isDisjoint(with: [.option, .command, .control]): target = movement.listTarget(in: navigable.elements, current: id)
         default: return .ignored
         }
         return target.map { id in

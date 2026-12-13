@@ -14,7 +14,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Surface_finish_kind : uint { foil, glitter, coat, sweep, glare };
+enum class Surface_finish_kind : uint {
+    foil,
+    glitter,
+    coat,
+    sweep,
+    glare,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -46,7 +52,7 @@ static inline auto foil_finish(const float2 uv, const half4 current_color, const
             return 0.22F * gradient_noise(uv * 4.0F * scale, uniforms.seed) + 0.55F * star * core;
         };
         const float depth = uniforms.params1.y;
-        const float relief = depth == 0.0F       ? 0.0F
+        const float relief = depth == 0.0F         ? 0.0F
                              : uniforms.mode == 1U ? 0.25F * metal::fast::sin(uv.x * 24.0F * scale) * metal::fast::cos(uv.y * 24.0F * scale)
                              : uniforms.mode == 2U ? 0.35F * gradient_noise(uv * 6.0F * scale, uniforms.seed)
                              : uniforms.mode == 3U ? cell_ranked(2, float4(uv * 5.0F * scale, 0.0F, 0.0F), 2.0F, 1.0F, uniforms.seed, cracked)
@@ -103,32 +109,26 @@ static inline auto glare_finish(const float2 delta, const half4 current_color, c
     return screen_surface(current_color, arg_primary.rgb * half(gain));
 }
 
-static inline auto coated_color(const Surface_finish_kind kind,
-    const float2 uv,
-    const float2 extent,
-    const half4 current_color,
-    const shader_effect_uniforms uniforms,
-    const half4 primary,
-    const half4 secondary) -> half4 {
+static inline auto coated_color(
+    const Surface_finish_kind kind, const float2 uv, const float2 extent, const half4 current_color, const shader_effect_uniforms uniforms, const half4 primary, const half4 secondary) -> half4 {
     switch (kind) {
-    case Surface_finish_kind::foil: return foil_finish(uv, current_color, uniforms, primary);
-    case Surface_finish_kind::glitter: return glitter_finish(uv, current_color, uniforms, primary);
-    case Surface_finish_kind::coat: return coat_finish(uv, current_color, uniforms, primary, secondary);
-    case Surface_finish_kind::sweep: return sweep_finish(uv, current_color, uniforms, primary);
-    case Surface_finish_kind::glare: return glare_finish((uv - uniforms.params0.xy) * extent, current_color, uniforms, primary);
+    case Surface_finish_kind::foil:
+        return foil_finish(uv, current_color, uniforms, primary);
+    case Surface_finish_kind::glitter:
+        return glitter_finish(uv, current_color, uniforms, primary);
+    case Surface_finish_kind::coat:
+        return coat_finish(uv, current_color, uniforms, primary, secondary);
+    case Surface_finish_kind::sweep:
+        return sweep_finish(uv, current_color, uniforms, primary);
+    case Surface_finish_kind::glare:
+        return glare_finish((uv - uniforms.params0.xy) * extent, current_color, uniforms, primary);
     }
     return current_color;
 }
 
-static inline auto masked_finish(const float2 uv,
-    const float2 extent,
-    const half4 current_color,
-    const device void* const ptr,
-    const int size,
-    const half4 primary,
-    const half4 secondary,
-    const float kind,
-    const float coverage) -> half4 {
+static inline auto masked_finish(
+    const float2 uv, const float2 extent, const half4 current_color, const device void* const ptr, const int size, const half4 primary, const half4 secondary, const float kind, const float coverage)
+    -> half4 {
     const auto mixed = [&]() {
         const auto result = coated_color(Surface_finish_kind(uint(kind)), uv, extent, current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary, secondary);
         return coverage >= 1.0F ? result : half4(half3(metal::mix(float3(current_color.rgb), float3(result.rgb), coverage)), current_color.a);
@@ -172,8 +172,7 @@ static inline auto masked_finish(const float2 uv,
     return glitter_finish(swiftui_normalized_uv(position, bounds), current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary);
 }
 
-[[stitchable]] half4 metallic_coat(
-    const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary, const half4 secondary) {
+[[stitchable]] half4 metallic_coat(const float2 position, const half4 current_color, const float4 bounds, const device void* const ptr, const int size, const half4 primary, const half4 secondary) {
     return coat_finish(swiftui_normalized_uv(position, bounds), current_color, load_uniforms<shader_effect_uniforms>(ptr, size), primary, secondary);
 }
 

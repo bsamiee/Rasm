@@ -57,7 +57,7 @@ private struct SettingsSelection: Equatable {
     let requested: SettingsPane.ID?
     let active: SettingsPane.ID?
     let address: [UUID]?
-    let activeTargets: [String]
+    let activeTargets: Set<String>
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -145,7 +145,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             let groups = Dictionary(uniqueKeysWithValues: entries.map { id, entry in (id, entry.section) })
             let selectionState = SettingsSelection(
                 catalog: Array(catalog), requested: requestedID, active: activeID, address: routes.context(for: routes.entries.last)?.address,
-                activeTargets: activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? [])
+                activeTargets: Set(activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? []))
 
             NavigationSplitView {
                 sidebar(panes, sections: groups, activeID: activeID).navigationSplitViewColumnWidth(sidebarWidth)
@@ -189,10 +189,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
     private func historyButton(_ direction: NavigationDirection, symbol: String, title: LocalizedStringResource) -> some View {
         Button {
-            switch routes.step(direction) {
-            case true: reveal.take()?.isPending = false
-            case false: break
-            }
+            (routes.step(direction) ? reveal.take() : nil)?.isPending = false
         } label: {
             Label {
                 Text(title)
@@ -204,12 +201,10 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
     private func visit(_ location: SettingsLocation, from active: SettingsPane.ID?) {
         let current = routes.plan.path.last ?? base ?? active
-        switch current == location.pane || routes.push(location.pane) {
-        case true:
+        _ = (current == location.pane || routes.push(location.pane) ? location : nil).map { location in
             reveal?.isPending = false
             let address = routes.context(for: routes.entries.last)?.address
             reveal = location.row.flatMap { row in address.map { SettingsReveal(target: SettingsScrollID(address: $0, pane: location.pane, row: row)) } }
-        case false: break
         }
     }
 
@@ -285,9 +280,7 @@ private struct SettingsPage: View {
     var body: some View {
         let metadata = item?.0
         let scope = metadata.flatMap { metadata in navigation.map { (pane: metadata.id, navigation: $0) } }
-        let target = reveal.flatMap { reveal in
-            navigation?.isCurrent() == true && navigation?.address == reveal.target.address && metadata?.id == reveal.target.pane ? reveal : nil
-        }
+        let target = reveal.flatMap { reveal in navigation?.isCurrent() == true && navigation?.address == reveal.target.address && metadata?.id == reveal.target.pane ? reveal : nil }
         let page = item?.1.environment(\.settingsQuery, query).environment(\.settingsReveal, target).environment(\.settingsScope, scope)
 
         return ScrollViewReader { viewport in

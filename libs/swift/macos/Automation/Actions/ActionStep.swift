@@ -60,7 +60,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var ref: Int? {
             switch self {
             case .arrange(let ref, _, _), .press(let ref, _), .set(let ref, _), .select(let ref, _), .replace(let ref, _, _): ref
-            case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?[case: \.element]
+            case .input(_, let path, let focus, _, _, _, _, _): focus ?? path.first?.binding
             }
         }
     }
@@ -186,7 +186,16 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
     @CasePathable public enum PointerTarget: Decodable, Hashable, Sendable {
         case element(ref: Int)
+        case scoped(ElementReference)
         case point(Sample)
+
+        var binding: Int? {
+            switch self {
+            case .element(let ref): ref
+            case .scoped(let reference): reference.binding
+            case .point: nil
+            }
+        }
 
         public init(from decoder: any Decoder) throws {
             let value = try decoder.singleValueContainer()
@@ -194,10 +203,14 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
                 switch try value.decodeIfMatching(Int.self) {
                 case let ref?: .element(ref: ref)
                 case nil:
-                    switch try value.decode([Double].self) {
-                    case let numbers where [2, 3, 5].contains(numbers.count):
-                        .point(Sample(at: SIMD2(numbers[0], numbers[1]), pressure: numbers.dropFirst(2).first, tilt: numbers.count == 5 ? SIMD2(numbers[3], numbers[4]) : nil))
-                    case let numbers: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(numbers) is not a ref or [x, y, pressure?, tiltX?, tiltY?]")
+                    switch try value.decodeIfMatching(ElementReference.self) {
+                    case let scoped?: .scoped(scoped)
+                    case nil:
+                        switch try value.decode([Double].self) {
+                        case let numbers where [2, 3, 5].contains(numbers.count):
+                            .point(Sample(at: SIMD2(numbers[0], numbers[1]), pressure: numbers.dropFirst(2).first, tilt: numbers.count == 5 ? SIMD2(numbers[3], numbers[4]) : nil))
+                        case let numbers: throw DecodingError.dataCorruptedError(in: value, debugDescription: "\(numbers) is not a ref or [x, y, pressure?, tiltX?, tiltY?]")
+                        }
                     }
                 }
         }
@@ -375,25 +388,12 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         func scope(_ step: ActionStep) -> ActionStep { ActionStep(action: step.action, from: step.from, reference: reference) }
     }
 
-    fileprivate struct WirePointer: Decodable {
-        let target: PointerTarget
-        let reference: ElementReference?
-
-        init(from decoder: any Decoder) throws {
-            let value = try decoder.singleValueContainer()
-            reference = try value.decodeIfMatching(ElementReference.self)
-            target = try reference.map { reference in PointerTarget.element(ref: reference.binding) } ?? PointerTarget(from: decoder)
-        }
-
-        func scope(_ step: ActionStep) -> ActionStep { ActionStep(action: step.action, from: step.from, reference: reference) }
-    }
-
     @TaggedDecodable fileprivate enum Wire {
         case key(
             key: Key?, text: String?, at: ActionStep.WireReference?, modifiers: Set<Modifier>?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?,
             jitter: ActionStep.Milliseconds?, edge: ActionStep.Edge?, from: InputRoute.Kind?)
         case pointer(
-            pointer: ActionStep.WirePointer, path: [ActionStep.PointerTarget]?, by: SIMD2<Double>?, button: ActionStep.Button?, unit: ActionStep.ScrollUnit?, modifiers: Set<Modifier>?,
+            pointer: ActionStep.PointerTarget, path: [ActionStep.PointerTarget]?, by: SIMD2<Double>?, button: ActionStep.Button?, unit: ActionStep.ScrollUnit?, modifiers: Set<Modifier>?,
             windows: [CGWindowID]?, hold: ActionStep.Milliseconds?, count: Int?, every: ActionStep.Milliseconds?, jitter: ActionStep.Milliseconds?, edge: ActionStep.Edge?, from: InputRoute.Kind?)
         case press(at: ActionStep.WireReference, action: String?, to: AttributeValue.Scalar?, range: ActionStep.TextRange?, from: InputRoute.Kind?)
         case hold(modifiers: Set<Modifier>, hold: ActionStep.Milliseconds)
@@ -486,16 +486,12 @@ extension ActionStep {
     public static func pointer(
         at target: ElementReference, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
         from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self {
-        Self(action: try input(button.contact, modifiers: modifiers, pacing: pacing, path: [.element(ref: target.binding)] + path, windows: windows), from: route, reference: target)
-    }
+    ) throws(AutomationError) -> Self { try pointer(at: .scoped(target), button: button, through: path, modifiers: modifiers, pacing: pacing, windows: windows, from: route) }
 
     public static func scroll(
-        by distance: SIMD2<Double>, at target: ElementReference, unit: CGScrollEventUnit = .pixel, modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
-        from route: InputRoute.Kind? = nil
-    ) throws(AutomationError) -> Self {
-        Self(action: try input(.wheel(by: distance, unit: unit), modifiers: modifiers, pacing: pacing, path: [.element(ref: target.binding)], windows: windows), from: route, reference: target)
-    }
+        by distance: SIMD2<Double>, at target: ElementReference, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once,
+        windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
+    ) throws(AutomationError) -> Self { try scroll(by: distance, at: .scoped(target), unit: unit, through: path, modifiers: modifiers, pacing: pacing, windows: windows, from: route) }
 
     public static func press(_ ref: ElementReference, action: NSAccessibility.Action = .press) throws(AutomationError) -> Self {
         let step = try press(ref.binding, action: action, from: .accessibility)
@@ -537,17 +533,14 @@ extension ActionStep {
                 }
             case .pointer(let head, let tail, let distance?, _, let unit, let modifiers, let windows, let hold, let count, let every, let jitter, let edge, let route):
                 try Self.decoded(at: at) { () throws(AutomationError) in
-                    head.scope(
-                        try .scroll(
-                            by: distance, at: head.target, unit: unit?.unit ?? .pixel, through: tail ?? [], modifiers: modifiers ?? [], pacing: paced(hold, count, every, jitter, edge),
-                            windows: windows ?? [], from: route))
+                    try .scroll(
+                        by: distance, at: head, unit: unit?.unit ?? .pixel, through: tail ?? [], modifiers: modifiers ?? [], pacing: paced(hold, count, every, jitter, edge), windows: windows ?? [],
+                        from: route)
                 }
             case .pointer(let head, let tail, nil, let button, _, let modifiers, let windows, let hold, let count, let every, let jitter, let edge, let route):
                 try Self.decoded(at: at) { () throws(AutomationError) in
-                    head.scope(
-                        try .pointer(
-                            at: head.target, button: button ?? .left, through: tail ?? [], modifiers: modifiers ?? [], pacing: paced(hold, count, every, jitter, edge), windows: windows ?? [],
-                            from: route))
+                    try .pointer(
+                        at: head, button: button ?? .left, through: tail ?? [], modifiers: modifiers ?? [], pacing: paced(hold, count, every, jitter, edge), windows: windows ?? [], from: route)
                 }
             case .press(let ref, let name, let value, let range, let route):
                 try Self.decoded(at: at) { () throws(AutomationError) in

@@ -96,8 +96,7 @@ private:
         };
         return (rule_.types == 0U || (rule_.types & std::to_underlying(object.ObjectType())) != 0U)
                && (rule_.ids.empty() || std::ranges::binary_search(rule_.ids, object.ModelObjectId(), [](const ON_UUID& left, const ON_UUID& right) static { return ON_UuidCompare(left, right) < 0; }))
-               && (rule_.styles.empty() || std::ranges::contains(rule_.styles, std::to_underlying(context.m_pick_style)))
-               && (rule_.attributes == 0U || matches_attributes());
+               && (rule_.styles.empty() || std::ranges::contains(rule_.styles, std::to_underlying(context.m_pick_style))) && (rule_.attributes == 0U || matches_attributes());
     }
 
     auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, bool ignore_selection, bool ignore_locking, bool ignore_visibility) const -> bool {
@@ -142,8 +141,9 @@ public:
 
     auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::Pool<std::shared_ptr<Defined_pick_filter>, rasm_rhino_handle, Refusal>& handles)
         -> std::expected<rasm_rhino_handle, Refusal> {
-        const std::scoped_lock lock{gate_};
+        const std::unique_lock lock{gate_};
         auto next = std::make_shared<Rules>();
+        next->filters.reserve(current_->filters.size() + 1U);
         std::ranges::copy_if(current_->filters, std::back_inserter(next->filters), [](const auto& entry) static { return !entry.expired(); });
         next->filters.push_back(filter);
         return handles.add([&](rasm_rhino_handle) { return filter; }).transform([&](rasm_rhino_handle handle) {
@@ -167,7 +167,7 @@ public:
 
 private:
     auto snapshot() const -> std::shared_ptr<const Rules> {
-        const std::scoped_lock lock{gate_};
+        const std::unique_lock lock{gate_};
         return current_;
     }
 
@@ -176,14 +176,12 @@ private:
 };
 
 auto dispatcher() -> Pick_dispatcher& {
-    static Pick_dispatcher installed;
+    [[clang::no_destroy]] static Pick_dispatcher installed;
     return installed;
 }
 
 auto destroy_filter(Defined_pick_filter* filter) noexcept -> void {
-    constexpr auto destroy = [](void* _Nullable address) static noexcept {
-        const std::unique_ptr<Defined_pick_filter> owned{static_cast<Defined_pick_filter*>(address)};
-    };
+    constexpr auto destroy = [](void* _Nullable address) static noexcept { const std::unique_ptr<Defined_pick_filter> owned{static_cast<Defined_pick_filter*>(address)}; };
     pthread_main_np() != 0 ? destroy(filter) : dispatch_async_f(dispatch_get_main_queue(), filter, destroy);
 }
 

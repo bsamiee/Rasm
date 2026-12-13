@@ -155,11 +155,10 @@ private struct BackdropSurface: FiniteSurfaceEffect {
 
     func animationWindows(in size: CGSize, budget: EffectBudget) -> [Range<Double>]? { effect.animationWindows(in: size, budget: budget) }
 
-    func passes(context: EffectContext, budget _: EffectBudget) -> [EffectPass] {
+    func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
             .surface(configuration: configuration, cadence: .demand, pipelines: [.compute(BackgroundEffect.backdropFunction)]) { graph, drawable, _, _, liveContext, _, _ throws(MetalPipelineError) in
-                let destination = context.withTime(context.time, destination: liveContext.destination, pixelLength: liveContext.pixelLength)
-                try effect.encode(to: drawable.texture, into: &graph, context: destination)
+                try effect.encode(to: drawable.texture, into: &graph, context: liveContext)
             }
         ]
     }

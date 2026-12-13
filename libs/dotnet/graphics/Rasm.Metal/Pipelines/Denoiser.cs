@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
@@ -149,7 +150,7 @@ internal static unsafe class Denoiser {
          from shared in PrivateBuffer(scope.Encoder.Device, bytes, extent)
          from albedoBuffer in albedo.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
          from normalBuffer in normal.TraverseM(_ => PrivateBuffer(scope.Encoder.Device, bytes, extent)).As()
-         from stored in IO.lift(() => {
+         from submitted in IO.lift(() => {
              using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
              MTLSize size = new(extent.Width, extent.Height, 1);
              blit.CopyFromTexture(source.Texture, 0, 0, new MTLOrigin(0, 0, 0), size, shared, 0, row, bytes);
@@ -157,22 +158,21 @@ internal static unsafe class Denoiser {
              ignore(from image in normal from buffer in normalBuffer select Copy(blit, image.Texture, size, buffer, row, bytes));
              blit.EndEncoding();
              scope.Buffer.CommitAndContinue();
-             return unit;
+             return scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
+                 image_buffer = (void*)shared.Handle,
+                 output_buffer = null,
+                 albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
+                 normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
+                 width = (uint)extent.Width,
+                 height = (uint)extent.Height,
+                 input_scale = 0f,
+                 format = rasm_metal_pixel_format.float4,
+                 kind = kind,
+                 quality = quality.Code(),
+                 flags = flags,
+                 reserved = 0u,
+             }).Map(scope.Buffer.Awaiting);
          })
-         from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(new rasm_metal_denoise_request {
-             image_buffer = (void*)shared.Handle,
-             output_buffer = null,
-             albedo_buffer = albedoBuffer.Case is IMTLBuffer heldAlbedo ? (void*)heldAlbedo.Handle : null,
-             normal_buffer = normalBuffer.Case is IMTLBuffer heldNormal ? (void*)heldNormal.Handle : null,
-             width = (uint)extent.Width,
-             height = (uint)extent.Height,
-             input_scale = 0f,
-             format = rasm_metal_pixel_format.float4,
-             kind = kind,
-             quality = quality.Code(),
-             flags = flags,
-             reserved = 0u,
-         }).Map(scope.Buffer.Awaiting))
          from loaded in IO.lift(() => {
              using IMTLBlitCommandEncoder blit = scope.Buffer.BlitCommandEncoder;
              blit.CopyFromBuffer(shared, 0, row, bytes, new MTLSize(extent.Width, extent.Height, 1), destination.Texture, 0, 0, new MTLOrigin(0, 0, 0));

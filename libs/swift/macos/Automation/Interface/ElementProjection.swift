@@ -165,10 +165,7 @@ extension ApplicationSession {
             encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil }, decoding: AXUIElement.decode)
         let result = try await AutomationError.catching {
             try await target.read(in: instance.process, via: axWorkers) { element -> Result<AXUIElement?, AutomationError> in
-                Result { () throws(AutomationError) in
-                    let shown = element.parameterized(cell, (column, row))
-                    return try element.answered(shown.answer, shown.value, reading: cell.name.rawValue)
-                }
+                Result { () throws(AutomationError) -> AXUIElement? in try element.parameterized(cell, (column, row)) }
             }
         }
         try requireOpen()

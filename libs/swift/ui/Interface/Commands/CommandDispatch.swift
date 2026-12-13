@@ -52,7 +52,6 @@ extension EnvironmentValues {
     private struct ShortcutPriority {
         weak var view: NSView?
         let overlayID: UUID?
-        let scopeDepth: Int
         let handle: @MainActor (NSEvent, NSResponder?) -> Bool
     }
 
@@ -167,23 +166,24 @@ extension EnvironmentValues {
     func setShortcutSuspended(_ suspended: Bool, by owner: AnyObject) {
         let id = ObjectIdentifier(owner)
         switch (suspended, windowCommands) {
-        case (true, .some): _ = shortcutSuspensions.insert(id)
+        case (true, let commands?):
+            _ = shortcutSuspensions.insert(id)
+            commands.reset()
         case (true, nil): break
         case (false, _): _ = shortcutSuspensions.remove(id)
         }
     }
 
-    fileprivate func configureShortcutPriority(_ view: NSView, overlayID: UUID?, depth: Int?, handle: @escaping @MainActor (NSEvent, NSResponder?) -> Bool) {
-        shortcutPriorities[ObjectIdentifier(view)] = depth.map { ShortcutPriority(view: view, overlayID: overlayID, scopeDepth: $0, handle: handle) }
+    fileprivate func configureShortcutPriority(_ view: NSView, overlayID: UUID?, handle: (@MainActor (NSEvent, NSResponder?) -> Bool)?) {
+        shortcutPriorities[ObjectIdentifier(view)] = handle.map { ShortcutPriority(view: view, overlayID: overlayID, handle: $0) }
     }
 
     fileprivate func removeShortcutPriority(_ view: NSView) { shortcutPriorities.removeValue(forKey: ObjectIdentifier(view)) }
 
     fileprivate func handleShortcutPriority(_ event: NSEvent, in window: NSWindow, firstResponder: NSResponder?) -> Bool {
-        shortcutPriorities.values.reversed().sorted { $0.scopeDepth > $1.scopeDepth }.contains { priority in
-            allowsWindowRoute(overlay: priority.overlayID) && priority.view.map { view in
-                (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && priority.handle(event, firstResponder)
-            } == true
+        shortcutPriorities.values.reversed().contains { priority in
+            allowsWindowRoute(overlay: priority.overlayID)
+                && priority.view.map { view in (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && priority.handle(event, firstResponder) } == true
         }
     }
 
@@ -265,9 +265,7 @@ extension EnvironmentValues {
 
     func shortcut(for command: Command, in center: CommandCenter) -> KeyboardShortcut? {
         let shortcut = center.inventory.shortcut(for: command)
-        let blocked = centers.prefix { $0 !== center }.contains { prior in
-            shortcut.flatMap { prior.inventory.command(matching: $0.key, modifiers: $0.modifiers) } != nil
-        }
+        let blocked = centers.prefix { $0 !== center }.contains { prior in shortcut.flatMap { prior.inventory.command(matching: $0.key, modifiers: $0.modifiers) } != nil }
         return blocked || routing?.suspendsShortcuts == true ? nil : shortcut
     }
 }
@@ -304,19 +302,18 @@ enum WindowCommandAdmission: Equatable {
     private init(window: NSWindow) {
         self.window = window
         self.observedResponder = FocusRestoreStack.unwrapResponder(window.firstResponder)
-        monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            self?.handle(event) == true ? nil : event
-        }
+        monitor = EventMonitor.local(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in self?.handle(event) == true ? nil : event }
         observation = WindowObservation(for: window) { [weak self] event, _ in self?.handleWindowEvent(event) }
         responderObservation = window.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followResponder() } }
     }
 
     static func mounted(in window: NSWindow) -> WindowCommands {
-        registry.object(forKey: window) ?? {
-            let routing = WindowCommands(window: window)
-            registry.setObject(routing, forKey: window)
-            return routing
-        }()
+        registry.object(forKey: window)
+            ?? {
+                let routing = WindowCommands(window: window)
+                registry.setObject(routing, forKey: window)
+                return routing
+            }()
     }
 
     func register(_ center: CommandCenter, for id: ObjectIdentifier) {
@@ -333,10 +330,7 @@ enum WindowCommandAdmission: Equatable {
         default: break
         }
         (center?.windowCommands === self ? center : nil)?.connect(nil)
-        switch registrations.isEmpty {
-        case true: close()
-        case false: reconcile()
-        }
+        (registrations.isEmpty ? close : reconcile)()
     }
 
     private func close() {
@@ -353,9 +347,7 @@ enum WindowCommandAdmission: Equatable {
         monitor.take()?.cancel()
         reset()
         let retired = exchange(&registrations, with: [:])
-        retired.values.compactMap(\.center).forEach { center in
-            (center.windowCommands === self ? center : nil)?.connect(nil)
-        }
+        retired.values.compactMap(\.center).forEach { center in (center.windowCommands === self ? center : nil)?.connect(nil) }
         selected = nil
         KeyWindowCommands.shared.update(self, isKey: false)
     }
@@ -378,8 +370,7 @@ enum WindowCommandAdmission: Equatable {
     private var eligibleCenters: [CommandCenter] {
         let attachedWindow = window
         return registrations.values.compactMap(\.center).filter { center in
-            attachedWindow != nil && center.windowAdmission != .inactive
-                && center.windowProbe.map { probe in (unsafe probe.window) === attachedWindow && !probe.isHiddenOrHasHiddenAncestor } == true
+            attachedWindow != nil && center.windowAdmission != .inactive && center.windowProbe.map { probe in (unsafe probe.window) === attachedWindow && !probe.isHiddenOrHasHiddenAncestor } == true
                 && !lineage(from: center).adjacentPairs().contains { child, parent in !parent.admitsChild(child) }
         }
     }
@@ -454,9 +445,7 @@ enum WindowCommandAdmission: Equatable {
     private func owner(at region: CGRect?, among eligible: [CommandCenter]) -> CommandCenter? {
         region.flatMap { region in
             eligible.compactMap { center -> (center: CommandCenter, rank: (CGFloat, Int))? in
-                let frame = center.windowProbe.flatMap { probe in
-                    (unsafe probe.window) === window && !probe.isHiddenOrHasHiddenAncestor ? probe.convert(probe.visibleRect, to: nil) : nil
-                }
+                let frame = center.windowProbe.flatMap { probe in (unsafe probe.window) === window && !probe.isHiddenOrHasHiddenAncestor ? probe.convert(probe.visibleRect, to: nil) : nil }
                 return frame.flatMap { frame in
                     let matches = !frame.isEmpty && (region.isEmpty ? frame.contains(region.origin) : frame.contains(region))
                     return matches ? (center, (-frame.width * frame.height, lineage(from: center).reduce(0) { depth, _ in depth + 1 })) : nil
@@ -467,7 +456,7 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [KEYBOARD]
 
-    private func reset() {
+    fileprivate func reset() {
         keys = PhysicalKeys()
         consumedKeys.removeAll()
     }
@@ -483,10 +472,7 @@ enum WindowCommandAdmission: Equatable {
             default: break
             }
             return false
-        case .keyDown, .keyUp, .flagsChanged:
-            return window.map { window in
-                (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow && handleKeyboard(event, in: window)
-            } ?? false
+        case .keyDown, .keyUp, .flagsChanged: return window.map { window in (event.window ?? NSApp.keyWindow) === window && window.isKeyWindow && handleKeyboard(event, in: window) } ?? false
         default: return false
         }
     }
@@ -532,8 +518,8 @@ enum WindowCommandAdmission: Equatable {
             let inserted = keys.press(code)
             let responder = window.firstResponder
             let accepted =
-                inserted && (handleTextSelection(event, responder: responder)
-                    || centers.first?.handleShortcutPriority(event, in: window, firstResponder: responder) == true
+                inserted
+                && (handleTextSelection(event, responder: responder) || centers.first?.handleShortcutPriority(event, in: window, firstResponder: responder) == true
                     || submit(in: centers) { inventory in physicalCommand(in: inventory) ?? logicalCommand(matching: event, in: inventory, firstResponder: responder) })
             _ = (accepted ? code : nil).map { consumedKeys.insert($0) }
             return accepted
@@ -544,7 +530,7 @@ enum WindowCommandAdmission: Equatable {
         let modifiers = EventModifiers(appKitFlags: event.modifierFlags).subtracting(.capsLock)
         let key = event.charactersIgnoringModifiers?.lowercased().first
         switch (modifiers, key, responder) {
-        case (.command, "a"?, let text as NSTextView) where text.isSelectable:
+        case (.command, let key?, let text as NSTextView) where key == "a" && text.isSelectable:
             text.selectAll(nil)
             return true
         default: return false
@@ -552,9 +538,7 @@ enum WindowCommandAdmission: Equatable {
     }
 
     private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> CommandID?) -> Bool {
-        let match = centers.firstNonNil { center -> (CommandCenter, CommandID)? in
-            matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil }
-        }
+        let match = centers.firstNonNil { center -> (CommandCenter, CommandID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil } }
         return match.map { center, id in center.submitFromWindow(id) } ?? false
     }
 
@@ -643,7 +627,7 @@ private struct WindowShortcutPriorityProbe: NSViewRepresentable {
         default: break
         }
         view.center = center
-        center?.configureShortcutPriority(view, overlayID: overlayContext?.parentID(for: overlays), depth: depth, handle: handle)
+        center?.configureShortcutPriority(view, overlayID: overlayContext?.parentID(for: overlays), handle: depth == nil ? nil : handle)
     }
 
     static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.center?.removeShortcutPriority(view) }
@@ -747,9 +731,7 @@ public struct CommandMenus: Commands {
         let titles = sections.map { _, section in section.title }
         let grouped = OrderedDictionary(grouping: sections.enumerated()) { entry in titles.firstIndex(of: entry.element.1.title) ?? entry.offset }
         let menus: [MenuSections.Section] = grouped.compactMap { offset, entries in
-            let routes: [MenuSections.Route] = entries.flatMap { _, entry in
-                entry.1.ids.compactMap { id in routing.owner(of: id) === entry.0 ? MenuSections.Route(id: id, center: entry.0) : nil }
-            }
+            let routes: [MenuSections.Route] = entries.flatMap { _, entry in entry.1.ids.compactMap { id in routing.owner(of: id) === entry.0 ? MenuSections.Route(id: id, center: entry.0) : nil } }
             return routes.isEmpty ? nil : MenuSections.Section(title: titles[offset], routes: routes)
         }
         MenuSections(sections: menus[...])

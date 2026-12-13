@@ -1,12 +1,96 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Console, Effect, FileSystem, Schema } from 'effect';
+import { Array, Console, Effect, FileSystem, Option, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const CrossDeviceCause = Schema.Struct({ code: Schema.Literal('EXDEV') });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const testOptions = new Map<string, { readonly phase: 'build' | 'test' | 'both' | 'native'; readonly takesValue: boolean }>(
+    (
+        [
+            {
+                phase: 'build',
+                flags: [
+                    '-disableAutomaticPackageResolution',
+                    '-disablePackageRepositoryCache',
+                    '-hideShellScriptEnvironment',
+                    '-onlyUsePackageVersionsFromResolvedFile',
+                    '-parallelizeTargets',
+                    '-showBuildTimingSummary',
+                    '-skipMacroValidation',
+                    '-skipPackagePluginValidation',
+                    '-skipPackageSignatureValidation',
+                    '-skipPackageUpdates',
+                ],
+                values: ['-arch', '-clonedSourcePackagesDirPath', '-configuration', '-derivedDataPath', '-enableAddressSanitizer', '-enableThreadSanitizer', '-enableUndefinedBehaviorSanitizer', '-jobs', '-packageCachePath', '-scheme', '-sdk', '-testPlan', '-workspace', '-xcconfig'],
+            },
+            {
+                phase: 'test',
+                flags: ['-disable-concurrent-destination-testing', '-parallelize-tests-among-destinations', '-retry-tests-on-failure', '-run-tests-until-failure'],
+                values: [
+                    '-collect-test-diagnostics',
+                    '-default-test-execution-time-allowance',
+                    '-maximum-concurrent-test-device-destinations',
+                    '-maximum-concurrent-test-simulator-destinations',
+                    '-maximum-parallel-testing-workers',
+                    '-maximum-test-execution-time-allowance',
+                    '-only-test-configuration',
+                    '-parallel-testing-enabled',
+                    '-parallel-testing-worker-count',
+                    '-skip-test-configuration',
+                    '-test-iterations',
+                    '-test-repetition-relaunch-enabled',
+                    '-test-timeouts-enabled',
+                    '-testLanguage',
+                    '-testRegion',
+                ],
+            },
+            {
+                phase: 'both',
+                flags: ['-allowProvisioningDeviceRegistration', '-allowProvisioningUpdates', '-quiet', '-verbose'],
+                values: ['-destination', '-destination-timeout', '-enableCodeCoverage', '-only-testing', '-resultBundleVersion', '-skip-testing', '-toolchain'],
+            },
+            {
+                phase: 'native',
+                flags: ['-enumerate-tests', '-help', '-json', '-list', '-showBuildSettings', '-showBuildSettingsForIndex', '-showTestPlans', '-showdestinations', '-showsdks', '-usage', '-version'],
+                values: ['-project', '-resultStreamPath', '-test-enumeration-format', '-test-enumeration-output-path', '-test-enumeration-style'],
+            },
+        ] as const
+    ).flatMap(({ phase, flags, values }) => [...flags.map((flag) => [flag, { phase, takesValue: false }] as const), ...values.map((flag) => [flag, { phase, takesValue: true }] as const)]),
+);
+
+const inlineTestSelector = /^-(?:only|skip)-testing(?=:)/u;
+const buildSetting = /^[A-Za-z_]\w*=/u;
+
+const xcodeTestSteps = (args: readonly string[], archive: string) => {
+    const options = Array.unfold(0, (at) => {
+        const word = args[at];
+        if (word === undefined) {
+            return Option.none();
+        }
+        const inline = inlineTestSelector.exec(word)?.[0];
+        const name = inline ?? word;
+        const option = testOptions.get(name);
+        const takesValue = option?.takesValue === true && inline === undefined;
+        const value = takesValue ? args[at + 1] : undefined;
+        const width = value === undefined ? 1 : 2;
+        const phase = takesValue && (value === undefined || value.startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
+        return Option.some([{ name, phase, args: args.slice(at, at + width) }, at + width]);
+    });
+    const plan = options.findLastIndex(({ name, phase }) => name === '-testPlan' && phase === 'build');
+    const selected = options.filter(({ name, phase }, index) => name !== '-testPlan' || phase !== 'build' || index === plan);
+    return selected.some(({ phase }) => phase === 'native') || !selected.some(({ name }) => name === '-workspace')
+        ? [['test', ...selected.flatMap((option) => option.args)]]
+        : [
+              ['build-for-testing', ...selected.flatMap((option) => (option.phase === 'test' ? [] : option.args)), '-testProductsPath', archive],
+              ['test-without-building', '-testProductsPath', archive, ...selected.flatMap((option) => (option.phase === 'build' ? [] : option.args))],
+          ];
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -28,30 +112,23 @@ const run = executor(
                       concurrency: 'unbounded',
                   }).pipe(Effect.map((flags) => flags.flat()))
                 : [];
-        const inspecting = words.some((option) => option.startsWith('-show') || ['-list', '-usage', '-help', '-version', '-enumerate-tests'].includes(option));
         const invoked = ([program, ...args]: readonly [string, ...string[]], index: number) => {
             const bundle = bundles[index];
             const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
             const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
-            const products = ['-testProductsPath', join(stage, `${index}.xctestproducts`)];
-            // A workspace refresh can invalidate Swift package test bundles between suites. Run the built plan independently.
-            const steps =
-                basename(program) === 'xcodebuild' && args[0] === 'test' && args.includes('-workspace') && !inspecting
-                    ? [
-                          ['build-for-testing', ...args.slice(1), ...products],
-                          ['test-without-building', ...products, ...args.flatMap((flag, at) => (flag === '-destination' ? args.slice(at, at + 2) : []))],
-                      ]
-                    : [[...args, ...compilerFlags]];
-            return Effect.forEach(
+            const archive = join(stage, `${index}.xctestproducts`);
+            const steps = basename(program) === 'xcodebuild' && args[0] === 'test' ? xcodeTestSteps([...args.slice(1), ...words], archive) : [[...args, ...compilerFlags, ...words]];
+            const execute = Effect.forEach(
                 steps,
                 (step, phase) => {
-                    const command = [program, ...step, ...words, ...resultFlags] as const;
+                    const command = [program, ...step, ...resultFlags] as const;
                     return dryRun
                         ? Console.log(`would run: ${CommandLine.display(command)}`)
                         : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(Effect.asVoid);
                 },
                 { discard: true },
             );
+            return dryRun || steps.length === 1 ? execute : execute.pipe(Effect.ensuring(fs.remove(archive, { recursive: true, force: true }).pipe(Effect.orDie)));
         };
         const execute = Effect.forEach(runs, invoked, { discard: true });
         yield* dryRun

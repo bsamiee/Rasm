@@ -119,10 +119,9 @@ public static class Session {
         Threading.RunSafe().Bind(threading => threading.Factory.Run(() => RunSafeAsync(effect, token)));
 
     public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect, CancellationToken token, IDisposable? owned = null) =>
-        IO.liftVAsync<Fin<T>>(async _ => {
-            using (owned)
-                return token.IsCancellationRequested ? Errors.Cancelled : await effect.RunAsync(token).ConfigureAwait(false);
-        }).RunSafeAsync().AsTask();
+        (token.IsCancellationRequested ? IO.fail<T>(Errors.Cancelled) : IO.liftVAsync(_ => effect.RunAsync(token)))
+            .Finally(IO.lift(() => owned?.Dispose()))
+            .RunSafeAsync().AsTask();
 
     public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Run(() => RunSafe(effect, CancellationToken.None), failed, member);
 

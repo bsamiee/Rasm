@@ -44,7 +44,10 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
             from allowed in IO.lift(() => Assignable(description))
             from written in OperatingSystem.IsMacOSVersionAtLeast(27)
                 ? AttributeEdits.WriteOverride(staged, slot, Some(mode))
-                : Products.Accepted(() => staged.SetDisplayModeOverride(description, slot))
+                : Products.Accepted(() => {
+                    _ = staged.SetDisplayModeOverride(description, slot);
+                    return staged.GetDisplayModeOverride(slot) == mode;
+                })
             select written);
 
     private static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);

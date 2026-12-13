@@ -100,6 +100,7 @@ extension ApplicationSession {
             switch source {
             case .windows(let numbers):
                 numbers.map { number in rows[number].map { row in .success((row: row, crop: nil, subject: "\(row)")) } ?? .failure(AutomationError(subject: "window \(number)", reason: .absent)) }
+            case .element(let ref) where ref < 0: [.failure(stale(ref))]
             case .element(let ref):
                 [
                     await Result { () async throws(AutomationError) in

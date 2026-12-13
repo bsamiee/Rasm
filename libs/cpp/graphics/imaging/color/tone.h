@@ -212,7 +212,8 @@ inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -
     const float3 t = (code - start) / (1.0F - start);
     const float3 rolled = (2.0F * t * t * t - 3.0F * t * t + 1.0F) * start + (t * t * t - 2.0F * t * t + t) * (1.0F - start) + (3.0F * t * t - 2.0F * t * t * t) * peak;
     const float3 knee = metal::select(code, rolled, code > start);
-    return pq_decoded(metal::clamp(gain * (knee + floor * metal::powr(1.0F - knee, power) - floor) + floor, floor, peak) * ceiling, parameters.signal);
+    const float3 toe = metal::powr(metal::max(1.0F - knee, 0.0F), power);
+    return pq_decoded(metal::clamp(gain * (knee + floor * toe - floor) + floor, floor, peak) * ceiling, parameters.signal);
 }
 
 inline auto negative_desaturation_applied(const float3 color) -> float3 {

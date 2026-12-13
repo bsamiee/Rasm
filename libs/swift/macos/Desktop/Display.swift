@@ -86,7 +86,7 @@ public struct MenuBarClearance: Hashable, Sendable {
     }
 
     @MainActor public static func workAreas(bezelRadii: (@MainActor (CGDirectDisplayID) -> BezelRadii)? = nil) -> [WorkArea] {
-        NSScreen.screens.compactMap { screen in screen.workArea(bezelRadii: bezelRadii) }
+        NSScreen.screens.compactMap { screen in screen.workArea(bezelRadii: screen.cgDirectDisplayID.flatMap { id in bezelRadii?(id) }) }
     }
 
     @MainActor package static func refreshIntervals() -> [CGDirectDisplayID: Duration] {
@@ -178,9 +178,7 @@ public struct MenuBarClearance: Hashable, Sendable {
                 center.removeObserver(token)
                 snapshots.finish()
             }
-            await chain([()].async, merge(quartz, appKit)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates().forEach { snapshot in
-                _ = snapshots.yield(snapshot)
-            }
+            await chain([()].async, merge(quartz, appKit)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates().forEach { snapshot in _ = snapshots.yield(snapshot) }
         }
         snapshots.onTermination = { _ in observe.cancel() }
         return stream
@@ -263,7 +261,7 @@ extension DisplayFrame {
 }
 
 extension NSScreen {
-    package func workArea(bezelRadii: (@MainActor (CGDirectDisplayID) -> BezelRadii)? = nil) -> Display.WorkArea? {
+    package func workArea(bezelRadii: BezelRadii? = nil) -> Display.WorkArea? {
         cgDirectDisplayID.flatMap { (id: CGDirectDisplayID) -> Display.WorkArea? in
             let (bounds, safe) = (CGDisplayBounds(id), safeAreaInsets)
             let toQuartz = Display.WorkArea.flip(bounds, frame)
@@ -273,7 +271,7 @@ extension NSScreen {
             let (topLeft, topRight) = (quartz(auxiliaryTopLeftArea), quartz(auxiliaryTopRightArea))
             return bounds.isFiniteNonEmpty && bounds.size == frame.size && usable.isFiniteNonEmpty
                 ? Display.WorkArea(
-                    displayFrame: DisplayFrame(display: id, bounds: bounds, scale: backingScaleFactor, usableBounds: usable, bezelRadii: bezelRadii?(id)), frame: frame,
+                    displayFrame: DisplayFrame(display: id, bounds: bounds, scale: backingScaleFactor, usableBounds: usable, bezelRadii: bezelRadii), frame: frame,
                     safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right), auxiliaryTopLeftArea: topLeft, auxiliaryTopRightArea: topRight,
                     refreshInterval: refreshInterval) : nil
         }

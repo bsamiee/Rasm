@@ -96,6 +96,7 @@ class Workspace {
 
     static enter(onCleanup: (dispose: () => void) => void, shared = false) {
         const workspace = new Workspace();
+        vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', undefined);
         const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot: workspaceRootModule.workspaceRoot }, entered: [] }));
         Workspace.#activate(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
         onCleanup(() => workspace[Symbol.dispose]());

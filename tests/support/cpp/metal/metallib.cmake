@@ -17,7 +17,8 @@ function(rasm_test_metallib target output)
     set(metal_config "${repository}/.config/xcode/metal.cfg")
     set(include_directories "")
     foreach(include_target IN LISTS library_INCLUDE_TARGETS)
-        list(APPEND include_directories "$<TARGET_PROPERTY:${include_target},INTERFACE_INCLUDE_DIRECTORIES>")
+        get_property(roots TARGET ${include_target} PROPERTY HEADER_DIRS)
+        list(APPEND include_directories ${roots})
     endforeach()
     if(NOT library_INCLUDE_TARGETS)
         list(APPEND include_directories "${repository}/libs/cpp")
@@ -26,9 +27,8 @@ function(rasm_test_metallib target output)
         cmake_path(ABSOLUTE_PATH root NORMALIZE OUTPUT_VARIABLE absolute)
         list(APPEND include_directories "${absolute}")
     endforeach()
-    list(JOIN include_directories "$<SEMICOLON>" include_roots)
-    set(include_roots "$<LIST:REMOVE_DUPLICATES,$<LIST:FILTER,${include_roots},EXCLUDE,^$>>")
-    set(include_flags "$<LIST:TRANSFORM,${include_roots},PREPEND,-I>")
+    list(REMOVE_DUPLICATES include_directories)
+    list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
 
     find_program(xcrun xcrun REQUIRED)
     get_property(metal_compiler GLOBAL PROPERTY rasm_test_metal_compiler)
@@ -51,7 +51,17 @@ function(rasm_test_metallib target output)
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${metal_compiler}")
     set(deployment "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
-    set(metal_compile "${xcrun}" -sdk macosx metal --config "${metal_config}" "${deployment}" -gline-tables-only -frecord-sources)
+    set(metal_compile
+        "${xcrun}"
+        -sdk
+        macosx
+        metal
+        --config
+        "${metal_config}"
+        "${deployment}"
+        -gline-tables-only
+        -frecord-sources
+    )
     set(compile_inputs "${CMAKE_CURRENT_BINARY_DIR}/${target}.compiler")
     file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${metal_compiler}\n${metal_version}\n${metal_compile}\n${include_flags}\n")
 
@@ -66,11 +76,33 @@ function(rasm_test_metallib target output)
         set(air "${CMAKE_CURRENT_BINARY_DIR}/${target}.air/${relative}.air")
         cmake_path(GET air PARENT_PATH air_dir)
         set(depfile "${air}.d")
-        list(APPEND scan_commands
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${air_dir}"
-            COMMAND ${metal_compile} "${include_flags}" -M -MQ "${air}" -MF "${depfile}.tmp" "${unit}"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${depfile}.tmp" "${depfile}"
-            COMMAND "${CMAKE_COMMAND}" -E rm "${depfile}.tmp"
+        list(
+            APPEND scan_commands
+            COMMAND
+            "${CMAKE_COMMAND}"
+            -E
+            make_directory
+            "${air_dir}"
+            COMMAND
+            ${metal_compile}
+            "${include_flags}"
+            -M
+            -MQ
+            "${air}"
+            -MF
+            "${depfile}.tmp"
+            "${unit}"
+            COMMAND
+            "${CMAKE_COMMAND}"
+            -E
+            copy_if_different
+            "${depfile}.tmp"
+            "${depfile}"
+            COMMAND
+            "${CMAKE_COMMAND}"
+            -E
+            rm
+            "${depfile}.tmp"
         )
         add_custom_command(
             OUTPUT "${air}"

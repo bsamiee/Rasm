@@ -1,6 +1,6 @@
 import { findPackageJSON } from 'node:module';
 import { extname } from 'node:path';
-import { execPath, platform } from 'node:process';
+import { env, execPath, platform } from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
@@ -14,7 +14,7 @@ import { emitFiles } from '#/emit-files';
 const DIRNAME_REFERENCE = /\bjoin\s*\(\s*import\.meta\.dirname\s*,\s*(?:"(?<path>[^"]+)"|'(?<path>[^']+)'|`(?<path>[^`$]+)`)\s*\)/gu;
 const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...string[]])[]>> = {
     darwin: [
-        ['chmod', 'u+w'], // Node copies its executable's read-only store mode into the SEA.
+        ['chmod', 'u+w'],
         ['strip', '-x'],
         ['codesign', '--force', '--sign', '-'],
     ],
@@ -113,7 +113,7 @@ const singleExecutable = (entry: string, name: string): Plugin => {
         },
         writeBundle({ dir }) {
             return Effect.fromNullishOr(dir).pipe(
-                Effect.flatMap((cwd) => Effect.forEach([[execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true })),
+                Effect.flatMap((cwd) => Effect.forEach([[env['NODE_SEA_EXECUTABLE'] ?? execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true })),
                 Effect.provide(layer),
                 Effect.runPromise,
             );

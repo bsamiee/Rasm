@@ -8,6 +8,7 @@ using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 using Rhino.Runtime.InteropWrappers;
 using Rhino.UI;
 
@@ -233,18 +234,35 @@ public static class Documents {
         using StringWrapper path = new();
         using StringWrapper reason = new();
         return Native.Invoke<rasm_rhino_document_write>(doc.RuntimeSerialNumber, (_, data) =>
-            NativeMethods.rasm_rhino_document_write_read(doc.RuntimeSerialNumber, (void*)path.NonConstPointer, (void*)reason.NonConstPointer, data)).Map(held => {
-                string destination = Conversions.Present(path.ToString()).IfNone(reported);
-                WriteState state = (WriteState)held.state;
-                return new DocumentSave(doc, held.destination switch {
-                    rasm_rhino_write_destination.document => new SaveDestination.Document(destination),
-                    rasm_rhino_write_destination.export => new SaveDestination.Export(destination,
-                        Conversions.Present(held.file_type).Map(id => new ExportFormat(id, held.file_type_index))),
-                    rasm_rhino_write_destination.template => new SaveDestination.Template(destination),
-                    rasm_rhino_write_destination.clipboard => new SaveDestination.Clipboard(),
-                }, held.autosave is not 0, held.selected is not 0, held.batch is not 0, Some(state),
-                    Conversions.Present(held.failure is not 0, new WriteFailure(held.failure, reason.ToString())));
-            });
+            NativeMethods.rasm_rhino_document_write_read(doc.RuntimeSerialNumber, (void*)path.NonConstPointer, (void*)reason.NonConstPointer, data))
+            .Map(facts => WriteFacts(doc, reported, facts, path, reason));
+    }
+
+    [SupportedOSPlatform("macos")]
+    internal static unsafe IO<(bool Accepted, DocumentSave Facts)> RunWrite(RhinoDoc doc, string target, FileWriteOptions options) =>
+        IO.lift(() => {
+            using StringWrapper requested = new(target);
+            using StringWrapper path = new();
+            using StringWrapper reason = new();
+            Fin<rasm_rhino_document_written> written = Native.Invoke<rasm_rhino_document_written>(target, (_, result) => NativeMethods.rasm_rhino_document_file_write(
+                doc.RuntimeSerialNumber, (void*)requested.ConstPointer, (void*)ConstPointer(options, syncDictionary: true), (void*)path.NonConstPointer, (void*)reason.NonConstPointer, result));
+            GC.KeepAlive(options);
+            return written.Map(held => (held.accepted is not 0, WriteFacts(doc, target, held.facts, path, reason)));
+        }).OnUiThread();
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern nint ConstPointer(FileWriteOptions options, bool syncDictionary);
+
+    private static DocumentSave WriteFacts(RhinoDoc doc, string reported, rasm_rhino_document_write facts, StringWrapper path, StringWrapper reason) {
+        string destination = Conversions.Present(path.ToString()).IfNone(reported);
+        return new DocumentSave(doc, facts.destination switch {
+            rasm_rhino_write_destination.document => new SaveDestination.Document(destination),
+            rasm_rhino_write_destination.export => new SaveDestination.Export(destination,
+                Conversions.Present(facts.file_type).Map(id => new ExportFormat(id, facts.file_type_index))),
+            rasm_rhino_write_destination.template => new SaveDestination.Template(destination),
+            rasm_rhino_write_destination.clipboard => new SaveDestination.Clipboard(),
+        }, facts.autosave is not 0, facts.selected is not 0, facts.batch is not 0, Some((WriteState)facts.state),
+            facts.failure is 0 ? None : Some(new WriteFailure(facts.failure, reason.ToString())));
     }
 
     [SupportedOSPlatform("macos")]

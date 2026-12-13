@@ -36,8 +36,7 @@ package struct LoginSession: Codable, Equatable, Sendable {
         let displays = (try? Display.ids(.online)) ?? [CGMainDisplayID()]
         return Self(
             onConsole: session?[kCGSessionOnConsoleKey] as? Bool == true, locked: session?["CGSSessionScreenIsLocked"] as? Bool == true,
-            asleep: !displays.isEmpty && displays.allSatisfy { display in CGDisplayIsAsleep(display) != 0 },
-            secureInput: isSecureInputEnabled())
+            asleep: !displays.isEmpty && displays.allSatisfy { display in CGDisplayIsAsleep(display) != 0 }, secureInput: isSecureInputEnabled())
     }
 
     package static func changes(

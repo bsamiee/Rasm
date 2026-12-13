@@ -32,7 +32,7 @@
     let
       inherit (nixpkgs) lib;
 
-      # --- [INPUTS] -----------------------------------------------------------------------
+      # --- [INPUTS] ---------------------------------------------------------------------
 
       relative = path: lib.removePrefix "${toString ./.}/" (toString path);
       rustManifest = ./rust-toolchain.toml;
@@ -85,7 +85,7 @@
     flake-parts.lib.mkFlake { inherit inputs; } {
       imports = [ platform.flakeModules.default ];
 
-      # --- [ROUTES] -----------------------------------------------------------------------
+      # --- [ROUTES] ---------------------------------------------------------------------
 
       devEnvs = {
         allowUnfree = true;
@@ -96,7 +96,6 @@
         routeWatches = map relative [
           blenderWorkspace.lock
           ./package.json
-          patches.hk
         ];
       };
 
@@ -105,9 +104,22 @@
         let
           inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
 
-          # --- [TOOLS] ----------------------------------------------------------------------
+          # --- [TOOLS]
 
           dotnetSdk = pkgs.local.dotnet-sdk;
+          nodeSea =
+            let
+              inherit (pkgs.nodejs_27) version;
+              release = "node-v${version}-darwin-arm64";
+              archive = pkgs.fetchurl {
+                url = "https://nodejs.org/dist/v${version}/${release}.tar.gz";
+                hash = "sha256-bNsLthl+YdRWthYeJZxf5TTD71Fvu7miTrhqWboTLiA=";
+              };
+            in
+            pkgs.runCommand "node-sea-${version}" { } ''
+              mkdir -p "$out"
+              tar -xzf ${archive} -C "$out" --strip-components=1 ${release}/bin/node
+            '';
           hk = pkgs.hk.overrideAttrs (previous: {
             inherit (pkgs.local.hk) version;
             src = previous.src.override {
@@ -118,12 +130,16 @@
           });
           llvm = pkgs.llvmPackages_23;
           linuxX64 = isLinux && pkgs.stdenv.hostPlatform.isx86_64;
-          xcrun = "/usr/bin/env -u SDKROOT /usr/bin/xcrun --sdk macosx";
+          xcrun = "/usr/bin/xcrun --sdk macosx";
           macosSdk = "${xcrun} --show-sdk-path";
           appleSdkVariables.SDKROOT.command = "${macosSdk} 2>/dev/null || true";
           workspace = [ "workspace" ];
-          runtime = workspace ++ [ "node" ];
-          nodeShell = runtime ++ [ "base" ];
+          nodeShell = workspace ++ [
+            "node"
+            "uv"
+            "hk"
+            "base"
+          ];
           buildShell = nodeShell ++ [ "native-build" ];
           rustShell = buildShell ++ [ "rust" ];
           nativeShell = buildShell ++ [
@@ -138,9 +154,9 @@
             "rust-min"
             "python-tools"
           ];
-          blenderNative = with pkgs; [
-            hdf5_2
-            llvmPackages_23.openmp
+          blenderNative = [
+            pkgs.hdf5_2
+            llvm.openmp
           ];
           interpreters = with pkgs; [
             python315
@@ -221,7 +237,7 @@
             custom = lib.mapAttrs (_: grammarJs: { inherit grammarJs; }) grammarSources;
           };
 
-          # --- [CPP] ------------------------------------------------------------------------
+          # --- [CPP]
 
           nativeBuild =
             with pkgs;
@@ -264,7 +280,7 @@
             fileset = ./flake.nix;
           };
 
-          # --- [SLICES] -------------------------------------------------------------------
+          # --- [SLICES]
 
           devEnvs = {
             slices = {
@@ -280,7 +296,6 @@
                   DOTNET_DbgMiniDumpName = "${artifacts}/dotnet/%e-%p.dmp";
                   FOUNDRY_OUTPUT_DIR = "${artifacts}/foundry";
                   FOUNDRY_CACHE_DIR = "${cache}/foundry";
-                  HK_CACHE_DIR = "${cache}/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "${cache}/hypothesis";
                   NX_WORKSPACE_DATA_DIRECTORY.default = "${cache}/nx/workspace-data";
                   RUFF_CACHE_DIR = "${cache}/ruff";
@@ -296,8 +311,6 @@
                   NX_DB_NAME = projectName;
                   NX_ISOLATE_PLUGINS = "false";
                   NX_PARALLEL = "100%";
-                  RUSTUP_AUTO_INSTALL = "0";
-                  RUSTUP_TOOLCHAIN = null;
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                   TEST_RUNNER_SWIFT_BACKTRACE = "enable=yes,interactive=no";
@@ -315,19 +328,27 @@
                 packages = [
                   pkgs.nodejs_27
                   pkgs.local.pnpm_12
-                  pkgs.local.uv
                 ];
                 path = [ "@root@/node_modules/.bin" ];
                 variables = {
                   NODE_COMPILE_CACHE = "${cache}/node";
-                  pnpm_config_pm_on_fail = "ignore";
+                }
+                // lib.optionalAttrs (isDarwin && pkgs.stdenv.hostPlatform.isAarch64) {
+                  NODE_SEA_EXECUTABLE = "${nodeSea}/bin/node";
                 };
                 setup.pnpm = "pnpm install --frozen-lockfile";
               };
 
+              uv.packages = [ pkgs.local.uv ];
+
+              hk = {
+                packages = [ hk ];
+                variables.HK_CACHE_DIR = "${cache}/hk/${builtins.baseNameOf (toString hk)}";
+                watchFiles = [ (relative patches.hk) ];
+              };
+
               base = {
                 packages = [
-                  hk
                   pkgs.local.mq
                   pkgs.jq
                   pkgs.yq-go
@@ -383,7 +404,6 @@
                 packages = [
                   pkgs.local.oxfmt
                   pkgs.local.ryl
-                  hk
                   pkgs.ast-grep
                   pkgs.editorconfig-checker
                   pkgs.jactionlint
@@ -419,7 +439,6 @@
                   pkgs.google-java-format
                   pkgs.local.ghidra
                   pkgs.local.javac-plugins
-                  hk
                 ];
                 variables = {
                   JAVA_HOME = "${pkgs.jdk27.home}";
@@ -570,6 +589,7 @@
               deploy.packages = [
                 pkgs.jq
                 pkgs.doppler
+                pkgs.gh
               ];
 
               release.packages = [
@@ -628,7 +648,7 @@
               ];
             };
 
-            # --- [SHELLS] -----------------------------------------------------------------
+            # --- [SHELLS]
 
             shells = {
               default =
@@ -662,10 +682,17 @@
 
               # --- [CI]
 
-              ci-java = workspace ++ [ "java" ];
-              ci-lint = runtime ++ [ "lint" ];
-              ci-deploy = runtime ++ [
-                "rust-min"
+              ci-java = workspace ++ [
+                "hk"
+                "java"
+              ];
+              ci-lint = workspace ++ [
+                "node"
+                "hk"
+                "lint"
+              ];
+              ci-deploy = workspace ++ [
+                "node"
                 "pulumi"
                 "deploy"
               ];
@@ -709,7 +736,7 @@
             };
           };
 
-          # --- [OUTPUTS] ------------------------------------------------------------------
+          # --- [OUTPUTS]
 
           legacyPackages.windows-toolchain =
             lib.mapAttrs (_: package: package.version) {

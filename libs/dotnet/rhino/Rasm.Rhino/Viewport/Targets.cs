@@ -184,7 +184,6 @@ public static class Viewports {
 
     // --- [VISIBILITY]
 
-    /// <summary>Finds visible document objects in a live view or a rectangle in its client pixels.</summary>
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default) =>
         (from ids in use(static () => new SimpleArrayGuid())
@@ -194,7 +193,6 @@ public static class Viewports {
          })
          select toSeq(ids.ToArray()).Strict()).Bracket();
 
-    /// <summary>Reads the object and optional component at each client-pixel location in a live model view.</summary>
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points) =>
         from coordinates in IO.lift(points.ToArray)

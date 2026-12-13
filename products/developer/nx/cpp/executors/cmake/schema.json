@@ -78,6 +78,11 @@
                 }
             }
         },
+        "installDirectory": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Configured build subdirectory whose install rules define the package"
+        },
         "applyFixes": {
             "type": "boolean",
             "enum": [true],

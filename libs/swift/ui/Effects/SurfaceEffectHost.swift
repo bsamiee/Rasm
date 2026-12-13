@@ -11,6 +11,8 @@ struct SurfaceEffectClock: Sendable {
     private var resumed: TimeInterval?
     private var reachedBoundary: TimeInterval = 0
 
+    var isRunning: Bool { resumed != nil }
+
     func time(at timestamp: TimeInterval) -> TimeInterval { elapsed + (resumed.map { max(0, max(timestamp, reachedBoundary) - $0) } ?? 0) }
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
@@ -139,12 +141,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.onTrackingHover(isEnabled: tracksHover) { sample in
-            switch tracksHover {
-            case true: hoverLocation = sample.location
-            case false: break
-            }
-        }.simultaneousGesture(
+        }.onTrackingHover(isEnabled: tracksHover) { sample in _ = (tracksHover ? sample : nil).map { hoverLocation = $0.location } }.simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                 interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
             }, isEnabled: tracksDrag
@@ -157,11 +154,8 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             appeared = false
             hoverLocation = nil
             updateClock(running: false)
-        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) {
-            switch tracksHover {
-            case true: break
-            case false: hoverLocation = nil
-            }
+        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: tracksHover) { _, isTracking in
+            _ = (isTracking ? nil : hoverLocation).map { _ in hoverLocation = nil }
         }.task(id: wakeup) {
             switch wakeup {
             case let wakeup?:
@@ -186,8 +180,10 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
 
     private func emitRipple(at location: CGPoint) {
         let time = clock.time(at: CACurrentMediaTime())
-        switch clock.timestamp(for: time).flatMap({ _ in ripple?.wave(location, time) }) {
-        case let wave? where wave.lifetime?.contains(time) == true: waves = Array(waves.lazy.filter { $0.lifetime?.contains(time) == true }.suffix(WarpEffect.rippleCapacity - 1)) + [wave]
+        switch (clock.isRunning, ripple) {
+        case (true, let ripple?):
+            let wave = ripple.wave(location, time)
+            waves = wave.lifetime?.contains(time) == true ? Array(waves.lazy.filter { $0.lifetime?.contains(time) == true }.suffix(WarpEffect.rippleCapacity - 1)) + [wave] : waves
         default: break
         }
     }

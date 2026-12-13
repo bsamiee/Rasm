@@ -54,8 +54,7 @@ package enum StorageIdentity: Hashable {
             switch (bytes, other.bytes, subresources, other.subresources) {
             case let (left?, right?, _, _) where !left.overlaps(right): false
             case let (_, _, left?, right?) where left.texture == right.texture:
-                left.levels.overlaps(right.levels) && left.slices.overlaps(right.slices)
-                    && (left.depthPlanes.flatMap { a in right.depthPlanes.map { a.overlaps($0) } } ?? true)
+                left.levels.overlaps(right.levels) && left.slices.overlaps(right.slices) && (left.depthPlanes.flatMap { a in right.depthPlanes.map { a.overlaps($0) } } ?? true)
             default: true
             }
         }
@@ -203,19 +202,17 @@ public struct PassResourceUsage: Sendable {
     fileprivate init(attachment texture: any MTLTexture, access: ResourceAccess, level: Int, slice: Int, depthPlane: Int, layers: Int, label: String) throws(MetalPipelineError) {
         var region = StorageIdentity.Subresources(texture)
         try PassGraph.require(
-            (0..<region.levels.count).contains(level) && (texture.usage == .unknown || texture.usage.contains(.renderTarget)),
-            subject: label, message: "Render attachment has incompatible mip level or usage")
+            (0..<region.levels.count).contains(level) && (texture.usage == .unknown || texture.usage.contains(.renderTarget)), subject: label,
+            message: "Render attachment has incompatible mip level or usage")
         let mip = region.levels.lowerBound + level
         region.levels = mip..<(mip + 1)
         switch texture.textureType {
         case .type3D:
             let depth = max(1, texture.depth >> level)
-            try PassGraph.require(
-                slice == 0 && (0..<depth).contains(depthPlane) && layers <= depth - depthPlane, subject: label, message: "Render attachment depth planes exceed the mip depth")
+            try PassGraph.require(slice == 0 && (0..<depth).contains(depthPlane) && layers <= depth - depthPlane, subject: label, message: "Render attachment depth planes exceed the mip depth")
             region.depthPlanes = depthPlane..<(depthPlane + layers)
         default:
-            try PassGraph.require(
-                (0..<region.slices.count).contains(slice) && layers <= region.slices.count - slice, subject: label, message: "Render attachment slices exceed the texture")
+            try PassGraph.require((0..<region.slices.count).contains(slice) && layers <= region.slices.count - slice, subject: label, message: "Render attachment slices exceed the texture")
             let baseSlice = region.slices.lowerBound + slice
             region.slices = baseSlice..<(baseSlice + layers)
         }
@@ -236,23 +233,22 @@ struct RenderAttachments: Sendable {
         case .fragment, .tile, [.fragment, .tile]: ()
         default: throw .init(subject: label, reason: .invalidPassUsage("Attachment access requires fragment or tile stages"))
         }
-        let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<8).map { descriptor.colorAttachments[$0] }
+        let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<maximumColorAttachmentCount).map { descriptor.colorAttachments[$0] }
         let formats = colors.map { $0?.texture?.pixelFormat ?? .invalid }
         colorFormats = formats.lastIndex { $0 != .invalid }.map { Array(formats[...$0]) } ?? []
         let attachments = (colors + [descriptor.depthAttachment, descriptor.stencilAttachment]).compactMap(\.self)
         let targets = attachments.compactMap(\.texture)
         let samples = targets.first?.sampleCount ?? descriptor.defaultRasterSampleCount
         try PassGraph.require(
-            samples > 0 && device.supportsTextureSampleCount(samples) && targets.allSatisfy { $0.device === device && $0.sampleCount == samples },
-            subject: label, message: "Render attachments require matching sample counts on the rendering device")
+            samples > 0 && device.supportsTextureSampleCount(samples) && targets.allSatisfy { $0.device === device && $0.sampleCount == samples }, subject: label,
+            message: "Render attachments require matching sample counts on the rendering device")
         sampleCount = samples
         let layers = max(1, descriptor.renderTargetArrayLength)
         let outputs = try attachments.map { attachment throws(MetalPipelineError) -> [PassResourceUsage] in
             switch attachment.texture {
             case nil:
                 switch attachment.storeAction {
-                case .multisampleResolve, .storeAndMultisampleResolve:
-                    throw .init(subject: label, reason: .invalidPassUsage("Multisample resolve requires a source attachment"))
+                case .multisampleResolve, .storeAndMultisampleResolve: throw .init(subject: label, reason: .invalidPassUsage("Multisample resolve requires a source attachment"))
                 default: return []
                 }
             case let source?:
@@ -262,27 +258,24 @@ struct RenderAttachments: Sendable {
                 let width = max(1, source.width >> attachment.level)
                 let height = max(1, source.height >> attachment.level)
                 try PassGraph.require(
-                    (0...width).contains(descriptor.renderTargetWidth) && (0...height).contains(descriptor.renderTargetHeight),
-                    subject: label, message: "The render area exceeds an attachment's mip extent")
+                    (0...width).contains(descriptor.renderTargetWidth) && (0...height).contains(descriptor.renderTargetHeight), subject: label,
+                    message: "The render area exceeds an attachment's mip extent")
                 try PassGraph.require(
-                    source.storageMode != .memoryless || (attachment.loadAction != .load && (attachment.storeAction == .dontCare || attachment.storeAction == .multisampleResolve)),
-                    subject: label, message: "A memoryless attachment cannot load or store its contents")
+                    source.storageMode != .memoryless || (attachment.loadAction != .load && (attachment.storeAction == .dontCare || attachment.storeAction == .multisampleResolve)), subject: label,
+                    message: "A memoryless attachment cannot load or store its contents")
                 switch (attachment.storeAction, attachment.resolveTexture) {
                 case (.multisampleResolve, let target?), (.storeAndMultisampleResolve, let target?):
                     let targetUse = try PassResourceUsage(
-                        attachment: target, access: .write(stages: stages), level: attachment.resolveLevel, slice: attachment.resolveSlice,
-                        depthPlane: attachment.resolveDepthPlane, layers: layers, label: label)
+                        attachment: target, access: .write(stages: stages), level: attachment.resolveLevel, slice: attachment.resolveSlice, depthPlane: attachment.resolveDepthPlane, layers: layers,
+                        label: label)
                     try PassGraph.require(
                         samples > 1 && target.sampleCount == 1 && target.device === device && target.pixelFormat == source.pixelFormat && target.storageMode != .memoryless
-                            && max(1, target.width >> attachment.resolveLevel) == width && max(1, target.height >> attachment.resolveLevel) == height,
-                        subject: label, message: "Invalid multisample resolve attachment")
-                    try PassGraph.require(
-                        !StorageIdentity.overlaps(sourceUse.storageRegions, targetUse.storageRegions), subject: label, message: "Resolve source and target overlap")
+                            && max(1, target.width >> attachment.resolveLevel) == width && max(1, target.height >> attachment.resolveLevel) == height, subject: label,
+                        message: "Invalid multisample resolve attachment")
+                    try PassGraph.require(!StorageIdentity.overlaps(sourceUse.storageRegions, targetUse.storageRegions), subject: label, message: "Resolve source and target overlap")
                     return [sourceUse, targetUse]
-                case (.multisampleResolve, nil), (.storeAndMultisampleResolve, nil):
-                    throw .init(subject: label, reason: .invalidPassUsage("Multisample resolve requires a destination attachment"))
-                case (.unknown, _):
-                    throw .init(subject: label, reason: .invalidPassUsage("Render attachments require a store action at encoder creation"))
+                case (.multisampleResolve, nil), (.storeAndMultisampleResolve, nil): throw .init(subject: label, reason: .invalidPassUsage("Multisample resolve requires a destination attachment"))
+                case (.unknown, _): throw .init(subject: label, reason: .invalidPassUsage("Render attachments require a store action at encoder creation"))
                 default: return [sourceUse]
                 }
             }
@@ -346,6 +339,14 @@ public struct FencePool: ~Copyable, Sendable {
 }
 
 struct BarrierTracker {
+    fileprivate static var renderStages: MTLStages { [.vertex, .fragment, .tile, .object, .mesh] }
+    fileprivate static var computeStages: MTLStages { [.dispatch, .blit, .accelerationStructure] }
+
+    fileprivate static func validate(_ usages: [PassResourceUsage], stages: MTLStages, label: String) throws(MetalPipelineError) {
+        try PassGraph.require(
+            usages.allSatisfy { stages.isSuperset(of: $0.access.readStages.union($0.access.writeStages)) }, subject: label, message: "Resource access stages do not belong to this encoder")
+    }
+
     enum Source {
         case encoder
         case metalFX(any MTLFence)
@@ -561,14 +562,11 @@ struct BarrierTracker {
         case .some:
             switch local.barriers.values.first(where: { !$0.isDisjoint(with: [.fragment, .tile]) }) {
             case .some: throw .init(subject: subject, reason: .invalidPassUsage("Dependent fragment or tile commands require separate render passes"))
-            case nil: (supported, aliasStage) = ([.vertex, .fragment, .tile, .object, .mesh], .vertex)
+            case nil: (supported, aliasStage) = (Self.renderStages, .vertex)
             }
-        case nil: (supported, aliasStage) = ([.dispatch, .blit, .accelerationStructure], .dispatch)
+        case nil: (supported, aliasStage) = (Self.computeStages, .dispatch)
         }
-        switch usages.first(where: { !supported.isSuperset(of: $0.access.readStages.union($0.access.writeStages)) }) {
-        case .some: throw .init(subject: subject, reason: .invalidPassUsage("Command resource access stages do not belong to this encoder"))
-        case nil: ()
-        }
+        try Self.validate(usages, stages: supported, label: subject)
         let prior = queue.dependencies(for: accessed.include(accesses))
         prior.encodeBarriers(in: encoder, at: .queue)
         prior.encodeFenceWaits(in: encoder, residency: &residency, aliasStage: aliasStage)
@@ -721,7 +719,8 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     public mutating func drawIndexedPrimitives(
-        primitiveType: MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: any MTLBuffer, indices: Range<Int>, indirectBuffer: any MTLBuffer, indirectOffset: Int = 0, usages: [PassResourceUsage] = []
+        primitiveType: MTLPrimitiveType, indexType: MTLIndexType, indexBuffer: any MTLBuffer, indices: Range<Int>, indirectBuffer: any MTLBuffer, indirectOffset: Int = 0,
+        usages: [PassResourceUsage] = []
     ) throws(MetalPipelineError) {
         let bytes = try indexBytes(indices, in: indexBuffer, type: indexType)
         let arguments = try PassResourceUsage(
@@ -741,13 +740,11 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     /// Executes a GPU-produced range. The producer must keep that range within the command buffer.
-    public mutating func executeCommands(
-        buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, rangeOffset: Int = 0, usages: [PassResourceUsage]
-    ) throws(MetalPipelineError) {
+    public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, usages: [PassResourceUsage], rangeOffset: Int = 0) throws(MetalPipelineError) {
         let stages: MTLStages = [.vertex, .object, .mesh]
         let range = try PassResourceUsage(
-            buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: stages),
-            label: encoder.label ?? "RenderPass", alignment: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.alignment)
+            buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: stages), label: encoder.label ?? "RenderPass",
+            alignment: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.alignment)
         try prepareDraw([PassResourceUsage(resource: buffer, access: .read(stages: stages)), range] + usages)
         encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
     }
@@ -904,12 +901,10 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     }
 
     /// Executes a GPU-produced range. The producer must keep that range within the command buffer.
-    public mutating func executeCommands(
-        buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, rangeOffset: Int = 0, usages: [PassResourceUsage]
-    ) throws(MetalPipelineError) {
+    public mutating func executeCommands(buffer: any MTLIndirectCommandBuffer, rangeBuffer: any MTLBuffer, usages: [PassResourceUsage], rangeOffset: Int = 0) throws(MetalPipelineError) {
         let range = try PassResourceUsage(
-            buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: .dispatch),
-            label: encoder.label ?? "ComputePass", alignment: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.alignment)
+            buffer: rangeBuffer, offset: rangeOffset, length: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.size, access: .read(stages: .dispatch), label: encoder.label ?? "ComputePass",
+            alignment: MemoryLayout<MTLIndirectCommandBufferExecutionRange>.alignment)
         let access = try commands.prepareCommand(
             [PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)), range] + usages, in: encoder, following: queue, accessed: &accesses, residency: &residency)
         encoder.executeCommands(buffer: buffer, indirectBuffer: rangeBuffer.gpuAddress + UInt64(rangeOffset))
@@ -1032,8 +1027,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     }
 
     mutating func renderPass<Value>(
-        descriptor: MTL4RenderPassDescriptor, label: String?, outputs: [PassResourceUsage], usages: [PassResourceUsage] = [],
-        _ body: (inout RenderPassScope) throws(MetalPipelineError) -> Value
+        descriptor: MTL4RenderPassDescriptor, label: String?, outputs: [PassResourceUsage], usages: [PassResourceUsage] = [], _ body: (inout RenderPassScope) throws(MetalPipelineError) -> Value
     ) throws(MetalPipelineError) -> Value {
         let subject = label ?? "RenderPass"
         let attachments = outputs.flatMap(\.storageRegions)
@@ -1045,7 +1039,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         case let map?: residency.retain(rasterizationRateMap: map)
         case nil: ()
         }
-        let recording = try preparePass(usages + outputs, label: subject)
+        let recording = try preparePass(usages + outputs, stages: BarrierTracker.renderStages, label: subject)
         switch commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) {
         case let encoder?:
             return try executePass(
@@ -1058,7 +1052,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public mutating func computePass<Value>(
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout ComputePassScope) throws(MetalPipelineError) -> Value
     ) throws(MetalPipelineError) -> Value {
-        let recording = try preparePass(usages, label: label ?? "ComputePass")
+        let recording = try preparePass(usages, stages: BarrierTracker.computeStages, label: label ?? "ComputePass")
         switch commandBuffer.makeComputeCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: ComputePassScope.init, body)
         case nil: throw .init(subject: label ?? "ComputePass", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder"))
@@ -1068,7 +1062,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
     public mutating func machineLearningPass<Value>(
         label: String? = nil, usages: [PassResourceUsage] = [], _ body: (inout MachineLearningPassScope) throws(MetalPipelineError) -> Value
     ) throws(MetalPipelineError) -> Value {
-        let recording = try preparePass(usages, label: label ?? "MachineLearningPass")
+        let recording = try preparePass(usages, stages: .machineLearning, label: label ?? "MachineLearningPass")
         switch commandBuffer.makeMachineLearningCommandEncoder() {
         case let encoder?: return try executePass(encoder: encoder, label: label, recording: recording, makeScope: MachineLearningPassScope.init, body)
         case nil: throw .init(subject: label ?? "MachineLearningPass", reason: .resourceCreationFailed("MTL4MachineLearningCommandEncoder"))
@@ -1087,7 +1081,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
             case .some: throw MetalPipelineError(subject: "MetalFX", reason: .invalidPassUsage("The fence belongs to another Metal device"))
             case nil: try fences.acquire()
             }
-        let (accesses, dependencies) = try preparePass(usages, label: "MetalFX", effect: ObjectIdentifier(effect))
+        let (accesses, dependencies) = try preparePass(usages, stages: .dispatch, label: "MetalFX", effect: ObjectIdentifier(effect))
         switch (dependencies.barriers.count, dependencies.fences.count) {
         case (0, 0): ()
         default:
@@ -1096,7 +1090,6 @@ public struct PassGraph: ~Copyable, ~Sendable {
                 case let encoder?: encoder
                 case nil: throw .init(subject: "MetalFX", reason: .resourceCreationFailed("MTL4ComputeCommandEncoder"))
                 }
-            // Preserve native producers on the supplied fence before the bridge updates it.
             var waits = dependencies
             switch supplied {
             case let native?: waits.include(.metalFX(native), after: .dispatch, before: .dispatch, visibility: [])
@@ -1132,8 +1125,9 @@ public struct PassGraph: ~Copyable, ~Sendable {
     }
 
     private mutating func preparePass(
-        _ usages: [PassResourceUsage], label: String, effect: ObjectIdentifier? = nil
+        _ usages: [PassResourceUsage], stages: MTLStages, label: String, effect: ObjectIdentifier? = nil
     ) throws(MetalPipelineError) -> (BarrierTracker.Accesses, BarrierTracker.Dependencies) {
+        try BarrierTracker.validate(usages, stages: stages, label: label)
         let device = commandQueue.device
         switch usages.first(where: { $0.resource.owningDevice.map { $0 !== device } ?? false }) {
         case .some: throw .init(subject: label, reason: .invalidPassUsage("Pass resources belong to another Metal device"))

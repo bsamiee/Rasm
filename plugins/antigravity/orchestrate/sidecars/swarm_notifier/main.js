@@ -2,12 +2,22 @@ import { execFile } from 'node:child_process';
 import { constants, watch } from 'node:fs';
 import { glob, open, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, matchesGlob, resolve, sep } from 'node:path';
 import process, { env } from 'node:process';
+import { setInterval } from 'node:timers/promises';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const boardTail = ['.system_generated', 'swarm', 'board.jsonl'];
+const boardLayouts = [
+    ['*', ...boardTail],
+    ['v1', ...Array.from({ length: 3 }, () => '{*,.*}'), ...boardTail],
+];
+const boardPatterns = boardLayouts.map((layout) => join(...layout));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const validDir = (raw) => (typeof raw === 'string' && raw.length > 0 && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/u.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
+const validDir = (raw) => (typeof raw === 'string' && raw.trim() === raw && !raw.includes('\u0000') && !/[,;]/u.test(raw) && isAbsolute(raw) ? resolve(raw) : null);
 
 const parseJson = (raw) => {
     try {
@@ -21,14 +31,7 @@ const report = (context) => (error) => {
     process.stderr.write(`[swarm_notifier] ${context}: ${Error.isError(error) ? error.message : JSON.stringify(error)}\n`);
 };
 
-const existingAncestor = async (dir) => {
-    const info = await stat(dir).catch(() => null);
-    if (info?.isDirectory()) {
-        return dir;
-    }
-    const parent = dirname(dir);
-    return parent === dir ? null : existingAncestor(parent);
-};
+const missingPath = (error) => error?.code === 'ENOENT' || error?.code === 'ENOTDIR';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -48,11 +51,24 @@ if (process.platform === 'darwin') {
 
     const decoder = new TextDecoder();
     const controller = new AbortController();
+    const { signal } = controller;
     const offsets = new Map();
     const cooldowns = new Map();
     const pending = new Map();
-    const watched = new Set();
-    const parentWatchers = new Map();
+    const rootWatchers = new Map();
+
+    const serialize = (path, operation) => {
+        const next = Promise.resolve(pending.get(path))
+            .catch(() => undefined)
+            .then(operation)
+            .finally(() => {
+                if (pending.get(path) === next) {
+                    pending.delete(path);
+                }
+            });
+        pending.set(path, next);
+        return next;
+    };
 
     const readBoard = async (boardPath, initial) => {
         try {
@@ -64,7 +80,8 @@ if (process.platform === 'darwin') {
             }
             const { size, dev, ino } = info;
             const prior = offsets.get(boardPath);
-            const start = initial ? size : prior?.dev === dev && prior.ino === ino && prior.offset <= size ? prior.offset : 0;
+            const priorOffset = prior?.dev === dev && prior.ino === ino && prior.offset <= size ? prior.offset : 0;
+            const start = initial ? size : priorOffset;
             if (size === start) {
                 offsets.set(boardPath, { dev, ino, offset: start });
                 return '';
@@ -74,7 +91,7 @@ if (process.platform === 'darwin') {
             offsets.set(boardPath, { dev, ino, offset: start + complete });
             return decoder.decode(buffer.subarray(0, complete));
         } catch (error) {
-            if (error?.code !== 'ENOENT') {
+            if (!missingPath(error)) {
                 throw error;
             }
             offsets.delete(boardPath);
@@ -82,26 +99,24 @@ if (process.platform === 'darwin') {
         }
     };
 
-    const inspectBoard = (boardPath, initial = false) => {
-        const inspect = async () => {
-            if (controller.signal.aborted) {
-                return;
-            }
-            const candidates = (await readBoard(boardPath, initial))
+    const inspectBoard = (boardPath, initial = false) =>
+        serialize(boardPath, async () => {
+            const updates = signal.aborted ? '' : await readBoard(boardPath, initial);
+            const candidates = updates
                 .split('\n')
                 .values()
                 .map((line) => line.trim())
                 .filter(Boolean)
                 .map(parseJson)
                 .filter((msg) => typeof msg?.text === 'string')
-                .map(({ agent, text: raw }) => {
+                .flatMap(({ agent, text: raw }) => {
                     const text = raw.trim();
+                    const stall = /\[stall\]/iu.test(text);
                     const done = agent === 'coordinator' && /^\[done\](?=$|\s|[:\-—])/iu.test(text) && !/(?:^|[\s([])(?:@[a-z0-9][a-z0-9_-]*|@#[a-z][a-z0-9-]*)(?=$|[\s.,:;!?)\]])/iu.test(text);
-                    return { agent: typeof agent === 'string' ? agent : '', text, stall: /\[stall\]/iu.test(text), done };
+                    return stall || done ? [{ agent: typeof agent === 'string' ? agent : '', text, stall, done }] : [];
                 })
-                .filter(({ stall, done }) => stall || done)
                 .toArray();
-            if (candidates.length === 0 || controller.signal.aborted) {
+            if (candidates.length === 0 || signal.aborted) {
                 return;
             }
             const swarmDir = dirname(boardPath);
@@ -113,95 +128,108 @@ if (process.platform === 'darwin') {
                 return;
             }
             const now = performance.now();
-            cooldowns.entries().filter(([, at]) => now - at >= cooldown).forEach(([expired]) => cooldowns.delete(expired));
-            candidates
-                .forEach(({ agent, text, stall, done }) => {
-                    const role = members?.[agent]?.role;
-                    const canInferMonitor = typeof role !== 'string' || role === '' || role === 'worker';
-                    const monitor = role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent));
-                    const heading = stall && monitor ? 'Antigravity Swarm Stall' : done ? 'Antigravity Swarm Done' : null;
-                    const key = JSON.stringify([swarmId, heading]);
-                    if (heading === null || controller.signal.aborted || cooldowns.has(key)) {
-                        return;
+            cooldowns
+                .entries()
+                .filter(([, at]) => now - at >= cooldown)
+                .forEach(([expired]) => cooldowns.delete(expired));
+            candidates.forEach(({ agent, text, stall, done }) => {
+                const role = members?.[agent]?.role;
+                const canInferMonitor = typeof role !== 'string' || role === '' || role === 'worker';
+                const monitor = role === 'monitor' || (canInferMonitor && /^monitor(?:-\d+)?$/u.test(agent));
+                const monitorStall = stall && monitor;
+                if ((!monitorStall && !done) || signal.aborted) {
+                    return;
+                }
+                const heading = monitorStall ? 'Antigravity Swarm Stall' : 'Antigravity Swarm Done';
+                const key = JSON.stringify([swarmId, heading]);
+                if (cooldowns.has(key)) {
+                    return;
+                }
+                cooldowns.set(key, now);
+                const clean = text.replaceAll(/\s+/gu, ' ').trim();
+                const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\uD800-\uDBFF]$/u, '')}…` : clean;
+                execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal }, (error, _stdout, stderr) => {
+                    if (error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR') {
+                        const detail = typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : '';
+                        report(`osascript failed${detail}`)(error);
                     }
-                    cooldowns.set(key, now);
-                    const clean = text.replaceAll(/\s+/gu, ' ').trim();
-                    const message = clean.length > 140 ? `${clean.slice(0, 139).replace(/[\ud800-\udbff]$/u, '')}…` : clean;
-                    execFile('osascript', ['-e', 'on run argv\n  display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)\nend run', heading, subtitle, message], { signal: controller.signal }, (error, _stdout, stderr) => {
-                        if (error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR') {
-                            const detail = typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : '';
-                            report(`osascript failed${detail}`)(error);
-                        }
-                    });
                 });
-        };
-        const next = Promise.resolve(pending.get(boardPath)).then(inspect).catch(report(`failed inspecting ${boardPath}`)).finally(() => {
-            if (pending.get(boardPath) === next) {
-                pending.delete(boardPath);
-            }
-        });
-        pending.set(boardPath, next);
-        return next;
-    };
+            });
+        }).catch(report(`failed inspecting ${boardPath}`));
 
-    const scanRoot = async (root, initial, patterns = ['*/.system_generated/swarm/board.jsonl', 'v1/*/*/*/.system_generated/swarm/board.jsonl']) => {
-        const files = await Array.fromAsync(glob(patterns, { cwd: root })).catch(() => []);
+    const scanRoot = async (root, initial, patterns = boardPatterns) => {
+        const files = await Array.fromAsync(glob(patterns, { cwd: root }));
         await Promise.all(files.map((rel) => inspectBoard(join(root, rel), initial)));
     };
 
-    const attachRoot = async (root, initial) => {
-        const info = await stat(root).catch(() => null);
-        if (watched.has(root) || controller.signal.aborted) {
-            return;
+    const scanEvent = (root, filename) => {
+        if (!filename) {
+            return scanRoot(root, false);
         }
-        if (!info?.isDirectory()) {
-            const ancestor = await existingAncestor(dirname(root));
-            if (ancestor === null || parentWatchers.has(ancestor) || watched.has(root) || controller.signal.aborted) {
+        const depth = filename.split(sep).length;
+        const path = join(root, filename);
+        return Promise.all(
+            boardLayouts
+                .values()
+                .filter((layout) => depth <= layout.length && matchesGlob(filename, join(...layout.slice(0, depth))))
+                .map((layout) => {
+                    const remaining = layout.slice(depth);
+                    return remaining.length > boardTail.length ? scanRoot(path, false, join(...remaining)) : inspectBoard(join(path, ...remaining));
+                }),
+        );
+    };
+
+    const refreshRoot = async (root, initial) => {
+        try {
+            const info = await stat(root, { bigint: true }).catch((error) => {
+                if (!missingPath(error)) {
+                    throw error;
+                }
+                return null;
+            });
+            const current = rootWatchers.get(root);
+            if (signal.aborted || (info?.isDirectory() && current?.dev === info.dev && current.ino === info.ino)) {
                 return;
             }
-            const watcher = watch(ancestor, { signal: controller.signal }, () => {
-                Promise.all(roots.filter((candidate) => !watched.has(candidate)).map((candidate) => attachRoot(candidate, false))).catch(report(`failed attaching root under ${ancestor}`));
+            current?.watcher.close();
+            rootWatchers.delete(root);
+            if (!info?.isDirectory()) {
+                return;
+            }
+            const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
+                scanned.then(() => (rootWatchers.get(root)?.watcher === watcher ? scanEvent(root, filename) : undefined)).catch(report(`failed scanning ${root}`));
             });
             watcher.on('error', (error) => {
-                parentWatchers.delete(ancestor);
-                report(`failed watching ${ancestor}`)(error);
-            });
-            parentWatchers.set(ancestor, watcher);
-            return attachRoot(root, false);
-        }
-        const watcher = watch(root, { recursive: true, signal: controller.signal }, (_event, filename) => {
-            scanned.then(() => {
-                if (typeof filename !== 'string') {
-                    return scanRoot(root, false);
+                if (rootWatchers.get(root)?.watcher === watcher) {
+                    rootWatchers.delete(root);
+                    watcher.close();
+                    report(`failed watching ${root}`)(error);
                 }
-                const id = /^(?<id>v1\/[^/]+\/[^/]+\/[^/]+|[^./][^/]*)\/\.system_generated\/swarm(?:\/board\.jsonl)?$/u.exec(filename)?.groups?.id ?? /^(?<id>(?!v1(?:\/|$))[^./][^/]*)(?:\/\.system_generated)?$/u.exec(filename)?.groups?.id;
-                return id !== undefined
-                    ? inspectBoard(join(root, id, '.system_generated', 'swarm', 'board.jsonl'))
-                    : filename === 'v1' || filename.startsWith('v1/')
-                        ? scanRoot(root, false, ['v1/*/*/*/.system_generated/swarm/board.jsonl'])
-                        : undefined;
-            }).catch(report(`failed scanning ${root}`));
-        });
-        watcher.on('error', (error) => {
-            watched.delete(root);
-            report(`failed watching ${root}`)(error);
-        });
-        watched.add(root);
-        const scanned = scanRoot(root, initial);
-        if (roots.every((candidate) => watched.has(candidate))) {
-            parentWatchers.forEach((held) => {
-                held.close();
             });
-            parentWatchers.clear();
+            rootWatchers.set(root, { watcher, dev: info.dev, ino: info.ino });
+            const scanned = scanRoot(root, initial);
+            await scanned;
+        } catch (error) {
+            if (!signal.aborted && !missingPath(error)) {
+                report(`failed watching ${root}`)(error);
+            }
         }
-        await scanned;
     };
 
     process.once('SIGTERM', () => controller.abort());
     process.once('SIGINT', () => controller.abort());
 
-    await Promise.all(roots.map((root) => attachRoot(root, true)));
-    if (!controller.signal.aborted) {
+    await Promise.all(roots.map((root) => refreshRoot(root, true)));
+    if (!signal.aborted) {
         process.stdout.write(`[swarm_notifier] watching ${roots.join(', ')}\n`);
+    }
+    try {
+        for await (const _ of setInterval(1000, undefined, { signal })) {
+            await Promise.all(roots.map((root) => refreshRoot(root, false)));
+        }
+    } catch (error) {
+        if (error.cause !== signal.reason || !signal.aborted) {
+            throw error;
+        }
     }
 }

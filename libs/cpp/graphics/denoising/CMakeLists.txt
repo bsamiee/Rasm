@@ -37,10 +37,7 @@ endif()
 
 # --- [INSTALL] --------------------------------------------------------------------------
 
-install(
-    IMPORTED_RUNTIME_ARTIFACTS OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal
-    LIBRARY DESTINATION "${oidn_libdir}"
-)
+install(IMPORTED_RUNTIME_ARTIFACTS OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal LIBRARY DESTINATION "${oidn_libdir}")
 install(DIRECTORY "${OpenImageDenoise_DIR}/" DESTINATION "${oidn_configdir}")
 install(DIRECTORY "${oidn_include}/OpenImageDenoise" DESTINATION "${oidn_includedir}")
 install(FILES "${oidn_prefix}/${oidn_licensedir}/copyright" DESTINATION "${oidn_licensedir}")

@@ -88,7 +88,7 @@ const plugin = Plugin({
                                     folders: [{ variable: 'ARTIFACTS_DIR' }],
                                     cacheFolders: [{ variable: 'CACHE_DIR' }],
                                     parallelism: false,
-                                    metadata: { description: 'Clears workspace outputs and artifacts. The cache configuration also clears CACHE_DIR and resets Nx.', help: { command: 'nx reset --help', example: { options: { dryRun: true } } } },
+                                    metadata: { description: 'Clears workspace outputs and artifacts. The cache configuration also clears unowned entries in CACHE_DIR and resets Nx.', help: { command: 'nx reset --help', example: { options: { dryRun: true } } } },
                                 },
                             }),
                             targets: [...(root === '.' ? rootTargets : []), ...Record.collect(bridged, (name, target) => ({ name, target }))],

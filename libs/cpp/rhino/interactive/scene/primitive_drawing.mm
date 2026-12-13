@@ -368,7 +368,7 @@ auto draw_cache(State& state, const Reader& reader, std::uint32_t primitive, con
     std::ranges::for_each(built.strokes, [&](Stroke& stroke) { std::ranges::for_each(stroke.shaft, [&](const Shaft& shaft) { draw_heads(pipeline, stroke, shaft, stroke.inked ? ink : plain); }); });
 }
 
-auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Geometry& geometry, Primitive_cache& built, const Look& look) -> void {
+auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const Geometry& geometry, Primitive_cache& built, const Look& look) -> void {
     const ON_Color fill = with_opacity(look.fill, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const ON_Color ink = with_opacity(look.ink, look.opacity);
@@ -378,8 +378,8 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Geometry& geometry, Pr
         prepared.m_FrontMaterial.SetDiffuse(textured ? ON_Color::White : ON_Color{fill.Red(), fill.Green(), fill.Blue()});
         prepared.m_FrontMaterial.SetTransparency(fill.FractionAlpha());
     });
-    const auto form = material && built.form ? render_form(built, borrowed<const CRhinoDoc>(pipeline.GeometrySource())) : std::nullopt;
-    std::ranges::for_each(form, [&](const ON_Brep& shaded) { pipeline.DrawShadedBrep(&shaded, &*material, &built.filled); });
+    const auto rendered = material && built.form ? render_form(built, document_of(reader.evaluation())) : std::nullopt;
+    std::ranges::for_each(rendered, [&](const ON_Brep& shaded) { pipeline.DrawShadedBrep(&shaded, &*material, &built.filled); });
     std::ranges::for_each(visible(stroke) ? borrowed(built.form.get()) : std::nullopt, [&](const ON_Brep& form) { pipeline.DrawBrep(&form, stroke, 1, false, &built.wires); });
     const auto colored = [&](std::invocable auto drawn) {
         pipeline.PushObjectColor(stroke);
@@ -422,7 +422,7 @@ auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitiv
     list.rows->primitives[primitive].shape.visit(Overloaded{
         [&](const rasm_rhino_geometry_primitive& geometry) {
             draw_cache(state, reader, primitive, look, view, pipeline);
-            draw_geometry(pipeline, list.rows->geometries[geometry.geometry], built, look);
+            draw_geometry(pipeline, reader, list.rows->geometries[geometry.geometry], built, look);
         },
         [&](const rasm_rhino_label&) {
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill.has_value(); });

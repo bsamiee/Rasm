@@ -8,9 +8,7 @@ internal import PackagePlugin
         let root = target.metalDirectory
         let listing = [root.appending(component: "Inputs.xcfilelist")].filter(\.exists)
         let listed = try listing.flatMap { file in
-            try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isNewline).map { path in
-                URL(filePath: String(path), relativeTo: root).absoluteURL.standardizedFileURL
-            }
+            try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isNewline).map { path in URL(filePath: String(path), relativeTo: root).absoluteURL.standardizedFileURL }
         }
         let localDirectories = [root].filter(\.isDirectory)
         let listedDirectories = listed.filter(\.isDirectory)
@@ -21,21 +19,22 @@ internal import PackagePlugin
         let declaredShaders = try declared.map(\.url).filter(\.isMetalSource).filter { try $0.isRegularFile }
         let generatedShaders = generatedSources.filter(\.isMetalSource)
         let kernels = Set(local.filter(\.isMetalSource) + declaredShaders + generatedShaders)
-        guard !kernels.isEmpty else { return [] }
+        switch kernels.first {
+        case nil: return []
+        case .some: break
+        }
 
         let generatedHeaders = (generatedSources + (module?.pluginGeneratedResources ?? [])).filter(\.isHeaderSource)
         let declaredHeaders = try declared.filter { $0.type == .header || $0.url.isHeaderSource }.map(\.url).filter { try $0.isRegularFile }
         let dependencies = target.recursiveTargetDependencies
-        let importedMetal = dependencies.compactMap { $0 as? SwiftSourceModuleTarget }.filter { $0.metalDirectory.isDirectory }
+        let importedMetal = dependencies.compactMap { $0 as? SwiftSourceModuleTarget }.filter(\.metalDirectory.isDirectory)
         let native = (target.directTargets + importedMetal.flatMap(\.directTargets)).filter { $0 is ClangSourceModuleTarget || $0 is SystemLibraryTarget }
         var visited = Set([target.id])
         let modules = [target] + (native + native.flatMap(\.recursiveTargetDependencies)).filter { visited.insert($0.id).inserted }
         let moduleRoots = modules.compactMap(\.publicHeaderDirectory)
         let search = modules.compactMap { $0 as? ClangSourceModuleTarget }.flatMap { module in
             let base = URL(filePath: module.directoryURL.filePath, directoryHint: .isDirectory)
-            return module.headerSearchPaths.map { path in
-                URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL
-            }
+            return module.headerSearchPaths.map { path in URL(filePath: path, directoryHint: .isDirectory, relativeTo: base).absoluteURL.standardizedFileURL }
         }
         let shaderDirectories = declaredShaders.map { $0.deletingLastPathComponent() }
         let generatedDirectories = (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
@@ -51,7 +50,8 @@ internal import PackagePlugin
         }
 
         let output = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
-        let configuration = context.package.directoryURL.appending(path: ".config/xcode", directoryHint: .isDirectory)
+        let directory = context.package.directoryURL
+        let configuration = directory.appending(path: ".config/xcode", directoryHint: .isDirectory)
         let settings = [configuration.appending(component: "xcode.xcconfig")].filter(\.exists)
         let configs = [configuration.appending(component: "metal.cfg"), root.appending(component: "metal.rsp")].filter(\.exists)
         let deployment = try settings.compactMap { file in
@@ -63,17 +63,44 @@ internal import PackagePlugin
         let packageOptions = modules.compactMap { $0 as? SystemLibraryTarget }.flatMap(\.compilerFlags).filter { option in
             option.count > 2 && (option.hasPrefix("-I") || option.hasPrefix("-F")) && seenOptions.insert(option).inserted
         }
+        let compilerOptions = ["-gline-tables-only"] + deployment + options + includeOptions + packageOptions
+        let configured = try Self.configuredSearchPaths(options: compilerOptions, in: directory)
+        let known = Set(includes.map(\.standardizedFileURL.pathComponents))
+        let additional = try Set(configured).filter { !known.contains($0.pathComponents) && $0.exists }.flatMap { try $0.regularFiles() }
         let metadata = settings + configs
         let sources = kernels.sorted { lhs, rhs in lhs.filePath < rhs.filePath }
-        let headers = Set(local + included + declaredHeaders + generatedHeaders).subtracting(kernels).subtracting(metadata + listing)
-            .sorted { lhs, rhs in lhs.filePath < rhs.filePath }
-        let arguments = [output.filePath, "-gline-tables-only"] + deployment + options + includeOptions + packageOptions
+        let headers = Set(local + included + declaredHeaders + generatedHeaders + additional).subtracting(kernels).subtracting(metadata + listing).sorted { lhs, rhs in lhs.filePath < rhs.filePath }
+        let arguments = [output.filePath, directory.filePath] + compilerOptions
         let partitions = [metadata, sources, headers].flatMap { ["--"] + $0.map(\.filePath) }
         return [
             .buildCommand(
                 displayName: "Compile \(target.name) Metal library", executable: try context.tool(named: "MetalCompiler").url, arguments: arguments + partitions,
                 inputFiles: metadata + listing + sources + headers, outputFiles: [output])
         ]
+    }
+
+    private static func configuredSearchPaths(options: [String], in directory: URL) throws -> [URL] {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/xcrun")
+        process.currentDirectoryURL = directory
+        process.arguments =
+            ["--sdk", "macosx", "metal"] + options + [
+                "-M", "-MG", "-v", "-nostdinc", "-fno-modules", "-Xclang", "-fno-include-default-header", "-resource-dir", "/dev/null", "-x", "metal", "/dev/null"
+            ]
+        process.standardOutput = pipe
+        process.standardError = pipe
+        try process.run()
+        let report = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        switch (process.terminationStatus, report.firstMatch(of: /(?ms)^#include "\.\.\." search starts here:\n(.*?)^End of search list\.$/)) {
+        case (0, let list?):
+            return list.1.split(whereSeparator: \.isNewline).filter { $0.hasPrefix(" ") }.map { line in
+                let path = line.dropFirst().replacing(#/ \((?:framework directory|headermap)\)$/#, with: "")
+                return URL(filePath: String(path), relativeTo: directory).absoluteURL.standardizedFileURL
+            }
+        default: throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: report])
+        }
     }
 }
 
@@ -112,33 +139,31 @@ extension URL {
         return FileManager.default.fileExists(atPath: filePath, isDirectory: &directory) && directory.boolValue
     }
 
-    fileprivate var isRegularFile: Bool {
-        get throws { try resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
-    }
+    fileprivate var isRegularFile: Bool { get throws { try resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true } }
 
     fileprivate func regularFiles(recursive: Bool = true) throws -> [URL] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
-        guard isDirectory else { return try isRegularFile ? [self] : [] }
+        switch try resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType {
+        case .regular: return [self]
+        case .directory: break
+        default: return []
+        }
         var failure: (any Error)?
         let options: FileManager.DirectoryEnumerationOptions = recursive ? [.skipsHiddenFiles] : [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
-        guard
-            let entries = FileManager.default.enumerator(
-                at: self, includingPropertiesForKeys: Array(keys), options: options,
-                errorHandler: { _, error in
-                    failure = error
-                    return false
-                })
-        else { throw failure ?? CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: self]) }
-        let files = try entries.compactMap { entry -> URL? in
-            guard let file = entry as? URL else { return nil }
+        let entries = FileManager.default.enumerator(
+            at: self, includingPropertiesForKeys: Array(keys), options: options,
+            errorHandler: { _, error in
+                failure = error
+                return false
+            })
+        let files = try entries?.compactMap { $0 as? URL }.filter { file in
             let kind = try file.resourceValues(forKeys: keys)
-            return switch (kind.isRegularFile, kind.isSymbolicLink) {
-            case (true?, _): file
-            case (_, true?): try file.isRegularFile ? file : nil
-            default: nil
-            }
+            return try kind.isRegularFile == true || (kind.isSymbolicLink == true && file.isRegularFile)
         }
-        if let failure { throw failure }
-        return files
+        return switch (failure, files) {
+        case (let error?, _): throw error
+        case (nil, let urls?): urls
+        case (nil, nil): throw CocoaError(.fileReadUnknown, userInfo: [NSURLErrorKey: self])
+        }
     }
 }
