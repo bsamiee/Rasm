@@ -1,0 +1,84 @@
+"""Overlay drawing of `rasm.blender.ui` per redraw of a 3D View in `-c viewport`: framed labels a registered overlay draws through its region callback."""
+
+from collections.abc import Generator
+import math
+
+import bpy
+from expression import Ok, Some
+import numpy as np
+import numpy.typing as npt
+import pytest
+
+from rasm.blender.ui import AreaQuery, Canvas, captured, draw_handler, Drawing, DrawingPart, FontStyle, Overlay, Rect
+from rasm.blender_host.plugin import datablock_counts, Registered, UiPump
+from rasm.testing import settled
+from rasm.testing.arrays import digest_array
+from rasm.testing.bench import BenchmarkFixture
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+pytestmark = (pytest.mark.usefixtures("release_benchmark_data"), pytest.mark.blender_ui)
+
+_ROUNDS = 30
+_STYLE = FontStyle(size=12.0)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _painted(labels: int, canvas: Canvas, /) -> None:
+    """Draws `labels` framed labels in a grid over the canvas extent."""
+    columns = max(1, math.isqrt(labels))
+    width, height = canvas.extent.width / columns, canvas.extent.height / -(-labels // columns)
+    for index in range(labels):
+        box = Rect(x=canvas.extent.x + (index % columns) * width + 2.0, y=canvas.extent.y + (index // columns) * height + 2.0, width=width - 4.0, height=height - 4.0)
+        canvas.frame(box, (0.1, 0.1, 0.1, 0.8), (0.9, 0.9, 0.9, 1.0), 4.0)
+        canvas.label(f"label {index:03d}", (box.x + 4.0, box.y + 4.0), (1.0, 1.0, 1.0, 1.0), _STYLE)
+
+
+def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> Generator[float]:
+    """Times one window redraw per round with the overlay registered, reading the region back before registration and after the rounds."""
+    area, region = ui_pump.area()
+    space = area.spaces.active
+    assert isinstance(space, bpy.types.SpaceView3D)
+    space.overlay.show_overlays = False
+    planes: list[npt.NDArray[np.float32]] = []
+
+    def capture() -> None:
+        if bpy.context.region == region:
+            planes.append(settled(captured(Canvas.of(area, region).extent)))
+
+    def redrawn() -> set[str]:
+        with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
+            return bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
+
+    def sampled() -> None:
+        with draw_handler(bpy.types.SpaceView3D, capture, "WINDOW", "POST_PIXEL") as held:
+            settled(held)
+            redrawn()
+
+    sampled()
+    registered((Overlay(drawing=Drawing(area=AreaQuery(space=bpy.types.SpaceView3D), part=DrawingPart(read=lambda _: Ok(Some(labels)), drawn=_painted)), respect_overlays=False),))
+    yield from ui_pump.step(2)
+    before = datablock_counts()
+    assert benchmark.pedantic(redrawn, rounds=_ROUNDS, warmup_rounds=3) == {"FINISHED"}
+    sampled()
+    blank, drawn = planes
+    assert drawn.shape == blank.shape
+    assert not np.array_equal(drawn, blank)
+    assert datablock_counts() == before
+    benchmark.extra_info["digest"] = digest_array(drawn)
+
+
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
+# --- [TIMING]
+
+
+def test_overlay_drawn_16_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> Generator[float]:
+    """Measures a redraw of a 3D View under an overlay of 16 framed labels."""
+    yield from _drawn(benchmark, registered, ui_pump, 16)
+
+
+def test_overlay_drawn_256_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> Generator[float]:
+    """Measures a redraw of a 3D View under an overlay of 256 framed labels."""
+    yield from _drawn(benchmark, registered, ui_pump, 256)

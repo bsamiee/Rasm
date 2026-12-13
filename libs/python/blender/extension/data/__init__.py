@@ -1,7 +1,7 @@
 """Blender data: data-block stores, ownership, evaluation, and images, RNA paths, properties, snapshots, and restoration, and the extension's identity, registration, events, and reports."""
 
 from ._ids.evaluation import hit, instances, meshed, Update
-from ._ids.images import aspect, normalized, Tag
+from ._ids.images import aspect, filled, normalized, pixels, Tag
 from ._ids.ownership import Mark, Ownership, Saved
 from ._ids.store import Handle, holder, IdName, retained
 from ._lifecycle.events import Change
@@ -77,6 +77,7 @@ __all__ = [
     "choices",
     "conditions",
     "enum_choices",
+    "filled",
     "hit",
     "holder",
     "id_data",
@@ -84,6 +85,7 @@ __all__ = [
     "instances",
     "meshed",
     "normalized",
+    "pixels",
     "retained",
     "root_in",
     "rooted",

@@ -1,0 +1,90 @@
+"""View layer pass routing of `rasm.blender.render`: the routing group reconciled into Render Layers and File Output nodes across view layers, finding it in place or widening it from diffuse to every pass."""
+
+import datetime
+from pathlib import Path
+
+import bpy
+from expression import Ok, Some
+import pytest
+
+from rasm.blender import render
+from rasm.blender.data import written
+from rasm.blender_host.bench.scenes import digest_node_tree
+from rasm.blender_host.plugin import datablock_counts, Registered
+from rasm.testing import settled
+from rasm.testing.bench import BenchmarkFixture, counted
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+pytestmark = (pytest.mark.usefixtures("release_benchmark_data"), pytest.mark.parametrize("layers", [pytest.param(1, id="layers=1"), pytest.param(8, id="layers=8")]))
+
+_ROUNDS = 30
+_DIFFUSE = (frozenset({render.Family.DIFFUSE.name}), frozenset({render.Derived.DEPTH_MAP.name}))
+_EVERY = (frozenset(member.name for member in render.Family), frozenset(member.name for member in render.Derived))
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _routed(routing: render.PassRouting, scene: bpy.types.Scene, passes: tuple[frozenset[str], frozenset[str]], /) -> None:
+    """Routes every view layer's pass classes to the totals and derived passes given."""
+    for layer in scene.view_layers:
+        held = routing.routing.struct(layer)
+        held.split, held.totals, held.derived = "CLASSES", set(passes[0]), set(passes[1])
+
+
+def _placed(
+    registered: Registered, scene: bpy.types.Scene, root: Path, layers: int, passes: tuple[frozenset[str], frozenset[str]], /
+) -> tuple[render.PassRouting, render.OutputPath, bpy.types.NodeTree]:
+    """Binds routing, adds view layers up to `layers`, routes them, and places the scene's render path, which builds the routing group."""
+    routing = settled(render.RoutingRow.bound(registered((render.ScenePaths(), render.RoutingRow()))))
+    settled(written(scene.render, ("engine",), "CYCLES"))
+    outputs = routing.pathed.attached.struct(scene)
+    outputs.template = "{layer}/{pass}/{frame:4}"
+    path = settled(render.OutputPath.of(outputs, scene, (root.as_posix(), root), Some(root / "shot_01.blend"), datetime.date(2026, 5, 1)))
+    for index in range(1, layers):
+        scene.view_layers.new(f"Layer {index:02d}")
+    _routed(routing, scene, passes)
+    settled(routing.placed(scene, path))
+    return routing, path, routing.held(scene).value
+
+
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
+# --- [TIMING]
+
+
+@pytest.mark.parametrize("passes", [pytest.param(_DIFFUSE, id="passes=diffuse"), pytest.param(_EVERY, id="passes=every")])
+def test_view_layer_routed(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, layers: int, passes: tuple[frozenset[str], frozenset[str]]) -> None:
+    """Measures the reconciliation of a built routing group finding every view layer's passes and File Output nodes in place."""
+    routing, path, tree = _placed(registered, scene, render_output_dir, layers, passes)
+    built, before = digest_node_tree(tree), datablock_counts()
+
+    def reconcile() -> object:
+        return settled(routing.reconciled(scene, bpy.context, Ok(path)))
+
+    benchmark(reconcile)
+    assert sum(isinstance(node, bpy.types.CompositorNodeRLayers) for node in tree.nodes) == layers
+    assert sum(isinstance(node, bpy.types.CompositorNodeOutputFile) for node in tree.nodes) >= layers
+    assert all(layer.use_pass_z and layer.use_pass_diffuse_direct for layer in scene.view_layers)
+    assert (digest_node_tree(tree), datablock_counts()) == (built, before)
+    benchmark.extra_info |= {"digest": built, **counted(reconcile, calls=4)}
+
+
+def test_view_layer_rerouted(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, layers: int) -> None:
+    """Measures the reconciliation widening every view layer's routing from diffuse to every pass, the diffuse routing reconciled again in setup."""
+    routing, path, tree = _placed(registered, scene, render_output_dir, layers, _DIFFUSE)
+    narrow, before = digest_node_tree(tree), datablock_counts()
+
+    def narrowed() -> None:
+        _routed(routing, scene, _DIFFUSE)
+        settled(routing.reconciled(scene, bpy.context, Ok(path)))
+        assert digest_node_tree(tree) == narrow
+        _routed(routing, scene, _EVERY)
+
+    benchmark.pedantic(lambda: settled(routing.reconciled(scene, bpy.context, Ok(path))), setup=narrowed, rounds=_ROUNDS, warmup_rounds=1)
+    wide = digest_node_tree(tree)
+    assert wide != narrow
+    assert all(layer.use_pass_z and layer.use_pass_diffuse_direct and layer.use_pass_glossy_direct for layer in scene.view_layers)
+    narrowed()
+    assert datablock_counts() == before
+    benchmark.extra_info["digest"] = wide
