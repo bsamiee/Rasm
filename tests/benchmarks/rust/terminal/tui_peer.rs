@@ -7,9 +7,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use clap::builder::Styles;
 use crossterm::event::{Event, KeyCode, KeyModifiers};
-use futures::channel::mpsc::UnboundedSender;
-use futures::stream::{self, LocalBoxStream};
-use rasm_tui::{Action, Binding, Input, Program, ScreenError};
+use futures::stream;
+use rasm_tui::{Action, Binding, Effects, Input, Program, ScreenError};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::Paragraph;
@@ -71,7 +70,7 @@ impl Program for Session {
 
     fn keys(&self) -> &[Binding<Self::Action>] { &self.keys }
 
-    fn update(&mut self, input: Input<Self::Action, Self::Item>, _effects: &UnboundedSender<LocalBoxStream<'static, Result<Self::Item, Self::Error>>>) -> ControlFlow<Result<(), Self::Error>> {
+    fn update(&mut self, input: Input<Self::Action, Self::Item>, _effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>> {
         match input {
             Input::Action(REPORT) => {
                 let reported = writeln!(io::stderr(), "{:016x}", self.dispatched.digest());

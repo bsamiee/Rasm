@@ -241,7 +241,7 @@ impl Mix {
             _ => Err(Refused::from("paper entity of a source kind")),
         })?;
         Refused::unless(paper == [1, viewports, 1], "overall viewport, detail viewports and border")?;
-        Ok(digest(placed.iter().map(|&(x, shape)| [x, f64::from(shape.code())]).chain(block.iter().map(|&(_, shape)| [0.0, f64::from(shape.code())])).flatten().map(|value| value.to_le_bytes())))
+        Ok(digest(placed.iter().map(|&(x, shape)| [x, f64::from(shape.code())]).chain(block.iter().map(|&(_, shape)| [0.0, f64::from(shape.code())])).flatten().map(f64::to_le_bytes)))
     }
 
     fn traced(self, model: u32, layers: &[Layer]) -> Result<u64, Refused> {

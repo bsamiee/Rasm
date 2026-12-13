@@ -380,7 +380,7 @@ fn terminal(trajectory: &Trajectory) -> DMatrix<f64> {
 fn differenced<P>((_, grid, plant): &(P, Grid, &Plant), derivative: impl Fn(usize) -> Option<f64>) -> Result<u64, Refused> {
     let reading = |network: &Network| -> Result<f64, Refused> {
         let solved = ode::trajectory(&thermal(network, &plant.rooms, sensed()).or_refuse("perturbed problem builds")?, Method::Bdf, grid).or_refuse("perturbed trajectory solves")?;
-        solved.values.iter().last().copied().or_refuse("perturbed trajectory holds its last instant")
+        solved.values.iter().next_back().copied().or_refuse("perturbed trajectory holds its last instant")
     };
     [Parameter::Conductance(EdgeIndex::new(0)), Parameter::Capacity(NodeIndex::new(1))]
         .into_iter()
@@ -442,7 +442,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 |(model, grid, _)| ode::sensitivities(model, Method::Bdf, grid),
                 |fixture, output| {
                     let (_, sensitivities) = output.as_ref().or_refuse("forward sensitivities solve")?;
-                    differenced(fixture, |index| sensitivities.get(index).and_then(|lane| lane.iter().last().copied()))
+                    differenced(fixture, |index| sensitivities.get(index).and_then(|lane| lane.iter().next_back().copied()))
                 },
             ),
             Gradient::Adjoint => Case::new(
@@ -451,8 +451,8 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 input,
                 |(model, grid, _)| ode::gradient(model, Method::Bdf, grid, None, |trajectory| vec![terminal(trajectory)]),
                 |fixture, output| {
-                    let (_, gradient) = output.as_ref().or_refuse("adjoint gradient solves")?;
-                    differenced(fixture, |index| gradient.get((index, 0)).copied())
+                    let (_, slopes) = output.as_ref().or_refuse("adjoint gradient solves")?;
+                    differenced(fixture, |index| slopes.get((index, 0)).copied())
                 },
             ),
         }

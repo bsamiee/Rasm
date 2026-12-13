@@ -100,7 +100,7 @@ impl Block {
 
     pub(super) fn occlusion(&self) -> Occlusion<'_> { Occlusion { assembly: &self.assembly, translucent: &self.translucent, offset: self.offset } }
 
-    pub(super) const fn shaded(sensor: &Sensor) -> bool { sensor.point.z < SLAB }
+    pub(super) fn shaded(sensor: &Sensor) -> bool { sensor.point.z < SLAB }
 }
 
 struct Lit {
@@ -111,7 +111,7 @@ struct Lit {
 impl Lit {
     fn new(exposure: Exposure, sensors: u32) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
-        Self { block: Block::new(exposure, sensors, lowest_slope()), directions: (0..DIRECTIONS).map(|_| toward(&mut rng, [10.0, 85.0])).collect() }
+        Self { block: Block::new(exposure, sensors, lowest_slope()), directions: iter::repeat_with(|| toward(&mut rng, [10.0, 85.0])).take(must(usize::try_from(DIRECTIONS))).collect() }
     }
 
     fn incidence(&self) -> Result<Array2<f64>, SolarError> { self.block.occlusion().incidence(&self.block.sensors, &self.directions) }
@@ -136,7 +136,7 @@ struct Sunlit {
 impl Sunlit {
     fn new(sensors: u32) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(sensors));
-        let suns = (0..SUNS).map(|_| (toward(&mut rng, [10.0, 85.0]), Time::new::<hour>(rng.random_range(0.25..1.0)))).collect_vec();
+        let suns = iter::repeat_with(|| (toward(&mut rng, [10.0, 85.0]), Time::new::<hour>(rng.random_range(0.25..1.0)))).take(must(usize::try_from(SUNS))).collect_vec();
         Self { block: Block::new(Exposure::UrbanBlock, sensors, lowest_slope()), total: suns.iter().map(|&(_, duration)| duration).sum(), suns }
     }
 
@@ -167,7 +167,7 @@ impl Lot {
         Self {
             cells: must(Array2::from_shape_vec((usize::from(side), usize::from(side)), cells)),
             edges: corners.iter().circular_tuple_windows().map(|(&start, &end)| [start, end]).collect(),
-            suns: (0..SUNS).map(|_| toward(&mut rng, [15.0, 60.0])).collect(),
+            suns: iter::repeat_with(|| toward(&mut rng, [15.0, 60.0])).take(must(usize::try_from(SUNS))).collect(),
         }
     }
 
@@ -259,7 +259,7 @@ struct Ephemeris {
 impl Ephemeris {
     fn new(count: u32) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(count));
-        Self { sun: must(Sun::new(place(), None, Some(DELTA_T))), instants: (0..count).map(|_| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).collect() }
+        Self { sun: must(Sun::new(place(), None, Some(DELTA_T))), instants: iter::repeat_with(|| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).take(must(usize::try_from(count))).collect() }
     }
 
     fn positions(&self) -> Result<Vec<(PreparedPositions, SolarPosition)>, SolarError> { Iterator::try_collect::<Vec<_>>(&mut self.instants.iter().map(|&at| position(&self.sun, at))) }

@@ -109,11 +109,11 @@ impl Archive {
         let entries = (0..topics).flat_map(|index| {
             let topic = topic_id(index);
             let references = (0..VIEWPOINTS)
-                .map(|shot| {
+                .format_with("", |shot, line| {
                     let id = viewpoint_id(index, shot);
-                    format!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#)
+                    line(&format_args!(r#"<ViewPoint Guid="{id}"><Viewpoint>{id}.bcfv</Viewpoint><Index>{shot}</Index></ViewPoint>"#))
                 })
-                .collect::<String>();
+                .to_string();
             let markup = format!(
                 r#"<Markup><Topic Guid="{topic}" TopicType="Clash" TopicStatus="Open"><Title>Façade &amp; structure 東京</Title><CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor><Description>Inspect floor {index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"#
             );

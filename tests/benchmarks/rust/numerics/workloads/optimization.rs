@@ -15,7 +15,6 @@ use rasm_optimization::{Block, Coverage, Integrality, Optimizer, Resource, Setti
 use rasm_stats::Bounds;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,14 +38,15 @@ impl Coupling {
 #[strum(serialize_all = "kebab-case")]
 enum Start {
     Cold,
-    WarmStart,
+    #[strum(serialize = "warm-start")]
+    Warm,
 }
 
 impl Start {
     const fn solves(self) -> usize {
         match self {
             Self::Cold => 1,
-            Self::WarmStart => 2,
+            Self::Warm => 2,
         }
     }
 }
@@ -164,6 +164,7 @@ impl Quadratic {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#[expect(clippy::unnecessary_wraps, reason = "optimize takes an objective returning Result, and Rosenbrock never refuses a point")]
 fn rosenbrock(point: &[f64], gradient: Option<&mut [f64]>) -> Result<f64, !> {
     let pairs = point.as_chunks::<2>().0;
     gradient.into_iter().for_each(|slopes| {
@@ -262,9 +263,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |(objectives, constraints)| rank(objectives.as_view(), Some(constraints.as_view())),
             |(_, constraints), ranked| {
                 let ranked = ranked.as_ref().or_refuse("NSGA-II ranks the population")?;
-                let (points, located) = (constraints.ncols(), fronts(constraints.ncols()));
-                let width = points / FRONTS;
-                Refused::equal(ranked.len(), points, "ranking keeps the population")?;
+                let (population, located) = (constraints.ncols(), fronts(constraints.ncols()));
+                let width = population / FRONTS;
+                Refused::equal(ranked.len(), population, "ranking keeps the population")?;
                 Refused::unless(
                     ranked.array_windows().all(|[earlier, later]| earlier.front < later.front || (earlier.front == later.front && earlier.crowding >= later.crowding)),
                     "ranking orders fronts, then crowding",

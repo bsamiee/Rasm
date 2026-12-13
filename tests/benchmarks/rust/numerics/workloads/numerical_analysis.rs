@@ -146,8 +146,8 @@ impl Samples {
         match self {
             Self::Curve(observations) => (observations.sites.clone(), DVector::from_column_slice(observations.values.as_slice())),
             Self::Surface { axes: [across, along], values } => (
-                DMatrix::from_iterator(2, values.len(), iproduct!(across.iter(), along.iter()).flat_map(|(&x, &y)| [x, y])),
-                DVector::from_iterator(values.len(), iproduct!(0..across.len(), 0..along.len()).map(|(row, column)| values[[row, column]])),
+                DMatrix::from_iterator(2, values.len(), iproduct!(across.iter(), along.iter()).flat_map(<[&f64; 2]>::from).copied()),
+                DVector::from_iterator(values.len(), iproduct!(0..across.len(), 0..along.len()).map(|cell| values[<[usize; 2]>::from(cell)])),
             ),
         }
     }
@@ -179,7 +179,7 @@ struct Field {
 impl Field {
     fn new(points: usize) -> Self {
         let (side, mut rng) = (points.isqrt() + 1, ChaCha8Rng::seed_from_u64(SEED));
-        let sites = DMatrix::from_fn(2, points, |row, point| [point % side, point / side][row] as f64 + 0.24 * (rng.random::<f64>() - 0.5));
+        let sites = DMatrix::from_fn(2, points, |row, point| 0.24_f64.mul_add(rng.random::<f64>() - 0.5, [point % side, point / side][row] as f64));
         let centers = [points / 3, points * 2 / 3].map(|point| [sites[(0, point)], sites[(1, point)]]);
         let values = DMatrix::from_iterator(1, points, sites.column_iter().map(|site| radial(centers, site[0], site[1])));
         Self {
@@ -230,15 +230,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |samples| match samples {
                 Samples::Curve(observations) => curve(observations, Method::Monotone, None, (None, None)),
                 Samples::Surface { axes: [across, along], values } => {
-                    let [across, along] = [across, along].map(|sites| GridAxis { sites: sites.view(), method: INTERPOLATING, .. });
+                    let [across, along] = [across, along].map(|axis| GridAxis { sites: axis.view(), method: INTERPOLATING, .. });
                     grid(nev![across, along].as_nonempty_slice(), values.view(), (None, None))
                 }
             },
             |samples, spline| {
                 let spline = spline.as_ref().map_err(|errors| Refused::joined("spline fits the samples", errors))?;
-                let (sites, expected) = samples.located();
+                let (located, expected) = samples.located();
                 let values =
-                    evaluate(spline, sites.as_view(), &vec![Reading::Value; sites.nrows()], Extrapolation::Refuse).map_err(|errors| Refused::joined("spline answers its own sites", errors))?;
+                    evaluate(spline, located.as_view(), &vec![Reading::Value; located.nrows()], Extrapolation::Refuse).map_err(|errors| Refused::joined("spline answers its own sites", errors))?;
                 Refused::equal(values.len(), expected.len(), "spline answers every site")?;
                 iter::zip(values.iter(), expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, 1.0e-9, "spline reproduces every cubic sample"))?;
                 Ok(digest(spline.coefficients.iter().map(|value| value.to_le_bytes())))
@@ -338,7 +338,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let mut rng = ChaCha8Rng::seed_from_u64(SEED);
                 let sites = Matrix2xX::from_iterator(points + 4, [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0].into_iter().chain(iter::repeat_with(|| rng.random::<f64>()).take(2 * points)));
                 let values = DVector::from_iterator(sites.ncols(), sites.column_iter().map(|site| plane(site[0], site[1])));
-                let queries = Matrix2xX::from_iterator(points, iter::repeat_with(|| (1.0 - 2.0 * SCATTERED_MARGIN).mul_add(rng.random::<f64>(), SCATTERED_MARGIN)).take(2 * points));
+                let queries = Matrix2xX::from_iterator(points, iter::repeat_with(|| 2.0_f64.mul_add(-SCATTERED_MARGIN, 1.0).mul_add(rng.random::<f64>(), SCATTERED_MARGIN)).take(2 * points));
                 (must(triangulate(sites.as_view(), values.as_view()).map_err(|errors| Refused::joined("scattered sites triangulate", errors))), queries)
             },
             |(triangulation, queries)| interpolate(triangulation, queries.as_view(), Interpolant::NaturalNeighbor),

@@ -36,7 +36,7 @@ impl Radix {
             Self::Two => scale,
             Self::Mixed => scale / 16 * 15,
             Self::Prime =>
-                must((scale..).find(|&candidate| (2..).take_while(|divisor| divisor * divisor <= candidate).all(|divisor| !candidate.is_multiple_of(divisor))).or_refuse("a prime follows the scale")),
+                must((scale..=2 * scale).find(|&candidate| (2..=candidate.isqrt()).all(|divisor| !candidate.is_multiple_of(divisor))).or_refuse("a prime lies between the scale and its double")),
         }
     }
 }
@@ -228,7 +228,7 @@ struct Recording {
 
 impl Recording {
     fn expected(&self) -> (f64, Vec<f64>) {
-        let (samples, taps) = (self.excitation.samples.len(), self.kernel.samples.len());
+        let samples = self.excitation.samples.len();
         match self.inversion {
             Inversion::Direct => (0.0, self.captured.samples.to_vec()),
             Inversion::Deconvolve =>
@@ -269,7 +269,7 @@ fn excitation(length: usize) -> Series {
 
 fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
     let count = length as f64;
-    let tones = [(3, 0.75, 0.25), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
+    let tones: [(usize, f64, f64); 3] = [(3, 0.75, 0.25), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
     let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
     let phase = |bin: usize, index: usize| TAU * ((bin * index) % length) as f64 / count;
     let input = Array1::from_shape_fn(length, |index| {
@@ -315,7 +315,7 @@ fn bandpassed(samples: &[f64], edges: [f64; 2]) -> Vec<f64> {
     (0..order / 2)
         .flat_map(|pole| {
             let shift = Complex::cis(PI * f64::from(2 * pole + 1 + order) / f64::from(2 * order)) * (width / 2.0);
-            let offset = (shift * shift - low * high).sqrt();
+            let offset = (shift.powi(2) - low * high).sqrt();
             [shift + offset, shift - offset]
         })
         .fold(samples.to_vec(), |input, root| {
@@ -416,12 +416,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             |series, output| {
                 let filtered = output.as_ref().or_refuse("bank filters every band")?;
                 Refused::equal(filtered.len(), BANK_OCTAVES.iter().count(), "bank covers every octave band")?;
-                let samples = series.samples.to_vec();
+                let recorded = series.samples.to_vec();
                 Iterator::try_collect::<Vec<_>>(&mut iter::zip(filtered, BANK_OCTAVES).map(|(passed, octave)| {
                     let edges = [-0.5, 0.5].map(|half| 1000.0 * 10.0_f64.powf(0.3 * (f64::from(octave) + half)));
                     iter::zip([passed.band.start, passed.band.last], edges)
                         .try_for_each(|(actual, edge)| Refused::near(actual.get::<hertz>(), edge, 1.0e-9 * edge, "bank splits its span at base-ten octaves"))?;
-                    let reference = bandpassed(&samples, edges);
+                    let reference = bandpassed(&recorded, edges);
                     Refused::equal(passed.series.samples.len(), reference.len(), "bank keeps the series length")?;
                     compared(passed.series.samples.iter().copied(), reference.iter().copied(), 1.0e-9, "bank matches the direct-form band-pass")?;
                     let energy = reference.iter().map(|sample| sample * sample).sum::<f64>() / SAMPLE_RATE;

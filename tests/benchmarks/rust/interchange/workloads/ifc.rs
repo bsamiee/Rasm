@@ -136,7 +136,7 @@ impl Schedule {
     fn data(self, parts: &[Part], label: impl Fn(u32) -> &'static str) -> Vec<Value> {
         (0..self.count)
             .map(|index| {
-                let children = parts.contains(&Part::Children).then(|| self.children(index).map(|child| (guid(child), json!(guid(child)))).collect::<Map<_, _>>()).unwrap_or_default();
+                let children = if parts.contains(&Part::Children) { self.children(index).map(|child| (guid(child), json!(guid(child)))).collect::<Map<_, _>>() } else { Map::new() };
                 let attributes = parts
                     .iter()
                     .filter_map(|part| match part {
@@ -150,7 +150,7 @@ impl Schedule {
             .collect()
     }
 
-    fn layer(self, label: impl Fn(u32) -> &'static str) -> Layer { must(read(&encoded("schedule", schemas(), self.data(&EVERY_PART, label)), None)) }
+    fn layer(self, label: impl Fn(u32) -> &'static str) -> Layer { must(read(&encoded("schedule", &schemas(), &self.data(&EVERY_PART, label)), None)) }
 
     // --- [ORACLES]
 
@@ -193,12 +193,12 @@ impl Schedule {
             (0..self.count).map(|index| {
                 let node = model.get(&path(index)).or_refuse("composed node")?;
                 let class = attribute::<Class>(node).or_refuse("classification record")?.or_refuse("composed classification")?;
-                let Name(label) = attribute::<Name>(node).or_refuse("label record")?.or_refuse("composed label")?;
+                let Name(named) = attribute::<Name>(node).or_refuse("label record")?.or_refuse("composed label")?;
                 Refused::unless(class.uri.as_str() == CLASSIFICATION, "classification URI")?;
                 Ok::<_, Refused>(Row {
                     path: node.path.to_string(),
                     class: class.code.into(),
-                    label: label.into(),
+                    label: named.into(),
                     children: node.children.iter().map(|(name, child)| (name.to_string(), child.path.to_string())).collect(),
                 })
             }),
@@ -214,7 +214,7 @@ struct Encoded {
 impl Encoded {
     fn new(depth: Depth, count: u32) -> Self {
         let schedule = depth.schedule(count);
-        Self { bytes: encoded("schedule", schemas(), schedule.data(&EVERY_PART, |_| schedule.title)), schedule }
+        Self { bytes: encoded("schedule", &schemas(), &schedule.data(&EVERY_PART, |_| schedule.title)), schedule }
     }
 
     fn read(&self) -> Result<Layer, IfcError> { read(&self.bytes, None) }
@@ -230,7 +230,7 @@ struct Federated {
 impl Federated {
     fn new(depth: Depth, count: u32) -> Self {
         let schedule = depth.schedule(count);
-        let [children, class, name] = EVERY_PART.map(|part| must(read(&encoded("schedule", schemas(), schedule.data(&[part], |_| schedule.title)), None)));
+        let [children, class, name] = EVERY_PART.map(|part| must(read(&encoded("schedule", &schemas(), &schedule.data(&[part], |_| schedule.title)), None)));
         Self { layers: nev![children, class, name], schedule }
     }
 
@@ -336,9 +336,9 @@ impl Placed {
                     }
                 })
             }))
-            .collect();
+            .collect::<Vec<_>>();
         let schemas = json!({ (MESH): { "value": { "dataType": "Object" } }, (XFORM): { "value": { "dataType": "Object" } } });
-        Self { model: must(compose(nev![must(read(&encoded("meshes", schemas, data), None))]).map_err(|errors| Refused::joined("mesh composition", errors))), meshes }
+        Self { model: must(compose(nev![must(read(&encoded("meshes", &schemas, &data), None))]).map_err(|errors| Refused::joined("mesh composition", errors))), meshes }
     }
 
     fn instances(&self) -> Result<Vec<Instance>, NEVec<IfcError>> { instances(&self.model, None, TriMeshFlags::empty()) }
@@ -361,7 +361,7 @@ impl Placed {
         Refused::equal(placed.len(), must(usize::try_from(self.meshes)), "one instance per mesh node")?;
         iter::zip(0..self.meshes, &placed).try_for_each(|(index, (low, high))| {
             let start = PITCH * f64::from(index);
-            Refused::unless(iter::zip(low, [start, 0.0, 0.0]).chain(iter::zip(high, [start + 1.0, 1.0, 1.0])).all(|(found, expected)| (found - expected).abs() < NEAR), "placed unit box bounds")
+            Refused::unless(iter::zip(low, [start, 0.0, 0.0]).chain(iter::zip(high, [start + 1.0, 1.0, 1.0])).all(|(bound, expected)| (bound - expected).abs() < NEAR), "placed unit box bounds")
         })?;
         Ok(digest(placed.iter().flat_map(|(low, high)| low.iter().chain(high)).map(|value| (value * 1.0e6).round().to_le_bytes())))
     }
@@ -386,12 +386,12 @@ impl Aligned {
             json!({ "path": "H_1", "attributes": { (HORIZONTAL): segment(TANGENT, RADIUS, SPIRAL, "CLOTHOID") } }),
         ];
         let schemas = json!({ (LAYOUT): { "value": { "dataType": "Object" } }, (HORIZONTAL): { "value": { "dataType": "Object" } } });
-        let model = must(compose(nev![must(read(&encoded("alignment", schemas, data), None))]).map_err(|errors| Refused::joined("alignment composition", errors)));
+        let model = must(compose(nev![must(read(&encoded("alignment", &schemas, &data), None))]).map_err(|errors| Refused::joined("alignment composition", errors)));
         let (alignment, refused) = must(Alignment::new(&model, &must(ALIGNMENT.parse::<Path>()), &Evaluation { .. }).map_err(|errors| Refused::joined("alignment layout", errors)));
         let alignment = must(refused.is_empty().then_some(alignment).ok_or("alignment without refused segments"));
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(queries));
         let span = TANGENT + SPIRAL;
-        let references = (0..queries).map(|_| [rng.random_range(0.05 * span..0.95 * span), rng.random_range(-OFFSET..OFFSET)]).collect_vec();
+        let references = iter::repeat_with(|| [rng.random_range(0.05 * span..0.95 * span), rng.random_range(-OFFSET..OFFSET)]).take(must(usize::try_from(queries))).collect_vec();
         let points = references
             .iter()
             .map(|&[station, lateral]| {
@@ -405,8 +405,8 @@ impl Aligned {
 
     fn project(&self) -> Option<Vec<LinearReference>> { self.queries.iter().map(|&point| self.alignment.projection(point, self.chord)).collect() }
 
-    fn check(&self, found: &Option<Vec<LinearReference>>) -> Result<u64, Refused> {
-        let found = found.as_ref().or_refuse("projection of every query onto the alignment")?;
+    fn check(&self, found: Option<&[LinearReference]>) -> Result<u64, Refused> {
+        let found = found.or_refuse("projection of every query onto the alignment")?;
         Refused::equal(found.len(), self.references.len(), "one reference per query")?;
         let stations = Iterator::try_collect::<Vec<_>>(&mut iter::zip(found, &self.references).map(|(reference, &[station, lateral])| {
             let projected = reference.station.get::<meter>();
@@ -461,7 +461,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Throughput::Elements(u64::from(queries)),
             move || Aligned::new(queries),
             Aligned::project,
-            Aligned::check,
+            |aligned, found| aligned.check(found.as_deref()),
         )
         .concurrent()
     });
@@ -474,7 +474,7 @@ fn path(index: u32) -> Path { must(guid(index).parse()) }
 
 fn schemas() -> Value { json!({ (Class::ID): { "value": { "dataType": "Object" } }, (Name::ID): { "value": { "dataType": "String" } } }) }
 
-fn encoded(id: &str, schemas: Value, data: Vec<Value>) -> Vec<u8> {
+fn encoded(id: &str, schemas: &Value, data: &[Value]) -> Vec<u8> {
     must(serde_json::to_string(&json!({
         "header": { "id": id, "ifcxVersion": "ifcx_alpha", "dataVersion": "1", "author": "Rasm", "timestamp": "2026-01-01T00:00:00Z" },
         "imports": [],

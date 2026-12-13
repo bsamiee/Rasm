@@ -14,7 +14,6 @@ use rasm_regression::{Estimate, Estimator, Loss, Model, Options, Separable, eval
 use rasm_stats::Bounds;
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;
-use typed_floats::tf64::StrictlyPositiveFinite;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

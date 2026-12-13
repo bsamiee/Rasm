@@ -408,7 +408,7 @@ fn weather_file(records: u32) -> String {
 }
 
 fn archived(date: Date, hour: i8, index: u8, wind: f64) -> Hour {
-    let base = (i16::from(date.day()) - 1 + i16::from(index)) % i16::from(MONTH_DAYS[usize::from(date.month().unsigned_abs()) - 1]);
+    let base = (i16::from(date.day()) - 1 + i16::from(index)).rem_euclid(i16::from(MONTH_DAYS[usize::from(date.month().unsigned_abs()) - 1]));
     let start = must(TimeZone::UTC.to_timestamp(date.at(hour, 0, 0, 0)));
     let (month, hour) = (f64::from(date.month()), f64::from(hour));
     Hour {

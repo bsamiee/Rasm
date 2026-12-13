@@ -106,7 +106,7 @@ const EFFECTS: [f64; 6] = [1.0, -2.0, 3.0, 0.5, 0.0, 4.0];
 const MORRIS_LEVELS: u16 = 4;
 const DRAWS: [usize; 2] = [1000, 100_000];
 const RESAMPLES: NonZero<usize> = NonZero::new(1000).unwrap();
-const CONFIDENCE: OpenUnitInterval = OpenUnitInterval::try_new(0.95).ok().unwrap();
+const CONFIDENCE: f64 = 0.95;
 const CRITICAL: f64 = 1.959_963_984_540_054;
 const LOCATION: [f64; 2] = [5.0, 2.0];
 const CHAINS: usize = 4;
@@ -138,16 +138,16 @@ struct Stream {
 
 fn hadamard(row: usize, column: usize) -> f64 { f64::from((row & column).count_ones() % 2 == 0).mul_add(2.0, -1.0) }
 
-fn ishigami([x, y, z]: [f64; 3]) -> f64 {
-    let [a, b] = ISHIGAMI;
-    b.mul_add(z.powi(4) * x.sin(), a.mul_add(y.sin().powi(2), x.sin()))
+fn ishigami([first, second, third]: [f64; 3]) -> f64 {
+    let [sine, quartic] = ISHIGAMI;
+    quartic.mul_add(third.powi(4) * first.sin(), sine.mul_add(second.sin().powi(2), first.sin()))
 }
 
 fn ishigami_indices() -> [(f64, f64); 3] {
-    let [a, b] = ISHIGAMI;
-    let first = 0.5 * b.mul_add(PI.powi(4) / 5.0, 1.0).powi(2);
-    let second = a * a / 8.0;
-    let joint = b * b * PI.powi(8) * (18.0_f64.recip() - 50.0_f64.recip());
+    let [sine, quartic] = ISHIGAMI;
+    let first = 0.5 * quartic.mul_add(PI.powi(4) / 5.0, 1.0).powi(2);
+    let second = sine * sine / 8.0;
+    let joint = quartic * quartic * PI.powi(8) * (18.0_f64.recip() - 50.0_f64.recip());
     let total = first + second + joint;
     [(first / total, (first + joint) / total), (second / total, second / total), (0.0, joint / total)]
 }
@@ -311,13 +311,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 let sample = must(NEVec::try_from_vec(gaussian.take(draws).collect()).or_refuse("bootstrap sample holds a draw"));
                 let moments = sample.iter().copied().collect::<Variance>();
                 let half = CRITICAL * moments.sample_variance().sqrt() / (draws as f64).sqrt();
-                (sample, [moments.mean() - half, moments.mean() + half])
+                (sample, [moments.mean() - half, moments.mean() + half], must(OpenUnitInterval::try_new(CONFIDENCE)))
             },
             |_| ChaCha8Rng::seed_from_u64(SEED),
-            |(sample, _), mut rng| {
-                bootstrap(&sample.as_nonempty_slice(), |draws: &mut [f64]| draws.iter().sum::<f64>() / draws.len() as f64, NonZero::<usize>::MIN, RESAMPLES, Interval::Percentile, CONFIDENCE, &mut rng)
+            |(sample, _, confidence), mut rng| {
+                bootstrap(&sample.as_nonempty_slice(), |resampled: &mut [f64]| resampled.iter().sum::<f64>() / resampled.len() as f64, NonZero::<usize>::MIN, RESAMPLES, Interval::Percentile, *confidence, &mut rng)
             },
-            |(_, [start, last]), interval| {
+            |(_, [start, last], _), interval| {
                 let interval = interval.as_ref().or_refuse("bootstrap resamples the mean")?;
                 let tolerance = 0.15 * (last - start) / 2.0;
                 Refused::near(interval.start, *start, tolerance, "bootstrap lower bound matches the normal interval")?;
@@ -352,12 +352,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |(space, settings, _), traces| {
                 let traces = traces.as_ref().map_err(|errors| Refused::joined("calibration samples its chains", errors))?;
-                let draws = traces.iter().map(|trace| trace.draws.ncols()).sum::<usize>();
-                Refused::equal(draws.strict_cast::<u64>(), settings.num_draws * CHAINS.strict_cast::<u64>(), "calibration keeps every draw")?;
+                let kept = traces.iter().map(|trace| trace.draws.ncols()).sum::<usize>();
+                Refused::equal(kept.strict_cast::<u64>(), settings.num_draws * CHAINS.strict_cast::<u64>(), "calibration keeps every draw")?;
                 let diagnostics = convergence(space, traces).or_refuse("calibration diagnoses its chains")?;
                 diagnostics.values().into_iter().try_for_each(|diagnostic| {
                     Refused::unless(diagnostic.rhat <= 1.05, "split R-hat stays near one")?;
-                    Refused::unless(diagnostic.ess_bulk >= draws as f64 / 4.0, "bulk ESS stays near the draw count")
+                    Refused::unless(diagnostic.ess_bulk >= kept as f64 / 4.0, "bulk ESS stays near the draw count")
                 })?;
                 Ok(digest(traces.iter().flat_map(|trace| trace.draws.iter().map(|value| value.to_le_bytes()))))
             },
