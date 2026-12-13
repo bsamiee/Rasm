@@ -69,7 +69,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
             foreach (MPSGraphShapedType? type in types)
                 type?.Dispose();
         }
-        return Try.lift<Executable>(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
+        return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
             .Apply((feedOrder, targetOrder) => new Executable(compiled, feedOrder, targetOrder)).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
                 compiled.Dispose();
