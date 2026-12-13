@@ -197,7 +197,13 @@ class PreviewSampler:
 
 def peak_rss_bytes() -> int:
     """Returns the process's lifetime peak resident bytes: `ru_maxrss`, which counts bytes on Darwin and KiB on Linux, and the peak working set on Windows."""
-    return psutil.Process().memory_info().peak_wset if sys.platform == "win32" else resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    match psutil.Process().memory_info() if sys.platform == "win32" else resource:
+        case object(peak_wset=int(peak)):
+            return peak
+        case object(getrusage=usage, RUSAGE_SELF=process):
+            return int(usage(process).ru_maxrss) * (1 if sys.platform == "darwin" else 1024)
+        case _:
+            raise NotImplementedError(sys.platform)
 
 
 def record_pre_teardown_peak() -> PeakTelemetry:

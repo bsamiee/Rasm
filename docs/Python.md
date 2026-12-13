@@ -66,7 +66,7 @@ Sources of each tool and variable:
 |  [07]   | Flake slice `rust-min`     | Cargo and rustc for sdists with Rust sources                                                       |
 |  [08]   | Flake slice `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `RUFF_CACHE_DIR`, `HYPOTHESIS_STORAGE_DIRECTORY` |
 |  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON`    |
-|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` with the default shell's environment, linked by setup step `editor`            |
+|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` discover each workspace’s environment through `uv` and its project files       |
 |  [11]   | `windows-toolchain` output | Release of `uv` the Windows action installs                                                        |
 
 Python slices per shell, each shell holding `native-build` and `rust-min` or `rust` beside them:

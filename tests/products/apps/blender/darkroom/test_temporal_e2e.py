@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import anyio
 import bpy
-from expression import Some
+from expression import Option, Some
 from expression.extra.result import catch
 import msgspec
 import pytest
@@ -17,6 +17,7 @@ import pytest
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.plugin import CallOp
+from rasm.rendering.batch.queue import Progress
 from rasm.testing import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -90,7 +91,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
         async def _stop_after_base_job() -> None:
             expected_marks = tuple((0, frame) for frame in scene_proof.delivery)
 
-            async def observed() -> object:
+            async def observed() -> Option[Progress]:
                 current = settled(progress.found())
                 await anyio.sleep(0.01)
                 return current

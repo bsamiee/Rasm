@@ -261,8 +261,8 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
                 placed = reports.settled(part.place(snapshot)).default_value(NOTHING)
                 gizmo.hide = placed.is_none()
                 match binding:
-                    case (_, _) as target if placed.is_some() and not _property_target(target):
-                        target[1](target[0], snapshot, gizmo)
+                    case tuple() if placed.is_some() and not _property_target(binding):
+                        binding[1](binding[0], snapshot, gizmo)
                     case _:
                         pass
                 placed.map(lambda matrix: setattr(gizmo, "matrix_basis", matrix))

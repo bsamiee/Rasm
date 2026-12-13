@@ -147,7 +147,7 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity
         socket = nodes["join"].inputs["Geometry"]
         assert socket.links is not None
         links = sorted(socket.links, key=lambda link: link.multi_input_sort_id, reverse=True)
-        return tuple(by_node[link.from_node] for link in links if link.from_node in by_node)
+        return tuple(by_node[node] for link in links if (node := link.from_node) is not None and node in by_node)
 
     tree = settled(made(join_group(("a", "b", "c")), identity))
     assert link_order(tree) == ("a", "b", "c")

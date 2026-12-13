@@ -10,7 +10,6 @@ import pytest
 
 from rasm.blender import render
 from rasm.blender.data import written
-from rasm.blender.settings import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -74,8 +73,7 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     scene.collection.children.link(sibling_col)
 
     settled(call_op(active, render.view_layer_tint.key, {"palette": "WONG"}))
-    layer_tag = next(prereq for row in render.LAYERS.rows for prereqs in (getattr(row, "prerequisites", ()),) if isinstance(prereqs, tuple) for prereq in prereqs if isinstance(prereq, Attachment))
-    tagged = settled(layer_tag.bound(active))
+    tagged = settled(render.LAYER_TAG.bound(active))
     assert len({tuple(round(float(channel), 4) for channel in tagged.struct(layer).color) for layer in scene.view_layers}) == 3
 
     settled(call_op(active, render.collection_state.key, {"layer": first.name, "collection": parent_col.session_uid, "flag": "exclude", "value": True, "extent": "CHILDREN"}))

@@ -296,11 +296,10 @@ def installed(context: bpy.types.Context, theme: _InterfaceTheme, name: str, /) 
         def applied(order: tuple[str, ...]) -> Outcome[Mapping[str, Value]]:
             values, known = base.copy(), dict[str, Outcome[Value]]()
 
-            def settled(key: str) -> None:
-                outcome: Outcome[Value]
+            def resolved(key: str) -> Outcome[Value]:
                 match accumulated(known[other] for other in reads[key]):
                     case Error(faults):
-                        outcome = Error(faults)
+                        return Error(faults)
                     case Ok():
                         binding, prop = chosen[key], descriptors[key].prop
                         source = key if binding.source is None else binding.source
@@ -312,15 +311,17 @@ def installed(context: bpy.types.Context, theme: _InterfaceTheme, name: str, /) 
                             match prop:
                                 case bpy.types.FloatProperty(subtype="COLOR_GAMMA", array_length=length):
                                     final = _stored(reduce(partial(_stepped, read, theme.fit), binding.steps, read(str(source))), theme.fit)
-                                    outcome = Ok((*final.coords(nans=False), final.alpha(nans=False))[:length])
+                                    return Ok((*final.coords(nans=False), final.alpha(nans=False))[:length])
                                 case _:
                                     held: Value = reduce(
                                         lambda number, step: number * step.factor + step.offset, (step for step in binding.steps if isinstance(step, Adjust)), values.get(str(source), source)
                                     )
-                                    outcome = Ok(round(held) if isinstance(prop, bpy.types.IntProperty) and isinstance(held, int | float) else held)
+                                    return Ok(round(held) if isinstance(prop, bpy.types.IntProperty) and isinstance(held, int | float) else held)
                         except (ValueError, TypeError, KeyError, IndexError) as error:
-                            outcome = Error(Fault.of(Reason.INVALID, key, error))
-                known[key] = outcome
+                            return Error(Fault.of(Reason.INVALID, key, error))
+
+            def settled(key: str) -> None:
+                known[key] = outcome = resolved(key)
                 values.update((key, value) for value in outcome.to_option().to_list())
 
             seq.iter(settled)(order)

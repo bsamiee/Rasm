@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "expression", "msgspec", "psutil", "zeroconf"]
+# dependencies = ["anyio", "expression", "msgspec", "psutil", "types-psutil", "zeroconf"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -13,7 +13,7 @@ from functools import cache
 import os
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Literal, override
 lazy import argparse
 lazy from collections import Counter
 lazy from collections.abc import Awaitable, Callable, Sequence
@@ -170,7 +170,8 @@ def _at(obj: object, *keys: str) -> object:
 
 
 def _map(obj: object, *keys: str) -> _Obj:
-    return val if isinstance(val := _at(obj, *keys), Mapping) else frozendict()
+    fields = _at(obj, *keys)
+    return frozendict((key, value) for key, value in fields.items() if isinstance(key, str)) if isinstance(fields, Mapping) else frozendict()
 
 
 def _seq(obj: object, *keys: str) -> Sequence[object]:
@@ -215,13 +216,11 @@ def _decode[T](src: _Out[str] | bytes, kind: type[T], /) -> _Out[T]:
     match src:
         case _Failure():
             return src
-        case str() | bytes() if src.strip():
-            return _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge()
         case _:
-            return _Failure("empty JSON")
+            return _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge() if src.strip() else _Failure("empty JSON")
 
 
-def _raw_json(src: _Out[str] | str, default: bytes = b"{}", /) -> msgspec.Raw:
+def _raw_json(src: _Out[str], default: bytes = b"{}", /) -> msgspec.Raw:
     return msgspec.Raw(default) if isinstance(r := _decode(src, msgspec.Raw), _Failure) else r
 
 
@@ -229,6 +228,7 @@ class _Lines(AsyncIterator[bytes]):
     def __init__(self, stream: ByteReceiveStream | None, /) -> None:
         self.buffer = BufferedByteReceiveStream(stream) if stream is not None else None
 
+    @override
     async def __anext__(self) -> bytes:
         match self.buffer:
             case BufferedByteReceiveStream() as buffer:
@@ -261,10 +261,9 @@ def _dedupe(*groups: Sequence[_Finding]) -> tuple[_Finding, ...]:
 
 
 async def _load_baseline[T](path_str: str | None, schema: type[T], /) -> _Out[T | None]:
-    match path_str:
+    match await to_thread.run_sync(catch(Path(path_str).read_bytes, exception=OSError)) if path_str is not None else None:
         case None:
             return None
-    match await to_thread.run_sync(catch(Path(path_str).read_bytes, exception=OSError)):
         case Error(exc):
             return _Failure(f"cannot read baseline {path_str}: {exc}")
         case Ok(raw):
@@ -277,10 +276,8 @@ async def _save_snapshot(path_str: str | None, payload: object, /) -> _Out[objec
         case None:
             return payload
     data = msgspec.json.format(msgspec.json.encode(payload), indent=2) + b"\n"
-    match await to_thread.run_sync(catch(Path(path_str).write_bytes, exception=OSError), data):
-        case Error(exc):
-            return _Failure(f"cannot write snapshot {path_str}: {exc}")
-    return payload
+    written = await to_thread.run_sync(catch(Path(path_str).write_bytes, exception=OSError), data)
+    return _Failure(f"cannot write snapshot {path_str}: {written.error}") if isinstance(written, Error) else payload
 
 
 # --- [STACK_AND_WIFI]
@@ -395,13 +392,11 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
 def _summarize_latency(host: str, samples: Sequence[tuple[int, float, float | None]], interval_ms: int, summary: tuple[int, int, float] | None = None, /) -> _Obj:
     ordered = tuple(sorted(samples, key=lambda item: item[0]))
     rtts = tuple(item[2] for item in ordered if item[2] is not None)
-    sent, received = (summary[0], summary[1]) if summary is not None else (len(ordered), len(rtts))
-    loss = round(summary[2] if summary is not None else (100.0 * (sent - received) / sent if sent else 0.0), 2)
-    stats: dict[str, float | None]
+    sent, received = summary[:2] if summary is not None else (len(ordered), len(rtts))
+    loss = summary[2] if summary is not None else 100.0 * (sent - received) / sent if sent else 0.0
     match rtts:
         case ():
-            stats = dict.fromkeys(_LAT_KEYS)
-            spikes = ordered
+            stats, spikes = dict.fromkeys(_LAT_KEYS), ordered
         case _:
             qs = statistics.quantiles(rtts, n=100, method="inclusive")
             p25, p50, p75, p95, p99 = (qs[i - 1] for i in (25, 50, 75, 95, 99))
@@ -426,7 +421,7 @@ def _summarize_latency(host: str, samples: Sequence[tuple[int, float, float | No
     grps = (tuple(x for _, x in g) for _, g in groupby(enumerate(spikes), key=lambda p: p[1][0] - p[0]))
     b_rows = ((r, None if (p := max((x[2] for x in r if x[2] is not None), default=None)) is None else round(p, 2), round(len(r) * step, 1)) for r in grps)
     bursts = tuple(frozendict(start_seq=r[0][0], end_seq=r[-1][0], count=len(r), peak_ms=pk, timeouts=sum(x[2] is None for x in r), duration_ms=d) for r, pk, d in b_rows)
-    return frozendict(stats, host=host, sent=sent, received=received, loss_pct=loss, spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
+    return frozendict(stats, host=host, sent=sent, received=received, loss_pct=round(loss, 2), spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
 
 
 async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_ms: int, emit: Callable[[object], Awaitable[None]] | None = None, catch_signals: bool = False) -> tuple[_Obj, ...]:
@@ -494,12 +489,8 @@ async def _run_speed(*, run_nq: bool, run_cf: bool, max_seconds: int, interface:
 
 
 def _is_key_expiring(val: object, /, *, now: datetime, expired: bool = False, disabled: bool = False) -> bool:
-    if disabled or (not expired and (not isinstance(val, str) or not val or val.startswith("0001-"))):
-        return False
-    try:
-        return expired or ((dt := datetime.fromisoformat(str(val))).year > 1 and dt.astimezone(UTC) <= now + timedelta(days=30))
-    except ValueError:
-        return False
+    parsed = catch(datetime.fromisoformat, exception=ValueError)
+    return not disabled and (expired or (isinstance(val, str) and parsed(val).map(lambda date: date.year > 1 and date.astimezone(UTC) <= now + timedelta(days=30)).default_value(value=False)))
 
 
 async def _collect_tailscale(*, include_dns: bool = True) -> tuple[_Obj, msgspec.Raw | None, tuple[_Obj, ...]]:
@@ -607,27 +598,32 @@ def _classify_wifi(view: _Obj | None, wd: _Obj, /) -> tuple[_Finding, ...]:
 
 
 def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool = False, speed: _Obj | None = None) -> tuple[_Finding, ...]:
-    by_host, wan = {str(item["host"]): item for item in lat}, tuple[_Finding, ...]()
-    gw, p50, p95 = (g := by_host.get(gateway) if gateway is not None else None), _flt(g, "p50_ms"), _flt(g, "p95_ms")
-    gw_bad = gw is not None and ((_flt(gw, "loss_pct") or 0.0) > 0.0 or len(_seq(gw, "bursts")) >= 2 or (p95 is not None and p50 is not None and p95 >= max(p50 * 4.0, 20.0)))
-    per, awdl = _map(gw, "periodicity"), gw is not None and _at(gw, "periodicity", "awdl_cadence_match") is True
-    if not gw_bad and not busy:
-        t4, t6 = _flt(speed, "cloudflare_v4", "avg_latency_ms"), _flt(speed, "cloudflare_v6", "avg_latency_ms")
-        tcp, v4, v6 = (t4, t6) if t4 is not None and t6 is not None and t4 >= t6 * 1.25 else None, by_host.get(_WAN_V4), by_host.get(_WAN_V6)
-        p4, p6, l4, l6 = _flt(v4, "p50_ms"), _flt(v6, "p50_ms"), _flt(v4, "loss_pct") or 0.0, _flt(v6, "loss_pct") or 0.0
-        v4_lag = (p4 is not None and p6 is not None and p4 >= p6 * 1.5) or (((_int(v4, "sent") or 0) - (_int(v4, "received") or 0)) >= 2 and l4 - l6 >= 5.0 and l6 == 0.0)
-        match (v4, v6):
-            case ({"p50_ms": float(p4_), "loss_pct": l4_}, {"p50_ms": float(p6_), "loss_pct": l6_}) if tcp is not None:
-                ev, act = f"icmp p50 v4={p4_} vs v6={p6_} ms (loss {l4_}% vs {l6_}%); tcp avg v4={tcp[0]} vs v6={tcp[1]} ms", "Trace hop via `trip -m json -4|-6 -p tcp -P 443 -C 5` and prefer IPv6."
-                wan = _finding("ipv4_v6_gap", ev, severity="medium", summary="IPv4 lags IPv6 on ICMP and TCP (CGNAT or 464XLAT)", action=act)
-            case ({"loss_pct": l4_}, {"p50_ms": float(p6_), "loss_pct": l6_}) if v4_lag:
-                wan = _finding("ipv4_v6_gap", f"icmp p50 v4={p4} ms vs v6={p6_} ms (loss {l4_}% vs {l6_}%)")
-            case ({"received": int(rcv), "p50_ms": p4_}, {"received": 0, "loss_pct": l6_}) if rcv > 0:
-                wan = _finding("ipv6_unreachable", f"v4_p50={p4_} ms, v6_loss={l6_}%")
+    by_host = {str(item["host"]): item for item in lat}
+    gw = by_host.get(gateway) if gateway is not None else None
+    p50, p95, loss, bursts = _flt(gw, "p50_ms"), _flt(gw, "p95_ms"), _flt(gw, "loss_pct") or 0.0, len(_seq(gw, "bursts"))
+    unstable = loss > 0 or bursts >= 2 or (p95 is not None and p50 is not None and p95 >= max(p50 * 4, 20))
+    per = _map(gw, "periodicity")
     ev_a = f"gw={_at(gw, 'host')}, med={per.get('median_interval_ms')} ms, cv={per.get('cv')}, spikes={_at(gw, 'spike_count')}, max={_at(gw, 'max_ms')} ms"
-    ev_g = f"gw={_at(gw, 'host')}, p50={p50} ms, p95={p95} ms, bursts={len(_seq(gw, 'bursts'))}, loss={_at(gw, 'loss_pct')}%"
-    sev_g: _Sev = "high" if (_flt(gw, "loss_pct") or 0.0) > 0.0 else "medium"
-    return (*(_finding("awdl_periodic_spikes", ev_a, when=awdl) or _finding("gateway_jitter_or_loss", ev_g, when=gw is not None and gw_bad, severity=sev_g)), *wan)
+    ev_g = f"gw={_at(gw, 'host')}, p50={p50} ms, p95={p95} ms, bursts={bursts}, loss={_at(gw, 'loss_pct')}%"
+    local = _finding("awdl_periodic_spikes", ev_a, when=per.get("awdl_cadence_match") is True) or _finding("gateway_jitter_or_loss", ev_g, when=unstable, severity="high" if loss > 0 else "medium")
+    v4, v6 = by_host.get(_WAN_V4), by_host.get(_WAN_V6)
+    t4, t6 = _flt(speed, "cloudflare_v4", "avg_latency_ms"), _flt(speed, "cloudflare_v6", "avg_latency_ms")
+    p4, p6 = _flt(v4, "p50_ms"), _flt(v6, "p50_ms")
+    lost = (_int(v4, "sent") or 0) - (_int(v4, "received") or 0)
+    lag = (p4 is not None and p6 is not None and p4 >= p6 * 1.5) or (lost >= 2 and (_flt(v4, "loss_pct") or 0) >= 5 and (_flt(v6, "loss_pct") or 0) == 0)
+    match v4, v6:
+        case _ if unstable or busy:
+            return local
+        case {"p50_ms": float(a), "loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if t4 is not None and t6 is not None and t4 >= t6 * 1.25:
+            ev = f"icmp p50 v4={a} vs v6={b} ms (loss {x}% vs {y}%); tcp avg v4={t4} vs v6={t6} ms"
+            return local + _finding(
+                "ipv4_v6_gap", ev, severity="medium", summary="IPv4 lags IPv6 on ICMP and TCP (CGNAT or 464XLAT)", action="Trace hop via `trip -m json -4|-6 -p tcp -P 443 -C 5` and prefer IPv6."
+            )
+        case {"loss_pct": x}, {"p50_ms": float(b), "loss_pct": y} if lag:
+            return local + _finding("ipv4_v6_gap", f"icmp p50 v4={p4} ms vs v6={b} ms (loss {x}% vs {y}%)")
+        case {"received": int(count), "p50_ms": a}, {"received": 0, "loss_pct": y} if count > 0:
+            return local + _finding("ipv6_unreachable", f"v4_p50={a} ms, v6_loss={y}%")
+    return local
 
 
 def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj | None = None) -> tuple[_Finding, ...]:

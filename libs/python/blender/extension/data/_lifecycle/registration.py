@@ -12,7 +12,7 @@ from itertools import chain, starmap
 import sys
 from threading import Event
 from types import MappingProxyType
-from typing import ClassVar, Final, NoReturn, Protocol, runtime_checkable
+from typing import ClassVar, Final, NoReturn, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -381,10 +381,13 @@ class Registration:
                 fresh = tuple((kind, acquisition) for (kind, acquisition), done in pairs.items() if kind is band and not done)
                 return entered(identity, stacks[band], tuple(acquisition for _, acquisition in fresh)).map(lambda _: pairs.update(dict.fromkeys(fresh, True)))
 
+            def managed(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
+                return isinstance(answer, AbstractContextManager)
+
             def declared(declaration: Declaration | Gathering, answer: _Answer) -> Outcome[Acquisitions]:
                 declarations.append(declaration)
-                held = stack.enter_context(answer) if isinstance(answer, AbstractContextManager) else answer
-                return Ok(held) if isinstance(held, tuple) else held
+                held = stack.enter_context(answer) if managed(answer) else answer
+                return held if isinstance(held, Ok | Error) else Ok(held)
 
             def built(row: Declaration | Gathering | type | tuple[Tier, _Acquisition]) -> Outcome[None]:
                 answer: Callable[[], _Answer]
