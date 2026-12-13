@@ -27,6 +27,7 @@ Outcomes paired with their key are a `try` block inside the pair, and a line wit
 - Plain `try` blocks convert no error, every `?` operand holding the block's own error type even under a typed `let`
 - Blocks whose `?` operands differ in error type are `try bikeshed Result<Stop, PickError> { .. }` under `try_blocks_heterogeneous`
 - Heterogeneous blocks convert each `?` through the error's `From` impls (`#[from]`), in place of a trailing `map_err`
+- Fallible arms ending in a unit effect are a `try` block with that effect last, as `clippy::unit_arg` refuses `Ok(effect.await)`
 
 ## [02]-[DEFAULT_FIELD_VALUES]
 

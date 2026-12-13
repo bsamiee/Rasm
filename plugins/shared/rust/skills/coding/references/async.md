@@ -5,37 +5,42 @@
 `select!`, `timeout`, and `run_until_cancelled` drop each losing future, and effects it finished and tasks it spawned remain:
 - `mpsc::Receiver::recv`, `watch::Receiver::changed`, `TcpListener::accept`, `StreamExt::next`, and `AsyncReadExt::read` lose nothing on drop
 - `Lines::next_line` keeps a partial line in its own buffer and loses nothing on drop
-- `read_exact`, `read_line`, and `write_all` lose partial progress on drop, and a loop racing one pins it outside the loop and polls `as_mut()`
+- `read_exact`, `read_line`, and `write_all` lose partial progress on drop, and races repeated over one pin it once and poll `as_mut()`
 - `mpsc::Sender::send` loses its message on drop, and a raced send awaits `reserve()` and sends through the `Permit` it returns
 - `Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, and `Sender::reserve` lose their queue position on drop
 
 ## [02]-[TASKS]
 
-Services hold a `TaskTracker` for each task they start over their lifetime, and a `CancellationToken` stops the loop that starts them:
+Services hold a `TaskTracker` for each task they start over their lifetime, and a `CancellationToken` ends the stream that starts them:
 
 ```rust
 pub async fn serve<H>(handler: Arc<H>, stop: CancellationToken, listener: TcpListener) -> Result<(), ServiceError>
 where H: Handler<handle(..): Send> + Send + Sync + 'static {
     let tracker = TaskTracker::new();
-    let accepted = TcpListenerStream::new(listener)
-        .filter_map(async |accepted| match accepted {
-            Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => None,
-            accepted => Some(accepted),
-        })
-        .take_until(stop.cancelled())
-        .try_for_each(async |stream| {
-            let handler = Arc::clone(&handler);
-            tracker.spawn(async move { handler.handle(stream).await });
-            Ok(())
-        })
-        .await;
-    tracker.close();
-    tracker.wait().await;
-    accepted.map_err(ServiceError::Accept)
+    future::join(
+        TcpListenerStream::new(listener)
+            .filter_map(async |accepted| match accepted {
+                Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset) => None,
+                accepted => Some(accepted),
+            })
+            .take_until(stop.cancelled())
+            .map_ok(|stream| {
+                drop(tracker.spawn({
+                    let handler = Arc::clone(&handler);
+                    async move { handler.handle(stream).await }
+                }))
+            })
+            .try_collect::<()>()
+            .inspect(|_| _ = tracker.close()),
+        tracker.wait(),
+    )
+    .await
+    .0
+    .map_err(ServiceError::Accept)
 }
 ```
 
-Accepting ends when `stop` fires or an accept fails, and `close` with `wait` lets each accepted connection finish before `serve` returns:
+Accepting ends when `stop` fires or an accept fails, and `close` on that end with `wait` beside it lets each accepted connection finish before `serve` returns:
 - `filter_map` skips a connection its peer reset before `accept` returned it, and any other accept error ends `serve`
 - `handle` is a plain `async fn` of `Handler` returning `()`, and it records its connection's outcome itself
 - `axum::serve(..).with_graceful_shutdown(stop.cancelled_owned())` stops accepting on the token and waits for open connections
@@ -51,27 +56,22 @@ Accepting ends when `stop` fires or an accept fails, and `close` with `wait` let
 Programs drain on the first signal and abandon the drain on a second signal or at a deadline:
 
 ```rust
-pub async fn drained<F>(grace: Duration, stop: &CancellationToken, mut signals: impl Stream + Unpin, serving: F) -> Option<F::Output>
+pub async fn drained<F>(grace: Duration, stop: &CancellationToken, signals: impl Stream + Unpin, serving: F) -> Option<F::Output>
 where F: Future {
-    let mut serving = pin!(future::maybe_done(serving));
-    tokio::select! {
-        _ = signals.next() => stop.cancel(),
-        () = serving.as_mut() => {},
+    match future::select(pin!(serving), signals.into_future().inspect(|_| stop.cancel())).await {
+        Either::Left((output, _)) => Some(output),
+        Either::Right(((_, signals), serving)) => match time::timeout(grace, future::select(serving, signals.into_future())).await {
+            Ok(Either::Left((output, _))) => Some(output),
+            Ok(Either::Right(_)) | Err(_) => None,
+        },
     }
-    tokio::select! {
-        biased;
-        () = serving.as_mut() => {},
-        _ = signals.next() => {},
-        () = time::sleep(grace) => {},
-    }
-    serving.as_mut().take_output()
 }
 ```
 
 `drained(grace, &stop, signals, serve(handler, stop.child_token(), listener))` returns the serving output, or `None` once the drain is abandoned:
-- `maybe_done` keeps the serving output across both races, and `take_output` reads it once
-- Serving is a branch of both races, and a future no `select!` polls makes no progress (an accept loop accepts nothing)
-- `biased;` polls serving first, and a drain finishing at the instant of a second signal or the deadline wins
+- `future::select` returns the losing future, and the drain races that same pinned serving future against a second signal under `timeout`
+- Serving is a branch of both races, and a future no race polls makes no progress (an accept stream accepts nothing)
+- `future::select` and `timeout` poll serving first, and a drain finishing at the instant of a second signal or the deadline wins
 
 ## [04]-[FAN_OUT]
 
@@ -80,14 +80,14 @@ where F: Future {
 ```rust
 pub async fn removed<S>(store: &S, bound: NonZero<usize>, keys: Vec<Key>) -> Result<(), NEVec<StoreError>>
 where S: Store {
-    let outcomes = stream::iter(keys).map(|key| store.remove(key)).buffer_unordered(bound.get());
-    NEVec::try_from_vec(outcomes.filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(()), Err)
+    NEVec::try_from_vec(stream::iter(keys).map(|key| store.remove(key)).buffer_unordered(bound.get()).filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(()), Err)
 }
 ```
 
 `Store::remove` deletes one key, and `NonZero` keeps out the bound that stalls or panics:
 - `buffered(0)` and `buffer_unordered(0)` pull no future and never end, and `ready_chunks(0)` panics
 - Phases acting on what an earlier phase left run one fan-out each, `?` ending the run after the first phase holding a failure
+- Worklists growing as items finish unfold over a `FuturesUnordered`, each step filling free slots up to the bound before awaiting one
 
 ## [05]-[STREAMS]
 
@@ -150,10 +150,9 @@ Owning tasks fold the request stream through a pure transition and answer each r
 ```rust
 pub async fn owned<S, C, R>(transition: impl Fn(S, C) -> (S, R), initial: S, requests: mpsc::Receiver<(C, oneshot::Sender<R>)>) -> S {
     ReceiverStream::new(requests)
-        .fold(initial, async |state, (command, reply)| {
+        .fold(initial, |state, (command, reply)| {
             let (next, answer) = transition(state, command);
-            drop(reply.send(answer));
-            next
+            future::ready(next).inspect(|_| _ = reply.send(answer))
         })
         .await
 }
@@ -184,9 +183,7 @@ Values known after span entry fill a field the span declared empty:
 ```rust
 #[tracing::instrument(skip_all, fields({ ACCOUNT } = %command.account, { BALANCE } = field::Empty))]
 pub async fn deposited(deposit: &impl AsyncFn(Deposit) -> Result<Account, LedgerError>, command: Deposit) -> Result<Account, LedgerError> {
-    deposit(command).await.inspect(|account| {
-        Span::current().record(BALANCE, field::display(account.balance));
-    })
+    deposit(command).await.inspect(|account| _ = Span::current().record(BALANCE, field::display(account.balance)))
 }
 ```
 

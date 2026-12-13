@@ -32,10 +32,9 @@ where T: Deserialize<'de>
 
 pub fn decoded<'de, T>(text: &'de [u8]) -> Result<T, Error<serde_json::Error>>
 where T: Deserialize<'de> {
-    let mut json = serde_json::Deserializer::from_slice(text);
-    let mut track = Track::new();
-    let tracked = serde_path_to_error::Deserializer::new(&mut json, &mut track);
-    Object::<T>::deserialize_as(tracked).and_then(|value| json.end().map(|()| value)).map_err(|source| Error::new(track.path(), source))
+    let json = &mut serde_json::Deserializer::from_slice(text);
+    let track = &mut Track::new();
+    Object::<T>::deserialize_as(serde_path_to_error::Deserializer::new(&mut *json, &mut *track)).and_then(|value| json.end().map(|()| value)).map_err(|source| Error::new(track.path(), source))
 }
 ```
 
@@ -185,8 +184,8 @@ pub struct Frame {
 - Length prefixes are `temp` on read and computed from the collection on write, `#[binrw]` preceding the derives to remove each `temp` field
 - `count` grows a list of wider items as they arrive, `Vec<u8>` reserves the whole count at once, and a count past the stream's end fails there
 - `try_map` and `try_calc` box their error through `as _`, and a crate denying `clippy::as_underscore` expects it on the module
-- Hand-written readers take a peer's length through `reader.take(length).read_to_end(&mut buffer)`, which grows as bytes arrive
-- `read_to_end` over `take` returns fewer bytes than `length` at the stream's end, and the reader refuses that count as a truncation
+- Hand-written readers take a peer's length through `reader.take(length)`, reading what arrives in place of allocating `length` bytes ahead
+- Reads over `take` return fewer bytes than `length` at the stream's end, and the reader refuses that count as a truncation
 
 ## [05]-[CONFIGURATION]
 
@@ -279,9 +278,8 @@ where
     W: Write,
     T: Serialize,
 {
-    let mut out = BufWriter::new(out);
-    let lines = records.into_iter().try_for_each(|record| writeln!(out, "{}", serde_json::to_string(&record)?));
-    match lines.and_then(|()| out.flush()) {
+    let out = &mut BufWriter::new(out);
+    match records.into_iter().try_for_each(|record| writeln!(out, "{}", serde_json::to_string(&record)?)).and_then(|()| out.flush()) {
         Err(closed) if closed.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         written => written,
     }
@@ -301,14 +299,13 @@ Files replaced whole are written beside their target and renamed over it, and a 
 ```rust
 pub fn replaced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut staged = NamedTempFile::new_in(folder)?;
-    staged.write_all(bytes)?;
-    staged.as_file().sync_all()?;
-    staged.persist(path)?;
-    cfg_select! {
-        unix => fs_err::File::open(folder)?.sync_all(),
-        _ => Ok(()),
-    }
+    NamedTempFile::new_in(folder)
+        .and_then(|staged| staged.as_file().write_all(bytes).and_then(|()| staged.as_file().sync_all()).map(|()| staged))
+        .and_then(|staged| staged.persist(path).map_err(io::Error::from))
+        .and_then(|_| cfg_select! {
+            unix => fs_err::File::open(folder).and_then(|folder| folder.sync_all()),
+            _ => Ok(()),
+        })
 }
 ```
 

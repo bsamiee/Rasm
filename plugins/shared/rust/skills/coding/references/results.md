@@ -97,10 +97,7 @@ impl Placed {
 
 ```rust
 pub fn first_over(budget: u64, costs: &[u64]) -> ControlFlow<usize, u64> {
-    costs.iter().enumerate().try_fold(0_u64, |spent, (index, cost)| {
-        let total = spent.checked_add(*cost).filter(|total| *total <= budget);
-        total.map_or(ControlFlow::Break(index), ControlFlow::Continue)
-    })
+    costs.iter().enumerate().try_fold(0_u64, |spent, (index, cost)| spent.checked_add(*cost).filter(|total| *total <= budget).map_or(ControlFlow::Break(index), ControlFlow::Continue))
 }
 ```
 
@@ -108,5 +105,3 @@ pub fn first_over(budget: u64, costs: &[u64]) -> ControlFlow<usize, u64> {
 - `?` on a `ControlFlow` returns its `Break`, and an outer fold or a recursive walk stops at the first `Break` an inner one returns
 - `break_ok` and `continue_ok` convert the outcome into a `Result`
 - `into_value` under `control_flow_into_value` reads a `ControlFlow<T, T>`, after `map_break` or `map_continue` gives both sides one type
-- `try_fold` and `try_for_each` borrow their iterator mutably, which yields the items left after a `Break`
-- Folds editing a captured `&mut` state run `try_for_each` returning `ControlFlow<()>`

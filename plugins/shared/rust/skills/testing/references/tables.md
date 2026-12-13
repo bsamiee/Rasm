@@ -33,7 +33,7 @@ fn size_text_outside_the_grammar_is_refused_by_its_reason(#[case] text: &str, #[
 - Tests read `<module>::<function>::case_<n>_<row>`, `<n>` counting from 1 zero-padded to the row count's width
 - `test(/^<module>::<function>::/)` selects a table, and `test(=<module>::<function>::case_2_one_kibibyte)` one row
 - Attributes written before a `#[case]` apply to that row alone, and attributes after the last row to every row
-- `#[case(default)]` and `#[case(default(<expr>))]` give a column a fallback, which a row takes by omitting a trailing value or writing `_`
+- `#[case(default)]` and `#[case(default(<expr>))]` give a column a default, which a row takes by omitting a trailing value or writing `_`
 - `#[case(opt)]` wraps a row's plain `T` in `Some` for an `Option<T>` column and reads an omitted one as `None`
 - `#[context] context: Context` (`use rstest::Context;`) hands the body its row's name as `context.description`, `Some` inside a `#[case]` row
 - String literals convert through `FromStr` into a column's type (`#[case] at: Timestamp` from `"2026-11-24T10:00:00Z"`)

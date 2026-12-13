@@ -4,30 +4,28 @@
 
 Pipeline steps take these members, top to bottom in order of work:
 
-| [INDEX] | [STEP]                                  | [FORM]                                                               |
-| :-----: | :-------------------------------------- | :------------------------------------------------------------------- |
-|  [01]   | Read each fixed window                  | `array_windows` over a slice, and over an iterator by `Itertools`    |
-|  [02]   | Merge adjacent items a rule joins       | `coalesce`                                                           |
-|  [03]   | Keep items through the first refused    | `take_while_inclusive`                                               |
-|  [04]   | Join keys across a sorted pair          | `merge_join_by`                                                      |
-|  [05]   | Merge many sorted sequences             | `kmerge_by`                                                          |
-|  [06]   | Keep the `k` least by a key             | `k_smallest_relaxed_by_key`, `partial_sort_unstable_by_key` in place |
-|  [07]   | Take the one item a filter leaves       | `exactly_one`, `collect_array::<N>` for `N`                          |
-|  [08]   | Chain iterables passed as arguments     | `iter::chain`                                                        |
-|  [09]   | Group items into `[T; N]` and back      | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`      |
-|  [10]   | Split tuples into a collection each     | `collect::<(Vec<_>, Vec<_>)>()`, `multiunzip`, `partition_map`       |
-|  [11]   | Move matching items out of a collection | `extract_if`                                                         |
-|  [12]   | Collect at least one item or none       | `try_into_nonempty_iter`                                             |
-|  [13]   | Join items into text                    | `format`                                                             |
-|  [14]   | Build a `Vec` from each index           | `Vec::from_fn`                                                       |
-|  [15]   | Join arms yielding different iterators  | `Either`, `iter::once` for a single item                             |
-|  [16]   | Apply one step to a fixed set           | `[left, right].map`, `try_map`                                       |
-|  [17]   | Pair each item with every later one     | `array_combinations::<2>`                                            |
-|  [18]   | Walk iterables in lockstep              | `izip!` yielding one flat tuple                                      |
-|  [19]   | Number items in a target integer type   | `iter::zip(0_u32.., items)`                                          |
-|  [20]   | Treat the first or last item apart      | `with_position`                                                      |
-|  [21]   | Take the first match, else the first    | `find_or_first`                                                      |
-|  [22]   | Fill existing slots in order            | `slots.iter_mut().set_from(values)`                                  |
+| [INDEX] | [STEP]                                 | [FORM]                                                            |
+| :-----: | :------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | Read each fixed window                 | `array_windows` over a slice, and over an iterator by `Itertools` |
+|  [02]   | Merge adjacent items a rule joins      | `coalesce`                                                        |
+|  [03]   | Keep items through the first refused   | `take_while_inclusive`                                            |
+|  [04]   | Join keys across a sorted pair         | `merge_join_by`                                                   |
+|  [05]   | Merge many sorted sequences            | `kmerge_by`                                                       |
+|  [06]   | Keep the `k` least by a key            | `k_smallest_relaxed_by_key`                                       |
+|  [07]   | Take the one item a filter leaves      | `exactly_one`, `collect_array::<N>` for `N`                       |
+|  [08]   | Chain iterables passed as arguments    | `iter::chain`                                                     |
+|  [09]   | Group items into `[T; N]` and back     | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`   |
+|  [10]   | Split tuples into a collection each    | `collect::<(Vec<_>, Vec<_>)>()`, `multiunzip`, `partition_map`    |
+|  [11]   | Collect at least one item or none      | `try_into_nonempty_iter`                                          |
+|  [12]   | Join items into text                   | `format`, `format_with` where each item writes its own layout     |
+|  [13]   | Build a `Vec` from each index          | `Vec::from_fn`                                                    |
+|  [14]   | Join arms yielding different iterators | `Either`, `iter::once` for a single item                          |
+|  [15]   | Apply one step to a fixed set          | `[left, right].map`, `try_map`                                    |
+|  [16]   | Pair each item with every later one    | `array_combinations::<2>`                                         |
+|  [17]   | Walk iterables in lockstep             | `izip!` yielding one flat tuple                                   |
+|  [18]   | Number items in a target integer type  | `iter::zip(0_u32.., items)`                                       |
+|  [19]   | Treat the first or last item apart     | `with_position`                                                   |
+|  [20]   | Take the first match, else the first   | `find_or_first`                                                   |
 
 Gaps in a sorted series are the instants each window expects before its next reading:
 
@@ -44,10 +42,9 @@ pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timesta
 - `exactly_one` returns an error that iterates every input item, none lost to the test
 - `as_chunks` returns a remainder beside its chunks, `array_chunks` (`iter_array_chunks`) through `into_remainder`
 - `Vec::into_chunks` (`vec_into_chunks`) drops the remainder, and a domain that keeps or refuses one takes `as_chunks`
-- `k_smallest_relaxed_by_key` holds at most `2k` items, and `partial_sort_unstable_by_key(..k, key)` sorts the least `k` of a slice in place
+- `k_smallest_relaxed_by_key` holds at most `2k` items
 - Unstable selection orders equal keys arbitrarily, and ties that keep input order key on `(key, index)`
-- `partial_sort_unstable_by_key` takes `slice_partial_sort_unstable`, and array `try_map` takes `array_try_map`
-- `Vec::extract_if(range, filter)` yields each removed item in one pass
+- Array `try_map` takes `array_try_map`
 
 ## [02]-[FIXED_FIELDS]
 
@@ -65,7 +62,7 @@ pub fn pinned<'list>(name: &str, list: &'list str) -> Option<(&'list str, &'list
 
 Each line of `list` holds a name, a version, and a digest:
 - `collect_array` returns `None` for a line holding fewer or more than `N` fields
-- `next_chunk` (`iter_next_chunk`) reads a record's leading `N` fields and leaves the rest, its `Err` holding the fields a short record had
+- `next_chunk` (`iter_next_chunk`) reads a record's leading `N` fields, its `Err` holding the fields a short record had
 - Keyed lines read through `strip_prefix` chained by `?` (`line.strip_prefix(key)?.strip_prefix('=')`)
 
 ## [03]-[GROUPING]
@@ -84,32 +81,27 @@ pub fn sessions(gap: SignedDuration, events: &[Event]) -> impl Iterator<Item = &
 - `into_group_map_by` keeps every member for a consumer reading members
 - Itertools `chunk_by` groups runs of an iterator, its groups borrowing the `ChunkBy` value inside the function creating it
 
-## [04]-[GENERATORS]
+## [04]-[UNFOLDS]
 
-Cursors whose next step consumes input the previous item sized are `gen fn` bodies under `gen_blocks`, each `yield` producing an item on pull:
+Cursors whose next step consumes input the previous item sized are `successors` over a step returning each item beside the rest of its input:
 
 ```rust
-pub gen fn frames(bytes: &[u8]) -> Result<&[u8], WireError> {
-    let mut rest = bytes;
-    while let Some((&length, body)) = rest.split_first() {
-        let Some((frame, tail)) = body.split_at_checked(usize::from(length)) else {
-            yield Err(WireError::Truncated { declared: length, available: body.len() });
-            break;
-        };
-        yield Ok(frame);
-        rest = tail;
-    }
+fn split(rest: &[u8]) -> Option<Result<(&[u8], &[u8]), WireError>> {
+    rest.split_first().map(|(&length, body)| body.split_at_checked(usize::from(length)).ok_or(WireError::Truncated { declared: length, available: body.len() }))
+}
+
+pub fn frames(bytes: &[u8]) -> impl Iterator<Item = Result<&[u8], WireError>> {
+    iter::successors(split(bytes), |step| step.as_ref().ok().and_then(|&(_, rest)| split(rest))).map_ok(|(frame, _)| frame)
 }
 
 pub fn longest(bytes: &[u8]) -> Result<Option<usize>, WireError> { frames(bytes).process_results(|decoded| decoded.map(<[u8]>::len).max()) }
 ```
 
 Frames borrow `bytes` with no copy, and `longest` collects nothing:
-- Cursors borrow from a reference parameter, and a borrow of anything the body owns held across `yield` fails to compile
-- Decoders yield the failure that ends their input as their last item
-- `process_results` runs an infallible pipeline over the successes and returns the first failure, reading no item after it
+- Decoders yield the failure that ends their input as their last item, as a step after an `Err` is `None`
+- `process_results` joins a per-item check with an infallible reduction (`min`, `sum`, `unzip`) in one pass, returning the first failure
 - `map_ok`, `filter_ok`, and `flatten_ok` transform successes for a consumer handling each failure as it arrives
-- Cursors a package advances through a context argument (a walker's `next(&graph)`) are `iter::from_fn`
+- Cursors a package advances through a context argument (a walker's `next(&graph)`) iterate through its adapter (`Walker::iter(walker, &graph)`)
 - `take_while` drops the first item its test refuses, and `peeking_take_while` over a `Peekable` leaves it for the next read
 
 ## [05]-[PARALLELISM]
@@ -127,8 +119,7 @@ Every blob runs to its outcome under the `rayon` feature of `validated`, success
 - Failures reported in a fixed order collect into a `Vec` of results, then sequentially into `Validated`
 - Functions reading order bound `IntoParallelIterator<Iter: IndexedParallelIterator>`
 - Independent computations run through `rayon::join` or a parallel iterator, where each `rayon::scope` spawn heap-allocates its job
-- `map_init` builds scratch or a non-`Sync` handle once per rayon job, and one thread runs many jobs
-- `collect_into_vec` clears and refills a kept `Vec`, reusing its capacity
+- `map_init` builds a non-`Sync` handle once per rayon job, and one thread runs many jobs
 - `par_bridge` serves a source that cannot split and yields in no input order, and a slice takes `par_iter`
 - `flat_map_iter` keeps short inner work sequential inside each parallel job
 - Accumulations fold per job (`fold(Vec::new, ..)`) and merge once through `reduce`

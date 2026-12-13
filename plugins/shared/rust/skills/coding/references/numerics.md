@@ -4,11 +4,12 @@
 
 Integer arithmetic states what happens past its type's range:
 - Integer and `Decimal` arithmetic an input can overflow is `checked_*` mapped to a refusal naming that input, `saturating_*` where the domain clamps
+- `Decimal` whole and remainder parts divide `value - value % radix`, as `/` rounds to 28 digits and can carry into the next whole
 - Operators stay where the type's range bounds every operand (an index below a slice's length)
 - Unsigned division and remainder take a `NonZero` divisor, and `u64 / NonZero<u64>` has no panic path
 - Signed division takes `checked_div`, `None` for a zero divisor and for `MIN / -1`, and `Div<NonZero>` exists for unsigned types alone
 - Ranges reaching a type's maximum are `RangeInclusive` (`0..=u16::MAX`), where `0..u16::MAX` and a `u16` count stop one short
-- Narrowing takes `try_from` where an out-of-range value is a refusal, and `saturating_cast` under `integer_casts` where the domain clamps
+- Narrowing takes `try_from` for a refusal, and under `integer_casts` `saturating_cast` for a clamping domain or `strict_cast` for a proved range
 - Integers cross bytes in the wire's stated order (`from_le_bytes`, `to_be_bytes`), each field split off by `split_first_chunk::<N>()`
 - Generic arithmetic bounds the `num_traits` trait it calls (`CheckedAdd`), and `Signed` where a difference can fall below zero
 
@@ -26,6 +27,7 @@ Float code takes its order, conversions, and formulas from std and package membe
 - Formulas a package member names take it (`Point::lerp`, `Vector2::perp`, `Unit::try_new_and_get` returning a direction with its norm)
 - Empty float `sum` is `-0.0`, and a total a reader sees folds from `0.0`
 - Members returning NaN for no samples (`Data::quantile`, `WeightedMean::mean`) run after the caller refuses an empty input
+- Undefined float results (`0.0 / 0.0`) become `None` through `Some(value).filter(|value| !value.is_nan())`, and an infinity stays a value
 
 ## [03]-[TOLERANCES]
 
@@ -84,7 +86,7 @@ Roots, integrals, differential equations, factorizations, derivatives, statistic
 |  [14]   | Conic program             | `clarabel` `DefaultSolver`                                             |
 |  [15]   | Nonlinear program         | `nlopt` `Nlopt::optimize`                                              |
 
-- Fourier transforms of one length share a plan and one `get_inplace_scratch_len()` buffer through `process_with_scratch`
+- Fourier transforms of one length share a plan, one `process` call running each chunk of a buffer holding a multiple of that length
 - Fourier transform outputs are unnormalized, and code scales a forward then inverse round trip by `1 / len`
 - Spatial indexes hold each point's position in the slice they were built from, and results join back to records through it
 

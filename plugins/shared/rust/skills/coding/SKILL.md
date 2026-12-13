@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Rust, covering functional design wit
 
 # [RUST_CODING]
 
-Code treats each crate as part of the language:
+Code is functional and expression-oriented, and treats each crate as part of the language:
 - Errors and exit status: `thiserror`, `sysexits`
 - Validated values and derives: `validated`, `nutype`, `derive_more`, `derive-where`, `strum`, `bon`
 - Collections and iteration: `nonempty-collections`, `enum-map`, `itertools`
@@ -34,14 +34,16 @@ Parameter types state every value a function accepts, and its return type every 
 - Parameters take their target type, and callers convert through `.into()` in place of an `impl Into<T>` parameter
 - Async callbacks take `impl AsyncFn(A) -> B`, filled by an `async` closure or an `async fn` passed by name (`fetch`)
 - Members and local `macro_rules!` differing only in a number, type, flag, or applied function are one function taking it as a parameter
-- Choices a caller names are an enum parameter, and a computed flag is the value it reads (`a.cmp(&b)`, `Some(_)`, `0..18`)
+- Choices a caller names are an enum parameter of the function or closure taking them, a literal `true` or `false` argument marking one
+- Computed flags are the value they read (`a.cmp(&b)`, `Some(_)`, `0..18`)
 - Defaults needing no context are the field's own (`field: T = value` under `default_field_values`), and `Option` holds absence a later owner fills
 - Values differing per platform or build are one `cfg_select!` around the differing part, and an item one platform alone holds takes `#[cfg]`
 - Values following a rule compute from parameters or a variant's rank (`plan >= Plan::Team`), and a table holds values no rule derives
-- Facts a dependency or the build states come from it (a protocol version from its package's constant, `env!("CARGO_PKG_NAME")`)
+- Facts a dependency, crate table, or the build states come from it (a version constant, a unit ratio, its `Display` text, `env!("CARGO_PKG_NAME")`)
 - Strings hold text a reader receives or a wire's fixed token, and a kind, key, or name derives from its owner (a type, a variant, a field)
+- Tokens parsed under aliases are one variant, `#[strum(to_string = "<token>", serialize = "<alias>")]` printing its token and parsing both
 - Closures more than one site calls bind by `let`, the function's lifetime on each parameter they return, and a body called once stays at its call
-- Nested `fn` items hold a helper that is generic, `const`, or recursive
+- Nested `fn` items hold a helper more than one type calls, one whose output names an argument's lifetime, or one that is `const` or recursive
 - Lints wrong for one site take `#[expect(<lint>, reason = "<fact>")]`, and a lint wrong for a whole crate leaves its manifest with that reason
 
 ### [01.1]-[TOTAL_FUNCTIONS]
@@ -63,7 +65,7 @@ pub fn expired(leeway: SignedDuration, now: Timestamp, token: &Token) -> bool { 
 
 ## [02]-[EXPRESSIONS]
 
-Returned values are one struct literal setting each field:
+Returned values are one struct literal setting each stated field, and a field its package derives from others comes from that package's consuming method (`Item { .. }.with_<field>(value)`):
 
 ```rust
 impl From<&[Reading]> for Profile {
@@ -77,12 +79,13 @@ impl From<&[Reading]> for Profile {
 }
 ```
 
-- Named `let` steps ahead of an expression hold a read before its write, a state-advancing call (`next()`), and a lookup a fallback mutates
+- Named `let` steps hold a value read twice
+- Values read once stay in the expression reading them, and each fact one source decides (a length, a found flag) binds in one tuple from one call
 - Iterator pipelines hold every traversal through a named adapter (`minmax`, `counts_by`, `dedup`), and `fold` a reduction no member names
 - Set operations yielding a set take their operator (`&held & &stated`, `|`, `-`, `^`)
 - Values depending on more than one input come from one `match` over their tuple, and an input one arm alone reads goes in its guard
-- Tuple scrutinees evaluate every member before matching, and a member with a side effect goes in a `let` chain ahead of the `match`
-- Conditions lift into their value: `then` defers one, `bool::ok_or` names a failure, and `then_some(v).map_or_else(f, Ok)` runs a fallible fallback
+- Tuple scrutinees evaluate every member before any arm, and a removal runs in its arm's guard (`Ready if let Some(item) = queue.pop_last()`)
+- Conditions guarding one value lift into it: `then` defers one, `bool::ok_or` names a failure, `then_some(v).map_or_else(f, Ok)` a fallible fallback
 - Comparisons choosing a value are `cmp`, `max`, `clamp`, `abs_diff`, or `saturating_sub`
 
 ### [02.1]-[PATTERN_MATCHING]
@@ -103,7 +106,7 @@ impl Notice {
 }
 ```
 
-- Matches over an enum without `#[non_exhaustive]` list every variant in place of a catch-all, a new variant failing each match handling it
+- Matches over a crate's own enum list every variant, a new one failing each match handling it, and `_` takes a foreign enum's unread rest
 - Patterns bind the fields an arm reads and close with `..`, and code tracking each field of a crate's own struct (a renderer) destructures it whole
 - Arms read what their pattern and an `if let` guard bind, and a test on a binding is `then_some` in its arm where failure yields `None`
 - Refusal arms list each refused pair of state and input, binding the input by `refused @ ..` for the error
@@ -129,7 +132,7 @@ Depth bound and the shape of the work select the form:
 - `become` (`explicit_tail_calls`) runs in the caller's frame, and `extern "tail" fn` pairs (`rust_tail_cc`) call each other across signatures
 - Stack depth includes native callees and implicit `Drop`, `Clone`, and equality traversal, and a tree of uncapped depth keeps its nodes in an arena
 - Graph searches open with `seen.insert(node).then(|| ..)?` and recurse through `find_map`, their marks staying
-- Walks refusing a cycle on their path add their node on entry, refuse one the set holds, and remove theirs on exit
+- Walks refusing a cycle on their path pass each child `path.update(node)` of an `imbl::HashSet`, refusing a node the path holds
 
 ## [03]-[TYPES]
 
@@ -177,13 +180,12 @@ Ownership states who decides a value's lifetime:
 - Single-pass readers take `IntoIterator<Item: Borrow<T>>`, serving a borrowed `Vec`, an owned one, and `iter::once(value)` alike
 - Buffers kept across calls hold at most the depth or batch their reader takes
 - Values tasks share for reading are `Arc<str>`, `Arc<[T]>`, or the handle a dependency states for them
-- Owned sources move into their result through `into_iter()`, and `mem::replace` reads a slot it sets
+- Owned sources move into their result through `into_iter()`
 - Steps only some inputs take return `Cow<'_, T>`, the untouched path borrowing its input
-- Interior mutability belongs to boundary types that own shared state, and domain types hold none
 
 ### [03.4]-[IMMUTABILITY]
 
-Fallible transitions borrow the old state and return the next, and infallible ones consume the state and return it (`fn held(mut self) -> Self`):
+Fallible transitions borrow the old state and return the next, and infallible ones consume the state and return the next (`fn held(self) -> Self`):
 
 ```rust
 impl Account {
@@ -195,11 +197,10 @@ impl Account {
 
 - Struct update copies unchanged fields from a state (`..*self`), a foreign default, or a foreign value (`..event`)
 - Stages deciding one field change its type by a defaulted parameter (`Job<R = Option<Retry>>`), `Job { retry: .., ..stated }` copying the rest
-- `&mut self` methods stay on a type whose purpose is an owned buffer or an index updated in place (a builder, a parser cursor)
 
 ### [03.5]-[COLLECTIONS]
 
-Collections follow their most frequent operation:
+Collections follow their most frequent operation, picked again when a rebuild changes its reads, and one keyed map's value holds what parallel tables kept per key:
 
 | [INDEX] | [OPERATION]                   | [COLLECTION]                                   |
 | :-----: | :---------------------------- | :--------------------------------------------- |
@@ -271,7 +272,7 @@ pub enum LedgerError {
 - Boundaries `map_err` a foreign error into its variant beside an operation field and the path, key, or position it omits, alike at every call
 - Functions returning `Result<_, NEVec<E>>` take one `impl From<E> for NEVec<E>`, a single-error step converting through `?`
 - Absence a foreign call reports as an error (`io::ErrorKind::NotFound`) becomes `Ok(None)` through one arm matching it alone
-- Discards are one arm naming each error variant they drop
+- Discards are one arm naming each error variant they drop (`Err(strum::ParseError::VariantNotFound) => None`)
 
 ### [04.3]-[EXIT]
 
@@ -310,7 +311,7 @@ Traits state a capability a consumer needs, and dispatch follows what varies and
 - Members restated across traits are one supertrait, and a trait with one implementor no caller fills is an inherent `impl` on a crate type
 - Operations on a foreign type are functions generic over the bound they read, a trait existing for many implementations or a contract a caller fills
 - Extension traits are a public `<Trait>Ext: <Trait>` with one blanket impl over `T: <Trait> + ?Sized` and provided methods continuing call chains
-- Text one site renders is a `fmt::from_fn` closure
+- Text one site renders is a `fmt::from_fn` closure, and a foreign value prints whole through its own `Display` (a flag set)
 
 ### [05.1]-[DERIVES]
 
@@ -340,8 +341,7 @@ pub async fn run(apply: impl AsyncFn(Effect) -> Result<(), LedgerError>, bound: 
         .map(Ok)
         .try_fold(account, async |held, command| {
             let (next, effects) = held.decided(command)?;
-            let outcomes = stream::iter(effects).map(|effect| apply(effect)).buffer_unordered(bound.get());
-            NEVec::try_from_vec(outcomes.filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(next), Err)
+            NEVec::try_from_vec(stream::iter(effects).map(|effect| apply(effect)).buffer_unordered(bound.get()).filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(next), Err)
         })
         .await
 }
@@ -360,9 +360,10 @@ Effects are independent when the domain says so, and a bound the caller passes s
 | [INDEX] | [SCENARIO]                        | [FORM]                                            | [BEHAVIOR]                         |
 | :-----: | :-------------------------------- | :------------------------------------------------ | :--------------------------------- |
 |  [01]   | Fixed set of independent effects  | `tokio::join!`, then `Validated` `map2` to `map4` | Concurrent, joins every failure    |
-|  [02]   | Collection of independent effects | `buffer_unordered(bound.get())`                   | At most `bound`, every failure     |
-|  [03]   | Ordered results                   | `buffered(bound.get())`                           | At most `bound`, input order       |
-|  [04]   | Dependent effects                 | `.await?` in sequence                             | Serial, stops at the first failure |
+|  [02]   | Fixed set, one failure returned   | `tokio::join!`, then `?` at each outcome's use    | Concurrent, every branch finishes  |
+|  [03]   | Collection of independent effects | `buffer_unordered(bound.get())`                   | At most `bound`, every failure     |
+|  [04]   | Ordered results                   | `buffered(bound.get())`                           | At most `bound`, input order       |
+|  [05]   | Dependent effects                 | `.await?` in sequence                             | Serial, stops at the first failure |
 
 ## [07]-[TESTS]
 

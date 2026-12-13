@@ -39,15 +39,15 @@ Placeholders mean one thing each across these files: `<crate>` the crate under t
 
 ## [01]-[CYCLE]
 
-Each test is seen red for its named reason before code makes it green, once `code:test` steps 1 to 6 fixed its source, partitions, and oracle:
-1. Signature: declare the item returning a value the test names as wrong (`Ok(0)`, `Vec::new()`), as a compile error or an early panic is no red
-2. Red: run `cargo nextest run -p <package> -E 'test(/^<module>::<function>(::|$)/)'`, and read the assertion's left and right
-3. Green: write the least code that passes
-4. Next: add the next row and read its first run, where red returns to step 3 and green keeps the row only for a partition no other row holds
+Each test passes on the whole code and is seen red for its named reason on a break of it, once `code:test` steps 1 to 6 fixed its source, partitions, and oracle:
+1. Code: write every case the behavior's source states
+2. Green: run `cargo nextest run -p <package> -E 'test(/^<module>::<function>(::|$)/)'`
+3. Red: break the code at the row's partition, rerun, and read the assertion's left and right
+4. Next: add the next row and read its run, keeping the row only for a partition no other row holds
 
 `no tests to run` (exit status 4) reads as a filter matching no name, a test file no `mod` line declares, or a package the profile's `default-filter` drops.
 
-Tests written for code that already exists take their red from a break:
+Breaks come from cargo-mutants or a hand edit:
 - `cargo mutants --re '<mutant>'` with the test's filter applies one break per mutant, `<mutant>` a line `cargo mutants --list` prints
 - Breaks no mutant makes (a changed literal, a deleted call, swapped arguments) take a hand edit of `<source>`, restored from a copy after its red run
 
@@ -88,7 +88,7 @@ enum Failure {
 
 - Failing bodies print `Error: <Debug>` with no line, and each variant holds its refused subject beside a foreign error lacking it (`ParseIntError`)
 - `thiserror::Error` reads each field, where a `Debug` derive alone leaves them unread under `dead_code`
-- `Option` values a later step needs bind through `.ok_or(<variant>)?`, and an expected error a step reads through `let Err(error) = &got else { .. }`
+- `Option` values a later step needs bind through `.ok_or(<variant>)?`, and an expected error through `got.as_ref().err().ok_or(<variant>)?`
 - `assert_matches!` comes from `use std::assert_matches;`
 
 Each fact takes the assertion that prints it whole, its message interpolating the case's inputs:
@@ -146,7 +146,7 @@ Test smells name a test that decides nothing or reports a wrong verdict. Each ki
 |  [13]   | Costly          | Real-clock wait where an in-memory peer fits, rounds repeating a partition a sibling holds             | Rebuild      |
 |  [14]   | Flaky           | `sleep` deciding order, wall-clock bounds across processes, a port probed free, `HashMap` order        | Fix at cause |
 
-Kept tests catch a mutant no other test catches, or hold a partition their source states. Rewriting a smelly test in place keeps its author's case list and reading of the code, the cause of its defect, and a behavior worth keeping gets a new test written red first. Pins over code with no source stay as characterization, named for it, until that behavior is decided.
+Kept tests catch a mutant no other test catches, or hold a partition their source states. Rewriting a smelly test in place keeps its author's case list and reading of the code, the cause of its defect, and a behavior worth keeping gets a new test seen red on a break. Pins over code with no source stay as characterization, named for it, until that behavior is decided.
 
 ## [05]-[STRENGTHENING]
 
@@ -176,7 +176,7 @@ Editing, improving, or grading a suite runs in order, and a grade stops after st
 5. Delete: each test of a Delete kind with every mention (its fixture files, snapshot, nextest override, and each helper it alone read)
 6. Rebuild: each Coupled or Costly test at an interface callers use, and each Flaky test's input through Failures, one test per step
 7. Raise: each form in the table below to its raised form
-8. Replace: each partition a deleted test claimed and no kept test holds takes a new test from its source, red first
+8. Replace: each partition a deleted test claimed and no kept test holds takes a new test from its source, seen red on a break
 9. Strengthen: each missed mutant through Strengthening, or its verdict from the mutation reference
 
 Step 7 raises each form to the form beside it:

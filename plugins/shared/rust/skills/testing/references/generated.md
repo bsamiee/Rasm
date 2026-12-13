@@ -1,6 +1,6 @@
 # [GENERATED]
 
-`proptest` draws inputs from strategies, runs a property over each, and shrinks a failing input to a minimal one it prints.
+`proptest` draws inputs from strategies, runs a property over each, and shrinks a failing input to the simplest one it prints.
 
 ## [01]-[PROPERTIES]
 
@@ -65,7 +65,7 @@ Configuration comes from the test, the environment, or `.cargo/config.toml`:
 - `config = ProptestConfig { cases: 512, ..ProptestConfig::default() }` on `#[property_test]` sets a field, which beats `PROPTEST_CASES`
 - `proptest!` and `prop_state_machine!` let `PROPTEST_CASES` win over a stated field, which converting a block to `#[property_test]` reverses
 - `PROPTEST_CASES`, `PROPTEST_RNG_SEED`, and `PROPTEST_VERBOSE` set a run from outside, and a fixed seed repeats every draw of a run
-- Failures print their minimal input and no seed while persistence is off, and that input is the case a `#[case]` row takes
+- Failures print their shrunk input and no seed while persistence is off, and that input is the case a `#[case]` row takes
 - `.cargo/config.toml` `[env]` holds `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, any value disabling `proptest-regressions/` files
 
 ## [04]-[MODELS]
@@ -108,10 +108,10 @@ impl StateMachineTest for Ledger {
 
     fn apply(budget: Budget, held: &u64, step: Step) -> Budget {
         match step {
-            Step::Reserve(asked) => budget.reserved(asked).unwrap_or_else(|refusal| {
-                assert_eq!(refusal, Refusal { asked, left: CAPACITY - held }, "{asked} asked with {held} held after the step");
-                budget
-            }),
+            Step::Reserve(asked) => budget
+                .reserved(asked)
+                .inspect_err(|refusal| assert_eq!(*refusal, Refusal { asked, left: CAPACITY - held }, "{asked} asked with {held} held after the step"))
+                .unwrap_or(budget),
             Step::Release(freed) => budget.released(freed),
         }
     }
