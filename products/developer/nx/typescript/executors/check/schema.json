@@ -93,6 +93,50 @@
             "additionalProperties": true,
             "description": "Workspace-wide unused files, exports, and dependencies check via knip"
         },
+        "stylelint": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": [
+                        {
+                            "type": "string"
+                        }
+                    ],
+                    "additionalItems": {
+                        "type": "string"
+                    }
+                },
+                "cwd": {
+                    "type": "string"
+                },
+                "env": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "forwardAllArgs": {
+                    "type": "boolean"
+                },
+                "when": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": [
+                        {
+                            "type": "string"
+                        }
+                    ],
+                    "additionalItems": {
+                        "type": "string"
+                    }
+                }
+            },
+            "required": ["command"],
+            "additionalProperties": true,
+            "description": "Stylelint command checking the project stylesheets, its cwd relative to the workspace root"
+        },
         "__unparsed__": {
             "type": "array",
             "$default": {
@@ -106,5 +150,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks"
+    "description": "Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, Stylelint stylesheet checks, and knip workspace checks"
 }

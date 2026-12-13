@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
 import { check } from '@rasm/nx-typescript/executors/check/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
@@ -100,7 +101,7 @@ describe('running the tsc targets', () => {
     });
 
     it('checks the program a workspace root solution references beside it, and no program of another project', async ({ workspace }) => {
-        workspace.install(Workspace.typescript).write({
+        workspace.install(Workspace.typescript, import.meta.resolve('@rasm/nx-typescript/package.json')).write({
             ...LIB,
             'tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.node.json"},{"path":"./libs/lib"}]}',
             'tsconfig.node.json': '{"files":["tool.ts"],"compilerOptions":{"composite":true,"noEmit":true}}',
@@ -111,7 +112,7 @@ describe('running the tsc targets', () => {
         const graph = await workspace.graph(plugin);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.execute(check, { graph, project: 'root', target: 'check--typescript' });
+        const { success } = await workspace.execute(runCommands, { graph, project: 'root', target: 'check--typescript' });
 
         expect(success).toBe(true);
         expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['tsconfig.node.tsbuildinfo']);

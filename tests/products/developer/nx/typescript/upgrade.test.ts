@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-typescript';
-import { upgrade } from '@rasm/nx-typescript/executors/upgrade/executor';
+import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect } from 'vitest';
@@ -10,6 +10,7 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const PLUGIN = import.meta.resolve('@rasm/nx-typescript/package.json');
 const PNPM = { 'package.json': '{"name":"root"}', 'pnpm-lock.yaml': '' };
 const MANIFEST = { pinned: '{"name":"root","dependencies":{"@floating-ui/dom":"3.5.0"}}', moved: '{"name":"root","dependencies":{"@floating-ui/dom":"3.5.1"}}' };
 const CATALOG = { pinned: "packages: []\ncatalog:\n    '@floating-ui/dom': 3.5.0\n", moved: "packages: []\ncatalog:\n    '@floating-ui/dom': 3.5.1\n" };
@@ -50,9 +51,12 @@ describe('upgrade pins', () => {
     ])('holds $case, touching neither the catalog nor the lockfile: $name $pin', async ({ name, pin, tags, time }, { workspace }) => {
         Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         const catalog = `packages: []\ncatalog:\n    ${name}: ${pin}\n`;
-        const graph = await workspace.write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) }).graph(plugin);
+        const graph = await workspace
+            .install(PLUGIN)
+            .write({ ...PNPM, 'pnpm-workspace.yaml': catalog, ...published(name, { tags, time }) })
+            .graph(plugin);
 
-        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade--pnpm' });
+        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });
 
         expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
     });
@@ -64,9 +68,12 @@ describe('upgrade lock steps', () => {
         { manager: 'npm', files: { 'package.json': MANIFEST.pinned, 'package-lock.json': '' }, file: 'package.json', text: MANIFEST.moved, ran: ['npm install', 'npm dedupe'] },
     ])('moves a stable pin to the newer stable head and relocks with $manager', async ({ manager, files, file, text, ran: commands }, { workspace }) => {
         Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, manager, 'npm'));
-        const graph = await workspace.write({ ...files, ...published('@floating-ui/dom', PACKAGE_VERSIONS) }).graph(plugin);
+        const graph = await workspace
+            .install(PLUGIN)
+            .write({ ...files, ...published('@floating-ui/dom', PACKAGE_VERSIONS) })
+            .graph(plugin);
 
-        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: `upgrade--${manager}` });
+        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });
 
         expect([success, readFileSync(join(workspace.root, file), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, text, commands]);
     });

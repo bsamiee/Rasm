@@ -24,11 +24,12 @@ describe('workspace root checks', () => {
         { case: '.config/jscpd.json only', files: { '.config/jscpd.json': '{"pattern":"**/*.ts"}' } },
         { case: '.jscpd.json beside .config/jscpd.json', files: { '.jscpd.json': '{"pattern":"**/*.ts"}', '.config/jscpd.json': '{"pattern":"**/*.ts"}' } },
         { case: 'jscpd row of package.json', files: { 'package.json': '{"name":"root","type":"module","workspaces":["libs/*"],"jscpd":{"pattern":"**/*.ts"}}' } },
-    ])('hashes for check--jscpd the configuration jscpd itself reads from $case', async ({ files }, { workspace }) => {
+    ])('hashes for check--typescript the configuration jscpd itself reads from $case', async ({ files }, { workspace }) => {
         const graph = await workspace.write({ ...ROOT, ...files, 'libs/lib/index.ts': 'export {};' }).graph(plugin);
         const read = /^Using config from (?<config>.+)$/mu.exec(spawnSync(...workspace.spawned('jscpd', ['--debug', '.'], { encoding: 'utf-8' })).stderr)?.groups?.['config'] ?? '';
 
-        await expect(hashed(workspace, { graph, target: 'check--jscpd', tool: 'jscpd' })).resolves.toContain(read);
+        expect(graph.nodes['root']?.data.targets?.['check--typescript']).toMatchObject({ executor: '@rasm/nx:run', options: { commands: [{ command: ['npx', 'jscpd', '.'] }], parallel: true }, metadata: { technologies: ['jscpd'] } });
+        await expect(hashed(workspace, { graph, target: 'check--typescript', tool: 'jscpd' })).resolves.toContain(read);
     });
 
     it.for([
@@ -40,7 +41,7 @@ describe('workspace root checks', () => {
         const run = spawnSync(...workspace.spawned('jscpd', ['--fail-on-empty', '--reporters', 'silent', file], { encoding: 'utf-8' }));
 
         assert.strictEqual(run.status, scanned ? 0 : 1, run.stderr);
-        const files = await hashed(workspace, { graph, target: 'check--jscpd', tool: 'jscpd' });
+        const files = await hashed(workspace, { graph, target: 'check--typescript', tool: 'jscpd' });
 
         expect(files.includes(file)).toBe(scanned);
     });

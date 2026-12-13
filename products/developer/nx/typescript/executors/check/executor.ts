@@ -30,8 +30,9 @@ class CheckOptions extends Schema.Opaque<CheckOptions>()(
         })
             .pipe(Schema.optionalKey)
             .annotate({ description: 'Workspace-wide unused files, exports, and dependencies check via knip' }),
+        stylelint: executor.Command.pipe(Schema.optionalKey).annotate({ description: 'Stylelint command checking the project stylesheets, its cwd relative to the workspace root' }),
     }).annotate({
-        description: 'Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, and knip workspace checks',
+        description: 'Runs Oxlint in one batched process across all tasks, concurrently with TypeScript noEmit checks, publint tarball checks, Stylelint stylesheet checks, and knip workspace checks',
     }),
 ) {}
 
@@ -54,7 +55,7 @@ const BatchResults = Schema.Struct({
 const check = executor.batch(CheckOptions, (tasks, context) =>
     Effect.gen(function* () {
         const linted = tasks.filter(({ options }) => options.oxlint !== undefined);
-        const needsSpawn = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.knip !== undefined);
+        const needsSpawn = tasks.some(({ options }) => options.tsc !== undefined || options.publint || options.knip !== undefined || options.stylelint !== undefined);
         const spawnDeps = needsSpawn ? yield* Effect.all([Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('npm-run-path'))], { concurrency: 'unbounded' }) : undefined;
         const envs = new Map<string, Record.ReadonlyRecord<string, string | undefined>>();
         const [checked, batches] = yield* Effect.all(
@@ -66,21 +67,22 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                           Effect.fnUntraced(function* ({ options, project }) {
                               const [{ run }, { npmRunPathEnv }] = spawnDeps;
                               const startTime = yield* Clock.currentTimeMillis;
-                              const passthrough = [options.oxlint !== undefined, options.tsc !== undefined, options.publint, options.knip !== undefined].filter(Predicate.isTruthy).length === 1 ? options.__unparsed__ : [];
-                              const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string) =>
-                                  run(argv, { cwd, env: envs.getOrInsertComputed(cwd, (at) => npmRunPathEnv({ cwd: at })) }).pipe(
+                              const passthrough = [options.oxlint !== undefined, options.tsc !== undefined, options.publint, options.knip !== undefined, options.stylelint !== undefined].filter(Predicate.isTruthy).length === 1 ? options.__unparsed__ : [];
+                              const runCaptured = (argv: Array.NonEmptyReadonlyArray<string>, cwd: string, env: Record.ReadonlyRecord<string, string> = {}) =>
+                                  run(argv, { cwd, env: { ...envs.getOrInsertComputed(cwd, (at) => npmRunPathEnv({ cwd: at })), ...env } }).pipe(
                                       Effect.catchTag('ExitError', Effect.succeed),
                                       Effect.map((exited) => ({ success: !Predicate.isTagged(exited, 'ExitError'), output: [exited.stdout, exited.stderr].filter(String.isNonEmpty).join('\n') })),
                                   );
-                              const [tsc, publint, knip] = yield* Effect.all(
+                              const [tsc, publint, knip, stylelint] = yield* Effect.all(
                                   [
                                       Effect.forEach(options.tsc?.commands ?? [], (command) => runCaptured(Array.appendAll(command, passthrough), resolve(context.root, options.tsc?.cwd ?? project.data.root))),
                                       options.publint ? Effect.asSome(runCaptured(['publint', '--strict', ...passthrough], resolve(context.root, project.data.root))) : Effect.succeedNone,
                                       options.knip === undefined ? Effect.succeedNone : Effect.asSome(runCaptured(['knip', ...Array.fromNullishOr(options.knip.config).flatMap((at) => ['--config', at]), ...options.knip.workspaces.flatMap((workspace) => ['--workspace', workspace]), ...passthrough], context.root)),
+                                      options.stylelint === undefined ? Effect.succeedNone : Effect.asSome(runCaptured(Array.appendAll(options.stylelint.command, passthrough), resolve(context.root, options.stylelint.cwd ?? '.'), options.stylelint.env)),
                                   ],
                                   { concurrency: 'unbounded' },
                               );
-                              return { outcomes: [...tsc, ...Option.toArray(publint), ...Option.toArray(knip)], startTime, endTime: yield* Clock.currentTimeMillis };
+                              return { outcomes: [...tsc, ...Option.toArray(publint), ...Option.toArray(knip), ...Option.toArray(stylelint)], startTime, endTime: yield* Clock.currentTimeMillis };
                           }),
                           { concurrency: availableParallelism() },
                       ),
