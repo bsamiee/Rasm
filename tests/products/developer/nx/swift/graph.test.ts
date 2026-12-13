@@ -46,7 +46,7 @@ const APPS = {
 const PACKAGED = (target: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction><BuildActionEntries><BuildActionEntry buildForRunning="YES"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${target}" BuildableName="${target}" BlueprintName="${target}" ReferencedContainer="container:"/></BuildActionEntry></BuildActionEntries></BuildAction></Scheme>\n`;
 const CONTAINERS = String.raw`apps/Other/Other\.xcodeproj/project\.xcproj, apps/Viewer/Viewer\.xcodeproj/project\.xcproj`;
-const REBUILD = "nix run '.#ci-apple-setup' -- nx-swift";
+const REBUILD = "nix run '.#setup' -- nx-swift";
 
 // --- [MODELS] --------------------------------------------------------------------------
 

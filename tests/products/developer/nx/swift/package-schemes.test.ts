@@ -49,6 +49,7 @@ const test = it
             '.gitignore': '.build\n',
             'Package.swift': PACKAGE,
             'Fixture.xcworkspace/contents.xcworkspacedata': '<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0"><FileRef location="group:"/><FileRef location="group:Viewer.xcodeproj"/></Workspace>\n',
+            'Viewer.xcodeproj/project.xcproj': '{ "packages": [ { "kind": "local", "path": "." } ] }\n',
             [SCHEME]: BUILT([ENTRY('Core'), ENTRY('Gone')]),
             [MIXED]: BUILT([ENTRY('Viewer', 'container:Viewer.xcodeproj'), ENTRY('Core')], ''),
             [DEFAULT]: TESTED([{ parallelizable: false, ...TARGET('CoreTests') }, TARGET('GoneTests')]),
