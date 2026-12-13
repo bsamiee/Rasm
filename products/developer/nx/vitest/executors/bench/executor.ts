@@ -39,14 +39,13 @@ const bench = executor(
                 yield* artifactDirectory.pipe(Option.map(Artifacts.clear), Effect.transposeOption);
                 const outcome = yield* Request.fork(request, { BENCH_SMOKE: smoke ? '1' : '0' });
                 const results = outcome.ok ? outcome.results : yield* NxError.of({ _tag: 'Refused', detail: outcome.error }, project.name);
-                const { result } = yield* Effect.fromOption(
+                const { benchmarks = [], host } = yield* Effect.fromOption(
                     Array.findFirst(results, ({ task }) => task === request.group[0].id),
                     () => NxError.of({ _tag: 'Missing', expected: 'Vitest benchmark task result' }, suiteName),
+                ).pipe(
+                    Effect.map(Struct.get('result')),
+                    Effect.filterOrFail(({ success }) => success, ({ terminalOutput }) => NxError.of({ _tag: 'Refused', detail: terminalOutput || 'Vitest benchmark failed' }, project.name)),
                 );
-                if (!result.success) {
-                    return yield* NxError.of({ _tag: 'Refused', detail: result.terminalOutput || 'Vitest benchmark failed' }, project.name);
-                }
-                const { benchmarks = [], host } = result;
                 const captured = yield* Option.match(artifactDirectory, {
                     onNone: () => Effect.succeed({ benchmarks, ...(host !== undefined && { host }) }),
                     onSome: (dir) => Artifacts.capture(dir, { ecosystem, suite: suiteName, measured: benchmarks }),
