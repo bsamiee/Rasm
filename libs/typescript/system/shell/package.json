@@ -16,6 +16,7 @@
     "exports": {
         "./analysis/invocation": "./analysis/invocation.ts",
         "./errors": "./errors.ts",
+        "./programs/catalog/manifest": "./programs/catalog/manifest.ts",
         "./programs/usage": "./programs/usage.ts",
         "./shell": "./shell.ts",
         "./syntax/dialect": "./syntax/dialect.ts",

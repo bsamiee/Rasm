@@ -1,7 +1,7 @@
 import { run } from '@rasm/process/child/run';
-import { Array, Chunk, Data, type Duration, Effect, Function, Match, MutableRef, Option, pipe, Predicate, Record, String, Struct } from 'effect';
+import { Array, Data, type Duration, Effect, Function, Match, Option, pipe, Predicate, Record, String, Struct } from 'effect';
 import type { ChildProcessSpawner } from 'effect/process';
-import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, walk, type Word, type WordPart } from 'sh-syntax';
+import { type CallExpr, type CmdSubst, type DblQuoted, type File, LangVariant, type ParamExp, type Word, type WordPart } from 'sh-syntax';
 import { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
 import { Scope } from '#/evaluation/scope';
@@ -68,7 +68,7 @@ class Dialect extends Data.Class<{
     }
 
     exposed(parts: readonly WordPart[]): readonly { readonly quoted: DblQuoted; readonly within: (CmdSubst | ParamExp)['type'] }[] {
-        return this.options.braceexpand && !(this.supports('parameterQuotes') && this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? expose(part.parts, this) : [])) : [];
+        return this.options.braceexpand && !(this.supports('parameterQuotes') && this.supports('commandQuotes')) ? parts.flatMap((part) => (part.type === 'DblQuoted' ? part.parts.flatMap((inner) => expose(inner, this)) : [])) : [];
     }
 
     alias(name: string, command: boolean): Option.Option<string> {
@@ -232,22 +232,19 @@ const optionsOf = (shell: ShellName, enabled: Iterable<string>): Dialect['option
 
 // --- [EXPOSURE]
 
-const expose = (parts: readonly WordPart[], dialect: Dialect): ReturnType<Dialect['exposed']> =>
-    parts.flatMap(
-        Match.type<WordPart>().pipe(
-            Match.when({ type: 'ParamExp' }, (exp) => (dialect.supports('parameterQuotes') ? [] : [exp.exp?.word, exp.repl?.orig, exp.repl?.with].flatMap((word) => word?.parts ?? []).flatMap((inner) => (inner.type === 'DblQuoted' ? [{ quoted: inner, within: exp.type }] : expose([inner], dialect))))),
-            Match.when({ type: 'CmdSubst' }, (command) => {
-                const found = MutableRef.make(Chunk.empty<{ readonly quoted: DblQuoted; readonly within: CmdSubst['type'] }>());
-                walk(command, (node) => {
-                    const quoted = node.type === 'DblQuoted';
-                    MutableRef.update(found, quoted ? Chunk.append({ quoted: node, within: command.type }) : Function.identity);
-                    return !quoted && !dialect.supports('commandQuotes');
-                });
-                return Chunk.toReadonlyArray(MutableRef.get(found));
-            }),
-            Match.orElse(() => []),
-        ),
-    );
+const quoted = (value: unknown): value is DblQuoted => Predicate.hasProperty(value, 'type') && value.type === 'DblQuoted';
+const quotes: (value: unknown) => readonly DblQuoted[] = Match.type<unknown>().pipe(
+    Match.withReturnType<readonly DblQuoted[]>(),
+    Match.when(quoted, (held) => [held]),
+    Match.when(Predicate.isObjectOrArray, (held) => Object.values(held).flatMap(quotes)),
+    Match.orElse(() => []),
+);
+const expose: (part: WordPart, dialect: Dialect) => ReturnType<Dialect['exposed']> = Match.fn((...[part]: Parameters<typeof expose>) => part).pipe(
+    Match.withReturnType<ReturnType<Dialect['exposed']>>(),
+    Match.when({ type: 'ParamExp' }, (exp, _, dialect) => (dialect.supports('parameterQuotes') ? [] : [exp.exp?.word, exp.repl?.orig, exp.repl?.with].flatMap((word) => word?.parts ?? []).flatMap((inner) => (inner.type === 'DblQuoted' ? [{ quoted: inner, within: exp.type }] : expose(inner, dialect))))),
+    Match.when({ type: 'CmdSubst' }, (command, _, dialect) => (dialect.supports('commandQuotes') ? [] : quotes(command.stmts).map((held) => ({ quoted: held, within: command.type })))),
+    Match.orElse(() => []),
+);
 
 // --- [PROBING]
 

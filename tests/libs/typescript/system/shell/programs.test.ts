@@ -1,5 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import type { Invocation } from '@rasm/shell/analysis/invocation';
+import { manifest } from '@rasm/shell/programs/catalog/manifest';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, FileSystem, Layer, Match, Option, Order, Path, Result, Schema, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -12,13 +13,7 @@ import { Oracle } from '#/oracle';
 const shown = (fields: Invocation['writes']) => fields.map((field) => Option.getOrElse(field.text, () => `${field.prefix}*`));
 const spelled = ({ field }: Invocation['words'][number]) => field.pieces.map((piece) => Match.valueTags(piece, { Text: ({ text }) => text, Wild: ({ text }) => text, Secret: () => '<Secret>', Unknown: ({ origin }) => `<${origin._tag}>` })).join('');
 const listing = Schema.encodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.Struct({ group: Schema.String })))));
-const release = Schema.fromJsonString(Schema.Struct({ version: Schema.String, groups: Schema.Array(Schema.String) }));
 const exported = (program: string, body: string, { version, groups = ['fixture'] }: { readonly version: string; readonly groups?: readonly string[] }) => `case "$*" in --version) echo '${version}' ;; --list) echo '${listing({ [program]: groups.map((group) => ({ group })) })}' ;; '${program} export') ${body} ;; esac`;
-const carried = Effect.gen(function* () {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const file = yield* path.fromFileUrl(new URL('programs/catalog/chunk1.json', import.meta.resolve('@rasm/shell/package.json')));
-    return yield* fs.readFileString(file).pipe(Effect.flatMap(Schema.decodeEffect(release)));
-});
 const customPrograms = Shell.make({ processor, programs: [{ name: 'nx', flags: [['one', '--outputs']], values: { '--outputs': { roles: ['write'] } } }] });
 const withCarapace = Effect.fnUntraced(function* (stand: Option.Option<string>) {
     const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
@@ -47,7 +42,7 @@ it.layer(Dialects.layer, { excludeTestServices: true })('programs', (suite) => {
             ]),
             calls: [],
         },
-        { case: 'carapace at carried release reads carried rows', stand: Effect.map(carried, (pinned) => Option.some(exported('rm', 'exit 3', pinned))), source: 'rm -W x', answer: Result.succeed([[['-W']], ['x']]), calls: ['--version', '--list'] },
+        { case: 'carapace at carried release reads carried rows', stand: Effect.succeedSome(exported('rm', 'exit 3', manifest)), source: 'rm -W x', answer: Result.succeed([[['-W']], ['x']]), calls: ['--version', '--list'] },
         {
             case: 'carapace at another release reads export',
             stand: Effect.succeedSome(exported('rm', `echo '{"Name":"rm","LocalFlags":[{"Shorthand":"Z","Type":"bool"}]}'`, { version: 'carapace-bin 0.0.0' })),
