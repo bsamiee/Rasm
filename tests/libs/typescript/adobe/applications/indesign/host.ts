@@ -4,6 +4,10 @@ import type { InDesignDOMObject } from 'adobe:indesign';
 import { Effect, Option, Predicate, type Record, Schema } from 'effect';
 import { vi } from 'vitest';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dom = <T extends object>(kind: string, specifier: string, properties: T) => Object.assign(properties, { constructorName: kind, toSpecifier: () => specifier, isValid: Predicate.hasProperty(properties, 'isValid') && Predicate.isBoolean(properties.isValid) ? properties.isValid : true });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const enumerations = vi.hoisted(() => ({
@@ -70,12 +74,6 @@ vi.mock('adobe:fs', () => ({
         },
     },
 }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dom = <T extends object>(kind: string, specifier: string, properties: T) => Object.assign(properties, { constructorName: kind, toSpecifier: () => specifier, isValid: Predicate.hasProperty(properties, 'isValid') && Predicate.isBoolean(properties.isValid) ? properties.isValid : true });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Host = {
     collection: <T>(items: readonly T[]) => ({
