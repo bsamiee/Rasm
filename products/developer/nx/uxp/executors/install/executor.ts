@@ -28,11 +28,12 @@ const install = executor(
                 yield* delivery.install(
                     [[payload, target], ...written],
                     Effect.fnUntraced(function* (destination) {
-                        if (path.basename(destination) === packageName) {
-                            const copies = entries.map(([relative, source]) => [source, path.join(destination, relative)] as const);
-                            yield* Effect.forEach(new Set(copies.map(([, file]) => path.dirname(file))), (parent) => fs.makeDirectory(parent, { recursive: true }), { concurrency: 'unbounded', discard: true });
-                            yield* Effect.forEach(copies, ([source, file]) => fs.copyFile(source, file), { concurrency: 'unbounded', discard: true });
-                        }
+                        const copies = entries.map(([relative, source]) => [source, path.join(destination, relative)] as const);
+                        yield* path.basename(destination) === packageName
+                            ? Effect.forEach(new Set(copies.map(([, file]) => path.dirname(file))), (parent) => fs.makeDirectory(parent, { recursive: true }), { concurrency: 'unbounded', discard: true }).pipe(
+                                  Effect.andThen(Effect.forEach(copies, ([source, file]) => fs.copyFile(source, file), { concurrency: 'unbounded', discard: true })),
+                              )
+                            : Effect.void;
                     }),
                 );
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
