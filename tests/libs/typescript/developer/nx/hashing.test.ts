@@ -459,32 +459,30 @@ describe('inferred projects', () => {
             }),
             nodes: (_missed, context) => (file) => {
                 const root = dirname(file);
-                if (!context.isProject(root)) {
-                    return context.unregistered(root);
-                }
-                const manifestData = context.readJson(`${root}/package.json`, Schema.Struct({ name: Schema.String }));
-                return {
-                    projects: {
-                        [root]: {
-                            release: {},
-                            metadata: {
-                                description: Formatter.formatJson({
-                                    pluginName: context.pluginName,
-                                    ownExec: context.executor('serve'),
-                                    nxExec: context.nxExecutor('run'),
-                                    buildTarget: context.targetName('build'),
-                                    lintTarget: context.targetName('check', 'lint'),
-                                    contained: [NxWorkspace.isContained('a/b'), NxWorkspace.isContained('..'), NxWorkspace.isContained('/abs')],
-                                    ancestors: NxWorkspace.ancestors('a/b/c'),
-                                    projectName: context.readProjectName(root),
-                                    manifestPresent: manifestData._tag === 'Some',
-                                    output: context.resolveOutput('/{workspaceRoot}/.artifacts/out/{projectName}/', root),
-                                    rootOutput: context.resolveOutput('/', root),
-                                }),
-                            },
-                        },
-                    },
-                };
+                return context.isProject(root)
+                    ? {
+                          projects: {
+                              [root]: {
+                                  release: {},
+                                  metadata: {
+                                      description: Formatter.formatJson({
+                                          pluginName: context.pluginName,
+                                          ownExec: context.executor('serve'),
+                                          nxExec: context.nxExecutor('run'),
+                                          buildTarget: context.targetName('build'),
+                                          lintTarget: context.targetName('check', 'lint'),
+                                          contained: [NxWorkspace.isContained('a/b'), NxWorkspace.isContained('..'), NxWorkspace.isContained('/abs')],
+                                          ancestors: NxWorkspace.ancestors('a/b/c'),
+                                          projectName: context.readProjectName(root),
+                                          manifestPresent: Option.isSome(context.readJson(`${root}/package.json`, Schema.Struct({ name: Schema.String }))),
+                                          output: context.resolveOutput('/{workspaceRoot}/.artifacts/out/{projectName}/', root),
+                                          rootOutput: context.resolveOutput('/', root),
+                                      }),
+                                  },
+                              },
+                          },
+                      }
+                    : context.unregistered(root);
             },
         });
 
@@ -528,25 +526,24 @@ describe('inferred projects', () => {
             options: Schema.Struct({}),
             nodes: (_missed, context) => (file) => {
                 const root = dirname(file);
-                if (!context.isProject(root)) {
-                    return context.unregistered(root);
-                }
-                return {
-                    sources: [file],
-                    projects: {
-                        [root]: {
-                            name: context.readProjectName(`./${root}/`),
-                            metadata: {
-                                description: Formatter.formatJson({
-                                    rootName: context.readProjectName(''),
-                                    projectOutput: context.resolveOutput('{projectRoot}/dist', ''),
-                                    leadingOutput: context.resolveOutput('/.artifacts/out', root),
-                                    winAncestors: NxWorkspace.ancestors('a\\b\\c\\'),
-                                }),
-                            },
-                        },
-                    },
-                };
+                return context.isProject(root)
+                    ? {
+                          sources: [file],
+                          projects: {
+                              [root]: {
+                                  name: context.readProjectName(`./${root}/`),
+                                  metadata: {
+                                      description: Formatter.formatJson({
+                                          rootName: context.readProjectName(''),
+                                          projectOutput: context.resolveOutput('{projectRoot}/dist', ''),
+                                          leadingOutput: context.resolveOutput('/.artifacts/out', root),
+                                          winAncestors: NxWorkspace.ancestors('a\\b\\c\\'),
+                                      }),
+                                  },
+                              },
+                          },
+                      }
+                    : context.unregistered(root);
             },
         });
         workspace.write({
