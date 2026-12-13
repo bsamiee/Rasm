@@ -54,9 +54,7 @@ const testHost = executor(
         const subject = `${project.name}:${targetName}`;
         const spec = MODES[mode];
         const resolvedGpu = gpuBackend === 'auto' ? GPU_AUTO[platform] : gpuBackend;
-        if (gpuBackend === 'auto' && resolvedGpu === undefined) {
-            yield* NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject);
-        }
+        yield* gpuBackend === 'auto' && resolvedGpu === undefined ? NxError.of({ _tag: 'Refused', detail: `no automatic GPU backend for ${platform}` }, subject) : Effect.void;
         const timed = spec.benchmark && smoke !== true;
         const gpu = resolvedGpu ?? 'cpu';
         const suiteName = mode === 'viewport' ? `${project.name}-viewport` : project.name;
@@ -123,9 +121,7 @@ const testHost = executor(
             },
         );
         const output = String.trim(stdout);
-        if (String.isNonEmpty(output)) {
-            yield* Console.log(output);
-        }
+        yield* String.isNonEmpty(output) ? Console.log(output) : Effect.void;
         yield* fs.exists(verdict).pipe(
             Effect.filterOrFail(
                 (present) => present,
@@ -140,20 +136,21 @@ const testHost = executor(
             Effect.filterOrFail(Predicate.isTupleOf(1), () => undecodable()),
         );
         const { tests, skipped, failures, errors } = yield* Schema.decodeUnknownEffect(Totals)(suite.attributes).pipe(Effect.mapError(undecodable));
-        if (tests <= 0 || [skipped, failures, errors].some((count) => count !== 0)) {
-            yield* NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report);
-        }
-        if (timed) {
-            const benchmarkText = yield* fs.readFileString(benchmarkJson).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause))));
-            const verdictText = yield* fs.readFileString(verdict);
-            const metricsText = Option.getOrUndefined(yield* NxWorkspace.read(path.join(artifacts, 'metrics.json')));
-            const candidate = yield* decodeBlenderBenchmark({ benchmarkText, verdictText, ...(metricsText !== undefined && { metricsText }), suiteName, subject: benchmarkJson, gpu });
-            const ratio = candidate.host?.pCoreRatio;
-            if (ratio !== undefined && ratio < 0.98) {
-                return yield* NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${ratio})` }, subject);
-            }
-            yield* gate.check(candidate);
-        }
+        yield* tests <= 0 || [skipped, failures, errors].some((count) => count !== 0) ? NxError.of({ _tag: 'Refused', detail: `tests=${tests} skipped=${skipped} failures=${failures} errors=${errors}` }, report) : Effect.void;
+        yield* timed
+            ? Effect.all([
+                  fs.readFileString(benchmarkJson).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: benchmarkJson }, subject, cause)))),
+                  fs.readFileString(verdict),
+                  NxWorkspace.read(path.join(artifacts, 'metrics.json')),
+              ]).pipe(
+                  Effect.flatMap(([benchmarkText, verdictText, metrics]) => decodeBlenderBenchmark({ benchmarkText, verdictText, ...Option.match(metrics, { onNone: () => ({}), onSome: (metricsText) => ({ metricsText }) }), suiteName, subject: benchmarkJson, gpu })),
+                  Effect.filterOrFail(
+                      ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
+                      ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%; counter measurements are invalid (${host?.pCoreRatio})` }, subject),
+                  ),
+                  Effect.flatMap(gate.check),
+              )
+            : Effect.void;
     },
 );
 
