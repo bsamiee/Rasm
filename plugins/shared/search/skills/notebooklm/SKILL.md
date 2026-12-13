@@ -212,26 +212,25 @@ Commands reaching past their notebook or past undo:
 ```python
 import asyncio
 
+from expression import Error, Ok, Result
 from notebooklm import NotebookLMClient
 
 
-async def main(url: str) -> None:
+async def podcast(url: str) -> Result[tuple[str, str], str]:
     async with NotebookLMClient.from_storage() as client:
         notebook = await client.notebooks.create("Research: topic")
         source = await client.sources.add_url(notebook.id, url)
         await client.sources.wait_until_ready(notebook.id, source.id, timeout=600)
-
         answer = await client.chat.ask(notebook.id, "Summarize the key arguments", source_ids=[source.id])
-        print(answer.answer)
-
         task = await client.artifacts.generate_audio(notebook.id, source_ids=[source.id], instructions="Focus on the key arguments")
-        final = await client.artifacts.wait_for_completion(notebook.id, task.task_id, timeout=1200)
-        if not final.is_complete:
-            raise RuntimeError(f"Generation ended with {final.status}: {final.error}")
-        await client.artifacts.download_audio(notebook.id, "./podcast.m4a", artifact_id=task.task_id)
+        match await client.artifacts.wait_for_completion(notebook.id, task.task_id, timeout=1200):
+            case final if final.is_complete:
+                return Ok((answer.answer, await client.artifacts.download_audio(notebook.id, "./podcast.m4a", artifact_id=task.task_id)))
+            case final:
+                return Error(f"{final.status}: {final.error}")
 
 
-asyncio.run(main("https://example.com"))
+print(asyncio.run(podcast("https://example.com")))
 ```
 
 - `from_storage(profile=..., backend=...)` is an async context manager, never awaited, and a client serves one event loop and no threads

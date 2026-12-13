@@ -79,10 +79,9 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
         | capture("^(?<v>public|internal|protected|private|file)\\b").v // "implied") as $v
     | [$p, .range.start.line + 1, first((select($v == "public" and ($t.isExported | not)) | "internal"), $v), .symbolType, .name] | @tsv' > <dir>/visibility.tsv
 cut -f1,3 <dir>/visibility.tsv | sort | uniq -c
-ast-grep outline <paths> --items structure --view expanded --json=stream |
-    jq -r '.items[] | select(.symbolType != "namespace") | .name, ((.members // [])[] | select(.symbolType | test("class|struct|interface|enum")) | .name)' | sort -u |
-    awk '{ k = $1; if (k ~ /^I[A-Z][a-z]/) k = substr(k, 2); sub(/(Extensions|Helpers|Utilities|Factory|Builder|Ops|s)$/, "", k)
-        g[k] = g[k] " " $1; n[k]++ } END { for (k in g) if (n[k] > 1) print g[k] }'
+ast-grep outline <paths> --items structure --view expanded --json=stream | jq -nr '[inputs | .items[] | select(.symbolType != "namespace")
+    | .name, ((.members // [])[] | select(.symbolType | test("class|struct|interface|enum")) | .name)] | unique
+    | group_by(sub("^I(?=[A-Z][a-z])"; "") | sub("(Extensions|Helpers|Utilities|Factory|Builder|Ops|s)$"; ""))[] | select(length > 1) | join(" ")'
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | select(.symbolType != "namespace") | (.name | sub("<.*"; "")) as $t
     | (.members // [])[] | select((.signature // "") | test("^(\\[[^]]*\\]\\s*)*(public|internal)\\b[^(=]*\\b(const|static readonly)\\b"))
     | (.name | split(".") | first(select(length > 1)[-2], $t)) as $o
@@ -204,7 +203,6 @@ Rows hold under conditions below:
 - Row [06] -> Thinktecture types and types a validating factory gates keep their private constructor
 - Row [07] -> facts one consumer owns stay at its `Map`, and `enum` types a host or native API defines stay at their boundary
 - Row [09] -> overloads a host registers by reflected signature (Grasshopper 2 `ConversionServer` conversions) stay one per signature
-- Row [10] -> host APIs filling a `List<T>` argument keep each list inside the effect passing it
 - Row [11] -> host seams (Eto handlers, platform files, `PlugIn`), static-abstract constraints (`IBlend`), and type-erasing interfaces (`ISlot`) stay
 - Row [12] -> types a host loads by reflection (plug-in, command, component) keep the level their loader reads
 

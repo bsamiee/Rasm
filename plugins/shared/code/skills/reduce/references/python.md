@@ -71,9 +71,9 @@ Maps list what each target file declares and exports and who reads it, one comma
 <python> -c "import ast, sys; [print(p, len(a), ' '.join(sorted(d - a)), sep='\t') for p in sys.argv[1:] for b in [ast.parse(open(p, encoding='utf-8').read()).body] for a in [{n for s in b if isinstance(s, ast.Assign) and ast.unparse(s.targets[0]) == '__all__' for n in ast.literal_eval(s.value)}] for d in [{ast.unparse(getattr(s, 'name', None) or s.target) if isinstance(s, (ast.TypeAlias, ast.AnnAssign)) else s.name for s in b if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.TypeAlias, ast.AnnAssign))} | {ast.unparse(t) for s in b if isinstance(s, ast.Assign) for t in s.targets} - {'__all__'}] for d in [{n for n in d if not n.startswith('_')}]]" <paths>
 comm -13 <(rg -oUIN '^__all__ = \[[^\]]*\]' <package>/__init__.py | rg -o '"\w+"' | tr -d '"' | sort -u) <(rg -oUIN '^__all__ = \[[^\]]*\]' -g '*.py' -g '!__init__.py' <package> | rg -o '"\w+"' | tr -d '"' | sort -u) |
     rg -ow --no-heading -g '*.py' -f - . | sort -u | cut -d: -f2 | sort | uniq -c | sort -n
-ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | .items[] | select(.name != "__all__") | "\(.name)\t\($p | split("/") | last)"' | sort -u |
-    awk -F'\t' '{ k = tolower($1); sub(/^_+/, "", k); sub(/^(make|run|to|from|new|create|build|get|with|as)_/, "", k); sub(/(_of|_for|_from|s)$/, "", k); gsub(/_/, "", k)
-        g[k] = g[k] " " $1 "@" $2; n[k]++ } END { for (k in g) if (n[k] > 1) print n[k] "\t" g[k] }' | sort -rn
+ast-grep outline <paths> --items structure --json=stream | jq -nr '[inputs | (.path | split("/") | last) as $f | .items[] | select(.name != "__all__") | {name, $f}] | unique
+    | group_by(.name | ascii_downcase | sub("^_+"; "") | sub("^(make|run|to|from|new|create|build|get|with|as)_"; "") | sub("(_of|_for|_from|s)$"; "") | gsub("_"; ""))[]
+    | select(length > 1) | "\(length)\t\(map("\(.name)@\(.f)") | join(" "))"' | sort -rn
 Const.uses() { printf '%s\t%s\n' "${ rg -cw -- "${2#*$'\t'}" "${2%%$'\t'*}";}" "$2"; }
 mapfile -t -C Const.uses -c 1 constants < <(ast-grep outline <paths> --items structure --json=stream |
     jq -r '.path as $p | .items[] | select(.name | test("^_?[A-Z][A-Z0-9_]+$")) | "\($p)\t\(.name)"') | sort -n
@@ -154,7 +154,7 @@ Host, checker, and codec rules bind where they read code, each read from its sou
 - Bounds: msgspec runs `Meta` constraints at decode and `convert` alone, and `__post_init__` checks of records code constructs stay
 - Wire names: `tag=str.lower` and `tag=True` derive wire tags from class names, and class renames change wire tags unless `tag=` keeps them
 - Variance: ty infers PEP 695 parameters of frozen `msgspec.Struct` invariant, and records read covariantly keep `TypeVar(..., covariant=True)`
-- Generators: `yield` and `yield from` inside comprehensions raise `SyntaxError`, and steps yielding per item keep their `for` statement
+- Generators: `yield` and `yield from` inside comprehensions raise `SyntaxError`
 - Docstrings: none is redundant, as ruff `D` and `DOC` rules require one per declaration and `msgspec.json.schema` reads records' as `description`
 
 ## [05]-[PATTERNS]
@@ -177,19 +177,16 @@ Python code repeats patterns below, each a lead the map confirms before any rebu
 |  [12]   | Export levels     | Public names outside `__all__`, `__all__` names one file reads      | `_` prefix, one `__all__` per level           |
 
 Rebuilds skip code matching each condition:
-- Row [01] -> loops of host writes (`layout` calls, `operator.report`, `bpy` writes) stay statements, their body one call per item
-- Row [01] -> local lists folding only by tuple concatenation stay local, as mutating locals is no side effect
-- Row [02] -> entry points reading a result once through `match` stay, and so do `try` blocks around awaited calls
-- Row [03] -> steps yielding to their driver per item keep loop and list, as comprehensions refuse `yield`
+- Row [02] -> entry points reading a result once through `match` stay
 - Row [04] -> classes Blender registers or readers pass as values (`place=(History, key)`) stay classes
 - Row [04] -> fieldless cases overriding static methods of their base (`MirrorBall` under `Panorama`) are union cases and stay
 - Row [05] -> functions hosts or registries call by name, or reading each of their records alike, stay module functions
-- Row [06] -> handle holders needing `field(compare=False, repr=False)` keep frozen `dataclass`, and services owning mutable state keep their class
+- Row [06] -> handle holders needing `field(compare=False, repr=False)` keep frozen `dataclass`, and services owning a resource keep their class
 - Row [07] -> values of other types built from `X` (`Panel.of("clock", Clock())`) and functions doing other jobs keep their own names
 - Row [08] -> keys hosts spell outside identifier rules (`"Standard Modal Map"`) stay one literal their readers share
 - Row [09] -> identifiers Blender or wire formats spell keep their value, and arms computing different results over shared data stay one `match`
 - Row [10] -> wire records differing from their domain record in names, units, or nesting stay
-- Row [11] -> local `def` holding type parameters, `try` around awaited calls, or closures over loop values stay
+- Row [11] -> local `def` holding type parameters stay
 - Row [12] -> names Blender or codecs read by name (`register`, operator functions) stay public
 
 ## [06]-[TOOLS]

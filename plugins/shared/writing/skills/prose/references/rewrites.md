@@ -32,8 +32,8 @@ Identifier and file renames update every reference:
 - BEFORE: `It returns counts plus the top hotspots per dimension`
 - AFTER: `Returns counts with top hotspots per dimension`
 
-- BEFORE: `Effects such as IO and database calls run at the boundary`
-- AFTER: `Effects (IO, database calls) run at boundary`
+- BEFORE: `Readers such as editors and formatters take settings from the one file`
+- AFTER: `Readers (editors, formatters) take settings from one file`
 
 - BEFORE: `Union whose cases are a value and its absence`
 - AFTER: `Union of a value and its absence`

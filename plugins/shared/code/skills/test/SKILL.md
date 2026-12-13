@@ -103,7 +103,6 @@ Happy path is one partition. Faults sit at limits, empty inputs, and error paths
 |  [05]   | Negative case names its rejection: error kind, message key, or branch | Deleting its guard leaves test green                   |
 |  [06]   | New code path adds rows to its behavior's table                       | Optimization merged with no row routed through it      |
 |  [07]   | Setup asserts it reached its partition                                | Empty result equals empty expectation                  |
-|  [08]   | Known-wrong behavior asserted under a comment naming its issue        | Skip on a test for known-bad behavior                  |
 
 Assert message text only when code under test owns it and users read it.
 

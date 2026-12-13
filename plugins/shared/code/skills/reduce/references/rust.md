@@ -157,7 +157,7 @@ Rust resolves types, values, and macros in separate namespaces and attaches memb
 - Enums: variants hold their state's data, and one `match` over every variant replaces flags tested beside an `Option`
 - Iterators: `Iterator` and `itertools` adapters, `try_collect`, `partition_result`, set operators, and `gen` blocks hold each walk over a sequence
 - Errors: one `thiserror` enum per crate, `#[from]` fields and `?` converting a source, `#[error(transparent)]` passing a whole foreign error through
-- Flat chains: let chains, `let else`, `?` inside `try` blocks, and tuple `match` with match guards replace nested `match`, `if let`, and closures
+- Flat chains: let chains, `?` inside `try` blocks, and tuple `match` with match guards replace nested `match`, `if let`, and closures
 - Platforms: `cfg_select!` chooses differing expressions inside one item, and `#[cfg]` gates items one platform holds alone
 - Traits: extension traits take public blanket implementations (`impl<T: Iterator> IterExt for T`), and repeated bounds sit once on their `impl` block
 - Macros: local `macro_rules!` states one table no derive reaches once (a field list generating a codec's read and write)
@@ -194,7 +194,6 @@ Rows hold under conditions below:
 - Row [03] -> rules no `typed_floats` class states (open interval, -0.0 accepted, bound of 1, cross-field relation) keep `nutype`
 - Row [04] -> rules differing at a boundary value (-0.0, subnormal) stay apart, each named for its own rule
 - Row [06] -> fields of distinct types (quantities of different dimensions) keep their names, one macro table generating every site
-- Row [07] -> buffers a callback API fills or calls reuse stay
 - Row [08] -> source types more than one variant holds keep `map_err` naming its operation, as `#[from]` writes one `From` per type
 - Row [09] -> public types keep `Debug` under `missing_debug_implementations`, and wire types keep the serde derives their codec reads
 - Row [10] -> spellings no case rule derives (`"3.0"`, `"central directory"`) stay one literal at their codec

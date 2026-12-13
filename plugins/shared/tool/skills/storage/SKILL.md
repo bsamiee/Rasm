@@ -26,7 +26,7 @@ diskutil apfs list -plist | plutil -convert json -o - - | jq -c '.Containers[] |
 diskutil apfs listSnapshots -plist /System/Volumes/Data | plutil -convert json -o - - | jq -c '.Snapshots[] | {SnapshotName, Purgeable}'
 osascript -l JavaScript -e 'ObjC.import("Foundation"); JSON.stringify(ObjC.deepUnwrap($.NSURL.fileURLWithPath("/System/Volumes/Data").resourceValuesForKeysError($(["NSURLVolumeAvailableCapacityKey", "NSURLVolumeAvailableCapacityForImportantUsageKey"]), null)))'
 df --libxo json -k /System/Volumes/Data | jq '.["storage-system-information"].filesystem[0]["available-blocks"]'
-sudo -n lsof -nP +c 0 +L1 | awk 'NR > 1 && $5 == "REG" && !seen[$6 ":" $9]++ {held[$1 " " $2] += $7} END {for (p in held) print held[p], p}' | sort -rn | head -20
+sudo -n lsof -nP +c 0 +L1 | jq -nrR '[inputs | [splits(" +")]][1:] | map(select(.[4] == "REG")) | unique_by(.[5] + ":" + .[8]) | group_by(.[0] + " " + .[1])[] | "\(map(.[6] | tonumber) | add) \(.[0][0]) \(.[0][1])"' | sort -rn | head -20
 ```
 
 [STEPS]:
@@ -91,7 +91,7 @@ Cases:
 - Package and model caches -> `pnpm store prune` and `uvx --from huggingface_hub hf cache prune --dry-run`
 - Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
 - Transfers -> Preview APFS copies with `rsync -aHAXNS -n -i <src>/ <dst>/`. For a VPS use `-aHXS` with the same preview flags
-- Transferred originals -> Keep the same paths and exclusions. Delete only after the copy succeeds and `rsync -aHAXNS -cni` (APFS) or `rsync -aHXS -cni` (VPS) reports no changes
+- Transferred originals -> Keep paths and exclusions, delete once `rsync -aHAXNS -cni` (APFS) or `rsync -aHXS -cni` (VPS) reports no changes
 - Rust toolchains -> Check `rust-toolchain.toml` in each checkout. `rustup toolchain list -v` inventories Rustup installations
 - Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup
 - Git LFS -> Preview file clones with `git -C <repo> lfs dedup --test` before `git lfs dedup`

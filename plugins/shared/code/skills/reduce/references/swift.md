@@ -91,34 +91,37 @@ Maps list what each module of the target declares, at which access level, and wh
 11. Nesting: deepest block per member from the compiler's parse tree, deepest first
 
 ```bash
-sg <Module> private && awk -F'\t' '{ n[$3]++; if ($1 !~ /\./) t[$3]++ } END { for (a in n) print a "\t" n[a] "\ttop " t[a] + 0 }' <dir>/sg/<Module>.tsv
-P=${ jq -r --arg m '<Module>' '.targets[] | select(.name == $m) | .path // "Sources/\($m)"' <dir>/package.json;} && awk -F'\t' 'NR == FNR { w[$0]; next } !($1 in w) { print $2 "\t" $3 }' \
-    <(rg -ow --no-filename -g '*.swift' -g "!$P/**" '[A-Za-z_]\w*' <roots> | sort -u) <(jq -r --arg r "file://$PWD/" '.symbols[] | select(.accessLevel == "package" and .location != null)
-    | [(.pathComponents[-1] | sub("\\(.*"; "")), (.pathComponents | join(".")), "\(.location.uri | ltrimstr($r)):\(.location.position.line + 1)"] | @tsv' <dir>/sg/<Module>/*.symbols.json)
-awk -F'\t' 'NR == FNR { c[$2] = $1; next } c[$1] == 1' <(rg -ow --no-filename -g '*.swift' '[A-Za-z_]\w*' <roots> | sort | uniq -c | awk '{ print $1 "\t" $2 }') \
-    <(jq -r '.symbols[] | select(.accessLevel != "public" and (.kind.identifier | test("init|subscript|deinit|op$") | not))
-    | [(.pathComponents[-1] | sub("\\(.*"; "")), .accessLevel, (.pathComponents | join("."))] | @tsv' <dir>/sg/<Module>/*.symbols.json) | sort -u
+sg <Module> private && jq -nrR '[inputs / "\t"] | group_by(.[2])[] | "\(.[0][2])\t\(length)\ttop \(map(select(.[0] | contains(".") | not)) | length)"' <dir>/sg/<Module>.tsv
+P=${ jq -r --arg m '<Module>' '.targets[] | select(.name == $m) | .path // "Sources/\($m)"' <dir>/package.json;} && jq -nr --arg r "file://$PWD/" \
+    --rawfile w <(rg -ow --no-filename -g '*.swift' -g "!$P/**" '[A-Za-z_]\w*' <roots> | sort -u) 'INDEX($w | splits("\n"); .) as $seen | inputs | .symbols[]
+    | select(.accessLevel == "package" and .location != null and ($seen[.pathComponents[-1] | sub("\\(.*"; "")] | not))
+    | "\(.pathComponents | join("."))\t\(.location.uri | ltrimstr($r)):\(.location.position.line + 1)"' <dir>/sg/<Module>/*.symbols.json
+jq -nr --rawfile c <(rg -ow --no-filename -g '*.swift' '[A-Za-z_]\w*' <roots> | sort | uniq -c) 'INDEX($c | splits("\n") | capture("^ *1 (?<w>.+)$").w; .) as $once
+    | [inputs | .symbols[] | select(.accessLevel != "public" and (.kind.identifier | test("init|subscript|deinit|op$") | not))
+    | (.pathComponents[-1] | sub("\\(.*"; "")) as $n | select($once[$n]) | [$n, .accessLevel, (.pathComponents | join("."))] | @tsv] | unique[]' <dir>/sg/<Module>/*.symbols.json
 mapfile -t files < <(git ls-files <roots> | rg '\.swift$')
-Proto.count() { printf '%s\t%s\n' "${ rg -c --no-filename "^\s*(\w+ )*(struct|enum|class|actor|extension) [\w.]+(<[^>]*>)?:[^{]*\b$2\b" -g '*.swift' <roots> | awk '{ s += $1 } END { print s + 0 }';}" "$2"; }
+Proto.count() { printf '%s\t%s\n' "${ rg -c --no-filename "^\s*(\w+ )*(struct|enum|class|actor|extension) [\w.]+(<[^>]*>)?:[^{]*\b$2\b" -g '*.swift' <roots> | jq -n 'add(0, inputs)';}" "$2"; }
 mapfile -t -C Proto.count -c 1 protocols < <(ast-grep outline "${files[@]}" --items structure --json=stream | jq -r '.items[] | select(.symbolType == "interface") | .name' | sort -u) | sort -n
 rg -n '^(\w+ )*let \w+|^\s+(@\w+ )*(\w+ )*static let \w+' <paths>
-ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r 'select(.path | endswith(".swift")) | .items[] | select(.isImport | not) | .name, (.members[]?.name | sub("^.*\\."; ""))' |
-    sort -u | awk '{ k = $1; if (k ~ /^(make|create|build|new|run|to|from|get|with)[A-Z]/) sub(/^(make|create|build|new|run|to|from|get|with)/, "", k); k = tolower(k); sub(/(of|for|with|from|s|es)$/, "", k)
-    v = tolower(substr($1, 1, 1)) substr($1, 2); sub(/s$/, "", v); if (!((k, v) in seen)) { seen[k, v]; d[k]++ } g[k] = g[k] " " $1 } END { for (k in g) if (d[k] > 1) print g[k] }'
+ast-grep outline <paths> --items structure --view expanded --json=stream | jq -nr '[inputs | select(.path | endswith(".swift")) | .items[] | select(.isImport | not)
+    | .name, (.members[]?.name | sub("^.*\\."; ""))] | unique | group_by(sub("^(make|create|build|new|run|to|from|get|with)(?=[A-Z])"; "") | ascii_downcase | sub("(of|for|with|from|s|es)$"; ""))[]
+    | select(map((.[:1] | ascii_downcase) + .[1:] | sub("s$"; "")) | unique | length > 1) | join(" ")'
 rg -l '@testable import <Module>\b' <roots>
 jq -r --arg m '<Module>' '.targets[] | select(any(.dependencies[]; (.byName // .target // .product)[0] == $m)) | .name' <dir>/package.json
 rg -nw '<name>' .
 jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format swift --reporters json --output <dir>/jscpd <roots>;
     jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
     | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
-xcrun swiftc -dump-parse -swift-version 6 <paths> 2>&1 | awk '{ match($0, /^ */); i = RLENGTH; while (n && b[n] >= i) n--; while (m && d[m] >= i) m-- }
-    /^ *\((func|constructor|accessor)_decl / { d[++m] = i; match($0, /"[^"]*"|for="[^"]*"/); f[m] = substr($0, RSTART, RLENGTH) }
-    /^ *\(closure_expr .*single_expression/ { e = 1 }
-    /^ *\((if|guard|for_each|while|repeat_while|switch|do|do_catch)_stmt / { w[n] = 1 }
-    /^ *\(brace_stmt / { b[++n] = i; w[n] = !e; e = 0; t = 0; for (j = 1; j <= n; j++) t += w[j]
-        if (t > 2 && match($0, /range=\[[^:]+:[0-9]+/)) { r = substr($0, RSTART + 7, RLENGTH - 7); k = f[m] "\t" r; sub(/:[0-9]+$/, "", k)
-            if (t - 1 > x[k]) { x[k] = t - 1; s[k] = r } } }
-    END { for (k in x) print x[k] "\t" s[k] "\t" substr(k, 1, index(k, "\t") - 1) }' | sort -rn
+xcrun swiftc -dump-parse -swift-version 6 <paths> 2>&1 | jq -nRr 'reduce (inputs | {l: ., i: (match("^ *").length)}) as {$l, $i} ({b: [], d: [], e: false, x: {}};
+    (.b, .d) |= map(select(.i < $i))
+    | select($l | test("^ *\\((func|constructor|accessor)_decl ")) |= (.d += [{$i, f: (first($l | match("\"[^\"]*\"|for=\"[^\"]*\"").string) // "")}])
+    | select($l | test("^ *\\(closure_expr .*single_expression")) |= (.e = true)
+    | select($l | test("^ *\\((if|guard|for_each|while|repeat_while|switch|do|do_catch)_stmt ")) |= (.b = .b[:-1] + (.b[-1:] | map(.w = true)))
+    | select($l | test("^ *\\(brace_stmt ")) |= (.b += [{$i, w: (.e | not)}] | .e = false
+        | ([.b[] | select(.w)] | length - 1) as $t | (first($l | capture("range=\\[(?<r>[^:]+:[0-9]+)").r) // null) as $r
+        | "\(.d[-1].f // "")\t\($r // "" | sub(":[0-9]+$"; ""))" as $k
+        | select($r and $t > 1 and $t > (.x[$k].t // 0)) |= (.x[$k] = {$t, $r})))
+    | .x | to_entries[] | "\(.value.t)\t\(.value.r)\t\(.key | split("\t")[0])"' | sort -rn
 ```
 
 Command outputs read by their own rules:
@@ -183,7 +186,7 @@ Swift states a concept once through its type: synthesis and attached macros writ
 - Generics: `some P<Assoc>` for one concrete type per call or result, `any P<Assoc>` for mixed values, parameter packs for many distinct types
 - Key paths: act as functions (`map(\.name)`), `KeyPathComparator` states a sort, and a `WritableKeyPath` parameter replaces a setter per field
 - Wrappers: `@propertyWrapper` types and accessor macros state one get and set pair for every property using them, and `$name` reads its projection
-- Builders: `@resultBuilder` types (`ViewBuilder`) state a declarative tree as statements, in place of arrays built by hand
+- Builders: `@resultBuilder` types (`ViewBuilder`) state a declarative tree in builder blocks, in place of arrays built by hand
 
 Host rules apply where the compiler checks code:
 - Coders: hand-written `init(from:)` keeps synthesized `encode(to:)` over the same `CodingKeys`, and a hand-written encoder matching it goes alone

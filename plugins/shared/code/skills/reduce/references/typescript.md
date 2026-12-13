@@ -73,7 +73,7 @@ Command outputs read by their own rules:
 
 ## [04]-[MECHANISMS]
 
-TypeScript states each domain concept once through algebraic classes, schemas, and expression combinators. Reductions collapse multi-export utility modules, `typeof` cascades, and branching statements into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
+TypeScript states each domain concept once through algebraic classes, schemas, and expression combinators. Reductions collapse multi-export utility modules, `typeof` cascades, and branch chains into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
 
 [NAMES]:
 - Single export: export one primary class, service, schema, or namespace object per file, keeping companion helpers as statics
@@ -119,15 +119,13 @@ TypeScript code repeats patterns below, each a candidate the map confirms before
 |  [06]   | Parallel name families        | Sibling `Foo`, `FooSchema`, `makeFoo`, `isFoo` | Collapse into `Schema.Opaque` or `Schema.Class`      |
 |  [07]   | Parallel tag maps and scans   | Repeated `Array.find` or split tag maps        | Index via `Record.fromIterableBy` or one table       |
 |  [08]   | Non-shrinking error recovery  | Partial `catchReason` leaving wrapper in `E`   | Exhaust reasons, add `orElse`, or `unwrapReason`     |
-|  [09]   | `Effect.void` branch arms     | `Effect.void` as ternary or `Match` arm        | `if (flag) { yield* effect; }`                       |
-|  [10]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
-|  [11]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
-|  [12]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |
-|  [13]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`           |
-|  [14]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`                |
+|  [09]   | Match-per-step pipes          | Pipe of `Match` or `Option.match` per step     | `zipWith`, `tap`, `filterOrFail`, `catchTag`, `when` |
+|  [10]   | Redundant boundary decoding   | Re-validating domain values via `Struct`       | Decode once at boundary, pass domain classes         |
+|  [11]   | Duplicated entity DTOs        | Separate create, update, wire, and DB structs  | Derive via `Model.Class` or `VariantSchema`          |
+|  [12]   | Hand-rolled domain algorithms | Custom diffs, tries, graphs, semver, ratios    | `TextDiff`, `Trie`, `Graph`, `SemVerRange`           |
+|  [13]   | Ad-hoc locks and caches       | Module `Map` caches, locks, polling loops      | `Effect.tx`, `Cache`, `RcMap`, `Pool`                |
 
 Rows hold under conditions below:
 - Single-implementation services: keep `Context.Service` when tests substitute doubles or startup acquires a scoped handle
-- Imperative host adapters: leave `void` statements intact only where foreign callback signatures forbid returning values
 - Host callbacks: keep parameter lists a host fixes past 3 (`String.replaceAll` replacers, visitor and device callbacks, `override` members)
 - Explicit boundary codecs: keep a second decode only when crossing a trust boundary (network, disk, host IPC)

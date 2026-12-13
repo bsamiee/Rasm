@@ -5,7 +5,7 @@ description: "Use to find dependency declarations, SDK interfaces, upstream exam
 
 # [SEARCH_CODE]
 
-Start with the consumer's resolved dependency and build target. Read declarations in its installed artifact, SDK, or matching source revision. Find usage in upstream tests and examples before searching other repositories.
+Resolve the consumer's dependency and build target first. Read declarations in its installed artifact, SDK, or matching source revision. Find usage in upstream tests and examples before searching other repositories.
 
 ## [01]-[RESOLUTION]
 

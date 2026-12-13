@@ -62,7 +62,6 @@ Row 06 shapes are overlapping keys, small alphabets, and sizes on each side of a
 
 [METHOD]:
 - Print the shrunk command sequence on failure
-- List unsupported states as skips with a reason
 
 [FORMS]:
 

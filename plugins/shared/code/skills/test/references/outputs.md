@@ -43,15 +43,13 @@ Row 01 second oracles are an annotation at the line under test, idempotence, sem
 [REACH]:
 - Code with no tests and no source of truth must change
 - Rewrite or port has its old implementation available
-- External conformance corpus is partly failing
 
 [KINDS]:
 
 | [INDEX] | [KIND]                | [ORACLE]                                              |
 | :-----: | :-------------------- | :---------------------------------------------------- |
 |  [01]   | Golden master         | Current output through widest stable interface        |
-|  [02]   | Classified difference | Old implementation, each difference accepted or filed |
-|  [03]   | Expected-failure list | Corpus verdicts, known failures listed                |
+|  [02]   | Classified difference | Old implementation, each difference accepted or fixed |
 
 [METHOD]:
 1. Record current behavior through its widest stable interface before any change
@@ -60,12 +58,11 @@ Row 01 second oracles are an annotation at the line under test, idempotence, sem
 
 [FORMS]:
 
-| [INDEX] | [FORM]                                                             | [SIGN_OF_FAILURE]                                       |
-| :-----: | :----------------------------------------------------------------- | :------------------------------------------------------ |
-|  [01]   | Golden stays byte-identical through a refactor                     | Golden updated or approved during a refactor            |
-|  [02]   | Feature's difference limited to intended lines                     | Difference across unrelated lines                       |
-|  [03]   | Each difference from old code accepted with a reason or filed      | Unclassified difference that passes                     |
-|  [04]   | Expected failure that passes fails its run, each skip has a reason | Skip pointing at a closed issue, skip that runs no test |
+| [INDEX] | [FORM]                                                        | [SIGN_OF_FAILURE]                            |
+| :-----: | :------------------------------------------------------------ | :------------------------------------------- |
+|  [01]   | Golden stays byte-identical through a refactor                | Golden updated or approved during a refactor |
+|  [02]   | Feature's difference limited to intended lines                | Difference across unrelated lines            |
+|  [03]   | Each difference from old code accepted with a reason or fixed | Unclassified difference that passes          |
 
 ## [03]-[JOURNEYS]
 
@@ -101,5 +98,4 @@ Row 01 second oracles are an annotation at the line under test, idempotence, sem
 |  [09]   | Locator is an owned identifier or role and label, inside a container     | Position or style selector, locator matching a second row |
 |  [10]   | Journey and assertions in a test body, seeding and selectors in fixtures | Body of one helper call, assertion in a page object       |
 |  [11]   | Steps named, traces and screenshots kept on failure                      | Local rerun needed to find a failed step                  |
-|  [12]   | Skipped journey has an owner and an end date                             | Skip with neither                                         |
-|  [13]   | Run fails when a suite registers no test                                 | Zero tests registered and a green run                     |
+|  [12]   | Run fails when a suite registers no test                                 | Zero tests registered and a green run                     |

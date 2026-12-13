@@ -161,7 +161,7 @@ Criteria deciding a row:
 - Self-validation: a check proving a program's own code or configuration goes (a re-parse its type guarantees, a cap on recursion over its own data)
 - Divergence: behavior kept apart from its source names source, behavior, and a repository input triggering it, and no input means it goes
 - Cause: a guard, fallback, retry, clamp, lock, or wait names its cause from source at the installed release, fixed at its owner in the same change
-- External checks: checks over external input, host responses, and caller-supplied code stay, a loop over caller functions keeping its bound
+- External checks: checks over external input, host responses, and caller-supplied code stay, an iteration over caller functions keeping its bound
 - Limits: a split respecting a limit a source states stays
 - Restart rows: a supervisor's restart row is host configuration and no retry
 - Capability: an input class a removal stops handling fails the pass, and one named input restores its code
@@ -234,7 +234,7 @@ Values and messages lose the type or case they come from:
 
 ## [06]-[LOGIC]
 
-Near-identical statements, arms, or rows, depth that rises after it fell, wrappers, and helpers are one defect: a decision written more than once, or a step written where its owner performs it.
+Near-identical arms, rows, or steps, depth that rises after it fell, wrappers, and helpers are one defect: a decision written more than once, or a step written where its owner performs it.
 
 Rewrites keep every behavior of the base and change its shape:
 - Behavior list -> each row of `[02]` takes a site in the rebuilt form, never base code
@@ -246,13 +246,13 @@ Nesting counts levels of logic, each a scope a reader holds open through the nex
 - Data: value literals, schema and table declarations, markup, test group bodies, and API builder chains count none, their callbacks counted
 - Limit: nesting limit of the project instructions, and each checker's own count from its configuration
 - Ragged: depth rising, falling, and rising again in one member is a chain written as a tree, a defect under the limit
-- Binds: bind operators (`?`, `yield*`, `try`) chain and stay; statement exits (`guard`, `let ... else`, early `return`) join one chain
+- Binds: bind operators (`?`, `yield*`, `try`) chain and stay
 
 Members rebuild deepest first, each step taking the earliest form that holds:
 1. Name each level by its step's verb (decode, look up, choose), a level taking more verbs holding more steps
 2. Remove each step changing nothing a later step reads: a conversion the next step undoes, a wrapper built to unwrap, a check its type guarantees
 3. Replace code performing a step with a host or package member performing it
-4. Restate the remaining steps in order as one flat chain (binding chain, pipeline, statement sequence), one step per line or statement
+4. Restate the remaining steps in order as one flat chain (binding chain, pipeline), one step per line
 5. Rebuild an operation's signature where callers handle its result alike (same match arms, a value it knows passed in), with every consumer
 
 Fixes that keep shape and add a name, or change what a member returns or raises, are no rebuild:
@@ -260,7 +260,7 @@ Fixes that keep shape and add a name, or change what a member returns or raises,
 | [INDEX] | [FORBIDDEN]                                                                 | [REBUILD]                                               |
 | :-----: | :-------------------------------------------------------------------------- | :------------------------------------------------------ |
 |  [01]   | Lines joined, packed body or chain, tuple binding, print width raised       | Level removed from logic, one step and binding per line |
-|  [02]   | Statement made an expression, value lifted into a wrapper to skip a map     | Statement in a block, plain value read in the map       |
+|  [02]   | Value lifted into a wrapper to skip a map                                   | Plain value read in the map                             |
 |  [03]   | Helper, local function, private member, or file holding moved level or body | Sequence restated in place, owner member called         |
 |  [04]   | Closure bound to a name for an inline callback                              | Callback inline in one flat chain                       |
 |  [05]   | Type born of the pass naming an inner value                                 | Value inferred at its reader                            |
@@ -275,7 +275,7 @@ Each shape replaces one repeated or nested form:
 |  [02]   | Arm guard                                 | Inner condition one arm alone reads                                                  |
 |  [03]   | Binding chain                             | Early returns, stacked unwrap guards, binds over a nested call                       |
 |  [04]   | Release by the handle's protocol          | Bracket of acquire, use, and release callbacks                                       |
-|  [05]   | Shared step hoisted                       | Same statement repeated in every arm                                                 |
+|  [05]   | Shared step hoisted                       | Same step repeated in every arm                                                      |
 |  [06]   | Match in owner, miss as parameter         | Same match arms at every caller of an absent result                                  |
 |  [07]   | Table or relation                         | Arms or rows differing by one value                                                  |
 |  [08]   | Key type derived from record or host type | Union of keys a record or host type lists, written by hand                           |

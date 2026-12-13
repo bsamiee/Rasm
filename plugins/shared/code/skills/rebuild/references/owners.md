@@ -34,10 +34,10 @@ Owners: Effect and its runtime platform package, built-ins of the runtime consum
 jq -r .version <project>/node_modules/<package>/package.json
 yq '.patchedDependencies' pnpm-workspace.yaml
 fd -d 1 '^(AGENTS\.md|llms.*\.txt|ai-docs)$' <project>/node_modules/<package>
-fd -d 1 -e ts -E index.ts . <project>/node_modules/effect/src/<subpath> -X awk 'FNR == 1 { f = 0 } FNR == 1 && /^\/\*\*/ { f = 1; next } f && /^ \* [A-Z`]/ { sub(/^ \* /, ""); print FILENAME "\t" $0; f = 0 }'
+rg -U -o --no-heading --max-depth 1 -g '*.ts' -g '!index.ts' -r '$1' '\A/\*\*\n(?: \*(?:[^/\n][^\n]*)?\n)*? \* ([A-Z`][^\n]*)' <project>/node_modules/effect/src/<subpath>
 rg -oN --glob '*.d.ts' --glob '!**/internal/**' '^export (?:declare )?(?:const|function|class|abstract class|interface|type|namespace|enum) ([\w$]+)|^\s*[\w$]+ as ([\w$]+) \}' -r '$1$2' <project>/node_modules/effect/dist | sed 's|.*/dist/||; s|\.d\.ts:|.|' | sort -u > <scratch>/effect.txt
 rg -l -i '<job words>' node_modules/.pnpm --glob '*.d.ts' --glob '!**/internal/**' | sed -E 's|node_modules/.pnpm/[^/]+/node_modules/||' | awk -F/ '{ print ($1 ~ /^@/ ? $1 "/" $2 : $1) }' | sort | uniq -c | sort -rn
-awk '/^catalog:/ { f = 1; next } f && /^[a-z]/ { exit } f && /# --- \[/ { s = $3; next } f && /^ +[^ #]/ { print s "\t" $0 }' pnpm-workspace.yaml
+yq -o json '[.catalog | to_entries[] | {"s": (.key | head_comment), "k": .key, "v": .value}]' pnpm-workspace.yaml | jq -r 'foreach .[] as $e (""; first($e.s | scan("\\[[^]]+\\]")) // .; "\(.)\t\($e.k): \($e.v)")'
 node -p "require('node:module').builtinModules.join('\n')"
 ```
 
@@ -106,7 +106,7 @@ Owners: Swift's standard library and compiler, Foundation, AppKit, Darwin, other
 
 ```bash
 SDK=${ xcrun --show-sdk-path;}
-rg -ic '<job words>' "$SDK"/System/Library/Frameworks/*/{Headers,Frameworks/*/Headers,Modules/*.swiftmodule} "$SDK"/usr/lib/swift "$SDK"/usr/include | sed -E 's#.*/([^/]+)\.(framework|swiftmodule)/[^:]*:#\1 #; s#.*/usr/include/([^/:]+)[^:]*:#\1 #' | awk '{ n[$1] += $2 } END { for (k in n) print n[k], k }' | sort -rn
+rg -ic '<job words>' "$SDK"/System/Library/Frameworks/*/{Headers,Frameworks/*/Headers,Modules/*.swiftmodule} "$SDK"/usr/lib/swift "$SDK"/usr/include | sed -E 's#.*/([^/]+)\.(framework|swiftmodule)/[^:]*:#\1 #; s#.*/usr/include/([^/:]+)[^:]*:#\1 #' | jq -nrR '[inputs / " " | {k: .[0], n: (.[1] | tonumber)}] | group_by(.k)[] | "\(map(.n) | add) \(.[0].k)"' | sort -rn
 fd -e swiftinterface arm64e-apple-macos "$SDK/System/Library/Frameworks/<Framework>.framework" "$SDK/usr/lib/swift/<Module>.swiftmodule"
 xcrun swift-synthesize-interface -module-name <Framework> -sdk "$SDK" -target "${ uname -m;}-apple-macos${ xcrun --show-sdk-version;}" -include-submodules > <scratch>/<Framework>.swift
 swift package dump-package | jq -r '.targets[] | select(.type != "test") | .name + " " + (.path // "")'
