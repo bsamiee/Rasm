@@ -73,10 +73,10 @@ const test = Workspace.it
                 asked.push([said, request.headers['authorization'] ?? ''].join(' ').trim());
                 const queue = answers.get(said) ?? [];
                 const picked = queue.at(Math.min(asked.filter((line) => line.startsWith(said)).length, queue.length) - 1);
-                const latch = waiters.get(asked.length);
-                if (latch !== undefined) {
-                    Deferred.doneUnsafe(latch, Effect.void);
-                }
+                Deferred.doneUnsafe(
+                    waiters.getOrInsertComputed(asked.length, () => Deferred.makeUnsafe<void>()),
+                    Effect.void,
+                );
                 return HttpClientResponse.fromWeb(request, picked?.clone() ?? Response.json({ error: `${said} is unknown` }, { status: 404 }));
             }),
         );
@@ -87,11 +87,7 @@ const test = Workspace.it
         });
         return {
             asked: () => [...asked],
-            awaitRequest: (count: number) => {
-                const latch = Deferred.makeUnsafe<void>();
-                waiters.set(count, latch);
-                return latch;
-            },
+            awaitRequest: (count: number) => waiters.getOrInsertComputed(count, () => Deferred.makeUnsafe<void>()),
             answer: (said: string, ...responses: readonly Response[]) => answers.set(said, responses),
         };
     })
