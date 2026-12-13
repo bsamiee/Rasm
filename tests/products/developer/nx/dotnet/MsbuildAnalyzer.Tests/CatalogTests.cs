@@ -45,11 +45,12 @@ public sealed class CatalogTests : IDisposable {
     // --- [UPGRADE]
 
     [Fact]
-    public void UpgradePreviewWritesNothingAndApplyMovesEachRowWithinItsRangeRewritingTheValueAlone() {
+    public async Task UpgradePreviewWritesNothingAndApplyMovesEachRowWithinItsRangeRewritingTheValueAlone() {
         string solution = Feed()._workspace.Located("Workspace.slnx");
-        string previewed = TempWorkspace.Run("", "upgrade", solution, "--dry-run");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        string previewed = await TempWorkspace.RunAsync("", cancellation, "upgrade", solution, "--dry-run");
         string previewedCatalog = _workspace.Read("Directory.Packages.props");
-        string applied = TempWorkspace.Run("", "upgrade", solution);
+        string applied = await TempWorkspace.RunAsync("", cancellation, "upgrade", solution);
 
         Assert.Equal(Catalog, previewedCatalog);
         Assert.Equal(

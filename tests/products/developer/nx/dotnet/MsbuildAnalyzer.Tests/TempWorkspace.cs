@@ -1,7 +1,7 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using CliWrap;
+using CliWrap.Buffered;
 using Xunit;
 using Xunit.Sdk;
 
@@ -37,34 +37,34 @@ public sealed class TempWorkspace : IDisposable {
 
     // --- [ANALYSIS]
 
-    internal Report Analyze(params ReadOnlySpan<string> files) => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(Run(string.Join('\n', files), _root.FullName), Program.s_json));
+    internal async Task<Report> AnalyzeAsync(string[] files, CancellationToken cancellation)
+        => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(await RunAsync(string.Join('\n', files), cancellation, _root.FullName).ConfigureAwait(false), Program.s_json));
 
-    public static string Run(string input, params ReadOnlySpan<string> arguments)
-        => Launched(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments]);
+    internal static Task<string> RunAsync(string input, CancellationToken cancellation, params string[] arguments)
+        => LaunchedAsync(Path.GetTempPath(), input, [Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll"), .. arguments], cancellation);
 
-    public ImmutableArray<string> Written(params ReadOnlySpan<string> arguments) {
+    internal async Task<ImmutableArray<string>> WrittenAsync(CancellationToken cancellation, params string[] arguments) {
         FrozenSet<string> before = Files().ToFrozenSet(StringComparer.Ordinal);
-        Launched(_root.FullName, "", arguments);
+        _ = await LaunchedAsync(_root.FullName, "", arguments, cancellation).ConfigureAwait(false);
         return [.. Files().Where(file => !before.Contains(file))];
     }
 
     private string[] Files()
         => [.. _root.EnumerateFiles("*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(_root.FullName, file.FullName).Replace('\\', '/'))];
 
-    private static string Launched(string folder, string input, ReadOnlySpan<string> arguments) {
-        using Process process = new() { StartInfo = new ProcessStartInfo("dotnet", arguments.ToArray()) { WorkingDirectory = folder, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true } };
-        string command = string.Join(' ', process.StartInfo.ArgumentList);
-        ConcurrentQueue<string?> stderr = [];
-        process.ErrorDataReceived += (_, line) => stderr.Enqueue(line.Data);
-        process.Start();
-        process.BeginErrorReadLine();
-        process.StandardInput.Write(input);
-        process.StandardInput.Close();
-        string stdout = process.StandardOutput.ReadToEnd();
-        Assert.True(process.WaitForExit(TimeSpan.FromMinutes(3)), $"dotnet {command} timed out");
-        process.WaitForExit();
-        Assert.True(process.ExitCode is 0, string.Create(CultureInfo.InvariantCulture, $"dotnet {command} exited {process.ExitCode}.\n{stdout}\n{string.Join('\n', stderr)}"));
-        return stdout;
+    private static async Task<string> LaunchedAsync(string folder, string input, string[] arguments, CancellationToken cancellation) {
+        Command command = Cli.Wrap("dotnet").WithWorkingDirectory(folder).WithArguments(arguments)
+            .WithStandardInputPipe(PipeSource.FromString(input)).WithValidation(CommandResultValidation.None);
+        using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        try {
+            deadline.Token.ThrowIfCancellationRequested();
+            BufferedCommandResult result = await command.ExecuteBufferedAsync(deadline.Token).ConfigureAwait(false);
+            Assert.True(result.IsSuccess, string.Create(CultureInfo.InvariantCulture, $"dotnet {command.Arguments} exited {result.ExitCode}.\n{result.StandardOutput}\n{result.StandardError}"));
+            return result.StandardOutput;
+        } catch (OperationCanceledException cause) when (deadline.IsCancellationRequested && !cancellation.IsCancellationRequested) {
+            throw new TimeoutException($"dotnet {command.Arguments} timed out", cause);
+        }
     }
 
     // --- [LIFECYCLE]
@@ -72,30 +72,31 @@ public sealed class TempWorkspace : IDisposable {
     public void Dispose() => _root.Delete(recursive: true);
 }
 
-public abstract class Analyzed : IDisposable {
-    private readonly Lazy<Report> _report;
+public abstract class Analyzed : IAsyncLifetime {
+    private readonly string[] _paths;
+    private Report? _report;
 
-    protected Analyzed(params ReadOnlySpan<(string Path, string Text)> files) {
-        string[] paths = Array.ConvertAll(files.ToArray(), file => {
+    protected Analyzed(params (string Path, string Text)[] files)
+        => _paths = Array.ConvertAll(files, file => {
             Workspace.Write(file.Path, file.Text);
             return file.Path;
         });
-        _report = new(() => Workspace.Analyze(paths));
-    }
 
     protected TempWorkspace Workspace { get; } = new();
 
-    internal Report Report => _report.Value;
+    internal Report Report => _report ?? throw new InvalidOperationException("The workspace has not been analyzed");
 
     internal Node Node(string file)
         => Report.Nodes.Where(node => node.File.Equals(file, StringComparison.Ordinal)).ToArray() is [var node]
             ? node
             : throw FailException.ForFailure($"{file} is not one node of the report, whose failures are {string.Join('\n', Report.Failures)}");
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
+    public virtual async ValueTask InitializeAsync()
+        => _report = await Workspace.AnalyzeAsync(_paths, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
-    protected virtual void Dispose(bool disposing) => (disposing ? Workspace : null)?.Dispose();
+    public ValueTask DisposeAsync() {
+        Workspace.Dispose();
+        GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
+    }
 }

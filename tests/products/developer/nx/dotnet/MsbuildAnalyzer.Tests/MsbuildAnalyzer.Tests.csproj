@@ -11,7 +11,8 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Workspace Projects">
+    <ItemGroup Label="Dependencies">
+        <PackageReference Include="CliWrap" />
         <ProjectReference Include="../../../../../../products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj" />
     </ItemGroup>
 </Project>

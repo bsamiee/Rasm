@@ -17,17 +17,21 @@ public sealed class OutputPathWorkspace : Analyzed {
         ("central/Directory.Build.props", "<Project><PropertyGroup><BaseOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/bin/</BaseOutputPath><BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath></PropertyGroup></Project>"),
         ("central/src/Core/Core.csproj", TempWorkspace.Project()),
         ("layout/Directory.Build.props", "<Project><PropertyGroup><UseArtifactsOutput>true</UseArtifactsOutput></PropertyGroup></Project>"),
-        ("layout/tests/ApiTests/ApiTests.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>"))) {
-        Restored = Workspace.Written("restore", "built.slnx");
-        Built = Workspace.Written("publish", "built.slnx", "--no-restore", "--configuration", "Release");
-        Packed = Workspace.Written("pack", "built.slnx", "--no-build", "--configuration", "Release");
-        Debugged = Workspace.Written("build", "built.slnx", "--no-restore");
-    }
+        ("layout/tests/ApiTests/ApiTests.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>"))) { }
 
-    public ImmutableArray<string> Restored { get; }
-    public ImmutableArray<string> Built { get; }
-    public ImmutableArray<string> Packed { get; }
-    public ImmutableArray<string> Debugged { get; }
+    public ImmutableArray<string> Restored { get; private set; } = [];
+    public ImmutableArray<string> Built { get; private set; } = [];
+    public ImmutableArray<string> Packed { get; private set; } = [];
+    public ImmutableArray<string> Debugged { get; private set; } = [];
+
+    public override async ValueTask InitializeAsync() {
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        Restored = await Workspace.WrittenAsync(cancellation, "restore", "built.slnx").ConfigureAwait(false);
+        Built = await Workspace.WrittenAsync(cancellation, "publish", "built.slnx", "--no-restore", "--configuration", "Release").ConfigureAwait(false);
+        Packed = await Workspace.WrittenAsync(cancellation, "pack", "built.slnx", "--no-build", "--configuration", "Release").ConfigureAwait(false);
+        Debugged = await Workspace.WrittenAsync(cancellation, "build", "built.slnx", "--no-restore").ConfigureAwait(false);
+        await base.InitializeAsync().ConfigureAwait(false);
+    }
 }
 
 public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixture<OutputPathWorkspace> {
