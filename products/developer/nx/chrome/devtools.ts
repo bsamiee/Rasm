@@ -78,17 +78,17 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
             Absent: () => document.querySelector(want.value) === null,
             Item: () => new URLPattern({ pathname: want.value }).exec(location.href)?.pathname.groups['item'] !== undefined,
         };
-        const check = (observer: MutationObserver) => {
-            const alarmed = raised().find((text) => !before.has(text));
-            const settle = shows[want._tag]() ? resolve : alarmed === undefined ? undefined : () => reject(new Error(alarmed));
-            settle?.(observer.disconnect());
-        };
-        const observer = new MutationObserver((_, self) => {
-            check(self);
-        });
+        const check = () =>
+            [
+                ...[resolve].filter(() => shows[want._tag]()),
+                ...raised()
+                    .filter((text) => !before.has(text))
+                    .map((text) => () => reject(new Error(text))),
+            ].at(0)?.();
+        const observer = new MutationObserver(check);
         observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
-        check(observer);
-        Reflect.set(globalThis, key, promise);
+        check();
+        Reflect.set(globalThis, key, promise.finally(() => observer.disconnect()));
     };
 
     get read() {
