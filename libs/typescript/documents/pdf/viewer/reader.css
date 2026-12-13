@@ -54,12 +54,12 @@
         max-inline-size: 100%;
 
         > [role='group'] {
-            display: inline flex;
+            display: inline-flex;
             gap: var(--space-3xs);
         }
 
         button {
-            display: inline flex;
+            display: inline-flex;
             gap: var(--space-3xs);
             align-items: center;
             justify-content: center;
@@ -83,7 +83,7 @@
     }
 
     [data-pdf-reader-page] {
-        display: inline flex;
+        display: inline-flex;
         gap: var(--space-3xs);
         align-items: center;
         padding-inline: var(--space-2xs);
@@ -110,7 +110,7 @@
         }
 
         > button {
-            display: inline flex;
+            display: inline-flex;
             align-items: center;
             padding: var(--space-2xs);
             color: inherit;

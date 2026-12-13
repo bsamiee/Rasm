@@ -163,7 +163,7 @@
     /* --- [CONTROLS] */
 
     :is(.button, [data-overlay-anchor] > button) {
-        display: inline flex;
+        display: inline-flex;
         gap: var(--space-2xs);
         align-items: center;
         justify-content: center;
@@ -203,7 +203,7 @@
     }
 
     :is(.plain-link, .quiet-link, .overview-trigger, .work-index > a) {
-        display: inline flex;
+        display: inline-flex;
         flex-shrink: 0;
         gap: var(--space-3xs);
         align-items: center;
@@ -476,7 +476,7 @@
     }
 
     .chapter-meta .ordinal {
-        display: inline flex;
+        display: inline-flex;
         gap: var(--space-xs);
         align-items: baseline;
     }
@@ -689,7 +689,7 @@
         align-items: baseline;
 
         > .eyebrow {
-            display: inline flex;
+            display: inline-flex;
             flex-shrink: 0;
             gap: var(--space-3xs);
         }
