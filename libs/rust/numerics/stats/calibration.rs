@@ -21,7 +21,7 @@ use statrs::statistics::{Data, OrderStatistics as _, RankTieBreaker};
 use typed_floats::tf64::StrictlyPositiveFinite;
 use validated::Validated;
 
-use crate::{Bounds, Moment, Sample, Space, StatsError};
+use crate::{Bounds, Moment, Sample, StatsError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,9 +46,8 @@ pub struct Fit {
 }
 
 struct Posterior<'call, K, F> {
-    space: &'call Space<K>,
+    space: &'call NEBTreeMap<K, Bounds>,
     density: &'call F,
-    scratch: (Vec<f64>, Vec<(f64, f64, f64)>),
 }
 
 impl<K, F> HasDims for Posterior<'_, K, F>
@@ -67,19 +66,21 @@ where F: Fn(&[f64], &mut [f64]) -> f64
     fn dim(&self) -> usize { self.space.len().get() }
 
     fn logp(&mut self, position: &[f64], gradient: &mut [f64]) -> Result<f64, Self::LogpError> {
-        self.scratch.0.clear();
-        self.scratch.1.clear();
-        self.scratch.extend(iter::zip(position, self.space.values()).map(|(&z, bounds)| {
-            let ((x, rising), (jacobian, bending)) = num_dual::first_derivative(|dual| bounded(dual, bounds), z);
-            (x, (rising, bending, jacobian))
-        }));
-        let (constrained, slopes) = &self.scratch;
-        let density = (self.density)(constrained, gradient);
-        let jacobian = iter::zip(gradient, slopes).try_fold(0.0_f64, |total, (slope, &(rising, bending, jacobian))| {
-            *slope = slope.mul_add(rising, bending);
-            slope.is_finite().then_some(total + jacobian)
-        });
-        jacobian.map(|jacobian| density + jacobian).filter(|logp| logp.is_finite()).ok_or(StatsError::NotFinite)
+        let (constrained, slopes): (Vec<f64>, Vec<(f64, f64, f64)>) = iter::zip(position, self.space.values())
+            .map(|(&z, bounds)| {
+                let ((x, rising), (jacobian, bending)) = num_dual::first_derivative(|dual| bounded(dual, bounds), z);
+                (x, (rising, bending, jacobian))
+            })
+            .unzip();
+        let density = (self.density)(&constrained, gradient);
+        iter::zip(gradient, slopes)
+            .try_fold(0.0_f64, |total, (slope, (rising, bending, jacobian))| {
+                *slope = slope.mul_add(rising, bending);
+                slope.is_finite().then_some(total + jacobian)
+            })
+            .map(|jacobian| density + jacobian)
+            .filter(|logp| logp.is_finite())
+            .ok_or(StatsError::NotFinite)
     }
 
     fn expand_vector<R>(&mut self, _rng: &mut R, _array: &[f64]) -> Result<Self::ExpandedVector, CpuMathError>
@@ -92,7 +93,13 @@ where F: Fn(&[f64], &mut [f64]) -> f64
 
 // --- [POSTERIOR]
 
-pub fn calibrate<K, F, S, M>(space: &Space<K>, settings: &NutsSettings<EuclideanAdaptOptions<M>>, starts: DMatrixView<'_, f64>, density: F, stop: S) -> Result<Vec<Trace>, NEVec<StatsError>>
+pub fn calibrate<K, F, S, M>(
+    space: &NEBTreeMap<K, Bounds>,
+    settings: &NutsSettings<EuclideanAdaptOptions<M>>,
+    starts: DMatrixView<'_, f64>,
+    density: F,
+    stop: S,
+) -> Result<Vec<Trace>, NEVec<StatsError>>
 where
     K: Sync,
     F: Fn(&[f64], &mut [f64]) -> f64 + Sync,
@@ -102,14 +109,18 @@ where
 {
     Settings::validate(settings).map_err(|source| NEVec::new(StatsError::Settings(source)))?;
     let dimensions = space.len().get();
-    let shaped = [(dimensions, starts.nrows()), (settings.num_chains(), starts.ncols())].map(|(expected, found)| (expected == found).ok_or(StatsError::Shape { expected, found }));
-    shaped.into_iter().collect::<Validated<(), StatsError>>().ok()?;
+    [(dimensions, starts.nrows()), (settings.num_chains(), starts.ncols())]
+        .map(|(expected, found)| (expected == found).ok_or(StatsError::Shape { expected, found }))
+        .into_iter()
+        .collect::<Validated<(), StatsError>>()
+        .ok()?;
     let positions = iter::zip(0_u64.., starts.column_iter())
         .map(|(chain, start)| {
-            let position = iter::zip(start, space.values())
+            iter::zip(start, space.values())
                 .enumerate()
-                .map(|(dimension, (&x, bounds))| (bounds.start < x && x < bounds.last).then(|| (x - bounds.start).ln() - (bounds.last - x).ln()).ok_or(StatsError::Start { chain, dimension }));
-            position.collect::<Validated<Vec<f64>, StatsError>>().map(|position| (chain, position))
+                .map(|(dimension, (&x, bounds))| (bounds.start < x && x < bounds.last).then(|| (x - bounds.start).ln() - (bounds.last - x).ln()).ok_or(StatsError::Start { chain, dimension }))
+                .collect::<Validated<Vec<f64>, StatsError>>()
+                .map(|position| (chain, position))
         })
         .collect::<Validated<Vec<_>, StatsError>>()
         .ok()?;
@@ -119,7 +130,7 @@ where
             let failed = |source| StatsError::Sampler { chain, source };
             let mut rng = ChaCha8Rng::seed_from_u64(settings.seed());
             rng.set_stream(chain);
-            let mut sampler = settings.new_chain(chain, CpuMath::new(Posterior { space, density: &density, scratch: (Vec::new(), Vec::new()) }), &mut rng).map_err(failed)?;
+            let mut sampler = settings.new_chain(chain, CpuMath::new(Posterior { space, density: &density }), &mut rng).map_err(failed)?;
             sampler.set_position(&position).map_err(failed)?;
             let (draws, progress): (Vec<_>, Vec<_>) = iter::repeat_with(|| sampler.draw().map_err(failed))
                 .take(settings.hint_num_tune().saturating_add(settings.hint_num_draws()))
@@ -141,7 +152,7 @@ where D: DualNum<Primitive = f64> + Copy {
 
 // --- [DIAGNOSTICS]
 
-pub fn convergence<'space, K>(space: &'space Space<K>, traces: &[Trace]) -> Result<NEBTreeMap<&'space K, Convergence>, StatsError>
+pub fn convergence<'space, K>(space: &'space NEBTreeMap<K, Bounds>, traces: &[Trace]) -> Result<NEBTreeMap<&'space K, Convergence>, StatsError>
 where K: Ord {
     let dimensions = space.len().get();
     let length = traces
@@ -160,20 +171,16 @@ where K: Ord {
         let moments = values.chunks_exact(half).map(|chain| chain.iter().collect::<Variance>()).collect::<Vec<_>>();
         let within = moments.iter().map(Variance::sample_variance).collect::<Mean>().mean();
         let plus = within.mul_add((split_length - 1.0) / split_length, moments.iter().map(Variance::mean).collect::<Variance>().sample_variance());
-        let rhat = (plus / within).sqrt();
-        (Some(rhat).filter(|rhat| !rhat.is_nan()), (within > 0.0).then_some((values, moments, within, plus)))
+        (Some((plus / within).sqrt()).filter(|rhat| !rhat.is_nan()), (within > 0.0).then_some((values, moments, within, plus)))
     };
     let transform = LazyCell::new(|| FftPlanner::<f64>::new().plan_fft_forward(padded));
-    let (mut buffer, mut scratch) = (Vec::new(), Vec::new());
-    let mut ess = |(values, moments, within, plus): (Vec<f64>, Vec<Variance>, f64, f64)| {
+    let ess = |(values, moments, within, plus): (Vec<f64>, Vec<Variance>, f64, f64)| {
         let centered = DMatrix::from_iterator(half, chains, iter::zip(values.chunks_exact(half), &moments).flat_map(|(chain, moment)| chain.iter().map(move |value| value - moment.mean())));
         let spectrum = LazyCell::new(|| {
-            buffer.clear();
-            buffer.extend(centered.column_iter().flat_map(|chain| chain.into_iter().copied().map(Complex64::from).chain(iter::repeat_n(Complex64::ZERO, padded - half))));
-            scratch.resize(transform.get_inplace_scratch_len(), Complex64::ZERO);
-            transform.process_with_scratch(&mut buffer, &mut scratch);
+            let mut buffer = centered.column_iter().flat_map(|chain| chain.into_iter().copied().map(Complex64::from).chain(iter::repeat_n(Complex64::ZERO, padded - half))).collect::<Vec<_>>();
+            transform.process(&mut buffer);
             let mut power = DVector::from_iterator(padded, DMatrixView::from_slice(&buffer, padded, chains).row_iter().map(|row| Complex64::from(row.iter().map(Complex64::norm_sqr).sum::<f64>())));
-            transform.process_with_scratch(power.as_mut_slice(), &mut scratch);
+            transform.process(power.as_mut_slice());
             power
         });
         let autocorrelation = |lag: usize| {
@@ -193,15 +200,18 @@ where K: Ord {
         .keys()
         .enumerate()
         .map(|(dimension, key)| {
-            let kept = traces.iter().enumerate().cartesian_product(iter::chain(0..half, length - half..length));
-            let finite = kept.map(|((trace, Trace { draws, .. }), draw)| Some(draws[(dimension, draw)]).filter(|value| value.is_finite()).ok_or(StatsError::Draw { trace, dimension, draw }));
-            let values = finite.collect::<Result<Vec<_>, _>>()?;
+            let values = traces
+                .iter()
+                .enumerate()
+                .cartesian_product(iter::chain(0..half, length - half..length))
+                .map(|((trace, Trace { draws, .. }), draw)| Some(draws[(dimension, draw)]).filter(|value| value.is_finite()).ok_or(StatsError::Draw { trace, dimension, draw }))
+                .collect::<Result<Vec<_>, _>>()?;
             let mut ordered = Data::new(values.clone());
             let (rhat, bulk) = split(scores(&mut ordered));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| ordered.quantile(tail));
             let (folded, _) = split(scores(&mut Data::new(values.iter().map(|value| (value - median).abs()).collect())));
-            let [below, above] = [low, high].map(|quantile| split(values.iter().map(|&value| f64::from(value <= quantile)).collect()).1.map_or(0.0, &mut ess));
-            Ok((key, Convergence { rhat: rhat.map_or(f64::INFINITY, |rhat| folded.map_or(rhat, |folded| rhat.max(folded))), ess_bulk: bulk.map_or(0.0, &mut ess), ess_tail: below.min(above) }))
+            let [below, above] = [low, high].map(|quantile| split(values.iter().map(|&value| f64::from(value <= quantile)).collect()).1.map_or(0.0, ess));
+            Ok((key, Convergence { rhat: rhat.map_or(f64::INFINITY, |rhat| folded.map_or(rhat, |folded| rhat.max(folded))), ess_bulk: bulk.map_or(0.0, ess), ess_tail: below.min(above) }))
         })
         .collect()
 }
