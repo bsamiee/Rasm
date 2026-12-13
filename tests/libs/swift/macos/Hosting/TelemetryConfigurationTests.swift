@@ -8,7 +8,7 @@ internal import OTel
 internal import ServiceLifecycle
 internal import Synchronization
 internal import Testing
-internal import TestSupport
+internal import TestingSupport
 internal import Tracing
 internal import struct os.OSSignposter
 @testable internal import Hosting

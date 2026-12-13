@@ -4,8 +4,8 @@ internal import CasePathsCore
 internal import Color
 internal import CustomDump
 internal import Foundation
-internal import TestSupport
 internal import Testing
+internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

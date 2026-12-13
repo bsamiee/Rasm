@@ -3,10 +3,10 @@ internal import AppKit
 internal import CoreText
 internal import CustomDump
 internal import Foundation
-internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
 internal import Testing
+internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

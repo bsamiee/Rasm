@@ -8,17 +8,14 @@ internal import ShaderLayout
 import Tagged
 import TestSupport
 import Testing
+import TestingSupport
 @testable internal import WindowControl
 import Desktop
 import WindowServer
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) ?? false
-
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite(.enabled(if: hasMetal4Device, "Requires Metal 4 GPU")) struct HUDPassesContractTests {
+@Suite(.metal4) struct HUDPassesContractTests {
     @Test(arguments: [
         HUDShaderPass.radialMenu, .zoneQuad(appearance: .glass), .zoneField(appearance: .custom), .tilingGuide(kind: .dropZone), .focusBorder(style: .rotatingGradient, glowEnabled: true),
         .windowProxy(mode: .genie)

@@ -11,12 +11,9 @@ import Synchronization
 import Tagged
 import TestSupport
 import Testing
+import TestingSupport
 internal import VectorLayout
 import simd
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) ?? false
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
@@ -148,7 +145,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
     }
 }
 
-@Suite(.enabled(if: hasMetal4Device), .serialized) struct MetalPipelineHardwareTests {
+@Suite(.metal4, .serialized) struct MetalPipelineHardwareTests {
     @Test func reflectsShaderLayoutsAcrossComputeKernels() async throws {
         let oracle = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)

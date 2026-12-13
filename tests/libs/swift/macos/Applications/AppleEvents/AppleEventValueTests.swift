@@ -5,7 +5,7 @@ internal import Encoding
 import Foundation
 import PropertyBased
 import Testing
-import TestSupport
+import TestingSupport
 @testable import Applications
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

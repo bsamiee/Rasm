@@ -2,7 +2,7 @@ internal import AppKit
 internal import Caching
 internal import SwiftUI
 internal import Testing
-internal import TestSupport
+internal import TestingSupport
 @testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

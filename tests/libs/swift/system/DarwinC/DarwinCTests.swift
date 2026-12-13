@@ -3,7 +3,7 @@ import Darwin
 import DarwinC
 import Foundation
 import Testing
-import TestSupport
+import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

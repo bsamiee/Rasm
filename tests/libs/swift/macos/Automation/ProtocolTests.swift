@@ -12,6 +12,7 @@ internal import System
 internal import Tagged
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 internal import UniformTypeIdentifiers
 internal import WindowServer
 import Search

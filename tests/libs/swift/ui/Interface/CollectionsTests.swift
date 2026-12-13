@@ -4,10 +4,10 @@ internal import Foundation
 internal import IdentifiedCollections
 @testable internal import Interface
 internal import Search
-internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
 internal import Testing
+internal import TestingSupport
 
 // --- [MODELS] --------------------------------------------------------------------------
 

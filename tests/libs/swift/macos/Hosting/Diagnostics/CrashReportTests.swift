@@ -4,6 +4,7 @@ internal import CustomDump
 internal import Foundation
 internal import Processes
 internal import Testing
+internal import TestingSupport
 internal import TestSupport
 @testable internal import Hosting
 

@@ -7,11 +7,11 @@ internal import IdentifiedCollections
 internal import Interface
 internal import OrderedCollections
 @testable import Relay
-internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 
 // --- [MODELS] --------------------------------------------------------------------------
 

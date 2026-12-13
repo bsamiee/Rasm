@@ -4,7 +4,7 @@ internal import Interface
 internal import OrderedCollections
 internal import SwiftUI
 internal import Testing
-internal import TestSupport
+internal import TestingSupport
 internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------

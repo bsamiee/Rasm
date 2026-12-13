@@ -2,7 +2,7 @@ import CasePathsCore
 import CustomDump
 import Foundation
 import Testing
-import TestSupport
+import TestingSupport
 @testable import Applications
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -7,6 +7,7 @@ internal import Rendering
 @unsafe @preconcurrency internal import Metal
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 internal import UniformTypeIdentifiers
 
 // --- [SUITES] --------------------------------------------------------------------------
@@ -270,7 +271,7 @@ internal import UniformTypeIdentifiers
         expectNoDifference(tempFiles.map(\.lastPathComponent).filter { name in name.hasPrefix("imaging-export-") }, [])
     }
 
-    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil)) func evictsCacheEntriesByLRUFrameTTLIdleClockPressureAndPrepareInvalidationRace() async throws {
+    @Test(.metal4) func evictsCacheEntriesByLRUFrameTTLIdleClockPressureAndPrepareInvalidationRace() async throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapped: false)
         descriptor.storageMode = .private

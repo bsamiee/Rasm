@@ -6,6 +6,7 @@ internal import Foundation
 internal import RPC
 internal import System
 internal import Testing
+internal import TestingSupport
 internal import TestSupport
 
 // --- [TYPES] ---------------------------------------------------------------------------

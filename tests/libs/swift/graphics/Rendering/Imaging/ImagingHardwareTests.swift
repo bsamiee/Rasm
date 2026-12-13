@@ -8,14 +8,11 @@ internal import Rendering
 internal import Metal
 internal import TestSupport
 internal import Testing
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFamily(.metal4) ?? false
+internal import TestingSupport
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite(.enabled(if: hasMetal4Device), .serialized) struct ImagingHardwareTests {
+@Suite(.metal4, .serialized) struct ImagingHardwareTests {
     // --- [TESTS]
 
     @Test func executesBidirectionalCoreImageAndMetal4HandoffViaSharedEvents() async throws {

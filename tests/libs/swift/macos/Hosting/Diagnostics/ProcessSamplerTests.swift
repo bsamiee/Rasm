@@ -3,7 +3,7 @@ internal import Foundation
 internal import Processes
 internal import System
 internal import Testing
-internal import TestSupport
+internal import TestingSupport
 @testable internal import Hosting
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

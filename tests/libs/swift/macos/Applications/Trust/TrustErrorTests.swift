@@ -5,8 +5,8 @@ import Foundation
 import Processes
 import Security
 import System
-import TestSupport
 import Testing
+import TestingSupport
 @testable import Applications
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

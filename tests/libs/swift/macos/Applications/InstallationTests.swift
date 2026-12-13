@@ -2,7 +2,7 @@ import AppKit
 import Applications
 import Foundation
 import Testing
-import TestSupport
+import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

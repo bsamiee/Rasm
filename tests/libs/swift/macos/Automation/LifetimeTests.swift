@@ -9,6 +9,7 @@ internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 @testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

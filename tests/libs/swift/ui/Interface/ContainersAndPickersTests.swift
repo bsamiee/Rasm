@@ -3,11 +3,11 @@ internal import Color
 internal import CustomDump
 internal import Foundation
 @testable internal import Interface
-internal import SnapshotTestSupport
 internal import SnapshotTesting
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
+internal import TestingSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ internal import OTel
 internal import Synchronization
 internal import Hosting
 internal import Testing
-internal import TestSupport
+internal import TestingSupport
 internal import struct os.OSLogType
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

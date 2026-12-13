@@ -7,7 +7,7 @@ internal import Foundation
 internal import Keyboard
 internal import System
 internal import Testing
-internal import TestSupport
+internal import TestingSupport
 @testable internal import WindowControl
 
 // --- [DOUBLES] -------------------------------------------------------------------------

@@ -6,6 +6,7 @@ internal import Synchronization
 internal import System
 internal import Tagged
 internal import Testing
+internal import TestingSupport
 internal import TestSupport
 @testable internal import WindowServer
 
