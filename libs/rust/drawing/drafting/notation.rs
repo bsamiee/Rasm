@@ -172,8 +172,8 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> String {
                             lead,
                         ) {
                             (Some((top, bottom)), Visibility::Hidden) if whole.is_zero() => write!(formatter, "{top}/{bottom}"),
-                            (Some((top, bottom)), _) => write!(formatter, "{whole} {top}/{bottom}"),
-                            (None, _) => write!(formatter, "{whole}"),
+                            (Some((top, bottom)), Visibility::Visible | Visibility::Hidden) => write!(formatter, "{whole} {top}/{bottom}"),
+                            (None, Visibility::Visible | Visibility::Hidden) => write!(formatter, "{whole}"),
                         }
                     }
                     Inches::Decimal(digits) => write!(formatter, "{}", written(&digits, magnitude)),
@@ -187,7 +187,7 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> String {
                     match (feet, count.is_zero()) {
                         (None, _) | (Some(Zeros { feet: Visibility::Hidden, .. }), true) => format!("{mark}{}\"", shown(magnitude, Visibility::Hidden)),
                         (Some(Zeros { inches: Visibility::Hidden, .. }), _) if rest.is_zero() => format!("{mark}{count}'"),
-                        (Some(_), _) => format!("{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
+                        (Some(Zeros { feet: Visibility::Visible, .. }), _) | (Some(Zeros { feet: Visibility::Hidden, .. }), false) => format!("{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
                     }
                 },
             )
