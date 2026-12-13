@@ -8,6 +8,8 @@
 - Permissions grant and enforce nothing, Blender listing title-cased keys without reasons and showing no permission an upgrade adds
 - `blender_version_max` excludes its own version
 - `license` entries take `SPDX:<identifier>`, validation passing a missing prefix and unknown identifiers
+- `type` takes `add-on`, `asset-library`, or `theme`, and `asset-library` requires `[asset_library] remote_url` with an optional `[asset_library.auth]` holding `required` and `auth_method = "TOKEN"`
+- `[permissions]` keys follow `type`: `add-on` takes `files`, `network`, `clipboard`, `camera`, and `microphone`, `asset-library` takes `scripts`, and `theme` takes none
 
 ## [02]-[WHEELS]
 
@@ -27,7 +29,16 @@ Wheels of enabled extensions alone install into one shared `<extensions>/.local/
 - `py3` and `cp3` tags match every 3.x, `cpXY` X.Y alone, and `abi3` X.Y onward, extensions with no matching wheel marked incompatible
 - Wheels for macOS match by architecture or `universal2`, whatever OS version their tag names
 
-## [03]-[SUBPACKAGES]
+## [03]-[BUILD]
+
+`extension build` reads the manifest's `[build]` table and the `--split-platforms` flag:
+- `[build] paths_exclude_pattern` replaces the defaults (`__pycache__/`, `.*`, `/*.zip`, `*.blend[1-9]`), and declaring it beside `paths` fails
+- `--split-platforms` writes one archive per `platforms` entry, and one archive when the manifest declares none
+- Each split archive keeps the wheels whose filename platform tag maps to its platform: `any` matches every platform, `universal2` both macOS architectures, and `manylinux_*` and `musllinux_*` Linux by machine, Python and ABI tags taking no part
+- Each split archive's manifest gains a `[build.generated]` table holding its `platforms` and `wheels`, and a source manifest holding that table fails the build
+- Extensions bundling no wheel build identical archives for every platform, so they declare no `platforms`
+
+## [04]-[SUBPACKAGES]
 
 Extensions import as `bl_ext.<repo>.<id>`, and no extension folder joins `sys.path`:
 - Package modules import siblings and vendored packages relatively (`from .vendor import item`)

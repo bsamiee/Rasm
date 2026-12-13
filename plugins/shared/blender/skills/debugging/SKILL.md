@@ -40,7 +40,7 @@ MACOSX_DEPLOYMENT_TARGET=${ sw_vers -productVersion;} uv pip install \
     --target <scripts>/modules --python-version 3.<minor> --python-platform aarch64-apple-darwin debugpy
 ```
 
-- Check for `debugpy/_vendored/pydevd/_pydevd_bundle/pydevd_cython.*.so` under `<scripts>/modules` to confirm a native wheel
+- `--python-platform aarch64-apple-darwin` with `--python-version 3.<minor>` installs the debugpy wheel holding native `pydevd_cython`
 - `<temp>` is the launching shell's `TMPDIR`, `getconf DARWIN_USER_TEMP_DIR` for a GUI the Dock opened, and `/tmp` when that folder is missing
 
 Running Blender opens its endpoint on a signal:

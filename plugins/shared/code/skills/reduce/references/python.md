@@ -16,7 +16,7 @@ Python targets hold `.py` and `.pyi` files under each uv root `git ls-files '*uv
 |  [08]   | Blender output      | `blender:nodes`, `blender:render`                      | `NodeTree`, `RenderSettings`, compositor        |
 |  [09]   | Tests               | `code:test`                                            | Test suite, no Python testing skill             |
 
-`python:coding` states anyio forms in its concurrency reference and numpy forms in its numerics reference, both read whole with it. Members take forms their `pyproject.toml` `requires-python` lowest bound accepts, and code Blender runs takes forms its bundled interpreter accepts.
+`python:coding` states anyio forms in its concurrency reference and numpy forms in its numerics reference, both read whole with it. Members take forms the lowest bound of their own `requires-python` accepts, else their uv workspace root's, and code Blender runs takes forms its bundled interpreter accepts.
 
 ## [02]-[SOURCES]
 
@@ -48,7 +48,7 @@ git ls-files '*uv.lock' && yq -p toml -oy '."dependency-groups"' <uv-root>/pypro
 
 Reads hold by root:
 - Interpreter: `<python>` reads release its root installs, as `uv pip list` reads the environment `VIRTUAL_ENV` names
-- Installs: `[tool.uv]` `default-groups = "all"` installs every dependency group, and step 3's command reads any root package with no install
+- Installs: environments hold the groups `[tool.uv] default-groups` names, so packages of other groups read after `uv sync --locked --all-groups`, or `--group <name>` for one
 - Imports: inventories import each module, and modules missing optional dependencies print their error in inventory and stay unread
 - Members: `<python> -m inspect` reads class members (`expression.core.option:Some.map`), as a union (`Option`) holds no members
 - Blender: modules importing `bpy` load inside Blender alone, read through step 9 and `bpy-stubs`, `rna_enums` literals included
