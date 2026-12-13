@@ -1,9 +1,8 @@
 {
-    "extends": "../../../tsconfig.base.json",
     "compilerOptions": {
-        "noEmit": true,
-        "types": ["node"]
+        "composite": true
     },
+    "files": [],
     "references": [
         {
             "path": "../../../libs/typescript/messaging/webhooks"
@@ -15,7 +14,16 @@
             "path": "../../../libs/typescript/observability/telemetry"
         },
         {
+            "path": "../../../libs/typescript/data/database"
+        },
+        {
             "path": "../../../libs/typescript/developer/vite"
+        },
+        {
+            "path": "./tsconfig.node.json"
+        },
+        {
+            "path": "./tsconfig.worker.json"
         }
     ]
 }
