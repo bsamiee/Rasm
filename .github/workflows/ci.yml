@@ -47,7 +47,7 @@ jobs:
                       env: ci-lint
                       timeout: 10
                       deps: [ast-grep]
-                      hk: [ast-grep, check-symlinks, editorconfig-checker, file-names, lib-folders, typescript-paths, hk, jactionlint, jactionlint-config, oxfmt, pkl-format, ryl, shellcheck, shfmt, tombi, tombi-format]
+                      hk: [ast-grep, check-symlinks, editorconfig-checker, file-names, lib-folders, typescript-paths, hk, jactionlint, oxfmt, pkl-format, ryl, shellcheck, shfmt, tombi, tombi-format]
                     - name: Java · Linux
                       runner: ubuntu-26.04
                       env: ci-java
@@ -61,12 +61,12 @@ jobs:
                       projects:
                           {
                               targets: [build, check, test],
-                              root: [check--typescript, check--jscpd],
+                              root: [check--typescript],
                               require: { technologies: [typescript, vite, vitest, chrome, uxp, pulumi, docker, cloudflare, npm] },
                               reject: { technologies: [rust, python, blender, dotnet, cpp, unreal, playwright, webdriverio, webdriver], root: [tests/products/developer/nx/dotnet, tests/products/developer/nx/cpp, tests/products/developer/nx/python, tests/products/developer/nx/rust] },
                           }
                       checks: true
-                      hk: [stylelint, stylelint-config]
+                      hk: [stylelint]
                     - name: Python · Linux
                       runner: ubuntu-26.04
                       env: ci-python
@@ -162,7 +162,7 @@ jobs:
             id-token: write # authenticates with the Nix binary cache
         env:
             NX_PLAN: ${{ toJSON(matrix.projects) }}
-            CMAKE_FAMILY: ${{ case(matrix.presets == true, format('family-{0}', matrix.cmake), '') }}
+            CMAKE_FAMILY: ${{ case(matrix.presets == true, matrix.cmake, '') }}
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: ${{ matrix.dotnet == true }}
             NX_SWIFT_REQUIRE_PROJECT_GRAPH: ${{ matrix.env == 'ci-apple' }}
             NX_BATCH_MODE: ${{ matrix.batch }}
@@ -255,8 +255,11 @@ jobs:
             - name: Configure native project graph
               if: ${{ matrix.cmake != '' }}
               env:
-                  PRESET: ${{ env.CMAKE_FAMILY || matrix.cmake }}
-              run: NX_PROFILE="${NX_TRACE:+${NX_TRACE}-configure.json}" pnpm exec nx run-many --targets=configure --configuration="${PRESET}"
+                  CMAKE_CONFIGURATION: ${{ matrix.cmake }}
+              run: |-
+                  presets="${CMAKE_CONFIGURATION}"
+                  [ -z "${CMAKE_FAMILY}" ] || presets="$(pnpm exec nx graph --file=stdout | jq -r -L .github 'include "ci"; family_presets($ENV.CMAKE_FAMILY)')"
+                  for preset in ${presets}; do NX_PROFILE="${NX_TRACE:+${NX_TRACE}-configure-${preset}.json}" pnpm exec nx run-many --targets=configure --configuration="${preset}"; done
             - &projects
               id: projects
               name: Select lane tasks from Nx

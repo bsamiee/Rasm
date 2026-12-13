@@ -1,4 +1,4 @@
-// pkl-lsp reads package URLs. upgrade--nix moves both imports to the hk release of the flake.
+// pkl-lsp reads package URLs. rasm:upgrade moves both imports to the hk release of the flake.
 amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
 
 import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
@@ -48,24 +48,6 @@ steps {
     diagnostic_format = "gcc"
   }
   ["check-symlinks"] = Builtins.check_symlinks
-  local function everyFile(step: String): Step = new Step {
-    depends = step
-    check = new CommandSpec {
-      command = new Command { argv = List("hk", "check", "--all", "--step", step) }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command { argv = List("hk", "fix", "--all", "--step", step) }
-      effect = "write"
-    }
-  }
-  local function everyFileCheck(step: String): Step = new Step {
-    depends = step
-    check = new CommandSpec {
-      command = new Command { argv = List("hk", "check", "--all", "--step", step) }
-      effect = "read"
-    }
-  }
   local clangFormatConfig = "**/{.clang-format,_clang-format}"
   ["clang-format"] = new RecheckStep {
     glob = "**/*.{\(nativeExtensions)}"
@@ -232,19 +214,30 @@ steps {
     fix { command { argv = formatter + List("--replace", "{{files}}") } }
   }
   ["hk"] = Builtins.hk_validate
-  ["jactionlint-config"] = (everyFile("jactionlint")) { glob = ".github/jactionlint.yaml" }
-  ["jactionlint"] = (Builtins.jactionlint) {
+  ["jactionlint"] = new RecheckStep {
+    glob = Builtins.jactionlint.glob
+    recheck_on = List(".github/jactionlint.yaml")
+    batch = true
     local jactionlint = List("jactionlint", "--strict-exit")
-    check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
-    check_diff {
-      command {
+    check = new CommandSpec {
+      command = new Command { argv = jactionlint + List("--format", "gcc", "{{files}}") }
+      effect = "read"
+    }
+    check_diff = new CommandSpec {
+      command = new Command {
         argv =
           List("hk", "util", "sarif-diff", "--")
             + jactionlint
             + List("--format", "sarif", "{{files}}")
       }
+      effect = "read"
     }
-    fix { command { argv = jactionlint + List("--fix", "{{files}}") } }
+    fix = new CommandSpec {
+      command = new Command { argv = jactionlint + List("--fix", "{{files}}") }
+      effect = "write"
+    }
+    diagnostic_format = "gcc"
+    tests = Builtins.jactionlint.tests
   }
   local ghidraClasspath =
     "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv allow)}/Ghidra\" | paste -sd: -)"
@@ -289,15 +282,21 @@ steps {
     nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
   local swift =
     nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
-  ["oxlint"] = (Builtins.ox_lint) {
+  ["oxlint"] = new RecheckStep {
+    glob = Builtins.ox_lint.glob
+    recheck_on = List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts")
     local oxlint = List("oxlint", "--config", typescript.oxlintConfig, "--format", "unix")
-    check { command { argv = oxlint + List("{{files}}") } }
-    fix { command { argv = oxlint + List("--fix", "{{files}}") } }
+    check = new CommandSpec {
+      command = new Command { argv = oxlint + List("{{files}}") }
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = new Command { argv = oxlint + List("--fix", "{{files}}") }
+      effect = "write"
+    }
     output_summary = "combined"
     diagnostic_format = "gcc"
-  }
-  ["oxlint-config"] = (everyFileCheck("oxlint")) {
-    glob = List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts")
+    tests = Builtins.ox_lint.tests
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
   ["prose"] {
@@ -346,7 +345,9 @@ steps {
   }
   ["shellcheck"] = (Builtins.shellcheck)
   ["shfmt"] = (Builtins.shfmt) { depends = "shellcheck" }
-  ["stylelint"] = (Builtins.stylelint) {
+  ["stylelint"] = new RecheckStep {
+    glob = Builtins.stylelint.glob
+    recheck_on = List(typescript.stylelintConfig, "products/developer/stylelint/**/*.ts")
     local stylelint =
       List(
         "stylelint",
@@ -358,12 +359,16 @@ steps {
         "0",
       )
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check { command { argv = stylelint + List("{{files}}") } }
-    fix { command { argv = stylelint + List("--fix", "{{files}}") } }
+    check = new CommandSpec {
+      command = new Command { argv = stylelint + List("{{files}}") }
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = new Command { argv = stylelint + List("--fix", "{{files}}") }
+      effect = "write"
+    }
     diagnostic_format = "gcc"
-  }
-  ["stylelint-config"] = (everyFileCheck("stylelint")) {
-    glob = List(typescript.stylelintConfig, "products/developer/stylelint/**/*.ts")
+    tests = Builtins.stylelint.tests
   }
   ["tombi"] = (Builtins.tombi) {
     check {

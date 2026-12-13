@@ -12,10 +12,14 @@ def qualified($lane):
     ($lane.require + {platforms: [platform, (select($lane.native | not) | null)]} + (($ENV.ENGINE | values | {engines: [.]}) // {})) as $require
     | all($lane.reject // {} | to_entries[]; matches | not) and (any($lane.accept // {} | to_entries[]; matches) or all($require | to_entries[]; matches));
 
+def family($family): .metadata.lineage | with_entries(select(.value | index($family)));
+
+def family_presets($family): [.graph.nodes[].data.targets.configure | objects | family($family) | keys[]] | unique[];
+
 def lane_tasks($nodes; $family; $targets; $configuration):
     "\($cpp::cpp[0].name):cmake" as $cmake
     | (reduce (select($family != "") | $nodes[].data.targets.configure | select(.executor == $cmake)) as $configure ({};
-        .[$configure.options.tree | tostring] = ($configure | INDEX(.configurations[$family].presets[]?; .configure)))) as $trees
+        .[$configure.options.tree | tostring] = ($configure | family($family)))) as $trees
     | .[] | .name as $name
     | $targets[] as $target | .targets[$target] | values
     | (select(.executor != $cmake) | {$name, $target, $configuration}),

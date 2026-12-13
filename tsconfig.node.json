@@ -3,7 +3,7 @@
     "compilerOptions": {
         "noEmit": true,
         "types": ["node"],
-        "tsBuildInfoFile": ".cache/tsconfig.node.tsbuildinfo"
+        "tsBuildInfoFile": ".cache/tsc/tsconfig.node.tsbuildinfo"
     },
     "include": ["vitest.config.ts", ".config/knip.config.ts", ".config/oxlint.config.ts", ".config/stylelint.config.ts", ".github/release.ts", "plugins/shared/*/skills/*/scripts/*.ts", "tests/products/ai/derang/fixtures/javascript/*.ts"],
     "references": [

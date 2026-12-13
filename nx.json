@@ -164,7 +164,7 @@
         "upgrade": [
             {
                 "filter": { "projects": ["rasm"] },
-                "dependsOn": ["...", { "projects": "*", "target": "upgrade--*", "params": "forward" }]
+                "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }]
             }
         ],
         "{test,install}": [
