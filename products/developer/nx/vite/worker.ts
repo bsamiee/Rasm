@@ -72,11 +72,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outDir, workspaceRoot }: { 
                 (hook) =>
                     Effect.sync(() => {
                         hook.deregister();
-                        if (previous === undefined) {
-                            Reflect.deleteProperty(env, 'NODE_ENV');
-                            return;
-                        }
-                        Reflect.set(env, 'NODE_ENV', previous);
+                        return previous === undefined ? Reflect.deleteProperty(env, 'NODE_ENV') : Reflect.set(env, 'NODE_ENV', previous);
                     }),
             );
             return yield* Effect.tryPromise({
