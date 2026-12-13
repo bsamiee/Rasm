@@ -12,13 +12,15 @@ namespace Rasm.Analyzers.Code;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrySiblingAnalyzer() : RasmAnalyzer(Descriptors.TrySibling) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        static IMethodSymbol? Sibling(IMethodSymbol method, string name) =>
-            method.ContainingType.GetMembers(name).OfType<IMethodSymbol>().Where(tried => tried.Arity == method.Arity && tried.IsStatic == method.IsStatic)
-                .Select(tried => tried.IsGenericMethod ? tried.Construct([.. method.TypeArguments]) : tried)
-                .FirstOrDefault(tried => tried is { ReturnType.SpecialType: SpecialType.System_Boolean } && tried.Parameters.Length == method.Parameters.Length + 1
-                    && tried.Parameters[method.Parameters.Length] is { RefKind: RefKind.Out } result && SymbolEqualityComparer.Default.Equals(result.Type, method.ReturnType)
-                    && method.Parameters.Zip(tried.Parameters, static (held, other) => other.RefKind is RefKind.None && SymbolEqualityComparer.Default.Equals(held.Type, other.Type)).All(static same => same));
-        return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.PropertyReference], (operation, analysis) =>
+        static IMethodSymbol? Sibling(IMethodSymbol method, string name) => (
+            from candidate in method.ContainingType.GetMembers(name).OfType<IMethodSymbol>()
+            where candidate.Arity == method.Arity && candidate.IsStatic == method.IsStatic && candidate.Parameters.Length == method.Parameters.Length + 1
+            let tried = candidate.IsGenericMethod ? candidate.Construct([.. method.TypeArguments]) : candidate
+            where tried is { ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: [.., { RefKind: RefKind.Out, Type: var result }] }
+                && SymbolEqualityComparer.Default.Equals(result, method.ReturnType)
+                && method.Parameters.Zip(tried.Parameters, static (held, other) => other.RefKind is RefKind.None && SymbolEqualityComparer.Default.Equals(held.Type, other.Type)).All(static same => same)
+            select tried).FirstOrDefault();
+        return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.PropertyReference], static (operation, analysis) =>
             (operation switch {
                 IInvocationOperation { TargetMethod: { ReturnsVoid: false, MethodKind: MethodKind.Ordinary } method } => Sibling(method.ReducedFrom ?? method, $"Try{method.Name}"),
                 IPropertyReferenceOperation { Property: { IsIndexer: true, GetMethod: { } getter } } read when !Written(read) => Sibling(getter, "TryGetValue"),
@@ -44,7 +46,7 @@ public sealed class EncodedHandoffAnalyzer() : RasmAnalyzer(Descriptors.EncodedH
 
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? stream = types.GetOrCreateTypeByMetadataName("System.IO.Stream");
+        INamedTypeSymbol? stream = types.Resolved(typeof(Stream));
         ImmutableArray<IMethodSymbol> encoders = [.. s_encoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))];
         ImmutableArray<IMethodSymbol> decoders = [.. s_decoders.SelectMany(row => Members(types.GetOrCreateTypeByMetadataName(row.Type), row.Member))
             .Where(method => method.MethodKind is not MethodKind.Constructor

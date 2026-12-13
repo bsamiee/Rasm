@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
@@ -766,5 +767,5 @@ internal static class Descriptors {
     // --- [LINKS]
 
     private static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
-        FormattableString.Invariant($"{typeof(Descriptors).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static data => data.Key is "Help").Value}{Path.GetFileName(file)}#L{line}");
+        $"{typeof(Descriptors).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static data => data.Key is "Help").Value}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
 }

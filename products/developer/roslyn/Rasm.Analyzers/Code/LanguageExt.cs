@@ -15,25 +15,25 @@ namespace Rasm.Analyzers.Code;
 public sealed class ResultLiftAnalyzer() : RasmAnalyzer(Descriptors.ResultLift) {
     private readonly record struct Lift(IOperation Operation, INamedTypeSymbol Target, IMethodSymbol Conversion, ExpressionSyntax Value, SyntaxNode Scope);
 
+
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
-        ImmutableArray<ISymbol> factories = Declared(
-            compilation,
-            "M:LanguageExt.Fin.Succ``1(``0)",
-            "M:LanguageExt.Fin.Fail``1(LanguageExt.Common.Error)",
-            "M:LanguageExt.Either.Right``2(``1)",
-            "M:LanguageExt.Either.Left``2(``0)",
-            "M:LanguageExt.Validation.Success``2(``1)",
-            "M:LanguageExt.Validation.Fail``2(``0)",
-            "M:LanguageExt.Try.Fail``1(LanguageExt.Common.Error)",
-            "M:LanguageExt.Prelude.FinSucc``1(``0)",
-            "M:LanguageExt.Prelude.FinFail``1(LanguageExt.Common.Error)",
-            "M:LanguageExt.Prelude.Right``1(``0)",
-            "M:LanguageExt.Prelude.Left``1(``0)",
-            "M:LanguageExt.Prelude.Pure``1(``0)",
-            "M:LanguageExt.Prelude.Fail``1(``0)",
-            "M:LanguageExt.Prelude.Success``2(``1)",
-            "M:LanguageExt.Prelude.Fail``2(``0)");
+        ImmutableArray<(INamedTypeSymbol? Owner, ImmutableArray<(string Name, int Arity)> Factories)> rows = [
+            (Module(package.Fin), [("Succ", 1), ("Fail", 1)]),
+            (Module(package.Either), [("Right", 2), ("Left", 2)]),
+            (Module(package.Validation), [("Success", 2), ("Fail", 2)]),
+            (Module(package.Try), [("Fail", 1)]),
+            (package.Prelude, [("FinSucc", 1), ("FinFail", 1), ("Right", 1), ("Left", 1), ("Pure", 1), ("Fail", 1), ("Success", 2), ("Fail", 2)]),
+        ];
+        ImmutableArray<IMethodSymbol> factories = [
+            .. from row in rows
+               let owner = row.Owner
+               from factory in row.Factories
+               from method in Members(owner, factory.Name)
+               where method is { IsStatic: true, Parameters: [{ Type: var lifted }] } && method.Arity == factory.Arity
+                   && (lifted is ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } || Same(lifted, package.Error))
+               select method,
+        ];
         ImmutableArray<INamedTypeSymbol> targets = [.. new[] { package.Fin, package.Either, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
         ImmutableArray<INamedTypeSymbol> cases = [.. targets.SelectMany(static target => target.GetTypeMembers().Where(nested => Derives(nested, target)))];
         Lift? Candidate(IOperation operation) =>
@@ -46,8 +46,8 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(Descriptors.ResultLift) 
                 && (operation.Parent is IConversionOperation { IsImplicit: true } converted ? converted.Type : operation.Type) is INamedTypeSymbol target
                 && Among(target, targets)
                 && Unlifted(operation.Syntax) is { } value
-                && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: { Length: 1 } sources } conversion }
-                && SymbolEqualityComparer.Default.Equals(sources[0].Type, parameter.Type)
+                && operation.SemanticModel?.ClassifyConversion(value, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { Parameters: [{ Type: var source }] } conversion }
+                && SymbolEqualityComparer.Default.Equals(source, parameter.Type)
                 && !Inferred(operation)
                 && Scope(operation.Syntax) is { } scope
                 ? new Lift(operation, target, conversion, value, scope)
@@ -58,13 +58,15 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(Descriptors.ResultLift) 
                     .Select(Candidate).OfType<Lift>()
                     .GroupBy(static candidate => candidate.Scope)
                 let lifts = scope.OrderByDescending(static lift => lift.Operation.Syntax.SpanStart).ThenBy(static lift => lift.Operation.Syntax.Span.Length).ToImmutableArray()
-                let calls = Calls(lifts[0].Operation.SemanticModel!.GetOperation(scope.Key, block.CancellationToken))
-                from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts.Length is 1 ? [] : lifts.Aggregate(ImmutableArray<Lift>.Empty,
+                let calls = Calls(lifts[0].Operation.SemanticModel?.GetOperation(scope.Key, block.CancellationToken))
+                from lift in Removable(scope.Key, calls, lifts, block.CancellationToken) ?? (lifts is [_] ? [] : lifts.Aggregate(ImmutableArray<Lift>.Empty,
                     (held, next) => Removable(scope.Key, calls, held.Add(next), block.CancellationToken) ?? held))
                 select Diagnostic.Create(Descriptors.ResultLift, lift.Operation.Syntax.GetLocation(), lift.Operation.Syntax, lift.Value, lift.Target.ToDisplayString(s_shown)))];
     }
 
     // --- [LIFTS]
+
+    private static INamedTypeSymbol? Module(INamedTypeSymbol? carrier) => carrier?.ContainingNamespace.GetTypeMembers(carrier.Name, 0).FirstOrDefault();
 
     private static ExpressionSyntax? Unlifted(SyntaxNode lift) =>
         lift switch {
@@ -99,17 +101,21 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(Descriptors.ResultLift) 
                 : null;
 
     private static ImmutableArray<Lift>? Removable(SyntaxNode scope, ImmutableArray<(SyntaxNode Site, ISymbol? Symbol)> calls, ImmutableArray<Lift> removed, CancellationToken token) =>
-        (Model: removed[0].Operation.SemanticModel!, Marked: removed.ToImmutableDictionary(static lift => lift.Operation.Syntax, static _ => new SyntaxAnnotation()), Outer: new SyntaxAnnotation()) is var held
-        && scope.ReplaceNodes(held.Marked.Keys, (site, rewritten) => SyntaxFactory.ParenthesizedExpression(Unlifted(rewritten)!.WithoutTrivia()).WithTriviaFrom(rewritten).WithAdditionalAnnotations(held.Marked[site]))
+        removed is [{ Operation.SemanticModel: { } model }, ..]
+        && (Marked: removed.ToImmutableDictionary(static lift => lift.Operation.Syntax, static _ => new SyntaxAnnotation()), Outer: new SyntaxAnnotation()) is var held
+        && scope.ReplaceNodes(held.Marked.Keys, (site, rewritten) => (Unlifted(rewritten) is { } value
+                ? SyntaxFactory.ParenthesizedExpression(value.WithoutTrivia()).WithTriviaFrom(rewritten)
+                : rewritten).WithAdditionalAnnotations(held.Marked[site]))
             .WithAdditionalAnnotations(held.Outer) switch {
-                StatementSyntax statement when held.Model.TryGetSpeculativeSemanticModel(scope.SpanStart, statement, out SemanticModel? bound) => bound,
-                ArrowExpressionClauseSyntax arrow when held.Model.TryGetSpeculativeSemanticModel(scope.SpanStart, arrow, out SemanticModel? bound) => bound,
-                EqualsValueClauseSyntax initializer when held.Model.TryGetSpeculativeSemanticModel(scope.SpanStart, initializer, out SemanticModel? bound) => bound,
+                StatementSyntax statement when model.TryGetSpeculativeSemanticModel(scope.SpanStart, statement, out SemanticModel? bound) => bound,
+                ArrowExpressionClauseSyntax arrow when model.TryGetSpeculativeSemanticModel(scope.SpanStart, arrow, out SemanticModel? bound) => bound,
+                EqualsValueClauseSyntax initializer when model.TryGetSpeculativeSemanticModel(scope.SpanStart, initializer, out SemanticModel? bound) => bound,
                 _ => null,
             } is { } speculative
         && speculative.SyntaxTree.GetRoot(token).GetAnnotatedNodes(held.Outer).First() is var rebound
-        && removed.Select(lift => (Lift: lift, Site: (ExpressionSyntax)rebound.GetAnnotatedNodes(held.Marked[lift.Operation.Syntax]).First()))
-            .All(site => speculative.GetConversion(site.Site, token) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: var conversion }
+        && removed.Select(lift => (Lift: lift, Site: rebound.GetAnnotatedNodes(held.Marked[lift.Operation.Syntax]).OfType<ExpressionSyntax>().FirstOrDefault()))
+            .All(site => site.Site is not null
+                && speculative.GetConversion(site.Site, token) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: var conversion }
                 && SymbolEqualityComparer.Default.Equals(conversion, site.Lift.Conversion)
                 && SymbolEqualityComparer.Default.Equals(speculative.GetTypeInfo(site.Site, token).ConvertedType, site.Lift.Target))
         && calls.Where(call => !held.Marked.ContainsKey(call.Site)).Select(static call => call.Symbol).SequenceEqual(
@@ -118,24 +124,22 @@ public sealed class ResultLiftAnalyzer() : RasmAnalyzer(Descriptors.ResultLift) 
             : null;
 
     private static ImmutableArray<(SyntaxNode Site, ISymbol? Symbol)> Calls(IOperation? scope) =>
-        scope is null ? [] : [.. scope.DescendantsAndSelf().Select(static (SyntaxNode? Site, ISymbol? Symbol) (operation) => operation switch {
-            IInvocationOperation { Syntax: InvocationExpressionSyntax site } call => (site, call.TargetMethod),
-            IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax site } made => (site, made.Constructor),
-            _ => (null, null),
-        }).Where(static call => call.Site is not null).Select(static call => (call.Site!, call.Symbol))];
+        scope is null ? [] : [.. scope.DescendantsAndSelf().SelectMany<IOperation, (SyntaxNode Site, ISymbol? Symbol)>(static operation => operation switch {
+            IInvocationOperation { Syntax: InvocationExpressionSyntax site } call => [(site, call.TargetMethod)],
+            IObjectCreationOperation { Syntax: BaseObjectCreationExpressionSyntax site } made => [(site, made.Constructor)],
+            _ => [],
+        })];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ErrorTypeTestAnalyzer() : RasmAnalyzer(Descriptors.ErrorTypeTest) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
-        ImmutableArray<ISymbol> leaves = Declared(
-            compilation,
-            "P:LanguageExt.Common.Error.Head",
-            "M:LanguageExt.Common.Error.AsIterable",
-            "M:LanguageExt.Common.Error.FoldM``2(System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
-            "M:LanguageExt.Common.Error.ForAllM``2(System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
-            "P:LanguageExt.Common.ManyErrors.Errors");
+        ImmutableArray<ISymbol> leaves = [
+            .. package.Error?.GetMembers("Head").OfType<IPropertySymbol>() ?? [],
+            .. Members(package.Error, "AsIterable", "FoldM", "ForAllM"),
+            .. package.ManyErrors?.GetMembers("Errors").OfType<IPropertySymbol>() ?? [],
+        ];
         ISymbol? runtime = compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(GetType)).FirstOrDefault();
         bool Typed(IOperation value) => Same(value.Type, package.Error);
         bool Many(ITypeSymbol? type) => Bases(type).Any(held => Same(held, package.ManyErrors));
@@ -187,28 +191,28 @@ public sealed class ValidationRoundTripAnalyzer() : RasmAnalyzer(Descriptors.Val
         IOperation? Source(IOperation operation, INamedTypeSymbol? from, INamedTypeSymbol? to) =>
             operation is IInvocationOperation call && Same(call.TargetMethod.ContainingAssembly, package.Fin?.ContainingAssembly) && Parameterless(call)
             && Receiver(call) is { } held && Same(held.Type, from) && Same(call.Type, to) ? Stripped(held) : null;
-        ImmutableArray<IOperation>? Hops(IOperation operand, ImmutableArray<IOperation>? walked) =>
+        ImmutableArray<IInvocationOperation>? Hops(IOperation operand, ImmutableArray<IInvocationOperation>? walked) =>
             (Stripped(operand), walked) switch {
                 (_, null) => null,
-                (var held, { } hops) when Source(held, package.Fin, package.Validation) is not null => hops.Add(held),
+                (IInvocationOperation held, { } hops) when Source(held, package.Fin, package.Validation) is not null => hops.Add(held),
                 (var held, { } hops) => Source(held, package.Kind, package.Validation) switch {
                     IInvocationOperation lifted when Among(lifted.TargetMethod, applies) && Receiver(lifted) is { } tupled && Stripped(tupled) is ITupleOperation tuple =>
                         tuple.Elements.Aggregate(walked, (prior, element) => Hops(element, prior)),
                     IInvocationOperation lifted when Among(lifted.TargetMethod, traversals)
-                        && lifted.Arguments.FirstOrDefault(static argument => argument.Parameter!.Type.TypeKind is TypeKind.Delegate)?.Value is { } mapped
+                        && lifted.Arguments.FirstOrDefault(static argument => argument.Parameter is { Type.TypeKind: TypeKind.Delegate })?.Value is { } mapped
                         && Lambda(mapped) is { } function && Sole(function.Body) is { } returned => Hops(returned, hops),
                     _ => null,
                 },
             };
         return package is { Fin: null } or { Validation: null } or { Kind: null } ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (exit, _) =>
-            Source(exit, package.Validation, package.Fin) is { } inner && Hops(inner, ImmutableArray<IOperation>.Empty) is { IsEmpty: false } hops
+            Source(exit, package.Validation, package.Fin) is { } inner && Hops(inner, ImmutableArray<IInvocationOperation>.Empty) is { IsEmpty: false } hops
             && (Source(inner, package.Kind, package.Validation) ?? inner) is IInvocationOperation named
                 ? [Diagnostic.Create(
                     Descriptors.ValidationRoundTrip,
                     Named(exit),
                     [.. hops.Select(static hop => hop.Syntax.GetLocation()), exit.Syntax.GetLocation()],
                     named.TargetMethod.Name,
-                    ((IInvocationOperation)hops[0]).TargetMethod.Name,
+                    hops[0].TargetMethod.Name,
                     exit.TargetMethod.Name)]
                 : [])];
     }
@@ -248,21 +252,20 @@ public sealed class RedundantNarrowingAnalyzer() : RasmAnalyzer(Descriptors.Redu
 public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(Descriptors.OptionHandlerPassed, Descriptors.OptionHandlerNullable) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
-        ISymbol? identity = Declared(compilation, "M:LanguageExt.Prelude.identity``1(``0)").FirstOrDefault();
-        ISymbol? matched = Declared(compilation, "P:LanguageExt.Option`1.Case").FirstOrDefault();
-        ISymbol? some = Declared(compilation, "P:LanguageExt.Option`1.IsSome").FirstOrDefault();
-        ISymbol? none = Declared(compilation, "P:LanguageExt.Option`1.IsNone").FirstOrDefault();
+        ImmutableArray<IMethodSymbol> identities = Members(package.Prelude, "identity");
+        IPropertySymbol? Exposing(string name) => package.Option?.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
+        (IPropertySymbol? matched, IPropertySymbol? some, IPropertySymbol? none) = (Exposing("Case"), Exposing("IsSome"), Exposing("IsNone"));
         IMethodSymbol? toNullable = Members(package.OptionExtensions, "ToNullable").SingleOrDefault();
-        IMethodSymbol? unsafeValue = Members(package.UnsafeValueAccessExtensions, "ValueUnsafe").FirstOrDefault(method => Same(method.Parameters[0].Type, package.Option));
+        IMethodSymbol? unsafeValue = Members(package.UnsafeValueAccessExtensions, "ValueUnsafe").FirstOrDefault(method => method.Parameters is [{ Type: var held }, ..] && Same(held, package.Option));
         ImmutableArray<IMethodSymbol> maps = Members(package.Option, "Map");
         ImmutableArray<INamedTypeSymbol> results = [.. new[] { package.Fin, package.Option, package.Either, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
         ImmutableArray<IMethodSymbol> matches = [.. results.SelectMany(static result => Members(result, "Match"))];
         ImmutableArray<IMethodSymbol> fallbacks = Members(package.Option, "IfNone");
         ITypeSymbol? Identity(IOperation value) =>
             Stripped(value) switch {
-                IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Symbol.Parameters: { Length: 1 } parameters } function }
-                    when Sole(function.Body) is IParameterReferenceOperation reference && Same(reference.Parameter, parameters[0]) => parameters[0].Type,
-                IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: { Parameters: { Length: 1 } parameters } method } } when Same(method, identity) => parameters[0].Type,
+                IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Symbol.Parameters: [var parameter] } function }
+                    when Sole(function.Body) is IParameterReferenceOperation reference && Same(reference.Parameter, parameter) => parameter.Type,
+                IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: { Parameters: [var parameter] } method } } when Among(method, identities) => parameter.Type,
                 _ => null,
             };
         static bool Empty(IOperation value) =>
@@ -273,8 +276,9 @@ public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(Descriptors.OptionHan
             };
         bool Nulled(ITypeSymbol element, ITypeSymbol? produced) =>
             element.IsReferenceType ? SymbolEqualityComparer.Default.Equals(produced, element)
-            : produced is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable && SymbolEqualityComparer.Default.Equals(nullable.TypeArguments[0], element);
-        object[] Read(IOperation holder, ITypeSymbol element) => [holder.Syntax, $"{holder.Syntax}.{(element.IsReferenceType ? unsafeValue : toNullable)!.Name}()"];
+            : produced is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var underlying] } && SymbolEqualityComparer.Default.Equals(underlying, element);
+        object[]? Read(IOperation holder, ITypeSymbol element) =>
+            (element.IsReferenceType ? unsafeValue : toNullable) is { Name: var reading } ? [holder.Syntax, $"{holder.Syntax}.{reading}()"] : null;
         bool Held(IOperation? first, IOperation? second, CancellationToken token) =>
             (first, second) switch {
                 (IMemberReferenceOperation one, IMemberReferenceOperation other) when Same(one.Member, other.Member) && one switch {
@@ -304,35 +308,39 @@ public sealed class OptionHandlerAnalyzer() : RasmAnalyzer(Descriptors.OptionHan
             Receiver(call) is { } receiver && call.TargetMethod.ContainingType is { } owner && Among(owner, results)
             && call.Arguments.Where(argument => argument.Value != receiver).ToImmutableArray() is var handled && handled.FirstOrDefault(argument => Identity(argument.Value) is not null) is var kept
                 ? (Same(owner, package.Option), owner.TypeArguments[0], handled, kept, handled.FirstOrDefault(argument => argument != kept)) switch {
-                    (true, var element, { Length: 1 }, _, _) when Among(call.TargetMethod, fallbacks) && Empty(handled[0].Value) && Nulled(element, call.Type) => (Descriptors.OptionHandlerNullable, Read(receiver, element)),
-                    (true, var element, { Length: 2 }, not null, { } other) when Among(call.TargetMethod, matches) && Empty(other.Value) && Nulled(element, call.Type) => (Descriptors.OptionHandlerNullable, Read(receiver, element)),
-                    (true, _, { Length: 2 }, null, _) when Among(call.TargetMethod, matches)
+                    (true, var element, [var only], _, _) when Among(call.TargetMethod, fallbacks) && Empty(only.Value) && Nulled(element, call.Type) && Read(receiver, element) is { } read =>
+                        (Descriptors.OptionHandlerNullable, read),
+                    (true, var element, { Length: 2 }, not null, { } other) when Among(call.TargetMethod, matches) && Empty(other.Value) && Nulled(element, call.Type) && Read(receiver, element) is { } read =>
+                        (Descriptors.OptionHandlerNullable, read),
+                    (true, _, { Length: 2 }, null, _) when Among(call.TargetMethod, matches) && (maps, unsafeValue) is ([var map, ..], { Name: var reading })
                         && handled.FirstOrDefault(static argument => !Empty(argument.Value) && argument.Parameter?.Type is INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: 1 }) is { } mapped
                         && handled.Any(static argument => Empty(argument.Value))
                         && call.Type is { IsReferenceType: true } or INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } =>
-                        (Descriptors.OptionHandlerNullable, [receiver.Syntax, $"{receiver.Syntax}.{maps[0].Name}<{call.Type.ToDisplayString(s_shown)}>({mapped.Value.Syntax}).{unsafeValue!.Name}()"]),
-                    (_, _, { Length: 2 }, { Value: var value, Parameter: var parameter }, { } other) when Among(call.TargetMethod, matches) && SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
-                        && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters.Length: 1 } && !Same(member, call.TargetMethod)
-                            && Compatible(member.Parameters[0].Type, other.Parameter!.Type)
-                            && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is { Length: 1 } fits =>
-                        (Descriptors.OptionHandlerPassed, [call.TargetMethod.Name, parameter!.Name, $"{receiver.Syntax}.{fits[0].Name}({other.Value.Syntax})"]),
+                        (Descriptors.OptionHandlerNullable, [receiver.Syntax, $"{receiver.Syntax}.{map.Name}<{call.Type.ToDisplayString(s_shown)}>({mapped.Value.Syntax}).{reading}()"]),
+                    (_, _, { Length: 2 }, { Value: var value, Parameter.Name: var named }, { Parameter.Type: var accepted } other)
+                        when Among(call.TargetMethod, matches) && SymbolEqualityComparer.Default.Equals(Identity(value), call.Type)
+                        && owner.GetMembers().OfType<IMethodSymbol>().Where(member => member is { IsStatic: false, Parameters: [var taken] } && !Same(member, call.TargetMethod)
+                            && Compatible(taken.Type, accepted) && Compatible(member.ReturnType, call.Type)).ToImmutableArray() is [var fit] =>
+                        (Descriptors.OptionHandlerPassed, [call.TargetMethod.Name, named, $"{receiver.Syntax}.{fit.Name}({other.Value.Syntax})"]),
                     _ => null,
                 }
                 : null;
         return results.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.Conversion, OperationKind.Conditional], (operation, analysis) =>
             operation switch {
                 IInvocationOperation call when Handled(call) is { } handled => [Diagnostic.Create(handled.Rule, call.Syntax.GetLocation(), handled.Arguments)],
-                IInvocationOperation { TargetMethod.TypeArguments: { Length: 1 } elements } call when Same(call.TargetMethod, unsafeValue) && elements[0].IsValueType
-                    && elements[0].OriginalDefinition.SpecialType is not SpecialType.System_Nullable_T && Receiver(call) is { } holder =>
-                    [Diagnostic.Create(Descriptors.OptionHandlerNullable, call.Syntax.GetLocation(), Read(holder, elements[0]))],
-                IConversionOperation { IsImplicit: false, Type: { } target } cast when Stripped(cast.Operand) is IPropertyReferenceOperation { Instance: { } holder, Property.ContainingType: var owner } read
-                    && Same(read.Property, matched) && Nulled(owner.TypeArguments[0], target) =>
-                    [Diagnostic.Create(Descriptors.OptionHandlerNullable, cast.Syntax.GetLocation(), Read(holder, owner.TypeArguments[0]))],
-                IConditionalOperation { Condition: IPropertyReferenceOperation { Instance: { } tested, Property.ContainingType: var owner } test, WhenTrue: var present, WhenFalse: { } absent } conditional
-                    when ((Same(test.Property, some) && Unwraps(present, tested, analysis.CancellationToken) && Empty(absent))
+                IInvocationOperation { TargetMethod.TypeArguments: [{ IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T } element] } call
+                    when Same(call.TargetMethod, unsafeValue) && Receiver(call) is { } holder && Read(holder, element) is { } read =>
+                    [Diagnostic.Create(Descriptors.OptionHandlerNullable, call.Syntax.GetLocation(), read)],
+                IConversionOperation { IsImplicit: false, Type: { } target } cast
+                    when Stripped(cast.Operand) is IPropertyReferenceOperation { Instance: { } holder, Property.ContainingType.TypeArguments: [var element] } reference
+                    && Same(reference.Property, matched) && Nulled(element, target) && Read(holder, element) is { } read =>
+                    [Diagnostic.Create(Descriptors.OptionHandlerNullable, cast.Syntax.GetLocation(), read)],
+                IConditionalOperation { Condition: IPropertyReferenceOperation { Instance: { } tested, Property.ContainingType.TypeArguments: [var element] } test } conditional
+                    when conditional is { WhenTrue: var present, WhenFalse: { } absent }
+                        && ((Same(test.Property, some) && Unwraps(present, tested, analysis.CancellationToken) && Empty(absent))
                             || (Same(test.Property, none) && Unwraps(absent, tested, analysis.CancellationToken) && Empty(present)))
-                        && Nulled(owner.TypeArguments[0], conditional.Type) =>
-                    [Diagnostic.Create(Descriptors.OptionHandlerNullable, conditional.Syntax.GetLocation(), Read(tested, owner.TypeArguments[0]))],
+                        && Nulled(element, conditional.Type) && Read(tested, element) is { } read =>
+                    [Diagnostic.Create(Descriptors.OptionHandlerNullable, conditional.Syntax.GetLocation(), read)],
                 _ => [],
             })];
     }
@@ -345,7 +353,9 @@ public sealed class LiftedContinuationAnalyzer() : RasmAnalyzer(Descriptors.Lift
         (ImmutableArray<IMethodSymbol> lifts, ImmutableArray<IMethodSymbol> binds, ImmutableArray<IMethodSymbol> maps) = (Members(package.IOModule, "lift"), Members(package.IO, "Bind"), Members(package.IO, "Map"));
         ImmutableArray<IMethodSymbol> pures = [.. Members(package.IOModule, "pure"), .. Members(package.Prelude, "Pure")];
         ImmutableArray<IMethodSymbol> continuations = [.. binds, .. Members(package.IO, "SelectMany")];
-        ImmutableArray<ITypeSymbol> values = [.. lifts.Where(static lift => lift.Parameters is { Length: 1 } parameters && parameters[0].Type.TypeKind is not TypeKind.Delegate).Select(static lift => lift.Parameters[0].Type.OriginalDefinition)];
+        ImmutableArray<ITypeSymbol> values = [
+            .. lifts.SelectMany(static lift => lift.Parameters is [{ Type: { TypeKind: not TypeKind.Delegate } accepted }] ? [accepted.OriginalDefinition] : Enumerable.Empty<ITypeSymbol>()),
+        ];
         bool Valued(ITypeSymbol? type) => type is not null && values.Contains(type.OriginalDefinition, SymbolEqualityComparer.Default);
         static ITypeSymbol Produced(IInvocationOperation step) =>
             step.TargetMethod.OriginalDefinition.Parameters[0].Type switch {
@@ -374,7 +384,8 @@ public sealed class LiftedContinuationAnalyzer() : RasmAnalyzer(Descriptors.Lift
             && Consumer(outer) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation bind } && Among(bind.TargetMethod, continuations)
                 ? (outer, bind)
                 : null;
-        static string Rewritten(IInvocationOperation step, ExpressionSyntax lifted) => FormattableString.Invariant($"{((InvocationExpressionSyntax)step.Syntax).Expression}({lifted})");
+        static string? Rewritten(IInvocationOperation step, ExpressionSyntax lifted) =>
+            step.Syntax is InvocationExpressionSyntax { Expression: var callee } ? FormattableString.Invariant($"{callee}({lifted})") : null;
         (string Text, ImmutableDictionary<string, string?> Properties, Location Location)? Written(
             IInvocationOperation step, IOperation body, ExpressionSyntax syntax, IAnonymousFunctionOperation outer, IInvocationOperation bind, CancellationToken token) =>
             (Produced: Produced(step), Shown: syntax.ToString(), Projected: !body.DescendantsAndSelf().Any(static operation => operation is IInvocationOperation or IDynamicInvocationOperation
@@ -394,11 +405,11 @@ public sealed class LiftedContinuationAnalyzer() : RasmAnalyzer(Descriptors.Lift
                     (_, _, { Inferred: true } map, _) =>
                         ($"{maps[0].Name}({map.Continuation.ToString().Substring(0, map.Lifted.SpanStart - map.Continuation.SpanStart)}{held.Shown})",
                             ImmutableDictionary<string, string?>.Empty.Add(nameof(IMethodSymbol), maps[0].Name), Named(bind)),
-                    (_, _, { } map, _) when map.Bound.ToMinimalDisplayString(step.SemanticModel!, step.Syntax.SpanStart) is var type =>
+                    (_, _, { } map, _) when step.SemanticModel is { } model && map.Bound.ToMinimalDisplayString(model, step.Syntax.SpanStart) is var type =>
                         ($"{maps[0].Name}<{type}>({map.Continuation.ToString().Substring(0, map.Lifted.SpanStart - map.Continuation.SpanStart)}{held.Shown})",
                             ImmutableDictionary<string, string?>.Empty.Add(nameof(IMethodSymbol), maps[0].Name).Add(nameof(ITypeSymbol), type), Named(bind)),
-                    (INamedTypeSymbol, _, _, _) when Valued(held.Produced) && !Held(Receiver(bind), token) =>
-                        (Rewritten(step, syntax), ImmutableDictionary<string, string?>.Empty, step.Syntax.GetLocation()),
+                    (INamedTypeSymbol, _, _, _) when Valued(held.Produced) && !Held(Receiver(bind), token) && Rewritten(step, syntax) is { } rewritten =>
+                        (rewritten, ImmutableDictionary<string, string?>.Empty, step.Syntax.GetLocation()),
                     _ => null,
                 }
                 : null;
@@ -406,8 +417,9 @@ public sealed class LiftedContinuationAnalyzer() : RasmAnalyzer(Descriptors.Lift
             (Lifted(step), Continued(step)) switch {
                 ({ } lifted, { } continued) when Written(step, lifted.Body, lifted.Syntax, continued.Outer, continued.Bind, analysis.CancellationToken) is { } written =>
                     [Diagnostic.Create(Descriptors.LiftedContinuation, written.Location, written.Properties, continued.Bind.TargetMethod.Name, step.Syntax, written.Text)],
-                ({ Thunked: true } lifted, _) when Variable(lifted.Body) is { } evaluated && Produced(step) is INamedTypeSymbol produced && Valued(produced) =>
-                    [Diagnostic.Create(Descriptors.LiftedContinuation, step.Syntax.GetLocation(), evaluated.Name, step.Syntax, Rewritten(step, lifted.Syntax))],
+                ({ Thunked: true } lifted, _) when Variable(lifted.Body) is { } evaluated && Produced(step) is INamedTypeSymbol produced && Valued(produced)
+                    && Rewritten(step, lifted.Syntax) is { } rewritten =>
+                    [Diagnostic.Create(Descriptors.LiftedContinuation, step.Syntax.GetLocation(), evaluated.Name, step.Syntax, rewritten)],
                 _ => [],
             })];
     }
@@ -475,12 +487,12 @@ public sealed class AtomUnderLockAnalyzer() : RasmAnalyzer(Descriptors.AtomUnder
         INamedTypeSymbol? gate = types.GetOrCreateTypeByMetadataName("System.Threading.Lock");
         ImmutableArray<IMethodSymbol> scopes = Members(gate, "EnterScope");
         ImmutableArray<IMethodSymbol> releases = [
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Threading.Monitor"), "Exit"),
+            .. Members(types.Resolved(typeof(Monitor)), nameof(Monitor.Exit)),
             .. Members(gate, "Exit"),
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Threading.SemaphoreSlim"), "Release"),
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Threading.Semaphore"), "Release"),
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Threading.Mutex"), "ReleaseMutex"),
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Threading.ReaderWriterLockSlim"), "ExitWriteLock", "ExitReadLock", "ExitUpgradeableReadLock"),
+            .. Members(types.Resolved(typeof(SemaphoreSlim)), nameof(SemaphoreSlim.Release)),
+            .. Members(types.Resolved(typeof(Semaphore)), nameof(Semaphore.Release)),
+            .. Members(types.Resolved(typeof(Mutex)), nameof(Mutex.ReleaseMutex)),
+            .. Members(types.Resolved(typeof(ReaderWriterLockSlim)), nameof(ReaderWriterLockSlim.ExitWriteLock), nameof(ReaderWriterLockSlim.ExitReadLock), nameof(ReaderWriterLockSlim.ExitUpgradeableReadLock)),
         ];
         bool Scoped(IOperation operation) => operation.DescendantsAndSelf().OfType<IInvocationOperation>().Any(call => Among(call.TargetMethod, scopes));
         bool Locked(IOperation region, IOperation call) =>
@@ -494,7 +506,7 @@ public sealed class AtomUnderLockAnalyzer() : RasmAnalyzer(Descriptors.AtomUnder
         return LanguageExtTypes.For(compilation).Atoms.IsEmpty ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
             mutations.Mutated(call) is not null
             && Chain(call.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).FirstOrDefault(region => Locked(region, call)) is { } region
-                ? [Diagnostic.Create(Descriptors.AtomUnderLock, call.Syntax.GetLocation(), new[] { region.Syntax.GetLocation() }, call.Syntax)]
+                ? [Diagnostic.Create(Descriptors.AtomUnderLock, call.Syntax.GetLocation(), [region.Syntax.GetLocation()], call.Syntax)]
                 : [])];
     }
 }
@@ -503,14 +515,18 @@ public sealed class AtomUnderLockAnalyzer() : RasmAnalyzer(Descriptors.AtomUnder
 public sealed class ErrorMessageMatchAnalyzer() : RasmAnalyzer(Descriptors.ErrorMessageMatch) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.GetOrCreateTypeByMetadataName("System.Exception"), LanguageExtTypes.For(compilation).Error }.OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), LanguageExtTypes.For(compilation).Error }.OfType<INamedTypeSymbol>()];
         INamedTypeSymbol text = compilation.GetSpecialType(SpecialType.System_String);
         ImmutableArray<IPropertySymbol> messages = [.. failures.SelectMany(static root => root.GetMembers(nameof(Exception.Message))).OfType<IPropertySymbol>()];
         ISymbol? rendered = compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(ToString)).FirstOrDefault();
-        ImmutableArray<IMethodSymbol> transforms = Members(text, "Trim", "TrimStart", "TrimEnd", "ToLower", "ToLowerInvariant", "ToUpper", "ToUpperInvariant", "Normalize", "Substring");
+        ImmutableArray<IMethodSymbol> transforms = Members(text,
+            nameof(string.Trim), nameof(string.TrimStart), nameof(string.TrimEnd), nameof(string.ToLower), nameof(string.ToLowerInvariant), nameof(string.ToUpper), nameof(string.ToUpperInvariant),
+            nameof(string.Normalize), nameof(string.Substring));
         ImmutableArray<IMethodSymbol> searches = [
-            .. Members(text, "Contains", "StartsWith", "EndsWith", "Equals", "IndexOf", "LastIndexOf", "IndexOfAny", "CompareTo", "Compare", "CompareOrdinal"),
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Text.RegularExpressions.Regex"), "IsMatch", "Match", "Matches"),
+            .. Members(text,
+                nameof(string.Contains), nameof(string.StartsWith), nameof(string.EndsWith), nameof(string.Equals), nameof(string.IndexOf), nameof(string.LastIndexOf), nameof(string.IndexOfAny),
+                nameof(string.CompareTo), nameof(string.Compare), nameof(string.CompareOrdinal)),
+            .. Members(types.Resolved(typeof(Regex)), nameof(Regex.IsMatch), nameof(Regex.Match), nameof(Regex.Matches)),
             .. Members(types.GetOrCreateTypeByMetadataName("System.MemoryExtensions"), "Contains", "StartsWith", "EndsWith", "Equals", "SequenceEqual", "IndexOf"),
         ];
         bool Failure(ITypeSymbol? type) => failures.Any(root => Derives(type, root));
@@ -535,7 +551,7 @@ public sealed class ErrorMessageMatchAnalyzer() : RasmAnalyzer(Descriptors.Error
                     (call.Instance is { } instance ? [instance] : Enumerable.Empty<IOperation>()).Concat(call.Arguments.Select(static argument => argument.Value))
                         .Select(held => Message(held, analysis.CancellationToken)).FirstOrDefault(static found => found is not null),
                 IIsPatternOperation { Pattern: var pattern, Value: var tested } when Textual(pattern) => Message(tested, analysis.CancellationToken),
-                ISwitchExpressionOperation { Value: var tested } switched when switched.Arms.Any(arm => Textual(arm.Pattern)) => Message(tested, analysis.CancellationToken),
+                ISwitchExpressionOperation { Value: var tested } switched when switched.Arms.Any(static arm => Textual(arm.Pattern)) => Message(tested, analysis.CancellationToken),
                 _ => null,
             }) is { } failure
                 ? [Diagnostic.Create(Descriptors.ErrorMessageMatch, operation.Syntax.GetLocation(), failure.Syntax)]
@@ -572,7 +588,7 @@ public sealed class FinInEffectAnalyzer() : RasmAnalyzer(Descriptors.FinInEffect
                     IFieldSymbol { IsImplicitlyDeclared: false } field => [(field.Type, field.Locations.FirstOrDefault())],
                     IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false } } parameter => [(parameter.Type, parameter.Locations.FirstOrDefault())],
                     _ => Enumerable.Empty<(ITypeSymbol Type, Location? At)>(),
-                }).Where(held => Doubled(held.Type)).Select(held => Diagnostic.Create(Descriptors.FinInEffect, held.At, held.Type.ToDisplayString(s_shown)))),
+                }).Where(held => Doubled(held.Type)).Select(static held => Diagnostic.Create(Descriptors.FinInEffect, held.At, held.Type.ToDisplayString(s_shown)))),
             new Rule.Operations<IOperation>([OperationKind.VariableDeclarator, OperationKind.Invocation], (operation, _) =>
                 operation switch {
                     IVariableDeclaratorOperation { Symbol.Type: var type } declarator when Doubled(type) => [Diagnostic.Create(Descriptors.FinInEffect, declarator.Syntax.GetLocation(), type.ToDisplayString(s_shown))],
@@ -589,10 +605,15 @@ public sealed class OptionalFailureFieldAnalyzer() : RasmAnalyzer(Descriptors.Op
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.GetOrCreateTypeByMetadataName("System.Exception"), package.Error }.OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> failures = [.. new[] { types.Resolved(typeof(Exception)), package.Error }.OfType<INamedTypeSymbol>()];
         INamedTypeSymbol? wire = types.GetOrCreateTypeByMetadataName("System.Text.Json.Serialization.JsonPropertyNameAttribute");
-        INamedTypeSymbol? equatable = types.GetOrCreateTypeByMetadataName("System.IEquatable`1");
-        static ITypeSymbol Held(ISymbol member) => member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type;
+        INamedTypeSymbol? equatable = types.Resolved(typeof(IEquatable<>));
+        static ITypeSymbol? Held(ISymbol member) =>
+            member switch {
+                IPropertySymbol property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => null,
+            };
         static bool Stored(INamedTypeSymbol owner, ISymbol member) =>
             member is IFieldSymbol || owner.GetMembers().OfType<IFieldSymbol>().Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, member));
         bool Contracted(INamedTypeSymbol type) =>
@@ -612,7 +633,7 @@ public sealed class OptionalFailureFieldAnalyzer() : RasmAnalyzer(Descriptors.Op
             && type.GetMembers().Where(static member => member is IPropertySymbol { IsStatic: false, IsIndexer: false } or IFieldSymbol { IsStatic: false, IsImplicitlyDeclared: false }).ToImmutableArray() is var members
             && !members.Any(member => Marked(member, wire) is not null)
             && members.Where(member => Stored(type, member)).ToImmutableArray() is var stored
-            && stored.Where(static member => Held(member).SpecialType is SpecialType.System_Boolean).ToImmutableArray() is [var flag, ..] flags
+            && stored.Where(static member => Held(member) is { SpecialType: SpecialType.System_Boolean }).ToImmutableArray() is [var flag, ..] flags
                 ? stored.Where(Optional).Select(member =>
                     Diagnostic.Create(Descriptors.OptionalFailureField, member.Locations.FirstOrDefault(), flags.SelectMany(static held => held.Locations), member.Name, flag.Name))
                 : [])];
@@ -648,7 +669,7 @@ public sealed class PreludeShadowAnalyzer() : RasmAnalyzer(Descriptors.PreludeSh
                 _ => Enumerable.Empty<SyntaxToken>(),
             }).Where(name => values.Contains(name.ValueText)
                 && node.SemanticModel.GetImportScopes(declared.SpanStart, node.CancellationToken).SelectMany(static scope => scope.Imports).Any(import => Same(import.NamespaceOrType, prelude)))
-                .Select(name => Diagnostic.Create(Descriptors.PreludeShadow, name.GetLocation(), name.ValueText)))];
+                .Select(static name => Diagnostic.Create(Descriptors.PreludeShadow, name.GetLocation(), name.ValueText)))];
     }
 }
 
@@ -673,9 +694,10 @@ public sealed class ReadThenSwapAnalyzer() : RasmAnalyzer(Descriptors.ReadThenSw
                 where argument.Value != receiver
                 from local in argument.Value.DescendantsAndSelf().Select(Variable).OfType<ILocalSymbol>()
                 from declared in block.Operations.TakeWhile(step => step.Syntax.SpanStart < call.Syntax.SpanStart).SelectMany(static step => step.DescendantsAndSelf()).OfType<IVariableDeclaratorOperation>()
-                where Same(declared.Symbol, local) && declared.Initializer is not null
-                select Read(declared.Initializer!.Value, cell)).FirstOrDefault(static found => found is not null) is { } read
-                ? [Diagnostic.Create(Descriptors.ReadThenSwap, call.Syntax.GetLocation(), new[] { read.Syntax.GetLocation() }, receiver.Syntax, read.Syntax, call.TargetMethod.Name)]
+                where Same(declared.Symbol, local)
+                from initial in declared.Initializer is { Value: var value } ? [value] : Enumerable.Empty<IOperation>()
+                select Read(initial, cell)).FirstOrDefault(static found => found is not null) is { } read
+                ? [Diagnostic.Create(Descriptors.ReadThenSwap, call.Syntax.GetLocation(), [read.Syntax.GetLocation()], receiver.Syntax, read.Syntax, call.TargetMethod.Name)]
                 : [])];
     }
 }
@@ -686,7 +708,7 @@ public sealed class ThrownFailureInLiftAnalyzer() : RasmAnalyzer(Descriptors.Thr
         LanguageExtTypes package = LanguageExtTypes.For(compilation);
         INamedTypeSymbol? fallible = WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("LanguageExt.Traits.Fallible`2");
         bool Fallible(INamedTypeSymbol carrier) =>
-            carrier.AllInterfaces.Prepend(carrier).Where(face => Same(face, package.Kind)).Any(face => face.TypeArguments[0].AllInterfaces.Any(trait => Same(trait, fallible)));
+            carrier.AllInterfaces.Prepend(carrier).Any(face => Same(face, package.Kind) && face.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(held => Same(held, fallible)));
         bool Throws(IInvocationOperation call, ITypeSymbol element) =>
             (call.TargetMethod.AssociatedExtensionImplementation ?? call.TargetMethod) is var method && package.Unwrap(method)
                 ? (method.ReducedFrom ?? method).OriginalDefinition.ReturnType.NullableAnnotation is not NullableAnnotation.Annotated

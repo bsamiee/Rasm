@@ -12,7 +12,7 @@ namespace Rasm.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[ExportCodeFixProvider(LanguageNames.CSharp)]
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(LanguageExtCodeFix))]
 public sealed class LanguageExtCodeFix() : RasmCodeFix(
     new Fix(Descriptors.ResultLift, static (site, _) => FormattableString.Invariant($"Replace `{site}` with `{Unlifted(site)!}`"), Edited(Unlift)),
     new Fix(Descriptors.ValidationRoundTrip, static (site, _) => FormattableString.Invariant($"Delete `{Called(site)}()` round trip"), static (document, diagnostics, cancellation) =>

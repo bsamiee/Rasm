@@ -14,9 +14,9 @@ namespace Rasm.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[ExportCodeFixProvider(LanguageNames.CSharp)]
-public sealed class SingleReaderCodeFix() : RasmCodeFix(new Fix(Descriptors.SingleReader, static (site, generator) => $"Inline `{generator.GetName(site)}`", Folded)) {
-    private static async Task<Document> Folded(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(SingleReaderCodeFix))]
+public sealed class SingleReaderCodeFix() : RasmCodeFix(new Fix(Descriptors.SingleReader, static (site, generator) => $"Inline `{generator.GetName(site)}`", FoldedAsync)) {
+    private static async Task<Document> FoldedAsync(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
         ImmutableArray<(SyntaxNode Declaration, SyntaxNode Site)> moves = [

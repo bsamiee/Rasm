@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -50,7 +51,7 @@ internal abstract record Rule {
             ConcurrentDictionary<ISymbol, ImmutableArray<T>> seen = new(SymbolEqualityComparer.Default);
             ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> bodies = new(SymbolEqualityComparer.Default);
             void Record(IEnumerable<(ISymbol Key, T Seen)> sightings) =>
-                Emit(sightings, sighting => seen.AddOrUpdate(sighting.Key, [sighting.Seen], (_, held) => held.Add(sighting.Seen)));
+                Emit(sightings, sighting => seen.AddOrUpdate(sighting.Key, _ => [sighting.Seen], (_, held) => held.Add(sighting.Seen)));
             start.RegisterOperationAction(analysis => Record(Sight(analysis.Operation, analysis)), Kinds);
             start.RegisterOperationBlockAction(block => {
                 ImmutableArray<IOperation> added = [
@@ -131,8 +132,14 @@ internal static class Semantics {
     internal static ImmutableArray<ISymbol> Declared(Compilation compilation, params string[] ids) =>
         [.. ids.SelectMany(id => DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation))];
 
-    internal static ImmutableArray<IMethodSymbol> Members(INamedTypeSymbol? owner, params string[] names) =>
+    internal static ImmutableArray<IMethodSymbol> Members(INamedTypeSymbol? owner, params ImmutableArray<string> names) =>
         [.. names.SelectMany(name => owner?.GetMembers(name) ?? []).OfType<IMethodSymbol>()];
+
+    extension(WellKnownTypeProvider types) {
+        internal INamedTypeSymbol? Resolved(Type type) => type.FullName is { } name ? types.GetOrCreateTypeByMetadataName(name) : null;
+
+        internal ImmutableArray<INamedTypeSymbol> Present(params ImmutableArray<string> names) => [.. names.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
+    }
 
     internal static bool Same(ISymbol? symbol, ISymbol? other) =>
         symbol is not null && other is not null && SymbolEqualityComparer.Default.Equals(Declaration(symbol), Declaration(other));
@@ -168,6 +175,10 @@ internal static class Semantics {
         || (type is IArrayTypeSymbol array && Mentions(array.ElementType, held));
 
     internal static bool Implements(IMethodSymbol method, ISymbol member) => Same(method, member) || Same(method.ContainingType?.FindImplementationForInterfaceMember(member), method);
+
+    internal static bool Fulfills(IMethodSymbol method, Func<ISymbol, bool> contract) =>
+        Overridden(method).Any(contract)
+        || method.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(member => contract(member) && Implements(method, member));
 
     internal static ISymbol Member(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
@@ -222,6 +233,9 @@ internal static class Semantics {
     internal static bool Parameterless(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
     internal static IOperation Root(IOperation operation) => Chain(operation, static held => held.Parent).Last();
+
+    internal static IOperation Extent(IOperation operation) =>
+        Chain(operation, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Last();
 
     internal static ITypeSymbol? Returning(IOperation site, CancellationToken token) =>
         Ancestor<IOperation>(site, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {

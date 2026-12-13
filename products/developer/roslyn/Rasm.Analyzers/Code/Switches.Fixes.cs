@@ -6,7 +6,7 @@ namespace Rasm.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[ExportCodeFixProvider(LanguageNames.CSharp)]
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(CatchAllArmCodeFix))]
 public sealed class CatchAllArmCodeFix() : RasmCodeFix(new Fix(
     Descriptors.CoveredCatchAll,
     static (site, _) => FormattableString.Invariant($"Delete `{site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!}`"),

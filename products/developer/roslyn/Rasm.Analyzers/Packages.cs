@@ -18,6 +18,13 @@ internal static class Known<T> where T : class {
 }
 
 internal sealed class LanguageExtTypes {
+    private static readonly ImmutableArray<string> s_atomMaps = ["LanguageExt.AtomHashMap`2", "LanguageExt.AtomHashMap`3"];
+    private static readonly ImmutableArray<string> s_atoms = [
+        "LanguageExt.Atom`1", "LanguageExt.Atom`2", "LanguageExt.AtomSeq`1", "LanguageExt.AtomQue`1", "LanguageExt.Ref`1",
+        "LanguageExt.VersionHashMap`2", "LanguageExt.VersionHashMap`3", "LanguageExt.VersionHashMap`6",
+    ];
+    private static readonly ImmutableArray<string> s_resultModules = ["LanguageExt.Fin", "LanguageExt.Either`1", "LanguageExt.Validation`1", "LanguageExt.Try", "LanguageExt.Option"];
+    private static readonly ImmutableArray<string> s_effectModules = ["LanguageExt.Eff", "LanguageExt.Eff`1", "LanguageExt.Eff`2"];
     private readonly ImmutableArray<IMethodSymbol> _narrowings;
     private readonly ImmutableArray<INamedTypeSymbol> _results;
     private readonly ImmutableArray<INamedTypeSymbol> _effects;
@@ -39,15 +46,10 @@ internal sealed class LanguageExtTypes {
         ApplicativeExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.ApplicativeExtensions");
         OptionExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.OptionExtensions");
         UnsafeValueAccessExtensions = types.GetOrCreateTypeByMetadataName("LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions");
-        Atoms = [
-            .. new[] { "LanguageExt.Atom`1", "LanguageExt.Atom`2", "LanguageExt.AtomHashMap`2", "LanguageExt.AtomHashMap`3", "LanguageExt.AtomSeq`1", "LanguageExt.AtomQue`1", "LanguageExt.Ref`1",
-                "LanguageExt.VersionHashMap`2", "LanguageExt.VersionHashMap`3", "LanguageExt.VersionHashMap`6" }.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>(),
-        ];
-        _results = [
-            .. new[] { Fin, Either, Validation, Try, Option }.OfType<INamedTypeSymbol>(),
-            .. new[] { "LanguageExt.Fin", "LanguageExt.Either`1", "LanguageExt.Validation`1", "LanguageExt.Try", "LanguageExt.Option" }.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>(),
-        ];
-        _effects = [.. new[] { IO, IOModule }.OfType<INamedTypeSymbol>(), .. new[] { "LanguageExt.Eff", "LanguageExt.Eff`1", "LanguageExt.Eff`2" }.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
+        AtomMaps = types.Present(s_atomMaps);
+        Atoms = [.. AtomMaps, .. types.Present(s_atoms)];
+        _results = [.. new[] { Fin, Either, Validation, Try, Option }.OfType<INamedTypeSymbol>(), .. types.Present(s_resultModules)];
+        _effects = [.. new[] { IO, IOModule }.OfType<INamedTypeSymbol>(), .. types.Present(s_effectModules)];
         INamedTypeSymbol? lower = types.GetOrCreateTypeByMetadataName("LanguageExt.Lower");
         _narrowings = [.. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
             .Where(method => method.Parameters.Skip(1).All(parameter => Same(parameter.Type, lower)))];
@@ -87,11 +89,13 @@ internal sealed class LanguageExtTypes {
 
     internal INamedTypeSymbol? UnsafeValueAccessExtensions { get; }
 
+    internal ImmutableArray<INamedTypeSymbol> AtomMaps { get; }
+
     internal ImmutableArray<INamedTypeSymbol> Atoms { get; }
 
     internal static LanguageExtTypes For(Compilation compilation) => Known<LanguageExtTypes>.For(compilation, static types => new(types));
 
-    internal ImmutableArray<IMethodSymbol> Methods(params string[] names) => Root is null ? [] : [.. Root.GetTypeMembers().SelectMany(type => Members(type, names))];
+    internal ImmutableArray<IMethodSymbol> Methods(params ImmutableArray<string> names) => Root is { } root ? [.. root.GetTypeMembers().SelectMany(type => Members(type, names))] : [];
 
     internal bool Wrapper(ITypeSymbol? type) => Kind is not null && type is not null && (Same(type, Kind) || type.AllInterfaces.Any(face => Same(face, Kind)));
 
@@ -123,6 +127,7 @@ internal sealed class LanguageExtTypes {
 
 internal sealed class Generated {
     internal const string Hook = "ValidateFactoryArguments";
+    private static readonly ImmutableArray<string> s_regular = ["Thinktecture.RegularUnionAttribute", "Thinktecture.UnionAttribute"];
     private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _marks = new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol? _keyed;
     private readonly INamedTypeSymbol? _valued;
@@ -138,7 +143,7 @@ internal sealed class Generated {
         _field = types.GetOrCreateTypeByMetadataName("Thinktecture.MemberKind")?.GetMembers("Field").OfType<IFieldSymbol>().FirstOrDefault();
         _keyed = types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute`1");
         _valued = types.GetOrCreateTypeByMetadataName("Thinktecture.ValueObjectAttributeBase");
-        _regular = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.RegularUnionAttribute"), types.GetOrCreateTypeByMetadataName("Thinktecture.UnionAttribute") }.OfType<INamedTypeSymbol>()];
+        _regular = types.Present(s_regular);
         _enumerated = [.. new[] { types.GetOrCreateTypeByMetadataName("Thinktecture.SmartEnumAttribute"), _keyed }.OfType<INamedTypeSymbol>()];
         _kinds = [.. _regular, .. _enumerated, .. new[] { AdHoc, _valued }.OfType<INamedTypeSymbol>()];
     }
@@ -157,10 +162,10 @@ internal sealed class Generated {
 
     internal ImmutableArray<ISymbol> Cases(INamedTypeSymbol owner) =>
         Closed(owner) switch {
-            { AttributeClass: { } union } mark when AdHoc is not null && Derives(union, AdHoc) => [.. union.TypeArguments, .. mark.ConstructorArguments.Select(static held => held.Value).OfType<ITypeSymbol>()],
-            not null when SmartEnum(owner) => [.. owner.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && Same(item.Type, owner))],
-            not null => [.. owner.UnionCaseTypes, .. owner.GetTypeMembers().Where(nested => !Same(nested, owner) && Derives(nested, owner))],
             null => [],
+            { AttributeClass: { } union } mark when AdHoc is not null && Derives(union, AdHoc) => [.. union.TypeArguments, .. mark.ConstructorArguments.Select(static held => held.Value).OfType<ITypeSymbol>()],
+            _ when SmartEnum(owner) => [.. owner.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && Same(item.Type, owner))],
+            _ => [.. owner.UnionCaseTypes, .. owner.GetTypeMembers().Where(nested => !Same(nested, owner) && Derives(nested, owner))],
         };
 
     internal bool KeyMember(ITypeSymbol owner, ISymbol member) =>
@@ -179,6 +184,9 @@ internal sealed class Generated {
 }
 
 internal sealed class Mappers {
+    private static readonly ImmutableArray<string> s_uses = [
+        "Riok.Mapperly.Abstractions.MapPropertyAttribute", "Riok.Mapperly.Abstractions.MapPropertyFromSourceAttribute", "Riok.Mapperly.Abstractions.MapValueAttribute",
+    ];
     private readonly INamedTypeSymbol? _mapper;
     private readonly INamedTypeSymbol? _user;
     private readonly ImmutableArray<INamedTypeSymbol> _marks;
@@ -188,10 +196,7 @@ internal sealed class Mappers {
         _mapper = types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.MapperAttribute");
         _user = types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.UserMappingAttribute");
         _marks = [.. new[] { _user, types.GetOrCreateTypeByMetadataName("Riok.Mapperly.Abstractions.NamedMappingAttribute") }.OfType<INamedTypeSymbol>()];
-        _uses = [
-            .. new[] { "MapPropertyAttribute", "MapPropertyFromSourceAttribute", "MapValueAttribute" }
-                .Select(name => types.GetOrCreateTypeByMetadataName($"Riok.Mapperly.Abstractions.{name}")).OfType<INamedTypeSymbol>(),
-        ];
+        _uses = types.Present(s_uses);
     }
 
     internal bool Present => _mapper is not null;
@@ -202,14 +207,28 @@ internal sealed class Mappers {
         method is { MethodKind: MethodKind.Ordinary, ContainingType: { } owner } && Marked(owner, _mapper) is not null
         && (method.GetAttributes().Any(data => Among(data.AttributeClass, _marks))
             || method is { IsPartialDefinition: true }
-            || owner.GetMembers().Prepend(owner).SelectMany(static member => member.GetAttributes()).Where(data => Among(data.AttributeClass, _uses))
-                .Any(data => data.NamedArguments.Any(named => named is { Key: "Use", Value.Value: string used } && string.Equals(used, method.Name, StringComparison.Ordinal))));
+            || owner.GetMembers().Prepend(owner).SelectMany(static member => member.GetAttributes()).Any(data => Among(data.AttributeClass, _uses)
+                && data.NamedArguments.Any(named => named is { Key: "Use", Value.Value: string used } && string.Equals(used, method.Name, StringComparison.Ordinal))));
 
     internal bool Default(IMethodSymbol method) =>
         Marked(method, _user) is { } mark && !mark.NamedArguments.Any(static named => named is { Key: "Default", Value.Value: false });
 }
 
 internal sealed class Mutations {
+    private static readonly ImmutableArray<Type> s_collections = [
+        typeof(List<>), typeof(Dictionary<,>), typeof(HashSet<>), typeof(SortedSet<>), typeof(SortedDictionary<,>), typeof(SortedList<,>), typeof(Queue<>), typeof(Stack<>), typeof(LinkedList<>),
+        typeof(ICollection<>), typeof(IList<>), typeof(IDictionary<,>), typeof(ISet<>), typeof(IList), typeof(IDictionary),
+        typeof(ImmutableArray<>.Builder), typeof(ImmutableList<>.Builder), typeof(ImmutableHashSet<>.Builder),
+        typeof(ImmutableSortedSet<>.Builder), typeof(ImmutableDictionary<,>.Builder), typeof(ImmutableSortedDictionary<,>.Builder),
+    ];
+    private static readonly ImmutableArray<string> s_transitions = ["Swap", "SwapIO", "SwapMaybe", "SwapMaybeIO", "SwapKey", "AddOrUpdate", "MapInPlace", "FilterInPlace", "BindInPlace", "Commute"];
+    private static readonly ImmutableArray<string> s_writes = [
+        .. s_transitions, "Add", "AddOrUpdateRange", "AddRange", "Append", "Clear", "FindOrAdd", "FindOrMaybeAdd", "Insert", "InsertRange", "Push", "Pop",
+        "Remove", "RemoveAll", "RemoveAt", "RemoveRange", "SetItem", "SetItems", "TryAdd", "TryAddRange", "TrySetItem", "TrySetItems",
+        "Enqueue", "Dequeue", "DequeueUnsafe", "TryDequeue", "TryPop", "Update",
+        "Concat", "Intersperse", "Skip", "Take", "TakeWhile", "Except", "Intersect", "Subtract", "SymmetricExcept", "Union", "RemoveOlderThan", "RemoveDeletedItemsOlderThan",
+        "UnionWith", "IntersectWith", "ExceptWith", "SymmetricExceptWith", "RemoveWhere", "Sort", "AddFirst", "AddLast", "AddBefore", "AddAfter", "RemoveFirst", "RemoveLast",
+    ];
     private readonly ConcurrentDictionary<ISymbol, bool> _mutates = new(SymbolEqualityComparer.Default);
     private readonly ImmutableHashSet<ISymbol> _mutators;
     private readonly ImmutableArray<IMethodSymbol> _transitions;
@@ -222,46 +241,29 @@ internal sealed class Mutations {
 
     private Mutations(WellKnownTypeProvider types) {
         LanguageExtTypes package = LanguageExtTypes.For(types.Compilation);
-        ImmutableArray<INamedTypeSymbol> collections = [
-            .. new[] {
-                typeof(List<>), typeof(Dictionary<,>), typeof(HashSet<>), typeof(SortedSet<>), typeof(SortedDictionary<,>), typeof(SortedList<,>), typeof(Queue<>), typeof(Stack<>), typeof(LinkedList<>),
-                typeof(ICollection<>), typeof(IList<>), typeof(IDictionary<,>), typeof(ISet<>), typeof(IList), typeof(IDictionary),
-                typeof(ImmutableArray<>.Builder), typeof(ImmutableList<>.Builder), typeof(ImmutableHashSet<>.Builder),
-                typeof(ImmutableSortedSet<>.Builder), typeof(ImmutableDictionary<,>.Builder), typeof(ImmutableSortedDictionary<,>.Builder),
-            }.Select(type => types.GetOrCreateTypeByMetadataName(type.FullName!)).OfType<INamedTypeSymbol>(),
-        ];
-        string[] transitions = ["Swap", "SwapIO", "SwapMaybe", "SwapMaybeIO", "SwapKey", "AddOrUpdate", "MapInPlace", "FilterInPlace", "BindInPlace", "Commute"];
-        string[] writes = [
-            .. transitions, "Add", "AddOrUpdateRange", "AddRange", "Append", "Clear", "FindOrAdd", "FindOrMaybeAdd", "Insert", "InsertRange", "Push", "Pop",
-            "Remove", "RemoveAll", "RemoveAt", "RemoveRange", "SetItem", "SetItems", "TryAdd", "TryAddRange", "TrySetItem", "TrySetItems",
-            "Enqueue", "Dequeue", "DequeueUnsafe", "TryDequeue", "TryPop", "Update",
-            "Concat", "Intersperse", "Skip", "Take", "TakeWhile", "Except", "Intersect", "Subtract", "SymmetricExcept", "Union", "RemoveOlderThan", "RemoveDeletedItemsOlderThan",
-            "UnionWith", "IntersectWith", "ExceptWith", "SymmetricExceptWith", "RemoveWhere", "Sort", "AddFirst", "AddLast", "AddBefore", "AddAfter", "RemoveFirst", "RemoveLast",
-        ];
+        ImmutableArray<INamedTypeSymbol> collections = [.. s_collections.Select(types.Resolved).OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> owners = [.. package.Atoms, .. collections];
         ImmutableArray<IMethodSymbol> swaps = Members(package.Prelude, "swap", "commute");
-        _transitions = [.. package.Atoms.SelectMany(atom => Members(atom, transitions)), .. swaps];
-        _writes = [.. package.Atoms.SelectMany(atom => Members(atom, writes)), .. swaps];
+        _transitions = [.. package.Atoms.SelectMany(static atom => Members(atom, s_transitions)), .. swaps];
+        _writes = [.. package.Atoms.SelectMany(static atom => Members(atom, s_writes)), .. swaps];
         _mutators = [
             with(SymbolEqualityComparer.Default),
             .. _writes,
-            .. collections.SelectMany(owner => Members(owner, writes)),
-            .. package.Atoms.Concat(collections).SelectMany(static owner => Members(owner, nameof(List<>.Reverse))).Where(static method => method.ReturnsVoid),
-            .. package.Atoms.Concat(collections).SelectMany(static owner => owner.GetMembers()).OfType<IPropertySymbol>()
+            .. collections.SelectMany(static owner => Members(owner, s_writes)),
+            .. owners.SelectMany(static owner => Members(owner, nameof(List<>.Reverse))).Where(static method => method.ReturnsVoid),
+            .. owners.SelectMany(static owner => owner.GetMembers()).OfType<IPropertySymbol>()
                 .Where(static property => property is { SetMethod: not null } and ({ IsIndexer: true } or { Type: ITypeParameterSymbol })),
         ];
         _suspended = [.. Members(package.IOModule, "lift", "liftAsync", "liftVAsync"), .. Members(package.Prelude, "atomic", "atomicIO", "snapshot", "serial")];
         _factories = [
-            .. Members(types.GetOrCreateTypeByMetadataName(typeof(ConcurrentDictionary<,>).FullName!),
-                nameof(ConcurrentDictionary<,>.GetOrAdd), nameof(ConcurrentDictionary<,>.AddOrUpdate), nameof(ConcurrentDictionary<,>.TryAdd)),
-            .. new[] { "LanguageExt.AtomHashMap`2", "LanguageExt.AtomHashMap`3" }.Select(types.GetOrCreateTypeByMetadataName)
-                .SelectMany(static map => Members(map, "FindOrAdd", "FindOrMaybeAdd", "AddOrUpdate")),
-            .. Members(types.GetOrCreateTypeByMetadataName(typeof(ImmutableInterlocked).FullName!),
-                nameof(ImmutableInterlocked.GetOrAdd), nameof(ImmutableInterlocked.AddOrUpdate), nameof(ImmutableInterlocked.Update)),
-            .. Members(types.GetOrCreateTypeByMetadataName(typeof(LazyInitializer).FullName!), nameof(LazyInitializer.EnsureInitialized))
+            .. Members(types.Resolved(typeof(ConcurrentDictionary<,>)), nameof(ConcurrentDictionary<,>.GetOrAdd), nameof(ConcurrentDictionary<,>.AddOrUpdate), nameof(ConcurrentDictionary<,>.TryAdd)),
+            .. package.AtomMaps.SelectMany(static map => Members(map, "FindOrAdd", "FindOrMaybeAdd", "AddOrUpdate")),
+            .. Members(types.Resolved(typeof(ImmutableInterlocked)), nameof(ImmutableInterlocked.GetOrAdd), nameof(ImmutableInterlocked.AddOrUpdate), nameof(ImmutableInterlocked.Update)),
+            .. Members(types.Resolved(typeof(LazyInitializer)), nameof(LazyInitializer.EnsureInitialized))
                 .Where(static method => method.Parameters.Count(static parameter => parameter.RefKind is RefKind.Ref) is 1),
         ];
-        _mode = types.GetOrCreateTypeByMetadataName(typeof(LazyThreadSafetyMode).FullName!);
-        _lazy = [.. types.GetOrCreateTypeByMetadataName(typeof(Lazy<>).FullName!)?.InstanceConstructors.Where(made => made.Parameters.Any(parameter => Same(parameter.Type, _mode))) ?? []];
+        _mode = types.Resolved(typeof(LazyThreadSafetyMode));
+        _lazy = [.. types.Resolved(typeof(Lazy<>))?.InstanceConstructors.Where(made => made.Parameters.Any(parameter => Same(parameter.Type, _mode))) ?? []];
         _publication = _mode?.GetMembers(nameof(LazyThreadSafetyMode.PublicationOnly)).OfType<IFieldSymbol>().FirstOrDefault();
     }
 

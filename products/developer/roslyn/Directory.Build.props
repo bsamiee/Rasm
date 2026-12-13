@@ -28,6 +28,7 @@
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" />
         <PackageReference Include="System.Collections.Immutable" />
+        <PackageReference Include="PolySharp" />
     </ItemGroup>
 
     <ItemGroup Label="Help Links">

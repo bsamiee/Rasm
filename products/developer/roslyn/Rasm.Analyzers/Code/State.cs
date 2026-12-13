@@ -1,5 +1,8 @@
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Analyzer.Utilities;
+using Analyzer.Utilities.Extensions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -16,19 +19,19 @@ public sealed class CapturedWriteAnalyzer() : RasmAnalyzer(Descriptors.CapturedW
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ControlFlow flow = ControlFlow.For(compilation);
         Mutations mutations = Mutations.For(compilation);
-        ConcurrentDictionary<ISymbol, int?> limits = new(SymbolEqualityComparer.Default);
-        bool Combinator(IInvocationOperation call) => call.Arguments.Count(static argument => !argument.IsImplicit) <= limits.GetOrAdd(call.TargetMethod.OriginalDefinition, static method => method switch {
-            _ when Among(method, Members(method.ContainingType, "Switch")) => int.MaxValue,
-            _ when Among(method, Members(method.ContainingType, "Iter", "IfSome", "IfSucc", "IfFail", "IfNone", "Do", "ForEach", "Traverse", "TraverseM", "Map", "Select", "Bind", "SelectMany", "Filter", "Where", "Choose", "Fold", "Match")) => 2,
-            _ => null,
-        });
-        IEnumerable<Diagnostic> Captured(IEnumerable<IOperation> operations, CancellationToken token) {
+        static bool Combinator(IInvocationOperation call) =>
+            call.TargetMethod.Name switch {
+                "Switch" => true,
+                "Iter" or "IfSome" or "IfSucc" or "IfFail" or "IfNone" or "Do" or "ForEach" or "Traverse" or "TraverseM" or "Map" or "Select" or "Bind" or "SelectMany"
+                    or "Filter" or "Where" or "Choose" or "Fold" or "Match" => !call.Arguments.Where(static argument => !argument.IsImplicit).Skip(2).Any(),
+                _ => false,
+            };
+        IEnumerable<Diagnostic> Captured(IEnumerable<IOperation> operations, SemanticModel model, CancellationToken token) {
             ILookup<ISymbol?, IOperation> bodies = operations.ToLookup(static operation => Ancestor<IOperation>(operation, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
                 IAnonymousFunctionOperation function => function.Symbol,
                 ILocalFunctionOperation function => function.Symbol,
                 _ => null,
             }, SymbolEqualityComparer.Default);
-            SemanticModel model = operations.First().SemanticModel!;
             ISymbol? Symbol(IOperation operation) => operation switch {
                 { Syntax: IdentifierNameSyntax name } when name.FirstAncestorOrSelf<QueryExpressionSyntax>() is not null && model.GetSymbolInfo(name, token).Symbol is IRangeVariableSymbol range => range,
                 IFieldReferenceOperation { Field.IsReadOnly: true, Instance: null or IInstanceReferenceOperation } field => field.Field,
@@ -85,8 +88,8 @@ public sealed class CapturedWriteAnalyzer() : RasmAnalyzer(Descriptors.CapturedW
                     from bound in named.Key switch {
                         IRangeVariableSymbol range when range.DeclaringSyntaxReferences[0].GetSyntax(token) is QueryClauseSyntax clause
                             && (clause switch { FromClauseSyntax drawn => drawn.Expression, LetClauseSyntax alias => alias.Expression, _ => null }) is { } expression && model.GetOperation(expression, token) is { } source
-                            && clause.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query && named.First() is var first =>
-                            [(source, first.Value, model.GetOperation(query, token)!, [.. first.Calls.TakeWhile(held => !query.Span.Contains(held.Syntax.Span))])],
+                            && clause.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query && model.GetOperation(query, token) is { } within && named.First() is var first =>
+                            [(source, first.Value, within, [.. first.Calls.TakeWhile(held => !query.Span.Contains(held.Syntax.Span))])],
                         _ =>
                             from use in named
                             from value in use.Source switch { IVariableDeclaratorOperation => new[] { use.Value }, ISimpleAssignmentOperation { Target: ILocalReferenceOperation } assigned => [assigned.Value], _ => [] }
@@ -104,8 +107,9 @@ public sealed class CapturedWriteAnalyzer() : RasmAnalyzer(Descriptors.CapturedW
                 select named.Key).OfType<ISymbol>().Select(static symbol => Diagnostic.Create(Descriptors.CapturedWrite, symbol.Locations[0], symbol.Name));
         }
         return [new Rule.Blocks(block =>
-            block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf()) is var operations && operations.Any(static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation)
-                ? Captured(operations, block.CancellationToken)
+            block.OperationBlocks is [{ SemanticModel: { } model }, ..] blocks && blocks.SelectMany(static root => root.DescendantsAndSelf()) is var operations
+            && operations.Any(static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation)
+                ? Captured(operations, model, block.CancellationToken)
                 : [])];
     }
 }
@@ -117,9 +121,17 @@ public sealed class MutableStateAnalyzer() : RasmAnalyzer(Descriptors.MutableSta
     private const string Shared = "`static readonly` immutable values, return next state from each operation, or share an `Atom` its owner creates once";
 
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        INamedTypeSymbol? collection = compilation.GetTypeByMetadataName("System.Collections.ICollection");
-        INamedTypeSymbol? immutable = compilation.GetTypeByMetadataName("System.Collections.Immutable.IImmutableList`1");
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? collection = types.Resolved(typeof(ICollection));
+        INamedTypeSymbol? immutable = types.Resolved(typeof(IImmutableList<>));
         static bool Owner(INamedTypeSymbol type) => type is { TypeKind: TypeKind.Class or TypeKind.Struct, IsRefLikeType: false };
+        static bool Hidden(IMethodSymbol setter, INamedTypeSymbol type) =>
+            (setter.DeclaredAccessibility, type) switch {
+                (Accessibility.Private, { TypeKind: TypeKind.Class }) => true,
+                (Accessibility.Internal, { TypeKind: TypeKind.Class, BaseType.SpecialType: not SpecialType.System_Object }) => true,
+                (Accessibility.Internal, { TypeKind: TypeKind.Class, Interfaces.IsEmpty: false }) => true,
+                _ => false,
+            };
         bool Collection(ITypeSymbol type) =>
             (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var held] } ? held : type) is var stored
             && collection is not null && stored.AllInterfaces.Any(held => Same(held, collection)) && !SymbolEqualityComparer.Default.Equals(stored.ContainingNamespace, immutable?.ContainingNamespace);
@@ -129,10 +141,7 @@ public sealed class MutableStateAnalyzer() : RasmAnalyzer(Descriptors.MutableSta
                 IEventSymbol { IsStatic: true, AddMethod.IsImplicitlyDeclared: true } notification => (notification.Name, "static", Shared),
                 IPropertySymbol { IsStatic: true, IsAbstract: false, SetMethod.IsInitOnly: false } property => (property.Name, "static", Shared),
                 IPropertySymbol { IsStatic: false, IsOverride: false, IsImplicitlyDeclared: false, ExplicitInterfaceImplementations.IsEmpty: true, SetMethod: { IsInitOnly: false } setter, ContainingType: var type } property
-                    when Owner(type)
-                    && !(setter.DeclaredAccessibility is Accessibility.Private && type.TypeKind is TypeKind.Class)
-                    && !(setter.DeclaredAccessibility is Accessibility.Internal && type.TypeKind is TypeKind.Class && (type.BaseType is { SpecialType: not SpecialType.System_Object } || !type.Interfaces.IsEmpty))
-                    && !(Exposed(property) && Collection(property.Type)) => (type.Name, "instance", Built),
+                    when Owner(type) && !Hidden(setter, type) && !(Exposed(property) && Collection(property.Type)) => (type.Name, "instance", Built),
                 IFieldSymbol { IsStatic: false, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false, ContainingType: var type } field
                     when Owner(type) && !Exposed(field)
                     && (field.IsRequired
@@ -153,19 +162,19 @@ public sealed class MutableStateAnalyzer() : RasmAnalyzer(Descriptors.MutableSta
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SelfNestingStateAnalyzer() : RasmAnalyzer(Descriptors.SelfNestingState) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        INamedTypeSymbol? equatable = compilation.GetTypeByMetadataName("System.IEquatable`1");
-        ImmutableArray<IMethodSymbol> equalities = Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals));
+        ImmutableArray<IMethodSymbol> equalities = [
+            .. Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
+            .. Members(WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
+        ];
         static ISymbol? Held(IOperation value) => Variable(Stripped(value)) ?? (Stripped(value) as IMemberReferenceOperation)?.Member;
         static IEnumerable<IOperation> Scope(IOperation operation) =>
             Chain(operation.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation or IMethodBodyBaseOperation));
-        bool Equality(IMethodSymbol method) =>
-            Overridden(method).Any(held => Among(held, equalities))
-            || method.ContainingType.AllInterfaces.Any(face => Same(face, equatable) && face.GetMembers().Any(member => Same(method.ContainingType.FindImplementationForInterfaceMember(member), method)));
+        bool Equality(ISymbol member) => Among(member, equalities);
         bool Tested(ILoopOperation loop, ISymbol state) =>
             loop.Descendants().Any(held => held switch {
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } =>
-                    Held(left) is not null && Held(right) is not null && (Same(Held(left), state) || Same(Held(right), state)),
-                IInvocationOperation call when Equality(call.TargetMethod) => (call.Instance is { } instance && Same(Held(instance), state)) || call.Arguments.Any(argument => Same(Held(argument.Value), state)),
+                    (Held(left), Held(right)) is ( { } first, { } second) && (Same(first, state) || Same(second, state)),
+                IInvocationOperation call when Fulfills(call.TargetMethod, Equality) => (call.Instance is { } instance && Same(Held(instance), state)) || call.Arguments.Any(argument => Same(Held(argument.Value), state)),
                 _ => false,
             });
         static bool Wrapped(IOperation creation, ISymbol state) =>
@@ -176,7 +185,7 @@ public sealed class SelfNestingStateAnalyzer() : RasmAnalyzer(Descriptors.SelfNe
                 ISimpleAssignmentOperation { Target: var target } => Held(target),
                 IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var next } } =>
                     scope.OfType<ILoopOperation>().SelectMany(static loop => loop.Descendants().OfType<ISimpleAssignmentOperation>())
-                        .Where(assignment => Same(Held(assignment.Value), next)).Select(assignment => Held(assignment.Target)).FirstOrDefault(static held => held is not null),
+                        .Where(assignment => Same(Held(assignment.Value), next)).Select(static assignment => Held(assignment.Target)).FirstOrDefault(static held => held is not null),
                 _ => null,
             };
         return [new Rule.Operations<IOperation>([OperationKind.ObjectCreation, OperationKind.TypeParameterObjectCreation], (creation, _) =>
@@ -191,16 +200,19 @@ public sealed class SelfNestingStateAnalyzer() : RasmAnalyzer(Descriptors.SelfNe
 public sealed class StoredCollectionViewAnalyzer() : RasmAnalyzer(Descriptors.StoredCollectionView) {
     private static readonly ImmutableArray<string> s_copies = ["ToArray", "AsMemory", "AsSpan", "ToImmutableArray", "ToList", "ToSeq", "ToArr", "ToLst", "Strict"];
 
+    private static readonly ImmutableArray<string> s_memories = ["System.Memory`1", "System.ReadOnlyMemory`1"];
+
     private static readonly ImmutableArray<string> s_owners = [
         "System.Linq.Enumerable", "System.MemoryExtensions", "System.Collections.Immutable.ImmutableArray", "System.Collections.Immutable.ImmutableArray`1", "System.Collections.Immutable.ImmutableArray`1+Builder",
         "System.Collections.Generic.List`1", "System.Collections.Generic.Queue`1", "System.Collections.Generic.Stack`1", "System.Collections.Concurrent.ConcurrentBag`1",
         "System.Collections.Concurrent.ConcurrentQueue`1", "System.Collections.Concurrent.ConcurrentStack`1", "System.Collections.Concurrent.BlockingCollection`1",
-        "System.Runtime.InteropServices.CollectionsMarshal", "System.ArraySegment`1", "System.Span`1", "System.ReadOnlySpan`1", "System.Memory`1", "System.ReadOnlyMemory`1",
+        "System.Runtime.InteropServices.CollectionsMarshal", "System.ArraySegment`1", "System.Span`1", "System.ReadOnlySpan`1", .. s_memories,
     ];
 
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        ImmutableArray<INamedTypeSymbol> memories = [.. new[] { "System.Memory`1", "System.ReadOnlyMemory`1" }.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
-        ImmutableArray<IMethodSymbol> copies = [.. s_owners.SelectMany(owner => Members(compilation.GetTypeByMetadataName(owner), [.. s_copies])), .. LanguageExtTypes.For(compilation).Methods([.. s_copies])];
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ImmutableArray<INamedTypeSymbol> memories = types.Present(s_memories);
+        ImmutableArray<IMethodSymbol> copies = [.. types.Present(s_owners).SelectMany(static owner => Members(owner, s_copies)), .. LanguageExtTypes.For(compilation).Methods(s_copies)];
         static ISymbol? Held(IOperation value, INamedTypeSymbol owner) =>
             Stripped(value) switch {
                 IMemberReferenceOperation { Member: IFieldSymbol or IPropertySymbol, Member.IsStatic: false, Instance: null or IInstanceReferenceOperation } reference when Same(reference.Member.ContainingType, owner) => reference.Member,
@@ -232,12 +244,13 @@ public sealed class StoredCollectionViewAnalyzer() : RasmAnalyzer(Descriptors.St
 public sealed class RetriedEffectAnalyzer() : RasmAnalyzer(Descriptors.RetriedEffect) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         Mutations mutations = Mutations.For(compilation);
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         INamedTypeSymbol? unit = LanguageExtTypes.For(compilation).Unit;
-        INamedTypeSymbol? task = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
-        INamedTypeSymbol? imported = compilation.GetTypeByMetadataName("System.Runtime.InteropServices.LibraryImportAttribute");
-        ImmutableArray<INamedTypeSymbol> disposables = [.. Declared(compilation, "T:System.IDisposable", "T:System.IAsyncDisposable").OfType<INamedTypeSymbol>()];
-        bool Disposable(ITypeSymbol? type) =>
-            type is not null && (task is null || !Derives(type, task)) && (Among(type, disposables) || type.AllInterfaces.Any(face => Among(face, disposables)));
+        INamedTypeSymbol? task = types.Resolved(typeof(Task));
+        INamedTypeSymbol? imported = types.GetOrCreateTypeByMetadataName("System.Runtime.InteropServices.LibraryImportAttribute");
+        ImmutableArray<INamedTypeSymbol> disposables = [compilation.GetSpecialType(SpecialType.System_IDisposable), .. types.Present("System.IAsyncDisposable")];
+        bool Disposable(ITypeSymbol? type) => type is not null && !Bases(type).Contains(task, SymbolEqualityComparer.Default) && disposables.Any(face => type.AllInterfaces.Contains(face, SymbolEqualityComparer.Default) || SymbolEqualityComparer.Default.Equals(type, face));
+        static IEnumerable<INamedTypeSymbol> Bases(ITypeSymbol type) => type.BaseType is { } parent ? [parent, .. Bases(parent)] : [];
         bool Creates(IOperation step) =>
             step switch {
                 IObjectCreationOperation creation => Disposable(creation.Type),
@@ -246,14 +259,14 @@ public sealed class RetriedEffectAnalyzer() : RasmAnalyzer(Descriptors.RetriedEf
                 _ => false,
             };
         static bool Owned(IOperation? target, ISymbol owner) =>
-            target is not null && Variable(Stripped(target)) is ILocalSymbol or IParameterSymbol && Containers(Variable(Stripped(target))).Skip(1).Any(held => Same(held, owner));
+            target is not null && Variable(Stripped(target)) is (ILocalSymbol or IParameterSymbol) and { } variable && Containers(variable).Skip(1).Any(held => Same(held, owner));
         bool Effect(IOperation step, ISymbol owner) =>
             step switch {
-                IExpressionStatementOperation { Operation: IInvocationOperation call } => !Owned(call.Instance ?? (call.TargetMethod.IsExtensionMethod ? Receiver(call) : null), owner),
+                IExpressionStatementOperation { Operation: IInvocationOperation call } => !Owned(call.TargetMethod.IsExtensionMethod ? Receiver(call) : call.Instance, owner),
                 IExpressionStatementOperation { Operation: IAssignmentOperation assignment } => !Owned(assignment.Target, owner),
                 IExpressionStatementOperation { Operation: IIncrementOrDecrementOperation changed } => !Owned(changed.Target, owner),
                 IAssignmentOperation { Parent: not (IExpressionStatementOperation or IObjectOrCollectionInitializerOperation) } assignment => !Owned(assignment.Target, owner),
-                IVariableDeclaratorOperation { Initializer.Value: var value, Symbol: var declared } => Stripped(value) is IInvocationOperation or IAwaitOperation && (declared.IsDiscard || Same(declared.Type, unit)),
+                IVariableDeclaratorOperation { Initializer.Value: var value, Symbol: var declared } => Stripped(value) is IInvocationOperation or IAwaitOperation && (declared.Name is "_" || Same(declared.Type, unit)),
                 _ => false,
             };
         static IEnumerable<IOperation> Run(IOperation value) =>
@@ -269,16 +282,19 @@ public sealed class RetriedEffectAnalyzer() : RasmAnalyzer(Descriptors.RetriedEf
             }).SelectMany(root => Run(root.Body).OfType<IInvocationOperation>().SelectMany(called => Declarations(called.TargetMethod, model)).Prepend(root));
         static bool Contingent(IArgumentOperation argument) =>
             argument.Parent is IInvocationOperation { TargetMethod: var method }
-            && (method.ReturnType.SpecialType is SpecialType.System_Boolean || SymbolEqualityComparer.Default.Equals(method.ReturnType, argument.Parameter?.Type)
-                || method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate));
+            && (method.ReturnType.SpecialType is SpecialType.System_Boolean || SymbolEqualityComparer.Default.Equals(method.ReturnType, argument.Parameter?.Type) || method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate));
         IEnumerable<IOperation> Retried(IArgumentOperation argument, SemanticModel model) =>
-            Stripped(argument.Value) is IDelegateCreationOperation
-                ? Bodies(argument.Value, model).SelectMany(body => Run(body.Body).Where(step => Effect(step, body.Owner) || Creates(step)))
-                : Contingent(argument) ? Run(argument.Value).Where(Creates) : [];
+            Stripped(argument.Value) switch {
+                IDelegateCreationOperation => Bodies(argument.Value, model).SelectMany(body => Run(body.Body).Where(step => Effect(step, body.Owner) || Creates(step))),
+                _ when Contingent(argument) => Run(argument.Value).Where(Creates),
+                _ => [],
+            };
         return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.ObjectCreation], (operation, _) =>
             operation.SemanticModel is { } model && Target(operation) is { } called
-                ? (from argument in (operation is IInvocationOperation call && mutations.Transition(call) is not null ? call.Arguments : [])
-                       .Where(static argument => Stripped(argument.Value) is IDelegateCreationOperation).Concat(mutations.Factories(operation)).Distinct()
+                ? (from argument in (operation switch {
+                           IInvocationOperation call when mutations.Transition(call) is not null => call.Arguments.Where(static argument => Stripped(argument.Value) is IDelegateCreationOperation),
+                           _ => [],
+                       }).Concat(mutations.Factories(operation)).Distinct()
                    from found in Retried(argument, model).Take(1)
                    select Diagnostic.Create(Descriptors.RetriedEffect, argument.Syntax.GetLocation(), Label(called), found.Syntax))
                 : [])];

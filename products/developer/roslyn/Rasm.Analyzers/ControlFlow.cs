@@ -83,7 +83,7 @@ internal sealed class ControlFlow {
             || (Ancestor<IAnonymousFunctionOperation>(operation, static _ => true) is { } outer && Guarded(outer, guards, token)));
 
     private Scope? Find(IOperation operation, CancellationToken token) =>
-        Graph(Owns(operation) ? operation : Ancestor<IOperation>(operation, Owns)!, token) switch { { } graph => _scopes.GetOrAdd(graph, held => new Scope(held, token)), null => null };
+        Graph(Chain(operation, static held => held.Parent).First(Owns), token) switch { { } graph => _scopes.GetOrAdd(graph, held => new Scope(held, token)), null => null };
 
     private IEnumerable<(int Block, int Before)> Placed(Scope held, IOperation operation, CancellationToken token) =>
         held == Find(operation switch { IAnonymousFunctionOperation { Parent: { } parent } => parent, _ => operation }, token) ? held.Located(operation)
@@ -97,7 +97,8 @@ internal sealed class ControlFlow {
                     .SelectMany(static body => body.DescendantsAndSelf()).OfType<IFlowAnonymousFunctionOperation>()
                     .Single(candidate => SymbolEqualityComparer.Default.Equals(candidate.Symbol, function.Symbol)), token),
             (ILocalFunctionOperation or IAnonymousFunctionOperation, null) => null,
-            _ => ControlFlowGraph.Create(syntax, owner.SemanticModel!, token),
+            ( { SemanticModel: { } model }, _) => ControlFlowGraph.Create(syntax, model, token),
+            _ => null,
         });
 
     private static bool Owns(IOperation held) => held is { Parent: null } or IAnonymousFunctionOperation or ILocalFunctionOperation;
@@ -156,8 +157,8 @@ internal sealed class ControlFlow {
             IEnumerable<Point> Next(Point state) =>
                 from branch in new[] { graph.Blocks[state.Block].FallThroughSuccessor, graph.Blocks[state.Block].ConditionalSuccessor }
                 from entered in (branch, state.Continuation) switch {
-                    ({ Semantics: ControlFlowBranchSemantics.StructuredExceptionHandling }, { } resumed) => [resumed],
-                    ({ Destination: { IsReachable: true } destination, FinallyRegions: var regions }, _) =>
+                    ( { Semantics: ControlFlowBranchSemantics.StructuredExceptionHandling }, { } resumed) => [resumed],
+                    ( { Destination: { IsReachable: true } destination, FinallyRegions: var regions }, _) =>
                         [regions.Reverse().Aggregate(new Point(destination.Ordinal, state.Continuation), static (exit, region) => new Point(region.FirstBlockOrdinal, exit))],
                     _ => Enumerable.Empty<Point>(),
                 }
@@ -165,7 +166,7 @@ internal sealed class ControlFlow {
             ImmutableArray<Point> stepped = [.. graph.Blocks.Where(static block => block.IsReachable).Aggregate(
                 (Points: ImmutableArray<Point>.Empty, Blocks: ImmutableHashSet<int>.Empty),
                 (held, seed) => !held.Blocks.Contains(seed.Ordinal)
-                    && Trace<Point, Point>([new Point(seed.Ordinal, null)], state => (Next(state), [state]), depthFirst: false, token).ToImmutableArray() is var found
+                    && Trace<Point, Point>([new Point(seed.Ordinal, Continuation: null)], state => (Next(state), [state]), depthFirst: false, token).ToImmutableArray() is var found
                         ? (held.Points.AddRange(found), held.Blocks.Union(found.Select(static point => point.Block)))
                         : held).Points.Distinct()];
             ImmutableArray<Point> points = [.. stepped.SelectMany(static point => Chain(point, static held => held.Continuation)).Distinct()];
@@ -203,8 +204,7 @@ internal sealed class ControlFlow {
                         && StatesByBlock[block.Ordinal].All(state => guards(new Value(condition, (this, state)), branch.IsConditionalSuccessor == (block.ConditionKind is ControlFlowConditionKind.WhenTrue)))))
                     .Select(static branch => branch.Destination).OfType<BasicBlock>()
                     .Concat(from region in Trace<ControlFlowRegion, ControlFlowRegion>([block.EnclosingRegion], static region => (region.EnclosingRegion switch { { } outer => [outer], null => [] }, [region]), depthFirst: false, token)
-                            where region.Kind is ControlFlowRegionKind.Try
-                            from handler in region.EnclosingRegion!.NestedRegions
+                            from handler in region switch { { Kind: ControlFlowRegionKind.Try, EnclosingRegion: { } guarded } => guarded.NestedRegions, _ => [] }
                             select _graph.Blocks[handler.FirstBlockOrdinal]),
                 [block.Ordinal]), depthFirst: false, token)];
 

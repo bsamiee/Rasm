@@ -14,10 +14,10 @@ public sealed class UiThreadReadAnalyzer() : RasmAnalyzer(Descriptors.UiThreadRe
         bool Hosted(ITypeSymbol? type) => type?.ContainingNamespace is { } space && Containers(compilation.GetCompilationNamespace(space)).Any(held => Same(held, host.Interface));
         string? Read(ISymbol member) =>
             (member.ContainingType, member switch { IMethodSymbol method => method.ReturnType, IPropertySymbol property => property.Type, IFieldSymbol field => field.Type, _ => null }) switch {
-                ({ } owner, _) when host.RhinoDoc is { } document && Derives(owner, document) => "the Rhino document",
-                ({ } owner, _) when Control(owner) => "an Eto control",
-                ({ } owner, _) when Hosted(owner) => "a Rhino UI member",
-                ({ } owner, var type) when Same(owner, host.RhinoApp) && (Control(type) || Hosted(type)) => "a `RhinoApp` UI member",
+                ( { } owner, _) when host.RhinoDoc is { } document && Derives(owner, document) => "the Rhino document",
+                ( { } owner, _) when Control(owner) => "an Eto control",
+                ( { } owner, _) when Hosted(owner) => "a Rhino UI member",
+                ( { } owner, var type) when Same(owner, host.RhinoApp) && (Control(type) || Hosted(type)) => "a `RhinoApp` UI member",
                 _ => null,
             };
         return host.Component is not null

@@ -10,24 +10,35 @@ namespace Rasm.Analyzers.Rhino;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class HostTypes {
+    private static readonly ImmutableArray<string> s_draws = ["Rhino.Display.DrawEventArgs", "Rhino.Input.Custom.GetPointDrawEventArgs"];
+    private static readonly ImmutableArray<string> s_caches = [
+        "Eto.Drawing.SystemFonts", "Eto.Drawing.Fonts", "Eto.Drawing.Brushes", "Eto.Drawing.Pens", "Eto.Drawing.SystemIcons", "Eto.Forms.Cursors",
+    ];
+    private static readonly ImmutableArray<string> s_stringTables = ["Rhino.DocObjects.Tables.StringTable", "Rhino.FileIO.File3dmStringTable"];
+    private static readonly ImmutableArray<string> s_viewports = ["Rhino.Display.RhinoViewport", "Rhino.DocObjects.ViewportInfo"];
+
     private HostTypes(WellKnownTypeProvider types) {
         RhinoDoc = types.GetOrCreateTypeByMetadataName("Rhino.RhinoDoc");
         RhinoApp = types.GetOrCreateTypeByMetadataName("Rhino.RhinoApp");
+        RhinoMath = types.GetOrCreateTypeByMetadataName("Rhino.RhinoMath");
         HostUtils = types.GetOrCreateTypeByMetadataName("Rhino.Runtime.HostUtils");
         Command = types.GetOrCreateTypeByMetadataName("Rhino.Commands.Command");
         CommandStyle = types.GetOrCreateTypeByMetadataName("Rhino.Commands.CommandStyleAttribute");
+        Style = types.GetOrCreateTypeByMetadataName("Rhino.Commands.Style");
+        PlugIn = types.GetOrCreateTypeByMetadataName("Rhino.PlugIns.PlugIn");
+        PlugInInfo = types.GetOrCreateTypeByMetadataName("Rhino.PlugIns.PlugInInfo");
         ObjectAttributes = types.GetOrCreateTypeByMetadataName("Rhino.DocObjects.ObjectAttributes");
         NamedViewTable = types.GetOrCreateTypeByMetadataName("Rhino.DocObjects.Tables.NamedViewTable");
+        StringTables = types.Present(s_stringTables);
+        Viewports = types.Present(s_viewports);
         RhinoView = types.GetOrCreateTypeByMetadataName("Rhino.Display.RhinoView");
         DisplayPipelineAttributes = types.GetOrCreateTypeByMetadataName("Rhino.Display.DisplayPipelineAttributes");
-        Draws = [.. new[] { "Rhino.Display.DrawEventArgs", "Rhino.Input.Custom.GetPointDrawEventArgs" }.Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
+        Draws = types.Present(s_draws);
+        Mesh = types.GetOrCreateTypeByMetadataName("Rhino.Geometry.Mesh");
         Geometry = types.GetOrCreateTypeByMetadataName("Rhino.Geometry.Point3d")?.ContainingNamespace;
         Interface = types.GetOrCreateTypeByMetadataName("Rhino.UI.Dialogs")?.ContainingNamespace is { } space ? types.Compilation.GetCompilationNamespace(space) : null;
         Widget = types.GetOrCreateTypeByMetadataName("Eto.Forms.Widget");
-        Caches = [
-            .. new[] { "Eto.Drawing.SystemFonts", "Eto.Drawing.Fonts", "Eto.Drawing.Brushes", "Eto.Drawing.Pens", "Eto.Drawing.SystemIcons", "Eto.Forms.Cursors" }
-                .Select(types.GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>(),
-        ];
+        Caches = types.Present(s_caches);
         Component = types.GetOrCreateTypeByMetadataName("Grasshopper2.Components.Component");
     }
 
@@ -35,21 +46,35 @@ internal sealed class HostTypes {
 
     internal INamedTypeSymbol? RhinoApp { get; }
 
+    internal INamedTypeSymbol? RhinoMath { get; }
+
     internal INamedTypeSymbol? HostUtils { get; }
 
     internal INamedTypeSymbol? Command { get; }
 
     internal INamedTypeSymbol? CommandStyle { get; }
 
+    internal INamedTypeSymbol? Style { get; }
+
+    internal INamedTypeSymbol? PlugIn { get; }
+
+    internal INamedTypeSymbol? PlugInInfo { get; }
+
     internal INamedTypeSymbol? ObjectAttributes { get; }
 
     internal INamedTypeSymbol? NamedViewTable { get; }
+
+    internal ImmutableArray<INamedTypeSymbol> StringTables { get; }
+
+    internal ImmutableArray<INamedTypeSymbol> Viewports { get; }
 
     internal INamedTypeSymbol? RhinoView { get; }
 
     internal INamedTypeSymbol? DisplayPipelineAttributes { get; }
 
     internal ImmutableArray<INamedTypeSymbol> Draws { get; }
+
+    internal INamedTypeSymbol? Mesh { get; }
 
     internal INamespaceSymbol? Geometry { get; }
 
@@ -72,18 +97,14 @@ public sealed class ActiveDocumentAnalyzer() : RasmAnalyzer(Descriptors.ActiveDo
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<IAssemblySymbol> hosts = [.. new[] { host.RhinoDoc?.ContainingAssembly, host.Component?.ContainingAssembly }.OfType<IAssemblySymbol>()];
         bool Hosted(ISymbol member) => hosts.Any(held => Same(member.ContainingAssembly, held));
-        bool Called(ISymbol owner) =>
-            Overridden(owner).Skip(1).Any(Hosted)
-            || (owner is IMethodSymbol method && method.ContainingType.AllInterfaces.Where(Hosted).SelectMany(static held => held.GetMembers()).Any(held => Implements(method, held)));
         static bool Compared(IOperation operation) =>
             Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IConditionalAccessOperation or IMemberReferenceOperation))
                 is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
-        return host.RhinoDoc is { } document && Declared(compilation, "P:Rhino.RhinoDoc.ActiveDoc") is [var active, ..]
+        return host.RhinoDoc is { } document && document.GetMembers("ActiveDoc") is [IPropertySymbol active, ..]
             ? [new Rule.Operations<IPropertyReferenceOperation>([OperationKind.PropertyReference], (reference, analysis) =>
-                Same(reference.Property, active) && !Inside<INameOfOperation>(reference) && !Compared(reference)
-                && !Inside<IAnonymousFunctionOperation>(reference) && !Inside<ILocalFunctionOperation>(reference)
-                && Called(analysis.ContainingSymbol)
-                && analysis.ContainingSymbol is IMethodSymbol owner && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
+                analysis.ContainingSymbol is IMethodSymbol owner && Same(reference.Property, active) && !Compared(reference)
+                && Ancestor<IOperation>(reference, static held => held is INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation) is null
+                && Fulfills(owner, Hosted) && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
                     ? [Diagnostic.Create(Descriptors.ActiveDocument, reference.Syntax.GetLocation(), given.Name)]
                     : [])]
             : [];
@@ -103,8 +124,8 @@ public sealed class ScriptRunnerAnalyzer() : RasmAnalyzer(Descriptors.ScriptRunn
                     .Select(node => model.GetOperation(node, token) is IEventAssignmentOperation { Adds: true, HandlerValue: var handler } && Stripped(handler) is IDelegateCreationOperation { Target: IMethodReferenceOperation group } ? group.Method : null)
                     .OfType<IMethodSymbol>().ToImmutableArray() is { IsEmpty: false } handlers
                 && (Among(member, handlers) || Ancestor<ILocalFunctionOperation>(invocation, local => Among(local.Symbol, handlers)) is not null));
-        return host is { Command: { } command, CommandStyle: { } attribute } && !scripts.IsEmpty
-            && Declared(compilation, "F:Rhino.Commands.Style.ScriptRunner") is [IFieldSymbol { ConstantValue: int runner }, ..]
+        return host is { Command: { } command, CommandStyle: { } attribute, Style: { } flags } && !scripts.IsEmpty
+            && flags.GetMembers("ScriptRunner") is [IFieldSymbol { ConstantValue: int runner }, ..]
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (invocation, analysis) =>
                 Among(invocation.TargetMethod, scripts) && analysis.ContainingSymbol.ContainingType is { } owner && Derives(owner, command)
                 && (Bases(owner).Select(held => Marked(held, attribute)).FirstOrDefault(static style => style is not null) is not { ConstructorArguments: [{ Value: int styles }] } || (styles & runner) is 0)
@@ -130,19 +151,21 @@ public sealed class DisplayModeOverrideAnalyzer() : RasmAnalyzer(Descriptors.Dis
 public sealed class MacGuardAnalyzer() : RasmAnalyzer(Descriptors.MacGuard) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
-        ImmutableArray<ISymbol> supported = Declared(compilation, "T:System.Runtime.Versioning.SupportedOSPlatformAttribute");
-        ImmutableArray<ISymbol> unsupported = Declared(compilation, "T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute");
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? supported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.SupportedOSPlatformAttribute");
+        INamedTypeSymbol? unsupported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.UnsupportedOSPlatformAttribute");
+        INamedTypeSymbol? system = types.Resolved(typeof(OperatingSystem));
         ImmutableArray<(ISymbol Member, string Fact, string Remedy)> broken = [
             .. from member in host.NamedViewTable?.GetMembers("RestoreWithAspectRatio") ?? []
             select (member, "asserts and aborts Rhino when a docked target's aspect differs from its named view's", "guard it with `!OperatingSystem.IsMacOS()`"),
             .. from member in host.RhinoView?.GetMembers("Floating") ?? []
             select (member, "destroys a floated view in place of docking it", "guard it with `!OperatingSystem.IsMacOS()`"),
-            .. from member in compilation.GetEntryPoint(CancellationToken.None) is null ? Declared(compilation, "M:System.Environment.GetCommandLineArgs") : []
+            .. from member in compilation.GetEntryPoint(CancellationToken.None) is null ? Members(types.GetOrCreateTypeByMetadataName("System.Environment"), "GetCommandLineArgs") : []
             select (member, "returns only Rhino's .NET startup assembly", "read `NSProcessInfo.ProcessInfo.Arguments`"),
         ];
-        ImmutableArray<ISymbol> mac = [.. Declared(compilation, "M:System.OperatingSystem.IsMacOS"), .. host.HostUtils?.GetMembers("RunningOnOSX") ?? []];
+        ImmutableArray<ISymbol> mac = [.. Members(system, "IsMacOS"), .. host.HostUtils?.GetMembers("RunningOnOSX") ?? []];
         ImmutableArray<ISymbol> others = [
-            .. compilation.GetTypeByMetadataName("System.OperatingSystem")?.GetMembers().OfType<IMethodSymbol>()
+            .. system?.GetMembers().OfType<IMethodSymbol>()
                 .Where(static method => method is { IsStatic: true, Parameters.IsEmpty: true, ReturnType.SpecialType: SpecialType.System_Boolean }).Except(mac, SymbolEqualityComparer.Default) ?? [],
             .. host.HostUtils?.GetMembers("RunningOnWindows") ?? [],
         ];
@@ -152,8 +175,8 @@ public sealed class MacGuardAnalyzer() : RasmAnalyzer(Descriptors.MacGuard) {
             && (platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) || platform.StartsWith("osx", StringComparison.OrdinalIgnoreCase));
         bool Excluding(ISymbol container) =>
             container.GetAttributes() is var marks
-            && (marks.Any(mark => Among(mark.AttributeClass, unsupported) && Mac(mark))
-                || (marks.Where(mark => Among(mark.AttributeClass, supported)).ToImmutableArray() is { IsEmpty: false } allowed && !allowed.Any(Mac)));
+            && (marks.Any(mark => Same(mark.AttributeClass, unsupported) && Mac(mark))
+                || (marks.Where(mark => Same(mark.AttributeClass, supported)).ToImmutableArray() is { IsEmpty: false } allowed && !allowed.Any(Mac)));
         bool Excludes(ControlFlow.Value condition, bool holds, CancellationToken token) =>
             ControlFlow.Trace<(ControlFlow.Value Test, bool Holds), bool>([(condition, holds)], current => (current.Test.Operation, Target(current.Test.Operation), current.Holds) switch {
                 (IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated, _, _) => ([(current.Test.With(negated.Operand), !current.Holds)], []),
@@ -175,7 +198,8 @@ public sealed class MacGuardAnalyzer() : RasmAnalyzer(Descriptors.MacGuard) {
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DiscardedUndoSerialAnalyzer() : RasmAnalyzer(Descriptors.DiscardedUndoSerial) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) =>
-        Declared(compilation, "M:Rhino.RhinoDoc.BeginUndoRecord(System.String)") is { IsEmpty: false } begins
+        Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
+            is { IsEmpty: false } begins
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
                 Among(call.TargetMethod, begins) && Consumer(call) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
                     ? [Diagnostic.Create(Descriptors.DiscardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
@@ -186,10 +210,10 @@ public sealed class DiscardedUndoSerialAnalyzer() : RasmAnalyzer(Descriptors.Dis
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EmptyStringDeleteAnalyzer() : RasmAnalyzer(Descriptors.EmptyStringDelete) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        ImmutableArray<ISymbol> empty = Declared(compilation, "F:System.String.Empty");
-        return Declared(compilation,
-            "M:Rhino.DocObjects.Tables.StringTable.SetString(System.String,System.String)", "M:Rhino.DocObjects.Tables.StringTable.SetString(System.String,System.String,System.String)",
-            "M:Rhino.FileIO.File3dmStringTable.SetString(System.String,System.String)", "M:Rhino.FileIO.File3dmStringTable.SetString(System.String,System.String,System.String)") is { IsEmpty: false } writes
+        ImmutableArray<ISymbol> empty = [.. compilation.GetSpecialType(SpecialType.System_String).GetMembers().Where(static member => member is IFieldSymbol { IsStatic: true, IsReadOnly: true, Type.SpecialType: SpecialType.System_String })];
+        return HostTypes.For(compilation).StringTables.SelectMany(static table => Members(table, "SetString"))
+            .Where(static method => method.Parameters is [_, _] or [_, _, _] && method.Parameters.All(static parameter => parameter.Type.SpecialType is SpecialType.System_String)).ToImmutableArray()
+            is { IsEmpty: false } writes
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
                 Among(call.TargetMethod, writes) && call.Instance is { } table
                 && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == call.TargetMethod.Parameters.Length - 1) is { Value: var value }
@@ -219,12 +243,13 @@ public sealed class LoadProtectionBesideOutAnalyzer() : RasmAnalyzer(Descriptors
                 IIsPatternOperation => true,
                 _ => false,
             };
-        return Declared(compilation, "M:Rhino.PlugIns.PlugInInfo.IsLoadProtected(System.Boolean@)", "M:Rhino.PlugIns.PlugIn.GetLoadProtection(System.Guid,System.Boolean@)") is { IsEmpty: false } protections
+        HostTypes host = HostTypes.For(compilation);
+        return Members(host.PlugInInfo, "IsLoadProtected").Concat(Members(host.PlugIn, "GetLoadProtection"))
+            .Where(static method => method.Parameters is [.., { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }]).ToImmutableArray() is { IsEmpty: false } protections
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
                 Among(call.TargetMethod, protections) && Consumer(call) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }) && !Presence(call)
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } silent && Held(silent.Value) is { } held
-                && Chain<IOperation>(call, static operation => operation.Parent).TakeWhile(static operation => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Last() is var scope
-                && scope.Descendants().Any(read => read != silent.Value && !Chain<IOperation>(read, static operation => operation.Parent).Contains(silent.Value)
+                && Extent(call).Descendants().Any(read => read != silent.Value && !Chain<IOperation>(read, static operation => operation.Parent).Contains(silent.Value)
                     && read is ILocalReferenceOperation { IsDeclaration: false } or IMemberReferenceOperation && Same(Held(read), held))
                     ? [Diagnostic.Create(Descriptors.LoadProtectionBesideOut, call.Syntax.GetLocation(), call.TargetMethod.Name, held.Name)]
                     : [])]
@@ -235,18 +260,14 @@ public sealed class LoadProtectionBesideOutAnalyzer() : RasmAnalyzer(Descriptors
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LocationBeforeTwoPointAnalyzer() : RasmAnalyzer(Descriptors.LocationBeforeTwoPoint) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        ImmutableArray<ISymbol> locations = Declared(compilation,
-            "M:Rhino.Display.RhinoViewport.SetCameraLocation(Rhino.Geometry.Point3d,System.Boolean)", "M:Rhino.Display.RhinoViewport.SetCameraLocations(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d)",
-            "M:Rhino.DocObjects.ViewportInfo.SetCameraLocation(Rhino.Geometry.Point3d)");
+        ImmutableArray<INamedTypeSymbol> viewports = HostTypes.For(compilation).Viewports;
+        ImmutableArray<IMethodSymbol> locations = [.. viewports.SelectMany(static viewport => Members(viewport, "SetCameraLocation", "SetCameraLocations"))];
         static bool Aimed(IOperation camera, IOperation other) =>
             (Variable(Stripped(camera)) ?? Target(Stripped(camera))) is { } held ? Same(held, Variable(Stripped(other)) ?? Target(Stripped(other))) : camera.Syntax.IsEquivalentTo(other.Syntax);
-        return Declared(compilation,
-            "M:Rhino.Display.RhinoViewport.ChangeToTwoPointPerspectiveProjection(System.Double)", "M:Rhino.Display.RhinoViewport.ChangeToTwoPointPerspectiveProjection(System.Double,Rhino.Geometry.Vector3d,System.Double)",
-            "M:Rhino.DocObjects.ViewportInfo.ChangeToTwoPointPerspectiveProjection(System.Double,Rhino.Geometry.Vector3d,System.Double)") is { IsEmpty: false } projections
+        return viewports.SelectMany(static viewport => Members(viewport, "ChangeToTwoPointPerspectiveProjection")).ToImmutableArray() is { IsEmpty: false } projections
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
                 Among(call.TargetMethod, projections) && call.Instance is { } camera
-                && Chain<IOperation>(call, static operation => operation.Parent).TakeWhile(static operation => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Last()
-                    .Descendants().OfType<IInvocationOperation>().Where(located => Among(located.TargetMethod, locations) && located.Instance is { } other && Aimed(camera, other))
+                && Extent(call).Descendants().OfType<IInvocationOperation>().Where(located => Among(located.TargetMethod, locations) && located.Instance is { } other && Aimed(camera, other))
                     .Select(static located => located.Syntax.SpanStart).ToImmutableArray() is var placed
                 && placed.Any(at => at < call.Syntax.SpanStart) && !placed.Any(at => at > call.Syntax.SpanStart)
                     ? [Diagnostic.Create(Descriptors.LocationBeforeTwoPoint, call.Syntax.GetLocation(), camera.Syntax)]
@@ -258,7 +279,7 @@ public sealed class LocationBeforeTwoPointAnalyzer() : RasmAnalyzer(Descriptors.
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SingleFailureCodeAnalyzer() : RasmAnalyzer(Descriptors.SingleFailureCode) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        ImmutableArray<ISymbol> coded = Declared(compilation, "M:Rhino.Geometry.Mesh.CollapseFacesByEdgeLength(System.Boolean,System.Double)");
+        ImmutableArray<IMethodSymbol> coded = Members(HostTypes.For(compilation).Mesh, "CollapseFacesByEdgeLength");
         IInvocationOperation? Coded(IOperation value, CancellationToken token) =>
             Stripped(value) switch {
                 IInvocationOperation call when Among(call.TargetMethod, coded) => call,
@@ -273,7 +294,11 @@ public sealed class SingleFailureCodeAnalyzer() : RasmAnalyzer(Descriptors.Singl
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } =>
                     (Call: Coded(left, analysis.CancellationToken) ?? Coded(right, analysis.CancellationToken), Code: Code(right) ?? Code(left)),
                 IIsPatternOperation { Value: var tested, Pattern: var pattern } =>
-                    (Call: Coded(tested, analysis.CancellationToken), Code: (pattern is INegatedPatternOperation { Pattern: var negated } ? negated : pattern) is IConstantPatternOperation { Value: var constant } ? Code(constant) : null),
+                    (Call: Coded(tested, analysis.CancellationToken), Code: pattern switch {
+                        INegatedPatternOperation { Pattern: IConstantPatternOperation { Value: var constant } } => Code(constant),
+                        IConstantPatternOperation { Value: var constant } => Code(constant),
+                        _ => null,
+                    }),
                 _ => (Call: null, Code: null),
             }) is ({ } call, { } code)
                 ? [Diagnostic.Create(Descriptors.SingleFailureCode, operation.Syntax.GetLocation(), call.TargetMethod.Name, code.Syntax)]
@@ -307,10 +332,12 @@ public sealed class UnclearedObjectEffectAnalyzer() : RasmAnalyzer(Descriptors.U
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnsetSentinelAnalyzer() : RasmAnalyzer(Descriptors.UnsetSentinel) {
+    private static readonly ImmutableArray<string> s_unsets = ["UnsetValue", "UnsetSingle", "UnsetIntIndex"];
+
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<ISymbol> sentinels = [
-            .. Declared(compilation, "F:Rhino.RhinoMath.UnsetValue", "F:Rhino.RhinoMath.UnsetSingle", "F:Rhino.RhinoMath.UnsetIntIndex"),
+            .. s_unsets.SelectMany(name => host.RhinoMath?.GetMembers(name) ?? []).OfType<IFieldSymbol>(),
             .. (host.Geometry?.GetTypeMembers() ?? []).Where(static type => type.IsValueType).SelectMany(static type => type.GetMembers("Unset"))
                 .Where(static member => member switch {
                     IPropertySymbol { IsStatic: true, Type: var type } => SymbolEqualityComparer.Default.Equals(type, member.ContainingType),
@@ -318,29 +345,25 @@ public sealed class UnsetSentinelAnalyzer() : RasmAnalyzer(Descriptors.UnsetSent
                     _ => false,
                 }),
         ];
-        ImmutableArray<ISymbol> equalities = Declared(compilation,
-            "M:System.Object.Equals(System.Object)", "M:System.Object.Equals(System.Object,System.Object)", "M:System.IEquatable`1.Equals(`0)", "M:System.Collections.Generic.IEqualityComparer`1.Equals(`0,`0)");
-        bool Equality(IOperation owner) =>
-            owner is IInvocationOperation { TargetMethod: var method }
-            && (Overridden(method).Any(held => Among(held, equalities))
-                || method.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(contract => Among(contract, equalities) && Implements(method, contract)));
-        static bool Fallback(IOperation value) =>
-            Consumer(value) switch {
-                ICoalesceOperation { WhenNull: var fallback } => Stripped(fallback) == Stripped(value),
-                IConditionalOperation { Type: not null } or ISwitchExpressionArmOperation => true,
-                _ => false,
-            };
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ImmutableArray<IMethodSymbol> equalities = [
+            .. Members(compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
+            .. Members(types.Resolved(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
+            .. Members(types.Resolved(typeof(IEqualityComparer<>)), nameof(IEqualityComparer<>.Equals)),
+        ];
+        bool Equality(ISymbol member) => Among(member, equalities);
         return host.Geometry is { ContainingAssembly: var rhino } ? [new Rule.Operations<IMemberReferenceOperation>([OperationKind.FieldReference, OperationKind.PropertyReference], (reference, _) =>
-            Among(reference.Member, sentinels)
-            && (Consumer(reference) switch {
+            Among(reference.Member, sentinels) && Consumer(reference) is var consumer
+            && (consumer switch {
                 IParameterInitializerOperation => "a parameter default",
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => "an equality test",
-                IArgumentOperation { Parent: { } owner } when Equality(owner) => "an equality test",
+                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } } when Fulfills(method, Equality) => "an equality test",
                 IArgumentOperation { Parent: { } owner } when Target(owner) is { } called && !Same(called.ContainingAssembly, rhino) => "a fallback",
-                _ when Fallback(reference) => "a fallback",
+                ICoalesceOperation { WhenNull: var fallback } when Stripped(fallback) == Stripped(reference) => "a fallback",
+                IConditionalOperation { Type: not null } or ISwitchExpressionArmOperation => "a fallback",
                 _ => null,
             }) is { } use
-                ? [Diagnostic.Create(Descriptors.UnsetSentinel, reference.Syntax.GetLocation(), (Consumer(reference) ?? reference).Syntax, Label(reference.Member), use)]
+                ? [Diagnostic.Create(Descriptors.UnsetSentinel, reference.Syntax.GetLocation(), (consumer ?? reference).Syntax, Label(reference.Member), use)]
                 : [])] : [];
     }
 }

@@ -10,7 +10,7 @@ namespace Rasm.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[ExportCodeFixProvider(LanguageNames.CSharp)]
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(ExpressionsCodeFix))]
 public sealed class ExpressionsCodeFix() : RasmCodeFix(
     new Fix(Descriptors.EscapeCharacter, static (_, _) => @"Write `\e`", static async (document, diagnostics, cancellation) => {
         SourceText text = await document.GetTextAsync(cancellation).ConfigureAwait(false);

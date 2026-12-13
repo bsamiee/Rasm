@@ -50,7 +50,7 @@ public sealed class QualifiedNameAnalyzer() : RasmAnalyzer(Descriptors.ShadowedN
                 && model.LookupSymbols(node.SpanStart, name: right.Identifier.ValueText)
                     .Where(found => !Same(found, target) && (!typed || found is INamespaceOrTypeSymbol or IAliasSymbol) && !Same(Typed(found), target)).ToImmutableArray() is var visible
                 ? (visible.FirstOrDefault(static found => found is not IAliasSymbol && Sourced(found)), visible.IsEmpty, owner) switch {
-                    ({ } shadowing, _, _) => [Diagnostic.Create(Descriptors.ShadowedName, node.GetLocation(), node, shadowing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), owner.ToDisplayString())],
+                    ( { } shadowing, _, _) => [Diagnostic.Create(Descriptors.ShadowedName, node.GetLocation(), node, shadowing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), owner.ToDisplayString())],
                     (null, true, INamespaceSymbol space)
                         when !space.GetTypeMembers().Select(static member => member.Name).Intersect(model.LookupSymbols(node.SpanStart).Where(Sourced).Select(static symbol => symbol.Name), StringComparer.Ordinal).Any()
                         && !ambiguous.GetOrAdd(node.SyntaxTree, static _ => new(SymbolEqualityComparer.Default)).GetOrAdd(space, imported => imported.GetTypeMembers().Any(Ambiguous)) =>
