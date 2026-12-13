@@ -61,11 +61,7 @@ def check(node: CallExpr | MypyFile, errors: list[Error], settings: Settings) ->
     def direct(generator: GeneratorExpr, *, eager: bool) -> bool:
         match generator:
             case GeneratorExpr(
-                left_expr=NameExpr(node=item),
-                indices=[NameExpr(node=row), NameExpr(node=inner)],
-                sequences=[_, NameExpr(node=source) as part],
-                condlists=[[], []],
-                is_async=[False, False],
+                left_expr=NameExpr(node=item), indices=[NameExpr(node=row), NameExpr(node=inner)], sequences=[_, NameExpr(node=source) as part], condlists=[[], []], is_async=[False, False]
             ):
                 return item is not None and item is inner and source is not None and source is row and (not eager or collection(part))
             case _:
@@ -87,8 +83,15 @@ def check(node: CallExpr | MypyFile, errors: list[Error], settings: Settings) ->
                 condlists=[[], []],
                 is_async=[False, False],
             ) if (
-                key is not None and value is not None and key is not value and key is inner_key and value is inner_value and source is not None and source is row
-                and (info := extract_typeinfo(get_mypy_type(receiver))) is not None and info.fullname == "builtins.dict"
+                key is not None
+                and value is not None
+                and key is not value
+                and key is inner_key
+                and value is inner_value
+                and source is not None
+                and source is row
+                and (info := extract_typeinfo(get_mypy_type(receiver))) is not None
+                and info.fullname == "builtins.dict"
             ):
                 return "{**row for row in rows}"
             case _:
@@ -112,7 +115,8 @@ def check(node: CallExpr | MypyFile, errors: list[Error], settings: Settings) ->
             wrapped = frozenset(found.generator for found in comprehensions if isinstance(found, ListComprehension | SetComprehension))
             errors.extend(
                 ErrorChainFlattening.from_node(found, f"Flatten through comprehension unpacking `{replacement}`")
-                for found in comprehensions if isinstance(found, Expression) and (replacement := suggestion(found, wrapped)) is not None
+                for found in comprehensions
+                if isinstance(found, Expression) and (replacement := suggestion(found, wrapped)) is not None
             )
         case _:
             pass

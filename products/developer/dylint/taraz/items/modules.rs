@@ -6,7 +6,7 @@ use std::path::{self, Path, PathBuf};
 use std::sync::Arc;
 
 use cargo_metadata::MetadataCommand;
-use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
+use clippy_utils::res::{MaybeDef, MaybeResPath as _};
 use clippy_utils::{desugar_await, get_async_fn_body, peel_blocks_with_stmt, peel_hir_expr_refs, tokenize_with_text};
 use itertools::{Either, Itertools as _};
 use rustc_ast::visit;
@@ -138,7 +138,7 @@ fn movable(cx: &LateContext<'_>, target: LocalDefId, module: LocalModId) -> bool
         }
 
         fn visit_path(&mut self, path: &rustc_hir::Path<'tcx>, _: HirId) {
-            path.segments.iter().map(|segment| segment.res).chain([path.res]).filter_map(|res| res.opt_def_id()).for_each(|item| self.read(item));
+            path.segments.iter().map(|segment| segment.res).chain([path.res]).filter_map(MaybeDef::opt_def_id).for_each(|item| self.read(item));
             intravisit::walk_path(self, path);
         }
 

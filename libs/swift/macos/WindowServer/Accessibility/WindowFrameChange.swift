@@ -76,7 +76,7 @@ extension ServerConnection {
         let observed = observedWindows([previous.id], reading: [])
         let current = observed?.first { window in window.id == previous.id }
         return switch (observed, current) {
-        case let (_, window?) where window.ownerPID == previous.ownerPID && (previous.ownerConnection == 0 || window.ownerConnection == previous.ownerConnection): window
+        case (_, let window?) where window.ownerPID == previous.ownerPID && (previous.ownerConnection == 0 || window.ownerConnection == previous.ownerConnection): window
         case (nil, _): throw WindowServerError(.unanswered)
         case (.some, _): throw WindowServerError(.absent)
         }

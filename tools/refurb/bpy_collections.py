@@ -44,9 +44,7 @@ def check(node: CallExpr | ClassPattern, errors: list[Error]) -> None:
                 ErrorCollectionTypeTest.from_node(reference, f"`{info.fullname}` names a collection declaration, read the collection as its owner's attribute")
                 for reference in descended(
                     (tested,),
-                    lambda reference: (
-                        reference.items if isinstance(reference, TupleExpr) else (reference.left, reference.right) if isinstance(reference, OpExpr) and reference.op == "|" else ()
-                    ),
+                    lambda reference: reference.items if isinstance(reference, TupleExpr) else (reference.left, reference.right) if isinstance(reference, OpExpr) and reference.op == "|" else (),
                 )
                 if isinstance(reference, RefExpr) and isinstance(owner := reference.node, TypeInfo | TypeAlias)
                 for found in ((owner,) if isinstance(owner, TypeInfo) else map(get_proper_type, flatten_nested_unions([owner.target])))

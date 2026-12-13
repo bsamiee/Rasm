@@ -5,8 +5,8 @@ internal import CasePathsCore
 internal import Concurrency
 internal import Darwin
 internal import Dispatch
-internal import Files
 internal import Encoding
+internal import Files
 internal import Foundation
 internal import OrderedCollections
 internal import Processes
@@ -184,15 +184,29 @@ actor ForegroundGrant {
                         }
                     }.forEach { launch in self.join(launch) }
                 })
-        case let refusal?: throw AutomationError.joined([refusal, journal.close().error]) ?? refusal
+        case let refusal?:
+            let closeFailure: AutomationError? =
+                switch journal.close() {
+                case .success: nil
+                case .failure(let error): error
+                }
+            throw AutomationError.joined([refusal, closeFailure]) ?? refusal
         }
     }
 
     private func release(_ hold: UUID) -> AutomationError? {
         held?.holds[hold] = nil
         return switch held?.holds {
-        case .some(let holds) where holds.isEmpty: held.take()?.end().error
-        case .some: Result { () throws(AutomationError) in try held?.sync() }.error
+        case .some(let holds) where holds.isEmpty:
+            switch held.take()?.end() {
+            case .failure(let error)?: error
+            case .success?, nil: nil
+            }
+        case .some:
+            switch Result(catching: { () throws(AutomationError) in try held?.sync() }) {
+            case .success: nil
+            case .failure(let error): error
+            }
         case nil: nil
         }
     }
@@ -201,10 +215,22 @@ actor ForegroundGrant {
         _ serials: some Sequence<ProcessSerial>, by edit: (ProcessSerial) -> () throws(WindowServerError) -> Void
     ) -> (failed: [ProcessSerial], outcome: Result<Void, AutomationError>) {
         let attempts = serials.map { serial in (serial: serial, outcome: Result(catching: edit(serial)).mapError(AutomationError.init)) }
-        return (attempts.filter { attempt in attempt.outcome.error != nil }.map(\.serial), outcome(attempts.map(\.outcome)))
+        let failed = attempts.compactMap { attempt -> ProcessSerial? in
+            switch attempt.outcome {
+            case .success: nil
+            case .failure: attempt.serial
+            }
+        }
+        return (failed, outcome(attempts.map(\.outcome)))
     }
 
     private static func outcome(_ outcomes: [Result<Void, AutomationError>]) -> Result<Void, AutomationError> {
-        AutomationError.joined(outcomes.map(\.error)).map(Result.failure) ?? .success(())
+        let failures: [AutomationError?] = outcomes.map { result in
+            switch result {
+            case .success: nil
+            case .failure(let error): error
+            }
+        }
+        return AutomationError.joined(failures).map(Result.failure) ?? .success(())
     }
 }

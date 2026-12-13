@@ -126,6 +126,8 @@ public sealed class ForwardingPropertyTests : CSharpAnalyzerVerifier<SingleReade
 
             internal (object Label, Action Work) Describe() => (Text(), Callback);
 
+            internal (Action Work, object Label) DescribeWork() => (Callback, Text());
+
             internal void Reset() => Clear();
         }
 

@@ -1,6 +1,6 @@
 import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { METRIC_MCP_SERVER_OPERATION_DURATION, METRIC_MESSAGING_CLIENT_OPERATION_DURATION, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, Cause, Clock, Data, Duration, Effect, Exit, Match, Metric, Option, Predicate, Result, Stream, String, Struct } from 'effect';
+import { Array, Cause, Clock, Data, Duration, Effect, Exit, Match, Metric, Option, Predicate, Result, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,10 +67,7 @@ class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefi
                 }),
                 Duration.toSeconds,
             ),
-            count: Option.fromUndefinedOr(count).pipe(
-                Option.map((counter) => Metric.counter(counter.name, { description: counter.description, incremental: true })),
-                Option.getOrUndefined,
-            ),
+            count: UndefinedOr.map(count, ({ name, description }) => Metric.counter(name, { description, incremental: true })),
             attributes,
             exitAttributes,
         });

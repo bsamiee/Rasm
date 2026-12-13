@@ -155,29 +155,6 @@ const Grid = Schema.Literals(['none', 'all', 'first']);
 const WritingMode = Schema.Literals(['horizontal-tb', 'vertical-rl', 'vertical-lr', 'sideways-rl', 'sideways-lr']);
 const Ligatures = Schema.Array(Tag).check(Schema.isUnique());
 
-class Partial extends Schema.Opaque<Partial>()(
-    Schema.Struct({
-        direction: Schema.OptionFromNullOr(Direction),
-        writingMode: WritingMode,
-        alignment: Alignment,
-        spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))),
-        priority: Priority.mapFields(Struct.map(Schema.optionalKey)),
-        ligatures: Ligatures,
-        kashida: Kashida,
-        space: Space.mapFields(Struct.map(Schema.optionalKey)),
-        indent: Indent.mapFields(Struct.map(Schema.optionalKey)),
-        initialLetter: Schema.OptionFromNullOr(InitialLetter),
-        tabs: Tabs.mapFields(Struct.map(Schema.optionalKey)),
-        whiteSpace: WhiteSpace.mapFields(Struct.map(Schema.optionalKey)),
-        breaking: Breaking,
-        lineBreak: LineBreak.mapFields(Struct.map(Schema.optionalKey)),
-        hyphens: Hyphens,
-        hyphenateLimitChars: Schema.Struct(Record.map(HyphenateLimitChars.fields, () => Schema.Natural.pipe(Schema.OptionFromNullOr, Schema.optionalKey))),
-        margins: Margins,
-        keep: Keep.mapFields(Struct.map(Schema.optionalKey)),
-        grid: Grid,
-    }).mapFields(Struct.map(Schema.optionalKey)),
-) {}
 class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: unique symbol }>('ParagraphStyle')({
     direction: Schema.OptionFromOptionalKey(Direction).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     writingMode: WritingMode.pipe(Schema.withConstructorDefault(Effect.succeed('horizontal-tb'))),
@@ -199,8 +176,28 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
     keep: Keep.pipe(Schema.withConstructorDefault(Effect.succeed(Keep.make({})))),
     grid: Grid.pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
 }) {
-    static readonly Partial = Partial;
-    static readonly merge = (style: ParagraphStyle, change: Partial) =>
+    static readonly Partial = Schema.Struct({
+        direction: Schema.OptionFromNullOr(Direction),
+        writingMode: WritingMode,
+        alignment: Alignment,
+        spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))),
+        priority: Priority.mapFields(Struct.map(Schema.optionalKey)),
+        ligatures: Ligatures,
+        kashida: Kashida,
+        space: Space.mapFields(Struct.map(Schema.optionalKey)),
+        indent: Indent.mapFields(Struct.map(Schema.optionalKey)),
+        initialLetter: Schema.OptionFromNullOr(InitialLetter),
+        tabs: Tabs.mapFields(Struct.map(Schema.optionalKey)),
+        whiteSpace: WhiteSpace.mapFields(Struct.map(Schema.optionalKey)),
+        breaking: Breaking,
+        lineBreak: LineBreak.mapFields(Struct.map(Schema.optionalKey)),
+        hyphens: Hyphens,
+        hyphenateLimitChars: Schema.Struct(Record.map(HyphenateLimitChars.fields, () => Schema.Natural.pipe(Schema.OptionFromNullOr, Schema.optionalKey))),
+        margins: Margins,
+        keep: Keep.mapFields(Struct.map(Schema.optionalKey)),
+        grid: Grid,
+    }).mapFields(Struct.map(Schema.optionalKey));
+    static readonly merge = (style: ParagraphStyle, change: typeof ParagraphStyle.Partial.Type) =>
         ParagraphStyle.makeEffect({
             ...style,
             ...Struct.evolve(change, {

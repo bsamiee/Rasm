@@ -1,5 +1,5 @@
 import { Box } from '@rasm/vector/primitives/box';
-import { Array, Cause, Effect, Number, Optic, Option, Record, Schema, type Scope, Struct } from 'effect';
+import { Array, Cause, Effect, Number, Optic, Option, Record, Schema, type Scope, Struct, UndefinedOr } from 'effect';
 import type { PageBox, PDFDocument, PDFPage, Rect, Stream } from 'mupdf';
 import { PdfError } from '#/errors';
 import { Qpdf } from '#/qpdf';
@@ -80,10 +80,7 @@ const write = (document: PDFDocument, { streams, garbage, appearance, encryption
     acquire(
         () =>
             document.saveToBuffer({
-                ...Option.fromUndefinedOr(streams).pipe(
-                    Option.map((mode) => MUPDF.streams[mode]),
-                    Option.getOrUndefined,
-                ),
+                ...UndefinedOr.map(streams, (mode) => MUPDF.streams[mode]),
                 ...Struct.renameKeys(flags, { compressFonts: 'compress-fonts', compressImages: 'compress-images', objectStreams: 'objstms', regenerateId: 'regenerate-id' }),
                 ...Record.getSomes({
                     garbage: Option.fromUndefinedOr(garbage).pipe(Option.map((mode) => MUPDF.garbage[mode])),

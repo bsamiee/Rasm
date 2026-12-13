@@ -92,12 +92,12 @@ private struct TaggedKeyedEncodingContainer<Key: CodingKey>: KeyedEncodingContai
 
     private func rejected(_ key: any CodingKey) -> RejectingEncoder? {
         let name = key.stringValue
-        switch reserved.contains(name) {
-        case false: return nil
-        case true:
+        switch reserved.contains(name) ? name : nil {
+        case nil: return nil
+        case let blocked?:
             let path = codingPath + [key]
-            let keyDescription = name == tag.stringValue ? "reserved '\(name)' key" : "sibling key '\(name)'"
-            let failure = EncodingError.invalidValue(name, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode \(keyDescription)"))
+            let keyDescription = blocked == tag.stringValue ? "reserved '\(blocked)' key" : "sibling key '\(blocked)'"
+            let failure = EncodingError.invalidValue(blocked, .init(codingPath: path, debugDescription: "Unlabeled payload cannot encode \(keyDescription)"))
             state.reject(failure)
             return RejectingEncoder(codingPath: path, failure: failure)
         }

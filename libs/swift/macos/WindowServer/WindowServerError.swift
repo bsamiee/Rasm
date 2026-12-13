@@ -95,9 +95,8 @@ extension WindowServerError {
         let reason: WindowServerError.Reason =
             switch (error, call) {
             case (.apiDisabled, _):
-                Permission.accessibility
-                    .missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }))
-                    .map(Reason.privacy) ?? .accessibility(AccessibilityStatus(error))
+                Permission.accessibility.missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier })).map(
+                    Reason.privacy) ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
             case (.cannotComplete, .action): .unansweredMayHaveRun
             case (.cannotComplete, .read): .unanswered

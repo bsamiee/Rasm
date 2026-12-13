@@ -1,4 +1,6 @@
-import { Array, Data, Effect, Function, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, Struct } from 'effect';
+import { parse } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import type { Node, Root } from 'postcss';
 import stylelint, { type PostcssResult, type Problem, type Rule, type RuleMessages } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
@@ -11,7 +13,7 @@ type Decoder = Schema.Top & { readonly DecodingServices: never };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REGEX_LITERAL = /^\/(?<body>.+)\/(?<flags>[a-z]*)$/u;
+const REGEX_LITERAL = /^\/(?<body>.*)\/(?<flags>[a-z]*)$/u;
 const STYLELINT_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disableFix'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -19,7 +21,7 @@ const STYLELINT_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disa
 const ENABLED = Schema.Literal(true);
 const Matcher = Schema.declare((input: unknown): input is Predicate.Predicate<string> => Predicate.isFunction(input), { expected: 'string predicate' });
 
-class LintRule<RuleName extends string, Body extends Rule> extends Data.Class<{ readonly ruleName: `${string}/${RuleName}`; readonly rule: Body }> {
+class LintRule {
     // --- [OPTIONS]
 
     static readonly Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
@@ -50,14 +52,12 @@ class LintRule<RuleName extends string, Body extends Rule> extends Data.Class<{ 
 
     // --- [CONSTRUCTION]
 
-    static make<const Name extends string, const M extends RuleMessages, F extends Record.ReadonlyRecord<string, Decoder>, C, P extends Decoder = Schema.Never>(spec: {
-        readonly name: Name;
+    static make<const M extends RuleMessages, F extends Record.ReadonlyRecord<string, Decoder>, P extends Decoder = Schema.Never>(url: string, spec: {
         readonly fixable?: true;
         readonly messages: M;
         readonly primary?: P;
         readonly options: F;
-        readonly compile: (options: Schema.Struct<F>['Type'], primary: P['Type'] | true) => C;
-        readonly check: (scope: { readonly root: Root; readonly result: PostcssResult; readonly sheet: Sheet; readonly resolved: ReturnType<typeof Sheet.resolve>; readonly options: C }) => Iterable<
+        readonly check: (scope: { readonly root: Root; readonly result: PostcssResult; readonly sheet: Sheet; readonly resolved: ReturnType<typeof Sheet.resolve>; readonly options: Schema.Struct<F>['Type']; readonly primary: P['Type'] | true }) => Iterable<
             {
                 readonly [K in keyof M]: {
                     readonly node: Node;
@@ -69,24 +69,30 @@ class LintRule<RuleName extends string, Body extends Rule> extends Data.Class<{ 
             }[keyof M]
         >;
     }) {
-        const ruleName = `${manifest.namespace}/${spec.name}` as const;
+        const { name } = parse(fileURLToPath(url));
+        const ruleName = `${manifest.namespace}/${name}` as const;
         const messages = stylelint.utils.ruleMessages(ruleName, spec.messages);
         const decodePrimary = Schema.decodeUnknownOption(Schema.Union([ENABLED, ...(spec.primary === undefined ? [] : [spec.primary])]));
         const decodeOptions = Schema.decodeUnknownOption(Schema.Struct(spec.options));
-        const names = Record.fromIterableWith([...STYLELINT_OPTIONS, ...Record.keys(spec.options)], (key) => [key, [Function.constTrue]]);
-        return new LintRule({
+        const optionNames = new Set([...STYLELINT_OPTIONS, ...Record.keys(spec.options)]);
+        return {
             ruleName,
             rule: Object.assign(
                 (primary: unknown, secondary: unknown) => {
                     const decodedPrimary = decodePrimary(primary);
                     const decodedOptions = decodeOptions(secondary ?? {});
-                    const compiled = Option.all([decodedPrimary, decodedOptions]).pipe(Option.map(([enabled, options]) => spec.compile(options, enabled)));
                     return (root: Root, result: PostcssResult) =>
-                        (stylelint.utils.validateOptions(result, ruleName, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: names, optional: true }, { actual: secondary, possible: () => Option.isSome(decodedOptions), optional: true }) ? compiled : Option.none()).pipe(
-                            Option.map((options) => spec.check({ root, result, sheet: Sheet.index(root), resolved: Sheet.resolve(root, result.stylelint.referenceRoots), options })),
-                            Option.getOrElse(Array.empty),
-                            (findings) =>
-                                Iterator.from(findings).forEach(({ node, message, args, span, fix }) =>
+                        stylelint.utils.validateOptions(result, ruleName, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: () => Option.isSome(decodedOptions) && Object.keys(secondary ?? {}).every((key) => optionNames.has(key)), optional: true }) &&
+                        Option.isSome(decodedPrimary) &&
+                        Option.isSome(decodedOptions)
+                            ? Iterator.from(spec.check({
+                                  root,
+                                  result,
+                                  sheet: Sheet.index(root),
+                                  get resolved() { return Sheet.resolve(root, result.stylelint.referenceRoots); },
+                                  options: decodedOptions.value,
+                                  primary: decodedPrimary.value,
+                              })).forEach(({ node, message, args, span, fix }) =>
                                     stylelint.utils.report({
                                         ruleName,
                                         result,
@@ -96,12 +102,12 @@ class LintRule<RuleName extends string, Body extends Rule> extends Data.Class<{ 
                                         ...(span !== undefined && { index: span.start, endIndex: span.end }),
                                         ...(fix !== undefined && { fix: { apply: fix, node } }),
                                     }),
-                                ),
-                        );
+                                )
+                            : undefined;
                 },
-                { ruleName, messages, meta: { url: manifest.page(spec.name), ...Struct.pick(spec, ['fixable']) } },
+                { ruleName, messages, meta: { url: manifest.page(name), ...(spec.fixable === true && { fixable: true }) } },
             ),
-        });
+        } as const satisfies { readonly ruleName: string; readonly rule: Rule };
     }
 }
 

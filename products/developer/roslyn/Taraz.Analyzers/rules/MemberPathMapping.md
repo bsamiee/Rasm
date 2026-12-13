@@ -15,7 +15,7 @@ Mapping method returns a source member path, map the property.
 
 ## [02]-[REFUSES]
 
-An explicit member mapping that only reads a source member path can declare that path directly through `MapProperty`. Keep a mapper used by type pair for other callers.
+Declare a source member path through `MapProperty` when an explicit member mapping only reads that path. Keep mappings used by type pair.
 
 ## [03]-[MESSAGE]
 

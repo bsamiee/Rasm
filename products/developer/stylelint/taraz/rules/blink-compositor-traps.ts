@@ -132,11 +132,9 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const blinkCompositorTraps = LintRule.make({
-    name: 'blink-compositor-traps',
+const blinkCompositorTraps = LintRule.make(import.meta.url, {
     messages: MESSAGES,
     options: { ...Record.map(ARMS, () => Toggle), allowSharedSheets: LintRule.Patterns },
-    compile: (options) => options,
     check: ({ root, sheet, resolved, options }) => Struct.keys(ARMS).flatMap((arm) => (options[arm] ? ARMS[arm]({ root, sheet, resolved, sharedSheet: options.allowSharedSheets }) : [])),
 });
 

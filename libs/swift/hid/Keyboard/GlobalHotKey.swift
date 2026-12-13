@@ -491,9 +491,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                     default: return event
                     }
                 }
-                let tracking = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { [weak self] _, _ in
-                    MainActor.assumeIsolated { self?.drainMenuEvents() }
-                }
+                let tracking = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { [weak self] _, _ in MainActor.assumeIsolated { self?.drainMenuEvents() } }
                 switch tracking {
                 case let tracking?: CFRunLoopAddObserver(CFRunLoopGetMain(), tracking, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
                 case nil: ()
@@ -535,16 +533,10 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 }
                 let observed =
                     mode == .menu
-                    ? SystemShortcut(event: event, functionHeld: event.modifierFlags.contains(.function) && CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key))
-                    : nil
+                    ? SystemShortcut(event: event, functionHeld: event.modifierFlags.contains(.function) && CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key)) : nil
                 return observed.flatMap { candidate in
-                    let ordinary =
-                        candidate.modifierMask.contains(.capsLock)
-                        ? SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock))
-                        : nil
-                    return registrations[candidate]?.acceptsMenuEvents == true
-                        ? candidate
-                        : ordinary.flatMap { registrations[$0]?.acceptsMenuEvents == true ? $0 : nil }
+                    let ordinary = candidate.modifierMask.contains(.capsLock) ? SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock)) : nil
+                    return registrations[candidate]?.acceptsMenuEvents == true ? candidate : ordinary.flatMap { registrations[$0]?.acceptsMenuEvents == true ? $0 : nil }
                 }
             case .keyDown, .keyUp: return localClaims[event.keyCode]
             default: return nil

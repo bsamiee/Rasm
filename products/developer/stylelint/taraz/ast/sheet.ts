@@ -1,7 +1,7 @@
 import { type LayerName, parse } from '@csstools/cascade-layer-name-parser';
-import { isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
+import { isFunctionNode, isTokenNode, parseListOfComponentValues } from '@csstools/css-parser-algorithms';
 import { isTokenString } from '@csstools/css-tokenizer';
-import { type CustomFunction, parseFromTokens } from '@csstools/custom-function-parser';
+import { type CustomFunction, parseFromTokens, parseFunctionParameters } from '@csstools/custom-function-parser';
 import { type CustomMedia, type MediaFeature, parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
 import { Array, Data, Filter, HashSet, Match, Option } from 'effect';
 import { AtRule, type ChildNode, Container, Declaration, type Node, type Root, Rule } from 'postcss';
@@ -21,7 +21,7 @@ const POSSIBLY_DISCRETE = new Set(['allow-discrete', 'inherit', 'revert', 'rever
 
 class Registry extends Data.Class<{
     readonly customProperties: ReadonlySet<string>;
-    readonly registered: ReadonlyMap<string, { readonly name: string; readonly syntax: Option.Option<string>; readonly initialValue: Option.Option<Declaration>; readonly typed: boolean }>;
+    readonly registered: ReadonlyMap<string, boolean>;
     readonly customMedia: ReadonlySet<string>;
     readonly layers: { readonly declared: HashSet.HashSet<readonly string[]>; readonly scopes: HashSet.HashSet<readonly string[]> };
     readonly scrollStateContainer: boolean;
@@ -31,13 +31,9 @@ class Registry extends Data.Class<{
 
     static of(declarations: readonly Declaration[], atRules: readonly AtRule[]): Registry {
         const registered = new Map(
-            atRules.filter(Sheet.at('property')).flatMap((property) => {
-                const descriptors = Sheet.declarations(property);
-                const syntax = Array.findFirst(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(Option.flatMap((decl) => Array.findFirst(Value.of(decl), (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some(item.value[4].value.trim()) : Option.none()))));
-                const initialValue = Array.findFirst(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value');
-                const typed = Option.exists(syntax, (text) => text.length > 0 && text !== '*');
-                return Sheet.propertyNames(property).map((name) => [name, { name, syntax, initialValue, typed }] as const);
-            }),
+            atRules.values().filter(Sheet.at('property')).flatMap((property) =>
+                Option.toArray(Sheet.registration(property)).flatMap(({ names, syntax }) => names.map((name) => [name, Option.exists(syntax, ({ text }) => text.length > 0 && text !== '*')] as const)),
+            ),
         );
         const order = atRules
             .filter((atRule) => Sheet.at('layer')(atRule) && atRule.nodes === undefined && Sheet.ancestors(atRule).every((ancestor) => ancestor.type === 'root' || (Sheet.at('layer')(ancestor) && ancestor.params.length > 0)))
@@ -86,10 +82,6 @@ class Registry extends Data.Class<{
 
     isDirectionProperty(name: string): boolean {
         return this.directionProperties.has(name);
-    }
-
-    registration(name: string) {
-        return Option.fromUndefinedOr(this.registered.get(name));
     }
 
     unorderedLayer(steps: ReturnType<typeof Sheet.layerSteps>): Option.Option<string> {
@@ -258,6 +250,30 @@ class Sheet extends Data.Class<{
 
     static customProperty(decl: Declaration): Option.Option<string> {
         return decl.prop.includes('\\') ? Array.findFirst(Value.parse(decl.prop), Value.dashed).pipe(Option.map(({ name }) => name)) : Option.liftPredicate(decl.prop, (name) => name.startsWith('--'));
+    }
+
+    static registration(property: AtRule) {
+        return Match.value(property.nodes).pipe(
+            Match.when(undefined, () => {
+                const prelude = Value.parsed(property);
+                return parsed(parseFunctionParameters([...prelude.nodes])).pipe(
+                    Option.filter((parameters) => parameters.length === 1),
+                    Option.flatMap(Array.head),
+                    Option.map((parameter) => ({
+                        names: [parameter.getName()],
+                        syntax: Option.some({ text: parameter.getParameterType(), node: undefined }),
+                        initialValue: Option.liftPredicate(parameter, ({ colon }) => colon !== null).pipe(Option.map(({ defaultValue }) => new Value({ node: property, source: prelude.source, nodes: parseListOfComponentValues(defaultValue) }))),
+                    })),
+                );
+            }),
+            Match.orElse(() => {
+                const descriptors = Sheet.declarations(property);
+                const syntax = Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'syntax').pipe(
+                    Option.flatMap((node) => Array.findFirst(Value.of(node), (item) => (isTokenNode(item) && isTokenString(item.value) ? Option.some({ text: item.value[4].value.trim(), node }) : Option.none()))),
+                );
+                return Option.some({ names: Sheet.propertyNames(property), syntax, initialValue: Array.findLast(descriptors, (decl) => decl.prop.toLowerCase() === 'initial-value').pipe(Option.map(Value.parsed)) });
+            }),
+        );
     }
 
     static propertyNames(atRule: AtRule): readonly string[] {

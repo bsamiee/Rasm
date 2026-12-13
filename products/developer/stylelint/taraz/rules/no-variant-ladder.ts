@@ -132,18 +132,17 @@ const REPORTS = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noVariantLadder = LintRule.make({
-    name: 'no-variant-ladder',
+const noVariantLadder = LintRule.make(import.meta.url, {
     messages: {
         attribute: (count: number, family: string) => `Found ${count} variant rules on "${family}" duplicating standard CSS properties. Parameterize with custom properties, if(), typed attr(), or relative colors`,
         siblingIndex: (count: number, prop: string, selector: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration with sibling-index() and retain the matching indices`,
         indexedHooks: (count: number, prop: string, selector: string) => `Found ${count} indexed rules assigning "${prop}" on "${selector}". Share the declaration through a custom property and retain the index selectors`,
     },
     options: OPTIONS,
-    compile: ({ tokenLayers, ...options }) => ({ options, tokenLayers: new Set(tokenLayers.map((layer) => layer.toLowerCase())) }),
-    check: ({ sheet, options: { options, tokenLayers } }) =>
-        Map.groupBy(
-            sheet.rules.values().filter((rule) => !Sheet.isWithinLayer(rule, tokenLayers)),
+    check: ({ sheet, options: { tokenLayers, ...options } }) => {
+        const layers = new Set(tokenLayers.map((layer) => layer.toLowerCase()));
+        return Map.groupBy(
+            sheet.rules.values().filter((rule) => !Sheet.isWithinLayer(rule, layers)),
             (rule) => rule.parent,
         )
             .values()
@@ -158,7 +157,8 @@ const noVariantLadder = LintRule.make({
                     onEmpty: Array.empty,
                     onNonEmpty: ([{ variant }]) => [...(typeof variant === 'number' ? REPORTS.number(family, members, options) : REPORTS.string(family, members))],
                 }),
-            ),
+            );
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

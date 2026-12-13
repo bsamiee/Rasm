@@ -1,26 +1,41 @@
-@unsafe @preconcurrency internal import CoreGraphics
+@unsafe @preconcurrency public import CoreGraphics
 internal import CoreText
-internal import Foundation
 internal import Desktop
+internal import Foundation
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-private let annotationFill = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
-private let annotationText = CGColor(gray: 1, alpha: 1)
+extension Capture {
+    public struct AnnotationStyle: Sendable {
+        public static let standard = Self()
+
+        public var fillColor: CGColor
+        public var textColor: CGColor
+        public var fontSize: CGFloat
+        public var fallbackFontName: String
+
+        public init(
+            fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1), textColor: CGColor = CGColor(gray: 1, alpha: 1), fontSize: CGFloat = 11,
+            fallbackFontName: String = "SFMono-Semibold"
+        ) {
+            (self.fillColor, self.textColor, self.fontSize, self.fallbackFontName) = (fillColor, textColor, fontSize, fallbackFontName)
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    func annotated(with annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
+    func annotated(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle = .standard) throws(AutomationError) -> CGImage {
         let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.frame.intersects(area) } : []
-        return try meeting.isEmpty ? self : marked(with: meeting, in: area)
+        return try meeting.isEmpty ? self : marked(with: meeting, in: area, style: style)
     }
 
-    private func marked(with annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
+    private func marked(with annotations: [Capture.Annotation], in area: CGRect, style: Capture.AnnotationStyle) throws(AutomationError) -> CGImage {
         let absent = AutomationError(.absent)
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
         let point = max(1, 1 / min(scale.x, scale.y))
-        let font = CTFontCreateUIFontForLanguage(.smallSystem, 11 * point, nil) ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * point, nil)
+        let font = CTFontCreateUIFontForLanguage(.smallSystem, style.fontSize * point, nil) ?? CTFontCreateWithName(style.fallbackFontName as CFString, style.fontSize * point, nil)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true
         ]
@@ -50,12 +65,12 @@ extension CGImage {
         context.concatenate(CGAffineTransform(translationX: 0, y: CGFloat(height)).scaledBy(x: scale.x, y: -scale.y).translatedBy(x: -area.minX, y: -area.minY))
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.setLineWidth(point)
-        context.setStrokeColor(annotationFill)
+        context.setStrokeColor(style.fillColor)
         context.addRects(frames)
         context.strokePath()
-        context.setFillColor(annotationFill)
+        context.setFillColor(style.fillColor)
         context.fill(labels.map(\.box))
-        context.setFillColor(annotationText)
+        context.setFillColor(style.textColor)
         labels.forEach { label in
             context.textPosition = CGPoint(x: label.box.minX + label.baseline / 4, y: label.box.minY + label.baseline)
             CTLineDraw(label.line, context)

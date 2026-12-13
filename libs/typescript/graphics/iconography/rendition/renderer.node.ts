@@ -117,10 +117,7 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
             Xml.toEvents({
                 name: 'svg',
                 attributes: {
-                    ...Option.fromUndefinedOr(master.root.namespace).pipe(
-                        Option.map((xmlns) => ({ xmlns })),
-                        Option.getOrUndefined,
-                    ),
+                    ...UndefinedOr.map(master.root.namespace, (xmlns) => ({ xmlns })),
                     ...Record.map(viewport.size, String),
                     viewBox: viewport.viewBox.toViewBox(),
                 },

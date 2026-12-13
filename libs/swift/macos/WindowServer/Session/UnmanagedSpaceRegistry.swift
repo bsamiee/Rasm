@@ -382,7 +382,7 @@ package final class UnmanagedSpaceRegistry: Sendable {
             }
         }
         return switch failures {
-        case []: results.compactMap { $0[case: \.success] ?? nil }
+        case []: results.compactMap { $0[case: \.success].flatMap(\.self) }
         default: throw .init(.attempts(failures))
         }
     }

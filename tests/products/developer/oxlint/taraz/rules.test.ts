@@ -89,6 +89,8 @@ const CASES: Record.ReadonlyRecord<
             },
             { code: `const list = <A>(a: A) => [a]; export const b = list(1);`, errors: [['singleUse', 1]] },
             { code: `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`, errors: [['singleUse', 1]] },
+            { code: `const hint = 'use strict';\nhint;\nconnect();`, errors: [['singleUse', 1, null]] },
+            { code: `connect()\nconst label = 'x';\n[1].map(() => label);`, errors: [['singleUse', 2, null]] },
             {
                 code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
                 errors: [
@@ -195,11 +197,14 @@ const CASES: Record.ReadonlyRecord<
             `import { Option } from 'effect'; const read = () => Option.isSome(next()) ? next().value : null;`,
             `import { Option } from 'effect'; const read = (x) => Option.isSome(x) ? true : x.value;`,
             `import { Result } from 'other'; const read = (x) => Result.isSuccess(x) ? x.success : null;`,
+            `import { Option } from 'effect'; function* read(x) { return Option.isSome(x) ? yield* inspect(x.value) : 0; }`,
         ],
         invalid: [
             { code: `import { Option } from 'effect';\nconst read = (x) => Option.isNone(x) ? fallback : x.value.name;`, errors: [['unwrapped', 2]] },
             { code: `import { Result } from 'effect';\nconst read = (x) => !Result.isFailure(x) ? fallback : x.failure;`, errors: [['unwrapped', 2]] },
             { code: `import { isSuccess } from 'effect/Exit';\nconst read = (x) => isSuccess(x) ? f(x.value) : fallback;`, errors: [['unwrapped', 2]] },
+            { code: `import { Option } from 'effect';\nconst read = (x) => Option.isSome(x) ? x.value : undefined;`, errors: [['direct', 2]] },
+            { code: `import { Result } from 'effect';\nconst read = (x) => !Result.isSuccess(x) ? null : x.success;`, errors: [['direct', 2]] },
         ],
     },
     'no-immediately-invoked-function': {
@@ -208,6 +213,7 @@ const CASES: Record.ReadonlyRecord<
             `run(() => 1);`,
             `const response = (async () => await fetch(url))();`,
             `const result = (() => { using file = open(); return read(file); })();`,
+            `const selected = (() => { if (done) return saved; return load(); })();`,
             `const apply = (function () { return this.value; }).call(record);`,
             `const args = (function () { return Array.from(arguments); })(1, 2);`,
         ],
@@ -342,8 +348,18 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'prefer-undefined-or': {
-        valid: [`import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));`],
-        invalid: [{ code: `import { Option } from 'effect';\nconst a = Option.match(Option.fromUndefinedOr(x), { onNone, onSome });`, errors: [['wrapped', 2]] }],
+        valid: [
+            `import { Option } from 'effect'; export const a = Option.fromUndefinedOr(x).pipe(Option.filter(test), Option.match({ onNone, onSome }));`,
+            `import { Option } from 'effect'; const a = Option.match(Option.fromNullishOr(value), { onNone, onSome });`,
+            `import { Option } from 'effect'; const a = Option.fromNullishOr(value).pipe(Option.map(project), Option.getOrUndefined);`,
+        ],
+        invalid: [
+            { code: `import { Option } from 'effect';\nconst a = Option.match(Option.fromUndefinedOr(x), { onNone, onSome });`, errors: [['wrapped', 2]] },
+            { code: `import { Option } from 'effect';\nconst a = Option.getOrUndefined(Option.fromUndefinedOr(open()));`, errors: [['direct', 2]] },
+            { code: `import { Option, pipe } from 'effect';\nconst a = pipe(value, Option.fromNullishOr, Option.getOrUndefined);`, errors: [['nullish', 2]] },
+            { code: `import { Option } from 'effect';\nconst a = Option.getOrNull(Option.fromUndefinedOr(open()));`, errors: [['nullish', 2]] },
+            { code: `import { Option } from 'effect';\nconst a = Option.fromUndefinedOr(value).pipe(Option.map(project), Option.getOrUndefined);`, errors: [['mapped', 2]] },
+        ],
     },
     'single-export': {
         valid: [
@@ -419,6 +435,13 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { read } from 'io';\nexport const X = Object.freeze({ ...{ read } });`, errors: [['imported', 2]] },
             { code: `import * as io from 'io';\nexport namespace X { export const read = io.read; }`, errors: [['forwarded', 2]] },
             {
+                code: `import * as io from 'io';\nexport namespace X { export const read = io.read; export const write = io.write; }`,
+                errors: [
+                    ['forwarded', 2],
+                    ['forwarded', 2],
+                ],
+            },
+            {
                 code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
                 errors: [
                     ['local', 4, [{ messageId: 'inline', output: `import { b, Owner } from 'x';\n\nconst X = {\n    a: () => 1,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };` }]],
@@ -437,6 +460,14 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `const inputChannels = readChannels();\nexport const transform = { inputChannels, profile: updateProfile() };`,
                 errors: [['local', 2, [{ messageId: 'inline', output: `\nexport const transform = { inputChannels: readChannels(), profile: updateProfile() };` }]]],
+            },
+            {
+                code: `const /* external channel order */ inputChannels = readChannels();\nexport const transform = { inputChannels };`,
+                errors: [['local', 2, null]],
+            },
+            {
+                code: `const inputChannels = (prepare(), readChannels());\nexport const transform = { inputChannels };`,
+                errors: [['local', 2, [{ messageId: 'inline', output: `\nexport const transform = { inputChannels: (prepare(), readChannels()) };` }]]],
             },
         ],
     },
@@ -788,6 +819,7 @@ const CASES: Record.ReadonlyRecord<
             `export const make = () => new RegExp('x', 'u');`,
             `export const read = (text, RegExp) => RegExp('x').test(text);`,
             `export const adjust = (text) => { const pattern = /x/u; tune(pattern); return pattern.test(text); };`,
+            `import { Effect, Layer } from 'effect'; export const live = Layer.effect(Service, Effect.gen(function* () { const pattern = new RegExp('x'); return (text) => pattern.test(text); }));`,
         ],
         invalid: [
             { code: `import { Schema } from 'effect';\nconst read = (raw) => {\nconst Row = Schema.Struct({ rows: Schema.Array(Schema.String) });\nreturn Row; };`, errors: [['rebuilt', 3]] },

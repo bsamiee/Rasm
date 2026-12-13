@@ -33,11 +33,9 @@ const mayReference = (text: string): boolean => text.includes('--') || text.incl
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noUnknownReferences = LintRule.make({
-    name: 'no-unknown-references',
+const noUnknownReferences = LintRule.make(import.meta.url, {
     messages,
     options: { ignoreCustomProperties: LintRule.Patterns, ignoreCustomMedia: LintRule.Patterns, ignoreFunctions: LintRule.Patterns },
-    compile: (options) => options,
     check: ({ root, result, sheet, resolved, options }) => {
         const lexer = Value.lexer(result);
         const definitions = new Map(

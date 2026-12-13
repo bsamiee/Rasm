@@ -190,27 +190,26 @@ if (import.meta.main) {
                     }),
                 }),
         });
-        const triggers = [...trigger, ...manifest, relative('.', Metal.file)];
+        const options = [config, ...trigger, ...manifest, relative('.', Metal.file)];
+        const changed = changes ?? new Set<string>();
+        const all = changes === null || options.some((file) => changed.has(file));
         const chosen = catalog
             .map((group) => {
-                const options = [config, ...triggers];
-                const changed = changes ?? new Set<string>();
-                const all = changes === null || options.some((file) => changed.has(file));
-                const headers = all ? [] : [...changed].filter((file) => !file.endsWith('.metal') && group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
-                const direct = group.units.filter((file) => all || changed.has(file));
+                const headers = all ? [] : [...changed].filter((file) => group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
+                const direct = all ? group.units : group.units.filter((file) => changed.has(file));
                 const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
-                return { group, options, changed, headers, direct, indirect };
+                return { group, headers, direct, indirect };
             })
             .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0);
         const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
         const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((version) => version.slice(0, Option.getOrUndefined(String.indexOf(version, '\n'))))), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
-        const selected = chosen.map(({ group, options, changed, headers, direct, indirect }) => {
+        const selected = chosen.map(({ group, headers, direct, indirect }) => {
             const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
             const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
                 Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
                 Option.map((directory) => {
                     const inputs = globSync([...group.headers], { withFileTypes: true })
-                        .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal'))
+                        .filter((entry) => entry.isFile() || entry.isSymbolicLink())
                         .map((entry) => join(entry.parentPath, entry.name))
                         .toSorted();
                     const hashes = new Map<string, string | undefined>();

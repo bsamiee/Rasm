@@ -1,5 +1,5 @@
 import syntaxPatches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
-import { Schema, Struct } from 'effect';
+import { Record, Schema } from 'effect';
 import type { Config } from 'stylelint';
 import { blinkCompositorTraps } from '#/rules/blink-compositor-traps';
 import { gridMinmax } from '#/rules/grid-minmax';
@@ -18,10 +18,10 @@ import { shadowDomUnits } from '#/rules/shadow-dom-units';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const rules = [blinkCompositorTraps, gridMinmax, noLogicalPhysicalTranslate, noNestedCalc, noRawTokenLiterals, noRepeatedIfExpression, noUnknownReferences, noVariantLadder, preferLightDark, preferStatePseudoClass, requireEllipsisContract, requireLayer, requireTypedProperty, shadowDomUnits] as const;
+const plugins = [blinkCompositorTraps, gridMinmax, noLogicalPhysicalTranslate, noNestedCalc, noRawTokenLiterals, noRepeatedIfExpression, noUnknownReferences, noVariantLadder, preferLightDark, preferStatePseudoClass, requireEllipsisContract, requireLayer, requireTypedProperty, shadowDomUnits];
 
 const taraz = {
-    plugins: [...rules],
+    plugins,
     languageOptions: {
         syntax: {
             atRules: {
@@ -31,11 +31,8 @@ const taraz = {
             },
         },
     },
-    rules: Struct.assign(
-        Struct.Record(
-            rules.map(({ ruleName }) => ruleName),
-            true,
-        ),
+    rules: Object.assign(
+        Record.fromIterableWith(plugins, ({ ruleName }): readonly [string, true] => [ruleName, true]),
         {
             'color-named': 'never',
             'color-no-hex': true,

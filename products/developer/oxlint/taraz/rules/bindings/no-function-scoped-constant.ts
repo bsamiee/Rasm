@@ -28,6 +28,24 @@ const chained = (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node => {
     return outer === undefined || outer === null ? node : chained(sourceCode, outer);
 };
 
+const canReuse = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
+    const enclosing = Nodes.closest(node, Nodes.isCallable);
+    const opened = enclosing?.parent;
+    const holder = opened?.parent;
+    const isInit =
+        opened?.type === 'CallExpression' &&
+        Members.is(sourceCode, opened.callee, INIT) &&
+        Nodes.closest(opened, Nodes.isCallable) === undefined &&
+        ((holder?.type === 'Property' && Nodes.key(holder) === 'make') || Members.is(sourceCode, Nodes.head(holder), LAYERS) || Members.is(sourceCode, Pipes.next(sourceCode, opened)?.callee, LAYERS));
+    return (
+        enclosing !== undefined &&
+        !isInit &&
+        Nodes.closest(node, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (Nodes.contains(ancestor, enclosing) && (Nodes.key(ancestor.callee) === 'mapFields' || Members.is(sourceCode, Nodes.head(ancestor), SCHEMA))))) ===
+            undefined &&
+        Scopes.isClosed(sourceCode, node)
+    );
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noFunctionScopedConstant = Rule.make(import.meta.url, {
@@ -48,24 +66,10 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
                 const node = isTransform ? (applied ?? call) : matched;
                 return node === undefined || (isTransform && applied === undefined && position < 1) ? [] : [{ node, callee, preceding: steps.slice(0, position) }];
             });
+            const compiled = new Set(found.map(({ node }) => node));
             return found.flatMap(({ node, callee, preceding }) => {
-                const enclosing = Nodes.closest(node, Nodes.isCallable);
-                const isNested = found.some((other) => other.node !== node && Nodes.contains(other.node, node));
-                const opened = enclosing?.parent;
-                const holder = opened?.parent;
-                const isInit =
-                    opened?.type === 'CallExpression' &&
-                    Members.is(sourceCode, opened.callee, INIT) &&
-                    Nodes.closest(opened, Nodes.isCallable) === undefined &&
-                    ((holder?.type === 'Property' && Nodes.key(holder) === 'make') || Members.is(sourceCode, Nodes.head(holder), LAYERS) || Members.is(sourceCode, Pipes.next(sourceCode, opened)?.callee, LAYERS));
-                const isExempt =
-                    enclosing === undefined ||
-                    isInit ||
-                    Nodes.closest(
-                        node,
-                        (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (Nodes.contains(ancestor, enclosing) && (Nodes.key(ancestor.callee) === 'mapFields' || Members.is(sourceCode, Nodes.head(ancestor), SCHEMA)))),
-                    ) !== undefined;
-                return isNested || isExempt || !Scopes.isClosed(sourceCode, node) || preceding.some((step) => !Scopes.isClosed(sourceCode, step)) ? [] : [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }];
+                const isNested = Nodes.closest(node, (ancestor): ancestor is ESTree.Node => compiled.has(ancestor)) !== undefined;
+                return isNested || !canReuse(sourceCode, node) || preceding.some((step) => !Scopes.isClosed(sourceCode, step)) ? [] : [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }];
             });
         },
         [REGEXP_CALL]: (node: ESTree.CallExpression | ESTree.NewExpression, { sourceCode }) => {
@@ -80,8 +84,7 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
                 !/[gy]/u.test(options) &&
                 typeof Scopes.value(sourceCode, pattern)?.value === 'string' &&
                 Scopes.isGlobal(sourceCode, callee, 'RegExp') &&
-                Nodes.closest(node, Nodes.isCallable) !== undefined &&
-                Scopes.isClosed(sourceCode, node) &&
+                canReuse(sourceCode, node) &&
                 uses.length > 0 &&
                 uses.every((use) => {
                     const { parent } = use;

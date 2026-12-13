@@ -1,7 +1,7 @@
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Problem } from '@rasm/http/message/problem';
 import type { OriginPolicy } from '@rasm/http/policy/origin';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, Match, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, Match, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
@@ -191,10 +191,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
                         Match.when(isHttpSecurityError, (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
                         Match.when(isRpcError, (error) => {
                             const response = Problem.blank(error.status, {
-                                ...Option.fromUndefinedOr(RpcError.fields.reason.matchOrElse(error.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined)).pipe(
-                                    Option.map((detail) => ({ detail })),
-                                    Option.getOrUndefined,
-                                ),
+                                ...UndefinedOr.map(RpcError.fields.reason.matchOrElse(error.reason, { Unauthorized: Struct.get('detail'), Forbidden: Struct.get('detail'), InvalidArgument: Struct.get('detail'), Unavailable: Struct.get('detail') }, Function.constUndefined), (detail) => ({ detail })),
                             });
                             return pipe(
                                 RpcError.fields.reason.matchOrElse(error.reason, { RateLimited: Struct.get('retryAfter'), Unavailable: Struct.get('retryAfter') }, Function.constUndefined),

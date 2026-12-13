@@ -15,7 +15,7 @@ Fold restates a sum, call `Sum`.
 
 ## [02]-[REFUSES]
 
-A seeded `Fold` or `Aggregate` restates `Sum` when the selected sum overload preserves the result type, zero seed, and accumulation.
+Seeded `Fold` and `Aggregate` restate `Sum` when its overload preserves the result type, zero seed, and accumulation.
 
 `Sum` checks integer overflow and accumulates `float` values in `double`. Unchecked integer folds and single-precision folds retain their arithmetic.
 

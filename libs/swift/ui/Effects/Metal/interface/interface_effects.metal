@@ -38,9 +38,7 @@ static inline auto interface_region(const float2 point, const device float* cons
 
 template <typename T, typename Step, typename Done>
 static inline auto interface_regions(const uint count, const T initial, const Step step, const Done done) -> decltype(done(initial)) {
-    const auto fold = [&](const auto& self, const uint index, const T held) -> decltype(done(initial)) {
-        return index < count ? self(self, index + 1U, step(index, held)) : done(held);
-    };
+    const auto fold = [&](const auto& self, const uint index, const T held) -> decltype(done(initial)) { return index < count ? self(self, index + 1U, step(index, held)) : done(held); };
     return fold(fold, 0U, initial);
 }
 
@@ -202,8 +200,8 @@ static inline auto interface_contrast_veil(const half4 current, const float lumi
 
 static inline auto interface_spotlight_overlay(const float2 point, const float4 current, const shader_interface_effect_uniforms u, const device float* const fields, const int count) -> float4 {
     const uint regions = uint(metal::max(count / 8, 0));
-    const float distance = interface_regions(
-        regions, 1e10F, [&](const uint index, const float held) { return metal::min(held, interface_region(point, fields, index)); }, [](const float held) { return held; });
+    const float distance =
+        interface_regions(regions, 1e10F, [&](const uint index, const float held) { return metal::min(held, interface_region(point, fields, index)); }, [](const float held) { return held; });
     const float outside = metal::smoothstep(0.0F, metal::max(u.parameters.x, u.parameters.w), distance);
     const float luminance = rec709_luma(current.rgb);
     const float3 resting = metal::mix(current.rgb, float3(luminance), u.parameters.z * outside);

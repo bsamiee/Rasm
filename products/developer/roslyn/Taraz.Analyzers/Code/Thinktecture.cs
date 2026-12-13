@@ -209,13 +209,17 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<ISymbol> listings = Declared(compilation, "P:Thinktecture.ISmartEnum`3.Items");
         ImmutableArray<string> searches = [nameof(Enumerable.First), nameof(Enumerable.FirstOrDefault), nameof(Enumerable.Single), nameof(Enumerable.SingleOrDefault), nameof(Enumerable.Any)];
-        ImmutableArray<IMethodSymbol> lookups = [
-            .. Members(types.Resolved(typeof(Enumerable)), searches),
-            .. Members(types.GetOrCreateTypeByMetadataName("System.Linq.ImmutableArrayExtensions"), searches),
-            .. LanguageExtTypes.For(compilation).Methods("Find", "Exists"),
-        ];
+        ImmutableArray<IMethodSymbol> lookups = listings.IsEmpty
+            ? []
+            : [
+                .. Members(types.Resolved(typeof(Enumerable)), searches),
+                .. Members(types.GetOrCreateTypeByMetadataName("System.Linq.ImmutableArrayExtensions"), searches),
+                .. LanguageExtTypes.For(compilation).Methods("Find", "Exists"),
+            ];
         ImmutableArray<ISymbol> stringEquals = Declared(compilation,
             "M:System.String.Equals(System.String,System.StringComparison)", "M:System.String.Equals(System.String,System.String,System.StringComparison)");
+        ImmutableArray<ISymbol> ordinaryEquals = Declared(compilation,
+            "M:System.Object.Equals(System.Object)", "M:System.Object.Equals(System.Object,System.Object)", "M:System.IEquatable`1.Equals(`0)", "M:System.String.Equals(System.String,System.String)");
         ImmutableArray<ISymbol> comparerEquals = Declared(compilation, "M:System.StringComparer.Equals(System.String,System.String)");
         ImmutableArray<ISymbol> ordinal = Declared(compilation, "P:System.StringComparer.Ordinal");
         ImmutableArray<ISymbol> ordinalIgnoreCase = Declared(compilation, "P:System.StringComparer.OrdinalIgnoreCase");
@@ -226,6 +230,7 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
             => property.IsStatic && listings.Any(member => string.Equals(member.Name, property.Name, StringComparison.Ordinal))
             && property.ContainingType.AllInterfaces.SelectMany(face => face.GetMembers(property.Name))
                 .Any(contract => Among(contract, listings) && Same(property.ContainingType.FindImplementationForInterfaceMember(contract), property));
+        bool Equates(IMethodSymbol method) => Fulfills(method, held => Among(held, ordinaryEquals));
         bool Keyed(IOperation read, IOperation value, IParameterSymbol item, ITypeSymbol owner, StringComparison comparison)
             => Stripped(read) is IMemberReferenceOperation { Instance: { } instance, Member: var member, Type: { } type }
             && Same(Variable(Stripped(instance)), item) && generated.KeyMember(owner, member)
@@ -253,14 +258,22 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
                     when Among(method, comparerEquals) && Among(comparer, ordinal) => (left.Value, right.Value, StringComparison.Ordinal),
                 IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var comparer }, Arguments: [var left, var right], TargetMethod: var method }
                     when Among(method, comparerEquals) && Among(comparer, ordinalIgnoreCase) => (left.Value, right.Value, StringComparison.OrdinalIgnoreCase),
+                IInvocationOperation { Instance: { } read, Arguments: [var probe], TargetMethod: var method }
+                    when Equates(method) => (read, probe.Value, StringComparison.Ordinal),
+                IInvocationOperation { Instance: null, Arguments: [var left, var right], TargetMethod: var method }
+                    when Equates(method) => (left.Value, right.Value, StringComparison.Ordinal),
                 _ => null,
             };
         return listings.IsEmpty
             ? []
             : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-                Receiver(call) is { } receiver && Stripped(receiver) is IPropertyReferenceOperation { Property: var listed }
-                && Among(call.TargetMethod, lookups) && Listed(listed)
-                && call.Arguments.Where(argument => argument.Value != receiver).ToImmutableArray() is [var predicate]
+                Among(call.TargetMethod, lookups) && Receiver(call) is { } receiver
+                && Stripped(receiver) is IPropertyReferenceOperation { Property: var listed } && Listed(listed)
+                && (call.Arguments switch {
+                    [var only] => only,
+                    [var first, var second] => first.Value == receiver ? second : first,
+                    _ => null,
+                }) is { } predicate
                 && Lambda(predicate.Value) is { Symbol.Parameters: [var item] } function && Compared(Sole(function.Body)) is (var left, var right, var comparison)
                 && (Keyed(left, right, item, listed.ContainingType, comparison) || Keyed(right, left, item, listed.ContainingType, comparison))
                     ? [Diagnostic.Create(Descriptors.s_enumScan, call.Syntax.GetLocation(), call.TargetMethod.Name, listed.ContainingType.Name)]

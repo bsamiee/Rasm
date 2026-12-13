@@ -52,8 +52,8 @@ template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_spiral(const Tap tap, const Blur_footprint footprint) -> float4 {
     const float turn = 2.0F * ign_dither(footprint.position);
     const float2 heading = float2(metal::fast::cospi(turn), metal::fast::sinpi(turn));
-    const metal::float2x4 gathered =
-        radial_sum(tap(footprint.position, footprint.center_weight), footprint.radius * heading, math_golden_angle, footprint.taps, [&](const float2 spoke, const float index) {
+    const metal::float2x4 gathered = radial_sum(
+        tap(footprint.position, footprint.center_weight), footprint.radius * heading, math_golden_angle, footprint.taps, [&](const float2 spoke, const float index) __attribute__((always_inline)) {
             const float area = (index + 1.0F) / footprint.taps;
             return tap(footprint.position + spoke * metal::fast::sqrt(area), gaussian_weight(area, footprint.sigma));
         });

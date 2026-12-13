@@ -711,10 +711,7 @@ const plugin = Plugin({
                       }),
                       ...analyzedContainers.flatMap((container): readonly ProjectPart[] => {
                           const { path, schemes, file, root, name, built, located, documents, masters } = container;
-                          const resolvedOutput = Option.fromUndefinedOr(options.outputPath).pipe(
-                              Option.map((at) => resolveOutput(at, root, name)),
-                              Option.getOrUndefined,
-                          );
+                          const resolvedOutput = UndefinedOr.map(options.outputPath, (at) => resolveOutput(at, root, name));
                           const buildTarget = targetName('build');
                           const packTarget = targetName('pack');
                           const upgradeTarget = targetName('upgrade');

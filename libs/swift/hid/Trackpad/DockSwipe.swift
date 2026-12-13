@@ -26,18 +26,12 @@ public struct DockSwipe: Equatable, Sendable {
     public let motion: Motion
     public let phase: Phase
 
-    public init(senderID: UInt64, motion: Motion, phase: Phase) {
-        (self.senderID, self.motion, self.phase) = (senderID, motion, phase)
-    }
+    public init(senderID: UInt64, motion: Motion, phase: Phase) { (self.senderID, self.motion, self.phase) = (senderID, motion, phase) }
 
     public init?(_ event: CGEvent) {
         switch unsafe (
-            Self.hidType.map(event.getIntegerValueField),
-            Self.motionField.map(event.getIntegerValueField).flatMap(Motion.init(rawValue:)),
-            Self.phaseField.map(event.getIntegerValueField).flatMap(Phase.init(rawValue:)),
-            event.getIntegerValueField(.eventSourceUnixProcessID),
-            CGEventCopyIOHIDEvent,
-            IOHIDEventGetSenderID
+            Self.hidType.map(event.getIntegerValueField), Self.motionField.map(event.getIntegerValueField).flatMap(Motion.init(rawValue:)),
+            Self.phaseField.map(event.getIntegerValueField).flatMap(Phase.init(rawValue:)), event.getIntegerValueField(.eventSourceUnixProcessID), CGEventCopyIOHIDEvent, IOHIDEventGetSenderID
         ) {
         case (let type?, let motion?, let phase?, 0, let copy?, let senderID?) where event.type == .dockControl && type == Self.dockSwipeHIDType:
             let sender = unsafe copy(event).map { hid in unsafe senderID(hid.takeRetainedValue()) } ?? 0

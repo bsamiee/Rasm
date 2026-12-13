@@ -295,12 +295,14 @@ internal sealed class Desktop : IDisposable {
             executable, .. arguments,
         ], home);
         toSeq(start.Environment.Keys.Where(static name => name switch {
-            "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" => true,
+            "DARKROOM_RENDER_JOB" or "DARKROOM_RENDER_PARENT" or "DOTNET_CLI_HOME"
+                or "NUGET_HTTP_CACHE_PATH" or "NUGET_PACKAGES" or "NUGET_PLUGINS_CACHE_PATH" or "NUGET_SCRATCH" => true,
             Scene.CyclesProfiling => !Scene.ProfileRequested,
             _ => name.StartsWith("XDG_", StringComparison.Ordinal) && name.EndsWith("_HOME", StringComparison.Ordinal),
         })).Strict().Iter(name => start.Environment.Remove(name));
         start.Environment["HOME"] = home;
         start.Environment["CFFIXED_USER_HOME"] = home;
+        start.Environment["TMPDIR"] = Directory.CreateDirectory(Path.Combine(home, "tmp")).FullName;
         return start;
     }
 

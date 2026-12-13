@@ -163,6 +163,20 @@ CustomChecks:
       Diagnostic:
           - BindName: call
             Message: "Call to `std::visit` over one variant, call the variant's `visit` member"
+    - Name: dangling-member-projection
+      Query: |-
+          let transform cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasName("::std::ranges::views::transform")))))))
+          let row cxxRecordDecl(declaresSameEntityAsBoundNode("owner"))
+          let prvalue qualType(hasCanonicalType(recordType(hasDeclaration(row))))
+          let field unaryOperator(hasOperatorName("&"), hasUnaryOperand(declRefExpr(to(fieldDecl(hasParent(cxxRecordDecl().bind("owner"))))))).bind("projection")
+          let producer expr(anyOf(declRefExpr(to(functionDecl(returns(prvalue)))), lambdaExpr(hasType(qualType(hasDeclaration(cxxRecordDecl(hasMethod(cxxMethodDecl(hasOverloadedOperatorName("()"), returns(prvalue))))))))))
+          let pipe cxxOperatorCallExpr(hasOverloadedOperatorName("|"))
+          let produced expr(anyOf(cxxOperatorCallExpr(transform, hasArgument(2, ignoringImplicit(producer))), cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(cxxOperatorCallExpr(transform, hasArgument(1, ignoringImplicit(producer))))))))
+          match cxxOperatorCallExpr(pipe, hasArgument(1, ignoringImplicit(cxxOperatorCallExpr(transform, hasArgument(1, ignoringImplicit(field))))), hasArgument(0, ignoringImplicit(produced)))
+          match cxxOperatorCallExpr(transform, hasArgument(2, ignoringImplicit(field)), hasArgument(1, ignoringImplicit(produced)))
+      Diagnostic:
+          - BindName: projection
+            Message: 'Member projection leaves a dangling reference to a temporary range element, return the member by value'
     - Name: variant-access
       Query: |-
           let variant qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(classTemplateSpecializationDecl(hasName("::std::variant"))))))

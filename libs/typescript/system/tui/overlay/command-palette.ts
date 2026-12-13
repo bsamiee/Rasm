@@ -24,12 +24,7 @@ const open = Effect.fnUntraced(function* (palette: Palette) {
         id,
         label: pipe(category, UndefinedOr.match({ onUndefined: () => title, onDefined: (group) => `${group}: ${title}` })),
         disabled: !enabled,
-        ...pipe(
-            keys,
-            Option.fromUndefinedOr,
-            Option.map((detail) => ({ detail })),
-            Option.getOrUndefined,
-        ),
+        ...UndefinedOr.map(keys, (detail) => ({ detail })),
     }));
     const picked = Array.isReadonlyArrayNonEmpty(items) ? yield* Dialog.Choose.open({ ...Struct.pick(palette, ['title', 'empty']), items, filter: Struct.pick(palette, ['placeholder']), placement: Overlay.Placement.cases.Edge.make({ side: 'top', align: 'center' }) }) : Option.none();
     return yield* Effect.sync(() => picked.pipe(Option.map(Struct.get('id')), Option.filter(keymap.run)));

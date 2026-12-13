@@ -1,4 +1,4 @@
-import { Cause, Effect, ErrorReporter, type Filter, Option, Result } from 'effect';
+import { Cause, Effect, ErrorReporter, type Filter, Result, UndefinedOr } from 'effect';
 import { HttpMiddleware, type HttpServerResponse, HttpStatus, ProblemDetails } from 'effect/http';
 import { message } from 'statuses';
 import type { HttpSecurityError } from '#/errors';
@@ -27,10 +27,7 @@ const blank = (literal: HttpStatus.Literal, members?: Omit<ProblemDetails.Proble
         ...members,
         type: ProblemDetails.blankType,
         status,
-        ...Option.fromUndefinedOr(message[status]).pipe(
-            Option.map((title) => ({ title })),
-            Option.getOrUndefined,
-        ),
+        ...UndefinedOr.map(message[status], (title) => ({ title })),
     });
 };
 

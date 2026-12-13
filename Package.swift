@@ -21,7 +21,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (.package(url: "https://github.com/apple/swift-algorithms", from: "1.2.1"), ["Algorithms"]), (.package(url: "https://github.com/apple/swift-async-algorithms", from: "1.1.7"), ["AsyncAlgorithms"]),
     (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.10.0"), ["CasePaths", "CasePathsCore"]),
-    (.package(url: "https://github.com/apple/swift-collections", from: "1.7.7"), ["DequeModule", "HeapModule", "OrderedCollections"]),
+    (.package(url: "https://github.com/apple/swift-collections", from: "1.7.7"), ["DequeModule", "HashTreeCollections", "HeapModule", "OrderedCollections", "_RopeModule"]),
     (.package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "1.4.3"), ["ConcurrencyExtras"]),
     (.package(url: "https://github.com/pointfreeco/swift-identified-collections", from: "1.1.1"), ["IdentifiedCollections"]),
     (
@@ -177,7 +177,7 @@ let exported: [(target: Target, suite: [String]?)] = [
             "Interface", "libs/swift/ui/Interface",
             [
                 "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Host", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
-                "ConcurrencyExtras", "IdentifiedCollections", "Logging", "OrderedCollections", "Tagged"
+                "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "OrderedCollections", "Tagged", "_RopeModule"
             ]),
         [
             "Color", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "AsyncAlgorithms", "CasePathsCore", "Clocks", "ConcurrencyExtras", "IdentifiedCollections",

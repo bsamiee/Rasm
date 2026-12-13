@@ -22,16 +22,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let typeck = cx.typeck_results();
         let held = typeck.expr_ty(first);
         let slice = |source| matches!(typeck.expr_ty_adjusted(source).kind(), ty::Ref(_, target, Mutability::Not) if target.is_slice());
-        if (slice(expr)
-            || get_parent_expr(cx, expr).is_some_and(|parent| matches!(parent.kind, ExprKind::AddrOf(_, Mutability::Not, inner) if inner.hir_id == expr.hir_id) && slice(parent)))
+        if (slice(expr) || get_parent_expr(cx, expr).is_some_and(|parent| matches!(parent.kind, ExprKind::AddrOf(_, Mutability::Not, inner) if inner.hir_id == expr.hir_id) && slice(parent)))
             && let Some(keyed) = fieldless_local_enum(held)
             && is_copy(cx, held)
             && !expanded_externally(cx, expr.span)
             && elements.iter().map(|element| element.res(typeck).opt_def_id()).eq(keyed.variants().iter().map(VariantDef::ctor_def_id))
             && !generated(cx, expr.hir_id)
-            && paths(cx.tcx, PathNS::Type, &["strum::VariantArray"])
-                .into_iter()
-                .all(|array| cx.tcx.non_blanket_impls_for_ty(array, held).all(|implementation| derived_impl(cx.tcx, implementation)))
+            && paths(cx.tcx, PathNS::Type, &["strum::VariantArray"]).into_iter().all(|array| cx.tcx.non_blanket_impls_for_ty(array, held).all(|implementation| derived_impl(cx.tcx, implementation)))
         {
             let name = with_forced_trimmed_paths!(held.to_string());
             emit(cx, MANUAL_VARIANT_ARRAY, expr.hir_id, expr.span, format!("borrowed slice lists every variant of `{name}` in declaration order"), |diag| {

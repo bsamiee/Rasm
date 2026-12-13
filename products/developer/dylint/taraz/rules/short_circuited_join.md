@@ -6,6 +6,8 @@ Reports completed native future batches collected into a `Result` that keeps onl
 
 Each future of a joined batch already ran to completion. Collecting its outcomes into `Result`, including through a collection-only `process_results` callback, keeps the first error and drops the rest.
 
+Inputs that yield at most one future can produce at most one error.
+
 ## [02]-[REWRITE]
 
 ```rust

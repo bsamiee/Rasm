@@ -4,15 +4,13 @@ import { LintRule } from '#/lint-rule';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noRepeatedIfExpression = LintRule.make({
-    name: 'no-repeated-if-expression',
+const noRepeatedIfExpression = LintRule.make(import.meta.url, {
     messages: {
         rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} declarations in the same rule; consolidate into a single @media block or toggled custom property`,
     },
     options: {
         threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
     },
-    compile: (options) => options,
     check: ({ sheet, options }) =>
         Map.groupBy(sheet.declarations, (decl) => decl.parent)
             .values()

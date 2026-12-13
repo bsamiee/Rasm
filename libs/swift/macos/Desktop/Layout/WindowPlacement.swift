@@ -209,10 +209,10 @@ public struct CustomPlacement: Hashable, Codable, Sendable {
             case "move": try .move(delta: fields.decode(CGVector.self, forKey: .delta))
             case "resize":
                 try .resize(
-                    edges: fields.decode(Set<DisplayDirection>.self, forKey: .edges), delta: fields.decode(CGVector.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
+                    edges: fields.decode(Set<DisplayDirection>.self, forKey: .edges), delta: fields.decode(CGVector.self, forKey: .delta),
+                    pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
             case "adjustSize":
-                try .adjustSize(
-                    axis: fields.decode(LayoutAxis.self, forKey: .axis), delta: fields.decode(Double.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
+                try .adjustSize(axis: fields.decode(LayoutAxis.self, forKey: .axis), delta: fields.decode(Double.self, forKey: .delta), pinThreshold: fields.decode(Double.self, forKey: .pinThreshold))
             case "scale":
                 try .scale(
                     axes: fields.decode(Set<LayoutAxis>.self, forKey: .axes), factor: fields.decode(Double.self, forKey: .factor), minimum: fields.decodeIfPresent(CGSize.self, forKey: .minimum))
@@ -303,7 +303,8 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
 
     public static func resolve(
         _ action: WindowAction, in bounds: CGRect, currentFrame: CGRect? = nil, initialFrame: CGRect? = nil, lastAppliedFrame: CGRect? = nil, padding: PaddingPolicy = .standard,
-        minimumSize: CGSize = SizingDefaults.standard.minimumSize, reasonableSize: (ratio: Double, maximum: CGSize) = (SizingDefaults.standard.reasonableRatio, SizingDefaults.standard.reasonableMaximum)
+        minimumSize: CGSize = SizingDefaults.standard.minimumSize,
+        reasonableSize: (ratio: Double, maximum: CGSize) = (SizingDefaults.standard.reasonableRatio, SizingDefaults.standard.reasonableMaximum)
     ) -> Self? {
         let place: WindowAction =
             switch action {
@@ -317,7 +318,8 @@ public struct WindowPlacement: Hashable, Codable, Sendable {
 
     package static func resolve(
         _ action: WindowAction, inWorkArea bounds: CGRect, currentFrame: CGRect? = nil, initialFrame: CGRect? = nil, lastAppliedFrame: CGRect? = nil, padding: PaddingPolicy = .standard,
-        minimumSize: CGSize = SizingDefaults.standard.minimumSize, reasonableSize: (ratio: Double, maximum: CGSize) = (SizingDefaults.standard.reasonableRatio, SizingDefaults.standard.reasonableMaximum)
+        minimumSize: CGSize = SizingDefaults.standard.minimumSize,
+        reasonableSize: (ratio: Double, maximum: CGSize) = (SizingDefaults.standard.reasonableRatio, SizingDefaults.standard.reasonableMaximum)
     ) -> Self? {
         let target: CGRect =
             switch action {

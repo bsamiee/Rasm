@@ -64,13 +64,11 @@ const INTENTS = [
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noLogicalPhysicalTranslate = LintRule.make({
-    name: 'no-logical-physical-translate',
+const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
     messages: {
         rejected: (selector: string, translation: string) => `Rule "${selector}" pairs logical inline placement with horizontal translation "${translation}", which ignores writing direction; add a :dir() override or a var() sign set under :dir()`,
     },
     options: {},
-    compile: (options) => options,
     check: ({ sheet, resolved }) => {
         const overrides = Map.groupBy(
             sheet.rules

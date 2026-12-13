@@ -178,15 +178,18 @@ static inline auto masked_finish(
     const float threshold = uniforms.params0.x;
     const float knee = uniforms.params0.w;
     const float radius = metal::max(uniforms.params0.z, 1.0F);
-    const float4 bloom = intensity > 0.0F
-                             ? radial_sum(float4(0.0F), dithered_bearing(position), math_golden_angle, taps, [&](const float2 heading, const float index) {
-                                   const float reach = radius * metal::sqrt((index + 0.5F) / taps);
-                                   const float3 tap = float3(swiftui_sample_inside(layer, position + heading * reach, bounds).rgb);
-                                   const float luma = rec709_luma(tap);
-                                   const float excess = soft_knee(luma, threshold, knee);
-                                   return float4(tap * (excess / metal::max(luma, 1e-4F)), 1.0F) / (1.0F + 0.15F * reach);
-                               })
-                             : float4(float3(0.0F), 1.0F);
+    const float4 bloom = intensity > 0.0F ? radial_sum(float4(0.0F),
+                                                dithered_bearing(position),
+                                                math_golden_angle,
+                                                taps,
+                                                [&](const float2 heading, const float index) {
+                                                    const float reach = radius * metal::sqrt((index + 0.5F) / taps);
+                                                    const float3 tap = float3(swiftui_sample_inside(layer, position + heading * reach, bounds).rgb);
+                                                    const float luma = rec709_luma(tap);
+                                                    const float excess = soft_knee(luma, threshold, knee);
+                                                    return float4(tap * (excess / metal::max(luma, 1e-4F)), 1.0F) / (1.0F + 0.15F * reach);
+                                                })
+                                          : float4(float3(0.0F), 1.0F);
     const half3 glow = half3(primary.rgb * (bloom.rgb / bloom.a * intensity));
     return screen_emission(swiftui_sample_inside(layer, position, bounds), glow);
 }

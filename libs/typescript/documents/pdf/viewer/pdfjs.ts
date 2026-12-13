@@ -1,4 +1,4 @@
-import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types } from 'effect';
+import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, String, Struct, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { AnnotationEditorType, getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
@@ -154,10 +154,7 @@ const Pdfjs = {
             linkService,
             findController: new components.PDFFindController({ eventBus, linkService }),
             ...viewerOptions,
-            textLayerMode: Option.fromUndefinedOr(text).pipe(
-                Option.map((mode) => TEXT_LAYER[mode]),
-                Option.getOrUndefined,
-            ),
+            textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]),
             abortSignal: signal,
         };
         const viewer = yield* Effect.acquireRelease(
@@ -179,7 +176,7 @@ const Pdfjs = {
         );
         yield* Option.fromUndefinedOr(gestures).pipe(
             Option.map(({ wheel, bounds = DEFAULTS.bounds, drawingDelay }) => {
-                const delay = Option.fromUndefinedOr(drawingDelay).pipe(Option.map(Duration.toMillis), Option.getOrUndefined);
+                const delay = UndefinedOr.map(drawingDelay, Duration.toMillis);
                 return Effect.tryPromise({ try: () => import('@rasm/web-ui/interaction/viewport'), catch: unavailable }).pipe(
                     Effect.flatMap(({ Viewport: { Action: Gesture, gestures: stream } }) =>
                         Stream.runFoldEffect(stream(container, { wheel }), Option.none<{ readonly target: number; readonly landed: number }>, (zoom, gesture) =>

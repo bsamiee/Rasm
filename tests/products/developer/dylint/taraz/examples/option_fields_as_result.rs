@@ -101,9 +101,7 @@ fn reply(outcome: Result<u16, Closed>) -> Reply { Reply { value: outcome.ok(), r
 
 fn pending(outcome: Result<u32, Closed>) -> Pending { Pending { value: outcome.ok(), refusal: outcome.err() } }
 
-fn wire(allowed: bool) -> WireReply {
-    if allowed { WireReply { value: Some(1), message: None } } else { WireReply { value: None, message: Some("closed".to_owned()) } }
-}
+fn wire(allowed: bool) -> WireReply { if allowed { WireReply { value: Some(1), message: None } } else { WireReply { value: None, message: Some("closed".to_owned()) } } }
 
 fn foreign(outcome: Result<u16, Closed>) -> ForeignReply { ForeignReply { value: outcome.ok(), refusal: outcome.err() } }
 

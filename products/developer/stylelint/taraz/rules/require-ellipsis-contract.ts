@@ -12,13 +12,11 @@ const OVERFLOW = new Set(['overflow', 'overflow-inline', 'overflow-x', 'overflow
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const requireEllipsisContract = LintRule.make({
-    name: 'require-ellipsis-contract',
+const requireEllipsisContract = LintRule.make(import.meta.url, {
     messages: {
         rejected: 'Set non-visible inline overflow to make "text-overflow: ellipsis" take effect',
     },
     options: {},
-    compile: (options) => options,
     check: ({ sheet }) =>
         sheet.declarations
             .filter((decl) => decl.prop.toLowerCase() === 'text-overflow' && Value.idents(decl).has('ellipsis'))

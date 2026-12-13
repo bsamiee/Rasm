@@ -20,24 +20,15 @@ private protocol RecognitionRequest: ImageProcessingRequest {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public enum VisionRecognizer {
-    public static func recognizeDocuments(
-        in image: CGImage,
-        options: RecognitionOptions<DocumentRecognitionParameters>
-    ) async throws(VisionRecognitionError) -> RecognizedDocument {
+    public static func recognizeDocuments(in image: CGImage, options: RecognitionOptions<DocumentRecognitionParameters>) async throws(VisionRecognitionError) -> RecognizedDocument {
         try await RecognizeDocumentsRequest.recognize(image, options: options)
     }
 
-    public static func recognizeText(
-        in image: CGImage,
-        options: RecognitionOptions<TextRecognitionParameters>
-    ) async throws(VisionRecognitionError) -> [RecognizedLine] {
+    public static func recognizeText(in image: CGImage, options: RecognitionOptions<TextRecognitionParameters>) async throws(VisionRecognitionError) -> [RecognizedLine] {
         try await RecognizeTextRequest.recognize(image, options: options)
     }
 
-    public static func matchLanguages(
-        _ requested: [Locale.Language],
-        against supported: [Locale.Language]
-    ) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
+    public static func matchLanguages(_ requested: [Locale.Language], against supported: [Locale.Language]) -> (matched: [Locale.Language], unmatched: [Locale.Language]) {
         let resolved = requested.map { language in
             let languageScript = language.script ?? Locale.Language(identifier: language.maximalIdentifier).script
             let equivalent = supported.filter { candidate in
@@ -45,10 +36,7 @@ public enum VisionRecognizer {
                 return candidate.languageCode == language.languageCode && script == languageScript
             }
             let identifiers = equivalent.map(\.minimalIdentifier)
-            let preferred = Bundle.preferredLocalizations(from: identifiers, forPreferences: [language.minimalIdentifier])
-                .first
-                .flatMap(identifiers.firstIndex(of:))
-                .map { equivalent[$0] }
+            let preferred = Bundle.preferredLocalizations(from: identifiers, forPreferences: [language.minimalIdentifier]).first.flatMap(identifiers.firstIndex(of:)).map { equivalent[$0] }
             return (requested: language, matched: preferred)
         }
         return (resolved.compactMap(\.matched), resolved.compactMap { $0.matched == nil ? $0.requested : nil })
@@ -118,11 +106,10 @@ extension RecognizeDocumentsRequest: RecognitionRequest {
     fileprivate func outcome(of observations: [DocumentObservation], geometry: RecognitionGeometry) -> RecognizedDocument {
         RecognizedDocument(
             documents: observations.map { observation in
-                RecognizedDocument.Container(observation.document, geometry: geometry) {
-                    RecognizedDocument.Text($0, candidates: textRecognitionOptions.maximumCandidateCount, geometry: geometry)
+                RecognizedDocument.Container(observation.document, geometry: geometry) { text in
+                    RecognizedDocument.Text(text, candidates: textRecognitionOptions.maximumCandidateCount, geometry: geometry)
                 }
-            }
-        )
+            })
     }
 }
 

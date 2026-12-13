@@ -5,15 +5,13 @@ import { LintRule } from '#/lint-rule';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const requireLayer = LintRule.make({
-    name: 'require-layer',
+const requireLayer = LintRule.make(import.meta.url, {
     messages: {
         unlayered: (selector: string) => `Expected rule "${selector}" to be nested inside a named @layer`,
         unordered: (layer: string) => `Layer "${layer}" is missing from the @layer order statement. Add the layer to the order or use a declared layer`,
         fragmentedLayer: (layer: string) => `Unexpected duplicate @layer "${layer}" block in the same context. Consolidate into one block`,
     },
     options: { noFragmentedLayers: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))) },
-    compile: (options) => options,
     check: ({ root, sheet, resolved, options }) =>
         pipe(
             sheet.atRules

@@ -101,9 +101,7 @@ extension WindowLedger: Codable where WindowID: Codable {
         case policy
     }
 
-    private enum PolicyKey: String, CodingKey {
-        case maxUndoDepth
-    }
+    private enum PolicyKey: String, CodingKey { case maxUndoDepth }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
@@ -111,7 +109,8 @@ extension WindowLedger: Codable where WindowID: Codable {
             switch try fields.decodeField(forKey: .undoDepth, as: Int?.self) {
             case let stored?: stored
             case nil where fields.contains(.policy):
-                try DecodingError.converting(at: fields.codingPath + [CodingKeys.policy]) { try fields.nestedContainer(keyedBy: PolicyKey.self, forKey: .policy) }.decodeField(forKey: .maxUndoDepth, as: Int.self)
+                try DecodingError.converting(at: fields.codingPath + [CodingKeys.policy]) { try fields.nestedContainer(keyedBy: PolicyKey.self, forKey: .policy) }.decodeField(
+                    forKey: .maxUndoDepth, as: Int.self)
             case nil: nil
             }
         try self.init(entries: fields.decodeField(forKey: .entries), undoDepth: depth)

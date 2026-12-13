@@ -46,10 +46,7 @@ static inline auto particle_life(const shader_particle_state state, const float 
 
 static inline auto particle_spawn_offset(const float3 draw, const Particle_emitter shape) -> float2 {
     const float2 radial = float2(metal::cospi(2.0F * draw.x), metal::sinpi(2.0F * draw.x));
-    return shape == Particle_emitter::box       ? 2.0F * draw.xy - 1.0F
-           : shape == Particle_emitter::ellipse ? radial * metal::sqrt(draw.y)
-           : shape == Particle_emitter::ring    ? radial
-                                                : float2(0.0F);
+    return shape == Particle_emitter::box ? 2.0F * draw.xy - 1.0F : shape == Particle_emitter::ellipse ? radial * metal::sqrt(draw.y) : shape == Particle_emitter::ring ? radial : float2(0.0F);
 }
 
 static inline auto particle_tumble_quad(const float2 local, const float3 angles) -> float2 {

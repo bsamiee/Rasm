@@ -72,16 +72,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
         {
             let (name, viewing, viewed) = (tcx.item_name(local), tcx.item_name(implemented), tcx.item_name(*method));
-            emit(
-                cx,
-                MANUAL_REFERENCE_IMPL,
-                item.hir_id(),
-                item.span,
-                with_forced_trimmed_paths!(format!("`impl {viewing}<{target}> for {name}` returns the wrapped `{held}` by hand")),
-                |diag| {
-                    diag.help(with_forced_trimmed_paths!(format!("derive `derive_more::{viewing}` on `{name}` with `#[{viewed}({target})]` and delete the impl")));
-                },
-            );
+            emit(cx, MANUAL_REFERENCE_IMPL, item.hir_id(), item.span, with_forced_trimmed_paths!(format!("`impl {viewing}<{target}> for {name}` returns the wrapped `{held}` by hand")), |diag| {
+                diag.help(with_forced_trimmed_paths!(format!("derive `derive_more::{viewing}` on `{name}` with `#[{viewed}({target})]` and delete the impl")));
+            });
         }
     }
 }

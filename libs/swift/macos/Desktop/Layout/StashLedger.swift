@@ -25,8 +25,8 @@ public struct StashPolicy: Hashable, Codable, Sendable {
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         try self.init(
-            maxPeekFraction: fields.decodeField(forKey: .maxPeekFraction), coexistenceGap: fields.decodeField(forKey: .coexistenceGap),
-            revealHysteresis: fields.decodeField(forKey: .revealHysteresis), peekWidth: fields.decodeField(forKey: .peekWidth))
+            maxPeekFraction: fields.decodeField(forKey: .maxPeekFraction), coexistenceGap: fields.decodeField(forKey: .coexistenceGap), revealHysteresis: fields.decodeField(forKey: .revealHysteresis),
+            peekWidth: fields.decodeField(forKey: .peekWidth))
     }
 }
 

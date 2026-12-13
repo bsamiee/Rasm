@@ -4,7 +4,7 @@ Reports joined futures draining a `watch` or `broadcast` stream with a sender th
 
 ## [01]-[REASON]
 
-`watch` and `broadcast` streams end when every sender drops. A sender held across the join keeps it pending, including when the drain filters or transforms the values.
+`watch` and `broadcast` streams end when every sender drops. A sender held while the join runs keeps its drain pending, including through filters and transforms.
 
 ## [02]-[REWRITE]
 

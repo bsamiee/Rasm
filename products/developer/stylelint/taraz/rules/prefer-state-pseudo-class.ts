@@ -60,14 +60,12 @@ const element = (node: selectorParser.Node, scope: Option.Option<ReadonlySet<str
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const preferStatePseudoClass = LintRule.make({
-    name: 'prefer-state-pseudo-class',
+const preferStatePseudoClass = LintRule.make(import.meta.url, {
     fixable: true,
     messages: {
         rejected: (attribute: string, pseudo: string) => `Use "${pseudo}" for the equivalent "[${attribute}]" state`,
     },
     options: {},
-    compile: Function.constVoid,
     check: ({ sheet }) =>
         sheet.atRules.some((rule) => isNamespace(rule) && !Option.exists(Array.head(Value.significant(Value.of(rule))), (node) => Option.isSome(Value.ident(node))))
             ? []

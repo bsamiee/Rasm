@@ -40,6 +40,7 @@ public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanAnalyzer> {
                 {|#1:Word.Items.FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))|};
             internal static bool Known(string key) => {|#2:Word.Items.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Key, key))|};
             internal static ExactWord? Exact(string key) => {|#3:ExactWord.Items.FirstOrDefault(item => item.Key == key)|};
+            internal static Number? Equated(int key) => {|#4:Number.Items.FirstOrDefault(item => item.Key.Equals(key))|};
 
             internal static Word? CaseSensitive(string key) => Word.Items.FirstOrDefault(item => item.Key == key);
             internal static ExactWord? CaseInsensitive(string key) =>
@@ -53,5 +54,6 @@ public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanAnalyzer> {
         Diagnostic().WithLocation(0).WithArguments("FirstOrDefault", "Number"),
         Diagnostic().WithLocation(1).WithArguments("FirstOrDefault", "Word"),
         Diagnostic().WithLocation(2).WithArguments("Any", "Word"),
-        Diagnostic().WithLocation(3).WithArguments("FirstOrDefault", "ExactWord"));
+        Diagnostic().WithLocation(3).WithArguments("FirstOrDefault", "ExactWord"),
+        Diagnostic().WithLocation(4).WithArguments("FirstOrDefault", "Number"));
 }

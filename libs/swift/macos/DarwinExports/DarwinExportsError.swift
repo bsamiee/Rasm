@@ -22,7 +22,6 @@ extension DarwinExportsError {
             case .unsupportedLanguages(let requested, let supported): .unsupported(requested: requested, supported: supported)
             case .cancelled: .cancelled
             case .vision(let underlying): .vision(underlying)
-            }
-        )
+            })
     }
 }

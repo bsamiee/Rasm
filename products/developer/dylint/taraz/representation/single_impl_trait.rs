@@ -1,4 +1,3 @@
-use core::cell::LazyCell;
 use core::mem;
 
 use clippy_utils::source::snippet;
@@ -28,7 +27,8 @@ lint!(default Pass; SINGLE_IMPL_TRAIT: "crate-private traits with one implemento
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
-        if let ItemKind::Trait { .. } = item.kind
+        if let ItemKind::Trait { safety, .. } = item.kind
+            && !safety.is_unsafe()
             && !expanded_externally(cx, item.span)
             && !exported(cx, item.owner_id.def_id)
             && !cx.tcx.associated_item_def_ids(item.owner_id).is_empty()
@@ -52,16 +52,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             [single] if tcx.impl_polarity(*single) == ty::ImplPolarity::Positive && !(tcx.generics_of(*single).requires_monomorphization(tcx) && self.objects.contains_key(&declared)) =>
                 Some((declared, *single)),
             [] | [_] | [_, _, ..] => None,
-        });
-        let bounding = LazyCell::new(|| {
-            tcx.hir_crate_items(())
-                .owners()
-                .filter(|&owner| tcx.def_kind(owner).has_generics())
-                .flat_map(|owner| tcx.explicit_clauses_of(owner).clauses.iter().filter_map(|(clause, _)| clause.as_trait_clause()).map(move |bound| (owner.to_def_id(), bound.def_id())))
-                .filter(|&(owner, bounded)| owner != bounded && tcx.opt_parent(owner) != Some(bounded))
-                .unique()
-                .map(|(_, bounded)| bounded)
-                .counts()
         });
         singles
             .map(|(declared, single)| (declared, tcx.type_of(single).instantiate_identity().skip_normalization(), single))
@@ -96,8 +86,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                             .help(match (bound, implementor.kind()) {
                                 (None, ty::Param(_)) => format!("replace `{name}` with generic functions over `{implementor}`"),
                                 (None, _) => with_forced_trimmed_paths!(format!("replace `{name}` with an inherent `impl {implementor}` block")),
-                                (Some(bound), _) if bounding.get(&declared.to_def_id()).is_some_and(|&sites| sites > 1) =>
-                                    format!("replace `{name}` with the `{bound}` bound at each site and its methods with generic functions over it"),
                                 (Some(bound), _) => format!("replace `{name}` with the `{bound}` bound and retain behavior in generic functions"),
                             });
                     },

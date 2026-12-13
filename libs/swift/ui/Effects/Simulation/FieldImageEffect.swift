@@ -1,0 +1,66 @@
+@unsafe @preconcurrency public import Metal
+public import Rendering
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum FieldImageEffect: ComputeEffect {
+    case signedDistance(alphaThreshold: Float = 0.5)
+    case radiance(baseInterval: Float = 4, probeSpacing: Int = 2, maximumLevels: Int = 6)
+
+    // --- [ENCODING]
+
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
+        let allocator = ComputeEffectSession(device: graph.commandQueue.device)
+        switch self {
+        case .signedDistance(let threshold) where threshold.isFinite: try distance(threshold: min(max(0, threshold), 1), mask: source, output: destination, allocator: allocator, into: &graph)
+        case .radiance(let interval, let spacing, let count) where interval.isFinite && interval > 0 && spacing > 0 && count > 0:
+            try radiance(interval: interval, spacing: spacing, levelLimit: count, scene: source, output: destination, allocator: allocator, into: &graph)
+        case .signedDistance, .radiance: throw .init(.unmet(.parameters))
+        }
+    }
+
+    // --- [DISTANCE]
+
+    private func distance(threshold: Float, mask: any MTLTexture, output: any MTLTexture, allocator: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
+        try output.validateField(inputs: [mask], device: allocator.device, formats: [.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float])
+        let labels = try (0..<2).map { index throws(RenderingError) in
+            try allocator.makeTexture(width: mask.width, height: mask.height, pixelFormat: .rgba32Float, label: "Distance.Labels.\(index)")
+        }
+        let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [labels[0], mask], buffers: [.value(threshold)])
+        let extent = max(mask.width, mask.height)
+        let exponent = max(0, Int.bitWidth - (extent - 1).leadingZeroBitCount - 1)
+        let jumps = stride(from: exponent, through: 0, by: -1).map { 1 << $0 } + [1]
+        let flood = jumps.enumerated().map { index, step in
+            EffectLibrary.pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(Int32(step))])
+        }
+        let resolve = EffectLibrary.pass("field_jump_flood_resolve", textures: [output, labels[jumps.count % 2]])
+        try EffectLibrary.encode([seed] + flood + [resolve], into: &graph)
+    }
+
+    // --- [RADIANCE]
+
+    private func radiance(
+        interval: Float, spacing: Int, levelLimit: Int, scene: any MTLTexture, output: any MTLTexture, allocator: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
+        try output.validateField(inputs: [scene], device: allocator.device, matchingSize: false)
+        let baseProbes = SIMD2((scene.width - 1) / spacing + 1, (scene.height - 1) / spacing + 1)
+        let atlasLevels = Int.bitWidth - min(baseProbes.x, baseProbes.y).leadingZeroBitCount
+        let diagonalSquared = Float(scene.width * scene.width + scene.height * scene.height)
+        let coverageLevels = sequence(first: interval) { $0 * 4 }.prefix(max(0, min(atlasLevels, levelLimit) - 1)).prefix(while: { $0 * $0 < diagonalSquared }).count + 1
+        let ranks = (0..<coverageLevels).reversed()
+        let cascades = try ranks.map { level throws(RenderingError) in
+            let side = 2 << level
+            let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
+            let local = try allocator.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level).Local")
+            let merged = level == ranks.first ? local : try allocator.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level).Merged")
+            return (local: local, merged: merged, level: UInt32(level))
+        }
+        let passes = cascades.enumerated().flatMap { index, cascade in
+            let trace = EffectLibrary.pass("field_radiance_trace", textures: [cascade.local, scene], buffers: [.value(cascade.level), .value(interval)])
+            let merge = EffectLibrary.pass("field_radiance_merge", textures: [cascade.merged, cascade.local, cascades[max(0, index - 1)].merged], buffers: [.value(cascade.level)])
+            return index == 0 ? [trace] : [trace, merge]
+        }
+        let base = cascades[coverageLevels - 1].merged
+        try EffectLibrary.encode(passes + [EffectLibrary.pass("field_radiance_resolve", textures: [output, base])], into: &graph)
+    }
+}

@@ -4,7 +4,7 @@ Functions:
 - {Name: pixel_block_layout, SwiftName: "PixelBlock.init(format:options:)"}
 - {Name: pixel_transfer_maximum_row_blocks, SwiftName: "pixelTransferMaximumRowBlocks(_:type:block:)"}
 Tags:
-- {Name: Pixel_block, SwiftName: PixelBlock}
+- {Name: pixel_block, SwiftName: PixelBlock}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
 - {Name: Fog_layer, SwiftName: FogLayer}

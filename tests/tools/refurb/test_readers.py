@@ -186,3 +186,19 @@ def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path)
         found = run_refurb(replace(settings, files=[str(tmp_path)], enable_all=False, disable_all=True, enable={ErrorCode.from_error(ErrorNameReaders)}))
     errors = [error for error in found if isinstance(error, Error)]
     assert [(error.line, error.msg) for error in errors] == [(7, "`_orphan` has no reader, delete it")]
+
+
+def test_reader_index_uses_the_current_mypy_build(tmp_path: Path) -> None:
+    """Adding a qualified reader between builds changes which declaration is still unused."""
+    provider = tmp_path / "provider.py"
+    consumer = tmp_path / "consumer.py"
+    provider.write_text("def _supply() -> int:\n    return 7\n", encoding="utf-8")
+    consumer.write_text("def received() -> int:\n    return 0\n", encoding="utf-8")
+    with chdir(tmp_path):
+        settings = replace(load_settings([]), files=[str(tmp_path)], enable_all=False, disable_all=True, enable={ErrorCode.from_error(ErrorNameReaders)})
+        before = tuple(error.msg for error in run_refurb(settings) if isinstance(error, Error))
+        consumer.write_text("import provider\n\ndef received() -> int:\n    return provider._supply()\n", encoding="utf-8")
+        after = tuple(error.msg for error in run_refurb(settings) if isinstance(error, Error))
+
+    assert before == ("`_supply` has no reader, delete it",)
+    assert after == ("`_supply` is read outside `provider`, rebuild its reader around the capability the owning module exposes",)

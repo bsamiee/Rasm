@@ -40,13 +40,44 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
                 using (owner)
                     return {|#3:owner.Memory|};
             }
+
+            internal static ReadOnlyMemory<byte> Forwarded(bool first) {
+                using IMemoryOwner<byte> left = MemoryPool<byte>.Shared.Rent(4);
+                using IMemoryOwner<byte> right = MemoryPool<byte>.Shared.Rent(4);
+                ReadOnlyMemory<byte> bytes;
+                if (first) bytes = left.Memory;
+                else bytes = right.Memory;
+                return {|#5:bytes|};
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("owner.Memory"),
-        Diagnostic().WithLocation(1).WithArguments("owner.Memory"),
-        Diagnostic().WithLocation(2).WithArguments("owner.Memory"),
+        Diagnostic().WithLocation(1).WithArguments("owner.Memory.Slice(0, 4)"),
+        Diagnostic().WithLocation(2).WithArguments("bytes.Span"),
         Diagnostic().WithLocation(3).WithArguments("owner.Memory"),
-        Diagnostic().WithLocation(4).WithArguments("owner.Memory"));
+        Diagnostic().WithLocation(4).WithArguments("owner.Memory[..4]"),
+        Diagnostic().WithLocation(5).WithArguments("bytes"));
+
+    [Fact]
+    public Task ReportsCommunityToolkitViewsAgainstTheRealPackage() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using CommunityToolkit.HighPerformance.Buffers;
+
+        internal static class Buffers {
+            internal static Memory<byte> PooledMemory() {
+                using MemoryOwner<byte> owner = MemoryOwner<byte>.Allocate(4);
+                return {|#0:owner.Memory|};
+            }
+
+            internal static ReadOnlySpan<byte> PooledSpan() {
+                using SpanOwner<byte> owner = SpanOwner<byte>.Allocate(4);
+                return {|#1:owner.Span[..4]|};
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("owner.Memory"),
+        Diagnostic().WithLocation(1).WithArguments("owner.Span[..4]"));
 
     [Fact]
     public Task KeepsCopiesCallerOwnedViewsAndViewsConsumedBeforeDisposal() => VerifyAnalyzerAsync(
@@ -80,6 +111,14 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
                 ReadOnlyMemory<byte> held = owner.Memory;
                 held = new byte[4];
                 return held;
+            }
+
+            internal static ReadOnlyMemory<byte> OnlyCopied(bool copy) {
+                using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
+                ReadOnlyMemory<byte> held = owner.Memory;
+                if (copy) held = owner.Memory.ToArray();
+                if (copy) return held;
+                return new byte[4];
             }
 
             internal static Memory<byte> OtherResource() {

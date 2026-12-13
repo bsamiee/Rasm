@@ -6,18 +6,18 @@ internal import CasePathsCore
 internal import Concurrency
 internal import ConcurrencyExtras
 internal import CoreGraphics
-internal import Hosting
+internal import Desktop
 internal import Dispatch
 internal import Encoding
 internal import Files
 public import Foundation
+internal import Hosting
 internal import Logging
 internal import OrderedCollections
 internal import Processes
 internal import Synchronization
 internal import System
 internal import Tagged
-internal import Desktop
 internal import WindowServer
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,14 +48,23 @@ let movingNotifications: Set<NSAccessibility.Notification> = [.windowMoved, .win
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SessionPolicy: Sendable {
-    public enum AccessibilityScope: Sendable { case attachedApplications, allApplications }
+    public enum AccessibilityScope: Sendable {
+        case attachedApplications
+        case allApplications
+    }
 
     public var accessibility: AccessibilityScope = .attachedApplications
     public var handleLimit = 16_384
     public var walkBudget = 4000
     public var lineageLimit = 256
+    public var maxProjectedAttributes = 64
+    public var menuWalkDepth = 2
+    public var windowFrameMatchTolerance: CGFloat = 2
     public var geometryDebounce: Duration = .milliseconds(50)
     public var messagingTimeout: Duration = .seconds(1)
+    public var recordingTimeout: Duration = .seconds(2)
+    public var crashReportBackoff: [Duration] = InstanceState.defaultReportBackoff
+    public var recognition = Recognition.Policy.standard
     public var stateDirectory: URL?
     public var grantDirectory: URL?
     var cachedDefinition: @Sendable (Installation) -> URL? = { _ in nil }
@@ -289,14 +298,19 @@ extension ApplicationSession {
             }
             (locators, tableFile) =
                 switch opened {
-                case .success(let (seed, descriptor)): (seed, (url, .success(descriptor)))
+                case .success((let seed, let descriptor)): (seed, (url, .success(descriptor)))
                 case .failure(let error): ([], (url, .failure(error)))
                 }
         }
 
         deinit {
-            _ = tableFile.handle[case: \.success].flatMap { descriptor in Result(catching: descriptor.closeTyped).error }.map { error in
-                Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error)
+            switch tableFile.handle {
+            case .success(let descriptor):
+                switch Result(catching: descriptor.closeTyped) {
+                case .success: ()
+                case .failure(let error): Logger(label: String(reflecting: ApplicationSession.self)).error("Failed to close locator table descriptor", error: error)
+                }
+            case .failure: ()
             }
         }
 
@@ -317,14 +331,19 @@ extension ApplicationSession {
                         let handle = try tableFile.handle.get()
                         let line = try AutomationError.catching(as: AutomationError.Reason.coding) { () throws(CodingError) in try JSONLines.encode(locator.steps) }
                         return try AutomationError.system { try handle.writeAll(line) }
-                    }.error : nil
+                    }[case: \.failure] : nil
             )
         }
 
         mutating func forget(_ element: AXUIElement) {
-            _ = table.removeValue(forKey: element).map { id in
+            switch table.removeValue(forKey: element) {
+            case let id?:
                 (handles[id], owners[id]) = (nil, nil)
-                _ = liveSlots.removeValue(forKey: id).map { slot in liveReferences.removeValue(forKey: slot) }
+                switch liveSlots.removeValue(forKey: id) {
+                case let slot?: _ = liveReferences.removeValue(forKey: slot)
+                case nil: ()
+                }
+            case nil: ()
             }
         }
 
@@ -336,7 +355,7 @@ extension ApplicationSession {
             let handle = intern(target.element)
             let slot =
                 switch liveSlots[handle].flatMap({ slot in liveReferences.removeValue(forKey: slot).map { (slot, $0) } }) {
-                case let (slot, previous)? where previous.owner == target.owner && previous.receiver == target.receiver: slot
+                case (let slot, let previous)? where previous.owner == target.owner && previous.receiver == target.receiver: slot
                 case .some, nil: nextSlot
                 }
             nextSlot = max(nextSlot, slot + 1)

@@ -108,10 +108,7 @@ const pages = Target.match({ External: (): readonly number[] => [], Internal: ({
 const read = (document: PDFDocument, outline: NonNullable<ReturnType<PDFDocument['loadOutline']>>): readonly Item[] =>
     outline.map(({ title, uri: link, open, down }) =>
         Item.make({
-            ...Option.fromUndefinedOr(title).pipe(
-                Option.map((text) => ({ title: text })),
-                Option.getOrUndefined,
-            ),
+            ...UndefinedOr.map(title, (text) => ({ title: text })),
             ...Option.fromUndefinedOr(link).pipe(
                 Option.flatMap((text) => destination(document, text)),
                 Option.map((target) => ({ target })),
@@ -128,10 +125,7 @@ const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly
     items.forEach(({ title, target, open, children }) => {
         const entry = {
             title,
-            uri: Option.fromUndefinedOr(target).pipe(
-                Option.map((destined) => uri(document, destined)),
-                Option.getOrUndefined,
-            ),
+            uri: UndefinedOr.map(target, (destined) => uri(document, destined)),
             open,
         };
         iterator.insert(entry);

@@ -211,7 +211,7 @@ struct HUDOverlayViewport {
 }
 
 struct ZoneInstanceInput: Equatable {
-    struct Defaults {
+    enum Defaults {
         static let cornerRadius = BezelRadii.standardWindowCorner
         static let borderWidth: Float = 1
         static let glowRadius: Float = 8
@@ -239,7 +239,7 @@ struct ZoneInstanceInput: Equatable {
 }
 
 struct ZonePassInput: Equatable {
-    struct Defaults {
+    enum Defaults {
         static let morphK: Float = 24
         static let shadowFeather: Float = 10
         static let hdrBoost: Float = 0.15
@@ -266,7 +266,7 @@ struct ZonePassInput: Equatable {
 }
 
 struct TilingGuideInstanceInput: Equatable {
-    struct Defaults {
+    enum Defaults {
         static let lineWidth: Float = 1.5
         static let centerRatio = Float(DropZone.centerHalfFraction)
         static let cornerRadius = Float(BezelRadii.standardWindowCorner)

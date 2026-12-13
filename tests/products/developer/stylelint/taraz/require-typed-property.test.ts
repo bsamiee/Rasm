@@ -21,6 +21,7 @@ testRule({
     accept: [
         { description: 'typed @property with px initial-value used in style range', code: '@property --tier { syntax: "<integer>"; inherits: false; initial-value: 0; } .a { opacity: if(style(--tier > 0): 1; else: 0); }' },
         { description: 'typed @property with comment in prelude', code: '@property --tier /* comment */ { syntax: "<integer>"; inherits: false; initial-value: 0; } .a { opacity: if(style(--tier > 0): 1; else: 0); }' },
+        { description: 'typed shorthand registration with a compound syntax', code: '@property --tier type(<length> | <percentage>): 0px; .a { transition: --tier 200ms; }' },
         { description: 'exact equality style() works without @property', code: '.a { opacity: if(style(--open: 1): 1; else: 0); }' },
         { description: 'allow-discrete transition skipped', code: '.a { transition: --state 200ms allow-discrete; }' },
         { description: 'important behavior longhand wins over a later shorthand', code: '.a { transition-behavior: allow-discrete !important; transition: --state 200ms; }' },
@@ -94,6 +95,15 @@ testRule({
             column: 74,
             endLine: 1,
             endColumn: 80,
+        },
+        {
+            description: 'a font unit in a shorthand registration has its own source range',
+            code: '@property --gap <length>: 1rem;',
+            message: `Invalid @property "--gap" initial-value "1rem": must be computationally independent (${RULE_NAME})`,
+            line: 1,
+            column: 27,
+            endLine: 1,
+            endColumn: 31,
         },
         {
             description: 'unregistered property in style() range query (case-insensitive STYLE)',

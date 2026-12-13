@@ -58,15 +58,12 @@ private final class RecognitionJob: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 private func recognitionResponse<Parameters: Decodable & Sendable, Outcome: Encodable & Sendable>(
-    to json: Data,
-    image: CGImage,
-    perform: @Sendable (CGImage, RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome
+    to json: Data, image: CGImage, perform: @Sendable (CGImage, RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome
 ) async -> String? {
     let outcome = await Result { () async throws(DarwinExportsError) -> Outcome in
         let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(as: DarwinExportsError.Reason.malformed) { () throws(DecodingError) in
             switch String(validating: json, as: UTF8.self) {
-            case let text? where !text.utf8.contains(0):
-                try DecodingError.converting(at: []) { try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json) }
+            case let text? where !text.utf8.contains(0): try DecodingError.converting(at: []) { try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json) }
             default: throw .dataCorrupted(.init(codingPath: [], debugDescription: "Options are not UTF-8 text without NUL bytes"))
             }
         }
@@ -86,24 +83,16 @@ private func recognitionResponse<Parameters: Decodable & Sendable, Outcome: Enco
 }
 
 private func exportRecognition<Parameters: Decodable & Sendable, Outcome: Encodable & Sendable>(
-    _ image: CGImage,
-    _ options: UnsafePointer<UInt8>,
-    _ optionsCount: Int,
-    result: UnsafeMutablePointer<CFString?>,
+    _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, result: UnsafeMutablePointer<CFString?>,
     perform: @escaping @Sendable (CGImage, RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome
 ) -> RecognitionStatus {
     let json = unsafe Data(bytes: options, count: max(0, optionsCount))
-    let response = BlockingSlot<String?>.wait { deliver in
-        Task.detached(executorPreference: recognitionQueue) { deliver(await recognitionResponse(to: json, image: image, perform: perform)) }
-    }
+    let response = BlockingSlot<String?>.wait { deliver in Task.detached(executorPreference: recognitionQueue) { deliver(await recognitionResponse(to: json, image: image, perform: perform)) } }
     return unsafe (response.map(RecognitionJob.State.ready) ?? .failed).copy(to: result)
 }
 
 private func startRecognition<Parameters: Decodable & Sendable, Outcome: Encodable & Sendable>(
-    _ image: CGImage,
-    _ options: UnsafePointer<UInt8>,
-    _ optionsCount: Int,
-    notification: UnsafePointer<CChar>,
+    _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, notification: UnsafePointer<CChar>,
     perform: @escaping @Sendable (CGImage, RecognitionOptions<Parameters>) async throws(VisionRecognitionError) -> Outcome
 ) -> OpaquePointer? {
     switch unsafe String(validatingCString: notification) {
@@ -120,49 +109,24 @@ private func startRecognition<Parameters: Decodable & Sendable, Outcome: Encodab
 private let recognitionQueue = DispatchSerialQueue(label: "DarwinExports.recognition")
 
 @_cdecl("darwin_vision_document_recognize") @implementation public func recognizeDocument(
-    _ image: CGImage,
-    _ options: UnsafePointer<UInt8>,
-    _ optionsCount: Int,
-    _ result: UnsafeMutablePointer<CFString?>
-) -> RecognitionStatus {
-    unsafe exportRecognition(image, options, optionsCount, result: result, perform: VisionRecognizer.recognizeDocuments)
-}
+    _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, _ result: UnsafeMutablePointer<CFString?>
+) -> RecognitionStatus { unsafe exportRecognition(image, options, optionsCount, result: result, perform: VisionRecognizer.recognizeDocuments) }
 
 @_cdecl("darwin_vision_text_recognize") @implementation public func recognizeText(
-    _ image: CGImage,
-    _ options: UnsafePointer<UInt8>,
-    _ optionsCount: Int,
-    _ result: UnsafeMutablePointer<CFString?>
-) -> RecognitionStatus {
-    unsafe exportRecognition(image, options, optionsCount, result: result, perform: VisionRecognizer.recognizeText)
-}
+    _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, _ result: UnsafeMutablePointer<CFString?>
+) -> RecognitionStatus { unsafe exportRecognition(image, options, optionsCount, result: result, perform: VisionRecognizer.recognizeText) }
 
 @_cdecl("darwin_vision_document_start") @implementation public func startDocumentRecognition(
-    _ image: CGImage,
-    _ options: UnsafePointer<UInt8>,
-    _ optionsCount: Int,
-    _ notification: UnsafePointer<CChar>
-) -> OpaquePointer? {
-    unsafe startRecognition(image, options, optionsCount, notification: notification, perform: VisionRecognizer.recognizeDocuments)
-}
+    _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, _ notification: UnsafePointer<CChar>
+) -> OpaquePointer? { unsafe startRecognition(image, options, optionsCount, notification: notification, perform: VisionRecognizer.recognizeDocuments) }
 
 @_cdecl("darwin_vision_text_start") @implementation public func startTextRecognition(
-    _ image: CGImage,
-    _ options: UnsafePointer<UInt8>,
-    _ optionsCount: Int,
-    _ notification: UnsafePointer<CChar>
-) -> OpaquePointer? {
-    unsafe startRecognition(image, options, optionsCount, notification: notification, perform: VisionRecognizer.recognizeText)
-}
+    _ image: CGImage, _ options: UnsafePointer<UInt8>, _ optionsCount: Int, _ notification: UnsafePointer<CChar>
+) -> OpaquePointer? { unsafe startRecognition(image, options, optionsCount, notification: notification, perform: VisionRecognizer.recognizeText) }
 
-@_cdecl("darwin_vision_request_copy_result") @implementation public func copyRecognitionResult(
-    _ job: OpaquePointer,
-    _ result: UnsafeMutablePointer<CFString?>
-) -> RecognitionStatus {
+@_cdecl("darwin_vision_request_copy_result") @implementation public func copyRecognitionResult(_ job: OpaquePointer, _ result: UnsafeMutablePointer<CFString?>) -> RecognitionStatus {
     let held = unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(job)).takeUnretainedValue()
     return unsafe held.outcome.copy(to: result)
 }
 
-@c(darwin_vision_request_close) @implementation public func closeRecognition(_ job: OpaquePointer) {
-    unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(job)).release()
-}
+@c(darwin_vision_request_close) @implementation public func closeRecognition(_ job: OpaquePointer) { unsafe Unmanaged<RecognitionJob>.fromOpaque(UnsafeRawPointer(job)).release() }

@@ -19,5 +19,18 @@
         "effect": "catalog:",
         "nx": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/.config/metal.cfg",
+                    {
+                        "runtime": "xcrun metal --version"
+                    }
+                ]
+            }
+        }
     }
 }

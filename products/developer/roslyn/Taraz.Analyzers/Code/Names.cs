@@ -29,7 +29,9 @@ public sealed class QualifiedNameAnalyzer() : RuleAnalyzer(Descriptors.s_shadowe
                 _ => true,
             }
             && !node.Ancestors().Any(static held => held is UsingDirectiveSyntax)
-            && !(node.FirstAncestorOrSelf<BaseNamespaceDeclarationSyntax>() is { Name: var declared } && declared.Span.Contains(node.Span));
+            && !(node.FirstAncestorOrSelf<BaseNamespaceDeclarationSyntax>() is { Name: var declared } && declared.Span.Contains(node.Span))
+            && !Chain(node, static held => held switch { QualifiedNameSyntax name => name.Left, MemberAccessExpressionSyntax access => access.Expression, _ => null })
+                .Any(static held => held is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword });
         static ISymbol? Typed(ISymbol found)
             => found switch {
                 IFieldSymbol field => field.Type,

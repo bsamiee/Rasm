@@ -51,7 +51,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         fn field_pairs(cx: &LateContext<'_>, adt: AdtDef<'_>, serialization: &OnceCell<FxHashSet<DefId>>) -> Vec<(FieldPair, Option<u8>)> {
             let tcx = cx.tcx;
             let representation = adt.repr();
-            let held = tcx.type_of(adt.did()).instantiate_identity().skip_normalization();
+            let record = tcx.type_of(adt.did()).instantiate_identity().skip_normalization();
             if adt.did().as_local().is_some_and(|local| exported(cx, local))
                 || representation.c()
                 || representation.transparent()
@@ -61,7 +61,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .get_diagnostic_item(sym::Default)
                     .into_iter()
                     .chain(serialization.get_or_init(|| paths(tcx, PathNS::Type, &["serde::Serialize", "serde::Deserialize"])).iter().copied())
-                    .any(|builder| tcx.non_blanket_impls_for_ty(builder, held).next().is_some())
+                    .any(|builder| tcx.non_blanket_impls_for_ty(builder, record).next().is_some())
             {
                 return Vec::new();
             }

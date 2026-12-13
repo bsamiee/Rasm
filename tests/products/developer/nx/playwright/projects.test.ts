@@ -1,6 +1,6 @@
 import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Option, Record, Struct } from 'effect';
+import { Record, Struct, UndefinedOr } from 'effect';
 import { describe, expect } from 'vitest';
 import { PlaywrightFixture } from '#/fixtures';
 
@@ -139,7 +139,7 @@ describe('projects test joins', () => {
             names: Record.keys(graph.nodes[project]?.data.targets ?? {})
                 .filter((name) => name !== 'nx-release-publish')
                 .toSorted(),
-            ...Option.fromUndefinedOr(graph.nodes[project]?.data.targets?.['test']).pipe(Option.map(Struct.pick(['executor', 'options'])), Option.getOrUndefined),
+            ...UndefinedOr.map(graph.nodes[project]?.data.targets?.['test'], Struct.pick(['executor', 'options'])),
         });
         const merged = (root: string) => ({
             names: ['clean', 'test'],

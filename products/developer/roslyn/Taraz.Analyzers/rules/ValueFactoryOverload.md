@@ -15,7 +15,7 @@ Overloads take a value and its factory, keep one overload.
 
 ## [02]-[REFUSES]
 
-Overload sets take a method type parameter at one position as a value or as a parameterless delegate returning it, never both when each overload holds a delegate over that type parameter.
+Overloads with the same other parameter types expose one generic input as both a value and a parameterless factory.
 
 ## [03]-[MESSAGE]
 

@@ -358,7 +358,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Overload sets take a method type parameter at one position as a value or as a parameterless delegate returning it, never both when each overload holds a delegate over that type parameter.",
+        "Overloads with the same other parameter types expose one generic input as both a value and a parameterless factory.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_renamedType = new(
@@ -389,7 +389,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`default` of an unconstrained type parameter is `null` for references and a real value (`0`, `false`) for structs, so `==`, `Equals`, and `EqualityComparer<T>.Default` tests against it confuse a present zero with absence. Numeric constraints keep zero tests.",
+        "A comparison against a proven `default` value can confuse a valid struct value with absence. Numeric and reference-constrained comparisons retain their contracts.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_funcEquivalentDelegate = new(
@@ -399,7 +399,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Delegates `Func` or `Action` express, with no attribute, `ref`, `out`, `in`, `params`, pointer, optional, or repeated parameter type, no event handler shape, and at most sixteen parameters, add a name the call site does not read.",
+        "A custom delegate adds a name when the target framework's `Func` or `Action` expresses its full signature. Delegate attributes, constraints, repeated parameter types, and event handler contracts keep their declarations.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_mutableState = new(
@@ -459,7 +459,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "A nonpublic static method adds indirection when it only forwards its parameters and each call binds directly to the same target.",
+        "A nonpublic static method adds indirection when it only forwards its parameters to another type and each call binds directly to the same target.",
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 
@@ -602,7 +602,7 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "A seeded `Fold` or `Aggregate` restates `Sum` when the selected sum overload preserves the result type, zero seed, and accumulation. Checked integers, doubles, and decimals qualify when the selector keeps its original arithmetic.",
+        "Seeded `Fold` and `Aggregate` restate `Sum` when its overload preserves the result type, zero seed, and accumulation. Checked integers, doubles, and decimals qualify when the selector keeps its original arithmetic.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_retriedEffect = new(

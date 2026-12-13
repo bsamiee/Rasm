@@ -108,11 +108,7 @@ extension GlobalHotKey {
 
     /// Reserves buffer space for the terminal edge of each admitted press. Repeats may be omitted under backpressure.
     public static func events(
-        for shortcuts: some Sequence<SystemShortcut>,
-        sharing: Sharing = .shared,
-        menu: MenuPolicy = .menusTakePrecedence,
-        repeats: RepeatPolicy = .oncePerPress,
-        capacity: Int = defaultEventCapacity
+        for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, capacity: Int = defaultEventCapacity
     ) throws(KeyboardError) -> Events {
         let owner = StreamOwner(capacity: capacity)
         owner.registrations = try shortcuts.uniqued().map { shortcut throws(KeyboardError) in

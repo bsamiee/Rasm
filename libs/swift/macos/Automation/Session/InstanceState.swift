@@ -5,10 +5,10 @@ internal import Applications
 internal import AsyncAlgorithms
 public import CasePaths
 public import CoreGraphics
-internal import Hosting
 public import Encoding
 public import Foundation
 internal import Host
+internal import Hosting
 public import Processes
 internal import Subprocess
 public import System
@@ -16,7 +16,7 @@ internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public struct Space: Encodable, Hashable, Sendable {
+public struct SpaceSnapshot: Encodable, Hashable, Sendable {
     public let id: UInt64
     public let type: UInt32
     public let shown: Bool
@@ -30,7 +30,8 @@ public struct Space: Encodable, Hashable, Sendable {
 
     public struct Activity: Equatable, Sendable {
         @CasePathable @TaggedEncodable public enum Status: Equatable, Sendable {
-            case launching, responding
+            case launching
+            case responding
             case unresponsive(thread: MainThread.Status)
         }
 
@@ -44,7 +45,19 @@ public struct Space: Encodable, Hashable, Sendable {
     }
 
     public struct Window: Encodable, Equatable, Sendable, CustomStringConvertible {
-        private enum CodingKeys: CodingKey { case number, title, frame, onScreen, minimized, spaces, container, kind, document, prompting, presented }
+        private enum CodingKeys: CodingKey {
+            case number
+            case title
+            case frame
+            case onScreen
+            case minimized
+            case spaces
+            case container
+            case kind
+            case document
+            case prompting
+            case presented
+        }
 
         public let owner: pid_t
         public let number: CGWindowID
@@ -53,7 +66,7 @@ public struct Space: Encodable, Hashable, Sendable {
         public let onScreen: Bool
         public internal(set) var title: String?
         public internal(set) var parent: CGWindowID?
-        public internal(set) var spaces: [Space] = []
+        public internal(set) var spaces: [SpaceSnapshot] = []
         public internal(set) var minimized = false
         public internal(set) var shared = false
         public internal(set) var desktop = false
@@ -86,11 +99,19 @@ public struct Space: Encodable, Hashable, Sendable {
 extension InstanceState {
     // --- [LIFETIME]
 
+    public static let defaultReportBackoff: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1)]
+
     static func lifetime(
         exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable,
-        reportLookup: @escaping @Sendable () -> Result<CrashReport, HostingError>?, clock: some Clock<Duration> & Sendable
+        reportLookup: @escaping @Sendable () -> Result<CrashReport, HostingError>?, clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = defaultReportBackoff
     ) -> some AsyncSequence<Self, Never> & Sendable {
-        let attempts = chain([()].async, [Duration.milliseconds(250), .milliseconds(500), .seconds(1)].async.compactMap { delay in try? await clock.sleep(for: delay) })
+        let delayed = reportBackoff.async.map { delay async -> Bool in
+            switch await Result(catching: { try await clock.sleep(for: delay) }) {
+            case .success: true
+            case .failure: false
+            }
+        }.prefix(while: \.self).map { _ in () }
+        let attempts = chain([()].async, delayed)
         let report = attempts.compactMap { _ in reportLookup() }.prefix(1)
         return merge(exits, terminated.filter(\.self).map { _ in Result<ProcessExit, Errno>.success(.unobserved(nil)) }).prefix(1).flatMap { outcome in
             let (state, exited): (Self, [ProcessExit]) =
@@ -110,7 +131,11 @@ extension InstanceState.Termination: Encodable {
         case unread(failure: AutomationError)
     }
 
-    private enum CodingKeys: CodingKey { case detail, report, reportPending }
+    private enum CodingKeys: CodingKey {
+        case detail
+        case report
+        case reportPending
+    }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
@@ -133,7 +158,13 @@ extension InstanceState.Termination: Encodable {
 }
 
 extension InstanceState.Activity: Encodable {
-    private enum CodingKeys: CodingKey { case status, active, windows, usage, statusItems }
+    private enum CodingKeys: CodingKey {
+        case status
+        case active
+        case windows
+        case usage
+        case statusItems
+    }
 
     public func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) {
@@ -185,8 +216,8 @@ extension InstanceState.Window {
         let placements: [(UInt64, (record: SpaceRecord, display: UUID?))] = connection.managedDisplays().flatMap { display in
             display.spaces.map { record in (record.id, (record: record, display: Optional(display.displayUUID))) }
         }
-        let spaces: [UInt64: Space] = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
-            Space(placed.record, display: placed.display)
+        let spaces: [UInt64: SpaceSnapshot] = Dictionary(placements) { shared, next in (next.record, shared.display == next.display ? next.display : nil) }.mapValues { placed in
+            SpaceSnapshot(placed.record, display: placed.display)
         }
         return records.filter { record in record.level >= 0 && !record.bounds.isEmpty }.map { record in
             let placed = record.spaceIDs.compactMap { id in spaces[id] }
@@ -253,9 +284,8 @@ extension RunningApplication {
         ) throws(AutomationError) {
             (url, identifier) =
                 switch (instance.bundlePathURL, instance.bundleIdentifier) {
-                case let (url?, identifier?): (url, identifier)
-                case (nil, _): throw .init(.absent)
-                case (_, nil): throw .init(.absent)
+                case (let url?, let identifier?): (url, identifier)
+                case (nil, _), (_, nil): throw .init(.absent)
                 }
             self.instance = instance.process
             name = instance.localizedName
@@ -272,7 +302,7 @@ extension RunningApplication {
 
     // --- [LIFETIME]
 
-    func lifetime(clock: some Clock<Duration> & Sendable) -> some AsyncSequence<InstanceState, Never> & Sendable {
+    func lifetime(clock: some Clock<Duration> & Sendable, reportBackoff: [Duration] = InstanceState.defaultReportBackoff) -> some AsyncSequence<InstanceState, Never> & Sendable {
         let (terminated, terminating) = AsyncStream<Bool>.makeStream()
         let workspace = NSWorkspace.shared
         let token = workspace.notificationCenter.addObserver(of: workspace, for: NSWorkspace.DidTerminateApplicationMessage.self) { [pid = process.pid] message in
@@ -285,6 +315,6 @@ extension RunningApplication {
             reportLookup: { [process] in
                 let read = CrashReport.reports(limit: 1) { report in report.isWritten(by: process) }
                 return read.failures.first.map(Result.failure) ?? read.reports.first.map(Result.success)
-            }, clock: clock)
+            }, clock: clock, reportBackoff: reportBackoff)
     }
 }

@@ -4,15 +4,15 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define TEXEL(Component, Scalar, Channels) ((Pixel_format_layout){.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)})
-#define BLOCK(Bytes, Width, Height) ((Pixel_format_layout){.block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .channels = 0})
+#define TEXEL(Component, Scalar, Channels) ((pixel_layout){.block = {sizeof(Scalar) * (Channels), 1, 1}, .component = MTLDataType##Component, .channels = (Channels)})
+#define BLOCK(Bytes, Width, Height) ((pixel_layout){.block = {(Bytes), (Width), (Height)}, .component = MTLDataTypeNone, .channels = 0})
 #define ASTC(Width, Height) \
     case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
     case MTLPixelFormatASTC_##Width##x##Height##_LDR: \
     case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
         return BLOCK(16, Width, Height)
 
-Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
+pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
     const NSUInteger plane = options == MTLBlitOptionNone                                  ? format
                              : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
@@ -168,7 +168,7 @@ Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption opt
         ASTC(12, 10);
         ASTC(12, 12);
     default:
-        return (Pixel_format_layout){0};
+        return (pixel_layout){0};
     }
 }
 
@@ -176,9 +176,9 @@ Pixel_format_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption opt
 #undef BLOCK
 #undef TEXEL
 
-Pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options) { return pixel_format_layout(format, options).block; }
+pixel_block pixel_block_layout(MTLPixelFormat format, MTLBlitOption options) { return pixel_format_layout(format, options).block; }
 
-size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, Pixel_block block) {
+size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block) {
     const size_t buffer_texture_width = 1ULL << 28U;
     const size_t volume_texture_width = 2048;
     const size_t standard_texture_width = 16384;

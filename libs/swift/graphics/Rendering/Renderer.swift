@@ -15,8 +15,9 @@ private struct Dispatch: Sendable {
     let arguments: ReflectedArguments
     let grid: Pass.Grid
     let group: MTLSize
+    let indirectUsage: PassResourceUsage?
 
-    var usages: [PassResourceUsage] { arguments.usages }
+    var usages: [PassResourceUsage] { arguments.usages + [indirectUsage].compactMap(\.self) }
 
     func encode(table: (any MTL4ArgumentTable)?, into scope: inout ComputePassScope) {
         scope.setComputePipelineState(pipeline)
@@ -25,6 +26,7 @@ private struct Dispatch: Sendable {
         switch grid {
         case .threads(let threads, _): scope.dispatchThreads(threads, threadsPerThreadgroup: group)
         case .threadgroups(let groups, _): scope.dispatchThreadgroups(groups, threadsPerThreadgroup: group)
+        case .indirect(let buffer, let offset): scope.encoder.dispatchThreads(indirectBuffer: buffer.gpuAddress + UInt64(offset))
         }
     }
 }
@@ -113,6 +115,7 @@ private enum PreparedPass: Sendable {
     case dispatch(Dispatch)
     case render(Pass.Render, RenderAttachments, [PreparedRenderCommand])
     case copy(source: any MTLTexture, target: any MTLTexture)
+    case copyBuffer(source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int)
     case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
     case spatial(source: any MTLTexture, target: any MTLTexture, scaler: any MTL4FXSpatialScaler)
     case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
@@ -126,6 +129,7 @@ private enum PreparedPass: Sendable {
         case .dispatch(let dispatch): dispatch.name
         case .render(let render, _, _): render.label
         case .copy: "Texture copy"
+        case .copyBuffer: "Buffer copy"
         case .fill: "Buffer fill"
         case .spatial: "MetalFX spatial"
         case .temporal: "MetalFX temporal"
@@ -143,7 +147,7 @@ private enum PreparedPass: Sendable {
 
     var encoding: Encoding {
         switch self {
-        case .dispatch, .copy, .fill: .compute
+        case .dispatch, .copy, .copyBuffer, .fill: .compute
         case .render, .spatial, .temporal, .model, .vector, .vectorRaster, .native: .standalone
         }
     }
@@ -161,6 +165,8 @@ private enum PreparedPass: Sendable {
                 }
             }
         case .copy(let source, let target): try graph.computePass(label: "Texture copy") { scope in scope.copy(from: source, to: target) }
+        case .copyBuffer(let source, let sourceOffset, let target, let targetOffset, let size):
+            try graph.computePass(label: "Buffer copy") { scope in scope.copy(from: source, sourceOffset: sourceOffset, to: target, destinationOffset: targetOffset, size: size) }
         case .fill(let buffer, let range, let value): try graph.computePass(label: "Buffer fill") { scope in scope.fill(buffer: buffer, range: range, value: value) }
         case .spatial(let source, let target, let scaler):
             scaler.colorTexture = source
@@ -371,7 +377,7 @@ public final class Renderer: Sendable {
             switch measurements {
             case let measurements?:
                 graph.measurements = measurements
-                _ = try ordered.enumerated().map { index, pass throws(RenderingError) in
+                try ordered.enumerated().forEach { index, pass throws(RenderingError) in
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2)
                     try pass.encode(into: &graph)
                     graph.writeTimestamp(counterHeap: measurements.heap, index: index * 2 + 1)
@@ -406,7 +412,7 @@ public final class Renderer: Sendable {
         let tables: [(any MTL4ArgumentTable)?] = try passes.map { pass throws(RenderingError) in
             switch pass {
             case .dispatch(let dispatch): try dispatch.arguments.makeTable(in: &graph)
-            case .copy, .fill, .render, .spatial, .temporal, .model, .vector, .vectorRaster, .native: nil
+            case .copy, .copyBuffer, .fill, .render, .spatial, .temporal, .model, .vector, .vectorRaster, .native: nil
             }
         }
         try graph.computePass(label: label ?? passes.first?.label) { scope in
@@ -414,6 +420,8 @@ public final class Renderer: Sendable {
                 switch pass {
                 case .dispatch(let dispatch): scope.encode(accessing: dispatch.usages) { encoder in dispatch.encode(table: table, into: &encoder) }
                 case .copy(let source, let target): scope.copy(from: source, to: target)
+                case .copyBuffer(let source, let sourceOffset, let target, let targetOffset, let size):
+                    scope.copy(from: source, sourceOffset: sourceOffset, to: target, destinationOffset: targetOffset, size: size)
                 case .fill(let buffer, let range, let value): scope.fill(buffer: buffer, range: range, value: value)
                 case .render, .spatial, .temporal, .model, .vector, .vectorRaster, .native: ()
                 }
@@ -460,6 +468,8 @@ public final class Renderer: Sendable {
             }
             return .render(render, attachments, prepared)
         case .copy(let source, let target): return try prepareCopy(source: source, target: target, device: device)
+        case .copyBuffer(let source, let sourceOffset, let target, let targetOffset, let size):
+            return try prepareCopyBuffer(source: source, sourceOffset: sourceOffset, target: target, targetOffset: targetOffset, size: size, device: device)
         case .fill(let buffer, let range, let value): return try prepareFill(buffer: buffer, range: range, value: value, device: device)
         case .spatial(let source, let target, let mode):
             return .spatial(source: source, target: target, scaler: try history.metalFX.spatial(source: source, target: target, mode: mode, device: device))
@@ -474,6 +484,16 @@ public final class Renderer: Sendable {
         case let source where source.device === device && source.canCopy(to: target): .copy(source: source, target: target)
         default: throw .init(.unmet(source.device === device ? .parameters : .sameDevice))
         }
+    }
+
+    private static func prepareCopyBuffer(
+        source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int, device: any MTLDevice
+    ) throws(RenderingError) -> PreparedPass {
+        try RenderingError.require(source.device === device && target.device === device, .sameDevice)
+        try RenderingError.require(
+            size >= 0 && (0...source.length).contains(sourceOffset) && size <= source.length - sourceOffset && (0...target.length).contains(targetOffset) && size <= target.length - targetOffset,
+            .region)
+        return .copyBuffer(source: source, sourceOffset: sourceOffset, target: target, targetOffset: targetOffset, size: size)
     }
 
     private static func prepareFill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8, device: any MTLDevice) throws(RenderingError) -> PreparedPass {
@@ -518,6 +538,8 @@ public final class Renderer: Sendable {
                 }
             return .render(render, attachments, prepared)
         case .copy(let source, let target): return try Self.prepareCopy(source: source, target: target, device: device)
+        case .copyBuffer(let source, let sourceOffset, let target, let targetOffset, let size):
+            return try Self.prepareCopyBuffer(source: source, sourceOffset: sourceOffset, target: target, targetOffset: targetOffset, size: size, device: device)
         case .fill(let buffer, let range, let value): return try Self.prepareFill(buffer: buffer, range: range, value: value, device: device)
         case .spatial(let source, let target, let mode):
             let scaler = try ring.history.metalFX.spatial(source: source, target: target, mode: mode, device: device)
@@ -711,12 +733,25 @@ public final class Renderer: Sendable {
             default: throw .init(.unmet(.requiredInput))
             }
         }
-        let group = try Self.threadgroupSize(for: grid, pipeline: pipeline)
+        let (group, indirectUsage): (MTLSize, PassResourceUsage?) =
+            switch grid {
+            case .indirect(let buffer, let offset):
+                try { () throws(RenderingError) in
+                    try RenderingError.require(buffer.device === device, .sameDevice)
+                    return (
+                        MTLSize(width: 1, height: 1, depth: 1),
+                        try PassResourceUsage(
+                            buffer: buffer, offset: offset, length: MemoryLayout<MTLDispatchThreadsIndirectArguments>.size, access: .read(stages: .dispatch),
+                            alignment: MemoryLayout<MTLDispatchThreadsIndirectArguments>.alignment)
+                    )
+                }()
+            case .threads, .threadgroups: (try Self.threadgroupSize(for: grid, pipeline: pipeline), nil)
+            }
         let memoryLimit = device.maxThreadgroupMemoryLength
         let dynamicMemory = bound.threadgroupMemory.reduce(pipeline.staticThreadgroupMemoryLength) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1
         }
         try RenderingError.require(dynamicMemory <= memoryLimit, .capacity(dynamicMemory, limit: memoryLimit))
-        return .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: grid, group: group))
+        return .dispatch(Dispatch(name: name, pipeline: pipeline, arguments: bound, grid: grid, group: group, indirectUsage: indirectUsage))
     }
 
     private static func reflected(_ bindings: [any MTLBinding]?) throws(RenderingError) -> [any MTLBinding] {
@@ -746,6 +781,7 @@ public final class Renderer: Sendable {
             extent = threads
             group = stated ?? (requiresGroup ? required : MTLSize(width: width, height: height, depth: 1))
         case .threadgroups(let groups, let threads): (extent, group) = (groups, threads)
+        case .indirect: (extent, group) = (MTLSize(width: 1, height: 1, depth: 1), MTLSize(width: 1, height: 1, depth: 1))
         }
         let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)
         return switch group {

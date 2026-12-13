@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from glob import glob, iglob
 from itertools import chain, filterfalse
+import pathlib
 from pathlib import Path
 from re import findall, finditer, Pattern
 
@@ -48,16 +49,16 @@ from ._loops import Collected, descended
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _COPIES = frozenset(map(fullname, (list, tuple)))
-_ITERATORS = frozenset(map(fullname, (iter, aiter)))
+_ITERATORS = frozenset((fullname(iter),))
 _INDEXES = frozenset(map(fullname, (list, tuple, set, frozenset, dict, sorted)))
-_LAZY = frozenset(map(fullname, (filter, map, filterfalse)))
+_LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
 _LENGTH = frozenset((fullname(len),))
 _TRUTH = frozenset((fullname(bool),))
 _FINDALL = frozenset((fullname(findall), f"{fullname(Pattern)}.{Pattern.findall.__name__}", "regex.findall", "regex.Pattern.findall"))
 _FINDITER = frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.finditer.__name__}", "regex.finditer", "regex.Pattern.finditer"))
-_PATH_GLOB = fullname(Path.glob)
+_PATH_GLOB = f"{pathlib.__name__}.{Path.glob.__qualname__}"
 _LITERAL_PATTERNS = frozenset((_PATH_GLOB, fullname(glob), fullname(iglob)))
-_LISTINGS = _LITERAL_PATTERNS | frozenset((fullname(Path.rglob), fullname(Path.iterdir), "os.listdir", "os.scandir"))
+_LISTINGS = _LITERAL_PATTERNS | frozenset((f"{pathlib.__name__}.{Path.rglob.__qualname__}", f"{pathlib.__name__}.{Path.iterdir.__qualname__}", "os.listdir", "os.scandir"))
 _WILDCARDS = frozenset("*?[")
 _ZERO = frozenset((">", "!=", "==", "<="))
 _ONE = frozenset((">=", "<"))
@@ -74,7 +75,8 @@ class ErrorCollectedSearch(RasmError):
     ```
     present = bool(re.findall(pattern, text))
     entry = next(folder.glob("*.log"))
-    if [row for row in rows if row.failed]: ...
+    if [row for row in rows if row.failed]:
+        ...
     ```
 
     Good:
@@ -82,7 +84,8 @@ class ErrorCollectedSearch(RasmError):
     ```
     present = re.search(pattern, text) is not None
     entry = folder / log_name
-    if any(row.failed for row in rows): ...
+    if any(row.failed for row in rows):
+        ...
     ```
     """
 
@@ -156,7 +159,9 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case CallExpr(args=args, arg_names=names, callee=callee) if (owner := called(callee)) in _LISTINGS:
                 literal = next((arg for name, arg in zip(names, args) if name in {None, "pattern", "pathname"}), None)
                 singleton = (
-                    owner in _LITERAL_PATTERNS and isinstance(literal, StrExpr | BytesExpr) and _WILDCARDS.isdisjoint(literal.value)
+                    owner in _LITERAL_PATTERNS
+                    and isinstance(literal, StrExpr | BytesExpr)
+                    and _WILDCARDS.isdisjoint(literal.value)
                     and (owner != _PATH_GLOB or all(isinstance(arg, NameExpr) and arg.fullname == "builtins.True" for name, arg in zip(names, args) if name == "case_sensitive"))
                 )
                 return None if singleton else expression
@@ -174,8 +179,10 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def built(expression: Expression) -> bool:
         """Whether an expression builds a collection in full: a comprehension, or a collection or sorted list of a generator or a lazy `filter` or `map`."""
         part = calling(expression, _INDEXES)
-        return isinstance(expression, ListComprehension | SetComprehension | DictionaryComprehension) or isinstance(part, GeneratorExpr) or (
-            isinstance(part, CallExpr) and isinstance(part.callee, RefExpr) and part.callee.fullname in _LAZY
+        return (
+            isinstance(expression, ListComprehension | SetComprehension | DictionaryComprehension)
+            or isinstance(part, GeneratorExpr)
+            or (isinstance(part, CallExpr) and isinstance(part.callee, RefExpr) and part.callee.fullname in _LAZY)
         )
 
     def counted(expression: Expression) -> bool:
@@ -188,10 +195,10 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def population(found: Node) -> Expression | None:
         """A nonnegative count compared with zero or one to decide whether it is empty."""
         match found:
-            case ComparisonExpr(operators=[operator], operands=[source, IntExpr(value=value)]) if value == 0 and operator in _ZERO or value == 1 and operator in _ONE:
+            case ComparisonExpr(operators=[operator], operands=[source, IntExpr(value=value)]) if (value == 0 and operator in _ZERO) or (value == 1 and operator in _ONE):
                 return source
-            case ComparisonExpr(operators=[operator], operands=[IntExpr(value=value), source]) if (
-                value == 0 and _REVERSE.get(operator, operator) in _ZERO or value == 1 and _REVERSE.get(operator, operator) in _ONE
+            case ComparisonExpr(operators=[operator], operands=[IntExpr(value=value), source]) if (value == 0 and _REVERSE.get(operator, operator) in _ZERO) or (
+                value == 1 and _REVERSE.get(operator, operator) in _ONE
             ):
                 return source
             case _:
@@ -230,6 +237,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 if isinstance(found, GeneratorExpr | DictionaryComprehension)
                 else ()
             )
+            if part is not None
         )
     )
 
@@ -285,7 +293,9 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             for found, case in dict.fromkeys(chain.from_iterable(map(regexes, nodes)))
         ),
         *(
-            ErrorCollectedSearch.from_node(found, f"Path taken from `{spelled(node, search)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`")
+            ErrorCollectedSearch.from_node(
+                found, f"Path taken from `{spelled(node, search)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`"
+            )
             for found, search in dict.fromkeys(chain.from_iterable(map(listings, nodes)))
         ),
         *(

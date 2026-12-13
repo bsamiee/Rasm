@@ -163,7 +163,10 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
              from observed in ControlFlow.Trace<(ControlFlow.Value Value, IOperation Read), (ControlFlow.Value Value, IOperation Read)>(
                  [(ControlFlow.At(argument.Value), decoder)], current => current.Value.Operation switch {
                      IInvocationOperation { Instance: { } source } call when Among(call.TargetMethod, copies) => ([(current.Value.With(source), call)], []),
-                     _ => (flow.Sources(current.Value, token).Where(static source => source.HasValue).Select(source => (source.Value, current.Read)), [current]),
+                     _ => flow.Sources(current.Value, token) switch {
+                         var sources => (sources.Where(static source => source.HasValue).Select(source => (source.Value, current.Read)),
+                             sources.Any(static source => !source.HasValue) ? [current] : []),
+                     },
                  }, depthFirst: false, token)
              from encoded in observed.Value.Operation switch {
                  IInvocationOperation call when Among(call.TargetMethod, encoders) => [call],

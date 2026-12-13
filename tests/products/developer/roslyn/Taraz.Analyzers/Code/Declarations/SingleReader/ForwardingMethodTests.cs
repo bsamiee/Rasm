@@ -40,6 +40,7 @@ public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderA
             internal static int Direct(int seed) => Forward.Shift(seed) + Forward.Shift(seed + 1);
             internal static int Generic(int seed) => Forward.Identity(seed) + Forward.Identity<int>(seed);
             internal static int Overloaded() => Forward.Widen("a") + Forward.Widen("b");
+            internal static int CallsTarget(object value) => Source.Choose(value);
             internal static int Named(int seed) => Forward.Rename(argument: seed) + Forward.Rename(seed);
             internal static int Defaults() => Forward.WithDefault() + Forward.WithDefault(0);
             internal static (Func<int, int>, int) Bind() => (Forward.AsGroup, Forward.AsGroup(1));

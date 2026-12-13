@@ -160,7 +160,11 @@ def _operands(node: Node, /) -> tuple[tuple[Expression, Type], ...]:
                     for made in (
                         *((type_object_type(resolved),) if isinstance(resolved, TypeInfo) else ()),
                         *((get_proper_type(resolved),) if isinstance(resolved, Type) else ()),
-                        *((get_proper_type(callee.node.type),) if isinstance(callee, RefExpr) and isinstance(callee.node, OverloadedFuncDef | Decorator) and isinstance(callee.node.type, Type) else ()),
+                        *(
+                            (get_proper_type(callee.node.type),)
+                            if isinstance(callee, RefExpr) and isinstance(callee.node, OverloadedFuncDef | Decorator) and isinstance(callee.node.type, Type)
+                            else ()
+                        ),
                     )
                     if isinstance(made, FunctionLike)
                 ),

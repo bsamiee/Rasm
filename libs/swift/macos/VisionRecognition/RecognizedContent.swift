@@ -18,12 +18,8 @@ struct RecognitionGeometry: Sendable {
     let region: NormalizedRect
 
     func quad(_ box: some QuadrilateralProviding) -> RecognitionQuad? {
-        let points = [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight].map {
-            $0.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft)
-        }
-        return points.allSatisfy { $0.x.isFinite && $0.y.isFinite }
-            ? RecognitionQuad(upperLeft: points[0], upperRight: points[1], lowerLeft: points[2], lowerRight: points[3])
-            : nil
+        let points = [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight].map { corner in corner.toImageCoordinates(from: region, imageSize: size, origin: .upperLeft) }
+        return points.allSatisfy { $0.x.isFinite && $0.y.isFinite } ? RecognitionQuad(upperLeft: points[0], upperRight: points[1], lowerLeft: points[2], lowerRight: points[3]) : nil
     }
 
     func bounds(_ region: NormalizedRegion) -> CGRect? {
@@ -38,9 +34,7 @@ public struct RecognizedLine: Encodable, Sendable {
         public let quad: RecognitionQuad?
         public let confidence: Float?
 
-        init(_ observation: RecognizedTextObservation, geometry: RecognitionGeometry) {
-            self.init(text: observation.transcript, quad: geometry.quad(observation), confidence: observation.confidence)
-        }
+        init(_ observation: RecognizedTextObservation, geometry: RecognitionGeometry) { self.init(text: observation.transcript, quad: geometry.quad(observation), confidence: observation.confidence) }
 
         init(text: String, quad: RecognitionQuad?, confidence: Float) {
             self.text = text
@@ -87,11 +81,7 @@ public struct RecognizedLine: Encodable, Sendable {
             case (false, _): words
             case (true, let candidate?):
                 Self.tokenRanges(in: candidate.string).map { range in
-                    Word(
-                        text: String(candidate.string[range]),
-                        quad: candidate.boundingBox(for: range).flatMap { geometry.quad($0) },
-                        confidence: score
-                    )
+                    Word(text: String(candidate.string[range]), quad: candidate.boundingBox(for: range).flatMap { geometry.quad($0) }, confidence: score)
                 }
             case (true, nil): []
             }
@@ -105,9 +95,7 @@ public struct RecognizedLine: Encodable, Sendable {
         tokenizer.string = text
         let native = tokenizer.tokens(for: text.startIndex..<text.endIndex)
         let gaps = zip([text.startIndex] + native.map(\.upperBound), native.map(\.lowerBound) + [text.endIndex])
-        let uncovered = gaps.flatMap { lower, upper in
-            text[lower..<upper].split(whereSeparator: \.isWhitespace).map { $0.startIndex..<$0.endIndex }
-        }
+        let uncovered = gaps.flatMap { lower, upper in text[lower..<upper].split(whereSeparator: \.isWhitespace).map { $0.startIndex..<$0.endIndex } }
         return (native + uncovered).sorted { lhs, rhs in lhs.lowerBound < rhs.lowerBound }
     }
 }
@@ -187,26 +175,15 @@ public struct RecognizedDocument: Encodable, Sendable {
                     bounds: geometry.bounds(list.boundingRegion),
                     items: list.items.map { item in
                         List.Item(
-                            marker: item.markerString,
-                            markerType: item.markerType.map { String(describing: $0) },
-                            transcript: item.itemString,
-                            content: Self(item.content, geometry: geometry, read: read)
-                        )
-                    }
-                )
+                            marker: item.markerString, markerType: item.markerType.map { String(describing: $0) }, transcript: item.itemString,
+                            content: Self(item.content, geometry: geometry, read: read))
+                    })
             }
             tables = document.tables.map { table in
                 let cells = OrderedSet(table.rows.joined())
                 return Table(
                     bounds: geometry.bounds(table.boundingRegion),
-                    cells: cells.map {
-                        Table.Cell(
-                            rows: $0.rowRange,
-                            columns: $0.columnRange,
-                            content: Self($0.content, geometry: geometry, read: read)
-                        )
-                    }
-                )
+                    cells: cells.map { cell in Table.Cell(rows: cell.rowRange, columns: cell.columnRange, content: Self(cell.content, geometry: geometry, read: read)) })
             }
         }
     }

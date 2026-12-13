@@ -46,16 +46,13 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
         public let permission: Permission
         public let access: Access
 
-        public init(permission: Permission, access: Access) {
-            (self.permission, self.access) = (permission, access)
-        }
+        public init(permission: Permission, access: Access) { (self.permission, self.access) = (permission, access) }
 
         public var recoverySuggestion: String {
             switch access {
             case .denied(let responsible), .notDetermined(let responsible):
                 "Enable \(permission.rawValue) permission for \(responsible ?? "this app") in System Settings (\(permission.settingsURL.absoluteString))."
-            case .restricted:
-                "\(permission.rawValue) permission is restricted by policy; inspect System Settings (\(permission.settingsURL.absoluteString))."
+            case .restricted: "\(permission.rawValue) permission is restricted by policy; inspect System Settings (\(permission.settingsURL.absoluteString))."
             }
         }
     }
@@ -84,11 +81,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private static let hid: [IOHIDAccessType: Status] = [kIOHIDAccessTypeGranted: .granted, kIOHIDAccessTypeDenied: .denied]
 
-    private static let automation: [OSStatus: Status] = [
-        noErr: .granted,
-        OSStatus(errAEEventNotPermitted): .denied,
-        OSStatus(errAEEventWouldRequireUserConsent): .notDetermined,
-    ]
+    private static let automation: [OSStatus: Status] = [noErr: .granted, OSStatus(errAEEventNotPermitted): .denied, OSStatus(errAEEventWouldRequireUserConsent): .notDetermined]
 
     private var traits: (service: TCCServiceIdentifier, anchor: String, check: (() -> Status?)?, request: (() async -> Bool)?) {
         switch self {
@@ -110,8 +103,7 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
                     case .default: nil
                     @unknown default: nil
                     }
-                },
-                nil
+                }, nil
             )
         case .developerTool: (.developerTool, "Privacy_DevTools", nil, nil)
         case .fullDiskAccess: (.systemPolicyAllFiles, "Privacy_AllFiles", nil, nil)
@@ -143,21 +135,15 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
 
-    public var settingsURL: URL {
-        URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app")
-    }
+    public var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
 
-    public var isRestricted: Bool {
-        traits.service.name.map { key in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(key) } else { false } } ?? false
-    }
+    public var isRestricted: Bool { traits.service.name.map { key in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(key) } else { false } } ?? false }
 
     public func status(for process: audit_token_t? = nil) -> Status {
         let access: Status =
             switch process {
             case let token?:
-                traits.service.name.flatMap { key in
-                    if #_hasSymbol(TCCAccessPreflightWithAuditToken) { Status(TCCAccessPreflightWithAuditToken(key, token, nil)) } else { nil }
-                } ?? .notDetermined
+                traits.service.name.flatMap { key in if #_hasSymbol(TCCAccessPreflightWithAuditToken) { Status(TCCAccessPreflightWithAuditToken(key, token, nil)) } else { nil } } ?? .notDetermined
             case nil: traits.check?() ?? preflight
             }
         return restricting(access)
@@ -166,22 +152,15 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
     public static func accessibilityStatus(for bundleIdentifier: String? = nil, prompt: Bool = false) -> Status {
         let promptKey = unsafe kAXTrustedCheckOptionPrompt.takeUnretainedValue()
         let options: [CFString: Any] =
-            if #available(macOS 27.3, *) {
-                [promptKey: prompt, kAXTrustedCheckOptionTargetBundleIdentifier: bundleIdentifier as CFString? ?? kAXTrustedCheckTargetAllApplications]
-            } else {
+            if #available(macOS 27.3, *) { [promptKey: prompt, kAXTrustedCheckOptionTargetBundleIdentifier: bundleIdentifier as CFString? ?? kAXTrustedCheckTargetAllApplications] } else {
                 [promptKey: prompt]
             }
         return AXIsProcessTrustedWithOptions(options as CFDictionary) ? .granted : accessibility.restricting(accessibility.preflight)
     }
 
     public static func appleEventsStatus(
-        of target: NSAppleEventDescriptor,
-        eventClass: AEEventClass = AEEventClass(typeWildCard),
-        eventID: AEEventID = AEEventID(typeWildCard),
-        prompt: Bool = false
-    ) -> Status {
-        appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight)
-    }
+        of target: NSAppleEventDescriptor, eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompt: Bool = false
+    ) -> Status { appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight) }
 
     public var missing: PrivacyError? { missing(for: status()) }
 
@@ -241,8 +220,6 @@ public enum Permission: String, CaseIterable, Hashable, Sendable {
             }
         }
         let wakes = try PrivacyError.catching(as: PrivacyError.Reason.host) { () throws(HostError) in try DarwinNotification.observe(names) }
-        return chain([()].async, wakes)
-            .map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }
-            .removeDuplicates()
+        return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 }

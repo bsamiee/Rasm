@@ -321,8 +321,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     _ => left == right,
                 })
             })
-                .all(core::convert::identity)
-                .then_some(shared)
+            .all(core::convert::identity)
+            .then_some(shared)
         }
 
         fn unified_field<'tcx>(unifier: &mut ShapeUnifier<'tcx>, (left_field, left_ty): (&ty::FieldDef, Ty<'tcx>), (right_field, right_ty): (&ty::FieldDef, Ty<'tcx>)) -> bool {
@@ -398,14 +398,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 Some((variant.def_id.as_local()?, variant.name, path(tcx, record.item)?, held))
             });
             for (variant, variant_name, record_name, record_type) in held {
-                emit(
-                    cx,
-                    DUPLICATE_TYPE,
-                    tcx.local_def_id_to_hir_id(variant),
-                    tcx.def_span(variant),
-                    format!("variant `{variant_name}` repeats the fields of `{record_name}`"),
-                    |diag| _ = diag.help(format!("declare `{variant_name}({record_type})`")),
-                );
+                emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(variant), tcx.def_span(variant), format!("variant `{variant_name}` repeats the fields of `{record_name}`"), |diag| {
+                    _ = diag.help(format!("declare `{variant_name}({record_type})`"))
+                });
             }
             let alike = |left: &Case<'tcx>, right: &Case<'tcx>| {
                 left.variant.ctor_kind() == right.variant.ctor_kind()
@@ -431,14 +426,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let every = matches!(&shape.cases, [first, rest @ ..]
                 if !rest.is_empty() && (first.variant.ctor_kind() != Some(CtorKind::Fn) && !first.fields.is_empty() || first.fields.len() > 1) && rest.iter().all(|case| alike(case, first)));
             if every {
-                emit(
-                    cx,
-                    DUPLICATE_TYPE,
-                    tcx.local_def_id_to_hir_id(item),
-                    tcx.def_span(item),
-                    format!("every variant of `{}` repeats the same fields", tcx.item_name(item)),
-                    |diag| _ = diag.help(format!("declare `{}` as one struct of the shared fields holding what its variants differ by as a field", tcx.item_name(item))),
-                );
+                emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("every variant of `{}` repeats the same fields", tcx.item_name(item)), |diag| {
+                    _ = diag.help(format!("declare `{}` as one struct of the shared fields holding what its variants differ by as a field", tcx.item_name(item)))
+                });
             }
             if !every
                 && tcx.get_diagnostic_item(sym::Error).is_some_and(|error| tcx.non_blanket_impls_for_ty(error, tcx.type_of(item).instantiate_identity().skip_normalization()).next().is_some())
@@ -451,14 +441,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 && let Some(listed) = listify(&group, |variant| format!("`{}`", variant.name))
             {
                 let repeated = group.iter().map(|variant| tcx.def_span(variant.def_id)).collect::<Vec<_>>();
-                emit(
-                    cx,
-                    DUPLICATE_TYPE,
-                    tcx.local_def_id_to_hir_id(item),
-                    tcx.def_span(item),
-                    format!("error variants {listed} of `{}` repeat the same fields", tcx.item_name(item)),
-                    |diag| _ = diag.span_note(repeated, "repeated here").help(format!("replace {listed} with one variant of the shared fields holding what they differ by as a field")),
-                );
+                emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("error variants {listed} of `{}` repeat the same fields", tcx.item_name(item)), |diag| {
+                    _ = diag.span_note(repeated, "repeated here").help(format!("replace {listed} with one variant of the shared fields holding what they differ by as a field"))
+                });
             }
         }
 

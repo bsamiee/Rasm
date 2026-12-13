@@ -24,9 +24,7 @@ const noCatchAllBeforeUnionMember = Rule.make(import.meta.url, {
                 const known = Scopes.value(sourceCode, mode);
                 const anyOf = options === undefined || mode === null || (known !== undefined && (known.value === undefined || known.value === 'anyOf')) || Scopes.isGlobal(sourceCode, options, 'undefined');
                 const last = listed?.type === 'ArrayExpression' && anyOf ? listed.elements.findLastIndex((node) => node !== null && node.type !== 'SpreadElement' && !Members.is(sourceCode, Scopes.origin(sourceCode, node), UNREACHABLE)) : -1;
-                return listed?.type === 'ArrayExpression' && last > 0
-                    ? listed.elements.slice(0, last).flatMap((node) => (node !== null && Members.is(sourceCode, Scopes.origin(sourceCode, node), CATCH_ALLS) ? [{ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) } }] : []))
-                    : [];
+                return listed?.type === 'ArrayExpression' && last > 0 ? listed.elements.slice(0, last).flatMap((node) => (node !== null && Members.is(sourceCode, Scopes.origin(sourceCode, node), CATCH_ALLS) ? [{ node, messageId: 'shadowed', data: { name: sourceCode.getText(node) } }] : [])) : [];
             }),
     },
 });

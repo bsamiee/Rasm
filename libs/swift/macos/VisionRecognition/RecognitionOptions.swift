@@ -39,17 +39,11 @@ public struct RecognitionRegion: Decodable, Equatable, Sendable {
     public let width: Double
     public let height: Double
 
-    public var isValidUnitSquare: Bool {
-        x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1
-    }
+    public var isValidUnitSquare: Bool { x >= 0 && y >= 0 && width > 0 && height > 0 && x + width <= 1 && y + height <= 1 }
 
-    public var normalizedRect: NormalizedRect {
-        NormalizedRect(x: x, y: 1 - y - height, width: width, height: height)
-    }
+    public var normalizedRect: NormalizedRect { NormalizedRect(x: x, y: 1 - y - height, width: width, height: height) }
 
-    public init(x: Double, y: Double, width: Double, height: Double) {
-        (self.x, self.y, self.width, self.height) = (x, y, width, height)
-    }
+    public init(x: Double, y: Double, width: Double, height: Double) { (self.x, self.y, self.width, self.height) = (x, y, width, height) }
 }
 
 public struct RecognitionOptions<Parameters: Sendable>: Sendable {
@@ -62,13 +56,8 @@ public struct RecognitionOptions<Parameters: Sendable>: Sendable {
     public let parameters: Parameters
 
     public init(
-        languages: [Locale.Language] = [],
-        words: [String] = [],
-        automaticallyDetectsLanguage: Bool? = nil,
-        usesLanguageCorrection: Bool? = nil,
-        regionOfInterest: NormalizedRect? = nil,
-        orientation: CGImagePropertyOrientation? = nil,
-        parameters: Parameters
+        parameters: Parameters, languages: [Locale.Language] = [], words: [String] = [], automaticallyDetectsLanguage: Bool? = nil, usesLanguageCorrection: Bool? = nil,
+        regionOfInterest: NormalizedRect? = nil, orientation: CGImagePropertyOrientation? = nil
     ) {
         self.languages = languages
         self.words = words
@@ -157,9 +146,7 @@ public struct TextRecognitionParameters: Decodable, Equatable, Sendable {
     public let level: TextRecognitionLevel
     public let minimumTextHeightFraction: Float?
 
-    public init(level: TextRecognitionLevel = .accurate, minimumTextHeightFraction: Float? = nil) {
-        (self.level, self.minimumTextHeightFraction) = (level, minimumTextHeightFraction)
-    }
+    public init(level: TextRecognitionLevel = .accurate, minimumTextHeightFraction: Float? = nil) { (self.level, self.minimumTextHeightFraction) = (level, minimumTextHeightFraction) }
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }

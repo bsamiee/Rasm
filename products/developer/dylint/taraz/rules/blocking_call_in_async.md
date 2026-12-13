@@ -6,6 +6,8 @@ Reports blocking `std`, `fs_err`, `futures`, and `tokio` calls inside an async b
 
 Blocking calls stall the runtime worker polling the future, and every task scheduled on that worker waits with it.
 
+`Read`, `Write`, and generic I/O functions use their input types to distinguish operating system handles from in-memory buffers.
+
 ## [02]-[REWRITE]
 
 ```rust

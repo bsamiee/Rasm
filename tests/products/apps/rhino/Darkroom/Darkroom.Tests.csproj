@@ -6,10 +6,13 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Platform References">
+        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
         <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
+
+    <Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 

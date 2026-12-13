@@ -1,8 +1,8 @@
 """Findings of the Rasm rules a test module names over its case table, from one refurb build per module and Python version, against the `# expect:` markers each case source carries."""
 
 from contextlib import chdir
-from functools import reduce
 from dataclasses import replace
+from functools import reduce
 from io import StringIO
 import re
 import sys

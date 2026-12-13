@@ -2,14 +2,15 @@ internal import Algorithms
 internal import Applications
 internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
+internal import Desktop
 internal import Encoding
 internal import Foundation
-internal import Rendering
 @unsafe @preconcurrency internal import Metal
-internal import WindowServer
+internal import Privacy
 internal import Processes
+internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
-internal import Desktop
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -23,7 +24,9 @@ struct CapturePlan: Sendable {
 
     // --- [PROPERTIES]
 
-    static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in try? ImagingQueue(device: device, pressurePolicy: .automatic) }
+    static let imagingQueue: ImagingQueue? = MTLCreateSystemDefaultDevice().flatMap { device in
+        Result { () throws(RenderingError) in try ImagingQueue(device: device, pressurePolicy: .automatic) }[case: \.success]
+    }
     static let imageContext = imagingQueue?.ciContext ?? CIContext(options: [.cacheIntermediates: false])
 
     let content: Content

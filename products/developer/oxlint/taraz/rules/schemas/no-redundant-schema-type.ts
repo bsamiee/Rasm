@@ -20,7 +20,10 @@ const isStep = (sourceCode: SourceCode, node: ESTree.Node): boolean => node.type
 const plainStruct = (sourceCode: SourceCode, node: ESTree.Node | null | undefined): boolean => {
     const call = node?.type === 'CallExpression' ? node : undefined;
     const [subject, ...rest] = Pipes.steps(sourceCode, call);
-    const inner = subject !== undefined && rest.every((step) => isStep(sourceCode, step)) ? subject : call === undefined ? undefined : (Pipes.method(sourceCode, call, CHAINED)?.subject ?? (isStep(sourceCode, call) ? call.arguments[0] : undefined));
+    const piped = subject !== undefined && rest.every((step) => isStep(sourceCode, step)) ? subject : undefined;
+    const chained = call === undefined ? undefined : Pipes.method(sourceCode, call, CHAINED)?.subject;
+    const applied = call !== undefined && isStep(sourceCode, call) ? call.arguments[0] : undefined;
+    const inner = piped ?? chained ?? applied;
     return call !== undefined && (Members.is(sourceCode, call.callee, STRUCTS) ? !Members.uses(sourceCode, RECURSIVE).some((child) => Nodes.contains(call, child)) : plainStruct(sourceCode, inner));
 };
 
@@ -39,11 +42,10 @@ const noRedundantSchemaType = Rule.make(import.meta.url, {
             const schema = query?.type === 'TSQualifiedName' && query.right.name === 'Type' ? query.left : undefined;
             const owner = schema?.type === 'TSQualifiedName' ? schema.left : schema;
             const declaration = owner?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, owner))?.node : undefined;
-            const field =
-                schema?.type === 'TSQualifiedName' && Nodes.isClass(declaration)
-                    ? declaration.body.body.find((member) => member.type === 'PropertyDefinition' && member.static && Nodes.key(member) === schema.right.name)
-                    : undefined;
-            const value = field?.type === 'PropertyDefinition' && field.typeAnnotation === null ? field.value : schema?.type === 'Identifier' && declaration?.type === 'VariableDeclarator' ? declaration.init : undefined;
+            const field = schema?.type === 'TSQualifiedName' && Nodes.isClass(declaration) ? declaration.body.body.find((member) => member.type === 'PropertyDefinition' && member.static && Nodes.key(member) === schema.right.name) : undefined;
+            const property = field?.type === 'PropertyDefinition' && field.typeAnnotation === null ? field.value : undefined;
+            const initializer = schema?.type === 'Identifier' && declaration?.type === 'VariableDeclarator' ? declaration.init : undefined;
+            const value = property ?? initializer;
             const reads = node.parent.type === 'ExportNamedDeclaration' || node.declare || node.typeParameters !== null ? undefined : Scopes.reads(sourceCode.getDeclaredVariables(node)[0]);
             const local = reads !== undefined && !reads.some(({ parent }) => parent?.type === 'ExportSpecifier') && reads.filter((read) => !Nodes.contains(node, read) && read.parent?.type !== 'TSTypeQuery').length < 2;
             return schema !== undefined && local && plainStruct(sourceCode, value) ? [{ node: node.typeAnnotation, messageId: 'paired', data: { name: sourceCode.getText(schema) } }] : [];

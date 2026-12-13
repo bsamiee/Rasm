@@ -146,17 +146,19 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
                                                }()
                                                                                            : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
                                            });
-    if (!warmed) {
-        const auto failure =
-            pending_ ? drain()
-                           .transform_error([&warmed](const std::string& error) { return std::format("{} (waiting for the pending GPU commit also failed with {})", warmed.error(), error); })
-                           .error_or(warmed.error())
-                     : warmed.error();
-        state.SkipWithError(failure);
-        return;
-    }
-    measure_gpu(state, submit);
-    const auto matched = drain().and_then([this](std::size_t frame) { return digest_of(harness_, output_).transform([&](std::uint64_t value) { return value == expected_[frame]; }); });
+    const auto matched = warmed
+                             .transform_error([this](const std::string& failure) {
+                                 return pending_
+                                            ? drain()
+                                                  .transform_error([&](const std::string& error) { return std::format("{} (waiting for the pending GPU commit also failed with {})", failure, error); })
+                                                  .error_or(failure)
+                                            : failure;
+                             })
+                             .and_then([&](double) {
+                                 measure_gpu(state, submit);
+                                 return drain();
+                             })
+                             .and_then([this](std::size_t frame) { return digest_of(harness_, output_).transform([&](std::uint64_t value) { return value == expected_[frame]; }); });
     verify_oracle(state, matched.value_or(false), matched ? std::string_view{"GPU output differs from the digest its frame produced before warmup"} : std::string_view{matched.error()});
 }
 

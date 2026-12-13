@@ -3,7 +3,7 @@
 import collections
 from collections.abc import Iterable
 from functools import partial
-from itertools import chain
+from itertools import chain, starmap
 import weakref
 
 from mypy.nodes import (
@@ -112,12 +112,12 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     functions = tuple(found for found in nodes if isinstance(found, FuncDef))
     classes = tuple(found for found in nodes if isinstance(found, ClassDef))
     local = frozenset(chain.from_iterable(Collected(function.body, (AssignmentStmt, Decorator)).nodes for function in functions))
-    nested = frozenset(chain.from_iterable(Collected(inner.defs, (AssignmentStmt, Decorator)).nodes for definition in classes for inner in Collected(definition.defs, (ClassDef,)).nodes))
-    declared = tuple(
-        chain.from_iterable(
-            (*function.type.arg_types, function.type.ret_type) if isinstance(function.type, CallableType) else () for function in functions
-        )
-    ) + tuple(found.type for found in nodes if isinstance(found, AssignmentStmt) and found.type is not None)
+    nested = frozenset(
+        item for definition in classes for inner in Collected(definition.defs, (ClassDef,)).nodes if isinstance(inner, ClassDef) for item in Collected(inner.defs, (AssignmentStmt, Decorator)).nodes
+    )
+    declared = tuple(chain.from_iterable((*function.type.arg_types, function.type.ret_type) if isinstance(function.type, CallableType) else () for function in functions)) + tuple(
+        found.type for found in nodes if isinstance(found, AssignmentStmt) and found.type is not None
+    )
 
     def parts(declaration: Type) -> tuple[Type, ...]:
         """Types a declared type holds, an alias left unexpanded as it may name itself."""
@@ -170,9 +170,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
         return isinstance(value, CallExpr) and info is not None and info.has_base(_PARTIAL)
 
     owners = frozenset(
-        function.arguments[0].variable
-        for function in functions
-        if function.arguments and function.info is not FUNC_NO_INFO and (function.is_class or function.name == "__init_subclass__")
+        function.arguments[0].variable for function in functions if function.arguments and function.info is not FUNC_NO_INFO and (function.is_class or function.name == "__init_subclass__")
     )
 
     def owner(target: Expression) -> bool:
@@ -214,7 +212,9 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
         def named(statement: Node) -> tuple[Expression, ...]:
             match statement:
-                case AssignmentStmt(unanalyzed_type=Type()) if record and not any(isinstance(target, NameExpr) and isinstance(target.node, Var) and target.node.is_classvar for target in statement.lvalues):
+                case AssignmentStmt(unanalyzed_type=Type()) if record and not any(
+                    isinstance(target, NameExpr) and isinstance(target.node, Var) and target.node.is_classvar for target in statement.lvalues
+                ):
                     return ()
                 case AssignmentStmt(lvalues=targets) if all(isinstance(target, NameExpr | TupleExpr | ListExpr) for target in targets):
                     return bindings(statement)
@@ -223,9 +223,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 case _:
                     return ()
 
-        return tuple(
-            chain.from_iterable(named(found) for found in Collected(definition.defs, (AssignmentStmt, Decorator)).nodes if found not in local and found not in nested)
-        )
+        return tuple(chain.from_iterable(named(found) for found in Collected(definition.defs, (AssignmentStmt, Decorator)).nodes if found not in local and found not in nested))
 
     def outside(found: Node) -> tuple[Expression, ...]:
         """Partial values bound onto a class outside its body: an attribute assignment, `setattr`, or the namespace of a `type` call."""
@@ -244,9 +242,11 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 return ()
 
     errors.extend((
-        *(ErrorStateBinding.from_node(found, message) for found, message in chain.from_iterable(map(cells, node.defs))),
+        *starmap(ErrorStateBinding.from_node, chain.from_iterable(map(cells, node.defs))),
         *(
-            ErrorStateBinding.from_node(found, f"`{spelled(node, target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes")
+            ErrorStateBinding.from_node(
+                found, f"`{spelled(node, target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes"
+            )
             for found, target in chain.from_iterable(map(sentinels, nodes))
         ),
         *(

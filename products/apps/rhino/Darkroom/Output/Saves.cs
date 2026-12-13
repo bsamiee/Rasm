@@ -139,16 +139,6 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
     public static IO<PixelExtent> Extent(RhinoDoc doc)
         => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true) switch { var size => PixelExtent.Validated(size.Width, size.Height) });
 
-    // --- [WRITES]
-
-    public IO<Seq<(OutputName Name, OutputPath Path)>> Saved(RhinoDoc doc, TimeProvider clock)
-        => from capture in OutputCapture.Read(doc)
-        let named = capture.Names([])
-        from placed in Destinations.Resolve(doc, capture.Folder, capture.Stem, capture.Overwrite, OutputConvention.Default, named.Map(static held => held.Name))
-        from metadata in Metadata(doc, clock)
-        from written in named.Zip(placed).TraverseM(pair => pair.First.Target.FileFormat.Write(doc, this, pair.First.Target, metadata, pair.Second.Path, capture.Overwrite)).As()
-        select placed;
-
     public static IO<FileMetadata> Metadata(RhinoDoc doc, TimeProvider clock)
         => from density in RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi))
         from created in IO.lift(() => clock.ToZonedClock().GetCurrentZonedDateTime().ToDateTimeOffset())

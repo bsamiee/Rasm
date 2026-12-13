@@ -27,11 +27,7 @@ impl Pass {
                 paths(tcx, PathNS::Value, &[text]).into_iter().filter_map(move |used| Some((used, *alternatives.iter().find(|method| method.krate == used.krate)?)))
             })
             .collect();
-        Self {
-            serializers,
-            bytes: paths(tcx, PathNS::Value, &["alloc::string::String::into_bytes"]),
-            mapping: paths(tcx, PathNS::Value, &["core::result::Result::map"]),
-        }
+        Self { serializers, bytes: paths(tcx, PathNS::Value, &["alloc::string::String::into_bytes"]), mapping: paths(tcx, PathNS::Value, &["core::result::Result::map"]) }
     }
 }
 
@@ -39,20 +35,18 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if self.serializers.is_empty() {
-            return;
-        }
-        let (receiver, arguments) = match expr.kind {
-            ExprKind::MethodCall(_, receiver, arguments, _) | ExprKind::Call(_, [receiver, arguments @ ..]) => (receiver, arguments),
-            _ => return,
-        };
-        let Some(method) = fn_def_id(cx, expr) else { return };
-        let serialized = match (receiver.kind, arguments) {
-            (ExprKind::Match(branch, _, MatchSource::TryDesugar(_)), []) if self.bytes.contains(&method) && let ExprKind::Call(_, [serialized]) = branch.kind => serialized,
-            (_, [formatter]) if self.mapping.contains(&method) && fn_item_value(cx, formatter).is_some_and(|formatter| self.bytes.contains(&formatter)) => receiver,
-            _ => return,
-        };
-        if let Some(direct) = fn_def_id(cx, serialized).and_then(|serializer| self.serializers.get(&serializer))
+        if !self.serializers.is_empty()
+            && let ExprKind::MethodCall(_, receiver, arguments, _) | ExprKind::Call(_, [receiver, arguments @ ..]) = expr.kind
+            && let Some(method) = fn_def_id(cx, expr)
+            && let Some(serialized) = (match (receiver.kind, arguments) {
+                (ExprKind::Match(branch, _, MatchSource::TryDesugar(_)), [])
+                    if self.bytes.contains(&method)
+                        && let ExprKind::Call(_, [serialized]) = branch.kind =>
+                    Some(serialized),
+                (_, [formatter]) if self.mapping.contains(&method) && fn_item_value(cx, formatter).is_some_and(|formatter| self.bytes.contains(&formatter)) => Some(receiver),
+                _ => None,
+            })
+            && let Some(direct) = fn_def_id(cx, serialized).and_then(|serializer| self.serializers.get(&serializer))
             && !expanded_externally(cx, expr.span)
         {
             emit(cx, MANUAL_SERIALIZATION, expr.hir_id, expr.span, "JSON serialization builds a string only to take its bytes", |diag| {

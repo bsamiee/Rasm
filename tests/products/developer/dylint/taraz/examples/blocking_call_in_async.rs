@@ -73,9 +73,7 @@ async fn in_memory() -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-async fn copied_in_memory(mut reader: &[u8], mut writer: &mut [u8]) -> io::Result<(String, u64)> {
-    Ok((io::read_to_string(reader)?, io::copy(&mut reader, &mut writer)?))
-}
+async fn copied_in_memory(mut reader: &[u8], mut writer: &mut [u8]) -> io::Result<(String, u64)> { Ok((io::read_to_string(reader)?, io::copy(&mut reader, &mut writer)?)) }
 
 async fn copied_to_file(mut reader: &[u8], writer: &mut File) -> io::Result<u64> { io::copy(&mut reader, writer) } //~ blocking_call_in_async
 

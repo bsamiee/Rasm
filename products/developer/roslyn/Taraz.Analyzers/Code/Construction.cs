@@ -264,15 +264,17 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                 || type.AllInterfaces.Where(face => Same(face, contract))
                     .SelectMany(face => face.GetMembers(property.Name))
                     .Any(member => Overridden(property).Any(candidate => Same(candidate, type.FindImplementationForInterfaceMember(member)))),
-            { Name: "Span", ContainingType: var type } => Among(type, owners) || Among(type, views),
+            { Name: nameof(Memory<byte>.Span), ContainingType: var type } => Among(type, owners) || Among(type, views),
             _ => false,
         };
         static SyntaxNode? Function(SyntaxNode syntax) => syntax.Ancestors().FirstOrDefault(static parent =>
             parent is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax);
         static bool Owned(IOperation instance, IReturnOperation returned, CancellationToken token) => Variable(Stripped(instance)) is { } owner
             && ((owner is ILocalSymbol && owner.DeclaringSyntaxReferences is [var declared]
-                    && declared.GetSyntax(token) is VariableDeclaratorSyntax { Parent.Parent:
-                        LocalDeclarationStatementSyntax { UsingKeyword.RawKind: not 0 } or UsingStatementSyntax } declaration
+                    && declared.GetSyntax(token) is VariableDeclaratorSyntax {
+                        Parent.Parent:
+                        LocalDeclarationStatementSyntax { UsingKeyword.RawKind: not 0 } or UsingStatementSyntax
+                    } declaration
                     && Function(declaration) == Function(returned.Syntax))
                 || Chain(returned.Parent, static parent => parent.Parent)
                     .TakeWhile(static parent => parent is not (ILocalFunctionOperation or IAnonymousFunctionOperation))
@@ -280,20 +282,21 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                         && !scope.Body.Descendants().Any(operation => Same(Variable(operation), owner) && Written(operation))));
         return [new Rule.Operations<IReturnOperation>([OperationKind.Return], (returned, analysis) =>
             returned.ReturnedValue is { } source && Among(source.Type, views)
-                ? ControlFlow.Trace<ControlFlow.Value, IPropertyReferenceOperation>([ControlFlow.At(source)], current => current.Operation switch {
+            && ControlFlow.Trace<ControlFlow.Value, bool>([ControlFlow.At(source)], current => current.Operation switch {
                     IPropertyReferenceOperation { Instance: { } instance } property when Borrows(property) => Among(instance.Type, views)
                         ? ([current.With(instance)], [])
-                        : Owned(instance, returned, analysis.CancellationToken) ? ([], [property]) : ([], []),
+                        : ([], [Owned(instance, returned, analysis.CancellationToken)]),
                     IInvocationOperation { Instance: { } instance } call when Among(call.TargetMethod, slices) => ([current.With(instance)], []),
                     IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol slice, Instance: var instance } when Among(slice, slices) =>
                         ([current.With(instance)], []),
                     IConversionOperation conversion when conversion.OperatorMethod is null || Among(conversion.OperatorMethod, conversions) =>
                         ([current.With(conversion.Operand)], []),
-                    ILocalReferenceOperation or IFlowCaptureReferenceOperation => (flow.Values(current, analysis.CancellationToken)
-                        .Where(static origin => origin.HasValue).Select(static origin => origin.Value), []),
-                    _ => ([], []),
-                }, depthFirst: true, analysis.CancellationToken).Take(1)
-                    .Select(borrowed => Diagnostic.Create(Descriptors.s_borrowedMemoryEscape, source.Syntax.GetLocation(), borrowed.Syntax))
+                    ILocalReferenceOperation or IFlowCaptureReferenceOperation
+                        when flow.Values(current, analysis.CancellationToken) is { IsEmpty: false } origins && origins.All(static origin => origin.HasValue) =>
+                        (origins.Select(static origin => origin.Value), []),
+                    _ => ([], [false]),
+                }, depthFirst: true, analysis.CancellationToken).DefaultIfEmpty(defaultValue: false).All(static borrowed => borrowed)
+                ? [Diagnostic.Create(Descriptors.s_borrowedMemoryEscape, source.Syntax.GetLocation(), source.Syntax)]
                 : [])];
     }
 }

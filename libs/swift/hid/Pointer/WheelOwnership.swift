@@ -12,9 +12,7 @@ public struct WheelRoutingPolicy: Equatable, Sendable {
         self.admitsOrphanChange = admitsOrphanChange
     }
 
-    fileprivate func admitsMomentum(after previous: TimeInterval, at timestamp: TimeInterval) -> Bool {
-        timestamp >= previous && timestamp - previous <= momentumHandoff / .seconds(1)
-    }
+    fileprivate func admitsMomentum(after previous: TimeInterval, at timestamp: TimeInterval) -> Bool { timestamp >= previous && timestamp - previous <= momentumHandoff / .seconds(1) }
 }
 
 public enum WheelOwnership<Owner> {

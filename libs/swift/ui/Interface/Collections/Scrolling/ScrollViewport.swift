@@ -121,10 +121,7 @@ public final class ScrollToken: Sendable {
             pending.request = Request(target: target, motion: motion)
         }
         let activeObservers = observers.withLock { entries in Array(entries.values) }
-        switch activeObservers {
-        case []: break
-        case let handlers: _ = Task { @MainActor in handlers.forEach { $0() } }
-        }
+        _ = activeObservers.isEmpty ? nil : Task { @MainActor in activeObservers.forEach { $0() } }
     }
 
     package func consume(lastObserved: inout UInt64) -> Request? {

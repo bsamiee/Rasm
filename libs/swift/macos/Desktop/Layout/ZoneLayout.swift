@@ -41,8 +41,7 @@ public struct GridZoneModel: Hashable, Codable, Sendable {
 
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
-        try self.init(
-            rowsPercents: fields.decodeField(forKey: .rowsPercents), columnsPercents: fields.decodeField(forKey: .columnsPercents), cellChildMap: fields.decodeField(forKey: .cellChildMap))
+        try self.init(rowsPercents: fields.decodeField(forKey: .rowsPercents), columnsPercents: fields.decodeField(forKey: .columnsPercents), cellChildMap: fields.decodeField(forKey: .cellChildMap))
     }
 
     // --- [TEMPLATES]
@@ -269,8 +268,8 @@ public struct ZoneLayout: Hashable, Codable, Sendable {
     }
 
     public init(
-        name: String, kind: ZoneLayoutKind, id: UUID = UUID(), sensitivityRadius: Double = Defaults.standard.sensitivityRadius, showSpacing: Bool? = nil, spacing: Double? = nil, quickHotkey: Int? = nil,
-        overlappingAlgorithm: OverlappingZonesAlgorithm = .smallest
+        name: String, kind: ZoneLayoutKind, id: UUID = UUID(), sensitivityRadius: Double = Defaults.standard.sensitivityRadius, showSpacing: Bool? = nil, spacing: Double? = nil,
+        quickHotkey: Int? = nil, overlappingAlgorithm: OverlappingZonesAlgorithm = .smallest
     ) {
         let standard: Double =
             switch kind {

@@ -212,7 +212,7 @@ Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review.
 Swift checkers:
 - `swiftSettings` of `Package.swift` turn on upcoming features, treat every warning as an error, and raise named groups (`UntypedThrows`) to errors
 - Rules of `.config/swift-format.json` replace the default set whole, so the file lists every enabled rule
-- SwiftLint runs under `strict`, and `analyzer_rules` run under `swiftlint analyze` with a compiler log alone
+- SwiftLint `lint` runs in strict mode. `swiftlint analyze` reads complete Debug invocations from `--compiler-log-path` or `--compile-commands`
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
 ### [04.7]-[CPP]

@@ -21,9 +21,13 @@ const tree = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-describe.runIf(process.platform === 'darwin')('Objective-C++ diagnostics', () => {
-    it('reports an NSError out parameter read in an unordered sibling argument', ({ workspace }) => {
-        const source = `#import <Foundation/Foundation.h>
+describe('custom Clang-tidy diagnostics', () => {
+    it.for(
+        [
+            {
+                rule: 'objc-error-order',
+                unit: 'out-error.mm',
+                source: `#import <Foundation/Foundation.h>
 struct Outcome { Outcome(NSData*, NSError*); };
 void use(Outcome);
 void use(NSError*, NSData*, NSData*);
@@ -40,14 +44,34 @@ void read(NSURL* url, NSError* other, Inspector* inspector) {
     const auto data = [NSData dataWithContentsOfURL:url options:0 error:&error];
     use(Outcome(data, error));
 }
-`;
-        const sdk = execFileSync(...workspace.spawned('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' })).trim();
+`,
+            },
+            {
+                rule: 'dangling-member-projection',
+                unit: 'projection.cpp',
+                source: `#include <array>
+#include <functional>
+#include <ranges>
+struct Row { int count; };
+auto make(int count) -> Row { return {count}; }
+auto keep(Row& row) -> Row& { return row; }
+auto from_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform(&Row::count); } // diagnostic
+auto from_lambda() { return std::views::iota(0, 4) | std::views::transform([](int count) { return Row{count}; }) | std::views::transform(&Row::count); } // diagnostic
+auto direct() { return std::views::transform(std::views::transform(std::views::iota(0, 4), make), &Row::count); } // diagnostic
+auto from_reference(std::array<Row, 4>& rows) { return rows | std::views::transform(keep) | std::views::transform(&Row::count); }
+auto from_wrapper(std::array<Row, 4>& rows) { return rows | std::views::transform([](Row& row) { return std::ref(row); }) | std::views::transform(&Row::count); }
+auto projecting_value() { return std::views::iota(0, 4) | std::views::transform(make) | std::views::transform([](Row row) { return row.count; }); }
+`,
+            },
+        ].filter(({ unit }) => !unit.endsWith('.mm') || process.platform === 'darwin'),
+    )('reports only the failing $rule cases', ({ rule, unit, source }, { workspace }) => {
+        const sdk = unit.endsWith('.mm') ? ['-fobjc-arc', '-isysroot', execFileSync(...workspace.spawned('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' })).trim()] : [];
         const config = fileURLToPath(new URL('../../../../../.clang-tidy', import.meta.url));
-        const result = spawnSync(...workspace.write({ 'out-error.mm': source }).spawned('clang-tidy', ['--experimental-custom-checks', `--config-file=${config}`, '--checks=-*,custom-objc-error-order', 'out-error.mm', '--', '-std=c++26', '-fobjc-arc', '-isysroot', sdk], { encoding: 'utf-8' }));
+        const result = spawnSync(...workspace.write({ [unit]: source }).spawned('clang-tidy', ['--experimental-custom-checks', `--config-file=${config}`, `--checks=-*,custom-${rule}`, unit, '--', '-std=c++26', ...sdk], { encoding: 'utf-8' }));
         const expected = source.split('\n').flatMap((line, index) => (line.endsWith('// diagnostic') ? [String(index + 1)] : []));
-        const diagnostics = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[custom-objc-error-order,-warnings-as-errors\]$/gmu)].map(({ groups }) => groups?.['line']);
+        const diagnostics = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[(?<check>[^\]]+)\]$/gmu)].map(({ groups }) => [groups?.['line'], groups?.['check']]);
 
-        expect([result.status, diagnostics]).toStrictEqual([1, expected]);
+        expect([result.status, diagnostics]).toStrictEqual([1, expected.map((line) => [line, `custom-${rule},-warnings-as-errors`])]);
     });
 });
 

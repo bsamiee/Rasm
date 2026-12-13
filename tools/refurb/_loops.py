@@ -1,4 +1,4 @@
-"""Traversal for the trees Rasm checks walk: an explicit worklist over operation trees in native preorder, the nodes of chosen kinds one tree holds, a level-by-level descent at any depth, and the template, type-form, and absent nodes refurb's traverser has no overload for, the absent key of a `{**row for row in rows}` comprehension among them."""
+"""Walk mypy trees in native order, including deeply nested operations and node kinds Refurb omits."""
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator

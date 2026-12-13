@@ -19,7 +19,6 @@
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
-        <Reference Include="$(_RhinoResources)System.Windows.Forms.dll" Private="true" Condition="$([MSBuild]::IsOSPlatform(`OSX`))" /> <!-- LanguageExt reflects over RhinoCommon, including metadata for Windows-only types -->
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

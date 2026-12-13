@@ -1,14 +1,19 @@
 public import CoreGraphics
-internal import DarwinExports
 internal import Encoding
 internal import Foundation
 internal import Rendering
 internal import Vision
+public import VisionRecognition
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct RecognizedText: Encodable, Hashable, Sendable {
-    private enum CodingKeys: CodingKey { case text, frame, imageFrame, enabled }
+    private enum CodingKeys: CodingKey {
+        case text
+        case frame
+        case imageFrame
+        case enabled
+    }
 
     public let text: String
     public let frame: CGRect
@@ -34,6 +39,25 @@ public struct RecognizedTable: Encodable, Sendable {
 }
 
 public struct Recognition: Sendable {
+    public struct Policy: Equatable, Sendable {
+        public static let standard = Self()
+
+        public var enabledContrastRatio: Float
+        public var minimumEnabledContrast: Float
+        public var labelCandidateCount: Int
+        public var captureCandidateCount: Int
+        public var minimumTextHeight: MinimumTextHeight
+
+        public init(
+            enabledContrastRatio: Float = 0.625, minimumEnabledContrast: Float = 0.08, labelCandidateCount: Int = DocumentRecognitionParameters.candidateCountRange.upperBound,
+            captureCandidateCount: Int = DocumentRecognitionParameters.candidateCountRange.lowerBound, minimumTextHeight: MinimumTextHeight = .any
+        ) {
+            (self.enabledContrastRatio, self.minimumEnabledContrast, self.labelCandidateCount, self.captureCandidateCount, self.minimumTextHeight) = (
+                enabledContrastRatio, minimumEnabledContrast, labelCandidateCount, captureCandidateCount, minimumTextHeight
+            )
+        }
+    }
+
     enum Purpose: Sendable {
         case capture(delivered: CGSize)
         case labels(Set<String>)
@@ -47,10 +71,7 @@ public struct Recognition: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Recognition {
-    private static let enabledContrastRatio: Float = 0.625
-    private static let minimumEnabledContrast: Float = 0.08
-
-    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(AutomationError) -> Self {
+    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose, policy: Policy = .standard) async throws(AutomationError) -> Self {
         let pixels = CGSize(width: image.width, height: image.height)
         let (labels, delivered, barcodes): (Set<String>, CGSize, Bool) =
             switch purpose {
@@ -58,7 +79,8 @@ extension Recognition {
             case .labels(let labels): (labels, pixels, false)
             }
         let request = RecognizeDocumentsRequest(
-            languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels), candidates: labels.isEmpty ? 1 : 10, barcodes: barcodes, minimumTextHeight: .any)
+            languages: RecognizeDocumentsRequest.recognitionLanguages(for: [language]).matched, words: Array(labels),
+            candidates: labels.isEmpty ? policy.captureCandidateCount : policy.labelCandidateCount, barcodes: barcodes, minimumTextHeight: policy.minimumTextHeight)
         let documents: [DocumentObservation.Container] = try await AutomationError.catching(as: { (error: any Error) in
             switch error {
             case VisionError.requestCancelled: .cancelled
@@ -84,12 +106,12 @@ extension Recognition {
                 return (candidate, named.filter { span in !named.contains { other in other != span && other.contains(span) } })
             }.first { match in !match.spans.isEmpty }
             return switch matched {
-            case let (candidate, found)?: found.map { span in (text: String(candidate.string[span]), box: candidate.boundingBox(for: span)?.boundingBox ?? line.boundingBox, trailing: marked) }
+            case (let candidate, let found)?: found.map { span in (text: String(candidate.string[span]), box: candidate.boundingBox(for: span)?.boundingBox ?? line.boundingBox, trailing: marked) }
             case nil: [(text: line.transcript, box: line.boundingBox, trailing: marked)]
             }
         }
         let contrasts: [Float] = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
-        let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
+        let threshold: Float = max(policy.minimumEnabledContrast, (contrasts.max() ?? 0) * policy.enabledContrastRatio)
         return Self(
             text: zip(lines, contrasts).map { line, contrast in
                 RecognizedText(

@@ -47,14 +47,14 @@ struct Blur_mip {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
+[[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
     const bool manual = is_function_constant_defined(blur_manual_filtering) && blur_manual_filtering;
-    const auto level_sample = [&](const uint level) {
+    const auto level_sample = [&](const uint level) __attribute__((always_inline)) {
         const Blur_mip mip{image, level};
         const float2 size(mip.get_width(), mip.get_height());
         return bilinear(mip, uv * size, rasm_metal_wrap_mode_code_clamp, rasm_metal_wrap_mode_code_clamp);
     };
-    const auto filtered = [&]() {
+    const auto filtered = [&]() __attribute__((always_inline)) {
         const float low = metal::floor(lod);
         const float share = lod - low;
         const float4 finer = level_sample(uint(low));
@@ -154,7 +154,7 @@ template <Blur_operation Operation>
     const bool identity = Operation == Blur_operation::copy || mask <= 0.0F || (variable && reach < 0.25F);
     const bool source_p3 = blur_p3(uniforms.source_encoding);
     constexpr bool uses_srgb = Operation == Blur_operation::backdrop || Operation == Blur_operation::spectral;
-    const auto to_working = [&](const float4 color) { return uses_srgb && source_p3 ? float4(display_p3_to_srgb * color.rgb, color.a) : color; };
+    const auto to_working = [&](const float4 color) __attribute__((always_inline)) { return uses_srgb && source_p3 ? float4(display_p3_to_srgb * color.rgb, color.a) : color; };
     const auto evaluated = [&]() -> float4 {
         if constexpr (Operation == Blur_operation::copy) {
             return original();
@@ -178,7 +178,7 @@ template <Blur_operation Operation>
             }
         } else if constexpr (Operation == Blur_operation::directional || Operation == Blur_operation::spectral) {
             const auto bounded = blur_taps(sample, domain);
-            const auto tap = [&](const float2 point) { return to_working(bounded(point, 1.0F)[0]); };
+            const auto tap = [&](const float2 point) __attribute__((always_inline)) { return to_working(bounded(point, 1.0F)[0]); };
             if constexpr (Operation == Blur_operation::directional) {
                 return blur_directional(tap, position, bounds, uniforms.parameters, uniforms.mode, uniforms.taps);
             } else {

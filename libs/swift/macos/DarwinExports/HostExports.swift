@@ -31,9 +31,7 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool {
-    ProcessInfo.processInfo.isLowPowerModeEnabled
-}
+@c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
 @c(darwin_low_power_mode_observe) @implementation public func observeLowPowerMode(_ notification: UnsafePointer<CChar>) -> OpaquePointer? {
     switch unsafe String(validatingCString: notification) {
@@ -70,12 +68,7 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
     isLogSeverity(severity) && (unsafe logReference(log).takeUnretainedValue().isEnabled(type: severity))
 }
 
-@c(darwin_unified_log_write) @implementation public func writeUnifiedLog(
-    _ log: OpaquePointer,
-    _ severity: OSLogType,
-    _ message: UnsafePointer<CChar>,
-    _ privacy: UnifiedLogPrivacy
-) -> Bool {
+@c(darwin_unified_log_write) @implementation public func writeUnifiedLog(_ log: OpaquePointer, _ severity: OSLogType, _ message: UnsafePointer<CChar>, _ privacy: UnifiedLogPrivacy) -> Bool {
     let logger = Logger(unsafe logReference(log).takeUnretainedValue())
     let text = unsafe String(validatingCString: message)
     switch (isLogSeverity(severity), text, privacy) {

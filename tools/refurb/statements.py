@@ -3,6 +3,8 @@
 import collections
 from itertools import chain
 import os
+from pathlib import Path
+import shutil
 
 from mypy.nodes import (
     AssignmentStmt,
@@ -42,7 +44,6 @@ from mypy.nodes import (
     UnaryExpr,
 )
 
-from refurb.checks.common import is_equivalent
 from refurb.error import Error
 
 from ._findings import called, fullname, RasmError, spelled
@@ -52,9 +53,9 @@ from ._loops import Collected, descended
 
 _REJECTIONS = frozenset(map(fullname, (TypeError, ValueError, AttributeError, KeyError, IndexError, LookupError, OverflowError, RuntimeError)))
 _CONSUMERS = frozenset(map(fullname, (frozenset, list, set, tuple, collections.deque)))
-_LAZY = frozenset(map(fullname, (filter, map)))
-_EXISTENCE = frozenset((fullname(os.access), "posixpath.lexists", "genericpath.lexists", "ntpath.lexists"))
-_PROBES = frozenset(("exists", "is_file"))
+_LAZY = frozenset((fullname(filter), "builtins.map"))
+_PATH_OWNERS = frozenset((f"pathlib.{Path.__name__}", "anyio._core._fileio.Path"))
+_EXISTENCE = frozenset(("os.access", *(f"{owner}.{name}" for owner in ("os.path", "genericpath", "posixpath", "ntpath") for name in (os.path.exists.__name__, os.path.lexists.__name__))))
 _METHODS = frozenset((
     "read_bytes",
     "read_text",
@@ -76,38 +77,13 @@ _METHODS = frozenset((
     "move_into",
 ))
 _FUNCTIONS = frozenset((
-    "open",
-    "load",
-    "loadtxt",
-    "ZipFile",
-    "copy",
-    "copyfile",
-    "copytree",
-    "copy2",
-    "copymode",
-    "copystat",
-    "move",
-    "remove",
-    "removedirs",
-    "unlink",
-    "rmtree",
-    "rmdir",
-    "rename",
-    "renames",
-    "replace",
-    "stat",
-    "lstat",
-    "listdir",
-    "scandir",
-    "readlink",
-    "getsize",
-    "getatime",
-    "getmtime",
-    "getctime",
-    "chmod",
-    "chown",
-    "utime",
-    "truncate",
+    "builtins.open",
+    "io.open",
+    "zipfile.ZipFile",
+    f"{shutil.__name__}.rmtree",
+    *map(fullname, (shutil.copy, shutil.copyfile, shutil.copytree, shutil.copy2, shutil.copymode, shutil.copystat, shutil.move)),
+    *(f"os.{name}" for name in ("remove", "removedirs", "unlink", "rmdir", "rename", "renames", "replace", "stat", "lstat", "listdir", "scandir", "readlink", "chmod", "chown", "utime", "truncate")),
+    *(f"{owner}.{name}" for owner in ("os.path", "genericpath") for name in ("getsize", "getatime", "getmtime", "getctime")),
 ))
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -178,18 +154,20 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
     def caught(found: Node) -> tuple[tuple[Node, Statement], ...]:
         match found:
-            case TryStmt(body=Block(body=body), types=kinds, vars=names, handlers=handlers) if any(map(write, body)) and all(
-                write(statement)
-                or isinstance(statement, BreakStmt | ContinueStmt | PassStmt)
-                or (isinstance(statement, ReturnStmt) and (statement.expr is None or _written(statement.expr)))
-                for statement in body
-            ) and any(
-                kind is not None
-                and any(isinstance(part, RefExpr) and part.fullname in _REJECTIONS for part in (kind.items if isinstance(kind, TupleExpr) else (kind,)))
-                and not Collected(handler, (RaiseStmt,)).nodes
-                and not (len(handler.body) == 1 and isinstance(handler.body[0], PassStmt | ContinueStmt))
-                and not (name is not None and any(isinstance(read, NameExpr) and read.node is name.node for read in Collected(handler, (NameExpr,)).nodes))
-                for kind, name, handler in zip(kinds, names, handlers)
+            case TryStmt(body=Block(body=body), types=kinds, vars=names, handlers=handlers) if (
+                any(map(write, body))
+                and all(
+                    write(statement) or isinstance(statement, BreakStmt | ContinueStmt | PassStmt) or (isinstance(statement, ReturnStmt) and (statement.expr is None or _written(statement.expr)))
+                    for statement in body
+                )
+                and any(
+                    kind is not None
+                    and any(isinstance(part, RefExpr) and part.fullname in _REJECTIONS for part in (kind.items if isinstance(kind, TupleExpr) else (kind,)))
+                    and not Collected(handler, (RaiseStmt,)).nodes
+                    and not (len(handler.body) == 1 and isinstance(handler.body[0], PassStmt | ContinueStmt))
+                    and not (name is not None and any(isinstance(read, NameExpr) and read.node is name.node for read in Collected(handler, (NameExpr,)).nodes))
+                    for kind, name, handler in zip(kinds, names, handlers)
+                )
             ):
                 return ((found, next(filter(write, body))),)
             case _:
@@ -226,18 +204,18 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 return ()
 
     def probed(test: Expression) -> Expression | None:
-        """The path an existence test reads: `os.path.lexists` or `os.access` of it, its `exists` or `is_file` method, either awaited."""
+        """The path a filesystem existence or accessibility test reads."""
         match test:
             case AwaitExpr(expr=inner):
                 return probed(inner)
-            case CallExpr(callee=MemberExpr(expr=path, fullname="") as callee) if called(callee).rpartition(".")[2] in _PROBES:
+            case CallExpr(callee=MemberExpr(expr=path, name="exists") as callee) if called(callee).rpartition(".")[0] in _PATH_OWNERS:
                 return path
             case CallExpr(callee=callee, args=[path, *_]) if called(callee) in _EXISTENCE:
                 return path
             case _:
                 return None
 
-    def paths(test: Expression, present: bool) -> tuple[Expression, ...]:
+    def paths(test: Expression, *, present: bool) -> tuple[Expression, ...]:
         """Paths a condition holds present, or absent, through `not`, the operands of `and` for presence, and of `or` for absence."""
         return tuple(
             path
@@ -256,21 +234,34 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             if path is not None
         )
 
+    def same(left: Expression, right: Expression) -> bool:
+        match left, right:
+            case NameExpr(node=first), NameExpr(node=second):
+                return first is not None and first is second
+            case MemberExpr(name=first, expr=base), MemberExpr(name=second, expr=other):
+                return first == second and same(base, other)
+            case _:
+                return False
+
     def reads(scope: Node, path: Expression) -> bool:
-        """Whether a scope operates on a path: a method of the path that reads, lists, moves, or removes it, or a function of those names taking it first."""
+        """Whether a resolved filesystem operation reads the tested binding."""
         return any(
-            (isinstance(call.callee, MemberExpr) and call.callee.name in _METHODS and is_equivalent(call.callee.expr, path))
-            or (isinstance(call.callee, RefExpr) and (call.callee.name in _FUNCTIONS or call.callee.name.startswith("read")) and bool(call.args) and is_equivalent(call.args[0], path))
+            (isinstance(call.callee, MemberExpr) and owner in _PATH_OWNERS and call.callee.name in _METHODS and same(call.callee.expr, path))
+            or (resolved in _FUNCTIONS and bool(call.args) and same(call.args[0], path))
             for call in Collected(scope, (CallExpr,)).nodes
             if isinstance(call, CallExpr)
+            for resolved in (called(call.callee),)
+            for owner, _, _ in (resolved.rpartition("."),)
         )
 
     def guarded(found: Node) -> tuple[tuple[Node, Expression], ...]:
         match found:
-            case ConditionalExpr(cond=test, if_expr=taken, else_expr=other) | IfStmt(expr=[test, *_], body=[taken, *_], else_body=other):
+            case ConditionalExpr(cond=test, if_expr=taken, else_expr=other):
+                return (*((found, path) for path in paths(test, present=True) if reads(taken, path)), *((found, path) for path in paths(test, present=False) if reads(other, path)))
+            case IfStmt(expr=tests, body=branches, else_body=other):
                 return (
-                    *((found, path) for path in paths(test, True) if reads(taken, path)),
-                    *((found, path) for path in paths(test, False) if other is not None and reads(other, path)),
+                    *((test, path) for test, taken in zip(tests, branches) for path in paths(test, present=True) if reads(taken, path)),
+                    *((test, path) for test in tests for path in paths(test, present=False) if other is not None and reads(other, path)),
                 )
             case _:
                 return ()
@@ -281,7 +272,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             (statement, path)
             for index, statement in enumerate(body)
             if isinstance(statement, IfStmt) and statement.else_body is None and isinstance(next(reversed(statement.body[0].body), None), ReturnStmt | RaiseStmt | ContinueStmt | BreakStmt)
-            for path in paths(statement.expr[0], False)
+            for path in paths(statement.expr[0], present=False)
             if any(reads(later, path) for later in body[index + 1 :])
         )
 
@@ -301,8 +292,12 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             for found in chain.from_iterable(map(discarding, nodes))
         ),
         *(
-            ErrorStatementForm.from_node(found, f"Existence test on `{spelled(node, path)}` races the operation it guards, delete the test and run the operation as `catch(<callee>, exception=OSError)(<arguments>)`")
-            for found, path in dict.fromkeys(chain(chain.from_iterable(map(guarded, nodes)), chain.from_iterable(map(exited, (node.defs, *(found.body for found in nodes if isinstance(found, Block)))))))
+            ErrorStatementForm.from_node(
+                found, f"Existence test on `{spelled(node, path)}` races the operation it guards, delete the test and run the operation as `catch(<callee>, exception=OSError)(<arguments>)`"
+            )
+            for found, path in dict.fromkeys(
+                chain(chain.from_iterable(map(guarded, nodes)), chain.from_iterable(map(exited, (node.defs, *(found.body for found in nodes if isinstance(found, Block))))))
+            )
         ),
     ))
 

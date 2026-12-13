@@ -75,10 +75,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     _ => (expr, Some(parent)),
                 };
                 call.is_some_and(|call| {
-                    let (owner, arguments) = match call.kind {
-                        ExprKind::MethodCall(_, owner, arguments, _) | ExprKind::Call(_, [owner, arguments @ ..]) => (owner, arguments),
-                        _ => return false,
-                    };
+                    let (ExprKind::MethodCall(_, owner, arguments, _) | ExprKind::Call(_, [owner, arguments @ ..])) = call.kind else { return false };
                     owner.hir_id == receiver.hir_id
                         && !expanded_externally(cx, call.span)
                         && fn_def_id(cx, call).and_then(|operation| self.operations.get(&operation)).is_some_and(|&replacement| !replacement || !is_local_used(cx, arguments, binding))

@@ -15,14 +15,12 @@ const isColor = (result: PostcssResult, decl: Declaration): boolean => pipe(Valu
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const preferLightDark = LintRule.make({
-    name: 'prefer-light-dark',
+const preferLightDark = LintRule.make(import.meta.url, {
     messages: {
         scheme: '"prefers-color-scheme" reads the OS setting, not the "color-scheme" the theme sets; one "light-dark(<light>, <dark>)" declaration replaces the light and dark copies',
         pair: (stem: string) => `"${stem}-light" and "${stem}-dark" are a light and a dark copy; one "${stem}: light-dark(<light>, <dark>)" declaration replaces both`,
     },
     options: {},
-    compile: (options) => options,
     check: ({ result, sheet }) => [
         ...sheet
             .mediaFeatures()

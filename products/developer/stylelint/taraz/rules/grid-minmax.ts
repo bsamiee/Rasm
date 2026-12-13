@@ -77,8 +77,7 @@ const shorthandTracks = (nodes: readonly ComponentValue[], result: PostcssResult
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const gridMinmax = LintRule.make({
-    name: 'grid-minmax',
+const gridMinmax = LintRule.make(import.meta.url, {
     fixable: true,
     messages: {
         rejectedFlex: (track: string) => `Unexpected track size "${track}" outside minmax(). Use "minmax(0, ${track})" to prevent intrinsic min-content overflow`,
@@ -88,17 +87,17 @@ const gridMinmax = LintRule.make({
         axes: Schema.Literals(Struct.keys(AXES)).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(Struct.keys(AXES)))),
         ignoreSelectors: LintRule.Patterns,
     },
-    compile: ({ axes, ignoreSelectors }) => ({ axes: new Set(axes), ignoreSelectors }),
-    check: ({ sheet, options, result }) =>
-        sheet.declarations.flatMap((decl) => {
+    check: ({ sheet, options, result }) => {
+        const axes = new Set(options.axes);
+        return sheet.declarations.flatMap((decl) => {
             const property = decl.prop.toLowerCase();
             const inspected = Match.value(property).pipe(
                 Match.when(
                     (name) => SHORTHANDS.has(name),
-                    () => shorthandTracks(Value.of(decl), result, options.axes),
+                    () => shorthandTracks(Value.of(decl), result, axes),
                 ),
                 Match.when(
-                    (name) => options.axes.values().some((axis) => AXES[axis].has(name)),
+                    (name) => axes.values().some((axis) => AXES[axis].has(name)),
                     () => tracks(Value.of(decl), result),
                 ),
                 Match.orElse(() => []),
@@ -112,7 +111,8 @@ const gridMinmax = LintRule.make({
                       span: Value.at(decl, Value.span(track)),
                       fix: Value.fix(decl, Value.span(floor), REWRITES[message](floor.toString())),
                   }));
-        }),
+        });
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

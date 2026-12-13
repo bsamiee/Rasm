@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
-import { env } from 'node:process';
+import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
@@ -319,6 +319,26 @@ describe('the graph as a whole', () => {
 });
 
 describe('ClangTarget, Metal shader analysis, and standalone SwiftPM check inference', () => {
+    it('checks a Metal unit when a shader it includes changes', ({ workspace }) => {
+        const runner = fileURLToPath(new URL('metal.ts', import.meta.resolve('@rasm/nx-swift')));
+        const config = fileURLToPath(new URL('../../../../../.config/metal.cfg', import.meta.url));
+        const library = 'shaders/varying.metal';
+        const unit = 'shaders/main.metal';
+        const args = [runner, `--config=${config}`, '--header=shaders/**/*', '--', unit, library];
+        const baseline = spawnSync(
+            ...workspace
+                .write({
+                    [library]: '#include <metal_stdlib>\ninline auto shade_value() -> float { return 1.0F; }\n',
+                    [unit]: '#include <metal_stdlib>\n#include "varying.metal"\n[[kernel]] void write_value(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = shade_value(); }\n',
+                })
+                .spawned(execPath, args, { encoding: 'utf-8' }),
+        );
+        const incremental = spawnSync(...workspace.write({ [library]: '#include <metal_stdlib>\ninline auto shade_value() -> metal::float2 { return metal::float2(1.0F); }\n' }).spawned(execPath, args, { encoding: 'utf-8', env: { NX_METAL_INPUTS: Formatter.formatJson([library]) } }));
+
+        expect([baseline.status, incremental.status]).toStrictEqual([0, 1]);
+        expect(incremental.stderr).toContain(`${unit}:3:`);
+    });
+
     it('routes native modules to their owning projects and checks C, Objective-C, C++, Objective-C++, and standalone headers with the Apple compiler context', async ({ workspace }) => {
         workspace.install(...Fixture.INSTALLED).write({
             'Package.swift': `${Fixture.TOOLS}let package = Package(

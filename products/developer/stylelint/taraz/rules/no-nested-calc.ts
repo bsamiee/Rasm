@@ -37,14 +37,12 @@ const contents = (fn: FunctionNode): string =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noNestedCalc = LintRule.make({
-    name: 'no-nested-calc',
+const noNestedCalc = LintRule.make(import.meta.url, {
     fixable: true,
     messages: {
         rejected: (outer: string) => `Unexpected calc() inside ${outer}(); math functions take calc sums directly`,
     },
     options: {},
-    compile: (options) => options,
     check: ({ sheet }) =>
         [...sheet.declarations, ...sheet.atRules].flatMap((node) =>
             Value.collect(Value.of(node), (item) =>

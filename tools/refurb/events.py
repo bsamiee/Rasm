@@ -130,8 +130,7 @@ def check(node: CallExpr | ExpressionStmt, errors: list[Error]) -> None:
     match node:
         case ExpressionStmt(expr=CallExpr(callee=callee)) if (method := resolved(callee, _BINDERS)) in _BINDERS:
             errors.append(ErrorLostLogField.from_node(node, f"Statement discards the bound logger `{method}` returns, assign it and log through it"))
-        case CallExpr(callee=callee) if (method := resolved(callee, _EVENTS)) in _EVENTS:
-            position = _EVENTS[method]
+        case CallExpr(callee=callee) if (method := resolved(callee, _EVENTS)) is not None and (position := _EVENTS.get(method)) is not None:
             slots = tuple(chain.from_iterable(map(spread, node.args, node.arg_kinds)))
             event = next(
                 (

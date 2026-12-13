@@ -3,9 +3,9 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import CasePaths
 internal import CoreGraphics
-internal import Hosting
 internal import Encoding
 internal import Foundation
+internal import Hosting
 internal import OrderedCollections
 internal import Processes
 internal import WindowServer
@@ -13,10 +13,21 @@ internal import WindowServer
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum WindowNotification: String, CaseIterable, Encodable, Sendable {
-    case created, destroyed, moved, resized, reordered, levelChanged, shown, hidden
-    case addedToSpace, removedFromSpace, activeSpaceChanged
-    case appUnresponsive, appResponsive
-    case secureInputEnabled, secureInputDisabled
+    case created
+    case destroyed
+    case moved
+    case resized
+    case reordered
+    case levelChanged
+    case shown
+    case hidden
+    case addedToSpace
+    case removedFromSpace
+    case activeSpaceChanged
+    case appUnresponsive
+    case appResponsive
+    case secureInputEnabled
+    case secureInputDisabled
 
     static let windowed: Set<Self> = [.created, .destroyed, .moved, .resized, .reordered, .shown, .hidden, .addedToSpace, .removedFromSpace]
 
@@ -72,7 +83,9 @@ struct InstanceEvent: Encodable, Sendable {
 
     @CasePathable @TaggedEncodable enum Change: Sendable {
         enum Priority: String, Encodable, Sendable {
-            case low, medium, high
+            case low
+            case medium
+            case high
 
             static func level(_ raw: Int) -> Self? {
                 switch AXPriority(rawValue: raw) {

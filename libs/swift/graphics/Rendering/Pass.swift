@@ -177,6 +177,7 @@ public struct Pass: Sendable {
     public enum Grid: Sendable {
         case threads(MTLSize, threadsPerThreadgroup: MTLSize? = nil)
         case threadgroups(MTLSize, threadsPerThreadgroup: MTLSize)
+        case indirect(arguments: any MTLBuffer, offset: Int = 0)
     }
 
     public enum Draw: Sendable {
@@ -298,6 +299,7 @@ public struct Pass: Sendable {
         case compute(ComputeShader, ComputeArguments, grid: Grid?)
         case render(Render, [RenderCommand])
         case copy(source: any MTLTexture, target: any MTLTexture)
+        case copyBuffer(source: any MTLBuffer, sourceOffset: Int, target: any MTLBuffer, targetOffset: Int, size: Int)
         case fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
         case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
@@ -349,6 +351,10 @@ public struct Pass: Sendable {
     }
 
     public static func copy(from source: any MTLTexture, to target: any MTLTexture) -> Self { Self(.copy(source: source, target: target)) }
+
+    public static func copy(from source: any MTLBuffer, sourceOffset: Int = 0, to target: any MTLBuffer, targetOffset: Int = 0, size: Int) -> Self {
+        Self(.copyBuffer(source: source, sourceOffset: sourceOffset, target: target, targetOffset: targetOffset, size: size))
+    }
 
     public static func fill(_ buffer: any MTLBuffer, range: Range<Int>, value: UInt8) -> Self { Self(.fill(buffer: buffer, range: range, value: value)) }
 

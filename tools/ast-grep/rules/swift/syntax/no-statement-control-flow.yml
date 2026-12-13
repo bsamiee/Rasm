@@ -1,14 +1,24 @@
 language: swiftlang
 severity: error
 utils:
-    bound-value:
+    value-position:
         any:
             - inside: { kind: property_declaration, field: value }
             - inside: { kind: 'assignment, control_transfer_statement', field: result }
+            - inside:
+                  kind: statements
+                  not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } }
+                  inside:
+                      any:
+                          - kind: computed_property, computed_getter, lambda_literal
+                          - { kind: function_body, inside: { kind: function_declaration, has: { regex: '^->$' } } }
     value-expression:
         any:
-            - matches: bound-value
-            - inside: { kind: if_statement, stopBy: { not: { kind: if_statement } }, matches: bound-value }
+            - matches: value-position
+            - inside: { kind: if_statement, stopBy: { not: { kind: if_statement } }, matches: value-position }
+    opaque-view:
+        kind: opaque_type
+        has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' }
     view-composition:
         all:
             - has: { kind: statements, has: { kind: 'call_expression, if_statement, switch_statement, simple_identifier, navigation_expression' } }
@@ -16,15 +26,10 @@ utils:
             - inside:
                   stopBy: { kind: 'function_declaration, init_declaration, class_declaration, computed_setter' }
                   any:
-                      - kind: property_declaration
+                      - kind: property_declaration, function_declaration
                         any:
-                            - has:
-                                  kind: type_annotation
-                                  has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' } }
-                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
-                      - kind: function_declaration
-                        any:
-                            - has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(View|Scene|Commands|ToolbarContent|CustomizableToolbarContent|TableRowContent|TableColumnContent)$' } }
+                            - has: { matches: opaque-view }
+                            - has: { kind: type_annotation, has: { matches: opaque-view } }
                             - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?(ViewBuilder|SceneBuilder|CommandsBuilder|ToolbarContentBuilder|TableRowBuilder|TableColumnBuilder)$' } } }
 rule:
     any:
@@ -33,7 +38,7 @@ rule:
               any:
                   - has: { field: condition, kind: availability_condition }
                   - regex: '^if\s+#_hasSymbol\('
-                  - matches: value-expression
+                  - all: [{ has: { regex: '^else$' } }, { matches: value-expression }]
                   - matches: view-composition
         - kind: guard_statement, repeat_while_statement
         - kind: for_statement

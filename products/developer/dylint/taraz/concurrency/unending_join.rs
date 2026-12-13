@@ -81,9 +81,10 @@ impl Pass {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let origin = |operand: &'tcx Expr<'tcx>| {
-            peel_hir_expr_while(operand, |part| match part.kind {
-                ExprKind::Block(block, None) => block.expr,
-                _ => {
+            peel_hir_expr_while(operand, |part| {
+                if let ExprKind::Block(block, None) = part.kind {
+                    block.expr
+                } else {
                     let init = expr_or_init(cx, part);
                     (init.hir_id != part.hir_id).then_some(init)
                 }
@@ -140,7 +141,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ty::Adt(owner, args) => {
                 let held = if owner.is_box() || matches!(owner.opt_diag_name(cx), Some(sym::Arc | sym::Rc)) { args.type_at(0).opt_def_id() } else { Some(owner.did()) };
                 held.is_some_and(|sender| self.senders.contains(&sender))
-                    && (inherited(binding) || scopes.var_scope(binding.local_id).is_some_and(|declared| scopes.is_subscope_of(evaluation, declared)))
+                    && (inherited(binding)
+                        || cx.tcx.hir_enclosing_body_owner(binding) == body_owner && scopes.var_scope(binding.local_id).is_some_and(|declared| scopes.is_subscope_of(evaluation, declared)))
                     && stop(binding, cx.tcx.hir_body_owned_by(body_owner).value, Some(evaluated.hir_id)) == Some(evaluated.hir_id)
                     && stop(binding, evaluated, None).is_none()
             }

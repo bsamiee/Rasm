@@ -28,4 +28,4 @@ export class Store {
 }
 ```
 
-A consumer names the decoded input with `typeof Store.Names.Type`.
+Consumers use `typeof Store.Names.Type` for decoded inputs.

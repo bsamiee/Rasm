@@ -15,7 +15,7 @@ Type parameter `default` read as absence, return `Option`.
 
 ## [02]-[REFUSES]
 
-`default` of an unconstrained type parameter is `null` for references and a real value (`0`, `false`) for structs, so `==`, `Equals`, and `EqualityComparer<T>.Default` tests against it confuse a present zero with absence. Numeric constraints keep zero tests.
+A comparison against a proven `default` value can confuse a valid struct value with absence. Numeric and reference-constrained comparisons retain their contracts.
 
 ## [03]-[MESSAGE]
 

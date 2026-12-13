@@ -207,12 +207,11 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
             IMethodSymbol? entry = end.Compilation.GetEntryPoint(end.CancellationToken);
             ImmutableArray<(ISymbol Member, Diagnostic Found)> methods = [
                 .. from method in ledger.Seen.Keys.OfType<IMethodSymbol>()
-                   let call = Expressed(Held(method)) as IInvocationOperation
                    where method is { IsStatic: true, MethodKind: MethodKind.Ordinary, ReturnsByRef: false, ReturnsByRefReadonly: false, ContainingType.StaticConstructors.IsEmpty: true }
-                       && call is { Instance: null } && !Pin(method)
+                   let call = Expressed(Held(method)) as IInvocationOperation
+                   where call is { Instance: null, TargetMethod: { MethodKind: MethodKind.Ordinary, IsExtensionMethod: false, ContainingType.IsGenericType: false } } && !Pin(method)
                    let target = call.TargetMethod
-                   where target is { MethodKind: MethodKind.Ordinary, IsExtensionMethod: false, ContainingType.IsGenericType: false }
-                       && !Same(target, method) && method.Arity == target.Arity
+                   where !Same(target.ContainingType, method.ContainingType) && method.Arity == target.Arity
                        && SymbolEqualityComparer.IncludeNullability.Equals(method.ReturnType, target.ReturnType)
                        && method.ReturnNullableAnnotation == target.ReturnNullableAnnotation
                        && method.GetReturnTypeAttributes().IsEmpty && target.GetReturnTypeAttributes().IsEmpty
@@ -225,6 +224,10 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
                        && Folding(method, entry)
                    let reads = ledger.Cases<Sighting.Read>(method).ToImmutableArray()
                    where !reads.IsEmpty && reads.All(read => read.Site is IInvocationOperation invocation && Rebound(invocation, target))
+                       && !ControlFlow.Trace<IMethodSymbol, bool>([target.OriginalDefinition], next =>
+                           Same(next, method) ? ([], [true])
+                           : Expressed(Held(next)) is IInvocationOperation { TargetMethod: { } destination } ? ([destination.OriginalDefinition], [])
+                           : ([], []), depthFirst: true, end.CancellationToken).Any()
                    select ((ISymbol)method, Diagnostic.Create(Descriptors.s_forwardingMethod, method.Locations[0], Label(method), Label(target))),
             ];
             ImmutableHashSet<ISymbol> methodForwards = [with(SymbolEqualityComparer.Default), .. methods.Select(static found => found.Member)];
@@ -356,7 +359,7 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
                    let reader = tally.Value.Reader
                    let instance = site switch { IInvocationOperation call => call.Instance, IMemberReferenceOperation reference => reference.Instance, _ => null }
                    let arguments = site is IInvocationOperation invoked ? invoked.Arguments : []
-                   where Folding(member, entry) && !Pin(member) && !reported.Contains(member) && reader.ContainingType is not null
+                   where Folding(member, entry) && !Pin(member) && !reported.Contains(member) && !methodForwards.Contains(reader) && reader.ContainingType is not null
                        && member.DeclaringSyntaxReferences is [{ SyntaxTree: var tree }] && Valued(member) is { } body && !Cyclic(member)
                        && (!end.Options.AnalyzerConfigOptionsProvider.GetOptions(tree).TryGetValue("build_metadata.Compile.Link", out string? link) || string.IsNullOrEmpty(link))
                        && (member is not IFieldSymbol { IsConst: false } || Once(site) || (body is IFieldInitializerOperation { Value.ConstantValue.HasValue: true }))
@@ -476,9 +479,9 @@ public sealed class ValueFactoryOverloadAnalyzer() : RuleAnalyzer(Descriptors.s_
                           && factory.Parameters[held.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { Parameters.IsEmpty: true, ReturnType: ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } made } }
                           && made.Ordinal == type.Ordinal
                           && factory.Parameters.Any(other => other.Ordinal != held.Ordinal && Delegates(other, made))
-                          && SymbolEqualityComparer.IncludeNullability.Equals(value.ReturnType, substituted.ReturnType)
+                          && SymbolEqualityComparer.Default.Equals(value.ReturnType, substituted.ReturnType)
                           && value.Parameters.Zip(substituted.Parameters, (left, right) => left.Ordinal == held.Ordinal
-                              || (left.RefKind == right.RefKind && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type))).All(static same => same)
+                              || (left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type))).All(static same => same)
                       select (Held: held, Made: factory.Parameters[held.Ordinal], Factory: factory)).Take(1)
                   select Diagnostic.Create(Descriptors.s_valueFactoryOverload, value.Locations[0], [pair.Factory.Locations[0]], Label(value), pair.Held.Name, pair.Made.Name)
                 : [])];
@@ -492,7 +495,7 @@ public sealed class ValueFactoryOverloadAnalyzer() : RuleAnalyzer(Descriptors.s_
 public sealed class DefaultComparisonAnalyzer() : RuleAnalyzer(Descriptors.s_defaultComparison) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
-        INamedTypeSymbol? number = types.GetOrCreateTypeByMetadataName("System.Numerics.INumberBase`1");
+        ImmutableArray<INamedTypeSymbol> numbers = compilation.GetTypesByMetadataName("System.Numerics.INumberBase`1");
         ControlFlow flow = ControlFlow.For(compilation);
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);
         ImmutableArray<IMethodSymbol> comparisons = [
@@ -503,7 +506,7 @@ public sealed class DefaultComparisonAnalyzer() : RuleAnalyzer(Descriptors.s_def
         ];
         bool Generic(ITypeSymbol? type)
             => type is ITypeParameterSymbol { HasReferenceTypeConstraint: false } parameter
-            && !parameter.AllInterfaces.Any(contract => Same(contract, number));
+            && !parameter.ConstraintTypes.Any(constraint => Among(constraint, numbers) || constraint.AllInterfaces.Any(contract => Among(contract, numbers)));
         bool Absent(IOperation value, CancellationToken token)
             => flow.Origins(ControlFlow.At(value), token) is { IsEmpty: false } origins
             && origins.All(static origin => origin.Operation is IDefaultValueOperation);
@@ -531,13 +534,24 @@ public sealed class FuncEquivalentDelegateAnalyzer() : RuleAnalyzer(Descriptors.
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         INamedTypeSymbol? arguments = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(EventArgs));
         INamedTypeSymbol root = compilation.GetSpecialType(SpecialType.System_Object);
+        ImmutableDictionary<int, INamedTypeSymbol> actions = root.ContainingNamespace.GetTypeMembers(nameof(Action)).ToImmutableDictionary(static type => type.Arity);
+        ImmutableDictionary<int, INamedTypeSymbol> functions = root.ContainingNamespace.GetTypeMembers(nameof(Func<>)).ToImmutableDictionary(static type => type.Arity);
+        static bool Supported(ITypeSymbol type, ITypeParameterSymbol slot)
+            => type is not (IPointerTypeSymbol or IFunctionPointerTypeSymbol or IErrorTypeSymbol)
+            && type.SpecialType is not (SpecialType.System_TypedReference or SpecialType.System_ArgIterator or SpecialType.System_RuntimeArgumentHandle)
+            && (slot.AllowsRefLikeType || (!type.IsRefLikeType && type is not ITypeParameterSymbol { AllowsRefLikeType: true }));
         return [new Rule.Symbols([SymbolKind.NamedType], (symbol, _) =>
             symbol is INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } type && Sourced(type) && type.GetAttributes().IsEmpty
-            && invoke is { ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType: not (IPointerTypeSymbol or IFunctionPointerTypeSymbol), Parameters.Length: <= 16 }
-            && invoke.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, IsParams: false, HasExplicitDefaultValue: false, ScopedKind: ScopedKind.None, Type: not (IPointerTypeSymbol or IFunctionPointerTypeSymbol) }
+            && type.TypeParameters.All(static parameter => !parameter.HasReferenceTypeConstraint && !parameter.HasValueTypeConstraint
+                && !parameter.HasUnmanagedTypeConstraint && !parameter.HasNotNullConstraint && !parameter.HasConstructorConstraint && parameter.ConstraintTypes.IsEmpty)
+            && invoke is { ReturnsByRef: false, ReturnsByRefReadonly: false } && invoke.GetReturnTypeAttributes().IsEmpty
+            && invoke.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, IsParams: false, HasExplicitDefaultValue: false, ScopedKind: ScopedKind.None }
                 && parameter.GetAttributes().IsEmpty)
             && !(invoke is { ReturnsVoid: true, Parameters: [var sender, var payload] } && Same(sender.Type, root) && arguments is not null && Derives(payload.Type, arguments))
-            && invoke.Parameters.Select(static parameter => parameter.Type).ToImmutableHashSet<ITypeSymbol>(SymbolEqualityComparer.Default).Count == invoke.Parameters.Length
+            && (invoke.ReturnsVoid ? actions : functions).TryGetValue(invoke.Parameters.Length + (invoke.ReturnsVoid ? 0 : 1), out INamedTypeSymbol? standard)
+            && invoke.Parameters.Select(static parameter => parameter.Type).ToImmutableArray() is var inputs
+            && inputs.ToImmutableHashSet<ITypeSymbol>(SymbolEqualityComparer.Default).Count == inputs.Length
+            && (invoke.ReturnsVoid ? inputs : inputs.Add(invoke.ReturnType)).Zip(standard.TypeParameters, Supported).All(static supported => supported)
                 ? [Diagnostic.Create(Descriptors.s_funcEquivalentDelegate, type.Locations.FirstOrDefault(), type.Name)]
                 : [])];
     }

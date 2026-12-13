@@ -256,8 +256,7 @@ struct Shot: Sendable {
         let frame = area.map(coverage.intersection) ?? coverage
         return switch (root, ids.count == 1, found.count == ids.count && found.allSatisfy(\.isOnScreen), frame.isFiniteNonEmpty) {
         case (let root?, true, _, true): (try await capture([(SCContentFilter(desktopIndependentWindow: root), frame)], in: frame, fallbackDisplays: content.displays), frame)
-        case (.some, false, true, true):
-            (try await capture(screenRegions(of: frame, on: content.displays) { display in SCContentFilter(display: display, including: found) }, in: frame), frame)
+        case (.some, false, true, true): (try await capture(screenRegions(of: frame, on: content.displays) { display in SCContentFilter(display: display, including: found) }, in: frame), frame)
         case (_, _, false, _)
         where !family.isEmpty && !content.windows.contains(where: { window in owners[window.windowID].flatMap { pid in window.owningApplication.map { $0.processID != pid } } ?? false }):
             throw .init(.noBackingStore)
@@ -265,9 +264,7 @@ struct Shot: Sendable {
         }
     }
 
-    func capture(
-        _ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, density: CGFloat? = nil, fallbackDisplays: [SCDisplay] = []
-    ) async throws(WindowServerError) -> CGImage {
+    func capture(_ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, density: CGFloat? = nil, fallbackDisplays: [SCDisplay] = []) async throws(WindowServerError) -> CGImage {
         try WindowServerError.check(frame.isFiniteNonEmpty && regions.allSatisfy { frame.contains($0.frame) } ? .success : .illegalArgument)
         let fitted = fittedPixelSize(for: frame, at: density ?? scale ?? CGFloat(regions.map(\.filter.pointPixelScale).max() ?? 1), longestSide: longestSide)
         let shots: [(image: CGImage, frame: CGRect)] =
@@ -277,9 +274,7 @@ struct Shot: Sendable {
                 try await WindowServerError.catching {
                     try await withThrowingTaskGroup(of: (Int, (image: CGImage, frame: CGRect)).self) { group in
                         regions.enumerated().forEach { index, region in
-                            group.addTask { @Sendable in
-                                (index, (try await capture(region.filter, region: region.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays), region.frame))
-                            }
+                            group.addTask { @Sendable in (index, (try await capture(region.filter, region: region.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays), region.frame)) }
                         }
                         let shots = try await Dictionary(uniqueKeysWithValues: group)
                         return regions.indices.compactMap { index in shots[index] }
@@ -668,18 +663,14 @@ package struct CaptureService: Sendable {
 
     package func makeImage(from frame: StreamedWindowFrame) throws(WindowServerError) -> CGImage {
         let queue = try imaging
-        let image = try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> CGImage in
-            try queue.createCGImage(from: frame.image)
-        }
+        let image = try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) -> CGImage in try queue.createCGImage(from: frame.image) }
         (marksTransient ? source.markTransient : nil)?(image)
         return image
     }
 
     private func texture(of surface: IOSurfaceRef, pixelFormat: MTLPixelFormat?) throws(WindowServerError) -> any MTLTexture {
         let queue = try imaging
-        return try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) in
-            try queue.makeTexture(from: surface, pixelFormat: pixelFormat)
-        }
+        return try WindowServerError.catching(as: WindowServerError.Reason.rendering) { () throws(RenderingError) in try queue.makeTexture(from: surface, pixelFormat: pixelFormat) }
     }
 
     private func texture(of image: CIImage, pixelFormat: MTLPixelFormat? = nil) async throws(WindowServerError) -> any MTLTexture {

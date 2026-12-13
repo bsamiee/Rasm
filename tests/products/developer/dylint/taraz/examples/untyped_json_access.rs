@@ -91,6 +91,8 @@ fn taken(document: &mut Value) -> Value { document.take() }
 
 fn forwarded(meta: &mut Map<String, Value>) { meta.retain(|key, _| !key.starts_with("io.")); }
 
+fn composite(document: &Value) -> bool { document.is_array() || document.is_object() }
+
 fn listed(text: &str) -> Result<Vec<Value>, Error<serde_json::Error>> { deserialize(&mut Deserializer::from_str(text)) }
 
 fn head(documents: &[Value]) -> Option<&Value> { documents.first() }
@@ -135,7 +137,7 @@ fn main() {
         black_box(&(&Carrier(&object)[NAME], Flags(&object)[NAME]));
         streamed(text).transpose()?;
         head(&listed(&tool.size.to_string())?);
-        black_box((bound_key(&document), indirect_key(&document)));
+        black_box((bound_key(&document), indirect_key(&document), composite(&document)));
         taken(&mut document);
         rendered(&counts("[1, 2]")?)?;
         Ok(())

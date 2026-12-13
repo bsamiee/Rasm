@@ -1,6 +1,6 @@
 """Calls whose effect the caller cannot see: removal errors discarded, Blender registration of `Annotated` property declarations, and blocking calls inside a coroutine."""
 
-from itertools import chain
+from itertools import chain, starmap
 import shutil
 import socket
 import tempfile
@@ -15,7 +15,7 @@ from ._loops import Collected, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_REMOVAL = fullname(shutil.rmtree)
+_REMOVAL = f"{shutil.__name__}.rmtree"
 _ANNOTATED = frozenset(("typing.Annotated", "typing_extensions.Annotated"))
 _BLOCKING = frozenset(map(fullname, (socket.getnameinfo, tempfile.gettempdir, tempfile.gettempdirb, tempfile.mkdtemp, tempfile.mkstemp)))
 
@@ -80,11 +80,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def annotated(declaration: TypeInfo) -> bool:
         """Whether a class of this module annotates a field with `typing.Annotated` anywhere in its declared type."""
         return declaration.module_name == node.fullname and any(
-            isinstance(part, UnboundType)
-            and (
-                (head := part.name.partition(".")[0]) in node.names
-                and f"{node.names[head].fullname}{part.name.removeprefix(head)}" in _ANNOTATED
-            )
+            isinstance(part, UnboundType) and ((head := part.name.partition(".")[0]) in node.names and f"{node.names[head].fullname}{part.name.removeprefix(head)}" in _ANNOTATED)
             for statement in declaration.defn.defs.body
             if isinstance(statement, AssignmentStmt) and statement.unanalyzed_type is not None
             for part in descended((statement.unanalyzed_type,), lambda part: part.args if isinstance(part, UnboundType) else ())
@@ -92,10 +88,16 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
     def misused(found: Node) -> tuple[tuple[Node, str], ...]:
         match found:
-            case CallExpr(callee=callee, arg_names=names, args=arguments) if called(callee) == _REMOVAL and any(
-                name == "ignore_errors" and isinstance(value, NameExpr) and value.fullname == "builtins.True" for name, value in zip(names, arguments)
+            case CallExpr(callee=callee, arg_names=names, args=arguments, arg_kinds=kinds) if called(callee) == _REMOVAL and any(
+                (name == "ignore_errors" or (index == 1 and all(kind.is_positional() for kind in kinds[:2]))) and isinstance(value, NameExpr) and value.fullname == "builtins.True"
+                for index, (name, value) in enumerate(zip(names, arguments))
             ):
-                return ((found, f"`{spelled(node, callee)}` with `ignore_errors=True` discards every removal failure, call `catch(shutil.rmtree, exception=OSError)` and recover `FileNotFoundError` alone"),)
+                return (
+                    (
+                        found,
+                        f"`{spelled(node, callee)}` with `ignore_errors=True` discards every removal failure, call `catch(shutil.rmtree, exception=OSError)` and recover `FileNotFoundError` alone",
+                    ),
+                )
             case CallExpr(callee=callee, args=[RefExpr(node=TypeInfo() as declaration) as registered, *_]) if called(callee) == "bpy.utils.register_class" and annotated(declaration):
                 return (
                     (
@@ -112,7 +114,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
         if (isinstance(scope, FuncDef) and scope.is_coroutine) or (isinstance(scope, GeneratorExpr) and scope not in inlined and (any(scope.is_async) or bool(direct(scope, AwaitExpr))))
     )
     errors.extend((
-        *(ErrorMisusedCall.from_node(found, message) for found, message in chain.from_iterable(map(misused, nodes))),
+        *starmap(ErrorMisusedCall.from_node, chain.from_iterable(map(misused, nodes))),
         *(
             ErrorMisusedCall.from_node(found, f"`{spelled(node, found)}` blocks the event loop inside a coroutine, call `await anyio.<name>(<arguments>)`")
             for scope in coroutines

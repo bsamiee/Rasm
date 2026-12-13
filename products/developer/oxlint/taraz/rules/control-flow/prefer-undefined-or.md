@@ -1,10 +1,10 @@
 # [PREFER_UNDEFINED_OR]
 
-`taraz/prefer-undefined-or` reports an `Option` built from an optional value only to be matched once.
+`taraz/prefer-undefined-or` reports a temporary `Option` around a value already using `undefined` or `null` for absence.
 
 ## [01]-[REASON]
 
-`Option.match(Option.fromUndefinedOr(x), ...)` allocates an `Option` that lives for one match. `UndefinedOr.match` folds the optional value directly. An `Option` that passes through more steps (`filter`, `map`) before its match stays.
+`UndefinedOr.match` and `UndefinedOr.map` operate directly on an optional value. Extracting the value immediately after wrapping it is an identity or a nullish fallback, depending on which absence markers each step accepts.
 
 ## [02]-[REFUSED]
 

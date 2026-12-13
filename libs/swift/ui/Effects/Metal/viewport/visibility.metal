@@ -22,7 +22,7 @@ static inline auto sectors(const float2 endpoints) -> uint {
     return max(angles.x, angles.y) > 0.0F && min(angles.x, angles.y) < 1.0F ? (~0U << uint(lower)) & (~0U >> uint(31 - upper)) : 0U;
 }
 
-static inline auto occluded_slice(const texture2d<float, access::read> positions,
+[[gnu::noinline]] static auto occluded_slice(const texture2d<float, access::read> positions,
     const Camera view,
     const float2 pixel,
     const float3 center,
@@ -45,13 +45,13 @@ static inline auto occluded_slice(const texture2d<float, access::read> positions
         const auto sample = [&](const float side) __attribute__((always_inline)) {
             const float distance = max(1.0F + float(index), stride * (float(index) + jitter + 0.5F));
             const float2 point = pixel + screen_axis * side * distance;
-            const auto blocked = [&]() {
+            const auto blocked = [&]() __attribute__((always_inline)) {
                 const float4 hit = positions.read(uint2(point));
                 const float3 delta = hit.xyz - center;
                 const float distance_squared = length_squared(delta);
                 const float x = dot(delta, slice_axis);
                 const float z = dot(delta, facing);
-                const auto visibility = [&]() {
+                const auto visibility = [&]() __attribute__((always_inline)) {
                     const float thickness = style.y * (1.0F + fast::sqrt(distance_squared) / style.x);
                     return dot(delta, normal) > thickness * 0.05F ? sectors(precise::atan2(float2(x), float2(z, z - thickness))) : 0U;
                 };

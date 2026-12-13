@@ -37,9 +37,11 @@ extension SessionRegistry {
         let lane = Mutex<AsyncStream<LaunchEvent>.Continuation?>(output)
         let emit = { @Sendable (event: LaunchEvent) in lane.withLock { active in _ = active?.yield(event) } }
         let finish = { @Sendable (replies: [LaunchEvent]) in
-            _ = lane.withLock { active in active.take() }.map { active in
+            switch lane.withLock({ active in active.take() }) {
+            case let active?:
                 replies.forEach { reply in _ = active.yield(reply) }
                 active.finish()
+            case nil: ()
             }
         }
         let work = { @Sendable () async -> [LaunchEvent] in
@@ -49,7 +51,7 @@ extension SessionRegistry {
                 switch (newInstance, running.count) {
                 case (false, 2...):
                     throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted())))
-                case (_, _): break
+                case (_, _): ()
                 }
                 let before = Set(running.map(\.process))
                 let pids = Set(before.map(\.pid))
@@ -69,13 +71,13 @@ extension SessionRegistry {
                         }
                     }
                     let created = !before.contains(instance.process)
-                    switch Task.isCancelled {
-                    case true:
+                    try Result { () throws(AutomationError) in try AutomationError.checkCancellation() }.mapError { failure in
                         _ = (created && instance.isHidden ? instance : nil)?.application.unhide()
-                        throw .init(.cancelled)
-                    case false: break
-                    }
-                    let replacedOnDisk: Bool = !created && (try? CodeSignature.runsInstalledCode(instance.process)) == false
+                        return failure
+                    }.get()
+                    let replacedOnDisk: Bool =
+                        !created
+                        && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
                     emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                     let attached = await Result { () async throws(AutomationError) in try await self.session(for: instance) }
                     let session: ApplicationSession
@@ -100,7 +102,10 @@ extension SessionRegistry {
                     }
                     let settled: InstanceState? = await merge(states, finished).reductions(into: unsettled) {
                         (step: inout (state: InstanceState?, done: Bool), element: (state: InstanceState?, done: Bool)) in
-                        _ = element.state.flatMap { (state: InstanceState) -> InstanceState? in state == step.state ? nil : state }.map { state in emit(.state(state: state)) }
+                        switch element.state {
+                        case let state? where state != step.state: emit(.state(state: state))
+                        case .some, nil: ()
+                        }
                         step = (element.state ?? step.state, element.done)
                     }.first(where: \.done)?.state
                     let requested: Bool? = await created ? session.reveal() : nil
@@ -109,11 +114,14 @@ extension SessionRegistry {
                     switch (Task.isCancelled, refusal) {
                     case (true, _): throw .init(.cancelled)
                     case (false, let reason?): emit(.failed(failure: AutomationError(reason)))
-                    case (false, nil): break
+                    case (false, nil): ()
                     }
                     return settled?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
                 }
-                _ = hold.released.map { released in emit(.failed(failure: released)) }
+                switch hold.released {
+                case let released?: emit(.failed(failure: released))
+                case nil: ()
+                }
                 return try hold.value.get()
             }
             return switch (launched, opening) {
@@ -146,13 +154,13 @@ extension SessionRegistry {
         }
         let launching = Task {
             switch (expires, expired) {
-            case let (end?, failure?) where clock.now >= end: finish([.failed(failure: failure)])
-            case let (end?, failure?):
+            case (let end?, let failure?) where clock.now >= end: finish([.failed(failure: failure)])
+            case (let end?, let failure?):
                 let watchdog = Task {
-                    do {
-                        try await clock.sleep(until: end)
-                        finish([.failed(failure: failure)])
-                    } catch {}
+                    switch await Result(catching: { try await clock.sleep(until: end) }) {
+                    case .success: finish([.failed(failure: failure)])
+                    case .failure: ()
+                    }
                 }
                 defer { watchdog.cancel() }
                 finish(await work())

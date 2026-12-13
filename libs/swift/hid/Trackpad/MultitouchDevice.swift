@@ -15,20 +15,12 @@ public enum MultitouchDevice {
         public let registryID: UInt64?
         public let senderID: UInt64?
 
-        public init(id: UInt64, registryID: UInt64? = nil, senderID: UInt64? = nil) {
-            (self.id, self.registryID, self.senderID) = (id, registryID, senderID)
-        }
+        public init(id: UInt64, registryID: UInt64? = nil, senderID: UInt64? = nil) { (self.id, self.registryID, self.senderID) = (id, registryID, senderID) }
     }
 
     public static var supportsFrameStreaming: Bool {
-        unsafe MTDeviceCreateList != nil
-            && MTDeviceGetDeviceID != nil
-            && MTDeviceCreateFromDeviceID != nil
-            && MTRegisterContactFrameCallbackWithRefcon != nil
-            && MTUnregisterContactFrameCallback != nil
-            && MTDeviceStart != nil
-            && MTDeviceStop != nil
-            && MTDeviceIsRunning != nil
+        unsafe MTDeviceCreateList != nil && MTDeviceGetDeviceID != nil && MTDeviceCreateFromDeviceID != nil && MTRegisterContactFrameCallbackWithRefcon != nil
+            && MTUnregisterContactFrameCallback != nil && MTDeviceStart != nil && MTDeviceStop != nil && MTDeviceIsRunning != nil
     }
 
     public static func attachedDevices(builtInOnly: Bool = false, maxAncestryDepth: Int = 32) -> [Attachment]? {
@@ -36,17 +28,11 @@ public enum MultitouchDevice {
         return switch unsafe (supportsFrameStreaming, MTDeviceGetDeviceID, MTDeviceIsBuiltIn) {
         case (true, let read?, let builtIn) where !builtInOnly || builtIn != nil:
             (unsafe MTDeviceCreateList?()?.takeRetainedValue() as? [MTDevice]).flatMap { devices in
-                let attachments = devices.lazy
-                    .filter { device in !builtInOnly || builtIn?(device) == true }
-                    .map { device in
-                        written(0) { id in unsafe read(device, &id) }.map {
-                            Attachment(
-                                id: $0,
-                                registryID: registryID(for: device),
-                                senderID: senderID(for: device, maxAncestryDepth: depth)
-                            )
-                        }
+                let attachments = devices.lazy.filter { device in !builtInOnly || builtIn?(device) == true }.map { device in
+                    written(0) { id in unsafe read(device, &id) }.map { deviceID in
+                        Attachment(id: deviceID, registryID: registryID(for: device), senderID: senderID(for: device, maxAncestryDepth: depth))
                     }
+                }
                 let identified = Array(attachments)
                 return identified.contains(nil) ? nil : identified.compactMap(\.self).filter { $0.id != 0 }
             }
@@ -57,8 +43,7 @@ public enum MultitouchDevice {
     private static func registryID(for device: MTDevice) -> UInt64? {
         withExtendedLifetime(device) {
             switch MTDeviceGetService?(device) {
-            case let service? where service != IO_OBJECT_NULL:
-                written(0) { id in unsafe IORegistryEntryGetRegistryEntryID(service, &id) }
+            case let service? where service != IO_OBJECT_NULL: written(0) { id in unsafe IORegistryEntryGetRegistryEntryID(service, &id) }
             case .some, nil: nil
             }
         }
@@ -67,21 +52,14 @@ public enum MultitouchDevice {
     private static func senderID(for device: MTDevice, maxAncestryDepth: Int) -> UInt64? {
         let isEventService = { (entry: io_registry_entry_t) in unsafe IOObjectConformsTo(entry, "IOHIDEventService") != 0 }
         return withExtendedLifetime(device) {
-            let ancestry = (MTDeviceGetService?(device))
-                .flatMap { service in service == IO_OBJECT_NULL ? nil : service }
-                .map { service in
+            let ancestry =
+                (MTDeviceGetService?(device)).flatMap { service in service == IO_OBJECT_NULL ? nil : service }.map { service in
                     Array(
-                        sequence(first: service) { entry in
-                            isEventService(entry)
-                                ? nil
-                                : written(0) { parent in unsafe IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) }
-                        }.prefix(maxAncestryDepth)
-                    )
+                        sequence(first: service) { entry in isEventService(entry) ? nil : written(0) { parent in unsafe IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) } }.prefix(
+                            maxAncestryDepth))
                 } ?? []
             defer { ancestry.dropFirst().forEach { entry in IOObjectRelease(entry) } }
-            return ancestry.last.flatMap { entry in
-                isEventService(entry) ? written(0) { id in unsafe IORegistryEntryGetRegistryEntryID(entry, &id) } : nil
-            }
+            return ancestry.last.flatMap { entry in isEventService(entry) ? written(0) { id in unsafe IORegistryEntryGetRegistryEntryID(entry, &id) } : nil }
         }
     }
 
@@ -126,8 +104,7 @@ public enum MultitouchDevice {
     /// Starts observing contact frames for a single attached trackpad device.
     /// Close stops delivery before modifying the native callback table, and a stopped device reporting `kIOReturnNotOpen` already lacks its callback.
     public static func startStream(
-        for attachment: Attachment,
-        handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
+        for attachment: Attachment, handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
     ) throws(TrackpadError) -> @Sendable () -> Void {
         let deviceID = attachment.id
         let previous = liveDevices.withLock { devices in devices.updateValue(.leased, forKey: deviceID) }
@@ -147,15 +124,9 @@ public enum MultitouchDevice {
         }
         let (device, register, unregister, start, stop, isRunning) =
             switch unsafe (
-                MTDeviceCreateFromDeviceID?(deviceID)?.takeRetainedValue(),
-                MTRegisterContactFrameCallbackWithRefcon,
-                MTUnregisterContactFrameCallback,
-                MTDeviceStart,
-                MTDeviceStop,
-                MTDeviceIsRunning
+                MTDeviceCreateFromDeviceID?(deviceID)?.takeRetainedValue(), MTRegisterContactFrameCallbackWithRefcon, MTUnregisterContactFrameCallback, MTDeviceStart, MTDeviceStop, MTDeviceIsRunning
             ) {
-            case (let device?, let register?, let unregister?, let start?, let stop?, let isRunning?):
-                unsafe (device, register, unregister, start, stop, isRunning)
+            case (let device?, let register?, let unregister?, let start?, let stop?, let isRunning?): unsafe (device, register, unregister, start, stop, isRunning)
             case (nil, .some, .some, .some, .some, .some): throw TrackpadError(.deviceNotFound(deviceID))
             default: throw TrackpadError(.unavailable)
             }
@@ -167,8 +138,7 @@ public enum MultitouchDevice {
             }
         try verified.get()
         let registration = frames.register(handler)
-        let registered: Result<Void, TrackpadError> =
-            unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(.registrationFailed))
+        let registered: Result<Void, TrackpadError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(.registrationFailed))
         try registered.get()
         let close = { @Sendable in
             let status = stop(device)

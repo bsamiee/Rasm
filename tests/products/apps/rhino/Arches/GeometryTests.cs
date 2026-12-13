@@ -36,7 +36,7 @@ public sealed class GeometryTests {
     [Theory]
     [MemberData(nameof(ProfileCases))]
     public async Task ProfilesTraverseTheSpringingsAndCrownOnATiltedPlane(string name) {
-        ArchChoice choice = ArchChoice.First(Arch.Items.Single(type => type.Key.Equals(name, StringComparison.Ordinal)));
+        ArchChoice choice = ArchChoice.First(Arch.Get(name));
         ArchSpan span = ArchSpan.Validated(new(2d, 3d, 4d), new(2d, 11d, 10d), Vector3d.XAxis).ThrowIfFail();
         Interval rises = choice.Construction.RiseRatios;
         double ratio = rises.IsSingleton ? rises.T0 : double.IsFinite(rises.T1) ? rises.Mid : rises.T0 + 0.7;

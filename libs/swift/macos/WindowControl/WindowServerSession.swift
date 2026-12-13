@@ -367,7 +367,7 @@ struct WindowServerSession: Sendable {
                 case .some, nil: nil
                 }
             }
-            let animated: Set<CGWindowID> = Set(transitions.map { transition in transition.request.windowID })
+            let animated: Set<CGWindowID> = Set(transitions.map(\.request.windowID))
             let immediate = await apply(requests.filter { request in !animated.contains(request.windowID) })
             let ticks: AsyncStream<FrameTiming> = (transitions.isEmpty ? FrameMotionPolicy.instant : timing).timings(clock: clock)
             let failures: [WindowServerError] = await ticks.prefix(while: { (tick: FrameTiming) in !tick.isFinal }).reduce(into: immediate.failures) {
@@ -380,7 +380,7 @@ struct WindowServerSession: Sendable {
                     }
                 ).failures
             }
-            let settled = await apply(transitions.map { transition in transition.request })
+            let settled = await apply(transitions.map(\.request))
             return (immediate.writes.merging(settled.writes) { _, final in final }, failures + settled.failures)
         case (.proxy(_, _, let mode, let rendering), .eased):
             let items = requests.compactMap { request -> ProxyAnimationItem? in

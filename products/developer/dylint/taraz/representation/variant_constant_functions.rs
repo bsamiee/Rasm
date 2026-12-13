@@ -46,7 +46,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && arms.iter().all(|arm| {
                         arm.guard.is_none()
                             && literal_or_const(typeck, peel_blocks(arm.body))
-                            && if let PatKind::Or(alternatives) = arm.pat.kind { alternatives } else { slice::from_ref(arm.pat) }.iter().all(|alternative| matches!(alternative.res(typeck), Res::Def(..)))
+                            && if let PatKind::Or(alternatives) = arm.pat.kind { alternatives } else { slice::from_ref(arm.pat) }
+                                .iter()
+                                .all(|alternative| matches!(alternative.res(typeck), Res::Def(..)))
                     }) =>
                 self.functions.entry(keyed.did()).or_default().push(owner),
             ExprKind::Call(_, [receiver]) | ExprKind::MethodCall(_, receiver, [], _)

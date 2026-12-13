@@ -140,19 +140,17 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
         nodes: readonly ComponentValue[],
         {
             kind,
-            rangeOnly = false,
             guarded = false,
             property,
             call = Array.empty,
         }: {
             readonly kind: 'var' | 'style';
-            readonly rangeOnly?: boolean;
             readonly guarded?: boolean;
             readonly property: (read: Read) => readonly A[];
             readonly call?: (node: FunctionNode) => readonly A[];
         },
     ): readonly A[] {
-        const reader = new Reader({ rangeOnly, guarded, property, call });
+        const reader = new Reader({ guarded, property, call });
         return Value.collect(nodes, (node) => (isFunctionNode(node) ? reader.handle(node, kind) : {}));
     }
 
@@ -251,7 +249,6 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 }
 
 class Reader<A> extends Data.Class<{
-    readonly rangeOnly: boolean;
     readonly guarded: boolean;
     readonly property: (read: Read) => readonly A[];
     readonly call: (node: FunctionNode) => readonly A[];
@@ -280,8 +277,7 @@ class Reader<A> extends Data.Class<{
     }
 
     fallback(nodes: readonly ComponentValue[]): readonly A[] {
-        const reader = this.rangeOnly ? new Reader({ ...this, rangeOnly: false }) : this;
-        return Value.collect(nodes, (node) => (isFunctionNode(node) ? reader.handle(node) : {}));
+        return Value.collect(nodes, (node) => (isFunctionNode(node) ? this.handle(node) : {}));
     }
 
     segment(nodes: readonly ComponentValue[]): readonly A[] {
@@ -290,15 +286,15 @@ class Reader<A> extends Data.Class<{
 
     style(nodes: readonly ComponentValue[]): readonly A[] {
         return Option.match(Array.findFirstIndex(nodes, isColon), {
-            onSome: (index) => (this.rangeOnly ? [] : [...this.segment(nodes.slice(0, index)), ...this.fallback(nodes.slice(index + 1))]),
+            onSome: (index) => [...this.segment(nodes.slice(0, index)), ...this.fallback(nodes.slice(index + 1))],
             onNone: () =>
                 nodes.some((node) => isTokenNode(node) && isTokenDelim(node.value) && RANGE_DELIMS.has(node.value[4].value))
                     ? this.segment(nodes)
                     : nodes.flatMap((node) =>
                           Value.match<readonly A[]>(node, {
                               onBlock: (block) => this.style(block.value),
-                              onFunction: (fn) => (this.rangeOnly ? [] : this.fallback([fn])),
-                              onToken: (token) => (this.rangeOnly ? [] : Option.toArray(Value.dashed(token)).flatMap(this.property)),
+                              onFunction: (fn) => this.fallback([fn]),
+                              onToken: (token) => Option.toArray(Value.dashed(token)).flatMap(this.property),
                               onOther: Array.empty,
                           }),
                       ),

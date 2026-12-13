@@ -27,6 +27,7 @@
 
     <PropertyGroup Label="Platform References">
         <_PlatformReferenceFramework>net$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 2))</_PlatformReferenceFramework>
+        <_WindowsDesktopReferenceDirectory Condition="'$(PkgMicrosoft_WindowsDesktop_App_Ref)' != ''">$([MSBuild]::NormalizeDirectory('$(PkgMicrosoft_WindowsDesktop_App_Ref)', 'ref', '$(_PlatformReferenceFramework)'))</_WindowsDesktopReferenceDirectory>
     </PropertyGroup>
 
     <PropertyGroup Label="Native Assets">
@@ -113,7 +114,7 @@
         <_DirectWindowsDesktopRef Include="@(PackageReference->WithMetadataValue('Identity', 'Microsoft.WindowsDesktop.App.Ref'))" />
         <_DirectWindowsDesktopRef Remove="@(_DirectWindowsDesktopRef->WithMetadataValue('AdditionalReference', 'true'))" />
         <WindowsDesktopReference Include="PresentationCore;PresentationFramework;System.Windows.Forms;WindowsBase" Exclude="@(Reference->'%(Filename)')" />
-        <Reference Include="@(WindowsDesktopReference->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(_PlatformReferenceFramework)/%(Identity).dll')" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != ''" />
+        <Reference Include="@(WindowsDesktopReference->'$(_WindowsDesktopReferenceDirectory)%(Identity).dll')" Private="false" Condition="'@(_DirectWindowsDesktopRef)' != '' and '$(_WindowsDesktopReferenceDirectory)' != ''" />
     </ItemGroup>
 
     <ItemGroup Label="Package Assets">
@@ -132,6 +133,12 @@
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="KeepWindowsDesktopReferencesCompileOnly" AfterTargets="ResolveAssemblyReferences" Condition="'$(_WindowsDesktopReferenceDirectory)' != ''">
+        <ItemGroup>
+            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.RootDir)%(ReferenceCopyLocalPaths.Directory)' == '$(_WindowsDesktopReferenceDirectory)'" />
+        </ItemGroup>
+    </Target>
 
     <Target Name="FetchFiles" BeforeTargets="CoreCompile" Condition="'@(FetchedFile)' != '' and '$(DesignTimeBuild)' != 'true'">
         <DownloadFile SourceUrl="%(FetchedFile.Identity)" DestinationFolder="$(IntermediateOutputPath)" DestinationFileName="%(FetchedFile.Sha256)" Retries="3" Condition="!Exists('$(_FetchedStore)%(FetchedFile.Sha256)')" />

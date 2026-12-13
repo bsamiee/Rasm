@@ -16,16 +16,7 @@ public struct TouchContactState: RawRepresentable, Hashable, Codable, Sendable, 
     public static let lingerInRange = Self(rawValue: 6)
     public static let outOfRange = Self(rawValue: 7)
 
-    public static let allCases: [Self] = [
-        .notTracking,
-        .startInRange,
-        .hoverInRange,
-        .makeTouch,
-        .touching,
-        .breakTouch,
-        .lingerInRange,
-        .outOfRange,
-    ]
+    public static let allCases: [Self] = [.notTracking, .startInRange, .hoverInRange, .makeTouch, .touching, .breakTouch, .lingerInRange, .outOfRange]
 
     public var isTouching: Bool { self == .makeTouch || self == .touching }
 }
@@ -43,17 +34,7 @@ public struct MultitouchContact: Hashable, Sendable {
     public internal(set) var angle: Double
     public internal(set) var pressure: Double
 
-    public init(
-        pathID: Int32,
-        fingerID: Int32,
-        state: TouchContactState,
-        x: Double,
-        y: Double,
-        majorAxis: Double = 0,
-        minorAxis: Double = 0,
-        angle: Double = 0,
-        pressure: Double = 1
-    ) {
+    public init(pathID: Int32, fingerID: Int32, state: TouchContactState, x: Double, y: Double, majorAxis: Double = 0, minorAxis: Double = 0, angle: Double = 0, pressure: Double = 1) {
         (self.pathID, self.fingerID, self.state, self.x, self.y) = (pathID, fingerID, state, x, y)
         (self.majorAxis, self.minorAxis, self.angle, self.pressure) = (majorAxis, minorAxis, angle, pressure)
     }
@@ -62,15 +43,7 @@ public struct MultitouchContact: Hashable, Sendable {
 extension MultitouchContact {
     init(_ touch: MTTouch) {
         self.init(
-            pathID: touch.path_index,
-            fingerID: touch.finger_id,
-            state: TouchContactState(rawValue: UInt32(bitPattern: touch.state)),
-            x: Double(touch.normalized.position.x),
-            y: Double(touch.normalized.position.y),
-            majorAxis: Double(touch.major_axis),
-            minorAxis: Double(touch.minor_axis),
-            angle: Double(touch.angle),
-            pressure: Double(touch.z_total)
-        )
+            pathID: touch.path_index, fingerID: touch.finger_id, state: TouchContactState(rawValue: UInt32(bitPattern: touch.state)), x: Double(touch.normalized.position.x),
+            y: Double(touch.normalized.position.y), majorAxis: Double(touch.major_axis), minorAxis: Double(touch.minor_axis), angle: Double(touch.angle), pressure: Double(touch.z_total))
     }
 }

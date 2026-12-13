@@ -6,9 +6,10 @@ public import CoreGraphics
 internal import Desktop
 public import Encoding
 public import Foundation
+internal import Privacy
 internal import Rendering
-internal import WindowServer
 @unsafe @preconcurrency internal import ScreenCaptureKit
+internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,9 +25,12 @@ public struct Capture: Encodable, Sendable {
     public struct LongestSide: RawRepresentable, Decodable, Sendable {
         public let rawValue: Int
 
-        public init?(rawValue: Int) { try? self.init(admitted: (1...Int.max).admitting(rawValue)) }
-
-        private init(admitted: Int) { rawValue = admitted }
+        public init?(rawValue: Int) {
+            switch rawValue {
+            case 1...: self.rawValue = rawValue
+            default: return nil
+            }
+        }
     }
 
     public struct Annotation: Decodable, Sendable {
@@ -47,7 +51,19 @@ public struct Capture: Encodable, Sendable {
         case recording(keyFrameLimit: Recording.KeyFrameLimit, duration: Capture.Milliseconds, movie: URL?)
     }
 
-    private enum CodingKeys: CodingKey { case png, width, height, frame, windows, backingStore, document, activation, text, barcodes, tables }
+    private enum CodingKeys: CodingKey {
+        case png
+        case width
+        case height
+        case frame
+        case windows
+        case backingStore
+        case document
+        case activation
+        case text
+        case barcodes
+        case tables
+    }
 
     // --- [STATE]
 
@@ -124,14 +140,14 @@ extension ApplicationSession {
     }
 
     public func capture(
-        _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], recognizeText: Bool = false
+        _ source: Capture.Source, longestSide: Capture.LongestSide? = nil, annotations: [Capture.Annotation] = [], annotationStyle: Capture.AnnotationStyle = .standard, recognizeText: Bool = false
     ) async throws(AutomationError) -> (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?) {
         try requireOpen()
         try LoginSession.require()
         return try await Capture.granted { () async throws(AutomationError) in
             let reading: Locale.Language? = recognizeText ? language : nil
             let menus: Bool = hasOpenMenus()
-            let (shots, activation, restored) = try await presenting(source[case: \.element].map { ref in [ref] } ?? []) { _ async throws(AutomationError) in
+            let (shots, activation, restored) = try await presenting(source[case: \.element].map { ref in [ref] } ?? []) { _ async in
                 await capturePlan(source, showing: menus).concurrentMap { entry in
                     await Result { () async throws(AutomationError) in
                         let plan = try entry.get()
@@ -140,6 +156,7 @@ extension ApplicationSession {
                 }
             }
             let shown: [CGWindowID: URL] = documents()
+            let recognitionPolicy = policy.recognition
             let frames: [Result<Capture, AutomationError>] = await shots.concurrentMap { shot in
                 await Result { () async throws(AutomationError) -> Capture in
                     let (captured, windows) = try shot.get()
@@ -152,11 +169,12 @@ extension ApplicationSession {
                     let recognized: Recognition? =
                         switch reading {
                         case let language?:
-                            try await Recognition.recognize(in: raw, frame: captured.frame, language: language, purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)))
+                            try await Recognition.recognize(
+                                in: raw, frame: captured.frame, language: language, purpose: .capture(delivered: CGSize(width: sized.width, height: sized.height)), policy: recognitionPolicy)
                         case nil: nil
                         }
                     return Capture(
-                        image: try sized.annotated(with: annotations, in: captured.frame), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
+                        image: try sized.annotated(with: annotations, in: captured.frame, style: annotationStyle), frame: captured.frame, windows: windows, backingStore: captured.backingStore,
                         document: windows.firstNonNil { number in shown[number] }, activation: activation, recognized: recognized)
                 }
             }
@@ -166,15 +184,16 @@ extension ApplicationSession {
 
     func recognizeText(in windows: [CGWindowID], labels: Set<String>) async throws(AutomationError) -> [CGWindowID: [RecognizedText]] {
         let language = self.language
+        let recognitionPolicy = policy.recognition
         let reads: [Result<[RecognizedText], AutomationError>] =
             try await windows.isEmpty
             ? []
-            : Capture.granted { () async throws(AutomationError) in
+            : Capture.granted {
                 await capturePlan(.windows(numbers: windows), showing: false).concurrentMap { entry in
                     await Result { () async throws(AutomationError) -> [RecognizedText] in
                         let plan = try entry.get()
                         let shot = try await plan.capture(longestSide: nil)
-                        return try await Recognition.recognize(in: shot.image, frame: shot.frame, language: language, purpose: .labels(labels)).text
+                        return try await Recognition.recognize(in: shot.image, frame: shot.frame, language: language, purpose: .labels(labels), policy: recognitionPolicy).text
                     }
                 }
             }

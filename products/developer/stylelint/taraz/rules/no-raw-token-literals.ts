@@ -80,8 +80,7 @@ const VERDICTS: Record.ReadonlyRecord<Kind, (literals: Literals) => keyof typeof
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const noRawTokenLiterals = LintRule.make({
-    name: 'no-raw-token-literals',
+const noRawTokenLiterals = LintRule.make(import.meta.url, {
     messages: { rejected: (literal: string, prop: string) => `Unexpected raw token literal "${literal}" in custom property "${prop}" outside token layers` },
     options: {
         tokenLayers: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['tokens']))),
@@ -89,16 +88,17 @@ const noRawTokenLiterals = LintRule.make({
         allowRelativeColors: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
         ignoreColorSyntaxes: Schema.Literals(['hex', 'named']).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed(['hex', 'named'] as const))),
     },
-    compile: ({ tokenLayers, types, allowRelativeColors, ignoreColorSyntaxes }) => ({ layers: new Set(tokenLayers.map((layer) => layer.toLowerCase())), types, allowRelativeColors, ignored: new Set<Kind>(ignoreColorSyntaxes) }),
-    check: ({ result, sheet, options }) =>
-        pipe(
+    check: ({ result, sheet, options: { tokenLayers, types: configured, allowRelativeColors, ignoreColorSyntaxes } }) => {
+        const layers = new Set(tokenLayers.map((layer) => layer.toLowerCase()));
+        return pipe(
             decodeCore(result.stylelint.config),
             Option.map(({ rules }) => rules[CORE_RULE][0]),
-            Option.getOrElse(() => options.types),
-            (types) => new Literals({ result, colors: types.includes(COLOR), types: types.filter((type) => type !== COLOR), allowRelativeColors: options.allowRelativeColors, ignored: options.ignored }),
+            Option.getOrElse(() => configured),
+            (types) => new Literals({ result, colors: types.includes(COLOR), types: types.filter((type) => type !== COLOR), allowRelativeColors, ignored: new Set<Kind>(ignoreColorSyntaxes) }),
             (literals) =>
-                sheet.declarations.filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, options.layers)).flatMap((decl) => literals.of(Value.of(decl)).map((node) => ({ node: decl, message: 'rejected' as const, args: [node.toString(), decl.prop] as const, span: Value.at(decl, Value.span(node)) }))),
-        ),
+                sheet.declarations.filter((decl) => decl.prop.startsWith('--') && !Sheet.isWithinLayer(decl, layers)).flatMap((decl) => literals.of(Value.of(decl)).map((node) => ({ node: decl, message: 'rejected' as const, args: [node.toString(), decl.prop] as const, span: Value.at(decl, Value.span(node)) }))),
+        );
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

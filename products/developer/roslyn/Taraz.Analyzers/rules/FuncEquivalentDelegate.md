@@ -15,7 +15,7 @@ Delegate restates a `Func` or `Action`, use the generic delegate.
 
 ## [02]-[REFUSES]
 
-Delegates `Func` or `Action` express, with no attribute, `ref`, `out`, `in`, `params`, pointer, optional, or repeated parameter type, no event handler shape, and at most sixteen parameters, add a name the call site does not read.
+A custom delegate adds a name when the target framework's `Func` or `Action` expresses its full signature. Delegate attributes, constraints, repeated parameter types, and event handler contracts keep their declarations.
 
 ## [03]-[MESSAGE]
 

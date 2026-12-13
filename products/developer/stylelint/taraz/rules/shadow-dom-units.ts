@@ -1,4 +1,4 @@
-import { Data, Effect, Function, Option, pipe, type Predicate, Record, Schema, Struct } from 'effect';
+import { Data, Effect, Function, Option, type Predicate, Record, Schema, Struct } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -42,8 +42,7 @@ const hits = (node: Declaration | AtRule, units: ReadonlySet<string>) => (units.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const shadowDomUnits = LintRule.make({
-    name: 'shadow-dom-units',
+const shadowDomUnits = LintRule.make(import.meta.url, {
     messages: {
         rejectedDecl: (unit: string, prop: string) => `Unexpected unit "${unit}" for property "${prop}"`,
         rejectedQuery: (unit: string, atRule: string) => `Unexpected root-relative unit "${unit}" in @${atRule} inside Shadow DOM stylesheet`,
@@ -54,11 +53,16 @@ const shadowDomUnits = LintRule.make({
         ignoreProperties: LintRule.Patterns,
         mode: Schema.Literals(Struct.keys(MODES)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('replace' as const))),
     },
-    compile: ({ isolated, ignoreProperties, mode }, primary) => pipe([Policy.of(primary === true ? DOCUMENT : primary), Policy.of(isolated)] as const, ([document, shadow]) => ({ document, shadow: MODES[mode](document, shadow), queryUnits: shadow.units, ignoreProperties })),
-    check: ({ sheet, options }) => [
-        ...sheet.declarations.filter((decl) => !options.ignoreProperties(decl.prop)).flatMap((decl) => hits(decl, (sheet.shadow ? options.shadow : options.document).unitsOf(decl.prop)).map(({ unit, span }) => ({ node: decl, message: 'rejectedDecl' as const, args: [unit, decl.prop] as const, span }))),
-        ...(sheet.shadow ? sheet.atRules.filter((atRule) => QUERY_AT_RULES.has(atRule.name.toLowerCase())) : []).flatMap((atRule) => hits(atRule, options.queryUnits).map(({ unit, span }) => ({ node: atRule, message: 'rejectedQuery' as const, args: [unit, atRule.name] as const, span }))),
-    ],
+    check: ({ sheet, options: { isolated, ignoreProperties, mode }, primary }) => {
+        const document = Policy.of(primary === true ? DOCUMENT : primary);
+        const shadow = Policy.of(isolated);
+        const policy = sheet.shadow ? MODES[mode](document, shadow) : document;
+        const queryUnits = shadow.units;
+        return [
+            ...sheet.declarations.filter((decl) => !ignoreProperties(decl.prop)).flatMap((decl) => hits(decl, policy.unitsOf(decl.prop)).map(({ unit, span }) => ({ node: decl, message: 'rejectedDecl' as const, args: [unit, decl.prop] as const, span }))),
+            ...(sheet.shadow ? sheet.atRules.filter((atRule) => QUERY_AT_RULES.has(atRule.name.toLowerCase())) : []).flatMap((atRule) => hits(atRule, queryUnits).map(({ unit, span }) => ({ node: atRule, message: 'rejectedQuery' as const, args: [unit, atRule.name] as const, span }))),
+        ];
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

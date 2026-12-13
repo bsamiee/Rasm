@@ -65,11 +65,13 @@ public final class RotatingFile: Sendable {
             let checkedOut = writer.withLock { held in held.take() }
             let returned = try append(data, to: checkedOut, path: path, before: expiry).intoRaw()
             let excess: OwnedFileDescriptor? = writer.withLock { held in
-                switch held == nil {
-                case true:
+                switch held.take() {
+                case nil:
                     held = OwnedFileDescriptor(returned)
                     return nil
-                case false: return OwnedFileDescriptor(returned)
+                case let existing?:
+                    held = consume existing
+                    return OwnedFileDescriptor(returned)
                 }
             }
             _ = consume excess

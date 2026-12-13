@@ -136,40 +136,6 @@ const Autospace = Schema.Struct({
     size: NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0.125))),
 });
 
-class Partial extends Schema.Opaque<Partial>()(
-    Schema.Struct({
-        size: Positive,
-        weight: Weight,
-        width: NonNegative,
-        slope: Slope,
-        synthesis: Synthesis.mapFields(Struct.map(Schema.optionalKey)),
-        smallCapScale: Positive,
-        sizeAdjust: Schema.OptionFromNullOr(SizeAdjust),
-        emoji: Emoji,
-        caps: Caps,
-        position: Position,
-        ligatures: Ligatures.mapFields(Struct.map(Schema.optionalKey)),
-        numeric: Numeric.mapFields(Struct.map(Schema.optionalKey)),
-        alternates: Alternates.mapFields((fields) => Struct.map({ ...fields, ...Struct.Record(Struct.keys(ALTERNATES.indexed), Schema.OptionFromNullOr(Schema.Natural)) }, Schema.optionalKey)),
-        eastAsian: EastAsian.mapFields(Struct.map(Schema.optionalKey)),
-        variations: Schema.Record(Tag, Schema.NullOr(Schema.Finite)),
-        opticalSizing: OpticalSizing,
-        leading: Leading,
-        features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
-        numberingSystem: Schema.OptionFromNullOr(Digits.System),
-        marks: Marks.mapFields(Struct.map(Schema.optionalKey)),
-        tracking: Schema.Finite,
-        wordSpacing: Schema.Finite,
-        language: Schema.OptionFromNullOr(Language),
-        direction: Schema.OptionFromNullOr(Direction),
-        kerning: Kerning,
-        transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
-        orientation: Orientation,
-        combine: Combine,
-        spacingTrim: SpacingTrim,
-        autospace: Autospace.mapFields(Struct.map(Schema.optionalKey)),
-    }).mapFields(Struct.map(Schema.optionalKey)),
-) {}
 class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: unique symbol }>('CharacterStyle')({
     size: Positive.pipe(Schema.withConstructorDefault(Effect.succeed(1))),
     weight: Weight.pipe(Schema.withConstructorDefault(Effect.succeed(400))),
@@ -202,9 +168,40 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     spacingTrim: SpacingTrim.pipe(Schema.withConstructorDefault(Effect.succeed(SpacingTrim.cases.Positions.make({ start: 'space-start' })))),
     autospace: Autospace.pipe(Schema.withConstructorDefault(Effect.succeed(Autospace.make({})))),
 }) {
-    static readonly Partial = Partial;
+    static readonly Partial = Schema.Struct({
+        size: Positive,
+        weight: Weight,
+        width: NonNegative,
+        slope: Slope,
+        synthesis: Synthesis.mapFields(Struct.map(Schema.optionalKey)),
+        smallCapScale: Positive,
+        sizeAdjust: Schema.OptionFromNullOr(SizeAdjust),
+        emoji: Emoji,
+        caps: Caps,
+        position: Position,
+        ligatures: Ligatures.mapFields(Struct.map(Schema.optionalKey)),
+        numeric: Numeric.mapFields(Struct.map(Schema.optionalKey)),
+        alternates: Alternates.mapFields((fields) => Struct.map({ ...fields, ...Struct.Record(Struct.keys(ALTERNATES.indexed), Schema.OptionFromNullOr(Schema.Natural)) }, Schema.optionalKey)),
+        eastAsian: EastAsian.mapFields(Struct.map(Schema.optionalKey)),
+        variations: Schema.Record(Tag, Schema.NullOr(Schema.Finite)),
+        opticalSizing: OpticalSizing,
+        leading: Leading,
+        features: Schema.Record(Tag, Schema.NullOr(Schema.Natural)),
+        numberingSystem: Schema.OptionFromNullOr(Digits.System),
+        marks: Marks.mapFields(Struct.map(Schema.optionalKey)),
+        tracking: Schema.Finite,
+        wordSpacing: Schema.Finite,
+        language: Schema.OptionFromNullOr(Language),
+        direction: Schema.OptionFromNullOr(Direction),
+        kerning: Kerning,
+        transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
+        orientation: Orientation,
+        combine: Combine,
+        spacingTrim: SpacingTrim,
+        autospace: Autospace.mapFields(Struct.map(Schema.optionalKey)),
+    }).mapFields(Struct.map(Schema.optionalKey));
     static readonly separators: ReadonlySet<number> = new Set([0x20, 0xa0, 0x13_61, 0x1_01_00, 0x1_01_01, 0x1_03_9f, 0x1_09_1f]);
-    static readonly merge = (style: CharacterStyle, change: Partial) =>
+    static readonly merge = (style: CharacterStyle, change: typeof CharacterStyle.Partial.Type) =>
         CharacterStyle.makeEffect({
             ...style,
             ...Struct.evolve(change, {

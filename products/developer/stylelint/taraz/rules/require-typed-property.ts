@@ -1,7 +1,7 @@
 import { isTokenNode, type TokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenNumeric } from '@csstools/css-tokenizer';
 import { Array, Filter, Option, Record } from 'effect';
-import { type AtRule, type Declaration, Rule } from 'postcss';
+import { type Declaration, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -9,40 +9,33 @@ import { LintRule } from '#/lint-rule';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEPENDENT_UNIT = /^(?:r?(?:em|ex|cap|ch|ic|lh)|cq(?:[whib]|min|max))$/iu;
-const STYLE_RANGE = /(?:style\(.*[<>]|\\)/isu;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const requireTypedProperty = LintRule.make({
-    name: 'require-typed-property',
+const requireTypedProperty = LintRule.make(import.meta.url, {
     messages: {
         untyped: (prop: string, context: string) => `Custom property "${prop}" used in ${context} requires a typed @property registration (syntax !== "*")`,
         dependentInitialValue: (token: string, prop: string) => `Invalid @property "${prop}" initial-value "${token}": must be computationally independent`,
     },
     options: { registeredProperties: LintRule.Patterns },
-    compile: (options) => options,
     check: ({ sheet, resolved, options }) => {
         const isTyped = (name: string): boolean => options.registeredProperties(name) || Option.exists(resolved.registration(name), ({ typed }) => typed);
         const untyped =
-            (node: AtRule | Declaration, context: string) =>
+            (node: Declaration, context: string) =>
             ({ name, span }: Parameters<Parameters<typeof Value.reads>[1]['property']>[0]) =>
                 isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, context] as const, span: Value.at(node, span) }];
         return [
-            ...Array.fromIterable(sheet.registry.registered.values()).flatMap(({ name, initialValue, typed }) =>
-                (typed ? Option.toArray(initialValue) : []).flatMap((decl) =>
-                    Value.collect<TokenNode>(Value.of(decl), (item) =>
+            ...sheet.registry.registered.entries().flatMap(([name, { initialValue, typed }]) =>
+                (typed ? Option.toArray(initialValue) : []).flatMap((value) =>
+                    Value.collect<TokenNode>(value.nodes, (item) =>
                         Value.match(item, {
                             onFunction: (fn) => ({ recurse: !Value.isCall('var')(fn) }),
                             onToken: (token) => (isTokenDimension(token.value) && DEPENDENT_UNIT.test(token.value[4].unit) ? { emit: [token] } : {}),
                             onOther: () => ({}),
                         }),
-                    ).map((token) => ({ node: decl, message: 'dependentInitialValue' as const, args: [token.value[1], name] as const, span: Value.at(decl, Value.span(token)) })),
+                    ).map((token) => ({ node: value.node, message: 'dependentInitialValue' as const, args: [token.value[1], name] as const, span: value.at(Value.span(token)) })),
                 ),
             ),
-            ...[
-                ...sheet.declarations.filter((decl) => STYLE_RANGE.test(decl.value)).map((node) => ({ node, context: 'style() range query' })),
-                ...sheet.atRules.filter((atRule) => Sheet.at('container')(atRule) && STYLE_RANGE.test(atRule.params)).map((node) => ({ node, context: '@container style() range query' })),
-            ].flatMap(({ node, context }) => Value.reads(Value.of(node), { kind: 'style', rangeOnly: true, guarded: true, property: untyped(node, context) })),
             ...sheet.containers.flatMap((container) => Sheet.transitions(Sheet.declarations(container))).flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(untyped(node, node.prop)))),
             ...sheet.atRules
                 .filter(Sheet.isKeyframes)
