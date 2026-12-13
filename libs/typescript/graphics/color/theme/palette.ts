@@ -356,11 +356,11 @@ class Palette extends Schema.Class<Palette, { readonly brand: unique symbol }>('
                     },
                 ] as const;
             });
-        const named = [[...this.swatches, ...this.groups].map(({ name }) => name), ...this.groups.map((group) => group.swatches.map(({ name }) => name))];
-        if (!named.every((names) => names.every((name) => String.isNonEmpty(name) && !name.startsWith('$')) && new Set(names).size === names.length)) {
-            return Result.fail(ColorError.of({ _tag: 'Codec' }, this.name ?? 'dtcg'));
-        }
-        return Result.succeed(Formatter.formatJson({ ...(this.name === undefined ? {} : { $description: this.name }), ...tokens(this.swatches), ...Record.fromIterableWith(this.groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }] as const) }, { space: indent }));
+        return Result.liftPredicate(
+            [[...this.swatches, ...this.groups], ...this.groups.map(Struct.get('swatches'))].map((scope) => scope.map(Struct.get('name'))),
+            Array.every((names) => new Set(names.filter((name) => String.isNonEmpty(name) && !name.startsWith('$'))).size === names.length),
+            () => ColorError.of({ _tag: 'Codec' }, this.name ?? 'dtcg'),
+        ).pipe(Result.map(() => Formatter.formatJson({ ...(this.name === undefined ? {} : { $description: this.name }), ...tokens(this.swatches), ...Record.fromIterableWith(this.groups, (group) => [group.name, { $type: 'color', ...tokens(group.swatches) }] as const) }, { space: indent })));
     }
 }
 
