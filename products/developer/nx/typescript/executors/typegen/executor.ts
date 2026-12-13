@@ -1,6 +1,7 @@
 import { dirname, posix, resolve } from 'node:path';
 import { generateTypes, loadAndParseConfig } from '@cloudflare/config';
 import { executor } from '@rasm/nx/executor';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -18,10 +19,9 @@ const typegen = executor(
         const source = resolve(root, configPath);
         const output = resolve(root, outputPath);
         const directory = dirname(output);
-        const [{ config }, existingContent] = yield* Effect.all(
-            [Effect.tryPromise({ try: () => loadAndParseConfig(source, { mode, isPreview: false }), catch: (cause) => new Cause.UnknownError(cause, `Failed to load ${configPath}`) }), fs.readFileString(output).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined))],
-            { concurrency: 'unbounded' },
-        );
+        const [{ config }, existingContent] = yield* Effect.all([Effect.tryPromise({ try: () => loadAndParseConfig(source, { mode, isPreview: false }), catch: (cause) => new Cause.UnknownError(cause, `Failed to load ${configPath}`) }), NxWorkspace.read(output).pipe(Effect.map(Option.getOrUndefined))], {
+            concurrency: 'unbounded',
+        });
         const { compatibilityDate, compatibilityFlags } = yield* Effect.fromOption(Option.fromUndefinedOr(config.worker), () => new Cause.NoSuchElementError(`${configPath} must define a Worker`));
         const bindings = generateTypes({ configPath: source, outputPath: output });
         const content = includeRuntime

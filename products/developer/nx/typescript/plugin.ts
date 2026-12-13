@@ -171,7 +171,7 @@ const plugin = Plugin({
     versionActions: '@nx/js/src/release/version-actions',
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
-        const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetName, resolveOutput } = context;
+        const { workspaceRoot, isProject, relativize, glob, executor, nxExecutor, targetName, resolveOutput, readDeclaredTargets } = context;
         const [{ detectPackageManager }, { findProjectForPath, getCatalogManager, getLockFileName }] = yield* Effect.all([Effect.promise(() => import('@nx/devkit')), Effect.promise(() => import('@nx/devkit/internal'))], { concurrency: 'unbounded' });
         const manager = detectPackageManager(workspaceRoot);
         const base = join(workspaceRoot, MANIFEST);
@@ -477,15 +477,16 @@ const plugin = Plugin({
                 );
         });
         const packInputs = ['default', upstreamManifest, ...('version' in namedInputs ? ['^version'] : []), ...catalogInputs, { dependentTasksOutputFiles: '**/*' }];
-        const publintPart = {
+        const generatedAt = (root: string, held: readonly string[]) => held.filter((name) => name in readDeclaredTargets(root) || (name === targetName('typegen') && existsSync(join(workspaceRoot, root, CLOUDFLARE))));
+        const publintPart = (dependsOn: readonly string[]) => ({
             tool: 'publint' as const,
             options: { publint: true },
-            dependsOn: [targetName('codegen'), targetName('build')],
+            dependsOn,
             inputs: [...packInputs, { externalDependencies: ['publint'] }],
             help: { command: `${context.exec()} publint run --help`, example: { args: ['--level', 'warning'] } },
-        };
+        });
         const synced = NxWorkspace.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
-        const dependsOnFor = (generated: string | TargetDependencyConfig = `^${targetName('codegen')}`): (string | TargetDependencyConfig)[] => [targetName('codegen'), generated, targetName('typegen'), `^${targetName('typegen')}`, `^${targetName('build')}`];
+        const dependsOnFor = (root: string, generated: string | TargetDependencyConfig = `^${targetName('codegen')}`): (string | TargetDependencyConfig)[] => ['...', ...generatedAt(root, [targetName('codegen'), targetName('typegen')]), generated, `^${targetName('typegen')}`, `^${targetName('build')}`];
         const handleNode = {
             unregistered: (file: string, root: string) => Effect.succeed(context.unregistered(root, [escapeGlob(file)])),
             foreignTsconfig: (file: string, root: string) => Effect.succeed({ sources: [escapeGlob(file), escapeGlob(posix.join(root, MANIFEST))] }),
@@ -494,10 +495,11 @@ const plugin = Plugin({
                 const activeSub = root !== '.' && program.commands.length > 0;
                 const emitting = program.outputs.length > 0;
                 const hybrid = emitting && NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite');
-                const publint = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root)) ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
+                const published = root !== '.' && manifestRoots.has(root) && isPublishable(manifestOf(root));
+                const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
                 const linted = Option.filter(linter, () => activeSub).pipe(Option.flatMap((forProject) => forProject(root)));
                 const stylelint = stylelintTargets(root);
-                const dependsOn = dependsOnFor();
+                const dependsOn = dependsOnFor(root);
                 const checked = Array.getSomes([
                     activeSub && !emitting
                         ? Option.some({
@@ -510,7 +512,7 @@ const plugin = Plugin({
                           })
                         : Option.none(),
                     Option.map(linted, (data) => ({ tool: 'oxlint' as const, options: { oxlint: data.options }, dependsOn, inputs: [...program.inputs, ...data.inputs], help: data.help })),
-                    Option.map(Option.fromUndefinedOr(publint), () => publintPart),
+                    Option.map(Option.fromUndefinedOr(publint), () => publintPart([...generatedAt(root, [targetName('codegen')]), ...(emitting ? [targetName('build')] : [])])),
                     stylelint.check,
                 ]);
                 const build = {
@@ -539,6 +541,7 @@ const plugin = Plugin({
                               },
                           ]
                         : []),
+                    ...(emitting && published ? [{ verb: 'pack', target: { dependsOn: ['...', targetName('build')] } satisfies TargetConfiguration }] : []),
                     ...Array.match(checked, { onEmpty: () => [], onNonEmpty: (parts) => [makeCheckTarget(executor('check'), parts)] }),
                     ...Option.toArray(linted).map((data) => {
                         const fix = { executor: '@nx/oxlint:lint', options: { fix: true, ...data.options } };
@@ -627,7 +630,7 @@ const plugin = Plugin({
                 }[manager];
                 const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
                 const typed = Option.isSome(noEmit) || Option.isSome(rootOxlint);
-                const rootDependsOn = dependsOnFor(generated);
+                const rootDependsOn = dependsOnFor('.', generated);
                 const rootCheck =
                     typed || Option.isSome(knip)
                         ? Option.some({
@@ -760,7 +763,7 @@ const plugin = Plugin({
                                   target: {
                                       executor: executor('pack'),
                                       options: { ...(context.options.outputPath !== undefined && { outputPath: context.options.outputPath }) },
-                                      dependsOn: [targetName('codegen'), targetName('build')],
+                                      dependsOn: ['...', ...generatedAt(root, [targetName('codegen')])],
                                       cache: true,
                                       inputs: packInputs,
                                       outputs: [NxWorkspace.fileset(context.options.outputPath === undefined ? root : resolveOutput(context.options.outputPath, root), '*.tgz')],
@@ -769,7 +772,7 @@ const plugin = Plugin({
                               },
                           ]
                         : []),
-                    ...Array.match(Array.getSomes([Option.map(Option.fromUndefinedOr(publint), () => publintPart), stylelint.check]), { onEmpty: () => [], onNonEmpty: (parts) => [makeCheckTarget(executor('check'), parts)] }),
+                    ...Array.match(Array.getSomes([Option.map(Option.fromUndefinedOr(publint), () => publintPart(generatedAt(root, [targetName('codegen')]))), stylelint.check]), { onEmpty: () => [], onNonEmpty: (parts) => [makeCheckTarget(executor('check'), parts)] }),
                     ...Option.toArray(stylelint.fix),
                     ...Option.toArray(worker).map(({ target }) => ({ verb: 'typegen', technology: 'cloudflare', target })),
                 ];
