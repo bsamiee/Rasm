@@ -187,27 +187,26 @@ describe('@rasm/typography Paragraph, Justification, Kashida, Frame, Caret, Deco
                 });
                 const arabicFace = yield* Face.open(Face.Source.make({ data: arabicData }));
                 const arabicText = 'سلام بسلام';
-                const tatweelPara = yield* makeParagraph(arabicText, arabicFace, {
-                    paragraph: ParagraphStyle.make({
-                        direction: Option.some('RTL'),
-                        alignment: { _tag: 'Justified', last: 'justified', single: 'justified' },
-                        kashida: ParagraphStyle.fields.kashida.schema.cases.Tatweel.make({ lower: 1, upper: 6 }),
+                const { Tatweel, Stretched } = ParagraphStyle.fields.kashida.schema.cases;
+                const character = CharacterStyle.make({ size: 20, language: Option.some('ar') });
+                const paragraphs = yield* Effect.forEach(
+                    [Tatweel, Stretched],
+                    ({ make }) => makeParagraph(arabicText, arabicFace, {
+                        paragraph: ParagraphStyle.make({
+                            direction: Option.some('RTL'),
+                            alignment: { _tag: 'Justified', last: 'justified', single: 'justified' },
+                            kashida: make({ lower: 1, upper: 6 }),
+                        }),
+                        character,
                     }),
-                    character: CharacterStyle.make({ size: 20, language: Option.some('ar') }),
+                );
+                const [natural] = paragraphs;
+                assert.isDefined(natural);
+                const measure = natural.measure(Infinity).width + 32;
+                paragraphs.forEach((paragraph) => {
+                    const [line] = paragraph.compose(measure);
+                    assert.isAbove(line.addedWidths.kashida, 0);
                 });
-                const stretchedPara = yield* makeParagraph(arabicText, arabicFace, {
-                    paragraph: ParagraphStyle.make({
-                        direction: Option.some('RTL'),
-                        alignment: { _tag: 'Justified', last: 'justified', single: 'justified' },
-                        kashida: ParagraphStyle.fields.kashida.schema.cases.Stretched.make({ lower: 1, upper: 6 }),
-                    }),
-                    character: CharacterStyle.make({ size: 20, language: Option.some('ar') }),
-                });
-                const naturalWidth = tatweelPara.measure(Infinity).width;
-                const [tatweelLine] = tatweelPara.compose(naturalWidth + 32);
-                const [stretchedLine] = stretchedPara.compose(naturalWidth + 32);
-                assert.isAbove(tatweelLine.addedWidths.kashida, 0);
-                assert.isAbove(stretchedLine.addedWidths.kashida, 0);
 
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
                 const frenchAutospace = { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } as const;

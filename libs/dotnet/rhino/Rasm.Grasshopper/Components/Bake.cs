@@ -4,6 +4,8 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Types.Assistant;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;

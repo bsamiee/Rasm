@@ -6,10 +6,9 @@ using UnitsNet;
 using UnitsNet.Units;
 using static Rhino.DocObjects.DimensionStyle;
 
-namespace Rasm.RhinoCommon.Widgets;
-
 using NodaTime;
 
+namespace Rasm.RhinoCommon.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Graduation(double Step, int Divisions, ValueFormat Format) {

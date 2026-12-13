@@ -15,6 +15,8 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.PlugIns;
 using SuperLinq;
 using UUIDNext;
 using static Rhino.Geometry.BoundingBox;

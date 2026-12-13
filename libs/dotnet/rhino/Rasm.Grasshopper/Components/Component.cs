@@ -22,6 +22,10 @@ using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Widgets;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.Widgets;
 using Rhino;
 
 namespace Rasm.Grasshopper.Components;

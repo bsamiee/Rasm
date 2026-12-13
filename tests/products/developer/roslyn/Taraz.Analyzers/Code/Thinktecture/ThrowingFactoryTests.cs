@@ -107,6 +107,16 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
             }
         }
 
+        internal sealed class FormatFailure : Exception {
+            internal static string Describe(string input) => input.Trim();
+        }
+
+        [ValueObject<string>]
+        internal sealed partial class ParsedCode {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref string value) =>
+                validationError = value.Length > 0 ? null : new ValidationError(FormatFailure.Describe(value));
+        }
+
         [ComplexValueObject]
         internal sealed partial class Price {
             internal int Amount { get; }

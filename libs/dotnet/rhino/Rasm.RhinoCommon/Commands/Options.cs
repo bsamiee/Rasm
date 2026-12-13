@@ -7,10 +7,9 @@ using Rhino.Input.Custom;
 using Rhino.UI;
 using SuperLinq;
 
-namespace Rasm.RhinoCommon.Commands;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.Commands;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record LabelPair(string Off, string On) {

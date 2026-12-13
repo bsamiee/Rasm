@@ -13,11 +13,13 @@ node_modules/
 **/xcshareddata/swiftpm/configuration/
 .cache/
 .git/
+.mypy_worker.*.json
 .nx/migrate-runs
 .nx/workspace-data
 *.tsbuildinfo
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
+test-results/.last-run.json
 __pycache__/
 
 # --- [OUTPUTS]

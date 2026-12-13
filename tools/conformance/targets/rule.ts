@@ -106,13 +106,13 @@ const rule = createConformanceRule({
                 Option.toArray(decodeTargetCommands(configuration)).flatMap((target) => {
                     const commands = Predicate.isString(target)
                         ? [target]
-                            : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands: entries = [] }) => [
+                        : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands: entries = [] }) => [
                               ...Array.fromNullishOr(command).map((entry) => (Predicate.isString(entry) ? entry : entry.join(' '))),
-                                  ...entries.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command))),
+                              ...entries.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command))),
                           ]);
                     return Array.dedupe(
                         commands.flatMap((command) =>
-                                Result.try(() => parse(command)).pipe(
+                            Result.try(() => parse(command)).pipe(
                                 Result.match({
                                     onFailure: (cause) => [`does not parse as shell, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`],
                                     onSuccess: ({ stmts }) => (stmts.length > 1 || stmts.some(({ cmd }) => cmd?.type === 'BinaryCmd') ? ['contains a multi-command shell string'] : []),

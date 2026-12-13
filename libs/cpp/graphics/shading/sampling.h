@@ -25,7 +25,9 @@ typedef enum rasm_metal_sampling_code {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Texture>
-static inline auto texture_extent(const Texture texture) -> uint2 { return uint2(texture.get_width(), texture.get_height()); }
+static inline auto texture_extent(const Texture texture) -> uint2 {
+    return uint2(texture.get_width(), texture.get_height());
+}
 
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::fmod(point, period); }
 

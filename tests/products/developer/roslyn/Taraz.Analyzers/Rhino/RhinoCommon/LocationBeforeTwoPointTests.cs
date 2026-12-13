@@ -37,6 +37,11 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 return changed;
             }
 
+            internal static bool MainViewport(RhinoView view, Point3d position) {
+                view.MainViewport.SetCameraLocation(position, true);
+                return {|#1:view.MainViewport.ChangeToTwoPointPerspectiveProjection(10)|};
+            }
+
             internal static bool InSeparateBranches(RhinoViewport camera, Point3d position, bool place) {
                 if (!place) return camera.ChangeToTwoPointPerspectiveProjection(10);
                 camera.SetCameraLocation(position, true);
@@ -50,5 +55,7 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 return changed;
             }
         }
-        """, Diagnostic().WithLocation(0).WithArguments("camera"));
+        """,
+        Diagnostic().WithLocation(0).WithArguments("camera"),
+        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"));
 }

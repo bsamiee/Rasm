@@ -2,6 +2,10 @@ using System.Reflection;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document.Files;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.UI.Styling;
 using Rhino.FileIO;
 using Rhino.PlugIns;
 

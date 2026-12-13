@@ -11,10 +11,9 @@ using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
 
-namespace Rasm.RhinoCommon.Viewport;
-
 using NodaTime;
 
+namespace Rasm.RhinoCommon.Viewport;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record RestorePacing {

@@ -3,10 +3,9 @@ using Rasm.RhinoCommon.UI;
 using Rhino;
 using Rhino.UI;
 
-namespace Rasm.RhinoCommon.Viewport;
-
 using NodaTime;
 
+namespace Rasm.RhinoCommon.Viewport;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CameraMove(ViewportSet Viewports, CameraPose To, Duration Span, Func<double, double> Progress, RedrawPolicy Redraw) {

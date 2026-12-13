@@ -266,7 +266,7 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
         ImmutableArray<IMethodSymbol> segments = [.. Members(stream, "GetReadOnlySequence").Where(method => !Sourced(method) && Same(method.ReturnType, sequence))];
         ImmutableArray<INamedTypeSymbol> owners = [.. types.Present(
             "CommunityToolkit.HighPerformance.Buffers.MemoryOwner`1", "CommunityToolkit.HighPerformance.Buffers.SpanOwner`1").Where(static type => !Sourced(type))];
-        ImmutableArray<INamedTypeSymbol> views = types.Present("System.Memory`1", "System.ReadOnlyMemory`1", "System.Span`1", "System.ReadOnlySpan`1");
+        ImmutableArray<INamedTypeSymbol> views = types.Present("System.Memory`1", "System.ReadOnlyMemory`1", "System.Span`1", "System.ReadOnlySpan`1", "System.Buffers.ReadOnlySequence`1");
         ImmutableArray<IMethodSymbol> slices = [.. views.SelectMany(static view => Members(view, nameof(Memory<>.Slice)))];
         ImmutableArray<IMethodSymbol> conversions = [.. views.SelectMany(static view => Members(view, WellKnownMemberNames.ImplicitConversionName, WellKnownMemberNames.ExplicitConversionName))];
         ControlFlow flow = ControlFlow.For(compilation);
@@ -277,6 +277,7 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                     .SelectMany(face => face.GetMembers(property.Name))
                     .Any(member => Overridden(property).Any(candidate => Same(candidate, type.FindImplementationForInterfaceMember(member)))),
             { Name: nameof(Memory<>.Span), ContainingType: var type } => Among(type, owners) || Among(type, views),
+            { Name: nameof(ReadOnlySequence<>.First) or nameof(ReadOnlySequence<>.FirstSpan), ContainingType: var type } => Same(type, sequence),
             _ => false,
         };
         static SyntaxNode? Function(SyntaxNode syntax) => syntax.Ancestors().FirstOrDefault(static parent =>
@@ -299,7 +300,7 @@ public sealed class BorrowedMemoryEscapeAnalyzer() : RuleAnalyzer(Descriptors.s_
                     ? (sources.Select(static source => source.Value), [])
                     : ([], [false]), depthFirst: true, token).DefaultIfEmpty(defaultValue: false).All(static held => held);
         return [new Rule.Operations<IReturnOperation>([OperationKind.Return], (returned, analysis) =>
-            returned.ReturnedValue is { } source && (Among(source.Type, views) || Same(source.Type, sequence))
+            returned.ReturnedValue is { } source && Among(source.Type, views)
             && ControlFlow.Trace<ControlFlow.Value, bool>([ControlFlow.At(source)], current => current.Operation switch {
                     IPropertyReferenceOperation { Instance: { } instance } property when Borrows(property) => Among(instance.Type, views)
                         ? ([current.With(instance)], [])
@@ -346,6 +347,8 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                 IImplicitIndexerReferenceOperation { IndexerSymbol: IMethodSymbol slice, Instance: var instance } when Among(slice, slices) => ([current.With(instance)], []),
                 IPropertyReferenceOperation { Property.Name: nameof(Memory<>.Span), Instance: { } instance } property when Same(property.Property.ContainingType, memory)
                     => ([current.With(instance)], []),
+                IPropertyReferenceOperation { Property: { IsIndexer: true, RefKind: RefKind.Ref }, Instance: { } instance } when Same(instance.Type, span)
+                    => ([current.With(instance)], []),
                 _ => flow.Sources(current, token) is { IsEmpty: false } origins && origins.All(static origin => origin.HasValue)
                     ? (origins.Select(static origin => origin.Value), []) : ([], [null]),
             }, depthFirst: true, token);
@@ -390,8 +393,12 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
             && body.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(candidate => Advances(candidate) && Extent(candidate) == body) == advance
                 ? body.DescendantsAndSelf().Select(operation => (operation switch {
                       IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
+                      IReturnOperation { ReturnedValue: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } } returned
+                          when Same(instance.Type, span) && analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (instance, returned),
                       IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } indexer
                           when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent),
+                      ILocalReferenceOperation { Local.RefKind: RefKind.Ref, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } local
+                          when Written(local) && local.Parent is not ISimpleAssignmentOperation { IsRef: true } => (local, local.Parent),
                       IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<>.Clear) or nameof(Span<>.Fill) } call
                           when Same(call.TargetMethod.ContainingType, span) => (target, call),
                       IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<>.CopyTo) or nameof(Span<>.TryCopyTo) } call
@@ -506,7 +513,7 @@ public sealed class NullForgivingAnalyzer() : RuleAnalyzer(Descriptors.s_nullFor
             && !(Chain(forgiven.Parent, static parent => parent is ParenthesizedExpressionSyntax ? parent.Parent : null).LastOrDefault() switch {
                 AssignmentExpressionSyntax { Left: var left }
                     when analysis.SemanticModel.GetSymbolInfo(left, analysis.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out, ContainingSymbol: var owner, Ordinal: var ordinal }
-                    => Hosted(owner, signature => signature.Parameters[ordinal].NullableAnnotation is not NullableAnnotation.Annotated),
+                    => Hosted(owner, signature => signature.Parameters.ElementAtOrDefault(ordinal) is { NullableAnnotation: not NullableAnnotation.Annotated }),
                 ReturnStatementSyntax or ArrowExpressionClauseSyntax => Hosted(analysis.SemanticModel.GetEnclosingSymbol(forgiven.SpanStart, analysis.CancellationToken),
                     static signature => signature.ReturnNullableAnnotation is not NullableAnnotation.Annotated),
                 _ => false,

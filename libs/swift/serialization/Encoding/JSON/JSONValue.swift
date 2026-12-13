@@ -55,12 +55,18 @@ private struct JSONDecodingNode: Decodable {
             switch path.count - limits.rootDepth {
             case limits.maximumDepth...: throw .dataCorrupted(.init(codingPath: path, debugDescription: "JSON exceeds \(limits.maximumDepth) levels"))
             default:
-                try DecodingError.converting(at: path) {
-                    let container = try decoder.singleValueContainer()
-                    return container.decodeNil()
-                        ? .null
-                        : try container.decodeIfMatching(Bool.self).map(JSONValue.bool) ?? container.decodeIfMatching(String.self).map(JSONValue.string) ?? Self.number(from: container)
-                            ?? container.decodeIfMatching([Self].self).map { .array($0.map(\.value)) } ?? .object(container.decode([String: Self].self).mapValues(\.value))
+                let container = try DecodingError.converting(at: path) { try decoder.singleValueContainer() }
+                let scalar =
+                    container.decodeNil()
+                    ? JSONValue.null
+                    : try container.decodeIfMatching(Bool.self).map(JSONValue.bool) ?? container.decodeIfMatching(String.self).map(JSONValue.string) ?? Self.number(from: container)
+                switch scalar {
+                case let value?: value
+                case nil:
+                    switch try container.decodeIfMatching([Self].self) {
+                    case let elements?: .array(elements.map(\.value))
+                    case nil: .object(try DecodingError.converting(at: path) { try container.decode([String: Self].self) }.mapValues(\.value))
+                    }
                 }
             }
     }

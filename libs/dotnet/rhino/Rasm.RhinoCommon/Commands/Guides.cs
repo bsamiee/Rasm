@@ -7,10 +7,9 @@ using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
 
-namespace Rasm.RhinoCommon.Commands;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.Commands;
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [GUIDES]

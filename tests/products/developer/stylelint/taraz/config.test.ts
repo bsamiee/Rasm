@@ -28,6 +28,7 @@ describe('stylelint-taraz config', () => {
         });
 
         const invalid = result.results[0]?.invalidOptionWarnings;
+
         expect(invalid).toHaveLength(1);
         expect(invalid?.[0]?.text).toContain(detail);
         expect(result.results[0]?.warnings).toStrictEqual([]);

@@ -6,10 +6,9 @@ using Rhino.ApplicationSettings;
 using Rhino.PlugIns;
 using Rhino.Runtime;
 
-namespace Rasm.RhinoCommon.Persistence;
-
 using NodaTime;
 
+namespace Rasm.RhinoCommon.Persistence;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CommandPromptStyle { Links = 0, Graphical = 1, Buttons = 2 }

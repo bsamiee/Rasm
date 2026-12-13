@@ -13,10 +13,9 @@ using Rhino.DocObjects;
 using Rhino.Runtime;
 using SuperLinq;
 
-namespace Rasm.RhinoCommon.Viewport.Pages;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.Viewport.Pages;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ValueObject<string>(SkipFactoryMethods = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]

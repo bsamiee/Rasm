@@ -6,10 +6,9 @@ using Rasm.RhinoCommon.UI.Numeric;
 using Rasm.RhinoCommon.UI.Rows;
 using Rhino.Display;
 
-namespace Rasm.RhinoCommon.UI.Inputs;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.UI.Inputs;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PreferenceRows {

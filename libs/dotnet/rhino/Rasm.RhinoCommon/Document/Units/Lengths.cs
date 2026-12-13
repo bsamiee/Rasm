@@ -4,10 +4,9 @@ using Rhino.Geometry.Intersect;
 using Rhino.UI;
 using static Rhino.DocObjects.DimensionStyle;
 
-namespace Rasm.RhinoCommon.Document.Units;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.Document.Units;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]

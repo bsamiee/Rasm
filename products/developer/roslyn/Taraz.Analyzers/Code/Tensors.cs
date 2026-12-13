@@ -75,6 +75,9 @@ public sealed class TensorPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_tenso
                 ICollectionExpressionOperation { Type: IArrayTypeSymbol, Elements: var elements }
                     when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation)
                     => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, "")],
+                IConversionOperation { Type: IArrayTypeSymbol, OperatorMethod: null, Operand: ICollectionExpressionOperation { Elements: var elements } }
+                    when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation)
+                    => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, "")],
                 _ => [],
             }
             : [])];

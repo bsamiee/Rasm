@@ -31,6 +31,10 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
             public static readonly Channel Sms = new("sms");
         }
 
+        internal static class Preferences {
+            internal static readonly Tier DefaultTier = Tier.Basic;
+        }
+
         [SmartEnum<string>(KeyMemberName = "Code")]
         internal sealed partial class Region {
             public static readonly Region North = new("N");
@@ -58,6 +62,8 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
             }
 
             internal static int KeylessSmartEnum(Tier tier) => tier switch { var current when current == Tier.Basic => 1, {|#2:var other => 0|} };
+
+            internal static int UserField(Tier tier) => tier switch { var current when current == Preferences.DefaultTier => 1, _ => 0 };
 
             internal static int KeyedSmartEnum(Channel channel) => channel switch { var current when current == Channel.Email => 1, null => -1, {|#3:{ } => 0|} };
 

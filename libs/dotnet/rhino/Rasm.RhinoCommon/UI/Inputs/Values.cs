@@ -14,10 +14,9 @@ using Rhino.DocObjects.Tables;
 using Rhino.UI;
 using Rhino.UI.Controls;
 
-namespace Rasm.RhinoCommon.UI.Inputs;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.UI.Inputs;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ChoiceItem<T>(T Value, string Caption) where T : notnull {

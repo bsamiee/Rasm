@@ -4,7 +4,6 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Editing;
-using Microsoft.CodeAnalysis.Formatting;
 
 namespace Taraz.Analyzers.CodeFixes.Code;
 
@@ -34,8 +33,8 @@ public sealed class CatchAllArmCodeFix() : RuleCodeFix(new Fix(
                 : (previous.Type ?? previous.ConvertedType) switch {
                     ITypeSymbol type and ({ CanBeReferencedByName: true } or IArrayTypeSymbol or IDynamicTypeSymbol or IPointerTypeSymbol or IFunctionPointerTypeSymbol) =>
                         SyntaxFactory.CastExpression(Punctuation(SyntaxKind.OpenParenToken), TypeExpression(generator, type),
-                            Punctuation(SyntaxKind.CloseParenToken), Parenthesized(kept.WithoutTrivia()))
-                        .WithTriviaFrom(kept).WithAdditionalAnnotations(Formatter.Annotation),
+                            Punctuation(SyntaxKind.CloseParenToken), SyntaxFactory.ParenthesizedExpression(kept.WithoutTrivia()))
+                        .WithTriviaFrom(kept),
                     _ => current,
                 };
         }));

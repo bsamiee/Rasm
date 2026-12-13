@@ -8,10 +8,9 @@ using Rasm.RhinoCommon.Persistence;
 using Rhino;
 using Rhino.DocObjects;
 
-namespace Rasm.RhinoCommon.Annotation.Styles;
-
 using UnitsNet;
 
+namespace Rasm.RhinoCommon.Annotation.Styles;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DimensionStyleSpec(string Name, Seq<RowEdit<DimensionStyle>> Edits) {

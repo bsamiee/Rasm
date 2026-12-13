@@ -59,7 +59,7 @@ public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.s_trySibling
             };
         bool GuardedIndex(IPropertyReferenceOperation read, IOperation receiver, IOperation key, CancellationToken token)
             => Stable(receiver) && (Stripped(key).ConstantValue.HasValue || Stable(key))
-            && flow.Guarded(read, (condition, holds) => !holds && Stripped(condition.Operation) is IInvocationOperation { Instance: { } checkedMap } call
+            && flow.Guarded(read, (condition, holds) => holds && Stripped(condition.Operation) is IInvocationOperation { Instance: { } checkedMap } call
                 && Same(call.TargetMethod.ContainingType, read.Property.ContainingType) && call.TargetMethod.Name is "ContainsKey" or "TryGetValue"
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value: var checkedKey }
                 && SameOperand(receiver, checkedMap) && SameOperand(key, checkedKey), token);

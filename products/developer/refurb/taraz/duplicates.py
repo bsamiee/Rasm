@@ -2,7 +2,7 @@
 
 from collections.abc import Hashable, Mapping
 import inspect
-from itertools import chain, count, repeat
+from itertools import chain, count, repeat, starmap
 
 from mypy.nodes import (
     ARG_POS,
@@ -120,7 +120,7 @@ def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashab
             case _:
                 return None, ()
 
-    keys = tuple(key for key, _ in descended((branch(expr, bound),), lambda held: (branch(*child) for child in held[1])))
+    keys = tuple(key for key, _ in descended((branch(expr, bound),), lambda held: starmap(branch, held[1])))
     return keys if None not in keys else None
 
 

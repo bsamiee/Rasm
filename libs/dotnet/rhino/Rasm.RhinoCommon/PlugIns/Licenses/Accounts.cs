@@ -3,10 +3,9 @@ using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.RhinoAccounts;
 
-namespace Rasm.RhinoCommon.PlugIns.Licenses;
-
 using NodaTime;
 
+namespace Rasm.RhinoCommon.PlugIns.Licenses;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]

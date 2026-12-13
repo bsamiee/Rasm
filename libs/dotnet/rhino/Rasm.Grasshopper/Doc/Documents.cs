@@ -7,6 +7,7 @@ using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Canvas;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Doc;
 

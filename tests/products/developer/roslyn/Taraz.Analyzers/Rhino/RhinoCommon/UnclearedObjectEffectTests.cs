@@ -82,10 +82,27 @@ public sealed class UnclearedObjectEffectTests : CSharpAnalyzerVerifier<Uncleare
                 attributes.SetDitherTransparencyEffect(amount);
                 if (translucent) attributes.SetDitherTransparencyEffect(0f);
             }
+
+            internal static void ConditionalLeak(DrawEventArgs draw, bool translucent) {
+                DisplayPipelineAttributes attributes = draw.Display.DisplayPipelineAttributes;
+                float amount = translucent ? 1f : 0f;
+                {|#4:attributes.SetDitherTransparencyEffect(amount)|};
+            }
+
+            internal static void RestoresTheHatchPair(DrawEventArgs draw) {
+                DisplayPipelineAttributes attributes = draw.Display.DisplayPipelineAttributes;
+                attributes.GetDiagonalHatchEffect(out float strength, out float width);
+                attributes.SetDiagonalHatchEffect(1f, 2f);
+                attributes.SetDiagonalHatchEffect(strength, width);
+                {|#5:attributes.SetDiagonalHatchEffect(1f, 2f)|};
+                attributes.SetDiagonalHatchEffect(width, strength);
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("attributes", "SetDitherTransparencyEffect", "1f"),
         Diagnostic().WithLocation(1).WithArguments("attributes", "SetDitherTransparencyEffect", "1f"),
         Diagnostic().WithLocation(2).WithArguments("attributes", "SetDitherTransparencyEffect", "1f"),
-        Diagnostic().WithLocation(3).WithArguments("attributes", "SetDitherTransparencyEffect", "1f"));
+        Diagnostic().WithLocation(3).WithArguments("attributes", "SetDitherTransparencyEffect", "1f"),
+        Diagnostic().WithLocation(4).WithArguments("attributes", "SetDitherTransparencyEffect", "amount"),
+        Diagnostic().WithLocation(5).WithArguments("attributes", "SetDiagonalHatchEffect", "1f"));
 }

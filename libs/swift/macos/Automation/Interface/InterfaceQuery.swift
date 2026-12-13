@@ -179,7 +179,7 @@ struct ScopedQueryElement: Sendable {
     private static func owns(_ owner: ProcessInstance, in scope: ProcessInstance) -> Bool {
         owner.pid == scope.pid
             ? owner == scope && isLiving(scope)
-            : Result { () throws(Errno) in try ProcessResponsibility.responsible(for: owner.pid) }[case: \.success] == scope.pid && isLiving(owner) && isLiving(scope)
+            : (try? ProcessResponsibility.responsible(for: owner.pid)) == scope.pid && isLiving(owner) && isLiving(scope)
     }
 
     private func validate(in scope: ProcessInstance) throws(WindowServerError) {

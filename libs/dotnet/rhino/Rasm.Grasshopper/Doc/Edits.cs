@@ -10,6 +10,7 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Doc;
 
