@@ -311,16 +311,14 @@ it.effect('the later open of the same synthetic application preempts an older in
     Effect.gen(function* () {
         const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
         const newer = Instance.Watched.make(Struct.assign(live, { instance: Instance.fields.instance.make('321@654') }));
+        const launches = new Map([['/synthetic/first.sketch', { selected: live, held: entered.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(release))) }]]);
         const { run, running } = yield* fixture({
             client: { watch: ({ instance }) => Effect.succeed(instance === newer.instance ? newer : live) },
             launch: Effect.fnUntraced(function* ({ documents }, launching) {
-                const old = documents?.[0]?.pathname === '/synthetic/first.sketch';
-                const selected = old ? live : newer;
+                const { selected, held } = launches.get(documents?.[0]?.pathname ?? '') ?? { selected: newer, held: Effect.void };
                 const began = { _tag: 'launched' as const, instance: selected.instance, identifier: selected.identifier, created: true };
                 yield* launching(began);
-                if (old) {
-                    yield* entered.pipe(Deferred.succeed<void>(undefined), Effect.andThen(Deferred.await(release)));
-                }
+                yield* held;
                 return { ...began, state: Option.some(selected.state), opened: Option.none(), failed: [] };
             }),
         });
