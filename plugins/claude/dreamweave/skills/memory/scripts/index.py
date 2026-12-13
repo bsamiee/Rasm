@@ -30,9 +30,9 @@ lazy import yaml
 lazy from yaml.cyaml import CSafeLoader
 
 if sys.platform == "win32":
-    from msvcrt import LK_LOCK, locking  # ty: ignore[possibly-missing-import]
+    from msvcrt import LK_LOCK, locking
 else:
-    from fcntl import flock, LOCK_EX  # ty: ignore[possibly-missing-import]
+    from fcntl import flock, LOCK_EX
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
