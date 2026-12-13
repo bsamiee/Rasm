@@ -1,6 +1,6 @@
 # [TRZ1015]
 
-Atom written under a lock, drop the lock or the atom.
+Atom written under a lock on an unshared gate.
 
 ## [01]-[RULE]
 
@@ -15,12 +15,12 @@ Atom written under a lock, drop the lock or the atom.
 
 ## [02]-[REFUSES]
 
-`Atom`, `AtomHashMap`, `AtomSeq`, `AtomQue`, and `Ref` writes serialize themselves, so a `lock`, `Monitor`, semaphore, or reader-writer lock region around one serializes the write twice.
+Atom updates under a lock on a fresh gate used only by its acquisition and release gain no synchronization. Keep a shared lock that orders a group of operations.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{0}` writes an atom under a lock that serializes the write twice, write through `Atom` operations without the lock or hold state in a plain field under it
+`{0}` uses a lock on an unshared gate, remove the lock and keep the atom update
 ```

@@ -2,7 +2,7 @@ import { execFileSync, type SpawnSyncOptions, type SpawnSyncOptionsWithBufferEnc
 import { globSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
+import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
 import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
@@ -156,12 +156,15 @@ class Workspace {
         return this;
     }
     files(...ignored: readonly string[]) {
-        return new Set(
-            readdirSync(this.root, { recursive: true, withFileTypes: true })
-                .filter((entry) => entry.isFile())
-                .map((entry) => relative(this.root, join(entry.parentPath, entry.name)))
-                .filter((file) => ignored.every((folder) => relative(folder, file).split(sep)[0] === '..')),
-        );
+        const omitted = new Set(ignored.map((folder) => resolve(this.root, folder)));
+        const leaves = (folder: string): Iterable<string> =>
+            readdirSync(folder, { withFileTypes: true }).values().flatMap((entry) => {
+                const path = join(folder, entry.name);
+                const kept = !omitted.has(path);
+                const children = kept && entry.isDirectory() ? leaves(path) : [];
+                return kept && entry.isFile() ? [relative(this.root, path)] : children;
+            });
+        return new Set(leaves(this.root));
     }
     committed(...tags: readonly string[]) {
         const git = (...args: readonly string[]) => execFileSync(...this.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Suite', GIT_AUTHOR_EMAIL: 'suite@example.com', GIT_COMMITTER_NAME: 'Suite', GIT_COMMITTER_EMAIL: 'suite@example.com' } }));

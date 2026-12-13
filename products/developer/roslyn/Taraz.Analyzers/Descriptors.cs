@@ -131,12 +131,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_atomUnderLock = new(
         "TRZ1015",
-        "Atom written under a lock, drop the lock or the atom",
-        "`{0}` writes an atom under a lock that serializes the write twice, write through `Atom` operations without the lock or hold state in a plain field under it",
+        "Atom written under a lock on an unshared gate",
+        "`{0}` uses a lock on an unshared gate, remove the lock and keep the atom update",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`Atom`, `AtomHashMap`, `AtomSeq`, `AtomQue`, and `Ref` writes serialize themselves, so a `lock`, `Monitor`, semaphore, or reader-writer lock region around one serializes the write twice.",
+        "Atom updates under a lock or monitor on a fresh gate used only by that acquisition and release gain no synchronization.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_errorMessageMatch = new(
@@ -192,11 +192,11 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_readThenSwap = new(
         "TRZ1022",
         "Atom read before a separate write, read inside one transition",
-        "`{0}.{1}` is read before a separate `{2}` of `{0}`, read in one `Swap`, through `FindOrAdd`, `TryAdd`, or `SwapKey` on `AtomHashMap`, and through before and after pairs of `Ref` under `atomicIO`",
+        "`{1}` supplies a stale snapshot to `{2}` on `{0}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Values read from an atom and then written back through a later `Swap` or setter lose writes other threads make between the read and the write, outside `atomic`, `snapshot`, and `serial` transactions.",
+        "An update based on a separate read of the same atom can overwrite changes between the read and the update.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_thrownFailureInLift = new(
