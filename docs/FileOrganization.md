@@ -27,17 +27,18 @@ Source files group declarations into sections and a type's members into groups n
 |  [08]   | `[EXPORTS]`     | Export lists, `__all__`                                        |
 
 [DIVIDERS]: One label names one concept in every file
-- ALWAYS keep code files free of comments other than section and subsection dividers
-- ALWAYS open a section with a full divider: comment marker, `---`, one `[UPPER_SNAKE]` label, dashes to column 90
-- ALWAYS open a subsection with a divider without dashes, indented with its members, when one type or section holds more than one member group
-- ALWAYS place every declaration under a divider, the preamble (imports, namespace, shebang, `set` flags, assembly attributes) precedes the first one
-- ALWAYS place every member of a subdivided type or section under a `[<GROUP>]` subsection that names what its members do
-- ALWAYS keep a type's fields in one group with the members that only set or compute them, and each constant or helper in the group reading it
-- ALWAYS place every declaration and table of one concept in one section, each group under a subsection in place of a separate section
-- ALWAYS add a `[<SECTION>]` label the table lacks only when it names its declarations better, placed after the closest table section
-- ALWAYS keep a type's members, nested types, union cases, and companion factories in the section of the type
-- ALWAYS order inside a section by type, then dependency, then domain order (lifecycle, severity, case order), then public before private
-- ALWAYS place a registry, lookup table, or decoder that reads a later declaration in a section after it, `[CONSTANTS]` holds no such value
+- Keep source code free of comments other than section and subsection dividers
+- Give a configuration or manifest row at most one trailing comment, stating what it supplies or why it departs from the tool default
+- Open a section with a full divider: comment marker, `---`, one `[UPPER_SNAKE]` label, dashes to column 90
+- Open a subsection with a divider without dashes, indented with its members, when one type or section holds more than one member group
+- Place every declaration under a divider, the preamble (imports, namespace, shebang, `set` flags, assembly attributes) precedes the first one
+- Place every member of a subdivided type or section under a `[<GROUP>]` subsection that names what its members do
+- Keep a type's fields in one group with the members that only set or compute them, and each constant or helper in the group reading it
+- Place every declaration and table of one concept in one section, each group under a subsection in place of a separate section
+- Add a `[<SECTION>]` label the table lacks only when it names its declarations better, placed after the closest table section
+- Keep a type's members, nested types, union cases, and companion factories in the section of the type
+- Order inside a section by type, then dependency, then domain order (lifecycle, severity, case order), then public before private
+- Place a registry, lookup table, or decoder that reads a later declaration in a section after it, `[CONSTANTS]` holds no such value
 
 [LANGUAGES]: Each language maps its constructs to the same labels
 - C#: a static class of extension or IO functions is `[OPERATIONS]`, a `PlugIn` or `Command` subclass `[COMPOSITION]`

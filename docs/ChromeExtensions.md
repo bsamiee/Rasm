@@ -17,7 +17,7 @@ Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of 
 Extension code shares `@rasm/web-extension`:
 - `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself when removed
 - `Zoom.forward` in the service worker and `Zoom.follow` in the content UI hold that UI at Chrome's own size under page zoom
-- Surface carries `--page-zoom` and incognito `data-incognito`, read by `ContentUi`'s base stylesheet for `zoom` and `color-scheme`
+- `ContentUi` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
 - `localize` sets `lang` and `dir` from the extension's UI language and fills `data-message` elements from `_locales`
 - `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
 
@@ -45,24 +45,16 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 - `item` — item ID `deploy` writes after creating the item, committed with the project
 - `category` and `description` — listing tab values
 - `purpose` — single purpose description of the privacy tab
-- `justifications` — one answer per field `<key> justification*` of the privacy tab, keyed by permission name
+- `justifications` — answers to privacy tab fields `<key> justification*` by permission name, which `deploy` alone sets as the store API sets none
 - `data` — data usage categories handled, each category box checked only where listed and every other box checked
 - Homepage and support URLs come from `gh browse`, privacy policy URL from `PRIVACY.md`, and store icon from manifest icon `128`
 
 ## [04]-[DEPLOY]
 
 `nx deploy <name>` drives Developer Dashboard in the owner's Chrome through `chrome-devtools --autoConnect` in a background tab it closes at completion:
-- Items absent from `store.json` -> Add a new item uploads the package and writes the item ID into `store.json`
+- Items absent from `store.json` -> Add a new item uploads the package and writes the item ID `nx-release-publish` requires into `store.json`
 - Listing and privacy tabs -> read before edits, then differing fields and checkboxes update and save as draft
 - Missing required fields or unknown fields -> run fails naming each field before changing any field or image
 - Images -> changed pixel groups replace files, absent groups are removed, and screenshots upload under Global screenshots
 - Changed, new, or draft items -> Submit for review
 - `nx dry-run <name>` -> prints planned changes over files on disk without rebuilding, and items with no ID print only creation
-
-## [05]-[RELEASE]
-
-`nx-release-publish` uploads tagged packages under `CHROME_WEB_STORE_TOKEN` to publisher `CHROME_WEB_STORE_PUBLISHER`:
-- Items lacking an ID in `store.json` are skipped with a message naming `deploy`
-- Packages matching a published or pending revision are skipped
-- Asynchronous uploads poll item status until completion
-- New `manifest.json` permissions require justification updates through `deploy` once uploaded because Chrome Web Store API sets none

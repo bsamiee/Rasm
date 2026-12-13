@@ -31,7 +31,7 @@ flowchart LR
 ```
 
 Startup:
-1. Opening the app from Applications registers its launch agent (`app.rasm.rasad.server` port 7491, `app.rasm.atelier.server` port 7490)
+1. Opening the app from Applications registers launch agent `<bundle identifier>.server` on the port its plugin `.mcp.json` URL names
 2. `launchd` holds the port and starts `Contents/Helpers/server`, the Node server built from the product's `server/main.ts`
 3. Node server starts the app executable as a child process with piped stdin
 4. Executable sees a pipe or socket on stdin and serves requests (`AutomationServer.main`) in place of registering the agent again
@@ -91,7 +91,7 @@ TypeScript holds the protocol and the tools:
 |  [01]   | `@rasm/macos-automation` | `libs/typescript/macos/automation`    | Swift client, protocol schemas, catalog, map, and descriptions |
 |  [02]   | `@rasm/darwin`           | `libs/typescript/macos/darwin`        | Core Foundation, launchd, log, host, keychain, processes       |
 |  [03]   | `@rasm/mcp`              | `libs/typescript/ai/mcp`              | MCP server: handles, notices, early answers, stored state      |
-|  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Six application tools (listed below)                           |
+|  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Application tools and product hooks                            |
 
 Key files in `libs/typescript/macos/automation`:
 - `client.node.ts` (`AutomationClient`) lists every request the Swift server answers and keeps pushed state
@@ -122,17 +122,17 @@ Key files in `libs/typescript/ai/automation-tools`:
 
 Products hold what one product knows:
 
-| [INDEX] | [FILE]                                      | [HOLDS]                                                     |
-| :-----: | :------------------------------------------ | :---------------------------------------------------------- |
-|  [01]   | `products/macos/rasad/Rasad.swift`          | One line calling `AutomationServer.main()`                  |
-|  [02]   | `products/macos/rasad/server/main.ts`       | Server name, instructions, and the six tools with no extras |
-|  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries   |
-|  [04]   | `.../atelier/server/main.ts`                | Six tools with Adobe hooks and plugin links                 |
-|  [05]   | `.../atelier/server/script-runner.ts`       | Script runtimes per Adobe application                       |
-|  [06]   | `.../atelier/server/app-servers.ts`         | Adobe applications' own MCP servers                         |
-|  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against               |
-|  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                           |
-|  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app   |
+| [INDEX] | [FILE]                                      | [HOLDS]                                                   |
+| :-----: | :------------------------------------------ | :-------------------------------------------------------- |
+|  [01]   | `products/macos/rasad/Rasad.swift`          | One line calling `AutomationServer.main()`                |
+|  [02]   | `products/macos/rasad/server/main.ts`       | Server name, instructions, and the tools with no extras   |
+|  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries |
+|  [04]   | `.../atelier/server/main.ts`                | Tools with Adobe hooks and plugin links                   |
+|  [05]   | `.../atelier/server/script-runner.ts`       | Script runtimes per Adobe application                     |
+|  [06]   | `.../atelier/server/app-servers.ts`         | Adobe applications' own MCP servers                       |
+|  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against             |
+|  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                         |
+|  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app |
 
 Claims decide which server drives an application:
 - Atelier's `Info.plist` states `AutomationServerClaim` with prefix `com.adobe.`
@@ -193,5 +193,3 @@ Each kind of change has one place:
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
-
-`nx install Rasad` and `nx install Atelier` rebuild the app and re-register its server. Handles persist in `handles.sqlite` across server restarts.

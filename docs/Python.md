@@ -16,9 +16,9 @@ Rules each uv root follows:
 - Nix shells give uv the compiler, SDK, headers, and libraries for native wheels, and other tools keep each project's compiler settings
 - Blender workspace members include external directories for Darkroom, hosted suites, and standalone imaging benchmarks
 - Blender resolves shared Python 3.13 libraries through `{ workspace = "../../.." }`
-- Darkroom is a virtual member with `package = false`. Blender installs its extension ZIP
 - Invoke uv from the repository root with `--project libs/python/blender --package <name>` to select an external Blender member
 - Members without `[build-system]` are virtual: uv installs their dependencies and never builds them
+- Darkroom is virtual, and Blender installs it from its extension ZIP
 
 ## [02]-[MANIFESTS]
 
@@ -50,7 +50,7 @@ targets.wheel.sources = { "." = "rasm/<name>" }
 - Enable Git symlinks before checking out on Windows. `.gitattributes` marks the editable projections as directory links
 - Editable installs see new and deleted modules through the symlink. Run workspace setup again after moving the checkout
 - Entry points use installed names, for example `rasm = "rasm.refurb"`. Stub distributions map to the target name with suffix `-stubs`
-- Keep a regular `LICENSE` in each distribution. Hatchling includes the notice in the source archive and wheel metadata
+- Copy [LICENSE](../LICENSE) into each distribution as a regular file, which Hatchling adds to the source archive and wheel metadata
 
 Blender extension bundling:
 - Blender installs wheels of every enabled extension into `extensions/.local/lib/python<version>/site-packages`, ahead of bundled packages
@@ -58,29 +58,18 @@ Blender extension bundling:
 - `vendored.py` checks the wheel’s declared import paths and stages local portions under the extension, rewriting their imports to match
 - Blender loads extension roots as package `bl_ext.<repository>.<id>`, and extension modules import each other relatively
 - Hosted tests enable installed release extensions before adding test dependencies and verify the origins of their vendored imports
-- `nx pack rasm-darkroom --platform=macos-arm64` builds one declared platform archive. Omitting the option builds every declared platform
+- `pack` builds one archive per platform `blender_manifest.toml` declares
 
 ## [03]-[ENVIRONMENTS]
 
-Run the setup from the checkout root to create each workspace’s editor environment.
-
-```sh
-nix run .#setup -- uv
-nix run .#blender-setup -- blender
-```
-
-- Each setup runs locked uv sync for all workspace members and installs the `dev` and `test` default groups into that workspace’s `.venv`
-- Run `dev-setup uv` in the default shell or `dev-setup blender` in the Blender shell to sync the selected environment
-- `dev-setup` registers the selected interpreter at `.venv/.nix`, which cleanup keeps for the editor
-- Each workspace's `tool.uv.environments` decides where `dev-setup` offers sync, and ARM Linux gets interpreters and uv with no workspace environment
-- Enter `nix develop .#blender` for manual Blender commands from the checkout root. Forge shells route Blender member directories through `flakenv`
-- Nix supplies the matching CPython, uv, and native libraries. The default shell supplies Ruff, ty, and Tombi
-- Nix-backed uv uses `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`. Blender loads the extension with its embedded CPython
+Workspace setup gives each uv root an editor environment, and Nx runs tools apart from it:
+- Setup runs locked `uv sync` over every workspace member into the workspace's `.venv`, with default groups `dev` and `test`
+- Setup links the interpreter at `.venv/.nix` as a garbage collection root, keeping it for the editor
+- Each workspace's `tool.uv.environments` decides where setup syncs, and ARM Linux gets interpreters and uv with no workspace environment
+- Nix supplies the CPython each `requires-python` selects, uv, Ruff, ty, and Tombi, and Blender loads the extension with its embedded CPython
 - Nx runs Python tools in temporary environments with `uv run --isolated --no-default-groups`, selecting the task’s member, extras, and tool group
 - `@rasm/nx-python` checks lock consistency and runs ty at each workspace root
 - Member checks use frozen resolution. Tests and benchmarks use locked resolution
-- Keep exact manual syncs scoped to a separate `UV_PROJECT_ENVIRONMENT` if the workspace `.venv` needs to retain its editor packages
-- `RUFF_CACHE_DIR` and `UV_CACHE_DIR` put tool caches inside `.cache/`
 
 ## [04]-[TYPING]
 
@@ -101,7 +90,6 @@ Checker ownership and marker rules:
 - `Typing :: Typed` and `Typing :: Stubs Only` classifiers have no reader
 
 mypy and refurb configuration:
-- `warn_unreachable`, `disallow_any_explicit`, `disallow_any_unimported`, and `strict_equality_for_none` sit beside `--strict`
 - `disable_error_code` names `import-not-found` rather than parent `import`, leaving `import-untyped` active
 - `@rasm/nx-python` checks a physical package from its parent so mypy and refurb resolve its package root
 - `refurb` passes `--explicit-package-bases --namespace-packages` and runs mypy in fine-grained mode without reading prior cache
@@ -125,9 +113,7 @@ pytest suites, support plugins, and Blender host suites:
 - Test projects are virtual uv members under `tests/` matching source paths, never built or published
 - Support packages under `tests/support/python/` join the PEP 420 namespace `rasm` using the same Hatchling mapping as libraries
 - One root `[tool.pytest]` table configures every suite, as pytest reads only the first config above its path arguments
-- Root `addopts` sets `--disable-plugin-autoload` and `-p` for `rasm_testing`, `hypothesispytest`, `pytester`, `randomly`, `pytest_socket`, `timeout`
-- `strict = true` enables every strictness option; `markers` declares `blender_ui`, `blender_subprocess`, `limit_memory`, and `limit_leaks`
-- `cache_dir = "$CACHE_DIR/pytest"` holds cache for manual runs, and each uv workspace declares pytest plugins in its `test` group
+- Each uv workspace declares the pytest plugins root `addopts` loads in its `test` group
 - `--import-mode=importlib` derives module names from package chains or rootdir-relative paths, preventing collisions across members
 - Test modules cannot import each other, so shared fixtures sit in `tests/support/python/` packages in place of ancestor `conftest.py` files
 
@@ -143,26 +129,22 @@ PEP 420 support packages and `pytest11` plugin waterfall:
 - `rasm-blender-host` passes `-p rasm_blender_host` and `-c <root pyproject.toml>` so temporary Blender folders inherit root pytest settings
 - No ancestor `conftest.py` crosses the Python 3.15 and Blender 3.13 boundary; only leaf suites with local fixtures keep `conftest.py`
 
-Commands for Python and Blender test suites:
-- `nx test rasm-imaging-tests` runs standalone Python pytest suites in locked uv environments, failing when collection finds zero cases
-- `nx run rasm-extension-tests:test-host` and `nx run rasm-darkroom-tests:test-host` run `test_*.py` in isolated Blender processes
-- `nx run rasm-extension-tests:test-host -c ui` runs `blender_ui` cases in a visible Blender window and checks JUnit reports in `.artifacts/blender/`
-- `nx bench rasm-darkroom-bench` measures `bench_*.py` cases inside Blender
-- Standalone imaging benchmarks use `nx bench rasm-imaging-bench` in the Blender workspace
+Targets of Python and Blender suites:
+- `test` runs pytest suites in locked uv environments
+- `test-host` runs `test_*.py` in isolated Blender processes, and `-c ui` runs `blender_ui` cases in a visible Blender window
 
 ## [06]-[BENCHMARKS]
 
 Python benchmark suites sit under `tests/benchmarks/python/{libraries,imaging,blender/{extension,darkroom}}/` without `fixtures/` adapters:
 - `@rasm/nx-python` loads `benchPlugins` from `nx.json` and `memray` off Windows, and pins `PYTHONHASHSEED=0` and single-thread native libraries
-- `nx bench rasm-libraries-bench` and `nx bench rasm-imaging-bench` run `bench_*.py` and write JSON to `.artifacts/pytest-benchmark/<project>/`
+- `bench` runs `bench_*.py` cases, inside Blender for suites under `tests/benchmarks/python/blender/`
 - `-c memory` checks `limit_memory` and `limit_leaks` marks through `pytest-memray`, without timing or a baseline
 
 ## [07]-[PUBLISHING]
 
-Build, archive contents, versioning, and upload rules:
+Build, versioning, and upload rules:
 - Every packaged member is a release project carrying `license = "MIT"`, and classifier `Private :: Do Not Upload` disables PyPI uploads
 - `nx build <project>` runs `uv build --no-sources`, building wheels from source distributions by default
-- Copy the [repository license](../LICENSE) into each standalone distribution as `LICENSE`
 
 Archive contents:
 
@@ -176,5 +158,4 @@ Archive contents:
 |  [06]   | Tests, `uv.lock`, other files | No      | No      | Outside module folder                       |
 
 - `@rasm/nx-python` versions Python packages in `pyproject.toml`, and `@rasm/nx-blender` versions Darkroom in `blender_manifest.toml`
-- `uv publish` authenticates through OIDC trusted publishing under `id-token: write` to PyPI or the first `[[tool.uv.index]]` `publish-url`
-- First PyPI releases register a pending trusted publisher under the project name, and `--dry-run` verifies everything except upload
+- First PyPI releases need a pending trusted publisher registered under the project name
