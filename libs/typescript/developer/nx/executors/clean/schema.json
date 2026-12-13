@@ -45,6 +45,18 @@
                             },
                             "forwardAllArgs": {
                                 "type": "boolean"
+                            },
+                            "when": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": [
+                                    {
+                                        "type": "string"
+                                    }
+                                ],
+                                "additionalItems": {
+                                    "type": "string"
+                                }
                             }
                         },
                         "required": ["command"],
@@ -126,6 +138,18 @@
                             },
                             "forwardAllArgs": {
                                 "type": "boolean"
+                            },
+                            "when": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": [
+                                    {
+                                        "type": "string"
+                                    }
+                                ],
+                                "additionalItems": {
+                                    "type": "string"
+                                }
                             }
                         },
                         "required": ["command"],
