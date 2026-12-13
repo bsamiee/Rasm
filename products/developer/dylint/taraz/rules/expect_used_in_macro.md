@@ -1,6 +1,6 @@
 # [EXPECT_USED_IN_MACRO]
 
-Reports `expect` and `expect_err` on `Option` and `Result` inside a local `macro_rules!` expansion, short of a call over constants a `const` block of the expansion asserts.
+Reports runtime `expect` and `expect_err` on `Option` and `Result` inside local declarative macros.
 
 ## [01]-[REASON]
 
@@ -25,5 +25,5 @@ macro_rules! port {
 ```
 
 - `None` converts into an error through `ok_or_else` before `?`
-- Calls over constants a `const` block of the expansion asserts stay unreported
+- Put compile-time construction inside `const { .. }` so rustc evaluates the expectation
 - Diagnostics state the rewrite in their help, with no automatic fix

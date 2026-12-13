@@ -30,7 +30,12 @@ fn instrument(meter: &Meter) -> Histogram<f64> { meter.f64_histogram("http.serve
 
 fn located(key: &Key, label: &str) -> bool {
     match key.as_str() {
-        "code.file.path" => if let "service.version" = label { true } else { false }, //~ restated_constant CODE_FILE_PATH
+        "code.file.path" =>
+            if let "service.version" = label {
+                true
+            } else {
+                false
+            }, //~ restated_constant CODE_FILE_PATH
         _ => false,
     }
 }

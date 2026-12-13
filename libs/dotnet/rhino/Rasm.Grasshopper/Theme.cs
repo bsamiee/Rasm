@@ -99,16 +99,14 @@ public sealed record GrasshopperTheme(string Name) {
             Some(GrasshopperPreferences.Changed(Settings.CanvasSkin)));
 
     public IO<Unit> Scoped(Canvas canvas)
-        => from definition in IO.lift(() => Definition)
-        from skinned in Products.Changed<(Skin? Lit, Skin? Dim)>(
+        => IO.lift(() => Definition).Bind(definition => Products.Changed<(Skin? Lit, Skin? Dim)>(
             () => (ReferenceEquals(canvas.SkinLit, SkinServer.Lit) ? null : canvas.SkinLit, ReferenceEquals(canvas.SkinDim, SkinServer.Dim) ? null : canvas.SkinDim),
             skins => {
                 canvas.SkinLit = skins.Lit;
                 canvas.SkinDim = skins.Dim;
                 canvas.Invalidate();
             },
-            (definition.ToSkin(PropertyId.Lit), definition.ToSkin(PropertyId.Dim)))
-        select skinned;
+            (definition.ToSkin(PropertyId.Lit), definition.ToSkin(PropertyId.Dim))));
 
     private IO<IO<Unit>> Apply
         => from installed in IO.lift(() => Fault.Unless(SkinServer.Exists(Name), RhinoReason.Missing, Name))

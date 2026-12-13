@@ -14,13 +14,12 @@ internal static class ModelingFixtures {
     internal static Seq<int> GridDivisions { get; } = [40, 100];
 
     internal static Seq<Curve> Floors(int count)
-        => toSeq(from level in Enumerable.Range(0, count)
-                 let angle = level * double.Pi / 90d
-                 let spin = double.SinCos(angle)
-                 let half = 12d + (4d * double.Sin(level * 0.15d))
-                 select (Curve)new Rectangle3d(
-                     new Plane(new Point3d(0d, 0d, level * Storey), new Vector3d(spin.Cos, spin.Sin, 0d), new Vector3d(-spin.Sin, spin.Cos, 0d)),
-                     new Interval(-half, half), new Interval(-half * 0.6d, half * 0.6d)).ToNurbsCurve()).Strict();
+        => toSeq<Curve>(from level in Enumerable.Range(0, count)
+                        let spin = double.SinCos(level * double.Pi / 90d)
+                        let half = 12d + (4d * double.Sin(level * 0.15d))
+                        select new Rectangle3d(
+                            new Plane(new Point3d(0d, 0d, level * Storey), new Vector3d(spin.Cos, spin.Sin, 0d), new Vector3d(-spin.Sin, spin.Cos, 0d)),
+                            new Interval(-half, half), new Interval(-half * 0.6d, half * 0.6d)).ToNurbsCurve()).Strict();
 
     internal static (Mesh Lower, Mesh Upper) Grids(int side, double gap, uint seed) {
         Mesh upper = DeterministicFixtures.CreateGridMesh(side, side, extent: 60d, perturbation: 1d, seed: seed + 1u);

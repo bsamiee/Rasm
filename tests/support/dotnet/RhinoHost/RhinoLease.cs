@@ -39,9 +39,8 @@ internal sealed class RhinoLease : IDisposable {
         Process[] running = Process.GetProcessesByName(Path.GetFileName(executable));
         try
         {
-            return [.. running.Where(process => Try.lift(() => string.Equals(process.MainModule?.FileName, executable, StringComparison.Ordinal)).Run().Match(
-                Succ: static same => same,
-                Fail: error => error.HasException<InvalidOperationException>() && process.HasExited
+            return [.. running.Where(process => Try.lift(() => string.Equals(process.MainModule?.FileName, executable, StringComparison.Ordinal)).IfFail(
+                error => error.HasException<InvalidOperationException>() && process.HasExited
                     ? false
                     : throw error.ToException())).Select(static process => process.Id)];
         } finally

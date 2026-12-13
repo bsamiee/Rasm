@@ -50,7 +50,9 @@ const Hyperfine = {
                         ];
                         return {
                             name,
-                            metrics: Record.fromEntries(Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples }] as const] : []))),
+                            metrics: Record.fromEntries(
+                                Record.toEntries(series).flatMap(([key, samples]) => (Array.isReadonlyArrayNonEmpty(samples) && samples.length === measurements.length ? [[METRICS[key].name, { ...METRICS[key].series, samples, rounds: Array.map(samples, (value) => [value] as const) }] as const] : [])),
+                            ),
                             ...(findings.length > 0 && { error: findings.join('; ') }),
                         };
                     }),

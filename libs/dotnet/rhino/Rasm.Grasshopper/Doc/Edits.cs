@@ -20,6 +20,15 @@ public static class DocumentEdits {
 
     // --- [HISTORY]
 
+    private static readonly Seq<(Effects Flag, Action<IDocumentObject> Apply)> s_responses = [
+        (Effects.ExpireSolution, static target => target.Expire()),
+        (Effects.ExpireLayout, static target => {
+            target.OnLayoutChanged();
+            target.Attributes?.InvalidateLayout();
+        }),
+        (Effects.ExpireDisplay, static target => target.OnDisplayChanged()),
+    ];
+
     public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body)
         => from actions in IO.lift(static () => ActionList.Empty)
         let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
@@ -41,21 +50,11 @@ public static class DocumentEdits {
         from value in body(actions).Catch(error => closed(record => record.Undo(document)) >> IO.fail<T>(error)).As()
         from committed in closed(record => {
             document.Undo.Do(record);
-            toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
-                .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
-                    if (entry.Value.HasFlag(Effects.ExpireSolution))
-                        target.Expire();
-                    if (entry.Value.HasFlag(Effects.ExpireLayout))
-                    {
-                        target.OnLayoutChanged();
-                        target.Attributes?.InvalidateLayout();
-                    }
-
-                    if (entry.Value.HasFlag(Effects.ExpireDisplay))
-                        target.OnDisplayChanged();
-                    if (entry.Value is not Effects.ExpireLayout)
-                        target.SetModificationInfo();
-                }));
+               toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
+                   .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
+                       s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
+                       Modified(target, entry.Value);
+                   }));
         })
         select value;
 
@@ -68,18 +67,15 @@ public static class DocumentEdits {
     public static IO<IO<Unit>> Recorded(IDocumentObject owner, Record record)
         => IO.lift(() => Optional(owner.Document).Bind(document => {
             document.Undo.Do(record);
-            if (record.Response is not Effects.ExpireLayout)
-                owner.SetModificationInfo();
+            Modified(owner, record.Response);
             return Optional(document.Undo.FirstUndo).Filter(node => ReferenceEquals(node.Record, record)).Map(node => IO.lift(() => document.Undo.Remove(node)));
         }).IfNone(unitIO));
 
     public static IO<Unit> Restore(History history, Node node)
-        => IO.lift(() => {
-            if (node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo)
-                history.Undo(node);
-            else
-                history.Redo(node);
-        });
+        => iff(IO.lift(() => node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo), IO.lift(() => history.Undo(node)), IO.lift(() => history.Redo(node))).As();
+
+    private static Unit Modified(IDocumentObject target, Effects response)
+        => Conversions.Present(response is not Effects.ExpireLayout, target).Iter(static member => member.SetModificationInfo());
 
     public static IO<Seq<(Node Node, Grasshopper2.Undo.Action Action)>> Actions(History history)
         => IO.lift(() => (toSeq(history.CentralUndoSequence) + toSeq(history.CentralRedoSequence))
@@ -100,10 +96,8 @@ public static class DocumentEdits {
 
     public static IO<Unit> Connect(IParameter source, IParameter target, ActionList actions, int atSource = int.MaxValue, int atTarget = int.MaxValue)
         => from shared in IO.lift(() => Fault.Unless(source.Document is not null && source.Document == target.Document, RhinoReason.Invalid, (source.Nomen.Name, target.Nomen.Name)))
-        from wired in IO.lift(() => {
-            if (target.Inputs.IndexOf(source.InstanceId) < 0 || source.Outputs.IndexOf(target.InstanceId) < 0)
-                Connections.Connect(source, target, atSource, atTarget, actions);
-        })
+           from wired in when(target.Inputs.IndexOf(source.InstanceId) < 0 || source.Outputs.IndexOf(target.InstanceId) < 0,
+               IO.lift(() => ignore(Connections.Connect(source, target, atSource, atTarget, actions)))).As()
         select unit;
 
     public static IO<IParameter> Intercept(IParameter parameter, Side side, IParameter inserted, ActionList actions)

@@ -29,10 +29,10 @@ public static class Session {
 
     private static IO<JoinableTaskContext> Threading
         => IO.liftAsync(static environment => s_uiThread.Value.IfNone(() => RhinoApp.IsOnMainThread
-            ? ThreadingOnMain()
-            : Eto.Forms.Application.Instance.InvokeAsync(ThreadingOnMain).Unwrap().WaitAsync(environment.Token)));
+            ? ThreadingOnMainAsync()
+            : Eto.Forms.Application.Instance.InvokeAsync(ThreadingOnMainAsync).Unwrap().WaitAsync(environment.Token)));
 
-    private static Task<JoinableTaskContext> ThreadingOnMain()
+    private static Task<JoinableTaskContext> ThreadingOnMainAsync()
         => s_uiThread.Value.IfNone(static () => {
             Task<JoinableTaskContext> created = Task.FromResult(new JoinableTaskContext());
             s_uiThread.Swap(_ => Some(created));

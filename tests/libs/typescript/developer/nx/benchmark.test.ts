@@ -63,6 +63,13 @@ const storedCounts = (instructions: number, bytes: number, live = 0) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Sample, () => {
+    it('matches the exact signed-rank probability for mixed signs and exact tied magnitudes', () => {
+        const mixed = Sample.signedRank([6, 8, 14, 16, 23, 24, 28, 29, 41, -48, 49, 56, 60, -67, 75], 0.05);
+        const tied = Sample.signedRank([1, 1, 1, 1, 1, 1, -1, -1], 0.05);
+
+        expect([mixed.pValue, tied.pValue]).toStrictEqual([0.041259765625, 74 / 256]);
+    });
+
     it('uses exact rank permutations for small independent samples and a normal approximation for large samples', () => {
         const ramp = Array.makeBy(25, (index) => 100 + index);
         const slower = Array.makeBy(25, (index) => 150 + index);
@@ -219,6 +226,18 @@ describe(Policy, () => {
 });
 
 describe(Suite, () => {
+    it('retains each independent process reported by grouped readers when merging observations', async () => {
+        const count = (values: Array.NonEmptyReadonlyArray<number>) => suiteOf([{ name: 'command', metrics: { instructions: observed(Array.map(values, (value) => [value] as const)) } }]);
+        const first = count([781, 789, 793, 797]);
+        const next = count([780, 784, 797, 800]);
+        const combined = await Runtime(Suite.merge([first, next]));
+
+        expect({
+            rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds,
+            acquisition: MICRO_POLICY.required(first, 'stored'),
+        }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], acquisition: 1 });
+    });
+
     it('infers polarity from camelCase, acronym, and snake_case metric names', () => {
         const higher = ['throughputMB', 'peakGBps', 'memoryBW', 'items_per_second', 'bytes_per_sec', 'IPC'];
         const lower = ['wallClock', 'cpu_time', 'allocs_per_iter', 'errors_per_second', 'ExceptionFrequency', 'alloc_ops', 'gc_ops', 'error_bps'];

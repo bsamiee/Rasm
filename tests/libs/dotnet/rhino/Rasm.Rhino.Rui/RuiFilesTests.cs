@@ -129,7 +129,8 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         XElement sideTabXml = Assert.Single(sideGroupXml.Elements("tool_bar_group_item"));
         XElement detailGroupXml = Assert.Single(root.Element("tool_bar_groups")?.Elements("tool_bar_group") ?? [], static e => e.Element("text")?.Element("locale_1033")?.Value is "Detail Group");
         Assert.Equal(detailGroupXml.Attribute("guid")?.Value, sideTabXml.Element("sidebar")?.Value);
-        XElement sideBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => bar.Attribute("guid")?.Value == sideTabXml.Element("tool_bar_id")?.Value);
+        Guid sideBarId = (Guid)Assert.IsType<XElement>(sideTabXml.Element("tool_bar_id"));
+        XElement sideBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => (Guid?)bar.Attribute("guid") == sideBarId);
         Assert.Equal("Mac", sideBarXml.Attribute("platforms")?.Value);
         XElement dockInfo = Assert.IsType<XElement>(mainGroupXml.Element("dock_bar_info"));
         Assert.Equal("true", dockInfo.Attribute("floating")?.Value);
@@ -147,10 +148,11 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         XElement alternateMacro = Assert.Single(macros, static m => m.Element("text")?.Element("locale_1033")?.Value is "Alternate");
         Assert.Equal(primaryMacro.Attribute("guid")?.Value, items[0].Element("left_macro_id")?.Value);
         Assert.Equal(alternateMacro.Attribute("guid")?.Value, items[0].Element("right_macro_id")?.Value);
-        XElement macChoice = Assert.Single(items[2..4], static item => item.Attribute("platforms")?.Value is "Mac");
-        XElement windowsChoice = Assert.Single(items[2..4], static item => item.Attribute("platforms")?.Value is "Win");
-        Assert.Equal("! _CmdB", Assert.Single(macros, macro => macro.Attribute("guid")?.Value == macChoice.Element("left_macro_id")?.Value).Element("script")?.Value);
-        Assert.Equal("! _CmdA", Assert.Single(macros, macro => macro.Attribute("guid")?.Value == windowsChoice.Element("left_macro_id")?.Value).Element("script")?.Value);
+        Assert.All(Seq<(string Platform, string Script)>(("Mac", "! _CmdB"), ("Win", "! _CmdA")), expected => {
+            XElement choice = Assert.Single(items[2..4], item => string.Equals(item.Attribute("platforms")?.Value, expected.Platform, StringComparison.Ordinal));
+            Guid action = (Guid)Assert.IsType<XElement>(choice.Element("left_macro_id"));
+            Assert.Equal(expected.Script, Assert.Single(macros, macro => (Guid?)macro.Attribute("guid") == action).Element("script")?.Value);
+        });
         Assert.Equal("! _AltCommand", alternateMacro.Element("script")?.Value);
         Assert.Equal("! _PrimaryCommand _All", primaryMacro.Element("script")?.Value);
         Assert.Equal("Hauptaktion", primaryMacro.Element("text")?.Element("locale_1031")?.Value);

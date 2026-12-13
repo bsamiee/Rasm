@@ -36,7 +36,7 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct Pass {
-    sites: FxIndexMap<LocalDefId, Option<(LocalDefId, Span)>>,
+    sites: FxIndexMap<LocalDefId, Option<(LocalDefId, HirId)>>,
     forwards: FxHashSet<HirId>,
 }
 
@@ -70,7 +70,7 @@ impl Pass {
         }
     }
 
-    fn reference(&mut self, cx: &LateContext<'_>, target: Option<DefId>, node: HirId, span: Span) {
+    fn reference(&mut self, cx: &LateContext<'_>, target: Option<DefId>, node: HirId) {
         let tcx = cx.tcx;
         if let Some(target) = target
             .and_then(DefId::as_local)
@@ -93,28 +93,10 @@ impl Pass {
                     .filter(|&reader| tcx.def_kind(reader) != DefKind::AnonConst),
                 _ => Some(owner),
             };
-            let listed =
-                matches!(tcx.def_kind(owner), DefKind::Const | DefKind::AssocConst | DefKind::Static { .. }) && matches!(tcx.hir_node(node), Node::Expr(read) if fn_item_value(cx, read).is_some());
-            let enumerated = |held: Ty<'_>| held.walk().filter_map(GenericArg::as_type).any(|part| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did())));
-            let branches =
-                iter::once(node).chain(tcx.hir_parent_id_iter(node)).tuple_windows().take_while(|&(_, parent)| !matches!(tcx.hir_node(parent), Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)));
-            let dispatched = tcx.parent_module_from_def_id(target) != tcx.parent_module(node) && {
-                let typeck = tcx.typeck(owner);
-                branches.into_iter().any(|(child, parent)| match tcx.hir_node(parent) {
-                    Node::Arm(_) => matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) if enumerated(typeck.expr_ty(scrutinee))),
-                    Node::LetStmt(bound) => bound.els.is_some_and(|otherwise| otherwise.hir_id == child) && bound.init.is_some_and(|init| enumerated(typeck.expr_ty(init))),
-                    Node::Block(block) => block
-                        .stmts
-                        .iter()
-                        .take_while(|stmt| stmt.hir_id != child)
-                        .any(|stmt| matches!(stmt.kind, StmtKind::Let(bound) if bound.els.is_some() && bound.init.is_some_and(|init| enumerated(typeck.expr_ty(init))))),
-                    _ => false,
-                })
-            };
             match reader.map(|reader| tcx.typeck_root_def_id_local(reader)) {
-                Some(reader) if !expanded_externally(cx, span) && !generated(cx, node) && !listed && !dispatched && !self.forwards.contains(&node) =>
+                Some(reader) if !expanded_externally(cx, tcx.hir_span(node)) && !generated(cx, node) && !self.forwards.contains(&node) =>
                     _ = (reader != target).then(|| {
-                        let site = (reader, span);
+                        let site = (reader, node);
                         _ = self.sites.entry(target).and_modify(|prior| *prior = prior.filter(|&held| held == site)).or_insert(Some(site));
                     }),
                 _ => _ = self.sites.insert(target, None),
@@ -342,14 +324,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             ExprKind::MethodCall(..) => cx.typeck_results().type_dependent_def_id(expr.hir_id),
             _ => None,
         };
-        self.reference(cx, target, expr.hir_id, expr.span);
+        self.reference(cx, target, expr.hir_id);
     }
 
     fn check_pat(&mut self, cx: &LateContext<'tcx>, pat: &'tcx Pat<'tcx>) {
         if let PatKind::Expr(pattern) = pat.kind
             && let PatExprKind::Path(qpath) = &pattern.kind
         {
-            self.reference(cx, cx.qpath_res(qpath, pattern.hir_id).opt_def_id(), pat.hir_id, pat.span);
+            self.reference(cx, cx.qpath_res(qpath, pattern.hir_id).opt_def_id(), pat.hir_id);
         }
     }
 
@@ -484,15 +466,34 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .filter_map(|(&target, &site)| {
                 let (caller, read) = site?;
                 let (name, module) = (tcx.item_name(target), tcx.parent_module_from_def_id(caller));
-                (!entry(cx, caller)
+                let co_located = module == tcx.parent_module_from_def_id(target);
+                let owner = tcx.hir_enclosing_body_owner(read);
+                let listed = matches!(tcx.def_kind(owner), DefKind::Const | DefKind::AssocConst | DefKind::Static { .. })
+                    && matches!(tcx.hir_node(read), Node::Expr(expr) if fn_item_value(cx, expr).is_some());
+                (!listed && !entry(cx, caller)
                     && !tcx.def_span(target).from_expansion()
                     && !exported(cx, target)
                     && !entry(cx, target)
                     && !find_attr!(tcx, target, Used { .. })
                     && !unseen.contains(&name)
-                    && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos))
-                    && (module == tcx.parent_module_from_def_id(target) || movable(cx, target, module)))
-                .then_some((target, caller, name, read))
+                    && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos)))
+                    .then_some(())?;
+                let enumerated = |subject: &Expr<'_>| {
+                    tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id)).expr_ty(subject).walk().filter_map(GenericArg::as_type)
+                        .any(|part| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did())))
+                };
+                let dispatched = !co_located
+                    && iter::once(read).chain(tcx.hir_parent_id_iter(read)).tuple_windows()
+                        .map(|(child, parent)| (child, parent, tcx.hir_node(parent)))
+                        .take_while(|(_, _, node)| !matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)))
+                        .any(|(child, parent, node)| match node {
+                            Node::Arm(_) => matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) if enumerated(scrutinee)),
+                            Node::LetStmt(bound) => bound.els.is_some_and(|otherwise| otherwise.hir_id == child) && bound.init.is_some_and(enumerated),
+                            Node::Block(block) => block.stmts.iter().take_while(|stmt| stmt.hir_id != child)
+                                .any(|stmt| matches!(stmt.kind, StmtKind::Let(bound) if bound.els.is_some() && bound.init.is_some_and(enumerated))),
+                            _ => false,
+                        });
+                (!dispatched && (co_located || movable(cx, target, module))).then_some((target, caller, name, tcx.hir_span(read)))
             })
             .for_each(|(target, caller, name, read)| {
                 let caller_name = tcx.item_name(caller);

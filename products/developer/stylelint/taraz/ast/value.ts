@@ -247,16 +247,16 @@ class Reader<A> extends Data.Class<{
 }> {
     // --- [DISPATCH]
 
-    static readonly #calls = {
-        attr: () => SKIP,
-        url: () => SKIP,
-        var: <A>(fn: FunctionNode, reader: Reader<A>) => ({ emit: reader.reference(fn), recurse: false }),
-        style: <A>(fn: FunctionNode, reader: Reader<A>) => ({ emit: reader.style(fn.value), recurse: false }),
-    };
+    static readonly #calls = new Map<string, <Output>(fn: FunctionNode, reader: Reader<Output>) => Visit<Output>>([
+        ['attr', () => SKIP],
+        ['url', () => SKIP],
+        ['var', (fn, reader) => ({ emit: reader.reference(fn), recurse: false })],
+        ['style', (fn, reader) => ({ emit: reader.style(fn.value), recurse: false })],
+    ]);
 
     handle(fn: FunctionNode, kind: 'var' | 'style' = 'var'): Visit<A> {
         const name = fn.getName().toLowerCase();
-        return (kind === 'var' || name !== 'var') && Record.has(Reader.#calls, name) ? Reader.#calls[name](fn, this) : { emit: this.call(fn) };
+        return (kind === 'var' || name !== 'var' ? Reader.#calls.get(name)?.(fn, this) : undefined) ?? { emit: this.call(fn) };
     }
 
     // --- [WALK]

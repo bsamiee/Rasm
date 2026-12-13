@@ -45,14 +45,14 @@ Layout rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                                    |
-| :-----: | :------------------------------- | :-------------------------------------------------------------------------------------------- |
-|  [01]   | Xcode `xcode-select` selects     | `swift`, SwiftPM, `xcodebuild`, `metal`, `swift format`, `xcprojformatter`, `notarytool`, SDK |
-|  [02]   | Flake slices `base` and `swift`  | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `TEST_RUNNER_SWIFT_BACKTRACE`                |
-|  [03]   | Slice `native-build` on macOS    | `MACOSX_DEPLOYMENT_TARGET` from `Package.swift`, `XCODE_XCCONFIG_FILE`                        |
-|  [04]   | Flake slice `apple`              | `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`), `SDKROOT` from `xcrun`  |
-|  [05]   | Flake slice `release`            | `rclone` and Sparkle tools for `nx-release-publish`                                           |
-|  [06]   | Shell `default` `editorTools`    | `clangd`, Forge's patched `metal-analyzer`, and `swiftlint`, run with the shell environment   |
+| [INDEX] | [SOURCE]                        | [SUPPLIES]                                                                                    |
+| :-----: | :------------------------------ | :-------------------------------------------------------------------------------------------- |
+|  [01]   | Xcode `xcode-select` selects    | `swift`, SwiftPM, `xcodebuild`, `metal`, `swift format`, `xcprojformatter`, `notarytool`, SDK |
+|  [02]   | Flake slices `base` and `swift` | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `TEST_RUNNER_SWIFT_BACKTRACE`                |
+|  [03]   | Slice `native-build` on macOS   | `MACOSX_DEPLOYMENT_TARGET` from `Package.swift`, `XCODE_XCCONFIG_FILE`                        |
+|  [04]   | Flake slice `apple`             | `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`), `SDKROOT` from `xcrun`  |
+|  [05]   | Flake slice `release`           | `rclone` and Sparkle tools for `nx-release-publish`                                           |
+|  [06]   | Shell `default` `editorTools`   | `clangd`, Forge's patched `metal-analyzer`, and `swiftlint`, run with the shell environment   |
 
 Shells `default` and `ci-apple` compose slices `workspace`, `swift`, and `apple`, and `ci-release` composes `swift` and `release` without `apple`:
 - Slice `swift` declares variables alone and no Forge `swift` row, so builds run Xcode's Swift, and a Nix tool for Swift work goes in slice `apple`
@@ -63,7 +63,7 @@ Xcode and SwiftPM ownership:
 - Select the newest Xcode release, betas included, with `xcode-select`, as Nix supplies no Swift compiler or SDK and no `TOOLCHAINS` override applies
 - `swift-tools-version` of each manifest names the Swift release of the selected Xcode, which sets the language mode of package targets
 - Each `Package.resolved` pins Swift packages, and no Nix input reaches them
-- Forge's `cpp` row reads `MACOSX_DEPLOYMENT_TARGET` from the root `Package.swift` platforms, so compilers, CMake, `metal`, and SwiftLint read one value
+- Forge's `cpp` row reads `MACOSX_DEPLOYMENT_TARGET` from `Package.swift` for compilers, CMake, `metal`, and SwiftLint
 
 ## [03]-[MANIFESTS]
 
@@ -158,7 +158,7 @@ Package, build, and test settings in force:
 |  [08]   | `ENABLE_ENHANCED_SECURITY`, `app.entitlements` | `app.xcconfig`            | Hardened heap, read-only dyld, platform restrictions   |
 |  [09]   | `ENABLE_POINTER_AUTHENTICATION = NO`           | `app.xcconfig`            | Plain `arm64`, as arm64e stays closed to outside apps  |
 |  [10]   | `project.xcproj` in place of `project.pbxproj` | App projects              | Project files `xcprojformatter` formats and Nx reads   |
-|  [11]   | `testInteropMode`                             | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
+|  [11]   | `testInteropMode`                              | `Rasm-Package.xctestplan` | Strict Swift Testing and XCTest interoperability       |
 |  [12]   | `testTimeoutsEnabled`                          | `Rasm-Package.xctestplan` | Time limits on every test                              |
 |  [13]   | `MTL_DEBUG_LAYER`, `MTL_SHADER_VALIDATION_*`   | `Rasm-Package.xctestplan` | Metal API and shader validation aborting on a fault    |
 |  [14]   | Alpha analyzer checkers, `-analyzer-werror`    | `.config/metal.cfg`       | Every MSL analyzer finding fails the check             |
@@ -199,12 +199,12 @@ Inference rules:
 - App `build` defaults to the scheme's launch configuration, and its `release` configuration archives the archive configuration
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
 - `nx-swift-analyzer` reads containers, schemes, test plans, `SUFeedURL`, and `MARKETING_VERSION` for the plugin and its version actions
-- Inside the checkout, a graph load builds `nx-swift-analyzer` with `swift build` once its sources or the toolchain change, and an installed `@rasm/nx-swift` runs its published binary
+- Graph loading builds `nx-swift-analyzer` after source or toolchain changes. Installed `@rasm/nx-swift` runs the published binary
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
 - Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency
 - C modules in a folder holding `CMakeLists.txt` (`libs/cpp/graphics/*`) take their checks from that C++ project
-- Executable products a manifest declares get `install` into `~/.local/bin`, and those beside an `Info.plist` get `pack`, so a build tool executable no product names gets neither
-- Benchmark executables linking `Metal` or `MetalFX`, or depending directly on a shader target, take host `metal` and tag `bench:host`, the rest `bench:headless`
+- Manifest executable products get `install` into `~/.local/bin` and `pack` when they have an `Info.plist`
+- Benchmarks linking `Metal`, `MetalFX`, or a shader target use host `metal` and tag `bench:host`. The rest use `bench:headless`
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
 - `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain or analyzer into a graph error in place of a warning
 

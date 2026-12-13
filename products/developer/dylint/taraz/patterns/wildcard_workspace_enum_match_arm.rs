@@ -218,7 +218,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                 || !shaped[index].1.iter().any(|(scope, part)| match (part, required.get(&(other, scope.as_slice()))) {
                                     (Pattern::Variant { adt, required: Some(variant) }, Some(Pattern::Variant { adt: owner, required: Some(selected) })) =>
                                         owner == adt && selected != variant,
-                                    (Pattern::Scalar(ty, literal), Some(Pattern::Scalar(other_ty, other))) => ty == other_ty && literal != other,
+                                    (Pattern::Scalar(ty, value), Some(Pattern::Scalar(other_ty, other))) => ty == other_ty && value != other,
                                     _ => false,
                                 }))
                     });

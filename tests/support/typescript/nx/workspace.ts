@@ -1,5 +1,5 @@
 import { execFileSync, type SpawnSyncOptions, type SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
-import { mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
@@ -7,7 +7,8 @@ import { chdir, cwd, env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Array, Cause, DateTime, Duration, Effect, Function, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { NxWorkspace } from '@rasm/nx/workspace';
+import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -43,12 +44,15 @@ const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJso
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Manifest = Schema.Struct({
-    name: Schema.String,
-    bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
-});
+const decodeManifest = Schema.decodeUnknownSync(
+    Schema.Struct({
+        name: Schema.String,
+        version: Schema.optionalKey(Schema.String),
+        bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
+    }),
+);
 const Routed = Schema.Struct({ plugin: Schema.String, options: Schema.Struct({ outputPath: Schema.String }) });
-const decodeWorkingDirectory = Schema.decodeUnknownOption(Schema.Struct({ cwd: Schema.String }));
+const decodeWorkingDirectory = Schema.decodeUnknownResult(Schema.Struct({ cwd: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,12 +74,7 @@ const inputPaths = (inputs: NonNullable<TargetConfiguration['inputs']>) =>
 
 const optionCwds = (options: unknown, field: string) => {
     const nested = ['commands', 'cacheCommands'].flatMap((key) => (Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].map((entry: unknown, index: number) => ({ field: `${field}.${key}.${index}`, entry })) : []));
-    return Array.filterMap([{ field, entry: options }, ...nested], (row) =>
-        decodeWorkingDirectory(row.entry).pipe(
-            Option.map(({ cwd: path }) => ({ field: `${row.field}.cwd`, path })),
-            Result.fromOption(Function.constVoid),
-        ),
-    );
+    return Array.filterMap([{ field, entry: options }, ...nested], (row) => Result.map(decodeWorkingDirectory(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path })));
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -148,7 +147,7 @@ class Workspace {
         mkdirSync(bins, { recursive: true });
         manifests.forEach((entry) => {
             const [named, manifest] = Predicate.isString(entry) ? [undefined, fileURLToPath(entry)] : [entry[0], fileURLToPath(entry[1])];
-            const { name, bin = {} } = Schema.decodeUnknownSync(Manifest)(readJsonFile(manifest));
+            const { name, bin = {} } = decodeManifest(readJsonFile(manifest));
             const at = join(modules, named ?? name);
             mkdirSync(dirname(at), { recursive: true });
             symlinkSync(dirname(manifest), at, 'dir');
@@ -299,13 +298,23 @@ class Workspace {
                                 const { title, bodyLines } = formatProjectGraphError(error, env['NX_VERBOSE_LOGGING'] === 'true');
                                 return [title, ...bodyLines].join('\n');
                             }),
+                            Match.when(Predicate.isError, ({ message }) => message),
                             Match.orElse(() => 'Nx could not read project configurations'),
                         ),
                     ),
             });
             const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(this.root, read.projectRootMap));
-            const built = yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, read.externalNodes, fileMap, rustReferences, files, specifiedPlugins, read.sourceMaps));
-            return built;
+            const modules = join(this.root, 'node_modules');
+            const installed = Record.fromEntries(
+                globSync(['*/package.json', '@*/*/package.json'], { cwd: modules, followSymlinks: true }).flatMap((file) => {
+                    const manifest = realpathSync(join(modules, file));
+                    const { version } = decodeManifest(readJsonFile(manifest));
+                    const packageName = NxWorkspace.normalizeRoot(dirname(file));
+                    const name = `npm:${packageName}`;
+                    return version === undefined || NxWorkspace.isWorkspacePath(relative(this.root, manifest)) ? [] : [[name, { name, type: 'npm', data: { packageName, version } }] as const];
+                }),
+            );
+            return yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, { ...installed, ...read.externalNodes }, fileMap, rustReferences, files, specifiedPlugins, read.sourceMaps));
         }).pipe(Effect.ensuring(Effect.sync(resetWorkspaceContext)), Effect.runPromise);
     }
     cached(task: Task) {

@@ -94,9 +94,22 @@ fn unwound_optional(value: Option<AssertUnwindSafe<u8>>) -> u8 {
     }
 }
 
+fn measured(owned: &String, profile: &Profile) -> (usize, usize) {
+    let direct = match owned.as_str() {
+        "" => 0,
+        view => size_of_val(view),
+    };
+    let contained = match profile.name.as_deref() {
+        Some(view) => size_of_val(view),
+        None => 0,
+    };
+    (direct, contained)
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() {
     black_box([named("a"), counted(&[1, 2]), leading(&[3]), optional(&Profile { name: Some(String::from("b")) }), shared(&Rc::new(5)), boxed(5), trimmed(" c ")]);
     black_box([reborrowed(&&5), unwound(&AssertUnwindSafe(7)), unwound_optional(Some(AssertUnwindSafe(8)))]);
+    black_box(measured(&String::from("longer"), &Profile { name: Some(String::from("name")) }));
 }

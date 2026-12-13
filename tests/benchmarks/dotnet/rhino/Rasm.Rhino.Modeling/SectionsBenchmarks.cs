@@ -25,7 +25,7 @@ public class SectionsBenchmarks {
     public void PrepareCut() {
         Seq<Curve> plates = ModelingFixtures.Floors(Floors);
         try {
-            Seq<Brep> skins = toSeq(Brep.CreateFromLoft(plates, Point3d.Unset, Point3d.Unset, LoftType.Straight, closed: false));
+            Seq<Brep> skins = Conversions.Rows(Brep.CreateFromLoft(plates, Point3d.Unset, Point3d.Unset, LoftType.Straight, closed: false));
             try {
                 Brep skin = skins.Head.IfNone(static () => throw new InvalidDataException("Rhino could not loft the tower's floor plates."));
                 _tower = ProceduralFixtures.Required(skin.CapPlanarHoles(ModelingFixtures.Tolerances.Absolute));

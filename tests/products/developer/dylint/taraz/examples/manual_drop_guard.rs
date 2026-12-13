@@ -40,7 +40,6 @@ where F: FnMut(u8) -> bool
     fn drop(&mut self) { self.items.retain(|&item| (self.keep)(item)); }
 }
 
-//~v manual_drop_guard
 struct Manual<F>(ManuallyDrop<F>)
 where F: FnMut();
 
@@ -48,6 +47,15 @@ impl<F> Drop for Manual<F>
 where F: FnMut()
 {
     fn drop(&mut self) { (*self.0)(); }
+}
+
+struct Observed<F: FnMut()>(F);
+
+impl<F: FnMut()> Drop for Observed<F> {
+    fn drop(&mut self) {
+        black_box(());
+        (self.0)();
+    }
 }
 
 struct Boxed(Box<dyn FnMut()>);
@@ -110,6 +118,7 @@ fn main() {
     drop(Deferred(|| ()));
     drop(Draining { keep: |item: u8| item > 1, items: vec![1, 2] });
     drop(Manual(ManuallyDrop::new(|| ())));
+    drop(Observed(|| ()));
     drop(Boxed(Box::new(|| ())));
     drop(Kept(|| ()));
     drop(Dormant(|| ()));

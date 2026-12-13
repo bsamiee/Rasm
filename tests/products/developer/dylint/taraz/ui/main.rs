@@ -118,9 +118,8 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         })
         .collect::<BTreeSet<_>>();
     (listed.status.success() && !declared.is_empty()).ok_or_else(|| Failure::List { errors: String::from_utf8_lossy(&listed.stderr).into_owned(), status: listed.status })?;
-    let fixtures = ["examples", "expansions", "stable/examples"]
+    let fixtures = WalkDir::new(manifest)
         .into_iter()
-        .flat_map(|folder| WalkDir::new(manifest.join(folder)).sort_by_file_name())
         .filter_ok(|entry| entry.path().extension().is_some_and(|extension| extension == "rs"))
         .map(|entry| {
             let path = entry.map_err(|source| Failure::Fixture { source })?.into_path();
@@ -247,13 +246,12 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
             .map(|(path, target)| Problem::Uncompiled { path: path.into_std_path_buf(), target }),
     );
     problems.extend(fixtures.iter().flat_map(|(path, text)| {
-        let subject = path.strip_prefix(manifest).ok().and_then(|relative| relative.iter().nth(1)).and_then(|name| Path::new(name).file_stem().unwrap_or(name).to_str().map(str::to_owned));
+        let subject = path.strip_prefix(manifest).ok().and_then(|relative| relative.ancestors().filter_map(Path::file_stem).filter_map(std::ffi::OsStr::to_str).find(|name| declared.contains(*name)));
         text.lines()
-            .filter_map(|line| line.split_once(allowed.as_str()).map(|(_, allowed)| allowed.split([',', ')']).map(str::trim).map(str::to_owned).collect::<Vec<_>>()))
-            .flatten()
-            .filter(|lint| Some(lint) == subject.as_ref() && declared.contains(lint))
-            .map(|lint| Problem::Silenced { path: path.clone(), lint })
-            .collect::<Vec<_>>()
+            .filter_map(|line| line.split_once(allowed.as_str()))
+            .flat_map(|(_, options)| options.split([',', ')']).map(str::trim))
+            .filter(move |lint| Some(*lint) == subject)
+            .map(move |lint| Problem::Silenced { path: path.clone(), lint: lint.to_owned() })
     }));
     Ok(problems.is_empty().ok_or(Failure::Mismatch { problems })?)
 }

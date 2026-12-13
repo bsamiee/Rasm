@@ -57,13 +57,14 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         let active = steps[index...].first
         let next = steps[index...].dropFirst().first
         let skipped = active?.isOptional == true ? next : nil
+        let showsHeader = steps.count > 1
         let (advanceLabel, advance): (LocalizedStringResource, @MainActor () -> Void) =
             switch next {
             case let step?: (.next, { move(to: step) })
             case nil: (finishLabel ?? .apply, { onFinish(.completed) })
             }
 
-        ScrollHost(style: ScrollViewportStyle(scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(), edgeFadeStyle: .soft, floatingAccessories: [.topHeader, .bottomFooter])) {
+        let scroll = ScrollView(.vertical) {
             active.map { step in
                 VStack(alignment: .leading, spacing: theme.spacing.md) {
                     HStack(alignment: .firstTextMidline, spacing: theme.spacing.sm) {
@@ -75,28 +76,42 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
                     }
                     stepContent(step).frame(maxWidth: .infinity, alignment: .leading)
                 }.id(step.id).transition(.opacity)
-            }.frame(maxWidth: .infinity, alignment: .leading).motionAnimation(.snappy, value: active?.id)
-        } header: {
-            steps.count > 1
-                ? StepProgress(
-                    steps, layout: .horizontal,
-                    status: { step in
-                        switch steps.index(id: step.id) ?? steps.endIndex {
-                        case ..<index: .complete
-                        case index: .current
-                        default: .upcoming
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, theme.spacing.contentPadding).padding(.top, showsHeader ? theme.spacing.xs : theme.spacing.contentPadding)
+                .padding(.bottom, theme.spacing.xs).motionAnimation(.snappy, value: active?.id)
+        }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .all).concentricScrollIndicators(edges: showsHeader ? [] : .top)
+
+        Group {
+            switch showsHeader {
+            case true:
+                scroll.safeAreaBar(edge: .top, spacing: 0) {
+                    StepProgress(
+                        steps, layout: .horizontal,
+                        status: { step in
+                            switch steps.index(id: step.id) ?? steps.endIndex {
+                            case ..<index: .complete
+                            case index: .current
+                            default: .upcoming
+                            }
                         }
-                    }
-                ) { step in Text(step.title).lineLimit(1) }.padding(.bottom, theme.spacing.md + theme.spacing.xs) : nil
-        } footer: {
+                    ) { step in Text(step.title).lineLimit(1) }.padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.contentPadding).padding(
+                        .bottom, theme.spacing.md)
+                }
+            case false: scroll
+            }
+        }.safeAreaBar(edge: .bottom, spacing: 0) {
             HStack(spacing: theme.spacing.sm) {
                 Button(.cancel, role: .cancel) { onFinish(.dismissed) }
                 Spacer(minLength: 0)
                 steps[..<index].last.map { step in Button(.back) { move(to: step) } }
                 skipped.map { step in Button(.skip) { move(to: step) } }
                 Button(advanceLabel, action: advance).buttonStyle(.borderedProminent).disabled(active?.canAdvance != true).keyboardShortcut(.defaultAction)
-            }.padding(.top, theme.spacing.md)
-        }.padding(theme.spacing.contentPadding).onChange(of: steps[id: currentStepID] == nil ? active?.id : nil, initial: true) { _, resolved in resolved.map { id in currentStepID = id } }
+            }.padding(.horizontal, theme.spacing.contentPadding).padding(.top, theme.spacing.md).padding(.bottom, theme.spacing.contentPadding)
+        }.fittedScrollHeight().onChange(of: steps[id: currentStepID] == nil ? active?.id : nil, initial: true) { _, resolved in
+            switch resolved {
+            case let id?: currentStepID = id
+            case nil: break
+            }
+        }
     }
 
     private func move(to step: GuidedStep<ID>) { withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) { currentStepID = step.id } }

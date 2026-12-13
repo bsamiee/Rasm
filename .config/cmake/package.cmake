@@ -161,10 +161,7 @@ function(set_member_options)
             foreach(map IN LISTS maps)
                 cmake_path(GET map PARENT_PATH directory)
                 cmake_path(RELATIVE_PATH directory BASE_DIRECTORY "${base}" OUTPUT_VARIABLE relative)
-                target_include_directories(
-                    ${target}
-                    INTERFACE "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:${directory}>>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${relative}>"
-                )
+                target_include_directories(${target} INTERFACE "$<BUILD_INTERFACE:$<$<COMPILE_LANGUAGE:Swift>:${directory}>>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/${relative}>")
             endforeach()
         endif()
         set(files "")

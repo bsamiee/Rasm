@@ -1,0 +1,111 @@
+public import CoreGraphics
+public import SwiftUI
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public struct GraphStyle: Equatable, Hashable, Sendable {
+    public struct Node: Equatable, Hashable, Sendable {
+        public static let standard = Self()
+
+        public var borderWidth: CGFloat
+        public var selectedBorderWidth: CGFloat?
+        public var currentDashPattern: [CGFloat]
+        public var inSelectionDashPattern: [CGFloat]
+        public var minimumGlyphSize: CGFloat
+        public var minimumTagBarWidth: CGFloat
+        public var dragMinimumDistance: CGFloat
+
+        public init(
+            borderWidth: CGFloat = 1, selectedBorderWidth: CGFloat? = nil, currentDashPattern: [CGFloat] = [1, 3], inSelectionDashPattern: [CGFloat] = [4, 3], minimumGlyphSize: CGFloat = 12,
+            minimumTagBarWidth: CGFloat = 2, dragMinimumDistance: CGFloat = 3
+        ) {
+            self.borderWidth = borderWidth.isFinite && borderWidth > 0 ? borderWidth : 1
+            self.selectedBorderWidth = selectedBorderWidth.flatMap { width in width.isFinite && width > 0 ? width : nil }
+            let validCurrent = currentDashPattern.filter { segment in segment.isFinite && segment > 0 }
+            self.currentDashPattern = validCurrent.isEmpty ? [1, 3] : validCurrent
+            let validSelection = inSelectionDashPattern.filter { segment in segment.isFinite && segment > 0 }
+            self.inSelectionDashPattern = validSelection.isEmpty ? [4, 3] : validSelection
+            self.minimumGlyphSize = minimumGlyphSize.isFinite && minimumGlyphSize > 0 ? minimumGlyphSize : 12
+            self.minimumTagBarWidth = minimumTagBarWidth.isFinite && minimumTagBarWidth > 0 ? minimumTagBarWidth : 2
+            self.dragMinimumDistance = dragMinimumDistance.isFinite && dragMinimumDistance >= 0 ? dragMinimumDistance : 3
+        }
+    }
+
+    public struct Edge: Equatable, Hashable, Sendable {
+        public static let standard = Self()
+
+        public var curvature: CGFloat
+        public var minimumCurvature: CGFloat
+        public var orthogonalCornerRadius: CGFloat
+        public var lineWidth: CGFloat
+        public var minimumLineWidth: CGFloat
+        public var selectedLineWidthMinimum: CGFloat?
+        public var selectedLineWidthIncrement: CGFloat
+        public var minimumHitWidth: CGFloat
+        public var hitWidthMultiplier: CGFloat
+        public var selectedDashPattern: [CGFloat]?
+
+        public init(
+            curvature: CGFloat = 0.45, minimumCurvature: CGFloat = 0.05, orthogonalCornerRadius: CGFloat = 8, lineWidth: CGFloat = 1.5, minimumLineWidth: CGFloat = 0.5,
+            selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4,
+            selectedDashPattern: [CGFloat]? = nil
+        ) {
+            self.minimumCurvature = minimumCurvature.isFinite && minimumCurvature > 0 ? minimumCurvature : 0.05
+            self.curvature = curvature.isFinite ? max(self.minimumCurvature, curvature) : max(self.minimumCurvature, 0.45)
+            self.orthogonalCornerRadius = orthogonalCornerRadius.isFinite && orthogonalCornerRadius >= 0 ? orthogonalCornerRadius : 8
+            self.minimumLineWidth = minimumLineWidth.isFinite && minimumLineWidth > 0 ? minimumLineWidth : 0.5
+            self.lineWidth = lineWidth.isFinite ? max(self.minimumLineWidth, lineWidth) : max(self.minimumLineWidth, 1.5)
+            self.selectedLineWidthMinimum = selectedLineWidthMinimum.flatMap { width in width.isFinite && width > 0 ? width : nil }
+            self.selectedLineWidthIncrement = selectedLineWidthIncrement.isFinite && selectedLineWidthIncrement >= 0 ? selectedLineWidthIncrement : 0.5
+            self.minimumHitWidth = minimumHitWidth.isFinite && minimumHitWidth > 0 ? minimumHitWidth : 12
+            self.hitWidthMultiplier = hitWidthMultiplier.isFinite && hitWidthMultiplier >= 1 ? hitWidthMultiplier : 4
+            self.selectedDashPattern = selectedDashPattern.flatMap { pattern in
+                let valid = pattern.filter { segment in segment.isFinite && segment > 0 }
+                return valid.isEmpty ? nil : valid
+            }
+        }
+    }
+
+    public struct Port: Equatable, Hashable, Sendable {
+        public static let standard = Self()
+
+        public var diameter: CGFloat
+        public var minimumDiameter: CGFloat
+        public var borderWidthMultiplier: CGFloat
+        public var activeBorderWidthMultiplier: CGFloat
+        public var hoverScaleFactor: CGFloat
+        public var hitTargetOutset: CGFloat
+        public var dragMinimumDistance: CGFloat
+
+        public init(
+            diameter: CGFloat = 10, minimumDiameter: CGFloat = 6, borderWidthMultiplier: CGFloat = 1, activeBorderWidthMultiplier: CGFloat = 2, hoverScaleFactor: CGFloat = 1.2,
+            hitTargetOutset: CGFloat = 4, dragMinimumDistance: CGFloat = 2
+        ) {
+            self.minimumDiameter = minimumDiameter.isFinite && minimumDiameter > 0 ? minimumDiameter : 6
+            self.diameter = diameter.isFinite ? max(self.minimumDiameter, diameter) : max(self.minimumDiameter, 10)
+            self.borderWidthMultiplier = borderWidthMultiplier.isFinite && borderWidthMultiplier > 0 ? borderWidthMultiplier : 1
+            self.activeBorderWidthMultiplier = activeBorderWidthMultiplier.isFinite && activeBorderWidthMultiplier > 0 ? activeBorderWidthMultiplier : 2
+            self.hoverScaleFactor = hoverScaleFactor.isFinite && hoverScaleFactor > 0 ? hoverScaleFactor : 1.2
+            self.hitTargetOutset = hitTargetOutset.isFinite && hitTargetOutset >= 0 ? hitTargetOutset : 4
+            self.dragMinimumDistance = dragMinimumDistance.isFinite && dragMinimumDistance >= 0 ? dragMinimumDistance : 2
+        }
+    }
+
+    public static let standard = Self()
+
+    public var node: Node
+    public var edge: Edge
+    public var port: Port
+
+    public init(node: Node = .standard, edge: Edge = .standard, port: Port = .standard) {
+        self.node = node
+        self.edge = edge
+        self.port = port
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var graphStyle: GraphStyle = .standard }
+
+extension View { public func graphStyle(_ style: GraphStyle) -> some View { environment(\.graphStyle, style) } }

@@ -60,6 +60,28 @@ describe('upgrade pins', () => {
 
         expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
     });
+
+    it('refuses a release whose dependencies return to an unpublished version of the same package', async ({ workspace }) => {
+        const parent = '@test/parent';
+        const child = '@test/child';
+        const catalog = `packages: []\ncatalog:\n    '${parent}': 3.5.0\n`;
+        Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm', 'npm'));
+        const graph = await workspace
+            .install(PLUGIN)
+            .write({
+                ...PNPM,
+                'pnpm-workspace.yaml': catalog,
+                ...published(parent, PACKAGE_VERSIONS),
+                ...published(child, PACKAGE_VERSIONS),
+                [`registry/${parent}@3.5.1.json`]: Formatter.formatJson({ version: '3.5.1', dependencies: { [child]: '3.5.1' } }),
+                [`registry/${child}@3.5.1.json`]: Formatter.formatJson({ version: '3.5.1', dependencies: { [parent]: '3.5.2' } }),
+            })
+            .graph(plugin);
+
+        const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });
+
+        expect([success, readFileSync(join(workspace.root, 'pnpm-workspace.yaml'), 'utf-8'), ran(workspace.root)]).toStrictEqual([true, catalog, []]);
+    });
 });
 
 describe('upgrade lock steps', () => {
@@ -82,8 +104,8 @@ describe('upgrade lock steps', () => {
         const first = '@test/first';
         const second = '@test/second';
         const stanza = (version: string) => `packages: []\ncatalog:\n    '${first}': ${version}\n    '${second}': ${version}\noverrides:\n    '${first}@${version}>${second}@${version}>@test/child': ~2.0.0 # retain the comment\n`;
-        Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm'));
         workspace.write({ ...PNPM, 'pnpm-workspace.yaml': stanza('3.5.0'), ...published(first, PACKAGE_VERSIONS), ...published(second, PACKAGE_VERSIONS) }).committed();
+        Workspace.prependPath(join(workspace.root, '.bin'), answering(workspace.root, 'pnpm', 'npm'));
         const graph = await workspace.install(PLUGIN).graph(plugin);
 
         const { success } = await workspace.execute(upgrade, { graph, project: 'root', target: 'upgrade' });

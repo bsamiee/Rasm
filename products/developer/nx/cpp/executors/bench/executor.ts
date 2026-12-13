@@ -56,11 +56,13 @@ const runBench = executor(
                 const outFile = join(outFolder, `${suite}.json`);
                 const benchFlags = smoke ? ['--benchmark_dry_run=true'] : ['--benchmark_dry_run=false', `--benchmark_repetitions=${repetitions}`, '--benchmark_enable_random_interleaving=true', `--benchmark_min_warmup_time=${minWarmupTime}`];
                 const gate = yield* BenchGate.open({ root, ecosystem: 'cpp', suite, diagnostic: smoke, words, artifact: join(outFolder, `${suite}.suite.json`), ...gating });
-                yield* gate.measure(() => fs.remove(outFile, { force: true }).pipe(
-                    Effect.andThen(run([join(root, executable), ...words, ...benchFlags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, stdout: 'inherit', stderr: 'inherit' })),
-                    Effect.andThen(fs.readFileString(outFile)),
-                    Effect.flatMap((text) => decodeGoogleBenchmark(text, suite, outFile)),
-                ));
+                yield* gate.measure(() =>
+                    fs.remove(outFile, { force: true }).pipe(
+                        Effect.andThen(run([join(root, executable), ...words, ...benchFlags, `--benchmark_out=${outFile}`, '--benchmark_out_format=json'], { cwd: root, stdout: 'inherit', stderr: 'inherit' })),
+                        Effect.andThen(fs.readFileString(outFile)),
+                        Effect.flatMap((text) => decodeGoogleBenchmark(text, suite, outFile)),
+                    ),
+                );
             }),
             { discard: true },
         );

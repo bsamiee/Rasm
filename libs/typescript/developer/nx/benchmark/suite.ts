@@ -126,7 +126,7 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
                             return {
                                 ...head,
                                 metrics: Record.map(head.metrics, (series, metric) => {
-                                    const pooled = Array.map(entries, ({ metrics }) => metrics[metric]?.samples ?? series.samples);
+                                    const pooled = Array.flatMap(entries, ({ metrics }) => metrics[metric]?.rounds ?? [metrics[metric]?.samples ?? series.samples]);
                                     return { ...series, samples: Array.flatten(pooled), rounds: pooled };
                                 }),
                             };

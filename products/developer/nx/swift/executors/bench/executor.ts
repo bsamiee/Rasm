@@ -217,7 +217,7 @@ const bench = Object.assign(
                 const { environment, traits, flags } = MODES[selected];
                 const traited = SwiftPackage.traited(at.scratch, traits);
                 const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
-                return dryRun ? Effect.as(Console.log(`would run: BENCHMARK_MODE=${environment} ${CommandLine.display(argv)}`), Option.none<readonly string[]>()) : Effect.asSome(execute(argv, environment, at.cwd));
+                return dryRun ? Effect.as(Console.log(`would run: BENCHMARK_MODE=${environment} ${CommandLine.display(argv)}`), Option.none<string[]>()) : Effect.asSome(execute(argv, environment, at.cwd));
             };
             const record = (selected: keyof typeof MODES, folder: string, at = head) =>
                 invoke(selected, [...EXPORT_FLAGS, '--path', folder], at).pipe(
@@ -266,13 +266,9 @@ const bench = Object.assign(
                                     const first = yield* pair(0);
                                     const previews = yield* decodeRuns(Option.toArray(first.current), gpu);
                                     const count = Array.max([1, ...previews.map((suite) => opened.required(suite, 'paired'))], Number.Order);
-                                    const pairs = [first, ...(yield* Effect.forEach(Array.makeBy(count, (index) => index).slice(1), pair))];
-                                    const [baselines, candidates] = yield* Effect.forEach(['previous', 'current'] as const, (side) =>
-                                        decodeRuns(
-                                            Array.filterMap(pairs, (entry) => Result.fromOption(entry[side], Function.constVoid)),
-                                            gpu,
-                                        ),
-                                    );
+                                    const pairs = [first, ...(yield* Effect.forEach(Array.makeBy(count, Function.identity).slice(1), pair))];
+                                    const measuredSuites = (side: keyof typeof first) => decodeRuns(Array.filterMap(pairs, (entry) => Result.fromOption(entry[side], Function.constVoid)), gpu);
+                                    const [baselines, candidates] = yield* Effect.all([measuredSuites('previous'), measuredSuites('current')]);
                                     yield* Effect.forEach(
                                         candidates,
                                         (suite) =>

@@ -18,7 +18,10 @@ public protocol ClassifyingError: DomainError {
 
 private enum ModuleErrorCodingKeys: String, CodingKey {
     case tag = "_tag"
-    case reason, values, message, recoverySuggestion
+    case reason
+    case values
+    case message
+    case recoverySuggestion
 }
 
 extension NSError {
@@ -65,8 +68,13 @@ extension ModuleError {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo)) public macro ErrorStorage() =
-    #externalMacro(module: "CodingMacros", type: "ErrorStorageMacro")
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
+@attached(memberAttribute)
+@attached(extension, conformances: DomainError, ClassifyingError)
+public macro DomainError(tag: String? = nil) = #externalMacro(module: "EncodingMacros", type: "DomainErrorMacro")
+
+@attached(member, names: named(reason), named(init), named(errorDomain), named(errorDescription), named(recoverySuggestion), named(errorUserInfo))
+public macro ErrorStorage() = #externalMacro(module: "EncodingMacros", type: "ErrorStorageMacro")
 
 extension DomainError {
     public static func catching<Value: ~Copyable, Failure: Error>(as reason: (Failure) -> Reason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {

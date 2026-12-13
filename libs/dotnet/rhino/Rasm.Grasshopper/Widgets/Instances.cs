@@ -21,7 +21,6 @@ using Rasm.Rhino.UI.Rows;
 using Rasm.Rhino.Widgets;
 using Rhino;
 using Wacton.Unicolour;
-using WidgetAddress = (int Twig, int Item);
 
 namespace Rasm.Grasshopper.Widgets;
 
@@ -101,7 +100,7 @@ internal sealed record KnobState(HashMap<KnobAt, double> Values, string Text) : 
         => (reader.Integer32Array(nameof(KnobAt.Display)), reader.Integer32Array(nameof(KnobAt.At.Twig)), reader.Integer32Array(nameof(KnobAt.At.Item)),
                 reader.Integer32Array(nameof(KnobAt.Position)), reader.Integer32Array(nameof(KnobAt.Component))) switch {
                     var (displays, twigs, items, positions, components) => toHashMap(toSeq(reader.Number64Array(nameof(Values)))
-                        .Map((value, at) => (new KnobAt(displays[at], (twigs[at], items[at]), positions[at], components[at]), value))),
+                        .Map((value, at) => (new KnobAt(displays[at], new WidgetAddress(twigs[at], items[at]), positions[at], components[at]), value))),
                 };
 }
 
@@ -130,8 +129,10 @@ internal sealed class WidgetInstances<TState>(
     // --- [SOLUTION]
 
     public Fin<TState> Read(IDataAccess access, TState state)
-        => (access.CountOut > 0 && access.AccessOut(0) is Access.Item ? access.CoverageOut(0) switch { var coverage => (coverage.TwigIndex, coverage.ItemIndex) } : (0, access.Index)) switch {
-            var at => inputs.Fold(Fin.Succ(state), (current, port) => current.Bind(next => port.Read(access, index(port.Parameter), at, next))).Map(read => {
+        => (access.CountOut > 0 && access.AccessOut(0) is Access.Item && access.CoverageOut(0) is var coverage
+            ? new WidgetAddress(coverage.TwigIndex, coverage.ItemIndex)
+            : new WidgetAddress(0, access.Index)) switch {
+            var at => inputs.FoldM(state, (current, port) => port.Read(access, index(port.Parameter), at, current)).As().Map(read => {
                 access.CustomData.Add(new Instance<TState>(
                     this, at, read, access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None));
                 return read;
@@ -153,12 +154,10 @@ internal sealed class WidgetInstances<TState>(
         select unit;
 
     private IO<Seq<Instance<TState>>> Rows(SolutionData result, Option<DisplayRules> rules)
-        => from tolerances in Tolerances
-        from rows in toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
+        => Tolerances.Bind(tolerances => toSeq(result.CustomData.BagContents.OfType<Instance<TState>>())
             .Filter(row => ReferenceEquals(row.Source, this) && !rules.Exists(set => row.Meta.Exists(set.DoesHide)))
             .TraverseM(row => Presented(row with { Tint = rules.Bind(set => row.Meta.Bind(meta => Conversions.Present(set.DoesTint(meta, out Color tint), tint))) }, tolerances))
-            .As()
-        select rows;
+            .As());
 
     [SupportedOSPlatform("macos")]
     private IO<Unit> Placed(Seq<Instance<TState>> rows)
@@ -248,7 +247,7 @@ internal sealed class WidgetInstances<TState>(
             State = Declarations(row.State, tolerances)
                 .Map((property, position) => (Property: property, Values: property.Values.Map((value, at) => values.Find(new KnobAt(display, row.At, position, at)).IfNone(value))))
                 .Filter(static posed => !posed.Values.Equals(posed.Property.Values))
-                .Fold(Fin.Succ(row.State), static (state, posed) => state.Bind(current => posed.Property.Set(current, posed.Values.ToArray())))
+                .FoldM(row.State, static (state, posed) => posed.Property.Set(state, posed.Values.ToArray())).As()
                 .IfFail(row.State),
         }).State))).As()
         let moved = inputs.Filter(port => !port.Driven && moves.Exists(move => !port.Same(move.Before, move.After))).Strict()

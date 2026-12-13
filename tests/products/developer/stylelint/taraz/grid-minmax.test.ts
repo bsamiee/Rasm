@@ -132,6 +132,7 @@ testRule({
     accept: [
         { description: 'row track ignored when axes only includes columns', code: '.grid { grid-auto-rows: 1fr; }' },
         { description: 'grid-template row track before slash ignored when axes only includes columns', code: '.grid { grid-template: 1fr / minmax(0, 1fr); }' },
+        { description: 'shorthand fallback retains the row exclusion', code: '.grid { grid-template: var(--tracks, 1fr / minmax(0, 1fr)); }' },
         { description: 'selector matched by ignoreSelectors', code: '.legacy { grid-template-columns: 1fr; }' },
     ],
     reject: [
@@ -178,6 +179,17 @@ testRule({
                     endColumn: 72,
                 },
             ],
+        },
+        {
+            description: 'follows the column axis inside a shorthand fallback',
+            code: '.grid { grid-template: var(--tracks, 1fr / 2fr); }',
+            fixed: '.grid { grid-template: var(--tracks, 1fr / minmax(0, 2fr)); }',
+            message: `Unexpected track size "2fr" outside minmax(). Use "minmax(0, 2fr)" to prevent intrinsic min-content overflow (${RULE_NAME})`,
+            line: 1,
+            column: 44,
+            endLine: 1,
+            endColumn: 47,
+            fix: { range: [43, 46], text: 'minmax(0, 2fr)' },
         },
     ],
 });

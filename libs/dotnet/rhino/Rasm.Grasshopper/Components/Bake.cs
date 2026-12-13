@@ -103,8 +103,7 @@ public static class Bakes {
             from name in toSeq(meta.Names())
             where !string.Equals(name[0], StandardNames.Rhino.Id[0], StringComparison.OrdinalIgnoreCase)
             select (Name: name.ToString(), Value: meta[name].ToString())).Strict();
-        if (count > 1)
-            attributes.AddToGroup(addGroup());
+        Conversions.Present(count > 1, addGroup).Iter(create => attributes.AddToGroup(create()));
         texts.Iter(text => attributes.SetUserString(text.Name, text.Value));
         return attributes;
     }

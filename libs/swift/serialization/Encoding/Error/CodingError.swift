@@ -1,10 +1,10 @@
 public import CasePaths
-import Foundation
+internal import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorStorage public struct CodingError: ClassifyingError {
-    @CasePathable @dynamicMemberLookup @ErrorReason public enum Reason {
+@DomainError public struct CodingError {
+    @CasePathable @dynamicMemberLookup public enum Reason {
         case decoding(DecodingError)
         case encoding(EncodingError)
         case invalidUTF8(UTF8.ValidationError)

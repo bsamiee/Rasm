@@ -2,10 +2,6 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const WORKERS = new Set(['SharedWorker', 'Worker']);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noEvalWorker = Rule.make(import.meta.url, {
@@ -17,12 +13,14 @@ const noEvalWorker = Rule.make(import.meta.url, {
     check: {
         NewExpression: (node, { sourceCode }) => {
             const [source, options] = node.arguments;
-            const evaluated = Nodes.property(options, 'eval');
-            const url = Scopes.value(sourceCode, source)?.value;
-            const isBlob = source?.type === 'CallExpression' && source.callee.type === 'MemberExpression' && Nodes.key(source.callee) === 'createObjectURL';
-            const isEvaluated = (evaluated !== undefined && Scopes.value(sourceCode, evaluated)?.value !== false) || isBlob || (typeof url === 'string' && url.startsWith('data:'));
-            const name = node.callee.type === 'Identifier' ? node.callee.name : Nodes.key(node.callee);
-            return WORKERS.has(name ?? '') && isEvaluated ? [{ node, messageId: 'evaluated' }] : [];
+            const constructor = Scopes.origin(sourceCode, node.callee) ?? node.callee;
+            const imported = Scopes.imported(sourceCode, constructor);
+            const thread = imported?.name === 'Worker' && (imported.source === 'node:worker_threads' || imported.source === 'worker_threads');
+            const worker = thread || Scopes.isGlobal(sourceCode, constructor, 'Worker') || Scopes.isGlobal(sourceCode, constructor, 'SharedWorker');
+            const address = worker ? Scopes.origin(sourceCode, source) : undefined;
+            const url = Scopes.value(sourceCode, address?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, address.callee, 'URL') ? address.arguments[0] : address)?.value;
+            const blob = address?.type === 'CallExpression' && address.callee.type === 'MemberExpression' && Nodes.key(address.callee) === 'createObjectURL' && Scopes.isGlobal(sourceCode, address.callee.object, 'URL');
+            return blob || (typeof url === 'string' && URL.parse(url)?.protocol === 'data:') || (thread && Scopes.value(sourceCode, Scopes.property(sourceCode, options, 'eval'))?.value === true) ? [{ node, messageId: 'evaluated' }] : [];
         },
     },
 });

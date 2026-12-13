@@ -56,15 +56,14 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.UiThreadRe
                                     : (!scope.Predecessors.Contains(state), null);
                             }, token).Distinct()]
                             : [null]);
-                    bool Constructed(IMethodSymbol constructor, ImmutableHashSet<ISymbol> visited) {
-                        ISymbol declared = constructor.OriginalDefinition;
-                        return !visited.Contains(declared) && Modes(constructor).All(mode => mode ?? (
+                    bool Constructed(IMethodSymbol constructor, ImmutableHashSet<ISymbol> visited)
+                        => constructor.OriginalDefinition is var declared && !visited.Contains(declared) && Modes(constructor).All(mode => mode ?? (
                             ledger.Bodies(constructor).FirstOrDefault() is { } body
                             && Ancestor<IConstructorBodyOperation>(body, static _ => true)?.Initializer is { } initializer
                             && initializer.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault() is { TargetMethod: var chained }
                                 ? Constructed(chained, visited.Add(declared))
                                 : constructor.ContainingType.BaseType?.InstanceConstructors.FirstOrDefault(static candidate => candidate.Parameters.IsEmpty) is { } inherited
-                                    && Constructed(inherited, visited.Add(declared)))); }
+                                    && Constructed(inherited, visited.Add(declared))));
 
                     bool OnUi(INamedTypeSymbol type) => hooks
                         .Select(hook => Bases(type).OfType<INamedTypeSymbol>().SelectMany(owner => owner.GetMembers(hook.Name).OfType<IMethodSymbol>())

@@ -150,7 +150,7 @@ struct Content {
 }
 
 impl Content {
-    fn as_ref(&self) -> &str { &self.raw[self.offset..] }
+    fn as_ref(&self) -> &str { &self.raw[self.offset..] } //~ single_reader
 }
 
 impl AsRef<str> for Content {

@@ -40,8 +40,7 @@ internal sealed class WidgetSliders : Responses, IResponsive {
         _rows = toHashMap(_rows.Map(static row => (row.Knob.At, row.Slider))) switch {
             var prior => Session.Run(Numbered, []).Map(held => {
                 Slider slider = prior.Find(held.Knob.At).IfNone(() => new Slider(held.Number) { GripDisplay = GripShape.Knob, Format = "{6}" });
-                if (!_captured.Exists(captured => ReferenceEquals(captured.Slider, slider)) && !slider.Limits.EqualsFull(held.Number))
-                    slider.SetLimits(held.Number);
+                Conversions.Present(!_captured.Exists(captured => ReferenceEquals(captured.Slider, slider)) && !slider.Limits.EqualsFull(held.Number), held.Number).Iter(slider.SetLimits);
                 slider.CustomFormatting = value => held.Knob.Text(slider.Limits, value);
                 return new Row(held.Knob, slider);
             }).Strict(),

@@ -7,7 +7,15 @@ use std::rc::Rc;
 struct Pair(BTreeSet<u32>, BTreeSet<u32>);
 
 impl Pair {
+    //~v single_reader
     fn intersection<'pair>(&'pair self, other: &'pair BTreeSet<u32>) -> impl Iterator<Item = &'pair u32> { self.0.iter().filter(move |item| other.contains(item) || self.1.contains(item)) }
+}
+
+#[derive(Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Measured(u32);
+
+impl Clone for Measured {
+    fn clone(&self) -> Self { black_box(*self) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,6 +42,8 @@ fn crossed(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> HashSet<u32> { held.
 
 fn referenced<'set>(held: &'set BTreeSet<u32>, stated: &'set BTreeSet<u32>) -> BTreeSet<&'set u32> { held.intersection(stated).collect() }
 
+fn observed(held: &BTreeSet<Measured>, stated: &BTreeSet<Measured>) -> BTreeSet<Measured> { held.intersection(stated).copied().collect() }
+
 fn paired(pair: &Pair, stated: &BTreeSet<u32>) -> BTreeSet<u32> { pair.intersection(stated).copied().collect() }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -46,4 +56,5 @@ fn main() {
     black_box((hashed(&hashed_held, &hashed_stated), nested(&Rc::new(held.clone()), &&stated), qualified(held.clone(), &stated)));
     black_box((listed(&held, &stated), measured(&held, &stated), crossed(&held, &stated), referenced(&held, &stated)));
     black_box(paired(&Pair(held.clone(), stated.clone()), &stated));
+    black_box(observed(&BTreeSet::from([Measured(1)]), &BTreeSet::from([Measured(1)])));
 }

@@ -18,7 +18,10 @@ class Sample {
 
     static readonly pairsFloor = (pairs: number): number => Number.min(1, 2 ** (1 - pairs));
 
-    static readonly roundsFloor = (base: number, candidate: number): number => Number.min(1, 2 / Array.makeBy(Number.min(base, candidate), Number.increment).reduce((ways, i) => (ways * (base + candidate - i + 1)) / i, 1));
+    static readonly roundsFloor = (base: number, candidate: number): number => {
+        const size = Number.min(base, candidate);
+        return size > 0 ? Number.min(1, 2 / Array.makeBy(size, Number.increment).reduce((ways, i) => (ways * (base + candidate - i + 1)) / i, 1)) : 1;
+    };
 
     static readonly signedRank = (differences: readonly number[], alpha: number) => {
         const changed = differences.filter((delta) => delta !== 0);
@@ -102,14 +105,15 @@ class Sample {
                           const size = Number.min(n1, n2);
                           const center = size * (ranks.length + 1);
                           const distance = 2 * Math.abs(u1 - mu);
-                          const counts = ranks.reduce<readonly (readonly number[])[]>(
-                              (state, rank) =>
-                                  state.map((kept, chosen) => {
-                                      const used = state[chosen - 1] ?? [];
-                                      return used.length === 0 ? kept : Array.makeBy(Number.max(kept.length, used.length + rank), (sum) => (kept[sum] ?? 0) + (used[sum - rank] ?? 0));
-                                  }),
-                              Array.makeBy(size + 1, (chosen) => (chosen === 0 ? [1] : [])),
-                          )[size] ?? [];
+                          const counts =
+                              ranks.reduce<readonly (readonly number[])[]>(
+                                  (state, rank) =>
+                                      state.map((kept, chosen) => {
+                                          const used = state[chosen - 1] ?? [];
+                                          return used.length === 0 ? kept : Array.makeBy(Number.max(kept.length, used.length + rank), (sum) => (kept[sum] ?? 0) + (used[sum - rank] ?? 0));
+                                      }),
+                                  Array.makeBy(size + 1, (chosen) => (chosen === 0 ? [1] : [])),
+                              )[size] ?? [];
                           return Number.sumAll(counts.filter((_, sum) => Math.abs(sum - center) >= distance)) / Number.sumAll(counts);
                       })
                     : normalTail(z);

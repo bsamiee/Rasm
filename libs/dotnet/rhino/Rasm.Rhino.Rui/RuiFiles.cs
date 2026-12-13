@@ -337,7 +337,7 @@ internal static class RuiFiles {
                 item.Run.Enabled.IsSome || item.Run.Marked.IsSome ? Seq(new XAttribute("DemandLoadUpdatePlugIn", value: true)) : Seq<XAttribute>(),
                 at.Text.Of("text", item.Run.Appearance.Caption),
                 new XElement("macro_id", MacroId(at.File, item.Run.Invoke, item.Run.Appearance)))),
-            submenu: static (at, submenu) =>
+            submenu: static Option<XElement> (at, submenu) =>
                 from platform in Within(at.Scope, submenu.Menu.Appearance.Platforms)
                 let children = MenuRows(at.File, at.Text, submenu.Children, None, platform)
                 where !children.IsEmpty

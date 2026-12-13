@@ -17,7 +17,7 @@ public sealed record ScalarFieldsCase(string Name, int Resolution, ScalarField F
 [BenchmarkCategory("Modeling")]
 public class ScalarFieldsBenchmarks {
     private static readonly BoundingBox s_domain = new(new Point3d(-4d, -4d, -4d), new Point3d(4d, 4d, 4d));
-    private ulong _expected;
+    private (int Vertices, int Faces) _expected;
 
     [ParamsSource(nameof(Cases))]
     public ScalarFieldsCase Case { get; init; } = Cases().First();
@@ -31,12 +31,15 @@ public class ScalarFieldsBenchmarks {
            select new ScalarFieldsCase(string.Create(CultureInfo.InvariantCulture, $"{field.Label}-{resolution}"), resolution, field.Value);
 
     [GlobalSetup]
-    public void Prepare() => _expected = DigestValidator.RequireNonZeroDigest(Case.Name, Isosurface());
+    public void Prepare() {
+        _expected = Isosurface();
+        DigestValidator.Require(Case.Name, _expected is { Vertices: > 0, Faces: > 0 });
+    }
 
     [Benchmark]
-    public ulong Isosurface() {
+    public (int Vertices, int Faces) Isosurface() {
         using Mesh mesh = RhinoBenchHost.Run(ScalarFields.Isosurface(Case.Field, Case.Resolution, rootFindingSteps: 4, Some(s_domain)));
-        return DigestValidator.HashSpan([mesh.Vertices.Count, mesh.Faces.Count]);
+        return (mesh.Vertices.Count, mesh.Faces.Count);
     }
 
     [GlobalCleanup]

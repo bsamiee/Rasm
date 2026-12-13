@@ -752,7 +752,7 @@ private func buildBackdrops(from roles: [SchemeRoleKey: PerceptualColor]) -> [(l
 private func sampleArcLength(stops: [PerceptualColor], count: Int, gamut: ColorGamut) -> [PerceptualColor] {
     switch (stops.count, count) {
     case (...1, _), (_, ...0): return Array(repeating: stops.first ?? .black, count: max(count, 1))
-    default: break
+    default: ()
     }
     let sampleT: (Double) -> PerceptualColor = { t in
         let clamped = min(max(t, 0.0), 1.0)

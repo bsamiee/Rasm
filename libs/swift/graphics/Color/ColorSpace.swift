@@ -238,9 +238,12 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     // --- [CONVERSIONS]
 
+    public static let rec709LuminanceWeights = SIMD3<Double>(0.2126, 0.7152, 0.0722)
+    public static let rec709LuminanceWeightsFloat = SIMD3<Float>(0.2126, 0.7152, 0.0722)
+
     public var luminance: Double { max(xyz.y, 0) }
 
-    public static func relativeLuminance(linearSRGB: SIMD3<Double>) -> Double { simd_dot(linearSRGB, SIMD3(0.2126, 0.7152, 0.0722)) }
+    public static func relativeLuminance(linearSRGB: SIMD3<Double>) -> Double { simd_dot(linearSRGB, rec709LuminanceWeights) }
 
     public static func prefersLightForeground(linearSRGB: SIMD3<Double>) -> Bool { relativeLuminance(linearSRGB: simd_clamp(linearSRGB, .zero, .one)) <= wcagForegroundCrossover }
 
@@ -311,7 +314,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
     public func withOKLCH(lightness: ((Double) -> Double)? = nil, chroma: ((Double) -> Double)? = nil, hue: ((Double?) -> Double?)? = nil, in gamut: ColorGamut? = nil) -> Self {
         switch (lightness, chroma, hue, gamut) {
         case (nil, nil, nil, nil): return self
-        default: break
+        default: ()
         }
         let lch = oklch
         let targetGamut = gamut ?? self.gamut ?? .sRGB
@@ -413,7 +416,7 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
         let evaluation = ContrastEvaluation(backdrops: backdrops, backing: backing, view: view)
         switch gamut {
         case nil where evaluation.margin(for: self, requirement: requirement, view: view) >= 1: return .solved(self)
-        default: break
+        default: ()
         }
         let initial = gamutMapped(to: targetGamut)
         let start = min(max(initial.oklch.lightness, 0), 1)
@@ -615,7 +618,7 @@ struct ContrastEvaluation {
         switch (initial.margin >= 1, surfaces) {
         case (true, _): return .solved(initial.color)
         case (_, nil): return .closest(initial.color, margin: initial.margin)
-        default: break
+        default: ()
         }
         let results: [Probe] = destinations.map { end in
             let range = min(start, end)...max(start, end)

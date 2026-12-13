@@ -57,15 +57,18 @@ const bench = Object.assign(
                     const command = [...prefix, '--bench', name] as const;
                     const result = yield* Match.value(profile).pipe(
                         Match.when('smoke', () => run([...command, '--', '--test', ...words], { cwd: directory, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.as(Option.none<Suite>()))),
-                        Match.when('paired', Effect.fnUntraced(function* () {
-                            const { baseline, sha } = yield* pairedBaseline === undefined
-                                ? Effect.flatMap(BenchGate.base({ root, ref: baseRef }), (base) => Effect.map(Paired.build(command, resolve(base.tree, cwd)), (binary) => ({ baseline: binary, sha: base.sha })))
-                                : Effect.succeed({ baseline: resolve(root, pairedBaseline), sha: undefined });
-                            const sides = yield* Paired.run({ command, cwd: directory, folder, baseline });
-                            const [base, head] = yield* Effect.all([measured(sides.baseline, sha), measured(sides.candidate)]);
-                            yield* gate.compare(base, head);
-                            return Option.none<Suite>();
-                        })),
+                        Match.when(
+                            'paired',
+                            Effect.fnUntraced(function* () {
+                                const { baseline, sha } = yield* pairedBaseline === undefined
+                                    ? Effect.flatMap(BenchGate.base({ root, ref: baseRef }), (base) => Effect.map(Paired.build(command, resolve(base.tree, cwd)), (binary) => ({ baseline: binary, sha: base.sha })))
+                                    : Effect.succeed({ baseline: resolve(root, pairedBaseline), sha: undefined });
+                                const sides = yield* Paired.run({ command, cwd: directory, folder, baseline });
+                                const [base, head] = yield* Effect.all([measured(sides.baseline, sha), measured(sides.candidate)]);
+                                yield* gate.compare(base, head);
+                                return Option.none<Suite>();
+                            }),
+                        ),
                         Match.when('instructions', () =>
                             run([...prefix, '--bench', 'timing', '--', '--list'], { cwd: directory, stderr: 'inherit' }).pipe(
                                 Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/u), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/u.exec(line)?.groups?.['id'], () => undefined))),

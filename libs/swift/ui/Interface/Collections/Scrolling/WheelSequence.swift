@@ -153,7 +153,12 @@ package enum WheelDelivery {
     private var observation: WindowObservation?
 
     private init(window: NSWindow) {
-        observation = WindowObservation(for: window) { [weak self, weak window] event, state in WindowInputInterruption.classify(event, state: state, window: window).map { _ in self?.interrupt() } }
+        observation = WindowObservation(for: window) { [weak self, weak window] event, state in
+            switch WindowInputInterruption.classify(event, state: state, window: window) {
+            case .some: self?.interrupt()
+            case nil: break
+            }
+        }
     }
 
     // --- [REGISTRATION]
@@ -267,7 +272,7 @@ package enum WheelDelivery {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         switch (newWindow, unsafe window) {
         case (nil, .some): disconnect()
-        case let (replacement?, previous?) where replacement !== previous: disconnect()
+        case (let replacement?, let previous?) where replacement !== previous: disconnect()
         default: break
         }
         super.viewWillMove(toWindow: newWindow)

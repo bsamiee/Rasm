@@ -12,7 +12,7 @@ internal static class Program {
 
     public static int Main(string[] args)
         => args is [var project, var plugIn, var rui, var references]
-            ? Reported(project, Try.lift(() => new PlugInContext(toSeq(File.ReadAllLines(references))).Run(plugIn, rui)).Run()
+            ? Reported(project, Try.lift(() => new PlugInContext(toSeq(File.ReadLines(references))).Run(plugIn, rui)).Run()
                 .IfFail(error => Seq(Diagnostic(Fault.Of(RuiReason.Unloadable, Path.GetFileName(plugIn), inner: error)))))
             : Reported(AppDomain.CurrentDomain.FriendlyName, Seq(Diagnostic(Fault.Of(RuiReason.Malformed, string.Join(' ', args)))));
 
@@ -41,8 +41,9 @@ internal static class Program {
 
         private readonly FrozenDictionary<string, string> _located =
             (references + toSeq(Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")))
-                .DistinctBy(static path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
-                .ToFrozenDictionary(static path => Path.GetFileNameWithoutExtension(path), static path => path, StringComparer.OrdinalIgnoreCase);
+                .Map(static path => (Name: Path.GetFileNameWithoutExtension(path), Path: path))
+                .DistinctBy(static held => held.Name, StringComparer.OrdinalIgnoreCase)
+                .ToFrozenDictionary(static held => held.Name, static held => held.Path, StringComparer.OrdinalIgnoreCase);
 
         public Seq<(string Code, string Message)> Run(string plugIn, string rui)
             => LoadFromAssemblyPath(s_run.Method.Module.Assembly.Location).ManifestModule.ResolveMethod(s_run.Method.MetadataToken) switch {

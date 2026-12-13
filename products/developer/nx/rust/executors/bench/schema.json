@@ -97,42 +97,42 @@
         "allocTolerance": {
             "type": "number",
             "minimum": 0,
-            "description": "Relative ceiling tolerance for allocation metrics"
+            "description": "Relative tolerance for sampled counts"
         },
         "allocToleranceBytes": {
             "type": "number",
             "minimum": 0,
-            "description": "Absolute byte ceiling tolerance for allocation metrics"
+            "description": "Additional absolute tolerance for sampled byte counts"
         },
         "alpha": {
             "type": "number",
-            "minimum": 0,
-            "maximum": 1,
-            "description": "Two-sided Mann-Whitney U-test significance level",
+            "exclusiveMinimum": 0,
+            "exclusiveMaximum": 1,
+            "description": "Two-sided significance level after Benjamini-Hochberg adjustment",
             "default": 0.01
         },
         "minDeltaRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Minimum relative median regression ratio for timing metrics",
+            "description": "Minimum relative regression in paired timing",
             "default": 0.05
         },
         "instructionMinDeltaRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Minimum relative median regression ratio for retired instruction metrics, defaulting to minDeltaRatio",
+            "description": "Maximum tolerated relative rise in retired instructions",
             "default": 0.01
         },
         "noiseFloorNs": {
             "type": "number",
             "minimum": 0,
-            "description": "Absolute nanosecond noise floor below which latency shifts are ignored",
+            "description": "Absolute nanosecond noise floor for paired time metrics",
             "default": 1
         },
         "tailRatio": {
             "type": "number",
             "minimum": 0,
-            "description": "Maximum tolerated P90 tail latency regression ratio",
+            "description": "Maximum tolerated relative rise in paired P90",
             "default": 0.1
         },
         "__unparsed__": {

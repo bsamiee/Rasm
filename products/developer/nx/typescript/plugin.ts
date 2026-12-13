@@ -22,17 +22,15 @@ const OXLINT_GLOB = '**/{.oxlintrc.json,.oxlintrc.jsonc,oxlint.config.ts,oxlint.
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({
-        outputPath: Schema.optionalKey(Schema.NonEmptyString),
-        compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
-        oxlintConfig: Schema.optionalKey(Schema.NonEmptyString),
-        stylelintConfig: Schema.optionalKey(Schema.NonEmptyString),
-        knipConfig: Schema.optionalKey(Schema.NonEmptyString),
-        jscpdConfig: Schema.optionalKey(Schema.NonEmptyString),
-        supported: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, file: Schema.NonEmptyString, path: Schema.Array(Schema.String) })),
-    }),
-) {}
+const Options = Schema.Struct({
+    outputPath: Schema.optionalKey(Schema.NonEmptyString),
+    compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
+    oxlintConfig: Schema.optionalKey(Schema.NonEmptyString),
+    stylelintConfig: Schema.optionalKey(Schema.NonEmptyString),
+    knipConfig: Schema.optionalKey(Schema.NonEmptyString),
+    jscpdConfig: Schema.optionalKey(Schema.NonEmptyString),
+    supported: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, file: Schema.NonEmptyString, path: Schema.Array(Schema.String) })),
+});
 
 const KnipPlugins = Schema.Struct({
     Plugins: Schema.Record(

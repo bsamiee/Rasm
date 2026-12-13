@@ -123,16 +123,6 @@ const indexNamedUnique = <B extends { readonly name?: string | undefined }>(kind
             Effect.map((name) => Record.set(indexed, name, entry)),
         ),
     );
-const restage =
-    (path: Path.Path, staged: { readonly modules: string; readonly assets: string }) =>
-    <P extends { readonly modules?: readonly { readonly name: string; readonly contentFile?: string }[]; readonly assets?: { readonly directory?: string } | null }>(properties: P) => ({
-        ...properties,
-        ...UndefinedOr.match(properties.modules, {
-            onUndefined: () => ({}),
-            onDefined: (modules) => ({ modules: modules.map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(staged.modules, module.name) })) }),
-        }),
-        ...(properties.assets?.directory === undefined ? {} : { assets: { ...properties.assets, directory: staged.assets } }),
-    });
 const restoreModules = Effect.fnUntraced(function* ({ accountId, workerId, versionId, names, directory }: { readonly accountId: string; readonly workerId: string; readonly versionId: string; readonly names: ReadonlySet<string>; readonly directory: string }) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const modules = yield* HttpClientRequest.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/workers/${workerId}/versions/${versionId}`).pipe(
@@ -147,11 +137,11 @@ const restoreModules = Effect.fnUntraced(function* ({ accountId, workerId, versi
         ),
         Effect.provide(FetchHttpClient.layer),
     );
-    yield* Effect.forEach(
+    return yield* Effect.forEach(
         modules.filter(({ name }) => names.has(name)),
-        ({ name, content_base64 }) => fs.makeDirectory(path.dirname(path.join(directory, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(path.join(directory, name), content_base64))),
-        { concurrency: 'unbounded', discard: true },
-    );
+        ({ name, content_base64 }) => fs.makeDirectory(path.dirname(path.join(directory, name)), { recursive: true }).pipe(Effect.andThen(fs.writeFile(path.join(directory, name), content_base64)), Effect.as(name)),
+        { concurrency: 'unbounded' },
+    ).pipe(Effect.map((restored): ReadonlySet<string> => new Set(restored)));
 }, Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, 'workers.versions.modules')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -289,9 +279,20 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                 );
                 const migrate = Effect.fnUntraced(function* ([prior, ...descendants]: readonly Record.ReadonlyRecord<string, unknown>[]) {
                     const version = yield* decodePriorVersion(prior).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
-                    const migrated = { ...version, inputs: restage(path, staged)(version.inputs), outputs: restage(path, staged)(version.outputs) };
-                    const absent = yield* Effect.filter(migrated.inputs.modules ?? [], ({ contentFile }) => (contentFile === undefined ? Effect.succeed(false) : Effect.map(fs.exists(contentFile), (exists) => !exists))).pipe(Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.modules)));
-                    yield* Array.isArrayNonEmpty(absent) ? restoreModules({ accountId, workerId: version.inputs.workerId, versionId: version.id, names: new Set(absent.map(Struct.get('name'))), directory: staged.modules }) : Effect.void;
+                    const absent = yield* Effect.filter(version.inputs.modules ?? [], ({ name, contentFile }) => (contentFile === undefined ? Effect.succeed(false) : Effect.map(fs.exists(path.join(staged.modules, name)), (exists) => !exists))).pipe(
+                        Effect.mapBoth({ onSuccess: (unstaged): ReadonlySet<string> => new Set(unstaged.map(Struct.get('name'))), onFailure: HostingError.from({ _tag: 'Unavailable' }, staged.modules) }),
+                    );
+                    const restored = yield* absent.size === 0 ? Effect.succeed(absent) : restoreModules({ accountId, workerId: version.inputs.workerId, versionId: version.id, names: absent, directory: staged.modules });
+                    const lost = absent.difference(restored);
+                    const relocate = <P extends { readonly modules?: readonly { readonly name: string; readonly contentFile?: string }[]; readonly assets?: { readonly directory?: string } | null }>(properties: P) => ({
+                        ...properties,
+                        ...UndefinedOr.match(properties.modules, {
+                            onUndefined: () => ({}),
+                            onDefined: (held) => ({ modules: held.filter(({ name }) => !lost.has(name)).map((module) => (module.contentFile === undefined ? module : { ...module, contentFile: path.join(staged.modules, module.name) })) }),
+                        }),
+                        ...(properties.assets?.directory === undefined ? {} : { assets: { ...properties.assets, directory: staged.assets } }),
+                    });
+                    const migrated = { ...version, inputs: relocate(version.inputs), outputs: lost.size === 0 ? relocate(version.outputs) : Record.remove(relocate(version.outputs), '__pulumi_raw_state_delta') };
                     yield* migrated.inputs.assets?.directory === undefined ? Effect.void : fs.makeDirectory(migrated.inputs.assets.directory, { recursive: true }).pipe(Effect.mapError(HostingError.from({ _tag: 'Unavailable' }, staged.assets)));
                     return Equal.equals(migrated, version) ? undefined : { newState: [migrated, ...descendants] };
                 });

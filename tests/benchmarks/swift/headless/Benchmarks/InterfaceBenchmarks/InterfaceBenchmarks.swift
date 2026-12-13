@@ -19,7 +19,8 @@ private func overlayEvents(overlays: Int) -> [OverlayEvent] {
     let lanes: [OverlayLane] = [.toast, .banner, .popover, .hud, .dialog, .floatingPanel]
     let mount = UUID(uuid: (0x10, 0x20, 0x30, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
     let lease = UUID(uuid: (0xCC, 0xDD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3))
-    let instants = (0...overlays + 64).map { frame in OverlayInstant().advanced(by: .milliseconds(16 * frame)) }
+    let origin = OverlayInstant()
+    let instants = (0...overlays + 64).map { frame in origin.advanced(by: .milliseconds(16 * frame)) }
     let requests: [OverlayRequestState] = (0..<overlays).map { index in
         let lane = lanes[index % lanes.count]
         let defaults = lane.defaults

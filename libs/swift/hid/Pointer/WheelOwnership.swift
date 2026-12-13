@@ -13,9 +13,7 @@ public struct WheelRoutingPolicy: Equatable, Sendable {
     }
 
     fileprivate func admitsMomentum(after previous: TimeInterval, at timestamp: TimeInterval) -> Bool {
-        let parts = momentumHandoff.components
-        let interval = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
-        return timestamp >= previous && timestamp - previous <= interval
+        timestamp >= previous && timestamp - previous <= momentumHandoff / .seconds(1)
     }
 }
 
@@ -74,7 +72,10 @@ public enum WheelOwnership<Owner> {
             return (active, owner, owner != nil)
         case (_, _) where previous.map({ now >= $0 }) == false: return (active, nil, false)
         case (.begin, _), (.update, .idle):
-            active.owner.map(interrupt)
+            switch active.owner {
+            case let prior?: interrupt(prior)
+            case nil: ()
+            }
             let canAdmit = timing.stage == .begin || (policy.admitsOrphanChange && timing.phase.contains(.changed))
             return (canAdmit ? admit() : nil).map { (.direct($0, timestamp: now), $0, true) } ?? (.idle, nil, false)
         case (.update, .direct(let owner, _)): return (.direct(owner, timestamp: now), owner, false)

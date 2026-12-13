@@ -100,37 +100,35 @@ const check = executor.batch(CheckOptions, (tasks, context) =>
                     { concurrency: availableParallelism() },
                 ),
                 Array.isReadonlyArrayNonEmpty(linted)
-                    ? Effect.asSome(
-                          evaluate({
-                              worker: import.meta.resolve('#/executors/check/worker'),
-                              reply: BatchResults,
-                              task: {
-                                  taskGraph: {
-                                      roots: linted.map(Struct.get('id')),
-                                      tasks: Record.fromIterableWith(linted, ({ id, target, project }) => [id, { id, target: { project: project.name, target }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
-                                      dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
-                                      continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
-                                  },
-                                  inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
-                                  context: {
-                                      root: context.root,
-                                      cwd: context.cwd,
-                                      isVerbose: context.isVerbose,
-                                      projectGraph: { nodes: {}, dependencies: {} },
-                                      projectsConfigurations: {
-                                          version: context.projectsConfigurations.version,
-                                          projects: Record.fromIterableWith(linted, ({ project }) => [project.name, { root: project.data.root }]),
-                                      },
-                                      nxJsonConfiguration: {},
-                                  },
+                    ? evaluate({
+                          worker: import.meta.resolve('#/executors/check/worker'),
+                          reply: BatchResults,
+                          task: {
+                              taskGraph: {
+                                  roots: linted.map(Struct.get('id')),
+                                  tasks: Record.fromIterableWith(linted, ({ id, target, project }) => [id, { id, target: { project: project.name, target }, projectRoot: project.data.root, overrides: {}, outputs: [], parallelism: true, cache: true }]),
+                                  dependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
+                                  continuousDependencies: Record.fromIterableWith(linted, ({ id }) => [id, []]),
                               },
-                          }),
-                      )
-                    : Effect.succeedNone,
+                              inputs: Record.fromIterableWith(linted, ({ id, options }) => [id, { ...options.oxlint, ...(options.__unparsed__.length > 0 && { __unparsed__: [...options.__unparsed__] }) }]),
+                              context: {
+                                  root: context.root,
+                                  cwd: context.cwd,
+                                  isVerbose: context.isVerbose,
+                                  projectGraph: { nodes: {}, dependencies: {} },
+                                  projectsConfigurations: {
+                                      version: context.projectsConfigurations.version,
+                                      projects: Record.fromIterableWith(linted, ({ project }) => [project.name, { root: project.data.root }]),
+                                  },
+                                  nxJsonConfiguration: {},
+                              },
+                          },
+                      })
+                    : Effect.succeed({ results: [] }),
             ],
             { concurrency: 'unbounded' },
         );
-        const lint = new Map(Option.match(batches, { onNone: Array.empty, onSome: Struct.get('results') }).map(({ task, result }) => [task, result]));
+        const lint = new Map(batches.results.map(({ task, result }) => [task, result]));
         return Array.zipWith(tasks, checked, ({ id }, { outcomes, startTime, endTime }) => {
             const result = lint.get(id);
             return {

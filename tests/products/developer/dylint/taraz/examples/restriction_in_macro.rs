@@ -66,10 +66,9 @@ macro_rules! said {
 }
 
 macro_rules! literal {
-    ($text:expr) => {{
-        const { assert!(!$text.is_empty(), "a literal its rule holds") };
-        NonZero::new($text.len()).expect("a literal its rule holds")
-    }};
+    ($text:expr) => {
+        const { NonZero::new($text.len()).expect("a nonempty literal") }
+    };
 }
 
 macro_rules! unasserted {
@@ -83,6 +82,7 @@ macro_rules! unasserted {
 macro_rules! asserted_elsewhere {
     ($text:expr) => {{
         const { assert!(!WORD.is_empty(), "a literal its rule holds") };
+        //~vv expect_used_in_macro
         //~v expect_used_in_macro
         NonZero::new($text.len()).expect("a literal its rule holds")
     }};
@@ -116,6 +116,8 @@ fn counted_unasserted() -> NonZero<usize> { unasserted!("web") }
 
 fn counted_elsewhere(text: &str) -> NonZero<usize> { asserted_elsewhere!(text) }
 
+fn counted_unrelated_constant() -> NonZero<usize> { asserted_elsewhere!("") }
+
 fn total(values: &[u32]) -> Option<u32> { values.iter().copied().max() }
 
 fn direct(value: Option<u32>) -> u32 { value.unwrap() }
@@ -129,13 +131,20 @@ macro_rules! shown {
 macro_rules! written {
     ($out:expr, $value:expr) => {
         //~v use_debug_in_macro
-        write!($out, "{:?}", $value)
+        write!($out, "{:?}/{:?}", $value, 0_u32)
+    };
+}
+
+macro_rules! hexadecimal {
+    ($out:expr, $value:expr) => {
+        //~v use_debug_in_macro
+        writeln!($out, "{:x?}", $value)
     };
 }
 
 fn showing(value: u32) -> String { shown!(value) }
 
-fn writing(out: &mut String, value: u32) -> core::fmt::Result { written!(out, value) }
+fn writing(out: &mut String, value: u32) -> core::fmt::Result { written!(out, value).and_then(|()| hexadecimal!(out, value)) }
 
 fn pinned_values() {
     let first = future::ready(1);
@@ -183,7 +192,7 @@ fn main() {
     printed(3);
     black_box(&(unwrapped(Some(1)), expected("2".parse()), debugged(4), total(&[5]), direct(Some(6)), unfinished as fn() -> u32, (showing(7), writing(&mut String::new(), 8))));
     black_box((unwrapped_qualified(Some(1)), expected_qualified("2".parse())));
-    black_box((counted(), counted_unasserted(), counted_elsewhere(WORD)));
+    black_box((counted(), counted_unasserted(), counted_elsewhere(WORD), counted_unrelated_constant as fn() -> NonZero<usize>));
     pinned_values();
     aliased_pinning();
     nested_pinning();

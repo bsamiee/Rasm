@@ -1,7 +1,7 @@
-import CoreFoundation
+public import CoreFoundation
 public import DarwinExportsABI
-import Foundation
-import notify
+internal import Foundation
+internal import notify
 public import os
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -31,7 +31,9 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-@c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
+@c(darwin_low_power_mode_read) @implementation public func readLowPowerMode() -> Bool {
+    ProcessInfo.processInfo.isLowPowerModeEnabled
+}
 
 @c(darwin_low_power_mode_observe) @implementation public func observeLowPowerMode(_ notification: UnsafePointer<CChar>) -> OpaquePointer? {
     switch unsafe String(validatingCString: notification) {
@@ -59,7 +61,7 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
 
 @c(darwin_unified_log_open) @implementation public func openUnifiedLog(_ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>) -> OpaquePointer? {
     switch unsafe (String(validatingCString: subsystem), String(validatingCString: category)) {
-    case let (subsystem?, category?): unsafe OpaquePointer(Unmanaged.passRetained(OSLog(subsystem: subsystem, category: category)).toOpaque())
+    case (let subsystem?, let category?): unsafe OpaquePointer(Unmanaged.passRetained(OSLog(subsystem: subsystem, category: category)).toOpaque())
     case (nil, _), (_, nil): nil
     }
 }
@@ -68,7 +70,12 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
     isLogSeverity(severity) && (unsafe logReference(log).takeUnretainedValue().isEnabled(type: severity))
 }
 
-@c(darwin_unified_log_write) @implementation public func writeUnifiedLog(_ log: OpaquePointer, _ severity: OSLogType, _ message: UnsafePointer<CChar>, _ privacy: UnifiedLogPrivacy) -> Bool {
+@c(darwin_unified_log_write) @implementation public func writeUnifiedLog(
+    _ log: OpaquePointer,
+    _ severity: OSLogType,
+    _ message: UnsafePointer<CChar>,
+    _ privacy: UnifiedLogPrivacy
+) -> Bool {
     let logger = Logger(unsafe logReference(log).takeUnretainedValue())
     let text = unsafe String(validatingCString: message)
     switch (isLogSeverity(severity), text, privacy) {
@@ -85,6 +92,6 @@ private func isLogSeverity(_ severity: OSLogType) -> Bool {
 @c(darwin_unified_log_close) @implementation public func closeUnifiedLog(_ log: OpaquePointer?) {
     switch unsafe log {
     case let log?: unsafe logReference(log).release()
-    case nil: break
+    case nil: ()
     }
 }

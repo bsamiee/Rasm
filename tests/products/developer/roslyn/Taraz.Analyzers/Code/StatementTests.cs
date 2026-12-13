@@ -105,7 +105,9 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
     public Task ReportsUnrelatedChangesEscapedArraysAndImitationWrites() => VerifyAnalyzerAsync(
         """
         using System;
+        using System.Globalization;
         using System.IO;
+        using System.Text;
 
         internal static class Kernels {
             internal static int Unrelated(Span<int> destination) {
@@ -181,6 +183,22 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
                 }
             }
 
+            internal static int LastSample(ReadOnlySpan<int> input, Span<int> destination) {
+                int sample = 0;
+                for (int index = 0; index < destination.Length; index++) {
+                    destination[index] = index + 1;
+                    {|#11:sample|} = input[index];
+                }
+                return sample;
+            }
+
+            internal static void Publish(StringBuilder text, ReadOnlySpan<int> input, Action<StringBuilder> send) {
+                {|#12:for|} (int index = 0; index < input.Length; index++) {
+                    text.Append(CultureInfo.InvariantCulture, $"{input[index]} ");
+                    send(text);
+                }
+            }
+
             private static void WriteUInt16BigEndian(Span<byte> destination, ushort value) { }
         }
         """,
@@ -194,7 +212,9 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
         Diagnostic().WithLocation(7).WithArguments("for", "loop", "a query or `Fold`"),
         Diagnostic().WithLocation(8).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"),
         Diagnostic().WithLocation(9).WithArguments("for", "loop", "a query or `Fold`"),
-        Diagnostic().WithLocation(10).WithArguments("foreach", "loop", "a query or `Fold`"));
+        Diagnostic().WithLocation(10).WithArguments("foreach", "loop", "a query or `Fold`"),
+        Diagnostic().WithLocation(11).WithArguments("sample", "reassigned local", "one binding per value, or `with` for a changed copy"),
+        Diagnostic().WithLocation(12).WithArguments("for", "loop", "a query or `Fold`"));
 
     [Fact]
     public Task AcceptsImmediateSdkActionWithoutLosingStatementDiagnostics() => VerifyAnalyzerAsync(
@@ -279,10 +299,24 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
                 }
                 ownership.Dispose();
             }
+
+            internal static void Overwrite(Func<bool> take, Action release) {
+                bool adopted = false;
+                try {
+                    {|#4:adopted|} = take();
+                    {|#5:adopted|} = take();
+                }
+                finally {
+                    if (!adopted)
+                        release();
+                }
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"),
         Diagnostic().WithLocation(1).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"),
         Diagnostic().WithLocation(2).WithArguments("ownership", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(3).WithArguments("ownership", "reassigned local", "one binding per value, or `with` for a changed copy"));
+        Diagnostic().WithLocation(3).WithArguments("ownership", "reassigned local", "one binding per value, or `with` for a changed copy"),
+        Diagnostic().WithLocation(4).WithArguments("adopted", "reassigned local", "one binding per value, or `with` for a changed copy"),
+        Diagnostic().WithLocation(5).WithArguments("adopted", "reassigned local", "one binding per value, or `with` for a changed copy"));
 }

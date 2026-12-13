@@ -2,9 +2,6 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
-    "%@ %@": {
-      "comment": "Pairs a color swatch label with its percentage weight."
-    },
     "%@: %@": {
       "comment": "Pairs a chart axis or series label with its formatted value."
     },
@@ -28,9 +25,6 @@
     },
     "Current": {
       "comment": "Accessibility state for the current graph node."
-    },
-    "Drawing": {
-      "comment": "Fallback accessibility label for the PencilKit editor."
     },
     "Image": {
       "comment": "Command menu title for the focused image viewer."
@@ -73,9 +67,6 @@
     },
     "Reset Rotation": {
       "comment": "Button resetting canvas rotation to zero degrees."
-    },
-    "RGB(%lld, %lld, %lld)": {
-      "comment": "Fallback accessibility label describing an sRGB color swatch."
     },
     "Run": {
       "comment": "Series grouping label for discontinuous line chart runs."

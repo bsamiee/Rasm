@@ -85,9 +85,11 @@ const decodeBdnFullJson = (
                     const rows = Measurements.filter(({ IterationMode, IterationStage }) => IterationMode === 'Workload' && IterationStage === 'Actual');
                     const taken = (byCase.get(FullName) ?? []).map(([, sample]) => sample);
                     const series = taken.flatMap((entry) => Record.toEntries(entry.series));
-                    const invalid = Map.groupBy(rows, Struct.get('LaunchIndex'))
+                    const launches = Map.groupBy(rows.entries(), ([, { LaunchIndex }]) => LaunchIndex)
                         .values()
-                        .some((launch) => new Set(launch.map(Struct.get('IterationIndex'))).size !== launch.length || launch.some(({ Operations, Nanoseconds }) => Operations <= 0 || Nanoseconds < 0));
+                        .filter(Array.isArrayNonEmpty)
+                        .toArray();
+                    const invalid = launches.some((launch) => new Set(launch.map(([, row]) => row.IterationIndex)).size !== launch.length || launch.some(([, { Operations, Nanoseconds }]) => Operations <= 0 || Nanoseconds < 0));
                     const findings = [
                         ...taken.flatMap(({ error }) => Array.fromNullishOr(error)),
                         ...series.flatMap(([metric, samples]) => (samples.length === rows.length ? [] : [`${metric}: got ${samples.length}, expected ${rows.length} actual workload samples`])),
@@ -96,12 +98,8 @@ const decodeBdnFullJson = (
                     yield* findings.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: `${name}: ${findings.join('. ')}` }, file));
                     const wall = rows.map(({ Nanoseconds, Operations }) => Nanoseconds / Operations);
                     const rounds = (samples: Array.NonEmptyReadonlyArray<number>) => {
-                        const launches = Map.groupBy(Array.zip(rows, samples), ([{ LaunchIndex }]) => LaunchIndex)
-                            .values()
-                            .filter(Array.isArrayNonEmpty)
-                            .map((launch) => Array.map(launch, ([, value]) => value))
-                            .toArray();
-                        return Array.isArrayNonEmpty(launches) ? { samples: Array.flatten(launches), rounds: launches } : { samples };
+                        const grouped = launches.map((launch) => Array.map(launch, ([index]) => Array.getUnsafe(samples, index)));
+                        return Array.isArrayNonEmpty(grouped) ? { samples: Array.flatten(grouped), rounds: grouped } : { samples };
                     };
                     const memory = Predicate.isNotNullish(Memory)
                         ? [

@@ -1,3 +1,4 @@
+private import AppKit
 internal import ConcurrencyExtras
 public import Foundation
 internal import OrderedCollections
@@ -115,14 +116,14 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
     @State private var reveal: SettingsReveal?
     @State private var routes = NavigationRoutes<SettingsPane.ID>()
 
-    public init(selection: Binding<Selection>?, sidebarWidth: CGFloat = 220, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
+    public init(selection: Binding<Selection>?, sidebarWidth: CGFloat = PanelMetrics.standard.sidebarDefaultWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) {
         self.selection = selection
-        self.sidebarWidth = sidebarWidth.isFinite && sidebarWidth > 0 ? sidebarWidth : 220
+        self.sidebarWidth = sidebarWidth.isFinite && sidebarWidth > 0 ? sidebarWidth : PanelMetrics.standard.sidebarDefaultWidth
         self.isSearchable = isSearchable
         self.content = content()
     }
 
-    public init(sidebarWidth: CGFloat = 220, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
+    public init(sidebarWidth: CGFloat = PanelMetrics.standard.sidebarDefaultWidth, isSearchable: Bool = true, @ContentBuilder content: () -> Content) where Selection == String {
         self.init(selection: nil, sidebarWidth: sidebarWidth, isSearchable: isSearchable, content: content)
     }
 
@@ -201,10 +202,12 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
     private func visit(_ location: SettingsLocation, from active: SettingsPane.ID?) {
         let current = routes.plan.path.last ?? base ?? active
-        _ = (current == location.pane || routes.push(location.pane) ? location : nil).map { location in
+        switch current == location.pane || routes.push(location.pane) {
+        case true:
             reveal?.isPending = false
             let address = routes.context(for: routes.entries.last)?.address
             reveal = location.row.flatMap { row in address.map { SettingsReveal(target: SettingsScrollID(address: $0, pane: location.pane, row: row)) } }
+        case false: break
         }
     }
 
@@ -227,7 +230,18 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             isSearchable
-                ? FieldControl(.search, mode: .search($query, onSubmit: { (highlightedID ?? fallback).map { visit($0, from: activeID) } }), chrome: .glass).onKeyPress(
+                ? FieldControl(
+                    .search,
+                    mode: .search(
+                        $query,
+                        onSubmit: {
+                            switch highlightedID ?? fallback {
+                            case let destination?: visit(destination, from: activeID)
+                            case nil: break
+                            }
+                        }
+                    ), chrome: .glass
+                ).onKeyPress(
                     keys: [.upArrow, .downArrow], phases: [.down, .repeat]
                 ) { press in
                     let offset: Int? =
@@ -286,11 +300,14 @@ private struct SettingsPage: View {
         return ScrollViewReader { viewport in
             Group {
                 switch metadata?.presentation {
-                case .scrolling: ScrollView { page.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) }.scrollBounceBehavior(.basedOnSize)
+                case .scrolling: ScrollView { page.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) }.scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical)
                 case .native, nil: page
                 }
             }.onChange(of: target?.revision, initial: true) {
-                (target?.isPending == true && navigation?.isCurrent() == true ? target : nil).map { viewport.scrollTo(AnyHashable($0.target), anchor: .center) }
+                switch target {
+                case let pending? where pending.isPending && navigation?.isCurrent() == true: viewport.scrollTo(AnyHashable(pending.target), anchor: .center)
+                default: break
+                }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(theme.colors.canvas).navigationTitle(metadata.map { pane in Text(pane.title) } ?? Text(""))
             .navigationSubtitle(metadata?.subtitle.map { Text($0) } ?? Text(""))
@@ -312,12 +329,91 @@ private struct SettingsTargetModifier: ViewModifier {
 
         return content.id(key.map { AnyHashable($0) } ?? AnyHashable(id)).focused($isFocused).accessibilityFocused($hasAccessibilityFocus).background {
             (destination?.isPending == true ? destination : nil).map { request in
-                ScrollRevealAnchor(isPending: { request.isPending && scope?.navigation.isCurrent() == true && navigation?.isCurrent() != false }) {
+                SettingsRevealAnchor(isPending: { request.isPending && scope?.navigation.isCurrent() == true && navigation?.isCurrent() != false }) {
                     request.isPending = false
                     isFocused = true
                     hasAccessibilityFocus = true
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }
+        }
+    }
+}
+
+private struct SettingsRevealAnchor: NSViewRepresentable {
+    let isPending: @MainActor () -> Bool
+    let didReveal: @MainActor () -> Void
+
+    func makeNSView(context _: Context) -> Anchor {
+        let view = Anchor(frame: .zero)
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: Anchor, context _: Context) {
+        view.request = self
+        view.schedule()
+    }
+
+    static func dismantleNSView(_ view: Anchor, coordinator _: Void) { view.request = nil }
+
+    final class Anchor: NSView {
+        var request: SettingsRevealAnchor?
+        private var delivery: Task<Void, Never>?
+
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            schedule()
+        }
+
+        override func viewDidUnhide() {
+            super.viewDidUnhide()
+            schedule()
+        }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            schedule()
+        }
+
+        override func layout() {
+            super.layout()
+            schedule()
+        }
+
+        func schedule() {
+            switch (delivery, request, unsafe window) {
+            case (nil, .some, .some):
+                delivery = Task { @MainActor [weak self] in
+                    switch self {
+                    case let anchor?:
+                        anchor.delivery = nil
+                        switch anchor.request {
+                        case let request? where request.isPending() && (unsafe anchor.window) != nil && !anchor.isHiddenOrHasHiddenAncestor && !anchor.bounds.isEmpty && anchor.revealInViewport():
+                            anchor.request = nil
+                            request.didReveal()
+                        default: break
+                        }
+                    case nil: break
+                    }
+                }
+            default: break
+            }
+        }
+
+        private func revealInViewport() -> Bool {
+            let sources = sequence(first: self as NSView) { $0.enclosingScrollView }
+            return sources.allSatisfy { source in
+                switch (source.enclosingScrollView, source === self || visibleRect.isEmpty) {
+                case (let owner?, true):
+                    let region = source.convert(bounds, from: self).intersection(source.bounds)
+                    _ = source.scrollToVisible(region)
+                    let clip = owner.contentView
+                    return clip.bounds.intersects(clip.convert(region, from: source))
+                default: return true
+                }
+            } && !visibleRect.isEmpty
         }
     }
 }

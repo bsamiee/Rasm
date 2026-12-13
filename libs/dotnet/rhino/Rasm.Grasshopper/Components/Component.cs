@@ -84,8 +84,7 @@ public abstract class Component<TSelf> : ModularComponent, GrasshopperIO.ICustom
     protected sealed override void Process(IDataAccess access)
         => _ports.Iter(ports => ignore(ports.Solve(access).IfFail(error => toSeq(error.AsIterable()).Filter(static leaf => !leaf.Is(Errors.Cancelled)).Iter(leaf => {
             access.AddError(leaf.Message, leaf.Inner.Map(static cause => cause.Message).ValueUnsafe());
-            if (leaf.IsExceptional)
-                Session.Failed(leaf);
+            Conversions.Present(leaf.IsExceptional, leaf).Iter(static failure => Session.Failed(failure));
         }))));
 
     // --- [DISPLAY]

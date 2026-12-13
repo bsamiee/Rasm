@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { decodeGoogleBenchmark } from '@rasm/nx-cpp/executors/bench/decode';
 import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
@@ -208,14 +208,19 @@ describe('google benchmark decoder', () => {
         });
     });
 
-
     it('uses the allocator denominator from the report and keeps undivided totals out of count comparisons', async () => {
-        const suite = await Effect.runPromise(decodeGoogleBenchmark(Formatter.formatJson({
-            benchmarks: [
-                { name: 'native/manual_time', real_time: 0.5, time_unit: 'ms', allocs_per_iter: 2, total_allocated_bytes: 256, net_heap_growth: -64, memory_iterations: 4 },
-                { name: 'unscaled', total_allocated_bytes: 500, net_heap_growth: 80 },
-            ],
-        }), 'memory', 'out.json'));
+        const suite = await Effect.runPromise(
+            decodeGoogleBenchmark(
+                Formatter.formatJson({
+                    benchmarks: [
+                        { name: 'native/manual_time', real_time: 0.5, time_unit: 'ms', allocs_per_iter: 2, total_allocated_bytes: 256, net_heap_growth: -64, memory_iterations: 4 },
+                        { name: 'unscaled', total_allocated_bytes: 500, net_heap_growth: 80 },
+                    ],
+                }),
+                'memory',
+                'out.json',
+            ),
+        );
 
         const [native, aggregate] = suite.benchmarks.map(({ metrics }) => metrics);
 
@@ -236,10 +241,7 @@ describe('google benchmark decoder', () => {
 
 describe('bench executor', () => {
     it('stores independent count rounds, ignores stored timing, and refuses memory and instruction regressions', { timeout: 120_000 }, async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({ ...benchTree, 'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }) }),
-            { baselinesPath: 'baselines' },
-        );
+        const graph = await configuredGraph(workspace.write({ ...benchTree, 'CMakePresets.json': presets({ release: { CMAKE_BUILD_TYPE: 'Release' } }) }), { baselinesPath: 'baselines' });
         const baselinePath = join(workspace.root, 'baselines/cpp', `${platform}-${arch}-${availableParallelism()}`, 'kernel_bench.json');
         const ledger = join(workspace.root, 'ledger/decision.tsv');
         const task = { graph, project: 'kernel_bench', target: 'bench' };

@@ -4,7 +4,7 @@ use clippy_utils::higher::{ForLoop, Range, RangeTy, While};
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sugg::Sugg;
 use clippy_utils::visitors::for_each_expr_without_closures;
-use clippy_utils::{eq_expr_value, fn_def_id, is_integer_literal, peel_blocks, peel_hir_expr_while, sym};
+use clippy_utils::{eq_expr_value, fn_def_id, is_integer_literal, peel_blocks_with_stmt, peel_hir_expr_while, sym};
 use rustc_ast::BinOpKind;
 use rustc_errors::Applicability;
 use rustc_hir::{Block, Expr, ExprKind, LetStmt, LoopSource, Node, Pat, PatKind, PathSegment, Stmt, StmtKind};
@@ -109,7 +109,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && !expanded_externally(cx, expr.span)
             && let StmtKind::Semi(guard) | StmtKind::Expr(guard) = guard.kind
             && let ExprKind::If(condition, broken, None) = guard.kind
-            && matches!(peel_blocks(broken).kind, ExprKind::Break(destination, None) if destination.label.is_none())
+            && matches!(peel_blocks_with_stmt(broken).kind, ExprKind::Break(destination, None) if destination.target_id == Ok(expr.hir_id))
             && let Some((deque, kept)) = bound(cx, condition.peel_drop_temps(), BinOpKind::Le)
             && popping_statement(cx, ctxt, popped, deque)
         {
@@ -119,7 +119,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && matches!(looped.pat.kind, PatKind::Wild)
             && !expanded_externally(cx, looped.span)
             && let Some(Range { ty: RangeTy::OpsRange, start: Some(start), end: Some(end), .. }) = Range::hir(cx, looped.arg)
-            && let Some((deque, kept)) = if is_integer_literal(start, 0) { trimmed_length(cx, end) } else { deque_call(cx, end, sym::len).map(|(deque, _)| (deque, start)) }
+            && let Some((deque, kept)) = deque_call(cx, end, sym::len).map(|(deque, _)| (deque, start)).or_else(|| is_integer_literal(start, 0).then(|| trimmed_length(cx, end)).flatten())
             && popping_body(cx, ctxt, looped.body, deque)
         {
             Some((deque, kept, ";"))

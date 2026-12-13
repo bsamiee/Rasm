@@ -203,6 +203,8 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-imperative': {
         valid: [
+            `function sample(run, count) { for (let i = 1; i < count; i += 1) { run(); } return run(); }`,
+            `async function measure(work, n) { for (let j = 0; j < n; j++) { await work(); } }`,
             `import { defineRule } from '@oxlint/plugins'; export const rule = defineRule({ create: (context) => ({ IfStatement: (node) => { if (node.alternate !== null) { context.report({ node }); } } }) });`,
             `export class Scope extends Base { [Symbol.dispose]() { if (this.open) { this.close(); } } }`,
             `element.addEventListener('keydown', ({ key }) => { if (key === 'Escape') { hide(); } });`,
@@ -241,6 +243,10 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Deferred } from 'effect';\nexport const choose = () => { if (Deferred.isDoneUnsafe(ready)) { return 'ready'; } return 'waiting'; };`, errors: [['value', 2]] },
             { code: `import { Deferred } from 'effect';\nregister({ onAdd: () => { if (ready()) { run(Deferred.succeed(opened, true)); } } });`, errors: [['effect', 2]] },
             { code: `items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
+            { code: `function visit(run, values) { for (let i = 0; i < values.length; i++) { run(values[i]); } }`, errors: [['loop', 1]] },
+            { code: `async function gather(read, n) { for (let i = 0; i < n; i++) { results.push(await read()); } }`, errors: [['loop', 1]] },
+            { code: `function drain(run, n) { for (let i = 0; i < n; i++) { run(); clear(); } }`, errors: [['loop', 1]] },
+            { code: `function poll(n) { for (let i = 0; i < n; i++) { fetch(); } }`, errors: [['loop', 1]] },
         ],
     },
     'no-local-array-mutation': {
@@ -720,8 +726,16 @@ const CASES: Record.ReadonlyRecord<
         invalid: [{ code: `const is = <A>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] }],
     },
     'no-eval-worker': {
-        valid: [`new Worker(new URL('./worker.ts', import.meta.url), { name: 'x' });`],
-        invalid: [{ code: `new Worker(source, { eval: true });`, errors: [['evaluated', 1]] }],
+        valid: [
+            `new Worker(new URL('./worker.ts', import.meta.url), { name: 'x' });`,
+            `const open = (Worker, source) => new Worker(source, { eval: true });`,
+            `const open = (URL, blob) => new SharedWorker(URL.createObjectURL(blob));`,
+            `import { Worker } from 'node:worker_threads'; new Worker(path, { eval: true, ...options, eval: false });`,
+        ],
+        invalid: [
+            { code: `import { Worker as Thread } from 'node:worker_threads'; new Thread(source, { eval: true });`, errors: [['evaluated', 1]] },
+            { code: `new globalThis.SharedWorker(new URL('data:text/javascript,0'));`, errors: [['evaluated', 1]] },
+        ],
     },
     'no-render-intl-allocation': {
         valid: [
@@ -767,6 +781,10 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { Array } from 'effect'; import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => Array.map(h.props.values, (value) => new Intl.NumberFormat(h.props.locale).format(value)) });`,
                 errors: [['allocated', 2]],
             },
+            {
+                code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: () => {\nconst format = (n) => new Intl.NumberFormat('en').format(n);\nreturn [0, 1].map((n) => format(n));\n} });`,
+                errors: [['allocated', 3]],
+            },
         ],
     },
     'no-undetached-listener': {
@@ -783,6 +801,7 @@ const CASES: Record.ReadonlyRecord<
             `const listen = () => { window.addEventListener('focus', null); document.addEventListener('focus', undefined); };`,
             `const listen = (handle) => { const same = handle; window.addEventListener('focus', same); return () => window.removeEventListener('focus', handle); };`,
             `import proc from 'node:process'; const listen = (handler) => { proc.on('exit', handler); return () => process.off('exit', handler); };`,
+            `const host = window; const listen = (handler) => { host.addEventListener('focus', handler); return () => self.removeEventListener('focus', handler); };`,
         ],
         invalid: [
             {
@@ -826,6 +845,14 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import proc from 'node:process';\nconst listen = (handler) => {\nproc.prependListener('exit', handler);\nreturn () => process.removeListener('beforeExit', handler); };`,
                 errors: [['attached', 3]],
+            },
+            {
+                code: `const host = window; const options = { signal: null };\nconst listen = () => host.addEventListener('focus', handle, options);`,
+                errors: [['attached', 2]],
+            },
+            {
+                code: `const listen = () => {\nconst controller = new AbortController();\nvoid controller.constructor;\nwindow.addEventListener('focus', handle, { signal: controller.signal });\n};`,
+                errors: [['attached', 4]],
             },
         ],
     },

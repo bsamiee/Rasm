@@ -102,6 +102,7 @@ fn assigned(mut recent: VecDeque<u32>, kept: usize) -> VecDeque<u32> {
 }
 
 fn guarded(mut recent: VecDeque<u32>, kept: usize) -> VecDeque<u32> {
+    //~v manual_retain_back
     loop {
         if recent.len() <= kept {
             break;

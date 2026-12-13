@@ -28,14 +28,20 @@ private struct WideRequest: Decodable, Sendable {
 }
 
 private struct Session: Sendable {
+    enum Event: Equatable, Sendable {
+        case pulled(Int)
+        case started(Int)
+        case cancelled(Int)
+    }
+
     let input: AsyncThrowingStream<Data, any Error>.Continuation
     let output: AsyncStream<JSONValue>
-    let events: AsyncStream<String>
+    let events: AsyncStream<Event>
     let serving: Task<Void, any Error>
 
     private init() {
         let transport = LineTransport(of: JSONValue.self)
-        let (events, event) = AsyncStream<String>.makeStream()
+        let (events, event) = AsyncStream<Event>.makeStream()
         (input, output, self.events) = (transport.input, transport.messages, events)
         serving = Task {
             defer {
@@ -58,12 +64,12 @@ private struct Session: Sendable {
                         chunk.finish()
                         return .stream(
                             chunks.map { value -> any Encodable & Sendable in
-                                event.yield("pulled \(value)")
+                                event.yield(.pulled(value))
                                 return value
                             })
                     case .wait(let id):
-                        event.yield("started \(id)")
-                        defer { event.yield("cancelled \(id)") }
+                        event.yield(.started(id))
+                        defer { event.yield(.cancelled(id)) }
                         try await NeverCompleting.wait()
                         throw CancellationError()
                     }
@@ -97,7 +103,7 @@ private struct Session: Sendable {
         }
     }
 
-    func event() async -> String? {
+    func event() async -> Event? {
         var iterator = events.makeAsyncIterator()
         return await iterator.next(isolation: nil)
     }
@@ -160,19 +166,19 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
 
     @Test func decodesScalarMethodParametersBeyond64BitsAndLeavesOtherKeysAbsent() async throws {
         let transport = LineTransport(of: JSONValue.self)
-        let server = Task {
+        async let server: Void = {
             defer { transport.finishWriting() }
-            try await RPCServer.serve(reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { Issue.record($0) }) { (request: WideRequest) in
-                .value([request.wide.description, request.absent?.description ?? "absent"])
-            }
-        }
-        defer { server.cancel() }
+            try await RPCServer.serve(
+                reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { Issue.record($0) },
+                { (request: WideRequest) in .value([request.wide.description, request.absent?.description]) })
+        }()
+        defer { transport.input.finish() }
         transport.input.yield(Data(#"{"jsonrpc":"2.0","id":1,"method":"wide","params":18446744073709551617}"#.utf8))
         var replies = transport.messages.makeAsyncIterator()
         let reply = try #require(await replies.next(isolation: nil))
         transport.input.finish()
-        try await server.value
-        expectNoDifference(reply, answer(1, .array([.string("18446744073709551617"), .string("absent")])))
+        try await server
+        expectNoDifference(reply, answer(1, .array([.string("18446744073709551617"), .null])))
     }
 
     @Test(arguments: [("find", ""), ("wrapped", "wrapped wrapped ")]) func encodesAThrownSearchErrorUnderAnyWrapperAsAFailCauseHoldingItsFieldsAndTheThrownMessage(
@@ -267,7 +273,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             try session.control("@effect/rpc/Interrupt", 6)
             let cancelled = await session.event()
             let replies = try await session.closed()
-            expectNoDifference([started, cancelled], ["started 6", "cancelled 6"])
+            expectNoDifference([started, cancelled], [.started(6), .cancelled(6)])
             expectNoDifference(replies.map { reply in cause(of: reply).id }, [.integer(6)])
             expectNoDifference(replies.map { reply in cause(of: reply).reasons }, [[["_tag": .string("Interrupt"), "fiberId": .null]]])
         }
@@ -301,7 +307,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             let events = await Array(session.events)
             expectNoDifference(first, answer(8, .integer(10)))
             expectNoDifference(rest.map { reply in cause(of: reply).id }, [.integer(7)])
-            expectNoDifference(events, ["started 7", "cancelled 7"])
+            expectNoDifference(events, [.started(7), .cancelled(7)])
         }
     }
 
@@ -322,7 +328,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             let rest = try await session.closed()
             let events = await Array(session.events)
             expectNoDifference([first] + rest, [chunk(10, 1)])
-            expectNoDifference(events, ["pulled 1"])
+            expectNoDifference(events, [.pulled(1)])
         }
     }
 
@@ -334,7 +340,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
             session.serving.cancel()
             try await session.serving.value
             let events = await Array(session.events.map(Optional.some))
-            expectNoDifference([started] + events, ["started 13", "cancelled 13"])
+            expectNoDifference([started] + events, [.started(13), .cancelled(13)])
         }
     }
 

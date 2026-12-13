@@ -72,15 +72,15 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
     // --- [DRAWING]
 
     public override void Draw(Graphics graphics, Pen edge) {
-        if (_opacity <= 0f)
-            return;
-        using Pen? faded = _opacity < 1f && edge.Brush is SolidBrush solid
+        using Pen? faded = _opacity is > 0f and < 1f && edge.Brush is SolidBrush solid
             ? new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) { DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit }
             : null;
-        double middle = _line.ParameterAtLength(_line.Length / 2.0);
-        Seq<Seq<Point3d>> runs = edge.DashStyle is { IsSolid: false }
-            ? Seq(toSeq(_line.Trim(0.0, middle)), toSeq(_line.Trim(middle, _line.Count - 1)).Rev())
-            : Seq(toSeq(_line));
+        Seq<Seq<Point3d>> runs = _opacity switch {
+            <= 0f => [],
+            _ when edge.DashStyle is { IsSolid: false } && _line.ParameterAtLength(_line.Length / 2.0) is var middle
+                => Seq(toSeq(_line.Trim(0.0, middle)), toSeq(_line.Trim(middle, _line.Count - 1)).Rev()),
+            _ => Seq(toSeq(_line)),
+        };
         runs.Iter(run => graphics.DrawLines(faded ?? edge, run.Map(static point => point.ToPointF())));
     }
 }
@@ -114,10 +114,8 @@ public static class Wires {
 
     public static IO<Unit> Route<TRoute>() where TRoute : IWireRoute
         => from free in IO.lift(static () => Fault.Unless(WireShape.ShapeType is null, RhinoReason.Taken, WireShape.ShapeType))
-        from routed in use(IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire<TRoute>)), static held => IO.lift(() => {
-            if (WireShape.ShapeType == held)
-                WireShape.ShapeType = null;
-        }) >> s_redrawn)
+           from routed in use(IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire<TRoute>)), static held =>
+               when(IO.lift(() => WireShape.ShapeType == held), IO.lift(static () => { WireShape.ShapeType = null; })).As() >> s_redrawn)
         from redrawn in s_redrawn
         select unit;
 

@@ -1,6 +1,7 @@
-import CasePaths
-import Encoding
-import Foundation
+internal import CasePaths
+internal import Encoding
+internal import Foundation
+internal import VisionRecognition
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
@@ -11,5 +12,17 @@ import Foundation
         case cancelled
         case vision(NSError)
         case encoding(EncodingError)
+    }
+}
+
+extension DarwinExportsError {
+    init(_ error: VisionRecognitionError) {
+        self.init(
+            switch error.reason {
+            case .unsupportedLanguages(let requested, let supported): .unsupported(requested: requested, supported: supported)
+            case .cancelled: .cancelled
+            case .vision(let underlying): .vision(underlying)
+            }
+        )
     }
 }

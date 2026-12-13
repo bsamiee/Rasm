@@ -25,10 +25,11 @@ public static class DataTransfer {
     // --- [DRAGS]
 
     public static IO<Unit> Drag(Control source, Seq<string> files, Option<Image> image)
-        => Products.Each(files.Map(static file => IO.lift(() => InputPath.Of(file)))).Bind(paths => (from data in use(static () => new DataObject())
-                                                                                                     from listed in IO.lift(() => { data.Uris = [.. paths.Map(static path => new Uri(path))]; })
-                                                                                                     from dropped in IO.lift(() => source.DoDragDrop(data, DragEffects.Copy, image.ValueUnsafe(), image.Map(static held => new PointF(held.Width / 2f, held.Height / 2f)).IfNone(PointF.Empty)))
-                                                                                                     select dropped).Bracket());
+        => Products.Each(files.Map(static file => IO.lift(() => InputPath.Of(file)))).Bind(paths =>
+            use(static () => new DataObject()).Bind(data => IO.lift(() => {
+                data.Uris = [.. paths.Map(static path => new Uri(path))];
+                source.DoDragDrop(data, DragEffects.Copy, image.ValueUnsafe(), image.Map(static held => new PointF(held.Width / 2f, held.Height / 2f)).IfNone(PointF.Empty));
+            })).Bracket());
 
     // --- [DROPS]
 

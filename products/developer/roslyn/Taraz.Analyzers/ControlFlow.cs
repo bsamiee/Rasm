@@ -183,14 +183,14 @@ internal sealed class ControlFlow {
                     };
             IEnumerable<(Point Next, ControlFlowBranch Branch)> Next(Point state)
                 => from branch in new[] { graph.Blocks[state.Block].FallThroughSuccessor, graph.Blocks[state.Block].ConditionalSuccessor }.OfType<ControlFlowBranch>()
-                from entered in (branch, state.Continuation) switch {
-                    ( { Semantics: ControlFlowBranchSemantics.StructuredExceptionHandling }, { } resumed) => [resumed],
-                    ( { Destination: { IsReachable: true } destination, FinallyRegions: var regions }, _) =>
-                        [regions.Reverse().Aggregate(new Point(destination.Ordinal, state.Continuation), static (exit, region) => new Point(region.FirstBlockOrdinal, exit))],
-                    ( { Semantics: ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow, Source: var source }, _) => Unwind(source),
-                    _ => [],
-                }
-                select (entered, branch);
+                   from entered in (branch, state.Continuation) switch {
+                       ( { Semantics: ControlFlowBranchSemantics.StructuredExceptionHandling }, { } resumed) => [resumed],
+                       ( { Destination: { IsReachable: true } destination, FinallyRegions: var regions }, _) =>
+                           [regions.Reverse().Aggregate(new Point(destination.Ordinal, state.Continuation), static (exit, region) => new Point(region.FirstBlockOrdinal, exit))],
+                       ( { Semantics: ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow, Source: var source }, _) => Unwind(source),
+                       _ => [],
+                   }
+                   select (entered, branch);
             ImmutableArray<Point> stepped = [.. graph.Blocks.Where(static block => block.IsReachable).Aggregate(
                 (Points: ImmutableArray<Point>.Empty, Blocks: ImmutableHashSet<int>.Empty),
                 (held, seed) => !held.Blocks.Contains(seed.Ordinal)

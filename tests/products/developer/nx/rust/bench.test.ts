@@ -62,7 +62,9 @@ const sources = {
 
 describe('benchmark inference and execution', () => {
     test.beforeEach(({ workspace }) => {
-        const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'])).toString().trim();
+        const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot']))
+            .toString()
+            .trim();
         vi.stubEnv('RUSTC', join(sysroot, 'bin', platform === 'win32' ? 'rustc.exe' : 'rustc'));
         vi.stubEnv('CARGO_HOME', join(workspace.root, '.cargo-home'));
     });
@@ -95,7 +97,9 @@ describe('benchmark inference and execution', () => {
         });
 
         const task = { graph, project: 'bench_fixture', target: 'bench' };
-        const toolchain = execFileSync(...workspace.spawned('rustc', ['--version'])).toString().trim();
+        const toolchain = execFileSync(...workspace.spawned('rustc', ['--version']))
+            .toString()
+            .trim();
         const output = Schema.decodeUnknownSync(Schema.Struct({ outputDir: Schema.String }))(graph.nodes['bench_fixture']?.data.targets?.['bench']?.options).outputDir;
         const timing = join(workspace.root, output, 'timing/timing/suite.json');
         const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}`, cpuCores: availableParallelism(), toolchain });

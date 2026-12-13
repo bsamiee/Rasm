@@ -185,28 +185,43 @@ const BenchGate = {
             yield* Effect.forEach(Option.all([Option.fromUndefinedOr(ledgerPath), Option.liftPredicate(rows, Array.isReadonlyArrayNonEmpty)]).pipe(Option.toArray), ([ledger, entries]) => appendDecisions(resolve(root, ledger), entries), { discard: true });
             yield* Policy.accept(evaluation, suite, mode);
         });
-        const pathOf = (measured: Suite) => directory === undefined ? undefined : Suite.resolvePath({
-            directory: resolve(root, directory), ecosystem, suite, cpuCores: availableParallelism(),
-            ...(gpu !== undefined && { gpu }), ...(toolchain !== undefined && { toolchain }), ...measured.host,
-        });
+        const pathOf = (measured: Suite) =>
+            directory === undefined
+                ? undefined
+                : Suite.resolvePath({
+                      directory: resolve(root, directory),
+                      ecosystem,
+                      suite,
+                      cpuCores: availableParallelism(),
+                      ...(gpu !== undefined && { gpu }),
+                      ...(toolchain !== undefined && { toolchain }),
+                      ...measured.host,
+                  });
         const check = Effect.fnUntraced(function* (measured: Suite) {
-                const captured = yield* validate(measured, true);
-                const candidate = captured.forGate('stored');
-                const baselinePath = pathOf(candidate);
-                return yield* Match.value({ file: baselinePath, updateBaseline, hasCounts: Array.isReadonlyArrayNonEmpty(candidate.benchmarks) }).pipe(
-                    Match.when({ file: Match.string, updateBaseline: true }, ({ file }) => Effect.gen(function* () {
-                            yield* Array.isReadonlyArrayNonEmpty(candidate.benchmarks) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: 'count metrics for baseline update' }, suite));
-                            yield* Policy.accept(policy.evaluateSuite(candidate, candidate), suite, 'stored');
-                            const { retained } = yield* new Ratchet({ root, force: reset, policy }).updateSuite(file, candidate);
-                            yield* Console.log(`Recorded ${ecosystem} benchmark baseline ${file}${retained.length > 0 ? ` (retained prior samples: ${retained.join(', ')})` : ''}`);
-                    })),
-                    Match.when({ file: Match.string }, ({ file, hasCounts }) => Effect.flatMap(Suite.read(file), Option.match({
-                        onSome: (baseline) => evaluate(baseline, captured, 'stored'),
-                        onNone: () => hasCounts ? Effect.fail(NxError.of({ _tag: 'Missing', expected: 'committed count baseline, run -c update', searched: [file] }, suite)) : Effect.void,
-                    }))),
-                    Match.orElse(() => Effect.void),
-                );
-            });
+            const captured = yield* validate(measured, true);
+            const candidate = captured.forGate('stored');
+            const baselinePath = pathOf(candidate);
+            return yield* Match.value({ file: baselinePath, updateBaseline, hasCounts: Array.isReadonlyArrayNonEmpty(candidate.benchmarks) }).pipe(
+                Match.when({ file: Match.string, updateBaseline: true }, ({ file }) =>
+                    Effect.gen(function* () {
+                        yield* Array.isReadonlyArrayNonEmpty(candidate.benchmarks) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: 'count metrics for baseline update' }, suite));
+                        yield* Policy.accept(policy.evaluateSuite(candidate, candidate), suite, 'stored');
+                        const { retained } = yield* new Ratchet({ root, force: reset, policy }).updateSuite(file, candidate);
+                        yield* Console.log(`Recorded ${ecosystem} benchmark baseline ${file}${retained.length > 0 ? ` (retained prior samples: ${retained.join(', ')})` : ''}`);
+                    }),
+                ),
+                Match.when({ file: Match.string }, ({ file, hasCounts }) =>
+                    Effect.flatMap(
+                        Suite.read(file),
+                        Option.match({
+                            onSome: (baseline) => evaluate(baseline, captured, 'stored'),
+                            onNone: () => (hasCounts ? Effect.fail(NxError.of({ _tag: 'Missing', expected: 'committed count baseline, run -c update', searched: [file] }, suite)) : Effect.void),
+                        }),
+                    ),
+                ),
+                Match.orElse(() => Effect.void),
+            );
+        });
         return {
             required: (round: Suite, mode: 'stored' | 'paired') => policy.required(round, mode),
             compare: (baseline: Suite, measured: Suite) => Effect.all([validate(baseline, false), validate(measured, true)]).pipe(Effect.flatMap(([base, head]) => evaluate(base, head, 'paired'))),

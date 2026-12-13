@@ -8,7 +8,8 @@ use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, adjustment::Adjust};
+use rustc_middle::ty::TyKind;
+use rustc_middle::ty::adjustment::Adjust;
 use rustc_span::Symbol;
 
 use crate::{associated_trait, emit, expanded_externally, impl_owner, suggest};
@@ -35,10 +36,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .into_iter()
                 .find(|&(written, _)| name == Symbol::intern(written))
             && typeck.expr_ty(expr) == typeck.expr_ty_adjusted(set).peel_refs()
-            && let ty::Adt(_, arguments) = typeck.expr_ty(expr).kind()
+            && let TyKind::Adt(_, arguments) = typeck.expr_ty(expr).kind()
             && (clone.is_diag_item(cx, sym::iter_cloned)
-                || clone.is_diag_item(cx, sym::iter_copied)
-                    && tcx.lang_items().get(LangItem::TrivialClone).is_some_and(|trivial| implements_trait(cx, arguments.type_at(0), trivial, &[])))
+                || clone.is_diag_item(cx, sym::iter_copied) && tcx.lang_items().get(LangItem::TrivialClone).is_some_and(|trivial| implements_trait(cx, arguments.type_at(0), trivial, &[])))
             && !expanded_externally(cx, expr.span)
         {
             let ctxt = expr.span.ctxt();

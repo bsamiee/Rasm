@@ -3,7 +3,7 @@ import { isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenString } from '@csstools/css-tokenizer';
 import { type CustomFunction, parseFromTokens } from '@csstools/custom-function-parser';
 import { type CustomMedia, type MediaFeature, parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
-import { Array, Data, Filter, HashSet, Option } from 'effect';
+import { Array, Data, Filter, HashSet, Match, Option } from 'effect';
 import { AtRule, type ChildNode, Container, Declaration, type Node, type Root, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Value } from '#/ast/value';
@@ -161,12 +161,11 @@ class Sheet extends Data.Class<{
     }
 
     static #mediaPrelude(node: AtRule, nodes: Value['nodes']): readonly MediaFeature[] {
-        return Option.match(Option.fromUndefinedOr(node.name.toLowerCase()), {
-            onNone: Array.empty,
-            onSome: (name) => name === 'custom-media'
-                ? Option.toArray(Sheet.customMedia(node)).flatMap(Value.media)
-                : Value.media(name === 'import' ? Array.dropWhile(Value.significant(nodes).slice(1), (part) => Value.isCall('supports')(part) || Value.isCall('layer')(part) || Option.contains(Value.ident(part), 'layer')) : nodes),
-        });
+        return Match.value(node.name.toLowerCase()).pipe(
+            Match.when('custom-media', () => Option.toArray(Sheet.customMedia(node)).flatMap(Value.media)),
+            Match.when('import', () => Value.media(Array.dropWhile(Value.significant(nodes).slice(1), (part) => Value.isCall('supports')(part) || Value.isCall('layer')(part) || Option.contains(Value.ident(part), 'layer')))),
+            Match.orElse(() => Value.media(nodes)),
+        );
     }
 
     static customMedia(atRule: AtRule): Option.Option<CustomMedia> {

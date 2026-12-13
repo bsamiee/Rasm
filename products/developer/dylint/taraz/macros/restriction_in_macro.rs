@@ -104,9 +104,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 });
             }
             if (output.is_some() || matches!(kind, Some(sym::write_macro | sym::writeln_macro)))
-                && self.format_args.get(cx, expr, call.expn).is_some_and(|format| {
-                    format.template.iter().any(|piece| matches!(piece, FormatArgsPiece::Placeholder(argument) if argument.format_trait == FormatTrait::Debug))
-                })
+                && self
+                    .format_args
+                    .get(cx, expr, call.expn)
+                    .is_some_and(|format| format.template.iter().any(|piece| matches!(piece, FormatArgsPiece::Placeholder(argument) if argument.format_trait == FormatTrait::Debug)))
             {
                 emit(cx, USE_DEBUG_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion formats through `Debug`"), |diag| {
                     diag.help("format through `Display` with `{}`");

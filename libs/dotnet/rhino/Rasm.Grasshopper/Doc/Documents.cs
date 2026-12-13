@@ -41,11 +41,9 @@ public static class Solutions {
          select finished).Bracket();
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
-        => (from prior in use(static () => SolutionServer.EnableSolutions, prior => {
-            SolutionServer.EnableSolutions = prior;
-            if (prior)
-                documents.Iter(static document => _ = document.Solution.Start());
-        })
+        => (from prior in use(static () => SolutionServer.EnableSolutions, prior =>
+                IO.lift(() => { SolutionServer.EnableSolutions = prior; })
+                >> when(prior, IO.lift(() => documents.Iter(static document => _ = document.Solution.Start()))).As())
          from paused in IO.lift(() => {
              SolutionServer.EnableSolutions = false;
              documents.Iter(static document => document.Solution.Stop());
@@ -74,8 +72,10 @@ public static class DocumentFiles {
             static error => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>() || error.HasException<IOException>() || error.HasException<InvalidDataException>(),
             error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
+    private static IO<Seq<Document>> Roots(DocumentBag bag) => IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict());
+
     public static IO<Document> Open(DocumentBag bag, string path)
-        => from roots in IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict())
+        => from roots in Roots(bag)
         from document in Load(path, trackFiles: true, blocking: roots)
         from pushed in IO.lift(() => ignore(bag.Push(document)))
         select document;
@@ -87,8 +87,7 @@ public static class DocumentFiles {
             .Strict());
 
     public static IO<Document> Recover(DocumentBag bag, SessionEntry entry)
-        => from roots in IO.lift(() => toSeq(bag.All).Map(static stack => stack.Root).Strict())
-        from document in roots.Find(root => entry.Kind is SessionEntryKind.Named && string.Equals(root.File.Path, entry.OriginalPath, StringComparison.OrdinalIgnoreCase)).Match(
+        => Roots(bag).Bind(roots => roots.Find(root => entry.Kind is SessionEntryKind.Named && string.Equals(root.File.Path, entry.OriginalPath, StringComparison.OrdinalIgnoreCase)).Match(
             Some: static open => IO.pure(open),
             None:
                 from changed in IO.lift(() => entry.Kind is SessionEntryKind.Named && entry.OriginalLastWriteUtc != default && File.Exists(entry.OriginalPath)
@@ -102,8 +101,7 @@ public static class DocumentFiles {
                         return recovered;
                     }))
                 from pushed in IO.lift(() => ignore(bag.Push(loaded)))
-                select loaded)
-        select document;
+                   select loaded));
 
     // --- [NODES]
 

@@ -21,10 +21,15 @@ const SUBSTITUTIONS = new Set(['var', 'env', 'attr']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isIf = Value.isCall('if');
+const alternatives = (fn: FunctionNode): readonly (readonly ComponentValue[])[] =>
+    Match.value(fn.getName().toLowerCase()).pipe(
+        Match.when('if', () => Value.branches(fn).map(({ value }) => value)),
+        Match.when((name) => SUBSTITUTIONS.has(name), () => Value.args(fn).slice(1)),
+        Match.orElse(Array.empty<ComponentValue[]>),
+    );
+
 const inspectCall = Match.fn((track: FunctionNode, _result: PostcssResult, _repeat: boolean) => track.getName().toLowerCase()).pipe(
     Match.withReturnType<readonly Track[]>(),
-    Match.when('if', (_name, fn, result, autoRepeat) => Value.branches(fn).flatMap(({ value }) => tracks(value, result, autoRepeat))),
     Match.when('repeat', (_name, fn, result) => {
         const [count = [], list = []] = Value.args(fn);
         return tracks(
@@ -34,11 +39,7 @@ const inspectCall = Match.fn((track: FunctionNode, _result: PostcssResult, _repe
         );
     }),
     Match.when('minmax', (_name, fn, result, autoRepeat) => (autoRepeat ? autoMinimum(fn, Value.significant(Value.args(fn)[0] ?? []), result) : [])),
-    Match.when(
-        (name) => SUBSTITUTIONS.has(name),
-        (_name, fn, result, autoRepeat) => tracks(Value.args(fn)[1] ?? [], result, autoRepeat),
-    ),
-    Match.orElse(() => []),
+    Match.orElse((_name, fn, result, autoRepeat) => alternatives(fn).flatMap((value) => tracks(value, result, autoRepeat))),
 );
 
 const autoMinimum = (track: ComponentValue, minimum: readonly ComponentValue[], result: PostcssResult): readonly Track[] => {
@@ -58,11 +59,15 @@ const tracks = (nodes: readonly ComponentValue[], result: PostcssResult, autoRep
 
 const shorthandTracks = (nodes: readonly ComponentValue[], result: PostcssResult, axes: ReadonlySet<keyof typeof AXES>): readonly Track[] => {
     const slash = nodes.findIndex((node) => isTokenNode(node) && isTokenDelim(node.value) && node.value[4].value === '/');
-    const significant = Value.significant(nodes);
-    const [only] = significant;
     return Match.value(slash).pipe(
         Match.withReturnType<readonly Track[]>(),
-        Match.when(-1, () => (significant.length === 1 && only !== undefined && isIf(only) ? Value.branches(only).flatMap(({ value }) => shorthandTracks(value, result, axes)) : tracks(axes.has('rows') ? nodes : [], result))),
+        Match.when(-1, () => {
+            const branches = Match.value(Value.significant(nodes)).pipe(
+                Match.when([isFunctionNode], ([only]) => alternatives(only)),
+                Match.orElse(Array.empty<readonly ComponentValue[]>),
+            );
+            return branches.length > 0 ? branches.flatMap((value) => shorthandTracks(value, result, axes)) : tracks(axes.has('rows') ? nodes : [], result);
+        }),
         Match.orElse((split) => [...tracks(axes.has('rows') ? nodes.slice(0, split) : [], result), ...tracks(axes.has('columns') ? nodes.slice(split + 1) : [], result)]),
     );
 };

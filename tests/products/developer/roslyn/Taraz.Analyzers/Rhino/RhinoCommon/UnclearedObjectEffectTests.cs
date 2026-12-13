@@ -75,6 +75,13 @@ public sealed class UnclearedObjectEffectTests : CSharpAnalyzerVerifier<Uncleare
                 float changed = attributes.GetDitherTransparencyEffect();
                 attributes.SetDitherTransparencyEffect(changed);
             }
+
+            internal static void ConditionalAmount(DrawEventArgs draw, bool translucent) {
+                DisplayPipelineAttributes attributes = draw.Display.DisplayPipelineAttributes;
+                float amount = translucent ? 1f : 0f;
+                attributes.SetDitherTransparencyEffect(amount);
+                if (translucent) attributes.SetDitherTransparencyEffect(0f);
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("attributes", "SetDitherTransparencyEffect", "1f"),

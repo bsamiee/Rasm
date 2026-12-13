@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import blender from '@rasm/nx-blender';
@@ -24,6 +24,7 @@ vi.mock(import('node:process'), async (actual) => ({
 const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
 const SETTINGS = { outputPath: '.artifacts/blender/{projectName}', testSupport: 'tests/support/python/blender_host', artifactsPath: '.artifacts/blender', suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } } };
 const BENCH_VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', ru_maxrss_bytes: 1_048_576, phys_footprint_bytes: 2_097_152, instructions: 500_000, pcore_ratio: 0.99 };
+const PEAK_BYTES = 134_742_016;
 
 const MANIFEST = (id: string, version: string, extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 
@@ -53,7 +54,7 @@ const setupSuite = async (workspace: Workspace) => {
     await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
 };
 
-const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio, peakBytes = 134742016) =>
+const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio, peakBytes = PEAK_BYTES) =>
     [
         'xml=""; artifacts=""; bench=""; mode=""; gpu=""; cycles="0"; disabled="0"',
         'args="$*"',
@@ -266,8 +267,13 @@ describe('@rasm/nx-blender:test-host', () => {
         const mockPath = join(workspace.root, '.bin');
         const task = { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' };
         const baselineFile = Suite.resolvePath({
-            directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'blender', suite: task.project,
-            platform: 'darwin', arch: 'arm64', gpu: 'metal', cpuCores: availableParallelism(),
+            directory: join(workspace.root, 'tests/benchmarks/baselines'),
+            ecosystem: 'blender',
+            suite: task.project,
+            platform: 'darwin',
+            arch: 'arm64',
+            gpu: 'metal',
+            cpuCores: availableParallelism(),
             toolchain: `${BENCH_VERDICT.blender_version}-${BENCH_VERDICT.blender_build_hash}`,
         });
         Workspace.prependPath(mockPath, { uv: benchUvScript(fast, dump) });
@@ -288,17 +294,15 @@ describe('@rasm/nx-blender:test-host', () => {
         await expect(workspace.execute(testHost, task)).rejects.toSatisfy(refused(/P-core residency below 98%/u));
 
         const committed = readFileSync(baselineFile, 'utf-8');
-        Workspace.prependPath(mockPath, { uv: benchUvScript(fast, undefined, BENCH_VERDICT.pcore_ratio, 2 * 134742016) });
+        Workspace.prependPath(mockPath, { uv: benchUvScript(fast, undefined, BENCH_VERDICT.pcore_ratio, 2 * PEAK_BYTES) });
 
         await expect(workspace.execute(testHost, task)).rejects.toSatisfy(refused(/cycles_peak_bytes.*median-regression/u));
         await expect(workspace.execute(testHost, task, { updateBaseline: true })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/u));
         await expect(workspace.execute(testHost, { ...task, configuration: 'smoke' })).resolves.toStrictEqual({ success: true });
 
-        expect({ invoked: [mode, gpu, cycles, disabled], args, ledger: readFileSync(ledger, 'utf-8'), held: readFileSync(baselineFile, 'utf-8') }).toStrictEqual({
-            invoked: ['bench', 'metal', '1', '0'],
-            args: expect.stringMatching(/--package rasm-bench-darkroom.*-o python_files=bench_\*\.py.*--benchmark-json/u),
-            ledger: expect.stringContaining('revert\tmedian-regression'),
-            held: committed,
-        });
+        expect([mode, gpu, cycles, disabled]).toStrictEqual(['bench', 'metal', '1', '0']);
+        expect(args).toMatch(/--package rasm-bench-darkroom.*-o python_files=bench_\*\.py.*--benchmark-json/u);
+        expect(readFileSync(ledger, 'utf-8')).toContain('revert\tmedian-regression');
+        expect(readFileSync(baselineFile, 'utf-8')).toBe(committed);
     });
 });

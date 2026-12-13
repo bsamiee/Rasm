@@ -67,17 +67,8 @@ public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnal
             };
         }
         """,
-        [
-            Diagnostic().WithLocation(0).WithMessage("`}` closes a multi-line list, add the trailing comma of its last element"),
-            Diagnostic().WithLocation(1),
-            Diagnostic().WithLocation(2),
-            Diagnostic().WithLocation(3),
-            Diagnostic().WithLocation(4),
-            Diagnostic().WithLocation(5).WithMessage("`]` closes a multi-line list, add the trailing comma of its last element"),
-            Diagnostic().WithLocation(6),
-            Diagnostic().WithLocation(7),
-            Diagnostic().WithLocation(8),
-        ],
+        [.. Enumerable.Range(0, 9).Select(static index =>
+            Diagnostic().WithLocation(index).WithArguments(index is 5 ? "]" : "}", "multi-line", "add"))],
         """
         using System.Collections.Generic;
 
@@ -158,17 +149,8 @@ public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnal
             internal static bool Pattern(Entry entry) => entry is { A: 1, B: 2{|#8:,|} };
         }
         """,
-        [
-            Diagnostic().WithLocation(0).WithMessage("`}` closes a single-line list, drop the trailing comma of its last element"),
-            Diagnostic().WithLocation(1),
-            Diagnostic().WithLocation(2),
-            Diagnostic().WithLocation(3),
-            Diagnostic().WithLocation(4),
-            Diagnostic().WithLocation(5).WithMessage("`]` closes a single-line list, drop the trailing comma of its last element"),
-            Diagnostic().WithLocation(6),
-            Diagnostic().WithLocation(7),
-            Diagnostic().WithLocation(8),
-        ],
+        [.. Enumerable.Range(0, 9).Select(static index =>
+            Diagnostic().WithLocation(index).WithArguments(index is 5 ? "]" : "}", "single-line", "drop"))],
         """
         using System.Collections.Generic;
 

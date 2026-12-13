@@ -55,10 +55,7 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
             Responder.MouseSingleClickHook += Inside(target.MouseSingleClick);
             Responder.MouseDoubleClickHook += Inside(target.MouseDoubleClick);
             Responder.MouseWheelHook += Inside(target.MouseWheel);
-            Responder.MouseOverHook += args => {
-                if (ContentBox.Contains(args.ContentLocation))
-                    target.MouseOver(args);
-            };
+            Responder.MouseOverHook += args => Conversions.Present(ContentBox.Contains(args.ContentLocation), args).Iter(target.MouseOver);
             Responder.MouseDragHook += target.MouseDrag;
             Responder.MouseUpHook += target.MouseUp;
             Responder.MouseLeaveHook += target.MouseLeave;

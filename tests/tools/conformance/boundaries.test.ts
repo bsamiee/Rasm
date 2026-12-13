@@ -17,6 +17,7 @@ const LAYERS = {
 const loaded = await resolveRule({ rule: './tools/conformance/boundaries/rule.ts', options: LAYERS });
 assert(loaded.data !== null, String(loaded.error));
 const { ruleModule } = loaded.data;
+const layered = reported(ruleModule, LAYERS);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,10 +28,7 @@ describe('boundaries', () => {
             { sourceProject: 'edge', message: 'A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs" (found "app")' },
             { sourceProject: 'other', file: 'products/apps/other/index.ts', message: 'A project tagged with "scope:products/apps/other" can only depend on projects with tags: "layer:libs", "layer:products/shared", "scope:products/apps/other" (found "app")' },
         ];
-        const violations = await reported(
-            ruleModule,
-            LAYERS,
-        )({
+        const violations = await layered({
             projects: {
                 core: { root: 'libs/typescript/core', projectFiles: ['index.ts'], depsItCreates: ['shared', 'app'] },
                 shared: { root: 'libs/rust/shared', projectFiles: ['lib.rs'] },
@@ -47,8 +45,7 @@ describe('boundaries', () => {
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(new Set(violations)).toStrictEqual(new Set(expected));
     });
 
     it('preserves real tags to reject npm:public depending on npm:private while stripping spoofed layer:* and scope:* tags', async () => {
@@ -74,8 +71,7 @@ describe('boundaries', () => {
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(new Set(violations)).toStrictEqual(new Set(expected));
     });
 
     it('detects circular dependencies in unconstrained projects while allowing test suites to import apps under test', async () => {
@@ -84,10 +80,7 @@ describe('boundaries', () => {
             { sourceProject: 'test-b', file: 'tests/b/suite.test.ts', message: 'Circular dependency detected: test-a <-> test-b' },
         ];
 
-        const violations = await reported(
-            ruleModule,
-            LAYERS,
-        )({
+        const violations = await layered({
             projects: {
                 app: { root: 'products/apps/web', type: 'app', projectFiles: ['main.ts'] },
                 'test-app': { root: 'tests/products/apps/web', projectFiles: ['app.test.ts'], depsItCreates: ['app'] },
@@ -96,42 +89,41 @@ describe('boundaries', () => {
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(new Set(violations)).toStrictEqual(new Set(expected));
     });
 
-    it('enforces nested sub-layer notDependsOn rules without blocking sibling layers or emitting duplicate violations', async () => {
+    it('enforces a nested layer deny rule and allows a sibling with the same prefix', async () => {
         const expected = [
             {
-                sourceProject: 'window-hud',
-                file: 'libs/swift/ui/WindowHUD/Hud.swift',
-                message: 'A project tagged with "layer:libs/swift/ui" cannot depend on any projects with tags: "layer:libs/swift/macos/PrivateSPI" (found "private-spi")',
+                sourceProject: 'panel',
+                file: 'libs/client/ui/panel.ts',
+                message: 'A project tagged with "layer:libs/client/ui" cannot depend on any projects with tags: "layer:libs/host/driver" (found "driver")',
             },
             {
-                sourceProject: 'window-hud',
-                file: 'libs/swift/ui/WindowHUD/Hud.swift',
-                message: 'A project tagged with "layer:libs/swift/ui" can only depend on projects with tags: "layer:libs", "layer:libs/swift/ui", "layer:libs/swift/macos/PrivateSPI" (found "app")',
+                sourceProject: 'panel',
+                file: 'libs/client/ui/panel.ts',
+                message: 'A project tagged with "layer:libs/client/ui" can only depend on projects with tags: "layer:libs", "layer:libs/client/ui", "layer:libs/host/driver-bridge", "layer:libs/host/driver" (found "app")',
             },
         ];
 
         const violations = await reported(ruleModule, {
             layers: {
                 libs: { dependsOn: ['libs'] },
-                'libs/swift/ui': { dependsOn: ['libs'], notDependsOn: ['libs/swift/macos/PrivateSPI'] },
+                'libs/client/ui': { dependsOn: ['libs'], notDependsOn: ['libs/host/driver'] },
+                'libs/host/driver-bridge': { dependsOn: ['libs'] },
                 products: { dependsOn: ['libs'], scoped: true },
             },
         })({
             projects: {
-                graphics: { root: 'libs/swift/graphics/Graphics', projectFiles: ['Graphics.swift'] },
-                'private-spi': { root: 'libs/swift/macos/PrivateSPI', projectFiles: ['Spi.swift'] },
-                core: { root: 'libs/swift/core/Core', projectFiles: ['Core.swift'], depsItCreates: ['private-spi', 'window-hud'] },
-                'window-hud': { root: 'libs/swift/ui/WindowHUD', projectFiles: ['Hud.swift'], depsItCreates: ['graphics', 'private-spi', 'app'] },
-                app: { root: 'products/apps/relay', projectFiles: ['Main.swift'], depsItCreates: ['graphics'] },
+                driver: { root: 'libs/host/driver/native', projectFiles: ['driver.ts'] },
+                bridge: { root: 'libs/host/driver-bridge', projectFiles: ['bridge.ts'] },
+                core: { root: 'libs/core', projectFiles: ['core.ts'], depsItCreates: ['driver', 'panel'] },
+                panel: { root: 'libs/client/ui', projectFiles: ['panel.ts'], depsItCreates: ['bridge', 'driver', 'app'] },
+                app: { root: 'products/apps/example', projectFiles: ['main.ts'], depsItCreates: ['bridge'] },
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(new Set(violations)).toStrictEqual(new Set(expected));
     });
 
     it('passes through depConstraints with sourceTag and allSourceTags and enforces empty dependsOn leaf layers', async () => {
@@ -161,8 +153,7 @@ describe('boundaries', () => {
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(new Set(violations)).toStrictEqual(new Set(expected));
     });
 
     it('allows app dependencies only from layers opting in with allowApps when the target layer is permitted, while still blocking denied layers, non-opted layers, and cycles', async () => {
@@ -219,7 +210,6 @@ describe('boundaries', () => {
             },
         });
 
-        expect(violations).toStrictEqual(expect.arrayContaining(expected));
-        expect(violations).toHaveLength(expected.length);
+        expect(new Set(violations)).toStrictEqual(new Set(expected));
     });
 });

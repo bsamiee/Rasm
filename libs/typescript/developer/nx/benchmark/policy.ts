@@ -42,8 +42,11 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
     };
 
     required(suite: Suite, mode: 'stored' | 'paired'): number {
-        const count = Number.sumAll(suite.forGate(mode).benchmarks.flatMap(({ metrics }) => Record.values(metrics).map((series) => (mode === 'stored' ? globalThis.Number(statisticalCount(series)) : 1 + globalThis.Number(this.tailRatio > 0 && series.samples.length >= TAIL_SAMPLES)))));
-        return mode === 'stored' ? Policy.roundsFor(count, this.alpha) : Policy.pairsFor(count, this.alpha);
+        const series = suite.forGate(mode).benchmarks.flatMap(({ metrics }) => Record.values(metrics));
+        const countRounds = series.filter(statisticalCount).map(({ rounds }) => rounds?.length ?? 1);
+        return mode === 'stored'
+            ? Array.match(countRounds, { onEmpty: () => 0, onNonEmpty: (held) => Math.ceil(Policy.roundsFor(held.length, this.alpha) / Array.min(held, Number.Order)) })
+            : Policy.pairsFor(Number.sumAll(series.map(({ samples }) => 1 + globalThis.Number(this.tailRatio > 0 && samples.length >= TAIL_SAMPLES))), this.alpha);
     }
 
     // --- [FORMATTING]
@@ -67,8 +70,8 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
         const { baseline, candidate, baseRounds, candRounds } = pair;
         const groupedBase = baseline.rounds !== undefined;
         const groupedHead = candidate.rounds !== undefined;
-        const oldRounds = groupedBase ? baseRounds : baseRounds[0]?.map((value) => [value]) ?? [];
-        const nextRounds = groupedHead ? candRounds : candRounds[0]?.map((value) => [value]) ?? [];
+        const oldRounds = groupedBase ? baseRounds : (baseRounds[0]?.map((value) => [value]) ?? []);
+        const nextRounds = groupedHead ? candRounds : (candRounds[0]?.map((value) => [value]) ?? []);
         const zipped = Array.zipWith(oldRounds, nextRounds, (base, head) => [Sample.of(base), Sample.of(head)] as const);
         const valid = groupedBase === groupedHead && zipped.length > 0 && oldRounds.length === nextRounds.length;
         const statistics = [
@@ -120,7 +123,22 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             Match.orElse(() => 0),
         );
         const ranks = statistical ? old.compare(next) : undefined;
-        return [{ statistic, baselineMedian, candidateMedian, n: statistical ? Number.min(old.sorted.length, next.sorted.length) : 1, deltaRatio, lower: undefined, upper: undefined, pValue: ranks?.pValue, resolution: statistical ? Sample.roundsFloor(old.sorted.length, next.sorted.length) : 0, tolerance, delta, invalid: false }];
+        return [
+            {
+                statistic,
+                baselineMedian,
+                candidateMedian,
+                n: statistical ? Number.min(old.sorted.length, next.sorted.length) : 1,
+                deltaRatio,
+                lower: undefined,
+                upper: undefined,
+                pValue: ranks?.pValue,
+                resolution: statistical ? Sample.roundsFloor(old.sorted.length, next.sorted.length) : 0,
+                tolerance,
+                delta,
+                invalid: false,
+            },
+        ];
     }
 
     evaluateSuite(baseline: Suite, candidate: Suite, mode: 'stored' | 'paired' = 'stored') {
@@ -132,8 +150,12 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             const qValue = reading.pValue === undefined ? undefined : adjusted[index];
             const changed = (qValue === undefined || qValue < this.alpha) && Math.abs(delta) > tolerance;
             const outcome = Match.value({
-                invalid, underpowered: reading.pValue !== undefined && resolution >= this.alpha / family.length,
-                changed, regressed: delta * POLARITY_SIGN[series.polarity] > 0, invariant: series.budget === 'zero-tolerance', statistic: reading.statistic,
+                invalid,
+                underpowered: reading.pValue !== undefined && resolution >= this.alpha / family.length,
+                changed,
+                regressed: delta * POLARITY_SIGN[series.polarity] > 0,
+                invariant: series.budget === 'zero-tolerance',
+                statistic: reading.statistic,
             }).pipe(
                 Match.when({ invalid: true }, () => ({ status: 'insufficient', reason: 'invalid-observations' }) as const),
                 Match.when({ underpowered: true }, () => ({ status: 'insufficient', reason: 'insufficient-resolution' }) as const),

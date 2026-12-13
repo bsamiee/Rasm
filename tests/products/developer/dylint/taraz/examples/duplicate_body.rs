@@ -260,6 +260,13 @@ fn recorded(log: &mut Vec<u32>, value: u32) {
     log.push(value);
 }
 
+fn platform_recorded(log: &mut Vec<u32>, value: u32) {
+    log.push(value);
+    #[cfg(target_pointer_width = "16")]
+    log.clear();
+    log.push(value);
+}
+
 fn shown<T: Display>(value: &T) -> String { value.to_string() }
 
 fn rendered<T: Display + Debug>(value: &T) -> String { value.to_string() }

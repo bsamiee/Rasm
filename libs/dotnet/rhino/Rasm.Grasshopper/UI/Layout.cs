@@ -141,7 +141,18 @@ public static class Placements {
             Some: offset =>
                 from moved in when(gesture.Value.Exists(held => !ReferenceEquals(held.Document, canvas.Document)), Ended(gesture)).As()
                 from allowed in enabled
-                from nudged in IO.lift(() => Optional(canvas.Document).Filter(_ => allowed && canvas.AllowedActions.AllowDrag).Iter(document => Nudged(canvas, document, offset, gesture, args)))
+                   from nudged in IO.lift(() => (
+                       from document in Optional(canvas.Document)
+                       where allowed && canvas.AllowedActions.AllowDrag
+                       let rows = Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))))
+                       where !rows.IsEmpty
+                       select (document, rows)).Iter(move => {
+                           atomic(() => gesture.Swap(held => Some(new Nudge(move.document,
+                               held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(move.rows.Map(static row => (row.InstanceId, new PivotAction(row))))))));
+                           move.rows.Iter(row => row.Attributes.Pivot += offset);
+                           args.Handled = true;
+                           canvas.Invalidate();
+                       }))
                 select unit,
             None: static () => unitIO))
         from released in Subscriptions.Inline<KeyEventArgs>(h => canvas.KeyUp += h, h => canvas.KeyUp -= h).Attach(args => when(Direction(args.Key).IsSome, Ended(gesture)).As())
@@ -156,18 +167,6 @@ public static class Placements {
             Keys.Down => Some(new SizeF(0f, 1f)),
             _ => None,
         };
-
-    private static Unit Nudged(Canvas canvas, Document document, SizeF offset, Ref<Option<Nudge>> gesture, KeyEventArgs args) {
-        Seq<IDocumentObject> rows = Rows(document, toHashSet(toSeq(document.Objects.SelectedObjects).Bind(item => Movable(document, item))));
-        if (rows.IsEmpty)
-            return unit;
-        atomic(() => gesture.Swap(held => Some(new Nudge(
-            document, held.Map(static nudge => nudge.Started).IfNone(HashMap<Guid, PivotAction>()).TryAddRange(rows.Map(static row => (row.InstanceId, new PivotAction(row))))))));
-        rows.Iter(row => row.Attributes.Pivot += offset);
-        args.Handled = true;
-        canvas.Invalidate();
-        return unit;
-    }
 
     private static IO<Unit> Ended(Ref<Option<Nudge>> gesture)
         => from held in gesture.Exchange(static _ => None)

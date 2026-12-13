@@ -1,5 +1,5 @@
 import { isTokenNode, type TokenNode } from '@csstools/css-parser-algorithms';
-import { isTokenDimension, isTokenNumeric, isTokenPercentage } from '@csstools/css-tokenizer';
+import { isTokenDimension, isTokenNumeric } from '@csstools/css-tokenizer';
 import { Array, Filter, Option, Record } from 'effect';
 import { type AtRule, type Declaration, Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
@@ -8,8 +8,7 @@ import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DEPENDENT_UNIT = /^(?:r?(?:em|ex|cap|ch|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/iu;
-const PERCENTAGE_SYNTAX = /<(?:length-)?percentage>/iu;
+const DEPENDENT_UNIT = /^(?:r?(?:em|ex|cap|ch|ic|lh)|cq(?:[whib]|min|max))$/iu;
 const STYLE_RANGE = /style\(.*[<>]/isu;
 const TRANSITION = /^transition(?:-property)?$/iu;
 
@@ -30,12 +29,12 @@ const requireTypedProperty = LintRule.make({
             ({ name, span }: Parameters<Parameters<typeof Value.reads>[1]['property']>[0]) =>
                 isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, context] as const, span: Value.at(node, span) }];
         return [
-            ...Array.fromIterable(sheet.registry.registered.values()).flatMap(({ name, syntax, initialValue, typed }) =>
+            ...Array.fromIterable(sheet.registry.registered.values()).flatMap(({ name, initialValue, typed }) =>
                 (typed ? Option.toArray(initialValue) : []).flatMap((decl) =>
                     Value.collect<TokenNode>(Value.of(decl), (item) =>
                         Value.match(item, {
                             onFunction: (fn) => ({ recurse: !Value.isCall('var')(fn) }),
-                            onToken: (token) => ((isTokenDimension(token.value) && DEPENDENT_UNIT.test(token.value[4].unit)) || (isTokenPercentage(token.value) && !Option.exists(syntax, (text) => PERCENTAGE_SYNTAX.test(text))) ? { emit: [token] } : {}),
+                            onToken: (token) => (isTokenDimension(token.value) && DEPENDENT_UNIT.test(token.value[4].unit) ? { emit: [token] } : {}),
                             onOther: () => ({}),
                         }),
                     ).map((token) => ({ node: decl, message: 'dependentInitialValue' as const, args: [token.value[1], name] as const, span: Value.at(decl, Value.span(token)) })),

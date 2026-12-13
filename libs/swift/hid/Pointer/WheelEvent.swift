@@ -71,8 +71,17 @@ public struct WheelTiming: Equatable, Sendable {
     // --- [DELIVERY]
 
     package enum Stage {
-        case ignored, preview, impulse, begin, update, release, cancel
-        case momentumBegin, momentumUpdate, momentumEnd, momentumCancel
+        case ignored
+        case preview
+        case impulse
+        case begin
+        case update
+        case release
+        case cancel
+        case momentumBegin
+        case momentumUpdate
+        case momentumEnd
+        case momentumCancel
     }
 
     package var stage: Stage {

@@ -8,13 +8,15 @@ import { NxWorkspace } from '#/workspace';
 const PytestBenchmarkJson = Schema.fromJsonString(
     Schema.Struct({
         version: Schema.optionalKey(Schema.NonEmptyString),
-        machine_info: Schema.optionalKey(Schema.Struct({
-            python_build: Schema.Tuple([Schema.String, Schema.String]),
-            python_compiler: Schema.String,
-            python_implementation: Schema.NonEmptyString,
-            python_implementation_version: Schema.NonEmptyString,
-            cpu: Schema.optionalKey(Schema.Struct({ flags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
-        })),
+        machine_info: Schema.optionalKey(
+            Schema.Struct({
+                python_build: Schema.Tuple([Schema.String, Schema.String]),
+                python_compiler: Schema.String,
+                python_implementation: Schema.NonEmptyString,
+                python_implementation_version: Schema.NonEmptyString,
+                cpu: Schema.optionalKey(Schema.Struct({ flags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
+            }),
+        ),
         benchmarks: Schema.NonEmptyArray(
             Schema.Struct({
                 name: Schema.NonEmptyString,
@@ -37,13 +39,20 @@ const Pytest = {
             subject,
         )(text).pipe(
             Effect.flatMap(({ benchmarks, machine_info, version }) =>
-                NxWorkspace.decode(Suite, subject)({
-                    ecosystem: 'python', suite,
-                    ...(machine_info !== undefined && { host: {
-                        platform, arch,
-                        toolchain: [machine_info.python_implementation, machine_info.python_implementation_version, ...machine_info.python_build, machine_info.python_compiler, ...Array.fromNullishOr(version)].join('-'),
-                        ...(machine_info.cpu?.flags !== undefined && { isaFeatures: machine_info.cpu.flags.toSorted(Order.String).join(' ') }),
-                    } }),
+                NxWorkspace.decode(
+                    Suite,
+                    subject,
+                )({
+                    ecosystem: 'python',
+                    suite,
+                    ...(machine_info !== undefined && {
+                        host: {
+                            platform,
+                            arch,
+                            toolchain: [machine_info.python_implementation, machine_info.python_implementation_version, ...machine_info.python_build, machine_info.python_compiler, ...Array.fromNullishOr(version)].join('-'),
+                            ...(machine_info.cpu?.flags !== undefined && { isaFeatures: machine_info.cpu.flags.toSorted(Order.String).join(' ') }),
+                        },
+                    }),
                     benchmarks: benchmarks.map(({ name, fullname, stats: { data }, extra_info = {} }) => ({
                         name: fullname ?? name,
                         metrics: {

@@ -70,11 +70,13 @@ const bench = executor(
         );
         yield* dryRun || !gated
             ? pytest
-            : gate.measure(() => fs.remove(outFile, { force: true }).pipe(
-                  Effect.andThen(pytest),
-                  Effect.andThen(fs.readFileString(outFile).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))))),
-                  Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
-              ));
+            : gate.measure(() =>
+                  fs.remove(outFile, { force: true }).pipe(
+                      Effect.andThen(pytest),
+                      Effect.andThen(fs.readFileString(outFile).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: outFile }, suiteName, cause))))),
+                      Effect.flatMap((text) => Pytest.decode(text, suiteName, outFile)),
+                  ),
+              );
     },
 );
 

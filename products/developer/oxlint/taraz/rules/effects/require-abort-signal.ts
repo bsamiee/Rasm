@@ -22,33 +22,32 @@ const OPTIONS = new Map([
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const platform = (sourceCode: SourceCode, node: ESTree.Node, name: string): boolean => Scopes.isGlobal(sourceCode, node, name) || (node.type === 'MemberExpression' && Nodes.key(node) === name && (Scopes.isGlobal(sourceCode, node.object, 'globalThis') || Scopes.isGlobal(sourceCode, node.object, 'window')));
-
 const signalField = (sourceCode: SourceCode, expression: ESTree.Node | undefined): ESTree.Node | null | undefined => {
-    const argument = expression === undefined ? undefined : Nodes.unwrap(Scopes.initializer(sourceCode, expression) ?? expression);
-    const staticValue = Scopes.value(sourceCode, argument);
-    const field = argument?.type === 'ObjectExpression' ? argument.properties.findLast((property) => property.type === 'SpreadElement' || Nodes.key(property) === 'signal' || Nodes.key(property) === undefined) : undefined;
-    const value = field?.type === 'Property' && field.kind === 'init' && Nodes.key(field) === 'signal' ? field.value : undefined;
-    const empty = Scopes.value(sourceCode, value);
-    const omitted = argument === undefined || (staticValue !== undefined && (staticValue.value === undefined || staticValue.value === null || typeof staticValue.value === 'string'));
-    return omitted || (argument.type === 'ObjectExpression' && (field === undefined || (empty !== undefined && (empty.value === null || empty.value === undefined)))) ? null : value;
+    const argument = Scopes.value(sourceCode, expression);
+    const signal = Scopes.property(sourceCode, expression, 'signal');
+    const value = Scopes.value(sourceCode, signal);
+    const omitted = expression === undefined || (argument !== undefined && (argument.value == null || typeof argument.value === 'string'));
+    return omitted || (value !== undefined && value.value === undefined) ? null : signal;
 };
 
-const requestSignal = (sourceCode: SourceCode, target: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | null | undefined => {
-    const request = target === undefined ? undefined : Nodes.unwrap(Scopes.initializer(sourceCode, target) ?? target);
-    const isRequest = request?.type === 'NewExpression' && platform(sourceCode, request.callee, 'Request');
-    const field = isRequest ? signalField(sourceCode, request.arguments[1]) : undefined;
-    const binding = request?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, request))?.name : undefined;
-    const namedUrl = binding !== undefined && 'typeAnnotation' in binding && binding.typeAnnotation?.typeAnnotation.type === 'TSStringKeyword';
-    const isUrl = request?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, request)?.value === 'string' || namedUrl || (request?.type === 'NewExpression' && platform(sourceCode, request.callee, 'URL'));
-    const inherited = isUrl ? null : field;
-    return isRequest && field === null && !seen.has(request) ? requestSignal(sourceCode, request.arguments[0], new Set([...seen, request])) : inherited;
+const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | null | undefined => {
+    const request = Scopes.origin(sourceCode, input);
+    const constructor = request?.type === 'NewExpression' ? Scopes.origin(sourceCode, request.callee) : undefined;
+    const reference = request?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, request))?.name : undefined;
+    const namedUrl = reference !== undefined && 'typeAnnotation' in reference && reference.typeAnnotation?.typeAnnotation.type === 'TSStringKeyword';
+    const isUrl = request?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, request)?.value === 'string' || namedUrl || (constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'URL'));
+    const options = request?.type === 'NewExpression' && constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'Request') ? signalField(sourceCode, request.arguments[1]) : undefined;
+    return isUrl ? null : options === null && request?.type === 'NewExpression' && !seen.has(request) ? requestSignal(sourceCode, request.arguments[0], new Set([...seen, request])) : options;
 };
 
 const deadline = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
     const next = Pipes.next(sourceCode, node);
     const callee = Nodes.head(next?.callee);
-    return Members.is(sourceCode, callee, DEADLINES) || (next !== undefined && Members.is(sourceCode, callee, TRANSPARENT) && deadline(sourceCode, next.node));
+    const options = next?.callee.type === 'CallExpression' ? next.callee.arguments[0] : next?.rest[0];
+    const duration = Members.is(sourceCode, callee, { Effect: ['timeoutOrElse'] }) ? Scopes.property(sourceCode, options, 'duration') : options;
+    const value = Scopes.value(sourceCode, duration)?.value;
+    const indefinite = value === Infinity || value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, duration), { Duration: ['infinity'] });
+    return (Members.is(sourceCode, callee, DEADLINES) && !indefinite) || (next !== undefined && Members.is(sourceCode, callee, TRANSPARENT) && deadline(sourceCode, next.node));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -65,9 +64,9 @@ const requireAbortSignal = Rule.make(import.meta.url, {
         Program: (_, { sourceCode }) =>
             Members.uses(sourceCode, { Effect: ['promise', 'tryPromise'] }).flatMap((member) => {
                 const bridge = Nodes.call(member);
-                const [argument] = bridge?.arguments ?? [];
-                const slot = argument === undefined ? undefined : Nodes.unwrap(Scopes.initializer(sourceCode, argument) ?? argument);
-                const body = Nodes.isCallable(slot) ? slot : Nodes.property(slot, 'try');
+                const slot = bridge?.arguments[0];
+                const evaluate = Scopes.origin(sourceCode, slot);
+                const body = Nodes.isCallable(evaluate) ? evaluate : Scopes.origin(sourceCode, Scopes.property(sourceCode, slot, 'try'));
                 const timed = bridge !== undefined && deadline(sourceCode, bridge);
                 const parameter = Nodes.isCallable(body) ? body.params.find((held) => held.type !== 'Identifier' || held.name !== 'this') : undefined;
                 const given = parameter?.type === 'RestElement' ? parameter.argument : parameter;
@@ -78,19 +77,22 @@ const requireAbortSignal = Rule.make(import.meta.url, {
                     : Nodes.all(sourceCode, body.body, { matches: Nodes.is('CallExpression'), enters: (node) => !Nodes.isCallable(node) && !Nodes.isClass(node) })
                           .filter(Nodes.is('CallExpression'))
                           .flatMap((node) => {
-                              const isFetch = platform(sourceCode, node.callee, 'fetch');
-                              const operation = isFetch ? undefined : Scopes.imported(sourceCode, node.callee);
+                              const callee = Scopes.origin(sourceCode, node.callee);
+                              const isFetch = callee !== undefined && Scopes.isGlobal(sourceCode, callee, 'fetch');
+                              const operation = isFetch || callee === undefined ? undefined : Scopes.imported(sourceCode, callee);
                               const nodeOptions = operation === undefined ? undefined : OPTIONS.get(operation.source.replace(/^node:/u, ''))?.get(operation.name);
                               const index = isFetch ? 1 : nodeOptions;
                               const name = isFetch ? 'fetch' : operation?.name;
                               const options = index === undefined ? undefined : signalField(sourceCode, node.arguments[index]);
                               const signal = options === null && isFetch ? requestSignal(sourceCode, node.arguments[0]) : options;
-                              const supplied = signal === null || signal === undefined ? undefined : Nodes.unwrap(Scopes.initializer(sourceCode, signal) ?? signal);
+                              const supplied = Scopes.origin(sourceCode, signal);
                               const forwarded = supplied !== undefined && reads.some(({ identifier }) => Nodes.contains(supplied, identifier));
-                              const missingMessage = timed ? 'timeout' : 'dropped';
-                              const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : missingMessage;
-                              const missing = signal === null || (signal !== undefined && timed && reads.length === 0);
-                              return name !== undefined && (missing || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement')) ? [{ node, messageId, data: { name } }] : [];
+                              const factory = supplied?.type === 'CallExpression' && supplied.callee.type === 'MemberExpression' ? supplied.callee : undefined;
+                              const standalone = factory !== undefined && Nodes.key(factory) === 'timeout' && Scopes.isGlobal(sourceCode, factory.object, 'AbortSignal');
+                              const missing = signal === null || Scopes.value(sourceCode, supplied)?.value === null;
+                              const uncancelled = missing || (signal !== undefined && (reads.length === 0 || standalone));
+                              const messageId = (parameter?.type === 'AssignmentPattern' || parameter?.type === 'RestElement') && forwarded ? 'defaulted' : timed ? 'timeout' : 'dropped';
+                              return name !== undefined && (missing || (timed && uncancelled) || messageId === 'defaulted') && !node.arguments.some(Nodes.is('SpreadElement')) ? [{ node, messageId, data: { name } }] : [];
                           });
             }),
     },

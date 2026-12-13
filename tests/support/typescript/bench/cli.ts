@@ -56,8 +56,7 @@ const BenchCli = {
                             ...ROLES[modes[mode]],
                             forceBaselineReset,
                         });
-                        const benchmarks = yield* measure({ workspace, suite: selected, mode });
-                        yield* Schema.decodeEffect(Suite)({ ecosystem, suite: selected, benchmarks }).pipe(Effect.flatMap(gate.check));
+                        yield* gate.measure(() => Effect.flatMap(measure({ workspace, suite: selected, mode }), (benchmarks) => Schema.decodeEffect(Suite)({ ecosystem, suite: selected, benchmarks })));
                     }),
                     { discard: true },
                 );

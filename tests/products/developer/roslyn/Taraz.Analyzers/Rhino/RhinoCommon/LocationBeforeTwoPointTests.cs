@@ -42,6 +42,13 @@ public sealed class LocationBeforeTwoPointTests : CSharpAnalyzerVerifier<Locatio
                 camera.SetCameraLocation(position, true);
                 return true;
             }
+
+            internal static bool ConditionalPrior(RhinoViewport camera, Point3d position, bool place) {
+                if (place) camera.SetCameraLocation(position, true);
+                bool changed = camera.ChangeToTwoPointPerspectiveProjection(10);
+                if (place && changed) camera.SetCameraLocation(position, true);
+                return changed;
+            }
         }
         """, Diagnostic().WithLocation(0).WithArguments("camera"));
 }

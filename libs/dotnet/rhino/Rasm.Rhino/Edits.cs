@@ -111,7 +111,8 @@ public static class Edits {
 
     public static IO<T> Transformed<T>(T source, Transform xform) where T : GeometryBase
         => Staged(Stage.Geometry<T>(), source, copy =>
-                from shape in xform.SimilarityType is TransformSimilarityType.NotSimilarity ? Retained(copy, Deformable(copy, None)) : IO.pure(copy)
+                from shape in copy is Curve or Surface && xform.SimilarityType is TransformSimilarityType.NotSimilarity
+                    ? Retained(copy, Deformable(copy, None)) : IO.pure(copy)
                 let reversed = xform.Determinant < 0d && shape switch {
                     Brep brep => brep.SolidOrientation is BrepSolidOrientation.Outward,
                     Mesh mesh => mesh.SolidOrientation() > 0,
@@ -120,7 +121,7 @@ public static class Edits {
                 }
                 from moved in Products.Accepted(() => shape.Transform(xform))
                 from oriented in shape switch {
-                    Brep brep when reversed => IO.lift(brep.Flip),
+                    Brep brep when reversed && brep.SolidOrientation is BrepSolidOrientation.Inward => IO.lift(brep.Flip),
                     Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
                     SubD subdivision when reversed => Products.Accepted(subdivision.Flip),
                     _ => IO.pure(unit),

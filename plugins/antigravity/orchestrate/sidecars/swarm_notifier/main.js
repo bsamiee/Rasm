@@ -57,12 +57,8 @@ const pending = new Map();
 const rootWatchers = new Map();
 const guards = new Map();
 
-const inspectBoard = async (boardPath, initial = false) => {
-    const previous = pending.get(boardPath);
-    const done = Promise.withResolvers();
-    pending.set(boardPath, done.promise);
-    try {
-        await previous;
+const inspectBoard = (boardPath, initial = false) => {
+    const inspection = Promise.resolve(pending.get(boardPath)).then(async () => {
         const info = statSync(boardPath, { throwIfNoEntry: false });
         const size = info?.isFile() ? info.size : 0;
         const prior = offsets.get(boardPath);
@@ -115,14 +111,13 @@ const inspectBoard = async (boardPath, initial = false) => {
                     error && error.name !== 'AbortError' && error.code !== 'ABORT_ERR' ? report(`osascript failed${typeof stderr === 'string' && stderr.trim().length > 0 ? ` (${stderr.trim()})` : ''}`)(error) : undefined,
                 );
             });
-    } catch (error) {
-        report(`failed inspecting ${boardPath}`)(error);
-    } finally {
-        done.resolve();
-        if (pending.get(boardPath) === done.promise) {
+    }).catch(report(`failed inspecting ${boardPath}`)).finally(() => {
+        if (pending.get(boardPath) === inspection) {
             pending.delete(boardPath);
         }
-    }
+    });
+    pending.set(boardPath, inspection);
+    return inspection;
 };
 
 const scanRoot = async (root, initial, patterns = boardPatterns) => {
@@ -151,9 +146,7 @@ const refreshRoot = async (root, initial) => {
         const info = statSync(root, { bigint: true, throwIfNoEntry: false });
         const anchor = nearest(dirname(root));
         hold(guards, root, signal.aborted ? null : anchor, () => ({
-            watcher: watch(anchor, { signal }, () => {
-                refreshRoot(root, false);
-            }),
+            watcher: watch(anchor, { signal }, () => refreshRoot(root, false)),
         }));
         return await hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
             const watcher = watch(root, { recursive: true, signal }, async (_event, filename) => {

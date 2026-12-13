@@ -50,7 +50,7 @@ it.effect('restores the earlier target and opened set after the replacement watc
         const { run } = yield* fixture({ client: { watch: ({ instance }) => (instance === replacement ? refused : Effect.succeed(live)) } });
         yield* run(Target.set({ row, instance: live.instance }));
         const { value } = yield* run(Effect.flip(Target.set({ row, instance: replacement })));
-        assert.deepStrictEqual('reason' in value && [value.reason, value.message], [refused.reason, refused.message]);
+        assert.deepStrictEqual(value, refused);
         const current = yield* run(Effect.scoped(Target.current));
         assert.deepStrictEqual([current.value.row.name, current.value.live.instance], ['Sketchbook', live.instance]);
         const restored = yield* run(state);

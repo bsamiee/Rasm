@@ -23,6 +23,7 @@ const PROFILES = {
     trace: HOSTS,
 } as const;
 const FULL_REPORT = '-report-full.json';
+const SAMPLE_MARKER = '-samples-';
 const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -57,10 +58,8 @@ const bench = Object.assign(
         function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, paired, baseRef, noBuild, __unparsed__: words, ...gating }, { root, project: node, projectGraph }) {
             const fs = yield* FileSystem.FileSystem;
             const artifactsDir = resolve(root, outputDir);
-            const ecosystem = benchHost ?? 'dotnet';
-            yield* PROFILES[profile].some((host) => host === ecosystem)
-                ? Effect.void
-                : Effect.fail(NxError.of({ _tag: 'Refused', detail: `${profile} profile runs on ${PROFILES[profile].join(' and ')} benchmarks alone` }, node.name));
+            const { ecosystem, profiles } = runnable(benchHost);
+            yield* profiles[profile] === undefined ? Effect.fail(NxError.of({ _tag: 'Refused', detail: `${profile} profile runs on ${PROFILES[profile].join(' and ')} benchmarks alone` }, node.name)) : Effect.void;
             yield* paired && (profile !== 'default' || words.length > 0) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'Paired timing requires the default profile and complete benchmark coverage' }, node.name)) : Effect.void;
             const suiteName = suite ?? node.name;
             yield* fs.makeDirectory(artifactsDir, { recursive: true });
@@ -70,14 +69,15 @@ const bench = Object.assign(
                 const file = resolve(at, project);
                 return { argv: [file, '--configuration', configuration, '--framework', framework] as const, cwd: dirname(file) };
             };
-            const build = (at: string) => Effect.forEach(
-                noBuild ? [] : frameworks,
-                (framework) => {
-                    const { argv, cwd } = command(at, framework);
-                    return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
-                },
-                { discard: true },
-            );
+            const build = (at: string) =>
+                Effect.forEach(
+                    noBuild ? [] : frameworks,
+                    (framework) => {
+                        const { argv, cwd } = command(at, framework);
+                        return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
+                    },
+                    { discard: true },
+                );
             const round = Effect.fnUntraced(function* (at: string, label: string) {
                 const reports = yield* Effect.forEach(
                     frameworks,
@@ -88,8 +88,8 @@ const bench = Object.assign(
                         const program = ['dotnet', 'run', '--no-build', '--project', ...argv, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
                         const invocation = platform === 'darwin' && profile !== 'smoke' ? (['caffeinate', '-dims', ...program] as const) : program;
                         yield* run(invocation, { cwd, env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
-                        const paths = yield* fs.glob('**/{*-report-full,*-samples-*}.json', { root: folder });
-                        const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf('-samples-')));
+                        const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
+                        const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf(SAMPLE_MARKER)));
                         yield* grouped.size > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Missing', expected: `${folder}/**/*${FULL_REPORT}` }, node.name));
                         const read = (relative: string) => {
                             const file = join(folder, relative);
@@ -124,7 +124,7 @@ const bench = Object.assign(
                 return measured;
             });
             yield* build(root);
-            return yield* paired
+            const prepared = yield* paired
                 ? Effect.gen(function* () {
                       const linked = Reach(
                           Record.keys(projectGraph.nodes),
@@ -141,41 +141,46 @@ const bench = Object.assign(
                       yield* builds.length > 0 && !noBuild
                           ? Effect.gen(function* () {
                                 const config = configuration.toLowerCase();
-                                const owners = new Map(Record.values(projectGraph.nodes).flatMap(({ name, data }) => data.targets?.['configure'] === undefined ? [] : [[data.root, name] as const]));
-                                const configures = yield* Effect.forEach(builds, Effect.fnUntraced(function* ({ name, target: { configurations, defaultConfiguration, options } }) {
-                                    const raw: unknown = { ...options, ...(configurations?.[config] ?? configurations?.[defaultConfiguration ?? '']) };
-                                    const plan = yield* NxWorkspace.decode<typeof NativePlan, unknown>(NativePlan, name)(raw);
-                                    const project = yield* Effect.fromNullishOr(owners.get(plan.tree)).pipe(
-                                        Effect.mapError(() => NxError.of({ _tag: 'Missing', expected: 'Nx configure target for the native dependency tree' }, plan.tree)),
-                                    );
-                                    return plan.presets.map(({ configure }) => targetToTargetString({ project, target: 'configure', configuration: configure }));
-                                }));
+                                const owners = new Map(Record.values(projectGraph.nodes).flatMap(({ name, data }) => (data.targets?.['configure'] === undefined ? [] : [[data.root, name] as const])));
+                                const configures = yield* Effect.forEach(
+                                    builds,
+                                    Effect.fnUntraced(function* ({ name, target: { configurations, defaultConfiguration, options } }) {
+                                        const raw: unknown = { ...options, ...(configurations?.[config] ?? configurations?.[defaultConfiguration ?? '']) };
+                                        const plan = yield* NxWorkspace.decode<typeof NativePlan, unknown>(NativePlan, name)(raw);
+                                        const owner = yield* Effect.fromNullishOr(owners.get(plan.tree)).pipe(Effect.mapError(() => NxError.of({ _tag: 'Missing', expected: 'Nx configure target for the native dependency tree' }, plan.tree)));
+                                        return plan.presets.map(({ configure }) => targetToTargetString({ project: owner, target: 'configure', configuration: configure }));
+                                    }),
+                                );
                                 yield* Effect.forEach(
                                     [...new Set(configures.flat()), targetToTargetString({ project: node.name, target: 'build', configuration: config })],
-                                    (target) => run(['node', join(tree, 'node_modules', 'nx', 'bin', 'nx.js'), 'run', target, '--outputStyle=static'], {
-                                        cwd: tree,
-                                        env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: join(tree, '.cache', 'nx', 'workspace-data'), ARTIFACTS_DIR: join(tree, '.artifacts') },
-                                        ...STDIO,
-                                    }),
+                                    (target) =>
+                                        run(['node', join(tree, 'node_modules', 'nx', 'bin', 'nx.js'), 'run', target, '--outputStyle=static'], {
+                                            cwd: tree,
+                                            env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: join(tree, '.cache', 'nx', 'workspace-data'), ARTIFACTS_DIR: join(tree, '.artifacts') },
+                                            ...STDIO,
+                                        }),
                                     { discard: true },
                                 );
                             })
                           : build(tree);
-                      const pair = (index: number) => {
-                          const base = round(tree, `base-${index + 1}`);
-                          const head = round(root, `head-${index + 1}`);
-                          return Effect.all(index % 2 === 0 ? { base, head } : { head, base });
-                      };
-                      const first = yield* pair(0);
-                      const rest = yield* Effect.forEach(Array.makeBy(gate.required(first.head, 'paired'), (index) => index).slice(1), pair);
-                      const measured = Array.make(first, ...rest);
-                      const [baseline, candidate] = yield* Effect.all([Suite.merge(Array.map(measured, Struct.get('base'))), Suite.merge(Array.map(measured, Struct.get('head')))]);
-                      yield* gate.compare(new Suite({ ...baseline, host: { platform, arch, ...baseline.host, commit: sha } }), candidate);
+                      return { tree, sha };
                   })
-                : Effect.gen(function* () {
-                      const first = yield* round(root, 'head-1');
-                      const rest = yield* Effect.forEach(Array.range(1, profile === 'default' && gating.baselinesDir !== undefined ? gate.required(first, 'stored') : 1).slice(1), (index) => round(root, `head-${index}`));
-                      yield* Suite.merge(Array.make(first, ...rest)).pipe(Effect.flatMap(gate.check));
+                : Effect.undefined;
+            const sample = (index: number) => {
+                const base = prepared === undefined ? Effect.undefined : round(prepared.tree, `base-${index}`);
+                const head = round(root, `head-${index}`);
+                return Effect.all(index % 2 === 1 ? { base, head } : { head, base });
+            };
+            const first = yield* sample(1);
+            const count = paired || (profile === 'default' && gating.baselinesDir !== undefined) ? gate.required(first.head, paired ? 'paired' : 'stored') : 1;
+            const measured = Array.make(first, ...(yield* Effect.forEach(Array.range(1, count).slice(1), sample)));
+            const candidate = yield* Suite.merge(Array.map(measured, Struct.get('head')));
+            const baselineRounds = measured.flatMap(({ base }) => Array.fromNullishOr(base));
+            yield* prepared === undefined
+                ? gate.check(candidate)
+                : Array.match(baselineRounds, {
+                      onEmpty: () => Effect.fail(NxError.of({ _tag: 'Missing', expected: 'paired baseline measurements' }, suiteName)),
+                      onNonEmpty: (rounds) => Suite.merge(rounds).pipe(Effect.flatMap((baseline) => gate.compare(new Suite({ ...baseline, host: { platform, arch, ...baseline.host, commit: prepared.sha } }), candidate))),
                   });
         },
     ),

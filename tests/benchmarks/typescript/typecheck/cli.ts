@@ -35,7 +35,7 @@ runMain(
                 run([execPath, TSC, '-p', join(workspace, config), '--extendedDiagnostics', '--pretty', 'false', '--tsBuildInfoFile', join(scratch, `${index}.tsbuildinfo`), '--outDir', join(scratch, String(index))], { cwd: workspace }).pipe(
                     Effect.map(({ stdout }) => ({
                         name: `${relative('libs/typescript', dirname(config))} ${basename(config, '.json')}`,
-                        metrics: Record.getSomes(Record.map(COUNTS, (pattern) => Option.map(Option.fromNullishOr(pattern.exec(stdout)?.groups?.['count']), (count) => ({ samples: Array.of(Number(count)), unit: 'count', budget: 'instructions' as const })))),
+                        metrics: Record.getSomes(Record.map(COUNTS, (pattern) => Option.map(Option.fromNullishOr(pattern.exec(stdout)?.groups?.['count']), (count) => ({ samples: Array.of(Number(count)), unit: 'count', budget: 'instructions' as const, sampling: 'exact' as const })))),
                     })),
                 ),
             );

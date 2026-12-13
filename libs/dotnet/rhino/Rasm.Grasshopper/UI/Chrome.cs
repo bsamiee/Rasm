@@ -53,20 +53,16 @@ public static class Chrome {
 
     private static void Execute(Command command, FlexControl control) {
         command.CommandParameter = control;
-        if ((command.DelegatedCommand ?? command).CanExecute(control))
-            command.Execute();
+        Conversions.Present((command.DelegatedCommand ?? command).CanExecute(control), command).Iter(static ready => ready.Execute());
     }
 
     private static bool Refreshed(CheckCommand toggle)
         => toggle.Checked = toggle.Tag is Preference<bool> state ? Session.Run(state.Read, toggle.Checked) : toggle.Checked;
 
     private static Unit Updated(Seq<Command> commands, Action<Command, RelayCommand<Canvas>> relayed)
-        => commands.Iter(command => {
-            if (command is CheckCommand toggle)
-                Refreshed(toggle);
-            else if (command.DelegatedCommand is RelayCommand<Canvas> relay)
-                relayed(command, relay);
-        });
+        => commands.Iter(command => Optional(command as CheckCommand).Match(
+            Some: static toggle => Refreshed(toggle),
+            None: () => Optional(command.DelegatedCommand as RelayCommand<Canvas>).Iter(relay => relayed(command, relay))));
 
     // --- [MENUS]
 

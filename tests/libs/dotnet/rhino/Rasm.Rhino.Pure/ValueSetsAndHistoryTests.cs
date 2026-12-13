@@ -105,7 +105,7 @@ public sealed class ValueSetsAndHistoryTests {
 
         ValueHistory coalesced = h1.Committed(a12, t0 + Duration.FromSeconds(4), limits);
         HistoryEntry coalescedEntry = Assert.Single(coalesced.Done);
-        Assert.Equal(a01.Then(a12), coalescedEntry.Diff);
+        Assert.Equal(HashMap((keyA, Change<string>.Mapped("0", "2"))), coalescedEntry.Diff.Changes);
 
         ValueHistory cancelledOut = coalesced.Committed(a20, t0 + Duration.FromSeconds(5), limits);
         Assert.Empty(cancelledOut.Done);
@@ -131,7 +131,7 @@ public sealed class ValueSetsAndHistoryTests {
                 t0 + Duration.FromSeconds(i * 10),
                 limits);
         });
-        Assert.Equal(3, capped.Done.Count);
+        Assert.Equal([t0 + Duration.FromSeconds(50), t0 + Duration.FromSeconds(40), t0 + Duration.FromSeconds(30)], capped.Done.Map(static entry => entry.At).ToArray());
 
         Assert.Equal(Some(new ValueSet(HashMap((keyA, "0")))), splitAtBoundary.Toward(splitAtBoundary.Done[1].Serial));
     }

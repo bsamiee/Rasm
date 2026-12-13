@@ -76,7 +76,8 @@ public static class Measurements {
                        None: () => Products.Each(subject.Placements.Map(xform => Recomputed(source, xform, index))))
                select parts;
 
-        private IO<T> Recomputed(GeometryBase source, Transform xform, int index) => Edits.Transformed(source, xform).Bind(placed => Compute(placed, index));
+        private IO<T> Recomputed(GeometryBase source, Transform xform, int index)
+            => use(Edits.Transformed(source, xform)).Bind(placed => Compute(placed, index)).Bracket();
 
         private static bool Similar(Transform xform) => xform.SimilarityType is not TransformSimilarityType.NotSimilarity;
     }

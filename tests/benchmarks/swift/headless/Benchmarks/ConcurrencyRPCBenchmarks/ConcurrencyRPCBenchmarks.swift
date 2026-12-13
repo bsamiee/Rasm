@@ -68,41 +68,45 @@ private func encodedFaults(_ faults: [RPCError], using encoder: JSONEncoder) thr
 
 let benchmarks: @Sendable () -> Void = {
     Benchmark.defaultConfiguration = Measurement.current.configuration()
+    let load = 1_024
     [1, 4, 16].forEach { subscribers in
-        Benchmark("Broadcast.yield", configuration: .init(tags: ["subscribers": "\(subscribers)", "messages": "1024"])) { benchmark, payloads in
+        Benchmark("Broadcast.yield", configuration: .init(tags: ["subscribers": "\(subscribers)", "messages": "\(load)"])) { benchmark, payloads in
             let broadcast = Broadcast<UInt64>()
-            let streams = (0..<subscribers).map { _ in broadcast.stream() }
-            benchmark.startMeasurement()
-            blackHole(
-                await withTaskGroup { group in
-                    streams.forEach { stream in group.addTask { await stream.reduce(0) { received, _ in received + 1 } } }
-                    payloads.forEach(broadcast.yield)
-                    broadcast.finish()
-                    return await group.reduce(0, +)
-                })
+            let streams = (0..<subscribers).map { _ in broadcast.stream(bufferingPolicy: .bufferingOldest(payloads.count)) }
+            let received = await withTaskGroup { group in
+                streams.forEach { stream in group.addTask { await stream.reduce(0) { received, _ in received + 1 } } }
+                benchmark.startMeasurement()
+                payloads.forEach(broadcast.yield)
+                broadcast.finish()
+                return await group.reduce(0, +)
+            }
+            benchmark.stopMeasurement()
+            received == subscribers * payloads.count ? blackHole(received) : benchmark.error("Broadcast did not deliver every payload to every subscriber")
         } setup: {
-            (0..<UInt64(1_024)).map { index in index &* 0x9E37_79B9_7F4A_7C15 }
+            (0..<UInt64(load)).map { index in index &* 0x9E37_79B9_7F4A_7C15 }
         }
     }
     [64, 4_096].forEach { chunkBytes in
-        Benchmark("JSONLines.chunks", configuration: .init(tags: ["frames": "1024", "chunkBytes": "\(chunkBytes)"])) { benchmark, chunks in
+        Benchmark("JSONLines.chunks", configuration: .init(tags: ["frames": "\(load)", "chunkBytes": "\(chunkBytes)"])) { benchmark, chunks in
             let (source, feed) = AsyncStream<Data>.makeStream()
             chunks.forEach { chunk in feed.yield(chunk) }
             feed.finish()
             benchmark.startMeasurement()
-            blackHole(try await JSONLines.chunks(source, maxBytes: 16_384).reduce(0) { framed, _ in framed + 1 })
+            let frames = try await JSONLines.chunks(source, maxBytes: 16_384).reduce(0) { framed, _ in framed + 1 }
+            benchmark.stopMeasurement()
+            frames == load ? blackHole(frames) : benchmark.error("JSONLines did not frame every message across chunk boundaries")
         } setup: {
-            try transportChunks(frames: 1_024, chunkBytes: chunkBytes)
+            try transportChunks(frames: load, chunkBytes: chunkBytes)
         }
     }
-    Benchmark("RPCError.encode", configuration: .init(tags: ["faults": "1024"])) { _, fixture in
+    Benchmark("RPCError.encode", configuration: .init(tags: ["faults": "\(load)"])) { _, fixture in
         blackHole(try encodedFaults(fixture.faults, using: fixture.encoder))
     } setup: {
-        (faults: faults(1_024), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
+        (faults: faults(load), encoder: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]))
     }
-    Benchmark("RPCError.reason", configuration: .init(tags: ["failures": "1024"])) { _, input in
+    Benchmark("RPCError.reason", configuration: .init(tags: ["failures": "\(load)"])) { _, input in
         blackHole(input.map(RPCError.reason(classifying:)))
     } setup: {
-        failures(1_024)
+        failures(load)
     }
 }

@@ -99,7 +99,7 @@ internal sealed class RhinoReceivers(ControlFlow flow, ImmutableArray<ISymbol> c
                 (IFieldReferenceOperation { Field.IsReadOnly: true } a, IFieldReferenceOperation b) when Same(a.Field, b.Field)
                     => (a.Instance, b.Instance) switch {
                         (null, null) => true,
-                        ({ } receiver, { } other) => Matches(left.With(receiver), right.With(other), token),
+                        ( { } receiver, { } other) => Matches(left.With(receiver), right.With(other), token),
                         _ => false,
                     },
                 (IPropertyReferenceOperation { Instance: { } receiver } a, IPropertyReferenceOperation { Instance: { } other } b)
@@ -302,24 +302,23 @@ public sealed class LocationBeforeTwoPointAnalyzer() : RuleAnalyzer(Descriptors.
         ImmutableArray<IMethodSymbol> locations = [.. viewports.SelectMany(static viewport => Members(viewport, "SetCameraLocation", "SetCameraLocations"))];
         ControlFlow flow = ControlFlow.For(compilation);
         RhinoReceivers receivers = new(flow, []);
-        bool Lost(IInvocationOperation projection, CancellationToken token) {
-            bool Locates(ControlFlow.Value value, ControlFlow.Value camera)
-                => value.Operation is IInvocationOperation { Instance: { } aimed } call && Among(call.TargetMethod, locations)
-                    && receivers.Matches(camera, value.With(aimed), token);
-            bool Permitted(ControlFlow.Value condition, bool taken, ControlFlow.Value projected)
-                => condition.Operation is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated
-                    ? Permitted(condition.With(negated.Operand), !taken, projected)
-                    : taken || flow.Origins(condition, token) is not { IsEmpty: false } definitions || definitions.Any(definition => !definition.Originates(projected, token));
-            return flow.Positions(projection, token).Any(position =>
+        bool Locates(ControlFlow.Value value, ControlFlow.Value camera, CancellationToken token)
+            => value.Operation is IInvocationOperation { Instance: { } aimed } call && Among(call.TargetMethod, locations)
+                && receivers.Matches(camera, value.With(aimed), token);
+        bool Permitted(ControlFlow.Value condition, bool taken, ControlFlow.Value projected, CancellationToken token)
+            => condition.Operation is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated
+                ? Permitted(condition.With(negated.Operand), !taken, projected, token)
+                : taken || flow.Origins(condition, token) is not { IsEmpty: false } definitions || definitions.Any(definition => !definition.Originates(projected, token));
+        bool Lost(IInvocationOperation projection, CancellationToken token)
+            => flow.Positions(projection, token).Any(position =>
                 position.Value is { Operation: IInvocationOperation { Instance: { } camera }, Context: { } point }
                 && point.Scope.Reaches([(point.State, position.Before)], (state, before) => {
                     bool located = point.Scope.Events[point.Scope.States[state].Block].Take(before)
-                        .Any(value => Locates(new ControlFlow.Value(value, (point.Scope, state)), position.Value.With(camera)));
-                    return (located, located);
-                }, token).Any()
-                && point.Scope.Escapes(point.State, position.Before + 1, value => Locates(value, position.Value.With(camera)),
-                    (condition, taken) => Permitted(condition, taken, position.Value), token));
-        }
+                        .Any(value => Locates(new ControlFlow.Value(value, (point.Scope, state)), position.Value.With(camera), token));
+                    return (located || !point.Scope.Predecessors.Contains(state), located);
+                }, token).ToImmutableArray() is { IsEmpty: false } history && history.All(static located => located)
+                && point.Scope.Escapes(point.State, position.Before + 1, value => Locates(value, position.Value.With(camera), token),
+                    (condition, taken) => Permitted(condition, taken, position.Value, token), token));
 
         return viewports.SelectMany(static viewport => Members(viewport, "ChangeToTwoPointPerspectiveProjection")).ToImmutableArray() is { IsEmpty: false } projections
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
@@ -371,15 +370,12 @@ public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.U
         ImmutableArray<IMethodSymbol> snapshots = Members(host.DisplayPipelineAttributes, "GetColorFadeEffect", "GetDitherTransparencyEffect", "GetDiagonalHatchEffect");
         static IOperation? Amount(IInvocationOperation call)
             => call.Arguments.FirstOrDefault(argument => Same(argument.Parameter, call.TargetMethod.Parameters.FirstOrDefault(static parameter => parameter.Type.SpecialType is SpecialType.System_Single)))?.Value;
-        bool Active(ControlFlow.Value value, CancellationToken token)
-            => flow.Origins(value, token).Any(static origin => origin.Operation.ConstantValue is { HasValue: true, Value: float and > 0f });
-        bool Clear(ControlFlow.Value value, CancellationToken token)
+        bool AmountIs(ControlFlow.Value value, Func<float, bool> accepted, CancellationToken token)
             => flow.Origins(value, token) is { IsEmpty: false } origins
-                && origins.All(static origin => origin.Operation.ConstantValue is { HasValue: true, Value: float and <= 0f });
-        bool Leaks(IInvocationOperation call, CancellationToken token) {
-            IMethodSymbol? getter = snapshots.FirstOrDefault(known => known.Name.AsSpan(3).SequenceEqual(call.TargetMethod.Name.AsSpan(3)));
-            bool Saved(ControlFlow.Value reset, IInvocationOperation write, ControlFlow.Value receiver, (ControlFlow.Scope Scope, int State) point, int before)
-                => (from argument in write.Arguments
+                && origins.All(origin => origin.Operation.ConstantValue is { HasValue: true, Value: float amount } && accepted(amount));
+        bool Saved(ControlFlow.Value reset, IInvocationOperation write, ControlFlow.Value receiver, (ControlFlow.Scope Scope, int State) point, int before, CancellationToken token)
+            => snapshots.FirstOrDefault(known => known.Name.AsSpan(3).SequenceEqual(write.TargetMethod.Name.AsSpan(3))) is { } getter
+                && (from argument in write.Arguments
                     from origin in flow.Origins(reset.With(argument.Value), token).DefaultIfEmpty(reset)
                     select origin.Operation switch {
                         IInvocationOperation reading when Same(reading.TargetMethod, getter) => origin,
@@ -392,15 +388,16 @@ public sealed class UnclearedObjectEffectAnalyzer() : RuleAnalyzer(Descriptors.U
                         bool captured = state == at.State && point.Scope.Events[point.Scope.States[state].Block].Take(preceding).Contains(read);
                         return (captured || !point.Scope.Predecessors.Contains(state), captured);
                     }, token).All(static captured => captured);
-            return flow.Positions(call, token).Any(position =>
+        bool Leaks(IInvocationOperation call, CancellationToken token)
+            => flow.Positions(call, token).Any(position =>
                 position.Value is { Operation: IInvocationOperation { Instance: { } receiver } enable, Context: { } point }
                 && flow.Origins(position.Value.With(receiver), token) is [var source] && Among(Target(source.Operation), attributes)
-                && Amount(enable) is { } amount && Active(position.Value.With(amount), token)
+                && Amount(enable) is { } amount && AmountIs(position.Value.With(amount), static value => value > 0f, token)
                 && point.Scope.Escapes(point.State, position.Before + 1, reset => reset.Operation is IInvocationOperation { Instance: { } other } write
                     && Same(write.TargetMethod, call.TargetMethod) && Amount(write) is { } cleared
                     && receivers.Matches(position.Value.With(receiver), reset.With(other), token)
-                    && (Clear(reset.With(cleared), token) || Saved(reset, write, position.Value.With(receiver), point, position.Before)), static (_, _) => true, token));
-        }
+                    && (AmountIs(reset.With(cleared), static value => value <= 0f, token) || Saved(reset, write, position.Value.With(receiver), point, position.Before, token)),
+                    static (_, _) => true, token));
 
         bool Drawing(IInvocationOperation call, ISymbol owner)
             => (Ancestor<IOperation>(call, static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
@@ -432,8 +429,10 @@ public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.Fo
         bool Different(ControlFlow.Value condition, bool holds, ControlFlow.Value a, ControlFlow.Value b, CancellationToken token)
             => flow.Origins(condition, token) is { IsEmpty: false } origins && origins.All(origin => origin.Operation switch {
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated => Different(origin.With(negated.Operand), !holds, a, b, token),
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: IPropertyReferenceOperation { Instance: { } first } left,
-                    RightOperand: IPropertyReferenceOperation { Instance: { } second } right } comparison
+                IBinaryOperation {
+                    OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: IPropertyReferenceOperation { Instance: { } first } left,
+                    RightOperand: IPropertyReferenceOperation { Instance: { } second } right
+                } comparison
                     when (comparison.OperatorKind is BinaryOperatorKind.NotEquals) == holds && Among(left.Property, serials) && Among(right.Property, serials)
                     => (receivers.Matches(a, origin.With(first), token) && receivers.Matches(b, origin.With(second), token))
                         || (receivers.Matches(a, origin.With(second), token) && receivers.Matches(b, origin.With(first), token)),
@@ -496,15 +495,14 @@ public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.UnsetSent
         ImmutableArray<ISymbol> sectionIndices = Declared(compilation, "P:Rhino.DocObjects.SectionStyle.HatchIndex", "P:Rhino.DocObjects.SectionStyle.BoundaryLinetypeIndex");
         ImmutableArray<ISymbol> progress = Declared(compilation, "M:Rhino.UI.StatusBar.UpdateProgressMeter(System.UInt32,System.String,System.Int32,System.Boolean)");
         ImmutableArray<IMethodSymbol> defaults = Members(LanguageExtTypes.For(compilation).Option, "IfNone");
-        bool Encoded(IMemberReferenceOperation sentinel, ISymbol owner) {
-            IOperation supplied = Chain<IOperation>(sentinel, value => Consumer(value) switch {
+        bool Encoded(IMemberReferenceOperation sentinel, ISymbol owner)
+            => Chain<IOperation>(sentinel, value => Consumer(value) switch {
                 IConditionalOperation { Type: not null } conditional => conditional,
                 ICoalesceOperation coalesce => coalesce,
                 ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choices } => choices,
                 IArgumentOperation { Parent: IInvocationOperation call } when Among(call.TargetMethod, defaults) => call,
                 _ => null,
-            }).Last();
-            return (supplied, Consumer(supplied)) switch {
+            }).Last() is var supplied && (supplied, Consumer(supplied)) switch {
                 (IInvocationOperation { Instance: IParameterReferenceOperation receiver }, IReturnOperation) when Among(Target(supplied), defaults)
                     && owner is IMethodSymbol { Parameters: [var input], ReturnType: var output } =>
                         Same(receiver.Parameter, input) && Same(output, sentinel.Type),
@@ -515,7 +513,6 @@ public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.UnsetSent
                     Among(Target(Stripped(comparison.LeftOperand)), sectionIndices) || Among(Target(Stripped(comparison.RightOperand)), sectionIndices),
                 _ => false,
             };
-        }
 
         bool Equality(ISymbol member) => Among(member, equalities);
         return host.Geometry is { ContainingAssembly: var rhino } ? [new Rule.Operations<IMemberReferenceOperation>([OperationKind.FieldReference, OperationKind.PropertyReference], (reference, analysis) =>

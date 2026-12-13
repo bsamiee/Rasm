@@ -186,9 +186,8 @@ Host prerequisites:
 
 Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/`, run locally with caching and parallelism disabled, and `nx show projects --withTarget=bench` lists them.
 
-Runs compare with the committed baseline of their platform and architecture, failing on a regression or a missing benchmark:
-- First runs on a platform and architecture without a baseline record one
-- `-c update` records a new baseline and refuses one looser than `HEAD` without `--forceBaselineReset`
+Gated counts compare with the committed baseline for their host and toolchain. Timing uses paired builds.
+- `-c update` records a count baseline and refuses one looser than `HEAD` without `--forceBaselineReset`
 - `-c smoke` runs each benchmark once without a baseline and takes runner flags after `--`, which compared runs refuse as partial
 
 ## [07]-[DELIVERY]

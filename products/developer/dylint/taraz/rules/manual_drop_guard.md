@@ -1,10 +1,10 @@
 # [MANUAL_DROP_GUARD]
 
-Reports one-field structs with a `Drop` impl that calls the generic closure they hold.
+Reports private one-field guards whose destructor only calls the closure they own.
 
 ## [01]-[REASON]
 
-One-field structs calling the closure they hold from `Drop` restate `core::mem::DropGuard`.
+`core::mem::DropGuard` runs its closure on drop and destroys captured values. A `ManuallyDrop` callback keeps its captures alive unless the destructor takes or drops them.
 
 ## [02]-[REWRITE]
 

@@ -1,7 +1,7 @@
-import { type ComponentValue, type FunctionNode, isFunctionNode, isSimpleBlockNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
+import { type ComponentValue, isFunctionNode, isSimpleBlockNode, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
-import { type MediaFeature } from '@csstools/media-query-list-parser';
-import { Array, Match, Number, Option, Result } from 'effect';
+import type { MediaFeature } from '@csstools/media-query-list-parser';
+import { Array, Number, Option, Result } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -51,61 +51,46 @@ const noUnknownReferences = LintRule.make({
 
         const media = (node: AtRule | Declaration, feature: MediaFeature): readonly Finding[] => {
             const name = feature.getName();
-            const [, , start, end] = feature.getNameToken();
+            const token = feature.getNameToken();
             return name.startsWith('--') && !resolved.customMedia.has(name) && !options.ignoreCustomMedia(name)
-                ? [{ node, message: 'customMedia', args: [name], span: Value.at(node, { start, end: end + 1 }) }]
+                ? [{ node, message: 'customMedia', args: [name], span: Value.at(node, { start: token[2], end: token[3] + 1 }) }]
                 : [];
-        };
-        const call = (value: Value, fn: FunctionNode): readonly Finding[] => {
-            const name = fn.getName();
-            const { node } = value;
-            const span = value.at(Value.span(fn));
-            const definitions = resolved.functions.get(name);
-            return Match.value({ definitions, args: definitions === undefined ? false : parseDashedFunctionArguments(fn.value) }).pipe(
-                Match.withReturnType<readonly Finding[]>(),
-                Match.when({ definitions: undefined }, () => [{ node, message: 'function', args: [name], span }]),
-                Match.when({ args: false }, () => [{ node, message: 'functionArguments', args: [name], span }]),
-                Match.orElse(({ definitions, args }) => {
-                    const ranges = definitions.map(({ parameters }) => ({ parameters, minimum: parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: parameters.length }));
-                    return Array.match(ranges.filter((range) => Number.between(args.length, range)), {
-                        onEmpty: () => [{
-                            node,
-                            message: 'functionArity',
-                            args: [name, args.length, Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? String(minimum) : `${minimum}..${maximum}`))).join(' or ')],
-                            span,
-                        }],
-                        onNonEmpty: ([first, ...others]): readonly Finding[] => {
-                            const mismatched = ({ parameters }: typeof first) => Array.zip(args, parameters).flatMap(([argument, parameter]) => {
-                                const syntax = parameter.getParameterType();
-                                return mismatch(syntax, argument) ? [{ argument, parameter, syntax }] : [];
-                            });
-                            const invalid = mismatched(first);
-                            return Array.match(others, {
-                                onEmpty: () => invalid.map(({ argument, parameter, syntax }) => ({
-                                    node,
-                                    message: 'functionArgumentType',
-                                    args: [name, parameter.getName(), syntax],
-                                    span: Value.at(node, Value.span(argument)),
-                                })),
-                                onNonEmpty: () => invalid.length === 0 || others.some((range) => mismatched(range).length === 0) ? [] : [{ node, message: 'functionSignature', args: [name], span }],
-                            });
-                        },
-                    });
-                }),
-            );
         };
         const references = (value: Value, kind: 'var' | 'style', locals?: ReadonlySet<string>, nodes = value.nodes): readonly Finding[] =>
             Value.reads<Finding>(nodes, {
                 kind,
                 property: ({ name, span }) =>
-                    resolved.customProperties.has(name) || options.ignoreCustomProperties(name) || locals?.has(name)
+                    resolved.customProperties.has(name) || options.ignoreCustomProperties(name) || locals?.has(name) === true
                         ? []
                         : [{ node: value.node, message: 'customProperty', args: [name], span: value.at(span) }],
-                call: (fn) => Match.value(fn.getName()).pipe(
-                    Match.when((name) => name.startsWith('--') && !options.ignoreFunctions(name), () => call(value, fn)),
-                    Match.when('media', () => Sheet.at('function')(value.node) ? Value.media(fn).flatMap((feature) => media(value.node, feature)) : []),
-                    Match.orElse(Array.empty),
-                ),
+                call: (fn) => {
+                    const name = fn.getName();
+                    const { node } = value;
+                    return name.startsWith('--') && !options.ignoreFunctions(name)
+                        ? Result.gen(function* () {
+                              const span = value.at(Value.span(fn));
+                              const definitions = yield* Result.fromNullishOr(resolved.functions.get(name), (): readonly Finding[] => [{ node, message: 'function', args: [name], span }]);
+                              const args = yield* Result.liftPredicate(parseDashedFunctionArguments(fn.value), (parsed) => parsed !== false, (): readonly Finding[] => [{ node, message: 'functionArguments', args: [name], span }]);
+                              const ranges = definitions.map(({ parameters }) => ({ parameters, minimum: parameters.findLastIndex(({ colon }) => colon === null) + 1, maximum: parameters.length }));
+                              const candidates = yield* Result.liftPredicate(ranges.filter((range) => Number.between(args.length, range)), Array.isArrayNonEmpty, (): readonly Finding[] => [{
+                                  node,
+                                  message: 'functionArity',
+                                  args: [name, args.length, Array.dedupe(ranges.map(({ minimum, maximum }) => (minimum === maximum ? String(minimum) : `${minimum}..${maximum}`))).join(' or ')],
+                                  span,
+                              }]);
+                              const invalid = ({ parameters }: (typeof ranges)[number]) =>
+                                  Array.zip(args, parameters).flatMap(([argument, parameter]) => {
+                                      const syntax = parameter.getParameterType();
+                                      return mismatch(syntax, argument)
+                                          ? [{ node, message: 'functionArgumentType' as const, args: [name, parameter.getName(), syntax] as const, span: value.at(Value.span(argument)) }]
+                                          : [];
+                                  });
+                              return candidates.length === 1
+                                  ? invalid(candidates[0])
+                                  : candidates.some((candidate) => invalid(candidate).length === 0) ? [] : [{ node, message: 'functionSignature' as const, args: [name] as const, span }];
+                          }).pipe(Result.merge)
+                        : (Sheet.at('function')(node) && Value.isCall('media')(fn) ? Value.media(fn).flatMap((feature) => media(node, feature)) : []);
+                },
             });
 
         const scopes = new WeakMap<AtRule, ReadonlySet<string>>();
