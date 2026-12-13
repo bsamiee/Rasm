@@ -76,12 +76,10 @@ const upgrade = executor(
         );
         const [moved, failures] = yield* Effect.partition(
             pins,
-            ({ from, repository, tag, digested }) =>
-                run(['regctl', 'tag', 'ls', repository, '--include', tag.split(/\d+/u).map(RegExp.escape).join('[0-9]+')], { cwd: root }).pipe(
-                    Effect.map(({ stdout }) => `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/u).filter(String.isNonEmpty)], NUMERIC_ORDER)}`),
-                    Effect.flatMap((newest) => (digested ? Effect.map(run(['regctl', 'image', 'digest', newest], { cwd: root }), ({ stdout }) => `${newest}@${String.trim(stdout)}`) : Effect.succeed(newest))),
-                    Effect.map((to) => [from, to] as const),
-                ),
+            ({ from, repository, tag, digested }) => {
+                const newest = run(['regctl', 'tag', 'ls', repository, '--include', tag.split(/\d+/u).map(RegExp.escape).join('[0-9]+')], { cwd: root }).pipe(Effect.map(({ stdout }) => `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/u).filter(String.isNonEmpty)], NUMERIC_ORDER)}`));
+                return (digested ? newest.pipe(Effect.flatMap((to) => Effect.map(run(['regctl', 'image', 'digest', to], { cwd: root }), ({ stdout }) => `${to}@${String.trim(stdout)}`))) : newest).pipe(Effect.map((to) => [from, to] as const));
+            },
             { concurrency: 16 },
         );
         const moves = new Map(moved.filter(([from, to]) => from !== to));
