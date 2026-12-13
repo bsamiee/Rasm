@@ -55,21 +55,18 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             PlatformError.systemError({ _tag: 'InvalidData', module: Launchd.key, method, pathOrDescriptor, description, ...(cause === undefined ? {} : { cause }) });
         const failNotFound = (method: string, pathOrDescriptor: string, description: string): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'NotFound', module: Launchd.key, method, pathOrDescriptor, description });
         const activateSocket = Effect.fnUntraced(function* (name: string): Effect.fn.Return<Option.Option<readonly number[]>, PlatformError.PlatformError> {
-            if (name.includes('\0')) {
-                return yield* PlatformError.badArgument({ module: Launchd.key, method: 'activateSocket', description: 'socket name contains NUL byte' });
-            }
+            const socket = yield* Option.liftPredicate(name, (text) => !text.includes('\0')).pipe(Effect.fromOption(() => PlatformError.badArgument({ module: Launchd.key, method: 'activateSocket', description: 'socket name contains NUL byte' })));
             using stack = new DisposableStack();
             const listed = new BigUint64Array(1);
             const count = new BigUint64Array(1);
-            const code = functions.launch_activate_socket(name, listed, count);
-            const sockets = Option.liftPredicate(listed[0] ?? 0n, Predicate.isTruthy).pipe(
-                Option.map((pointer) => Array.fromIterable(new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT)))),
-                Option.getOrElse(Array.empty<number>),
+            return yield* Result.liftPredicate(
+                functions.launch_activate_socket(socket, listed, count),
+                (code) => code === 0 || code === constants.errno.ESRCH,
+                (code) => failPosix({ module: Launchd.key, method: 'activateSocket', syscall: functions.launch_activate_socket.name, pathOrDescriptor: socket }, code),
+            ).pipe(
+                Result.map(() => Option.map(Option.liftPredicate(listed[0] ?? 0n, Predicate.isTruthy), (pointer) => Array.fromIterable(new Int32Array(ffi.toArrayBuffer(stack.adopt(pointer, functions.free), Number(count[0]) * Int32Array.BYTES_PER_ELEMENT))))),
+                Effect.fromResult,
             );
-            if (code !== 0 && code !== constants.errno.ESRCH) {
-                return yield* failPosix({ module: Launchd.key, method: 'activateSocket', syscall: functions.launch_activate_socket.name, pathOrDescriptor: name }, code);
-            }
-            return code === 0 ? Option.some(sockets) : Option.none();
         });
         const { _PATH_STDPATH } = sdk.strings.paths;
         const execPath = yield* files.realPath(process.execPath);

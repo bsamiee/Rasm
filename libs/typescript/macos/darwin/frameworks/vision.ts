@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
+import { Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
@@ -136,9 +136,13 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                     const space = yield* cf.adoptOrFail(stack, functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())), call('CGColorSpaceCreateWithName'));
                     const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
                     const bits = sdk.constants.CHAR_BIT * image.data.BYTES_PER_ELEMENT;
-                    if (!Number.isSafeInteger(image.width) || !Number.isSafeInteger(image.height) || image.width <= 0 || image.height <= 0 || image.data.length !== image.width * image.height * channels) {
-                        return yield* PlatformError.badArgument({ module: MODULE, method, description: `${image.data.length} samples hold no ${image.width}x${image.height} image of ${channels} channels` });
-                    }
+                    yield* Effect.fromResult(
+                        Result.liftPredicate(
+                            image,
+                            ({ width, height, data }) => Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 && data.length === width * height * channels,
+                            ({ width, height, data }) => PlatformError.badArgument({ module: MODULE, method, description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }),
+                        ),
+                    );
                     const bytes = yield* cf.adoptOrFail(stack, functions.CFDataCreate(null, image.data, image.data.byteLength), call('CFDataCreate'));
                     const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithCFData(bytes), call('CGDataProviderCreateWithCFData'));
                     const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), call('CGImageCreate'));
@@ -150,20 +154,12 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                         Effect.sync(() => functions.darwin_vision_request_close(held)),
                     );
                     const result = new BigUint64Array(1);
-                    const wake = events.pipe(
-                        Stream.map(() => {
-                            const status = functions.darwin_vision_request_copy_result(job, result);
-                            return { status, owned: cf.adopt(stack, result[0] ?? 0n) };
-                        }),
-                        Stream.filter(({ status }) => status !== darwin_vision_status_pending),
+                    const { status, owned } = yield* events.pipe(
+                        Stream.map(() => ({ status: functions.darwin_vision_request_copy_result(job, result), owned: cf.adopt(stack, result[0] ?? 0n) })),
+                        Stream.filter((read) => read.status !== darwin_vision_status_pending),
                         Stream.runHead,
-                        Effect.flatMap((status) => Effect.fromOption(status, () => invalid('recognition notification stream ended'))),
-                    );
-                    const { status, owned } = yield* wake.pipe(
-                        Effect.timeoutOrElse({
-                            duration: timeout,
-                            orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start.name), description: 'recognition deadline elapsed' })),
-                        }),
+                        Effect.flatMap(Effect.fromOption(() => invalid('recognition notification stream ended'))),
+                        Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start.name), description: 'recognition deadline elapsed' })) }),
                     );
                     const text = yield* Match.value(status).pipe(
                         Match.when(darwin_vision_status_ready, () =>

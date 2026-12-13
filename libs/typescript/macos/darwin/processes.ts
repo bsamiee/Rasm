@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Function, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
@@ -169,17 +169,12 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
                 const count = new Int32Array(area.buffer, area.byteOffset, 1)[0] ?? 0;
                 const zero = filled.indexOf(0, Int32Array.BYTES_PER_ELEMENT);
                 const strings = filled.toString('utf-8', Int32Array.BYTES_PER_ELEMENT + (Math.trunc((zero - Int32Array.BYTES_PER_ELEMENT) / BigUint64Array.BYTES_PER_ELEMENT) + 1) * BigUint64Array.BYTES_PER_ELEMENT).split('\0');
-                if (!(zero !== -1 && strings.at(-1) === '' && strings.length > count)) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', functions.sysctl, process), description: `KERN_PROCARGS2 held ${strings.length - 1} strings for ${count} arguments` });
-                }
+                yield* Option.liftPredicate(strings, (held) => zero !== -1 && held.at(-1) === '' && held.length > count).pipe(
+                    Effect.fromOption(() => PlatformError.systemError({ _tag: 'InvalidData', ...call('invocation', functions.sysctl, process), description: `KERN_PROCARGS2 held ${strings.length - 1} strings for ${count} arguments` })),
+                );
                 const variables = strings.slice(count, -1);
                 const end = variables.indexOf('');
-                const environment = Record.fromEntries(
-                    Array.filterMap(variables.slice(0, end).toReversed(), (variable) => {
-                        const equals = variable.indexOf('=');
-                        return equals <= 0 ? Result.failVoid : Result.succeed([variable.slice(0, equals), variable.slice(equals + 1)] as const);
-                    }),
-                );
+                const environment = Record.fromEntries(Array.filterMap(variables.slice(0, end).toReversed(), (variable) => Result.liftPredicate(variable.indexOf('='), (equals) => equals > 0, Function.constVoid).pipe(Result.map((equals) => [variable.slice(0, equals), variable.slice(equals + 1)] as const))));
                 return { arguments: strings.slice(0, count), environment: end === -1 ? Option.none() : Option.some(environment) };
             }),
             workingDirectory: (process: ProcessIdentity) => readPidInfo(PROC_PIDVNODEPATHINFO, sdk.structs.proc_vnodepathinfo.size)(process, 'workingDirectory').pipe(Effect.map(flow(Ffi.decodeStruct(sdk.structs.proc_vnodepathinfo.fields), Struct.get('pvi_cdir.vip_path')))),

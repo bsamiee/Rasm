@@ -45,19 +45,15 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             [
                 functions.CFNumberGetTypeID(),
                 (number) => {
-                    if (functions.CFNumberIsFloatType(number) !== 0) {
-                        const output = new Float64Array(1);
-                        return functions.CFNumberGetValue(number, kCFNumberFloat64Type, output) === 0 ? Option.none() : Option.fromNullishOr(output[0]);
-                    }
-                    const output = new BigUint64Array(1);
-                    const representation = functions.darwin_cf_number_read_integer(number, output);
-                    return Match.value(representation).pipe(
-                        Match.when(darwin_cf_integer_representation_signed, () => Option.map(Option.fromNullishOr(output[0]), (bits) => BigInt.asIntN(64, bits))),
-                        Match.when(darwin_cf_integer_representation_unsigned, () => Option.fromNullishOr(output[0])),
-                        Match.orElse(() => Option.none()),
-                        Option.map((integer) => {
-                            const converted = Number(integer);
-                            return Number.isSafeInteger(converted) ? converted : integer;
+                    const integer = new BigUint64Array(1);
+                    const float = new Float64Array(1);
+                    return Match.value(functions.darwin_cf_number_read_integer(number, integer)).pipe(
+                        Match.when(darwin_cf_integer_representation_signed, () => Option.map(Option.fromNullishOr(integer[0]), (bits) => BigInt.asIntN(64, bits))),
+                        Match.when(darwin_cf_integer_representation_unsigned, () => Option.fromNullishOr(integer[0])),
+                        Match.orElse(() => (functions.CFNumberGetValue(number, kCFNumberFloat64Type, float) === 0 ? Option.none() : Option.fromNullishOr(float[0]))),
+                        Option.map((value) => {
+                            const converted = Number(value);
+                            return Number.isSafeInteger(converted) ? converted : value;
                         }),
                     );
                 },
@@ -133,13 +129,13 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
             adoptOrFail: (stack: DisposableStack, ref: bigint, call: Parameters<Ffi['Service']['failPosix']>[0]) => Effect.fromOption(adopt(stack, ref), (): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'Unknown', ...call, description: 'CoreFoundation returned a null reference' })),
             readValue,
             createValue,
-            readDictionary: Effect.fnUntraced(function* (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) {
-                if (ref === 0n || functions.CFGetTypeID(ref) !== dictionaryType) {
-                    return yield* PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' });
-                }
+            readDictionary: (ref: bigint, keys: Record.ReadonlyRecord<string, string>, call: Parameters<Ffi['Service']['failPosix']>[0]) => {
                 const names: ReadonlyMap<string, string> = new Map(Record.toEntries(keys).map(([name, raw]) => [raw, name] as const));
-                return Record.mapKeys(readRecord(ref), (raw) => names.get(raw) ?? raw);
-            }),
+                return Option.liftPredicate(ref, (held) => held !== 0n && functions.CFGetTypeID(held) === dictionaryType).pipe(
+                    Option.map((dictionary) => Record.mapKeys(readRecord(dictionary), (raw) => names.get(raw) ?? raw)),
+                    Effect.fromOption(() => PlatformError.systemError({ _tag: 'InvalidData', ...call, description: 'returned no CFDictionary' })),
+                );
+            },
             readBundle: (path: string) =>
                 Effect.sync(() => {
                     using stack = new DisposableStack();
@@ -214,12 +210,15 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
                 const out = { result: new BigUint64Array(1), error: new BigUint64Array(1) };
                 const status = run(out);
                 const [result = 0n] = out.result;
-                const error = adopt(stack, out.error[0] ?? 0n);
                 adopt(stack, result);
-                if (status !== sdk.enumerations.OSStatus.errSecSuccess) {
-                    return yield* Ffi.failStatus(sdk.enumerations.OSStatus, status, { ...call, ...Record.getSomes({ description: describe(error).pipe(Option.orElse(() => readCopied(functions.SecCopyErrorMessageString(status, null), readString))) }) });
-                }
-                return result;
+                return yield* Result.liftPredicate(
+                    status,
+                    (code) => code === sdk.enumerations.OSStatus.errSecSuccess,
+                    (code) => Ffi.failStatus(sdk.enumerations.OSStatus, code, { ...call, ...Record.getSomes({ description: describe(adopt(stack, out.error[0] ?? 0n)).pipe(Option.orElse(() => readCopied(functions.SecCopyErrorMessageString(code, null), readString))) }) }),
+                ).pipe(
+                    Result.map(() => result),
+                    Effect.fromResult,
+                );
             }),
         };
     }),
