@@ -21,7 +21,7 @@ const KINDS = ['codemodel-v2', 'cmakeFiles-v1', 'toolchains-v1', 'cache-v2'] as 
 const MACRO = /\$(?<namespace>penv)?\{(?<name>\w+)\}/gu;
 const ENV_REF = /\$(?<kind>p?env)\{(?<name>\w+)\}/gu;
 const GENERATED_ARTIFACTS = 'generated_artifacts';
-const APP_RUNTIME = /\.app\/Contents\/+(?:Frameworks|MacOS)(?:[\/;"]|$)/u;
+const APP_RUNTIME = /\.app\/Contents\/+(?:Frameworks|MacOS)(?:[/;"]|$)/u;
 const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': 'VCPKG_OVERLAY_TRIPLETS' } as const;
 const HOST_SYSTEM = '${hostSystemName}';
 const SYSTEMS: Record.ReadonlyRecord<string, typeof NxWorkspace.Platform.Type> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
@@ -48,17 +48,19 @@ const Condition = Schema.Union([
     Schema.Struct({ type: Schema.Literal('not'), condition: Schema.suspend((): Schema.Decoder<Condition> => Condition) }),
 ]).pipe(Schema.toTaggedUnion('type'));
 
-const Preset = Schema.StructWithRest(
-    Schema.Struct({
-        name: Schema.String,
-        configurePreset: Schema.optionalKey(Schema.String),
-        inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
-        environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
-        inheritConfigureEnvironment: Schema.optionalKey(Schema.Boolean),
-        condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
-    }),
-    [Schema.Record(Schema.String, Schema.Unknown)],
-);
+class Preset extends Schema.Opaque<Preset>()(
+    Schema.StructWithRest(
+        Schema.Struct({
+            name: Schema.String,
+            configurePreset: Schema.optionalKey(Schema.String),
+            inherits: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
+            environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
+            inheritConfigureEnvironment: Schema.optionalKey(Schema.Boolean),
+            condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
+        }),
+        [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+) {}
 
 class Presets extends Schema.Opaque<Presets>()(
     Schema.Struct({
@@ -162,13 +164,12 @@ const collectStrings = (value: unknown): readonly string[] =>
 
 const envRefs = (text: string) => [...text.matchAll(ENV_REF)].flatMap(({ groups = {} }) => Array.fromNullishOr(groups['name']).map((name) => ({ name, penv: groups['kind'] === 'penv' })));
 
-const presetLineage = (byName: ReadonlyMap<string, typeof Preset.Type>, name: string, visited: ReadonlySet<string> = new Set()): readonly (typeof Preset.Type)[] => {
+const presetLineage = (byName: ReadonlyMap<string, Preset>, name: string, visited: ReadonlySet<string> = new Set()): readonly Preset[] => {
     const preset = byName.get(name);
     return preset === undefined || visited.has(name) ? [] : [preset, ...Array.ensure(preset.inherits ?? []).flatMap((parent) => presetLineage(byName, parent, new Set(visited).add(name)))];
 };
 
-const presetEnvironment = (presets: readonly (typeof Preset.Type)[]) =>
-    presets.reduceRight<Record.ReadonlyRecord<string, string | null>>((held, { environment }) => ({ ...held, ...environment }), {});
+const presetEnvironment = (presets: readonly Preset[]) => Record.fromEntries(presets.toReversed().flatMap(({ environment = {} }) => Record.toEntries(environment)));
 
 const complement = (platforms: readonly (typeof NxWorkspace.Platform.Type)[]) => NxWorkspace.Platform.literals.filter((each) => !platforms.includes(each));
 const compared = (lhs: string, rhs: string) =>
@@ -268,10 +269,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const declared = Record.values(read).flatMap(({ configurePresets = [] }) => configurePresets);
             const byName = new Map(declared.map((preset) => [preset.name, preset]));
             const testsByName = new Map(Record.values(read).flatMap(({ testPresets = [] }) => testPresets.map((preset) => [preset.name, preset] as const)));
-            const lineage = (name: string) => Array.dedupe(presetLineage(byName, name).map(Struct.get('name')));
             const condition = (name: string, visited: ReadonlySet<string> = new Set()): Option.Option<Condition> =>
-                Option.fromUndefinedOr(byName.get(name)).pipe(
-                    Option.filter(() => !visited.has(name)),
+                Option.fromUndefinedOr(visited.has(name) ? undefined : byName.get(name)).pipe(
                     Option.flatMap((preset) => UndefinedOr.match(preset.condition, { onUndefined: () => Array.findFirst(Array.ensure(preset.inherits ?? []), (parent) => condition(parent, new Set(visited).add(name))), onDefined: Option.fromNullOr })),
                 );
             const included = Record.values(read)
@@ -282,7 +281,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 user,
                 tracked: project.map(([file]) => file),
                 declared,
-                lineage,
+                lineage: (name: string) => Array.dedupe(presetLineage(byName, name).map(Struct.get('name'))),
                 platforms: (name: string) => Option.flatMap(condition(name), enabledPlatforms),
                 testEnvironment: (test: string, configure: string) => {
                     const chain = presetLineage(testsByName, test);
@@ -359,13 +358,10 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                     const exposed = fileSets.map(({ visibility }) => visibility !== 'PRIVATE');
                                     const exported = fileSets.flatMap((set, index) => (exposed[index] === true ? (set.sources ?? []) : []));
                                     const publicSources = sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((index) => exposed[index] === true));
-                                    const generated = [
-                                        ...fileSets.flatMap(({ name, sources = [] }) => (name === GENERATED_ARTIFACTS ? sources : [])),
-                                        ...sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((index) => fileSets[index]?.name === GENERATED_ARTIFACTS)),
-                                    ];
+                                    const generated = [...fileSets.filter(({ name }) => name === GENERATED_ARTIFACTS).flatMap((set) => set.sources ?? []), ...sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((index) => fileSets[index]?.name === GENERATED_ARTIFACTS))];
                                     const linkPaths = (link?.commandFragments ?? [])
                                         .filter(({ role }) => role === 'flags' || role === 'libraries')
-                                        .map(({ fragment }) => fragment.replace(/^"(.+)"$/u, '$1'))
+                                        .map(({ fragment }) => fragment.replace(/^"(?<path>.+)"$/u, '$<path>'))
                                         .filter(isAbsolute);
                                     return {
                                         ...target,
@@ -444,10 +440,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                 directories.map(Struct.get('directory')),
                                 (directory) => {
                                     const file = join(workspaceRoot, directory, 'CTestTestfile.cmake');
-                                    return NxWorkspace.read(file).pipe(
-                                        Effect.map(Option.filter((text) => new CMakeLists({ text, file }).registersTests)),
-                                        Effect.map(Option.map((text) => [directory, APP_RUNTIME.test(text)] as const)),
-                                    );
+                                    return NxWorkspace.read(file).pipe(Effect.map(Option.filter((text) => new CMakeLists({ text, file }).registersTests)), Effect.map(Option.map((text) => [directory, APP_RUNTIME.test(text)] as const)));
                                 },
                                 { concurrency: 'unbounded' },
                             ).pipe(Effect.map((found) => new Map(Array.getSomes(found)))),
