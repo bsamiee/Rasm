@@ -1,6 +1,6 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { App } from '@rasm/web-hosting/app';
-import { Duration } from 'effect';
+import { ByteSize, Duration } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,6 +17,7 @@ const hosting = App.make({
     },
     access: { allowedEmails: ['b.samiee93@gmail.com'] },
     cache: { document: CacheControl.noStore },
+    limits: { cpus: 1, memory: ByteSize.gibibytes(1) },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

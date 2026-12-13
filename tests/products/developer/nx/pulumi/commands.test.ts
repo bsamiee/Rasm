@@ -13,7 +13,7 @@ const RECORDING = "import { writeFileSync } from 'node:fs';\nwriteFileSync(new U
 const PROGRAM = {
     'package.json': '{"name":"root","workspaces":["packages/*"]}',
     'packages/infra/Pulumi.json': '{"name":"infra","runtime":"nodejs"}',
-    'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', nx: { metadata: { pulumi: { hosts: { config: 'hosting.config.ts' } } } } }),
+    'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', nx: { metadata: { pulumi: { hosts: 'hosting.config.ts' } } } }),
     'packages/infra/stacks.mjs': RECORDING,
 };
 
@@ -22,7 +22,7 @@ const PROGRAM = {
 describe('program runs', () => {
     it.for([
         { case: 'dry-run of a program', files: PROGRAM, project: 'infra', target: 'dry-run', program: 'infra', cwd: 'infra', argv: ['deploy', '--operation=preview'] },
-        { case: 'deploy of a package a program hosts', files: { ...PROGRAM, 'packages/site/package.json': '{"name":"site"}', 'packages/site/hosting.config.ts': 'export default {};\n' }, project: 'site', target: 'deploy', program: 'infra', cwd: 'site', argv: ['deploy'] },
+        { case: 'deploy of a package a program hosts', files: { ...PROGRAM, 'packages/site/package.json': '{"name":"site"}', 'packages/site/hosting.config.ts': 'export default {};\n' }, project: 'site', target: 'deploy', program: 'infra', cwd: 'site', argv: ['deploy', '--config=hosting.config.ts'] },
         {
             case: 'deploy of a program whose path the shell would split',
             files: { ...PROGRAM, 'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './my stacks.mjs' }), 'packages/infra/my stacks.mjs': RECORDING },

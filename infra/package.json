@@ -26,6 +26,7 @@
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "effect": "catalog:",
+        "nx": "catalog:",
         "vite": "catalog:"
     },
     "devDependencies": {
@@ -37,12 +38,7 @@
     "nx": {
         "metadata": {
             "pulumi": {
-                "hosts": {
-                    "config": "hosting.config.ts"
-                },
-                "codegenTargets": [
-                    "install"
-                ]
+                "hosts": "hosting.config.ts"
             },
             "docker": {
                 "images": {

@@ -1123,6 +1123,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399)
+      nx:
+        specifier: 'catalog:'
+        version: 24.2.0-canary.20261208-a946edc(patch_hash=e62b6ba56559dbd3331ea228c8bb80f3445656da35b3c74ee68300499d162fd0)(@typescript/typescript6@6.0.2)
       vite:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.11(patch_hash=8102a99ff1ed7f968a34e8bad0ec6c99fa9dbdffc4edd39f7870f6d21a50ba3d))(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)

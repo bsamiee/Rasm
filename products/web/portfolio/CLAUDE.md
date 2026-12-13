@@ -122,11 +122,11 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 
 [DECLARATION]: `hosting.config.ts` declares the app once via `App.make` (`@rasm/web-hosting/app`), read by every runtime, projection, and deployment:
 - `DB` is a `Sqlite` store and `BUCKET` is a `Bucket` with lifecycle rules and direct-upload CORS rules
-- `access.allowedEmails` holds accepted sign-in addresses; deployment targets and container limits live in `@rasm/infra`
+- `access.allowedEmails` holds accepted sign-in addresses, and `limits` caps the local container's CPUs and memory
 - `cloudflare.config.ts` projects `hosting` via `cloudflareConfig` (`compatibilityDate: '2026-11-27'`) with assets binding and `APP_ENVIRONMENT`
 - `AWS_*` text bindings sign against miniflare route `CorePaths.R2_S3`, replaced on deploy with an issued R2 token
 - Worker and Node load one `server/main.ts` importing `hosting.config.ts`; `tsconfig.json` references app, node, and worker programs
-- `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`; `deploy--pulumi` deploys previews or `-c release` production
+- `nx install @rasm/portfolio` applies `portfolio-preview.local.rasm.localhost`; `deploy--pulumi` deploys production from a revision on `origin/main` and a preview otherwise
 - `dry-run--pulumi` previews over Build Output on disk; `--operation=destroy` empties preview buckets and deletes Cloudflare resources
 - Stack `<app>.cloudflare` creates D1 databases, R2 buckets with lifecycle rules, and Cloudflare Access on sign-in
 

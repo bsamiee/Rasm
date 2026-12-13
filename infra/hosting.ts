@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { all, getOrganization, getProject, secret, StackReference } from '@pulumi/pulumi';
 import { App } from '@rasm/web-hosting/app';
@@ -6,19 +6,15 @@ import { Identity } from '@rasm/web-hosting/auth/identity';
 import { planContainer } from '@rasm/web-hosting/deploy/container.node';
 import { ByteSize, Config, ConfigProvider, Effect, Option, Record, Redacted, Schema, Struct } from 'effect';
 import { InfraError } from '#/errors';
-import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEFAULT_LIMITS = { cpus: 1, memory: ByteSize.mebibytes(512) } as const;
-const CLOUDFLARE_APPS: Record.ReadonlyRecord<string, { readonly cpus: number; readonly memory: ByteSize.ByteSize }> = {
-    portfolio: { cpus: 1, memory: ByteSize.gibibytes(1) },
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hostingStack = Effect.fnUntraced(function* (project: string, released: Option.Option<{ readonly production: boolean; readonly rows: Record.ReadonlyRecord<string, string> }>) {
-    const config = join(project, manifest.nx.metadata.pulumi.hosts.config);
+const hostingStack = Effect.fnUntraced(function* (config: string, released: Option.Option<{ readonly published: boolean; readonly rows: Record.ReadonlyRecord<string, string> }>) {
+    const project = dirname(config);
     const app = yield* Effect.tryPromise({ try: () => import(pathToFileURL(config).href), catch: InfraError.from({ _tag: 'Unloadable' }, config) }).pipe(
         Effect.map(Struct.get('default')),
         Effect.filterOrFail(
@@ -26,19 +22,15 @@ const hostingStack = Effect.fnUntraced(function* (project: string, released: Opt
             (declared) => InfraError.of({ _tag: 'InvalidExport' }, config, declared),
         ),
     );
-    const cloudflare = Record.get(CLOUDFLARE_APPS, app.name);
     if (Option.isSome(released)) {
-        if (Option.isNone(cloudflare)) {
-            return yield* InfraError.of({ _tag: 'Missing' }, `${app.name} Cloudflare deployment`);
-        }
-        const { production, rows } = released.value;
-        const environment = production ? 'production' : 'preview';
+        const { published, rows } = released.value;
+        const environment = published ? 'production' : 'preview';
         const configLayer = ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true });
         const { deployCloudflare } = yield* Effect.tryPromise({ try: () => import('@rasm/web-hosting/deploy/cloudflare.node'), catch: InfraError.from({ _tag: 'Unloadable' }, 'Cloudflare deployment program') });
         return { stackName: `${app.resourceName(environment)}.cloudflare`, program: deployCloudflare({ app, environment, root: project }).pipe(Effect.provide(configLayer)) };
     }
     const { Machine } = yield* Effect.tryPromise({ try: () => import('#/machine'), catch: InfraError.from({ _tag: 'Unloadable' }, 'machine program') });
-    const limits = Option.getOrElse(cloudflare, () => DEFAULT_LIMITS);
+    const limits = app.limits ?? DEFAULT_LIMITS;
     const environment = 'preview';
     const { host, owner } = Machine.local;
     const name = app.resourceName(environment);

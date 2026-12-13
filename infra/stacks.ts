@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { homedir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { runMain } from '@effect/platform-node/NodeRuntime';
@@ -8,8 +8,10 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { workspaceRoot } from '@nx/devkit';
 import { automation } from '@pulumi/pulumi';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Effect, FileSystem, MutableRef, Option, Path, Schema, String, Struct } from 'effect';
+import { Array, Config, Effect, FileSystem, MutableRef, Option, Schema, String, Struct } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
+import { readNxJson } from 'nx/src/config/nx-json';
+import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { InfraError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,6 +42,10 @@ const readCheckout = Effect.map(run(['git', '--no-optional-locks', 'status', '--
         clean: entries.every(String.startsWith('# ')),
     };
 });
+const readPublished = Effect.sync(() => getBaseRef(readNxJson(workspaceRoot))).pipe(
+    Effect.flatMap((base) => run(['git', 'rev-list', '--max-count=1', 'HEAD', `^${base}`], { cwd: workspaceRoot })),
+    Effect.map(({ stdout }) => String.isEmpty(stdout.trim())),
+);
 const converged = Effect.fnUntraced(function* (stack: automation.Stack) {
     const [{ head, clean }, latest] = yield* Effect.all([readCheckout, Effect.tryPromise({ try: () => stack.info(), catch: InfraError.from({ _tag: 'StackFailed', operation: 'history', step: 'run' }, stack.name) })], { concurrency: 'unbounded' });
     return clean && latest?.kind === 'update' && latest.result === 'succeeded' && latest.environment['git.dirty'] === 'false' && Option.exists(head, (oid) => oid === latest.environment['git.head']);
@@ -75,29 +81,28 @@ const stacks = Command.make(
     {
         action: Argument.Literals('action', ['install', 'deploy']),
         operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
-        production: Flag.Boolean('production').pipe(Flag.withDefault(false)),
+        config: Flag.Path('config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
     },
-    Effect.fnUntraced(function* ({ action, operation, production }) {
+    Effect.fnUntraced(function* ({ action, operation, config }) {
         const deploy = action === 'deploy';
         if (deploy && operation === 'up') {
             yield* readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => InfraError.of({ _tag: 'DirtyCheckout' }, workspaceRoot)));
         }
-        const cwd = process.cwd();
-        const infrastructure = cwd === import.meta.dirname;
-        const { stackName, program, env } = yield* infrastructure
-            ? infrastructureStacks[action]
-            : Effect.gen(function* () {
-                  const path = yield* Path.Path;
-                  const project = yield* Effect.fromOption(path.resolveWithin(workspaceRoot, relative(workspaceRoot, cwd)), () => InfraError.of({ _tag: 'Missing' }, cwd));
-                  const [{ hostingStack }, rows] = yield* Effect.all([Effect.tryPromise({ try: () => import('#/hosting'), catch: InfraError.from({ _tag: 'Unloadable' }, 'hosting program') }), deploy ? read('deploy').pipe(Effect.flatMap(Schema.decodeEffect(Hosted)), Effect.asSome) : Effect.succeedNone], {
-                      concurrency: 'unbounded',
-                  });
-                  const plan = yield* hostingStack(
-                      project,
-                      Option.map(rows, (held) => ({ production, rows: held })),
-                  );
-                  return { ...plan, env: Option.match(rows, { onNone: () => ({}), onSome: cloudEnv }) };
-              });
+        const infrastructure = Option.isNone(config);
+        const { stackName, program, env } = yield* Option.match(config, {
+            onNone: () => infrastructureStacks[action],
+            onSome: Effect.fnUntraced(function* (file) {
+                const [{ hostingStack }, released] = yield* Effect.all(
+                    [
+                        Effect.tryPromise({ try: () => import('#/hosting'), catch: InfraError.from({ _tag: 'Unloadable' }, 'hosting program') }),
+                        deploy ? Effect.all({ published: readPublished, rows: Effect.flatMap(read('deploy'), Schema.decodeEffect(Hosted)) }, { concurrency: 'unbounded' }).pipe(Effect.asSome) : Effect.succeedNone,
+                    ],
+                    { concurrency: 'unbounded' },
+                );
+                const plan = yield* hostingStack(resolve(file), released);
+                return { ...plan, env: Option.match(released, { onNone: () => ({}), onSome: ({ rows }) => cloudEnv(rows) }) };
+            }),
+        });
         const envVars = deploy ? env : yield* localBackend;
         const services = yield* Effect.context<Effect.Services<typeof program>>();
         const unopened = InfraError.from({ _tag: 'StackFailed', operation, step: 'open' }, stackName);

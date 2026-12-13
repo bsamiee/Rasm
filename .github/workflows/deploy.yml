@@ -36,28 +36,24 @@ jobs:
             deployment: false
         permissions:
             contents: read
-            actions: read # verifies the CI job on dispatch
-            checks: read # reads the gate verdict for the selected revision
+            actions: read # finds the last passing CI run on main
             id-token: write # authenticates with Google Cloud and the Nix cache
         steps:
-            - id: history
-              name: Read the selected CI gate verdict
-              if: ${{ github.event_name != 'push' && !inputs.preview }}
-              uses: $/.github/actions/ci-history
-              with:
-                  revision: ${{ github.sha }}
-            - name: Require a successful CI gate
-              if: ${{ steps.history.outcome == 'success' && !contains(fromJSON(steps.history.outputs.revisions), github.sha) }}
-              run: |-
-                  echo '::error::The selected main revision has no passing CI gate'
-                  exit 1
-            - name: Check out the revision with its history
+            - name: Check out main with its history
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  ref: ${{ github.sha }}
                   fetch-depth: 0
                   filter: tree:0
                   persist-credentials: false
+            - name: Derive the last revision CI passed
+              uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
+              with:
+                  workflow-id: ci.yml
+            - name: Require a passing CI run at the selected revision
+              if: ${{ github.event_name != 'push' && !inputs.preview && env.NX_BASE != github.sha }}
+              run: |-
+                  echo '::error::The selected main revision has no passing CI run'
+                  exit 1
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@9553a20fbcf0372f278fb9e822cbdc75addc5c64 # main
               timeout-minutes: 15
@@ -76,20 +72,11 @@ jobs:
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
                   PREVIEW: ${{ inputs.preview }}
               run: |-
-                  stack="$(jq -r .name package.json)"
-                  updates() { doppler run --config deploy -- pulumi stack history --cwd infra --stack "${stack}" --json "$@"; }
-                  if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
-                      base="$(updates --page-size 1 | jq -r 'first(.[] | select(.kind == "update" and .result == "succeeded" and .environment["git.dirty"] == "false").environment["git.head"]) // empty')"
-                      if [[ -n "${base}" ]] && git merge-base --is-ancestor "${base}" HEAD; then
-                          affected="$(pnpm exec nx show projects --affected -t deploy --base="${base}" --head=HEAD --json | jq -er 'arrays | any(. == "@rasm/infra") | tostring')"
-                          if [[ "${affected}" == false ]]; then
-                              printf 'Cloud inputs unchanged since the stack converged at %s.\n' "${base}" >> "${GITHUB_STEP_SUMMARY}"
-                              exit 0
-                          fi
-                      fi
+                  if [[ "${GITHUB_EVENT_NAME}" == push && -z "$(pnpm exec nx show projects --affected -t deploy -p @rasm/infra)" ]]; then
+                      printf 'Cloud inputs unchanged since CI passed at %s.\n' "${NX_BASE}" >> "${GITHUB_STEP_SUMMARY}"
+                      exit 0
                   fi
                   if [[ "${PREVIEW}" != true ]]; then
                       pnpm exec nx deploy @rasm/infra
-                      updates --page-size 1 | jq -r '.[] | "### Pulumi \(.kind) \(.result) at \(.environment["git.head"][:12])", "", (.resourceChanges // {} | to_entries[] | "- \(.value) \(.key)")' >> "${GITHUB_STEP_SUMMARY}"
                   fi
                   pnpm exec nx dry-run @rasm/infra
