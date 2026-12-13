@@ -83,8 +83,7 @@ const plugin = Plugin({
                       const outsideTestDirs = testDirs.filter((dir) => !isUnder(dir, home)).map((dir) => NxWorkspace.fileset(dir, '**/*'));
                       const reported = Array.dedupe(resolved.reported.map(relativize).filter(NxWorkspace.isContained));
                       const to = posix.relative(home, resolvedOutput ?? home);
-                      const resolvedFolders = resolvedOutput === undefined ? [] : ['test-results', ...resolved.routes].map((leaf) => posix.join(resolvedOutput, leaf));
-                      const outputFolders = outputTemplate === undefined ? [] : ['test-results', ...resolved.routes].map((leaf) => posix.join(outputTemplate, leaf));
+                      const [resolvedFolders = [], outputFolders = []] = [resolvedOutput, outputTemplate].map((base) => Array.fromNullishOr(base).flatMap((at) => ['test-results', ...resolved.routes].map((leaf) => posix.join(at, leaf))));
                       const apart = (at: string): boolean => !resolvedFolders.some((folder) => isUnder(at, folder));
                       const packed = suites.filter(({ files, outputDir }) => files.length > 0 && resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && apart(outputDir));
                       const reached = new Set(packed.flatMap(Struct.get('closure')));
@@ -156,7 +155,6 @@ const plugin = Plugin({
                                 ]
                               : []),
                       ];
-                      const earlierManifests = configFiles.flatMap((at) => (Order.String(at, file) < 0 ? [escapeGlob(posix.join(posix.dirname(at), 'project.json')), escapeGlob(posix.join(posix.dirname(at), 'package.json'))] : []));
                       return {
                           projects: {
                               [home]: {
@@ -173,7 +171,7 @@ const plugin = Plugin({
                               },
                           },
                           sources: Array.dedupe([...resolved.loaded, ...configInput.tsconfigs, posix.join(home, 'package.json'), ...(unregisteredConfigs.some((at) => Order.String(at, file) < 0) ? NxWorkspace.MANIFESTS : [])]).map(escapeGlob),
-                          listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...earlierManifests]),
+                          listings: Array.dedupe([...scanned, PLAYWRIGHT_CONFIG_GLOB, ...configFiles.filter((at) => Order.String(at, file) < 0).flatMap((at) => ['project.json', 'package.json'].map((name) => escapeGlob(posix.join(posix.dirname(at), name))))]),
                           installed,
                           environment: resolved.environment,
                           warnings: unparsed.filter((line) => NX_COMMAND.test(line)).map((line) => `${file}: webServer command "${line}" names no Nx task, so ${targetName('test')} waits for none`),
