@@ -12,7 +12,7 @@ import headless.Result;
 import headless.Script;
 import headless.Usage;
 
-import org.apache.commons.io.file.TempDirectory;
+import org.apache.commons.io.file.PathUtils;
 import org.apache.commons.lang3.stream.Streams;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -30,13 +30,14 @@ public class Headers extends Script {
                                         .map(Argument.Header::file)
                                         .toList(),
                                 "header"));
-        try (var overlay = TempDirectory.create(Application.getUserTempDirectory().toPath(), "headers")) {
+        Path overlay = Files.createTempDirectory(Application.getUserTempDirectory().toPath(), "headers");
+        try {
             var tree =
                     new IncludeTree(
                             Streams.instancesOf(Argument.Include.class, arguments)
                                     .map(Argument.Include::directory)
                                     .toList(),
-                            overlay.get());
+                            overlay);
             IncludeTree.Overlay written = tree.write(headers);
             var frontend =
                     new Frontend(
@@ -74,6 +75,8 @@ public class Headers extends Script {
                                             "REJECTED", applied.stream().flatMap(Result::faults))),
                             operands.rest());
             return report.write(operands.out());
+        } finally {
+            PathUtils.deleteDirectory(overlay);
         }
     }
 }

@@ -99,7 +99,7 @@ Traversals are Gatherer stages holding running state, Vavr sequence operations, 
 - `Stream.iterate(seed, hasNext, next)` and `List.unfoldRight(seed, next)` unfold, `iterate(x, f).gather(windowSliding(2))` meets a fixed point
 - `For(xs, ys).yield(f)` pairs combinations, `zipWithIndex` and `zip(Stream.iterate(base, next))` attach positions, and `slideBy(key)` groups runs
 - Graph walks unfold levels by `Stream.iterate` over the visited set before costlier tests, and `Trampoline.defer` makes recursion stack-safe
-- Stream stages, collector classifiers, and `Optional.map` compute values, and a visited set's `seen::add` filter for one walk is the one stateful stage
+- Stream stages, collector classifiers, and `Optional.map` compute values, and a walk's visited-set `seen::add` filter is the one stateful stage
 - Effects run in one named stage returning a typed outcome (`map(this::drop)` to `REMOVED`, `KEPT`, `ABSENT`), pure stages classifying it
 - Index ranges over a list become `Streams.mapWithIndex`, a splitting gatherer, or `windowSliding` over the elements themselves
 - Gates on a carrier match its cases, as `allMatch` over a carrier's values holds for an empty projection and passes every failure
