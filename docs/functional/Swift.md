@@ -1,6 +1,6 @@
 # [SWIFT]
 
-Expression-oriented Swift with strict memory safety, Algorithms, AsyncAlgorithms, CasePaths, Collections, IdentifiedCollections, and Tagged.
+Functional, expression-oriented Swift with strict memory safety, Algorithms, AsyncAlgorithms, CasePaths, Collections, IdentifiedCollections, and Tagged.
 
 ## [01]-[SHAPES]
 
@@ -9,8 +9,8 @@ Struct fields multiply states and enum cases add them, so one owner holds shared
 ```swift
 struct Order: Identifiable, Sendable {
     let id: Tagged<Self, UUID>
-    var lines: IdentifiedArrayOf<Line>
-    var phase: Phase
+    let lines: IdentifiedArrayOf<Line>
+    let phase: Phase
     var total: Decimal { lines.reduce(.zero) { total, line in total + line.amount } }
 }
 @CasePathable @dynamicMemberLookup
@@ -23,10 +23,10 @@ enum Phase: Equatable, Sendable {
 - One type replaces N differing in tag, stage, or arity (a generic or pack), in size (`Vector<let n: Int>` over `[n of Double]`), or in kind (an enum)
 - Synthesize `Codable` where storage matches the wire shape. Decode through the validating initializer when construction enforces an invariant
 - `RawRepresentable` structs refuse a bad value in `init?(rawValue:)`, which decoding calls for `String`, `Bool`, integer, `Float`, or `Double` alone
-- `place() -> Cart<Placed> where Stage == Draft` consumes a `Cart<Stage>: ~Copyable` draft, `with(_: (inout Self) throws(E) -> Void)` patches one
+- `place() -> Cart<Placed> where Stage == Draft` consumes a `Cart<Stage>: ~Copyable` draft
 - `Tagged<Self, UUID>` takes `Hashable`, `Comparable`, and `Codable` from its raw value and never unifies with another owner's ID
-- `IdentifiedArrayOf<Line>` holds order and lookup in one value: `lines[id: id]` reads, assigning `nil` removes, and `ids` is an `OrderedSet`
-- Both attributes make `phase.placed` a `Date?`, `.is(\.draft)` tests, and `case \.draft:` matches. Use `modify(\.placed)` on a value already in that case
+- `IdentifiedArrayOf<Line>` holds order and lookup in one value: `lines[id: id]` reads and `ids` is an `OrderedSet`
+- Both attributes make `phase.placed` a `Date?`, `.is(\.draft)` tests, and `case \.draft:` matches
 - `Line` holds `id` and `amount`, `Event` is `place(Date)`, `ship(Carrier, at: Date)`, or `cancel(Refusal)`, and `Refused` holds `phase` and `event`
 
 ## [02]-[FUNCTIONS]
@@ -49,19 +49,19 @@ struct Rule<Subject>: Sendable {
 - Parameters every caller fills from one value take that value whole, and an `inout` out-parameter becomes a returned tuple
 - `borrowing` reads a noncopyable argument, `consuming` ends it, `sending` moves a value across isolation, and `borrow { }` lends noncopyable storage
 - One-use bodies stay at the call unless the operation belongs to the type or expresses a recursive or generic relation
-- Declarations stay `internal`, `package` crosses modules, and `public` states the library contract. A synthesized memberwise `init` is at most `internal`
+- Declarations stay `internal`, `package` crosses modules, `public` states the library contract, and memberwise `init` is at most `internal`
 
 ## [03]-[BRANCHING]
 
-Match the values that decide a branch with `switch` and compose synchronous optional work with `map` and `flatMap`. Reserve `if` expressions for compiler-checked availability (`#available`, `#unavailable`, `#_hasSymbol`).
+Branches are expressions: `switch` matches the values that decide a branch, and `map` and `flatMap` compose synchronous optional work:
 
-| [INDEX] | [STATEMENT]                                 | [EXPRESSION]                                                                    |
-| :-----: | :------------------------------------------ | :------------------------------------------------------------------------------ |
-|  [01]   | `if let x { f(x) } else { fallback }`       | `x.map(f) ?? fallback`, or an optional `switch` when an arm suspends or throws     |
-|  [02]   | `var v = a; if c { v = b }`, `switch c { }` | `let v = c ? b : a` for values, or a `switch` over a domain enum                   |
-|  [03]   | `if n < 0 { } else if n < 10 { }`           | `switch n { case ..<0: .low; case 0..<10: .normal; default: .high }`                 |
-|  [04]   | `if case .x(let p) = v { p } else { nil }`  | `v.x` or `v[case: \.x]` on a case-pathable enum, `v.is(\.x)` for a `Bool`          |
-|  [05]   | `do { return try f() } catch { return b }`  | `switch Result(catching: f)` for fallback by reason, with `await` for an async call |
+| [INDEX] | [STATEMENT]                                 | [EXPRESSION]                                                                     |
+| :-----: | :------------------------------------------ | :------------------------------------------------------------------------------- |
+|  [01]   | `if let x { f(x) } else { b }`              | `x.map(f) ?? b`, or an optional `switch` when an arm suspends or throws          |
+|  [02]   | `var v = a; if c { v = b }`, `switch c { }` | `let v = c ? b : a` for values, or a `switch` over a domain enum                 |
+|  [03]   | `if n < 0 { } else if n < 10 { }`           | `switch n { case ..<0: .low; case 0..<10: .normal; default: .high }`             |
+|  [04]   | `if case .x(let p) = v { p } else { nil }`  | `v.x` or `v[case: \.x]` on a case-pathable enum, `v.is(\.x)` for a `Bool`        |
+|  [05]   | `do { return try f() } catch { return b }`  | `switch Result(catching: f)` to answer by reason, with `await` for an async call |
 
 ```swift
 extension Phase {
@@ -76,23 +76,22 @@ extension Phase {
 }
 ```
 
-- List refused cases in closed enums, use `default` for an open value domain, and use `@unknown default` after known cases of a nonfrozen imported enum
-- A `switch` expression yields one value or throws per arm. Bind shared work first and keep a costly read in the arm that needs it
-- Each `where` guards one pattern. `case let (cart?, carrier?)` unwraps two optionals together
-- A flag can select a value or effect description. Model owned modes as cases carrying their own data
+- List refused cases of closed enums, `default` for an open value domain, and `@unknown default` after known cases of nonfrozen imported enums
+- `switch` expressions yield one value or throw per arm. Bind shared work first and keep a costly read in the arm that needs it
+- Each `where` guards one pattern, and `case let (cart?, carrier?)` unwraps both optionals together
+- Flags select a value or effect description, and owned modes become cases carrying their own data
 
 ## [04]-[ITERATION]
 
-Loops become the member naming their shape, an unfold, or a fold, and each step returns a new value:
+Iteration is the member naming its shape, an unfold, or a fold, and each step returns a new value:
 
-| [INDEX] | [LOOP]        | [MEMBER]                                                                                                                |
+| [INDEX] | [SHAPE]       | [MEMBER]                                                                                                                |
 | :-----: | :------------ | :---------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | Running state | `reductions(_:)`, `reductions(_:_:)`, `reductions(into:_:)`, `lazy.reductions` ending at `prefix(while:)`               |
-|  [02]   | Runs, strides | `adjacentPairs()`, `windows(ofCount:)`, `chunked(by:)`, `chunked(on:)`, `chunks(ofCount:)`, `striding(by:)`                |
+|  [01]   | Running state | `reductions(_:)`, `reductions(_:_:)`, `lazy.reductions` ending at `prefix(while:)`                                      |
+|  [02]   | Runs, strides | `adjacentPairs()`, `windows(ofCount:)`, `chunked(by:)`, `chunked(on:)`, `chunks(ofCount:)`, `striding(by:)`             |
 |  [03]   | Split, search | `partitioned(by:)` (false first), `partitioningIndex(where:)`, `firstNonNil(_:)`, `minAndMax()`, `min(count:sortedBy:)` |
 |  [04]   | Key, group    | `keyed(by:)` (last wins, where `Dictionary(uniqueKeysWithValues:)` traps), `grouped(by:)`, `uniqued(on:)`               |
 |  [05]   | Join, nest    | `chain(_:_:)`, `joined(by:)`, `compacted()`, `product(_:_:)`, `combinations(ofCount:)`, `indexed()`                     |
-|  [06]   | Edit in place | `removeAll(where:)`, `moveSubranges(_:to:)` over `indices(where:)`, `OrderedSet.move(indices:to:)`                      |
 
 ```swift
 func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -> [Node]) -> some Sequence<Node> {
@@ -103,10 +102,10 @@ func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -
 }
 ```
 
-- `TreeSet` shares unchanged nodes where `Set` copies its table, and `reduce(into:_:)` and `sequence(state:next:)` write uniquely held state in place
-- Without guaranteed tail calls, unfolds replace deep recursion, a `Deque` queues work, and `adjacentPairs().first { prior, next in prior == next }` finds a fixed point
+- `TreeSet` shares unchanged nodes where `Set` copies its table
+- Without guaranteed tail calls, unfolds replace deep recursion and `adjacentPairs().first { prior, next in prior == next }` finds a fixed point
 - `indirect enum` folds take one closure per case (`fold<R>(_ value: (Decimal) -> R, _ sum: (R, R) -> R) -> R`), so `fold({ $0 }, +)` evaluates
-- Kernels fold `span.indices`, which borrows each element, and write `OutputSpan` through `Array(capacity:initializingWith:)`
+- Folds over `span.indices` borrow each element in place of copying it
 - Split an overloaded chain at a typed `let` or narrow a step to a call (`{ String($0) }` over `String.init`)
 
 ## [05]-[FAILURE]
@@ -131,8 +130,8 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 - Host failures convert once: `catch` throws the domain case holding `error`, and one generic function over `() throws -> T` serves every such call
 - Closure literals throw `any Error` unless they state `throws(E) in`, function references keep `E`, and non-throwing closures bind `E` to `Never`
 - `map`, `filter`, `count(where:)`, `mapValues`, `merge`, `Optional.map` and `flatMap`, `Result.get()`, `Result(catching:)`, `Mutex.withLock` keep `E`
-- A throwing right operand of `??`, `&&`, or `||` widens `E`. Switch on presence to keep a fallback's typed failure
-- `reduce`, `compactMap`, `Sequence.flatMap`, `first(where:)`, and `forEach` widen `E`. Use eager `map` when every element should run before consumption
+- Throwing right operands of `??`, `&&`, or `||` widen `E`. Switch on presence to keep a default's typed failure
+- `reduce`, `compactMap`, `Sequence.flatMap`, `first(where:)`, and `forEach` widen `E`. Use eager `map` to run every element before consumption
 - Async folds widen a throwing stream's `Failure`, and nonthrowing stream transforms preserve it
 
 ## [06]-[EFFECTS]
@@ -140,7 +139,7 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 Swift has no effect system, so a pure core returns effects as data and a shell performs them through dependencies passed as values:
 
 ```swift
-struct Gateway: Sendable { var charge: @Sendable (Order) async throws(Declined) -> Receipt }
+struct Gateway: Sendable { let charge: @Sendable (Order) async throws(Declined) -> Receipt }
 func chargeAll(_ orders: IdentifiedArrayOf<Order>, through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
     await withTaskGroup { group in
         orders.forEach { order in group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order) }) } }
@@ -150,13 +149,13 @@ func chargeAll(_ orders: IdentifiedArrayOf<Order>, through gateway: Gateway) asy
 ```
 
 - `async let` runs a fixed set of children, a task group any number by `addTask` in `forEach`, each a `Result`, as throwing groups widen `E`
-- Fold a stream to exhaustion or use `first(where:)` to stop at a terminal element. Across isolation, send values and await the actor that owns the state
+- Fold a stream to exhaustion or stop at a terminal element with `first(where:)`, and across isolation await the actor owning the state
 - Nonisolated `async` functions run on the caller's actor, `@concurrent` moves work off it, and `Task.immediate` runs to its first suspension
 - `~Copyable` handle owners release in `deinit`, `consuming func close()` ends in `discard self`, `defer` awaits `withTaskCancellationShield` cleanup
-- `Mutex.withLock` returns the next action for its caller to perform unlocked, and `exchange(&queue, with: [])` or `take()` reads state and clears it
+- `Mutex.withLock` returns the next action for its caller to perform unlocked
 - `makeStream(of:)` bridges a callback, `notifications(named:)` an observer, and `Observations { model.isReady }.contains(true)` awaits observed state
 - AsyncAlgorithms adds `merge`, `combineLatest`, `debounce(for:)`, `removeDuplicates()`, `chunks(ofCount:or:)`, and `share()`, which replays nothing
-- Keep host writes and `unsafe` operations at the boundary. Run a selected async operation with `try await operation?()` and synchronous collection effects with `forEach` when no typed failure needs forwarding
+- `try await operation?()` runs a selected async operation, and `forEach` runs collection effects with no typed failure to forward
 
 ## [07]-[DENSITY]
 
@@ -177,7 +176,7 @@ enum Channel: UInt8, CaseIterable, Codable, Sendable {
 
 - Raw values hold the column a decoder reads, one `traits` tuple every other, and synthesized `Comparable` ranks cases as declared without a raw value
 - `phase.case` reads a hashable `PartialCaseKeyPath` that `grouped(by: \.phase.case)` buckets on, and `Phase.allCasePaths` lists every case
-- One result builder on an `Array.init` lets `[Effect] { shown.map(Effect.hide) }` replace `append`, its `buildPartialBlock` folding any part count
+- One result builder on an `Array.init` builds `[Effect] { shown.map(Effect.hide) }`, its `buildPartialBlock` folding any part count
 - Members repeated across types become one protocol extension over the shared requirement, or an attached macro where they read declaration syntax
 
 ## [08]-[SMELLS]
@@ -192,11 +191,11 @@ Each smell names its rebuild:
 |  [04]   | `Task { }` per event, `AsyncStream { continuation in }`         | One consumer task over `makeStream(of:)`, `Task.immediate`             |
 |  [05]   | `addObserver` or `DispatchQueue` callbacks, `sleep` in a loop   | `notifications(named:)`, `Observations`, `actor`, `AsyncTimerSequence` |
 |  [06]   | `for`, `while`, `repeat`, `var` filled by a loop                | `map`, `first(where:)`, `group.allSatisfy(\.self)`, `forEach`          |
-|  [07]   | `enumerated()` reaching a neighbor, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(state:next:)`        |
+|  [07]   | `enumerated()` reaching a neighbor, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(first:next:)`        |
 |  [08]   | ID wrapper, dictionary keyed by its value's ID, case reader     | `Tagged`, `IdentifiedArray`, `@CasePathable`                           |
-|  [09]   | One-use private helper, one-call wrapper over a standard member | Body or member at its caller (`removeAll(where:)`)                     |
-|  [10]   | `static` functions over one `inout` value, assign-only `init`   | `mutating` methods on that value, memberwise `init` when accessible       |
+|  [09]   | One-use private helper, one-call wrapper over a standard member | Body or member at its caller (`partitioned(by:)`)                      |
+|  [10]   | `static` functions over one `inout` value, assign-only `init`   | Methods returning the next value, memberwise `init` when accessible    |
 |  [11]   | Fields one event sets together, dictionaries sharing a key      | One optional struct or enum case, one dictionary of structs            |
-|  [12]   | Entry copied out of a dictionary, edited, and stored back       | `table[id]?.field = next`, `table[key, default: []].append(item)`      |
+|  [12]   | Entry copied out of a dictionary, edited, and stored back       | `merging(_:uniquingKeysWith:)`, `Dictionary(grouping:by:)`             |
 |  [13]   | One case tested across many members (`kind == .archive`)        | `traits` column or closure field per case                              |
 |  [14]   | Protocol per closure, wrapper restating a value's fields        | Struct of closures, `@dynamicMemberLookup` over a key path             |

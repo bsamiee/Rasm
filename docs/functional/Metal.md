@@ -1,6 +1,6 @@
 # [METAL]
 
-Metal Shading Language 4.1 written as typed expressions over values, with safe math and precise functions for numeric contracts, relaxed math and fast functions where output tolerates both, and every warning as an error.
+Functional, expression-oriented Metal Shading Language 4.1 over typed values, with safe math and precise functions for numeric contracts, relaxed math and fast functions where output tolerates both, and every warning as an error.
 
 ## [01]-[SHAPES]
 
@@ -59,10 +59,10 @@ static inline auto composite(const float4 source, const float4 destination, cons
 ```
 
 - Factor codes 0 to 3 decode to 0, 1, α, and 1 − α, `src_over` as `13U`, and `uint(codes >> (4U * op)) & 15U` reads a host tag's 4 bits from a `ulong`
-- `select(fallback, value, mask)` takes `bool` vectors, which `?:` refuses, and runs both arms with their reads in every lane, so both arms stay total
-- Scalar `?:` skips a costly arm or a read in SIMD-groups failing its test, `any(mask) ? select(a, lit(), mask) : a`, its statements in closure `lit`
+- `select(a, b, mask)` takes `bool` vectors, which `?:` refuses, and runs both arms with their reads in every lane, so both arms stay total
+- Scalar `?:` skips a costly arm or a read in SIMD-groups failing its test, `any(mask) ? select(a, lit(), mask) : a`, its costly arm in closure `lit`
 - Run-time picks index a lane, `float4(a, b, c, d)[i]`, and nest `select` among vectors, as an indexed matrix takes a stack slot
-- `switch` returns from each case of a shared enum without `default`, so `-Wswitch` names a missing case, and one `return` after it covers a bad tag
+- Open tag sets nest `?:` over a shared enum's cases, its last arm covering a bad tag, or call `table[tag](p)` on a `visible_function_table`
 
 Divergent lanes of a SIMD-group run both arms, so the time a tag becomes known picks its encoding:
 
@@ -72,7 +72,7 @@ Divergent lanes of a SIMD-group run both arms, so the time a tag becomes known p
 |  [02]   | Pipeline creation  | `[[function_constant]]` value passed as an argument | Specialization deletes arms     |
 |  [03]   | Dispatch           | `flag ? f(a) : f(b)` over one closure `f`           | One arm runs, all arms compile  |
 |  [04]   | Thread, same shape | Bits of one `uint` decoded into coefficients        | No branch                       |
-|  [05]   | Thread, open set   | `switch` returning from each case                   | Every arm with a live lane runs |
+|  [05]   | Thread, open set   | `?:` chain or `visible_function_table` call         | Every arm with a live lane runs |
 
 ## [04]-[ITERATION]
 
@@ -88,13 +88,12 @@ static inline auto strongest(const array<float3, 9> window, constant float3x3* c
 }
 ```
 
-- Self calls loop as the last act of a `?:` chain in their own lambda, beside scalar, vector, or call arms, or of an `if` in a `void` fold that stores
+- Self calls loop as the last act of a `?:` chain in their own lambda, beside scalar, vector, or call arms
 - `: state` of a struct or 3+ columns recurses where `: done(state)` loops, as can a self call in a second lambda or beside a closure called twice
 - Best-candidate folds hold candidate and score in one vector, `float4(select(held.rgb, c, d < held.a), min(held.a, d))`, so `: state` loops
 - Recursion past the stack `maxCallStackDepth` reserves returns wrong values or hangs the GPU, and shader validation alone names a stack overflow
 - AIR from `metal -S -emit-llvm` shows recursion as a function calling itself, and `-O0` and `-O1` keep every one, so debug libraries keep the default
 - Closures called twice at any depth below a step take `__attribute__((always_inline))` after their parameters, or arguments in place of captures
-- `if (more) { [[clang::musttail]] return self(self, next); } return held;` loops with any state or call and refuses a wrapped self call
 - Window folds step `at` to `select(at + int2(by.x, 0), int2(first.x, at.y + by.y), bool2(at.x + by.x > last.x))`, `by` 1 or a tile load's group size
 
 ## [05]-[FAILURE]
@@ -133,7 +132,7 @@ static inline auto hit(const float3 origin, const float3 direction, const float4
 
 ## [06]-[EFFECTS]
 
-Kernel bodies are the imperative shell: each reads, calls pure functions, and writes once, and one window serves every value derived from it:
+Kernel bodies read, call pure functions, and write once per thread, and one window serves every value derived from it:
 
 ```metal
 [[kernel]] void edges(texture2d<float, access::write> out [[texture(0)]],
@@ -152,7 +151,6 @@ Kernel bodies are the imperative shell: each reads, calls pure functions, and wr
 - Windows load into `threadgroup` memory from 5x5 over 32-bit float texels, as direct reads are quicker at 3x3 and over 16-bit texels
 - Neighbors of positive weights `a` and `b` fixed by position take one linear `sample` at `b / (a + b)`, rounded to 1/256, scaled by `a + b`
 - Scratch textures hold the channels their reader uses, one for a scalar although `write` takes `float4`, and pixel labels take `texture2d<int>`
-- Stores and atomics some lanes skip take one `if`, as Metal has no masked store, `select` runs both arms, and adding 0 still contends for its word
 - Collectives, and `fwidth` or mipmapped `sample` in a fragment, run before any conditional, as a branch drops its inactive lanes from each
 - Appends add a SIMD-group's `simd_sum` in one `simd_is_first()` atomic, and `simd_prefix_exclusive_sum` ranks lanes after its `simd_broadcast_first`
 
@@ -190,9 +188,9 @@ Each smell takes the rebuild beside it:
 
 | [INDEX] | [SMELL]                                                        | [REBUILD]                                                           |
 | :-----: | :------------------------------------------------------------- | :------------------------------------------------------------------ |
-|  [01]   | `return -1.0F` for no hit, `Optional<float>` per distance      | NaN, `fmin` folds, `isfinite` at the boundary                       |
+|  [01]   | `return -1.0F` for no hit, `Optional<float>` per distance      | NaN, `fmin` folds, `isfinite` where a hit is read                   |
 |  [02]   | `switch (op)` over cases of one formula, `rank == 1 ? x : y`   | Bits decoded into coefficients, `template <int Rank>`               |
 |  [03]   | `float m; if (c) m = a; else m = b;`, an `if` mutating `.rgb`  | `const float m = select(b, a, c);`, `float4(mix(c.rgb, r, w), c.a)` |
-|  [04]   | `out.write(fallback, at); return;` before costly work          | One `write` of `valid ? texel() : fallback`, statements in `texel`  |
+|  [04]   | `out.write(blank, at); return;` before costly work             | One `write` of `valid ? texel() : blank` over closure `texel`       |
 |  [05]   | `if (index >= count) return;` beside a `count` argument        | `dispatchThreads` of `count` threads, which starts none past it     |
 |  [06]   | Uniform field holding `1.0F / x`, `threadgroup` slot beside it | Expression in the body                                              |
