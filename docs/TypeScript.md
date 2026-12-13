@@ -19,15 +19,8 @@ Workspace rules and root configuration:
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
 - Manifests specify versions only through `catalog:` and `workspace:` and hold no `scripts` or `project.json`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
-- Nix and the Windows SDK action pins pnpm. `pnpm-workspace.yaml` owns the workspace globs, catalog, and package manager settings
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
-- Root targets `check--typescript` (oxlint, `tsc`, knip), `check--jscpd`, and `check--conformance` (`nx conformance:check`) check workspace invariants
-- Non-publishable emitting projects run oxlint under `check`; `noEmit` ones run `tsc` and oxlint; publishable ones split `check--{typescript,publint}`
-- Hybrid emitting TS and Vite projects split `build` into `build--typescript` and `build--vite`; hybrid suites split `test--{vitest,playwright}`
 - Upstream artifact aggregates (`build`, `codegen`, `typegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
-- `nx.json` sets `useDaemonProcess: false` to avoid unrotated `daemon.log` growth, and the flake sets `NX_ISOLATE_PLUGINS=false` for faster graphs
-- `storeDir` and `cacheDir` keep pnpm caches in `.cache/pnpm` on checkout volume for fast cloning and hard-linking
-- `minimumReleaseAge: 0` installs releases immediately, `saveExact: true` writes exact versions, and `allowBuilds` approves install scripts
 
 Catalog and dependency specifiers:
 
@@ -95,8 +88,8 @@ Manifest fields:
 Exports and internal `#/` imports:
 - `exports` point directly to `.ts` sources (`./a/b` -> `./a/b.ts` -> `./dist/a/b.js`) with zero remapped aliases
 - Single-module libs and Nx plugins expose `.` (`./plugin.ts`), and conditional entries (`./server` `{ workerd, default }`) mirror `publishConfig`
-- Manifests omit legacy `main`, `module`, and top-level `types`; `src/`, `internal/`, `index.ts`, and `.shared.ts` stay banned
-- Multi-runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) belong only in multi-runtime packages, exported 1:1 with suffix
+- Manifests omit legacy `main`, `module`, and top-level `types`
+- Multi-runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) belong only in multi-runtime packages, exported 1:1 with suffix, never `.shared.ts`
 - Internal imports use `#/<path>` (extensionless for `.ts`, explicit extension for `.json`/`.css`/`.svg`); unused `imports` keys fail knip
 - `@rasm/vite/checks` resolves Vite-queried `#/` specifiers (`#/style.css?inline`), and oxlint enforces `#/` extensions over relative paths
 - `sideEffects` names basenames (`host.*`) or asset globs (`./styles/*.css`) so one entry covers source and `dist`
@@ -150,12 +143,13 @@ Written compiler options and project references:
 
 Vitest root layout and `@rasm/nx-vitest` inference:
 - Root `vitest.config.ts` loads shared options (`vitestConfig.base`, `vitestConfig.bounded`) from pure-JS `@rasm/testing/vitest`
-- `vitest.config.ts` sets `fsModuleCachePath: '.cache/vitest'` and `forceRerunTriggers: ['**/global-setup.ts']`
+- `vitest.config.ts` reruns every suite when a `global-setup.ts` changes (`forceRerunTriggers`)
 - Suites splitting into Vitest projects (Workers, container, or browser runs) keep a local `vitest.config.ts`, and root `vitest run` skips them
 - Workspace packages with `vitest` in `devDependencies` (not `peerDependencies`) and no local `vitest.config.ts` run as inline projects
-- Pure-Node inline projects use `pool: 'threads', isolate: false`; suites using `nx`, `@rasm/testing`, or `global-setup.ts` use `forks`
+- Inline projects share `threads`, and `nx.metadata.vitestIsolate`, a `global-setup.ts`, or an `nx` or `@nx/devkit` dependency select isolated `forks`
+- `nx.metadata.vitestLong`, a `global-setup.ts`, or a container, WebDriver, or MCP conformance dependency select `vitestConfig.long` timeouts
 - `vitestConfig.bounded` adds `--process-timeout` and `--process-timeout-worker-stacks` on `pool === 'forks'` when inspector is off
-- Root config sets `allowOnly: false`, `restoreMocks`, `restoreRandom`, `unstubEnvs`, `unstubGlobals`, and `.artifacts/vitest/attachments`
+- `vitestConfig.base` sets `allowOnly: false`, `restoreMocks`, `restoreRandom`, `unstubEnvs`, `unstubGlobals`, and `.artifacts/vitest/attachments`
 - Omitted inline `include` lets Vitest skip `*.test-d.ts` (type-checked by `tsc --noEmit`) while Knip still recognizes `*.test-d.ts` entries
 - Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
 - `@rasm/nx-vitest` infers `bench` (`cache: false`, `parallelism: false`, `--experimental.viteModuleRunner=false`) where `*.bench.ts` files match
@@ -164,21 +158,18 @@ Vitest root layout and `@rasm/nx-vitest` inference:
 
 Build and check strategy by product kind:
 
-| [INDEX] | [PRODUCT]              | [BUILD]                                 | [CHECK]                                  |
-| :-----: | :--------------------- | :-------------------------------------- | :--------------------------------------- |
-|  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check--typescript` and `check--publint` |
-|  [02]   | Private tool or script | None, Node strips types                 | `check` (`tsc --noEmit` + oxlint)        |
-|  [03]   | Hybrid TS and Vite app | `build--typescript` and `build--vite`   | `check` (`tsc --noEmit` + oxlint)        |
-|  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)        |
+| [INDEX] | [PRODUCT]              | [BUILD]                                 | [CHECK]                                      |
+| :-----: | :--------------------- | :-------------------------------------- | :------------------------------------------- |
+|  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check` (oxlint, `publint` when publishable) |
+|  [02]   | Private tool or script | None, Node strips types                 | `check` (`tsc --noEmit` + oxlint)            |
+|  [03]   | Hybrid TS and Vite app | `build--typescript` and `build--vite`   | `check` (oxlint)                             |
+|  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
-Emit, bundling, and pack checks:
+Emit and bundling:
 - Libraries publish ES modules via `tsc` into `dist/`, preserving `#/` specifiers rewritten through `publishConfig.imports` and `exports`
 - `files` allowlists `dist/**/*.js` and `dist/**/*.d.ts` so source maps, `.ts`, tests, and `*.tsbuildinfo` stay out of tarballs
 - Apps and CLIs bundle with Vite (Rolldown and Oxc), listing `@rasm/vite/checks` first among their plugins
 - Server and CLI bundles inline `devDependencies` (`noExternal: true`), disable mangling (`mangle: false`), and emit external source maps
 - `@rasm/telemetry` reads external source maps lazily on first error, leaving `--enable-source-maps` off
 - `@rasm/vite/single-executable` packs VFS archives via `effect/encoding` `Zip`, sets `NODE_COMPILE_CACHE`, and signs macOS binaries
-- TS consumers referencing hybrid TS and Vite packages depend on `build--typescript`, leaving pure Vite outputs to `build--vite`
-- `pack` (`pnpm pack --out <file>.tgz`) checks specifiers, `check--publint` runs `publint --strict`, and root `check--typescript` runs `knip`
-- `release.version` sets `conventionalCommits: true`, `fallbackCurrentVersionResolver: "disk"`, `releaseBoundaryCheck: "error"`, `chore: publish`
-- `nx-release-publish` runs `pnpm publish` on packed tarballs under GitHub Actions OIDC trusted publishing with automatic provenance
+- Projects depending on a hybrid TS and Vite package depend on its `build--typescript`, and on `build` of other emitting dependencies

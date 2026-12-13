@@ -19,7 +19,7 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [07]   | `knip`                       | Every workspace package            | Unused files, exports, and dependencies, import cycles    |
 |  [08]   | `jscpd`                      | Every source file                  | Copied code                                               |
 |  [09]   | `publint`                    | Packed archive                     | `exports`, `imports`, and entry files a consumer resolves |
-|  [10]   | `nx conformance`             | Project graph, manifests, configs  | Dependency direction, targets, tsconfig and export maps   |
+|  [10]   | `nx conformance:check`       | Project graph, manifests, configs  | Dependency direction, targets, tsconfig and export maps   |
 
 ## [02]-[LINT_CONFIGURATION]
 
