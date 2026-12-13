@@ -17,6 +17,8 @@ Metal has no benchmark runner, so each host language's runner measures the GPU w
 |  [07]   | `xctrace`, Xcode GPU capture | Diagnosis         | Encoder intervals, GPU performance state, counters, shader cost |
 |  [08]   | `powermetrics`               | Diagnosis         | GPU frequency residency and power over a run, read as root      |
 
+Cases that compare hosts run the same work in each: the color-grade case applies one chain, `unpremultiply` -> `primary` -> `gamut_compression` -> `aces_fitted` -> `transfer_gamma` -> `premultiply`, in C++, Swift, and .NET alike
+
 Runner members the GPU cases use:
 - Google Benchmark: `UseManualTime` with `State::SetIterationTime(seconds)`, so `real_time`, rates, and `MinTime` read GPU time
 - Google Benchmark: `ArgNames` for width and height, `Complexity(oN)` over pixels, `SkipWithError` for a refused device or buffer
@@ -182,7 +184,7 @@ Per-pass timing changes the work it measures, so it runs as its own case:
 
 Derived throughput, recorded as run context, compares a kernel with the device:
 - `bytes_per_second` divides the bytes a kernel must read and write once by `gpu_ns`
-- `bandwidth/copy` measures a streaming copy over a working set past the system level cache, giving the attainable bandwidth of the same device
+- `imaging/copy` measures a streaming copy over a working set past the system level cache, giving the attainable bandwidth of the same device
 - Compute-bound kernels report `items_per_second` over their operation count
 
 Occupancy and register pressure come from the compiled pipeline and the GPU tools, outside the gate:
