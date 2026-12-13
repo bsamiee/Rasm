@@ -25,7 +25,7 @@ class Command extends Schema.Opaque<Command>()(
         cwd: Schema.optionalKey(Schema.String),
         env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
         forwardAllArgs: Schema.optionalKey(Schema.Boolean),
-        when: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+        when: Schema.NonEmptyArray(Schema.String).pipe(Schema.optionalKey),
     }),
 ) {
     static readonly Entry = Schema.Union([Schema.NonEmptyArray(Schema.String), Command]).pipe(Schema.decodeTo(Command, SchemaTransformation.transform({ decode: (entry) => (Predicate.hasProperty(entry, 'command') ? entry : { command: entry }), encode: Function.identity })));
@@ -45,30 +45,27 @@ class Command extends Schema.Opaque<Command>()(
     };
 }
 
+const Options = Schema.Record(Schema.String, Schema.Unknown);
+
 class Step extends Schema.Opaque<Step>()(
     Schema.Struct({
         executor: Schema.NonEmptyString,
-        options: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
         forwardAllArgs: Schema.optionalKey(Schema.Boolean),
     }),
 ) {
-    static readonly run = (stated: Step, options: { readonly context: ExecutorContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) =>
-        Effect.gen(function* () {
-            const { context } = options;
-            const [{ parseExecutor }, { getExecutorInformation }, { combineOptionsForExecutor }] = yield* Effect.promise(() => Promise.all([import('@nx/devkit/internal'), import('nx/src/command-line/run/executor-utils'), import('nx/src/utils/params')]));
-            const [provider, name] = parseExecutor(stated.executor);
-            const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
-            const combined = combineOptionsForExecutor(options.dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose);
-            const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(options.__unparsed__) ? { ...combined, __unparsed__: [...options.__unparsed__] } : combined;
-            const produced = yield* Effect.sync(() => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }));
-            const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, (cause) => new Cause.UnknownError(cause))) : [yield* Effect.promise(() => produced)];
-            return outcomes.every(({ success }) => success) ? undefined : yield* new Cause.UnknownError(undefined, `${stated.executor} failed for ${context.projectName ?? context.root}`);
-        });
+    static readonly run = Effect.fnUntraced(function* (stated: Step, { context, dryRun, __unparsed__ }: { readonly context: ExecutorContext; readonly dryRun: boolean; readonly __unparsed__: readonly string[] }) {
+        const [{ parseExecutor }, { getExecutorInformation }, { combineOptionsForExecutor }] = yield* Effect.promise(() => Promise.all([import('@nx/devkit/internal'), import('nx/src/command-line/run/executor-utils'), import('nx/src/utils/params')]));
+        const [provider, name] = parseExecutor(stated.executor);
+        const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
+        const combined = yield* Schema.decodeUnknownEffect(Options)(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
+        const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(__unparsed__) ? { ...combined, __unparsed__: [...__unparsed__] } : combined;
+        const produced = yield* Effect.sync(() => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }));
+        const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, (cause) => new Cause.UnknownError(cause))) : [yield* Effect.promise(() => produced)];
+        return outcomes.every(({ success }) => success) ? undefined : yield* new Cause.UnknownError(undefined, `${stated.executor} failed for ${context.projectName ?? context.root}`);
+    });
     static readonly Entry = Schema.Union([Command.Entry, Step]);
-    static readonly perform = (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) =>
-        Effect.gen(function* () {
-            return isStep(entry) ? yield* Step.run(entry, options) : yield* Effect.asVoid(Command.run(entry, options));
-        });
+    static readonly perform = (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) => (isStep(entry) ? Step.run(entry, options) : Effect.asVoid(Command.run(entry, options)));
 }
 
 const isStep = Schema.is(Step);

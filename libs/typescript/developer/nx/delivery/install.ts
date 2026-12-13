@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { platform } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Effect, Exit, FileSystem, PlatformError, Ref, Schedule } from 'effect';
+import { Array, Boolean, Effect, Exit, FileSystem, PlatformError, Ref, Schedule } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -98,10 +98,7 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {
             const retain = yield* Ref.make(false);
             const temporary = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.${basename(to)}-` }), (folder) =>
-                Effect.when(
-                    fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie),
-                    Effect.map(Ref.get(retain), (keep) => !keep),
-                ),
+                Effect.when(fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie), retain.pipe(Ref.get, Effect.map(Boolean.not))),
             );
             const artifact = join(temporary, basename(to));
             if (from !== undefined) {
@@ -144,7 +141,7 @@ const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
                         Effect.catchReason('PlatformError', 'AlreadyExists', () => operations.exchange(artifact, to).pipe(Effect.as(preserve(assertInstalled.pipe(Effect.andThen(operations.exchange(artifact, to))), artifact)))),
                     ),
                     (undo, exit) => (Exit.isFailure(exit) ? undo : Effect.void),
-                );
+                ).pipe(Effect.asVoid);
                 return;
             }
             const previous = join(temporary, `${basename(artifact)}.previous`);

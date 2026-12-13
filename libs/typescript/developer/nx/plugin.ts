@@ -336,8 +336,6 @@ const spreadTarget = (target: TargetConfiguration): TargetConfiguration => {
     };
 };
 
-const toolVerb = (name: string): Option.Option<string> => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => name.slice(0, at));
-
 const describe = ({ description, help }: Described): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example: { options: { dryRun: true } } } }) });
 
 const emitWarnings = (warnings: readonly string[]) => {
@@ -781,7 +779,7 @@ const createPlugin = <Options, Encoded>(
                                                         });
                                                         const aggregates = Record.collect(
                                                             Array.groupBy(
-                                                                Array.filterMap(Record.toEntries(finalized), ([name, target]) => Option.match(toolVerb(name), { onNone: () => Result.failVoid, onSome: (verb) => Result.succeed({ verb, target }) })),
+                                                                Array.getSomes(Record.toEntries(finalized).map(([name, target]) => Option.map(String.indexOf(TOOL_SEPARATOR)(name), (at) => ({ verb: name.slice(0, at), target })))),
                                                                 Struct.get('verb'),
                                                             ),
                                                             (verb, members) =>
