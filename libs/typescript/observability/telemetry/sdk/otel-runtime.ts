@@ -38,10 +38,9 @@ const OtelRuntime = {
     slots,
     readGlobal,
     writeGlobal: (key: string, value: unknown): void => {
-        const api = globalApi();
-        if (Option.isSome(api)) {
-            Reflect.set(api.value, key, value);
-        }
+        Option.toArray(globalApi()).forEach((api) => {
+            Reflect.set(api, key, value);
+        });
     },
     claim: <Sdk>(claimed: Record.ReadonlyRecord<string, (typeof slots)[keyof typeof slots]>, start: () => Sdk) => {
         const before = Record.map(claimed, (slot) => slot.read());

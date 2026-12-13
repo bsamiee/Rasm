@@ -56,23 +56,14 @@ class BrowserTelemetry extends Context.Service<
             },
     ): Layer.Layer<BrowserTelemetry> =>
         Effect.gen(function* () {
-            const inert = Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone });
-            if (!Predicate.hasProperty(globalThis, 'document')) {
-                return inert;
-            }
+            yield* Effect.fromOption(Option.liftPredicate(globalThis, Predicate.hasProperty('document')));
             const configs = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
-            const base = Option.fromUndefinedOr(options.baseUrl).pipe(Option.flatMap(parseUrl));
-            if (options.baseUrl !== undefined && Option.isNone(base)) {
-                yield* Effect.logWarning('invalid browser OTLP baseUrl').pipe(Effect.annotateLogs({ baseUrl: options.baseUrl }));
-            }
+            const base = yield* Option.fromUndefinedOr(options.baseUrl).pipe(Option.map(parseUrl), Effect.transposeOption, Effect.map(Option.flatten));
             const endpoints = yield* Effect.all(
                 Record.map(configs, (config, signal) =>
                     Match.value(config).pipe(
                         Match.when(false, () => Effect.succeedNone),
-                        Match.when({ url: Match.string }, ({ url }) => {
-                            const parsed = parseUrl(url).pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname}${search}`));
-                            return (Option.isNone(parsed) ? Effect.logWarning('invalid browser OTLP signal url').pipe(Effect.annotateLogs({ signal, url })) : Effect.void).pipe(Effect.as(parsed));
-                        }),
+                        Match.when({ url: Match.string }, ({ url }) => parseUrl(url).pipe(Effect.map(Option.map(({ origin, pathname, search }) => `${origin}${pathname}${search}`)), Effect.annotateLogs({ signal }))),
                         Match.orElse(() => Effect.succeed(base.pipe(Option.map(({ origin, pathname, search }) => `${origin}${pathname.replace(/\/+$/u, '')}/v1/${signal}${search}`)))),
                     ),
                 ),
@@ -80,9 +71,7 @@ class BrowserTelemetry extends Context.Service<
             const logs = activeSignal(configs.logs, endpoints.logs);
             const traces = activeSignal(configs.traces, endpoints.traces);
             const metrics = activeSignal(configs.metrics, endpoints.metrics);
-            if (Option.isNone(logs) && Option.isNone(traces) && Option.isNone(metrics)) {
-                return inert;
-            }
+            yield* Effect.fromOption(Option.firstSomeOf([logs, traces, metrics]));
             const signals = { logs: Option.isSome(logs), traces: Option.isSome(traces) };
             const state = MutableRef.make<Lifecycle>(Lifecycle.Disabled());
             const flushTimeout = options.flushTimeout ?? Duration.seconds(2);
@@ -276,18 +265,20 @@ class BrowserTelemetry extends Context.Service<
                         }).pipe(Effect.annotateLogs({ instrumentation: target.instrumentationName }), Effect.ignore({ log: 'Warn' })),
                     { discard: true },
                 );
-            const stop = Effect.fnUntraced(
-                function* (next: Data.TaggedEnum.Value<Lifecycle, 'Disabled' | 'Closed'>) {
-                    const previous = MutableRef.getAndSet(state, next);
-                    if (Lifecycle.$is('Enabled')(previous)) {
-                        yield* toggle((target) => target.disable(), 'browser instrumentation disable failed').pipe(Effect.andThen(session.pipe(Option.map(Struct.get('stop')), Effect.transposeOption)));
-                    }
-                },
-                Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
-                Effect.uninterruptible,
-                gate.withPermit,
-                Effect.asVoid,
-            );
+            const stop = (next: Data.TaggedEnum.Value<Lifecycle, 'Disabled' | 'Closed'>) =>
+                toggle((target) => target.disable(), 'browser instrumentation disable failed').pipe(
+                    Effect.andThen(session.pipe(Option.map(Struct.get('stop')), Effect.transposeOption)),
+                    Effect.when(
+                        Effect.map(
+                            Effect.sync(() => MutableRef.getAndSet(state, next)),
+                            Lifecycle.$is('Enabled'),
+                        ),
+                    ),
+                    Effect.when(Effect.sync(() => state.pipe(MutableRef.get, Predicate.not(Lifecycle.$is('Closed'))))),
+                    Effect.uninterruptible,
+                    gate.withPermit,
+                    Effect.asVoid,
+                );
             const service = {
                 enable: Effect.gen(function* () {
                     MutableRef.set(state, Lifecycle.Starting());
@@ -304,20 +295,16 @@ class BrowserTelemetry extends Context.Service<
                 sessionId: session.pipe(Option.map(Struct.get('sessionId')), Option.getOrElse(Function.constant(Effect.succeedNone))),
             };
             yield* Effect.addFinalizer(() => stop(Lifecycle.Closed()));
-            if (options.enabled !== false) {
-                yield* service.enable;
-            }
-            if (Array.isReadonlyArrayNonEmpty(flushTargets)) {
-                const run = Effect.runForkWith(yield* Effect.context<never>());
-                const signal = yield* Effect.abortSignal;
-                document.addEventListener(
-                    'visibilitychange',
-                    () => {
-                        run(document.visibilityState === 'hidden' ? service.flush : Effect.void, { signal });
-                    },
-                    { signal },
-                );
-            }
+            yield* options.enabled === false ? Effect.void : service.enable;
+            const run = Effect.runForkWith(yield* Effect.context<never>());
+            const signal = yield* Effect.abortSignal;
+            document.addEventListener(
+                'visibilitychange',
+                () => {
+                    run(document.visibilityState === 'hidden' ? service.flush : Effect.void, { signal });
+                },
+                { signal },
+            );
             return Layer.mergeAll(
                 Layer.succeed(BrowserTelemetry, service),
                 ...tracing.pipe(
@@ -338,7 +325,9 @@ class BrowserTelemetry extends Context.Service<
                     Option.toArray,
                 ),
             );
-        }).pipe(Layer.unwrap, (exporters) => LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }));
+        }).pipe(Effect.catchNoSuchElement, Effect.map(Option.getOrElse(() => Layer.succeed(BrowserTelemetry, { enable: Effect.void, disable: Effect.void, flush: Effect.void, sessionId: Effect.succeedNone }))), Layer.unwrap, (exporters) =>
+            LogRecord.layer(exporters, { ...options, sinks: options.sinks ?? [Logger.consolePrettyBrowser()] }),
+        );
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -359,6 +348,9 @@ const parseUrl = (raw: string) =>
     Option.liftPredicate(raw.trim(), String.isNonEmpty).pipe(
         Option.flatMapNullishOr((url) => URL.parse(url, document.baseURI)),
         Option.filter(({ protocol }) => protocol === 'http:' || protocol === 'https:'),
+        Effect.fromOption,
+        Effect.tapError(() => Effect.logWarning('invalid browser OTLP url').pipe(Effect.annotateLogs({ url: raw }))),
+        Effect.option,
     );
 
 const activeSignal = <Config extends { readonly url?: string | undefined; readonly processors?: readonly unknown[] | undefined }>(config: false | Config, url: Option.Option<string>) =>
@@ -400,13 +392,13 @@ const INSTRUMENTATIONS = {
 
 const acquireSdk = <Provider>(signal: keyof typeof CLAIMS, start: () => { readonly shutdown: () => Promise<void>; readonly provider: Option.Option<Provider> }, shutdownTimeout: Duration.Input) =>
     Effect.acquireRelease(
-        Effect.gen(function* () {
+        Effect.suspend(() => {
             const { sdk, release } = OtelRuntime.claim(CLAIMS[signal], start);
             const stop = OtelRuntime.shutdown(sdk, shutdownTimeout, `browser ${signal} telemetry`).pipe(Effect.ensuring(Effect.sync(release)));
-            if (Option.isNone(sdk.provider)) {
-                yield* Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop));
-            }
-            return { provider: sdk.provider, stop: Option.isSome(sdk.provider) ? stop : Effect.void };
+            return Option.match(sdk.provider, {
+                onNone: () => Effect.logWarning(`browser ${signal} SDK started no provider, ${signal} export disabled`).pipe(Effect.andThen(stop), Effect.as(Effect.void)),
+                onSome: () => Effect.succeed(stop),
+            }).pipe(Effect.map((held) => ({ provider: sdk.provider, stop: held })));
         }),
         Struct.get('stop'),
     ).pipe(Effect.map(Struct.get('provider')));

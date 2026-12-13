@@ -63,7 +63,7 @@ const RotatingFile = {
                 ),
             ),
             Effect.asSome,
-            Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.succeedNone),
+            Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.succeed(Option.none<FileSystem.File.Info>())),
         );
         return yield* Logger.batched(self, {
             window: options?.batchWindow ?? DEFAULTS.batchWindow,
@@ -73,39 +73,29 @@ const RotatingFile = {
                     const expired = yield* olderThan(policy.age);
                     const due = (info: FileSystem.File.Info) =>
                         ByteSize.isGreaterThan(info.size, ByteSize.zero) && (ByteSize.isGreaterThan(ByteSize.sum(info.size, ByteSize.bytes(payload.byteLength)), policy.size) || Option.exists(Option.firstSomeOf([Option.filter(info.birthtime, (date) => date.getTime() > 0), info.mtime]), expired));
-                    const current = yield* Effect.all([ScopedRef.get(handle), stat(file)]);
-                    if (!Option.exists(Option.all(current), ([{ info }, active]) => same(info, active) && !due(active))) {
-                        yield* ScopedRef.set(
-                            handle,
-                            Effect.gen(function* () {
-                                yield* files.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
-                                const owned = yield* Effect.acquireRelease(acquire, (held) => held.pipe(Option.map(release), Effect.transposeOption));
-                                const shifting = Option.exists(yield* stat(file), due);
-                                if (Option.isSome(owned)) {
-                                    yield* Effect.forEach(
-                                        Array.makeBy(shifting ? policy.backups + 1 : policy.backups, (step) => policy.backups - step),
-                                        Effect.fnUntraced(function* (index) {
-                                            const entry = yield* stat(slot(index));
-                                            if (Option.isNone(entry)) {
-                                                return;
-                                            }
-                                            if ((shifting && index === policy.backups) || (index > 0 && Option.exists(entry.value.mtime, expired))) {
-                                                return yield* files.remove(slot(index), { force: true });
-                                            }
-                                            if (shifting) {
-                                                yield* files.rename(slot(index), slot(index + 1));
-                                            }
-                                        }),
+                    yield* ScopedRef.set(
+                        handle,
+                        Effect.gen(function* () {
+                            yield* files.makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 });
+                            const owned = yield* Effect.acquireRelease(acquire, (held) => held.pipe(Option.map(release), Effect.transposeOption));
+                            const shifting = Option.exists(yield* stat(file), due);
+                            const keep = shifting ? (index: number) => files.rename(slot(index), slot(index + 1)) : () => Effect.void;
+                            yield* owned.pipe(
+                                Option.map(() =>
+                                    Effect.forEach(
+                                        Array.makeBy(policy.backups + 1, (step) => policy.backups - step),
+                                        (index) => stat(slot(index)).pipe(Effect.map(Option.map(({ mtime }) => ((shifting && index === policy.backups) || (index > 0 && Option.exists(mtime, expired)) ? files.remove(slot(index), { force: true }) : keep(index)))), Effect.flatMap(Effect.transposeOption)),
                                         { discard: true },
-                                    );
-                                }
-                            }).pipe(
-                                Effect.scoped,
-                                Effect.andThen(files.open(file, { flag: 'a', mode: 0o600 })),
-                                Effect.flatMap((writer) => Effect.map(writer.stat, (info) => Option.some({ writer, info }))),
-                            ),
-                        );
-                    }
+                                    ),
+                                ),
+                                Effect.transposeOption,
+                            );
+                        }).pipe(
+                            Effect.scoped,
+                            Effect.andThen(files.open(file, { flag: 'a', mode: 0o600 })),
+                            Effect.flatMap((writer) => Effect.map(writer.stat, (info) => Option.some({ writer, info }))),
+                        ),
+                    ).pipe(Effect.when(Effect.map(Effect.all([ScopedRef.get(handle), stat(file)]), (current) => !Option.exists(Option.all(current), ([{ info }, active]) => same(info, active) && !due(active)))));
                     yield* ScopedRef.get(handle).pipe(Effect.map(Option.map(({ writer }) => writer.writeAll(payload))), Effect.flatMap(Effect.transposeOption));
                     yield* Ref.set(failed, false);
                 },

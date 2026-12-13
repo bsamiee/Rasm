@@ -208,9 +208,7 @@ const layer = (options: NodeOptions): Layer.Layer<never> => {
                     Option.map((writeLine) =>
                         Logger.make((entry: Logger.Options<unknown>) => {
                             const formatted = record.log(entry);
-                            if (entry.logLevel !== 'All' && entry.logLevel !== 'None') {
-                                writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
-                            }
+                            writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
                         }),
                     ),
                 ),

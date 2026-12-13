@@ -5,7 +5,7 @@ import { Context, type Effect, type LogLevel, type PlatformError } from 'effect'
 class SystemLog extends Context.Service<
     SystemLog,
     {
-        readonly open: (subsystem: string) => Effect.Effect<(category: string, severity: LogLevel.Severity, message: () => string) => void, PlatformError.PlatformError>;
+        readonly open: (subsystem: string) => Effect.Effect<(category: string, severity: LogLevel.LogLevel, message: () => string) => void, PlatformError.PlatformError>;
     }
 >()('@rasm/telemetry/logs/system/SystemLog') {}
 
