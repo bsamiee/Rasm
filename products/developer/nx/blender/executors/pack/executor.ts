@@ -40,9 +40,9 @@ const VendoredProject = Schema.decodeUnknownEffect(
     Schema.Struct({
         name: Schema.NonEmptyString,
         version: Schema.NonEmptyString,
-        'import-names': Schema.NonEmptyArray(Schema.NonEmptyString),
-        'import-namespaces': Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-    }),
+        imports: Schema.NonEmptyArray(Schema.NonEmptyString),
+        namespaces: Schema.Array(Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    }).pipe(Schema.encodeKeys({ imports: 'import-names', namespaces: 'import-namespaces' })),
 );
 const WheelTag = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Tag: ', Schema.String]));
 const VendoredWheels = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String, imports: Schema.Array(Schema.String), namespaces: Schema.Array(Schema.String), wheel: Schema.String }))));
@@ -136,13 +136,13 @@ const pack = executor(
                     Effect.fnUntraced(function* ({ name, local }) {
                         const memberFile = path.resolve(owner, local, Pyproject.file);
                         const { project: localProject } = yield* Effect.flatMap(fs.readFileString(memberFile), (content) => Pyproject.parse(content, memberFile));
-                        const { version, 'import-names': imports, 'import-namespaces': namespaces } = yield* VendoredProject(localProject).pipe(
+                        const vendoredProject = yield* VendoredProject(localProject).pipe(
                             Effect.filterOrFail(({ name: distribution }) => distributionName(distribution) === name),
                             Effect.mapError(NxError.from({ _tag: 'Missing', expected: `name ${name}, version, and declared import names` }, memberFile)),
                         );
                         const matches = upstream.filter((wheel) => {
                             const [found, release] = path.basename(wheel).split('-', 2);
-                            return found !== undefined && distributionName(found) === name && release === version && wheel.endsWith('-py3-none-any.whl');
+                            return found !== undefined && distributionName(found) === name && release === vendoredProject.version && wheel.endsWith('-py3-none-any.whl');
                         });
                         const folder = path.join(vendor, name);
                         const [wheel] = yield* Effect.filterOrFail(
@@ -153,9 +153,9 @@ const pack = executor(
                                       Effect.map((wheels) => wheels.map((file) => path.join(folder, file))),
                                   ),
                             Predicate.isTupleOf(1),
-                            (found) => NxError.of(Array.isReadonlyArrayNonEmpty(found) ? { _tag: 'Ambiguous', candidates: found } : { _tag: 'Missing', expected: `wheel for ${name}==${version}` }, memberFile),
+                            (found) => NxError.of(Array.isReadonlyArrayNonEmpty(found) ? { _tag: 'Ambiguous', candidates: found } : { _tag: 'Missing', expected: `wheel for ${name}==${vendoredProject.version}` }, memberFile),
                         );
-                        return { name, version, imports, namespaces, wheel };
+                        return { ...vendoredProject, name, wheel };
                     }),
                     { concurrency: 'unbounded' },
                 );
@@ -251,12 +251,7 @@ const pack = executor(
         );
         const built = new Set(yield* Effect.filterOrFail(fs.glob(archivePattern, { root: delivery }), Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'completed Blender extension archives' }, manifest)));
         yield* Effect.forEach(built, (file) => fs.rename(path.join(delivery, file), path.join(output, file)), { discard: true });
-        const earlier = yield* fs.glob(archivePattern, { root: output });
-        yield* Effect.forEach(
-            earlier.filter((file) => !built.has(file)),
-            (file) => fs.remove(path.join(output, file)),
-            { discard: true },
-        );
+        yield* Effect.forEach(Array.difference(yield* fs.glob(archivePattern, { root: output }), built), (file) => fs.remove(path.join(output, file)), { discard: true });
     },
 );
 

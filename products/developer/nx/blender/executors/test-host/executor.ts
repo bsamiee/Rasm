@@ -120,12 +120,7 @@ const testHost = executor(
                 },
             },
         );
-        yield* fs.exists(verdict).pipe(
-            Effect.filterOrFail(
-                (present) => present,
-                () => NxError.of({ _tag: 'Missing', expected: verdict }, subject),
-            ),
-        );
+        yield* fs.access(verdict).pipe(Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: verdict }, subject, cause))));
         const undecodable = NxError.from({ _tag: 'Undecodable', files: [report] }, report);
         const [suite] = yield* fs.readFileString(report).pipe(
             Effect.catchReason('PlatformError', 'NotFound', (cause) => Effect.fail(NxError.of({ _tag: 'Missing', expected: report }, subject, cause))),
