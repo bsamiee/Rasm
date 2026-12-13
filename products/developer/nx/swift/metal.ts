@@ -82,55 +82,10 @@ const discover = (files: readonly string[], [tool, ...args]: readonly [string, .
     assert.ifError(report.error);
     const entries = rules(files, report.stdout);
     const middle = Math.floor(files.length / 2);
-    return report.status === 0 && entries.length === files.length ? entries : middle === 0 ? files.map((file) => [file, undefined]) : [files.slice(0, middle), files.slice(middle)].flatMap((part) => discover(part, [tool, ...args]));
+    return Option.liftPredicate(entries, (found) => report.status === 0 && found.length === files.length).pipe(Option.getOrElse(() => (middle === 0 ? files.map((file) => [file, undefined] as const) : [files.slice(0, middle), files.slice(middle)].flatMap((part) => discover(part, [tool, ...args])))));
 };
 
 const fingerprint = (values: readonly (string | undefined)[]) => hash('sha256', encodeInputs(values.map((value) => value ?? null)));
-
-const inventory = (group: CompilerGroup, environment: CompilerEnvironment, cache: string | undefined) =>
-    Option.fromUndefinedOr(cache).pipe(
-        Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
-        Option.map((directory) => {
-            const inputs = globSync([...group.headers], { withFileTypes: true })
-                .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal') && entry.name !== RESPONSE)
-                .map((entry) => join(entry.parentPath, entry.name))
-                .toSorted();
-            const hashes = new Map<string, string | undefined>();
-            const contents = (at: string) => hashes.getOrInsertComputed(at, (file) => (existsSync(file) ? hash('sha256', readFileSync(file)) : undefined));
-            const context = fingerprint([
-                process.cwd(),
-                ...ENVIRONMENT.map((name) => environment[name]),
-                ...inputs,
-                contents(Metal.file),
-                execFileSync('xcrun', ['--sdk', 'macosx', 'metal', '--version'], { encoding: 'utf-8' }).split('\n')[0],
-                execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-build-version'], { encoding: 'utf-8' }),
-            ]);
-            return (compiler: readonly string[], config: readonly string[]) => {
-                const path = join(directory, 'metal', fingerprint(compiler));
-                const cached = (existsSync(path) ? Option.getOrUndefined(Schema.decodeOption(Index)(readFileSync(path, 'utf-8'))) : undefined) ?? {};
-                const digest = (unit: string, entries: readonly string[]) => fingerprint([context, contents(unit), ...config.map(contents), ...entries.flatMap((at) => [at, contents(at)])]);
-                return {
-                    previous: (unit: string) => cached[unit]?.headers,
-                    lookup: (unit: string) => {
-                        const entry = cached[unit];
-                        return entry !== undefined && entry.digest === digest(unit, entry.headers) ? entry.headers : undefined;
-                    },
-                    save: (updates: readonly (readonly [string, readonly string[]])[]) => {
-                        const index = Record.fromEntries(updates.map(([file, headers]) => [file, { digest: digest(file, headers), headers }] as const));
-                        const staging = `${path}.${process.pid}`;
-                        return Record.toEntries(index).some(([file, entry]) => cached[file]?.digest !== entry.digest)
-                            ? Effect.sync(() => {
-                                  mkdirSync(dirname(path), { recursive: true });
-                                  writeFileSync(staging, Schema.encodeSync(Index)({ ...Record.filter(cached, (_, file) => existsSync(file)), ...index }));
-                                  renameSync(staging, path);
-                              })
-                            : Effect.void;
-                    },
-                };
-            };
-        }),
-        Option.getOrUndefined,
-    );
 
 const shadow = (removed: readonly string[]) => {
     using stack = new DisposableStack();
@@ -177,7 +132,51 @@ const plan = (
 ) => {
     const version = stated ?? deployment;
     const args = ['xcrun', '--sdk', 'macosx', 'metal', ...Array.fromNullishOr(version).map((minimum) => `-mmacosx-version-min=${minimum}`), '--config', config, ...Array.fromNullishOr(group.response).map((at) => `@${at}`), ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
-    const cache = inventory(group, environment, cacheDirectory)?.(args, options);
+    const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
+        Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
+        Option.map((directory) => {
+            const inputs = globSync([...group.headers], { withFileTypes: true })
+                .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal') && entry.name !== RESPONSE)
+                .map((entry) => join(entry.parentPath, entry.name))
+                .toSorted();
+            const hashes = new Map<string, string | undefined>();
+            const contents = (at: string) => hashes.getOrInsertComputed(at, (file) => (existsSync(file) ? hash('sha256', readFileSync(file)) : undefined));
+            const context = fingerprint([
+                process.cwd(),
+                ...ENVIRONMENT.map((name) => environment[name]),
+                ...inputs,
+                contents(Metal.file),
+                execFileSync('xcrun', ['--sdk', 'macosx', 'metal', '--version'], { encoding: 'utf-8' }).split('\n')[0],
+                execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-build-version'], { encoding: 'utf-8' }),
+            ]);
+            const path = join(directory, 'metal', fingerprint(args));
+            const cached = (existsSync(path) ? Option.getOrUndefined(Schema.decodeOption(Index)(readFileSync(path, 'utf-8'))) : undefined) ?? {};
+            const digest = (unit: string, entries: readonly string[]) => fingerprint([context, contents(unit), ...options.map(contents), ...entries.flatMap((at) => [at, contents(at)])]);
+            return {
+                previous: (unit: string) => cached[unit]?.headers,
+                lookup: (unit: string) => {
+                    const entry = cached[unit];
+                    return entry !== undefined && entry.digest === digest(unit, entry.headers) ? entry.headers : undefined;
+                },
+                save: (updates: readonly (readonly [string, readonly string[]])[]) => {
+                    const index = Record.fromEntries(updates.map(([file, edges]) => [file, { digest: digest(file, edges), headers: edges }] as const));
+                    const staging = `${path}.${process.pid}`;
+                    return Record.toEntries(index).some(([file, entry]) => cached[file]?.digest !== entry.digest)
+                        ? Schema.encodeEffect(Index)({ ...Record.filter(cached, (_, file) => existsSync(file)), ...index }).pipe(
+                              Effect.flatMap((encoded) =>
+                                  Effect.sync(() => {
+                                      mkdirSync(dirname(path), { recursive: true });
+                                      writeFileSync(staging, encoded);
+                                      renameSync(staging, path);
+                                  }),
+                              ),
+                          )
+                        : Effect.void;
+                },
+            };
+        }),
+        Option.getOrUndefined,
+    );
     const removed = headers.filter((at) => !existsSync(at));
     using overlay = removed.length === 0 ? undefined : shadow(removed);
     const known = new Map(indirect.map((file) => [file, overlay === undefined ? cache?.lookup(file) : undefined] as const));
@@ -220,8 +219,8 @@ const Metal = {
             const metalRoot = (target: { readonly path: string }) => join(pathOf(target), 'Metal');
             const direct = ({ target_dependencies }: { readonly target_dependencies: readonly string[] }) => target_dependencies.flatMap((name) => Array.fromNullishOr(targets.get(name)));
             const walk = (start: SwiftPackage['described']['targets'][number]) => {
-                const descend = (reached: readonly (typeof start)[], target: typeof start): readonly (typeof start)[] => direct(target).reduce((visited, dependency) => (visited.includes(dependency) ? visited : descend([...visited, dependency], dependency)), reached);
-                return descend([start], start).slice(1);
+                const descend = (reached: ReadonlySet<typeof start>, target: typeof start): ReadonlySet<typeof start> => direct(target).reduce((visited, dependency) => (visited.has(dependency) ? visited : descend(visited.union(new Set([dependency])), dependency)), reached);
+                return [...descend(new Set([start]), start)].slice(1);
             };
             const clang = described.targets.filter(({ module_type }) => module_type === 'ClangTarget');
             const searchPaths = new Map(clang.map((module) => [module.name, (declared.get(module.name)?.settings ?? []).flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => join(pathOf(module), value)))]));
@@ -296,25 +295,28 @@ if (import.meta.main) {
                       Config.map((files) => (files === null ? null : new Set(files))),
                   );
         const eligible = new Set([...paths(selection), ...paths(related)].filter((file) => file.endsWith('.metal') && existsSync(file)));
-        const catalog: readonly CompilerGroup[] = yield* manifest.length === 0
-            ? Effect.succeed([{ units: positionals.filter(existsSync), includes: include, headers: header, inputs: input, ...(response === undefined ? {} : { response }) }])
-            : eligible.size === 0
-              ? Effect.succeed([])
-              : Effect.gen(function* () {
-                    const [{ Runtime }, { SwiftPackage }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/runtime'), import('#/swift-package')]));
-                    const readPackages = Effect.gen(function* () {
-                        const reader = yield* SwiftPackage.open(root, manifest);
-                        const decoded = yield* Effect.forEach(manifest, reader.read);
-                        return Array.zip(manifest, decoded).map(([file, { decoded: report }]) => ({ file, decoded: report }));
-                    });
-                    const packages = yield* Effect.promise(() => Runtime(readPackages));
-                    return Metal.groups(root, packages, { probes: [...eligible], includes: include, headers: header }).map((group) => ({ ...group, units: group.units.filter((unit) => eligible.has(unit)) }));
-                });
+        const catalog: readonly CompilerGroup[] = yield* Array.match(manifest, {
+            onEmpty: () => Effect.succeed([{ units: positionals.filter(existsSync), includes: include, headers: header, inputs: input, ...(response === undefined ? {} : { response }) }]),
+            onNonEmpty: (manifests) =>
+                Array.match([...eligible], {
+                    onEmpty: () => Effect.succeed([]),
+                    onNonEmpty: Effect.fnUntraced(function* (probes) {
+                        const [{ Runtime }, { SwiftPackage }] = yield* Effect.promise(() => Promise.all([import('@rasm/nx/runtime'), import('#/swift-package')]));
+                        const readPackages = Effect.gen(function* () {
+                            const reader = yield* SwiftPackage.open(root, manifests);
+                            const decoded = yield* Effect.forEach(manifests, reader.read);
+                            return Array.zip(manifests, decoded).map(([file, { decoded: report }]) => ({ file, decoded: report }));
+                        });
+                        const packages = yield* Effect.promise(() => Runtime(readPackages));
+                        return Metal.groups(root, packages, { probes, includes: include, headers: header }).map((group) => ({ ...group, units: group.units.filter((unit) => eligible.has(unit)) }));
+                    }),
+                }),
+        });
         const triggers = [...trigger, ...manifest, relative('.', Metal.file)];
         const selected = catalog
             .map((group) => select(group, { changes, config, triggers, environment }))
             .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0)
-            .map((selection) => plan(selection, { config, deployment, environment, cacheDirectory }));
+            .map((chosen) => plan(chosen, { config, deployment, environment, cacheDirectory }));
         debug(
             'selected %j',
             selected.flatMap(({ files }) => files),

@@ -9,7 +9,7 @@ import { runSanitized } from '#/run-sanitized';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Archive = Schema.Struct({ ApplicationProperties: Schema.optionalKey(Schema.Struct({ ApplicationPath: Schema.NonEmptyString })) });
+const Archive = Schema.Struct({ ApplicationProperties: Schema.optionalKey(Schema.Struct({ ApplicationPath: Schema.NonEmptyString.check(Schema.makeFilter((application) => NxWorkspace.isContained(normalize(application)) && application.endsWith('.app'))) })) });
 const Settings = Schema.Struct({
     action: Schema.String,
     buildSettings: Schema.Struct({
@@ -77,14 +77,7 @@ const install = executor(
                               Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
                           );
                           return yield* UndefinedOr.match(manifest?.ApplicationProperties?.ApplicationPath, {
-                              onDefined: (path) =>
-                                  Effect.succeed(path).pipe(
-                                      Effect.filterOrFail(
-                                          (application) => NxWorkspace.isContained(normalize(application)) && application.endsWith('.app'),
-                                          (application) => new Cause.UnknownError(application, `Invalid archive application path in ${archive}`),
-                                      ),
-                                      Effect.map((application) => [{ source: join(archive, 'Products', application), destination: join('/', application), debug: join(archive, 'dSYMs', `${basename(application)}.dSYM`) }]),
-                                  ),
+                              onDefined: (application) => Effect.succeed([{ source: join(archive, 'Products', application), destination: join('/', application), debug: join(archive, 'dSYMs', `${basename(application)}.dSYM`) }]),
                               onUndefined: () =>
                                   runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root }).pipe(
                                       Effect.flatMap(({ stdout }) => Schema.decodeEffect(Settings)(stdout)),

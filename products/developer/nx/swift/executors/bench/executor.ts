@@ -182,8 +182,10 @@ const bench = Object.assign(
             const directory = join(cwd, thresholdsPath);
             return yield* mode === 'executable'
                 ? Effect.fromNullishOr(executable).pipe(
-                      Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
-                      Effect.map((companion) => ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const),
+                      Effect.mapBoth({
+                          onFailure: NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath),
+                          onSuccess: (companion) => ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const,
+                      }),
                       Effect.flatMap((argv) => (dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }))),
                   )
                 : Effect.gen(function* () {
