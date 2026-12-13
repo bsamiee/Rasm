@@ -947,9 +947,6 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "8966cf7c1
 
 # --- [PROFILES] -------------------------------------------------------------------------
 
-[profile.dev]
-debug = "full" # Debuggers read every variable, parameter, and type of a member frame
-
 [profile.dev.package."*"]
 debug = "line-tables-only" # Dependency frames show file and line, and dependencies compile no variable or type info
 

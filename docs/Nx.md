@@ -66,7 +66,7 @@ Task scheduling:
 
 Remote cache clients and machine-sharing inputs:
 - Nx reads `NX_SELF_HOSTED_REMOTE_CACHE_SERVER` and `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Forge sets on workstations
-- CI passes the read-write token on pushes to `main` and the read-only token on other events
+- CI reads the server from an Actions variable Pulumi sets from Forge's inventory, with a read-write token on `main` pushes, read-only elsewhere
 - .NET, Vitest, and Playwright targets omit `CI` from inputs because builds normalize paths, forbid `.only`, and disable snapshot writes everywhere
 - Vitest, Playwright `pack`, Cargo (`rustc -vV`), and Python targets hash platform, keeping Linux, macOS, and Windows caches isolated
 - Swift targets hash compiler version, SDK build, and platform rather than `swift --version` macOS build strings

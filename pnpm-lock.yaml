@@ -1,3 +1,180 @@
+---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.x
+        version: 12.29.0
+
+packages:
+
+  '@pnpm/exe.android-arm64@12.29.0':
+    resolution: {integrity: sha512-ZmPIJSxTwkYLwBTkxkv41jKaNUFL9+0u1rTSrYs+PJo+WJGYQ58LJhMZhaqFWmItcf+yczBevOAVb/FfNPe2Yw==}
+    cpu: [arm64]
+    os: [android]
+
+  '@pnpm/exe.android-x64@12.29.0':
+    resolution: {integrity: sha512-GmerSw4ZcDDwWLBovWyx9G/BW+NqMTa1a0c5shkbga/8ONTlL0zdR0cDeFoP24u2TFq8KehAEmYdyAf8W+BZNA==}
+    cpu: [x64]
+    os: [android]
+
+  '@pnpm/exe.darwin-arm64@12.29.0':
+    resolution: {integrity: sha512-TORKHG9GItCv7/14kQ6zZXSn/bygexOmhQGQnGHNVMjOZnIGO//3tgyXFJGYUhsVCst9F3JllzvWfFikxpE9HA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@pnpm/exe.darwin-x64@12.29.0':
+    resolution: {integrity: sha512-/zm+wzVr5L3KUXobSRf7o2XKKxwF4wuD+b0XiuvvU2vRvRi8QsBgDr1YBkZekaHzl879Rnmqa1KJOxcriby0eA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@pnpm/exe.freebsd-x64@12.29.0':
+    resolution: {integrity: sha512-XhKuxemgNKnVofGv/p0CLD16h6pCxwYmueBYEU4perAa7aGLlMlXb8LiuXozH1rDEg0TdHu1hUSGH38sX/NHsQ==}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@pnpm/exe.linux-arm64-musl@12.29.0':
+    resolution: {integrity: sha512-QLxTQdIv48YhEDVpqjjWPO1DHOalo0mHKf64yxwFpItf0M1oJS9+DdGj2OKB6g65ZIB9RAsImV4rOl66Zm/VqQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@pnpm/exe.linux-arm64@12.29.0':
+    resolution: {integrity: sha512-tejnXtwjwGTI/vmQU5oX5ixkL0EWtLh0Hdi2o+ULaMNxMHMX4nYmV6WXOI4btYxHpC1bz3vx9XhVl4urDg5I3g==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.linux-loong64@12.29.0':
+    resolution: {integrity: sha512-Ygo4BKonDop7DmVHOsR6WAdMQbZRGAGbfKByn1GCdpH6F34rDUnsWgife3T4llhy4eNcDMp7KDgkhs3qve+rfw==}
+    cpu: [loong64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.linux-ppc64@12.29.0':
+    resolution: {integrity: sha512-wVfbR0Tydxj2Fpa/Cc3jQl0slz3FnPhjzuQ36qLgG1fgNLw5T4kfGjjJenXjZuJMXSKDyJM62TlFQ6aBMtoQ9g==}
+    cpu: [ppc64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.linux-riscv64@12.29.0':
+    resolution: {integrity: sha512-NSR1TLEBufeEyMay1wJFJHcYEcUUxsmN9rtItggiXRKRf2bVI5OxEL7K+QG2PCY7vPc5Nie6Rg6AsHlw9wExnQ==}
+    cpu: [riscv64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.linux-s390x@12.29.0':
+    resolution: {integrity: sha512-w6q9l2BTxBw1GlhYFHES8bxD8PvAFMb9EUH9ZlTkl39jowuKsOhW1buvLCGbj1U8V1mpHQ3hARG10OnxIu4n6g==}
+    cpu: [s390x]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.linux-x64-musl@12.29.0':
+    resolution: {integrity: sha512-zUBAx9QItglXuR1ds6BYCNi/K+jYzIshfOUZca8wrbarVv9l6dsck7YDTV5Lu/I5slG5+N83wo7txij9azzdnQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@pnpm/exe.linux-x64@12.29.0':
+    resolution: {integrity: sha512-mDruKCmsGUqjfdPn8UuE8f/AyzOnM4jOOcV+biMlUwTZ2JnmZJ2z0Jn0aszNxaMiBR7np8qKvUq+hp+zHYbTQQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@pnpm/exe.netbsd-x64@12.29.0':
+    resolution: {integrity: sha512-kDApgDB2yTTGVbF8JvjdKA+hBSMLrJHImYhRoHoIgvGJw5AZ5SyVImXV3ulZxncYnUTF6390UfO5DG9Yp7seCg==}
+    cpu: [x64]
+    os: [netbsd]
+
+  '@pnpm/exe.win32-arm64@12.29.0':
+    resolution: {integrity: sha512-R5Hdr1GMPRQX6gkpYEjkkLZWCJobRKu0hfmQ+F3Fk9wlc3WXBRXYlr9w7eE7/QCAIUOIyO/UW9p8hhlzYOXiHg==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@pnpm/exe.win32-x64@12.29.0':
+    resolution: {integrity: sha512-5tZodpAuQ2IDOP3sCDBJwjeq9C0y0vycMOoAUdQzX1urqIcusSRaDy4rwooBLyXZPDbN/0z71kqLTgLfJ9k0MQ==}
+    cpu: [x64]
+    os: [win32]
+
+  pnpm@12.29.0:
+    resolution: {integrity: sha512-3q6a4pKKUXx0tiL0aCmoYSZcAk2KJvCQDVUaiU8CaVG4w6i/oJzM2hUtNUra4p/eozZn9nrWsZwHlFClI5oocQ==}
+    engines: {node: '>=18'}
+    hasBin: true
+
+snapshots:
+
+  '@pnpm/exe.android-arm64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.android-x64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.darwin-arm64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.darwin-x64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.freebsd-x64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-arm64-musl@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-arm64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-loong64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-ppc64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-riscv64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-s390x@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-x64-musl@12.29.0':
+    optional: true
+
+  '@pnpm/exe.linux-x64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.netbsd-x64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.win32-arm64@12.29.0':
+    optional: true
+
+  '@pnpm/exe.win32-x64@12.29.0':
+    optional: true
+
+  pnpm@12.29.0:
+    optionalDependencies:
+      '@pnpm/exe.android-arm64': 12.29.0
+      '@pnpm/exe.android-x64': 12.29.0
+      '@pnpm/exe.darwin-arm64': 12.29.0
+      '@pnpm/exe.darwin-x64': 12.29.0
+      '@pnpm/exe.freebsd-x64': 12.29.0
+      '@pnpm/exe.linux-arm64': 12.29.0
+      '@pnpm/exe.linux-arm64-musl': 12.29.0
+      '@pnpm/exe.linux-loong64': 12.29.0
+      '@pnpm/exe.linux-ppc64': 12.29.0
+      '@pnpm/exe.linux-riscv64': 12.29.0
+      '@pnpm/exe.linux-s390x': 12.29.0
+      '@pnpm/exe.linux-x64': 12.29.0
+      '@pnpm/exe.linux-x64-musl': 12.29.0
+      '@pnpm/exe.netbsd-x64': 12.29.0
+      '@pnpm/exe.win32-arm64': 12.29.0
+      '@pnpm/exe.win32-x64': 12.29.0
+
+---
 lockfileVersion: '9.0'
 
 settings:
@@ -321,9 +498,6 @@ catalogs:
     '@projectwallace/stylelint-plugin':
       specifier: 1.1.1
       version: 1.1.1
-    '@pulumi/aws':
-      specifier: 7.57.0-alpha.1796847373
-      version: 7.57.0-alpha.1796847373
     '@pulumi/cloudflare':
       specifier: 6.26.0-alpha.1796884685
       version: 6.26.0-alpha.1796884685
@@ -342,9 +516,6 @@ catalogs:
     '@pulumi/tailscale':
       specifier: 1.0.0-alpha.1796887079
       version: 1.0.0-alpha.1796887079
-    '@pulumiverse/doppler':
-      specifier: 0.9.0
-      version: 0.9.0
     '@quran.ws/tajwid-annotations':
       specifier: 0.1.0
       version: 0.1.0
@@ -1081,9 +1252,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=dc4e12e787c11380376ccc4eaaba1088e8987526da66920144706d2f777bcd7c)(@typescript/typescript6@6.0.2))
-      '@pulumi/aws':
-        specifier: 'catalog:'
-        version: 7.57.0-alpha.1796847373(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/cloudflare':
         specifier: 'catalog:'
         version: 6.26.0-alpha.1796884685(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -1093,24 +1261,24 @@ importers:
       '@pulumi/docker-build':
         specifier: 'catalog:'
         version: 0.1.0-alpha.1796341602(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
+      '@pulumi/doppler':
+        specifier: link:sdks/doppler/nodejs
+        version: link:sdks/doppler/nodejs
       '@pulumi/gcp':
         specifier: 'catalog:'
         version: 10.7.0-alpha.1796884338(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/github':
         specifier: 'catalog:'
         version: 6.16.0-alpha.1796882972(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@pulumi/minio':
-        specifier: link:sdks/minio/nodejs
-        version: link:sdks/minio/nodejs
+      '@pulumi/onepassword':
+        specifier: link:sdks/onepassword/nodejs
+        version: link:sdks/onepassword/nodejs
       '@pulumi/pulumi':
         specifier: 3.281.0-alpha.x8623edb
         version: 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@pulumi/tailscale':
         specifier: 'catalog:'
         version: 1.0.0-alpha.1796887079(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      '@pulumiverse/doppler':
-        specifier: 'catalog:'
-        version: 0.9.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
       '@rasm/errors':
         specifier: workspace:*
         version: link:../libs/typescript/data/errors
@@ -5988,6 +6156,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=7a74683d4db75ac78bcbe7d8e04f7409ceb4bdc1091c08835fae7b60b05ad399))(vitest@5.2.0-beta.1)
+      '@rasm/database':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/data/database
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../support/typescript
@@ -6153,9 +6324,6 @@ importers:
 packages:
 
   '@6over3/zeroperl-ts@1.0.10':
-      '@rasm/database':
-        specifier: workspace:*
-        version: link:../../../../libs/typescript/data/database
     resolution: {integrity: sha512-d7fBgN1UaP9BR6kZMyNsjIrxPd0QLqqx29VSprhK66m1csm/7E/anr+rEfp3gJDSne5FfDpM6aKtDGHyXG/vYQ==}
 
   '@adobe-uxp-types/uxp@0.1.4':
@@ -10455,9 +10623,6 @@ packages:
     resolution: {integrity: sha512-4EDEmvxWtgsCnnVeBvtFIFZtUhPPt1+bA9JrSwU4Sa//6oKtzCSlGGXYJr44OD9aGISymbieJ4mCKHUygUDU+g==}
     engines: {node: '>=18'}
 
-  '@pulumi/aws@7.57.0-alpha.1796847373':
-    resolution: {integrity: sha512-QaAGAEoreQpcX6pxTDosgtizDwNERJ/xtKQz8nGHRffhGxO3QkR95IAZQxubC0NOIC/7x1LC8gl0t7px/jIJBg==}
-
   '@pulumi/cloudflare@6.26.0-alpha.1796884685':
     resolution: {integrity: sha512-32IBrOkx1AhUoB3d58i3mZIfz09cpnj+hISnPNMXWXtkzepYvny7qt9h1gM3YfhEwMw3lS+4aMyxPC4eSIRqSA==}
 
@@ -10493,9 +10658,6 @@ packages:
 
   '@pulumi/tailscale@1.0.0-alpha.1796887079':
     resolution: {integrity: sha512-967ucEYJENLRT50ub9aS87mzHeKi7NmcwafjvzVfG6k4AfpyPHKr3v4+6wjxD/Ory3v9gojz85+6sBlD6Yd65A==}
-
-  '@pulumiverse/doppler@0.9.0':
-    resolution: {integrity: sha512-xPBYujdP41N3p/fpZwjtsHcTNBN8DZoAYQ+2mNpIg6hx/sJVaqDJuvpZdoIqvlLEMeuq3SXICUoU/9G4eXemHg==}
 
   '@quansync/fs@1.1.0':
     resolution: {integrity: sha512-qAPG/t3HqML1TlN7sY/pTbEjzFVAKsMjNNMGheyDosro+kT4iw2KCUoHcVdmliwWjorm4elZbgNQyU2eD97eDg==}
@@ -14407,11 +14569,6 @@ packages:
   mime-types@3.0.2:
     resolution: {integrity: sha512-Lbgzdk0h4juoQ9fCKXW4by0UJqj+nOOrI9MJ1sSj4nI8aI2eo1qmvQEie4VD1glsS250n15LsWsYtCugiStS5A==}
     engines: {node: '>=18'}
-
-  mime@2.6.0:
-    resolution: {integrity: sha512-USPkMeET31rOMiarsBNIHZKLGgvKc/LrjofAnBlOttf5ajRvqiRA8QsenbcooctK6d6Ts6aqZXBA+XbkKthiQg==}
-    engines: {node: '>=4.0.0'}
-    hasBin: true
 
   mime@3.0.0:
     resolution: {integrity: sha512-jSCU7/VB1loIWBZe14aEYHU/+1UMEHoaO7qxCOVJOw9GgH72VAWppxNcjU+x9a2k3GSIBXNKxXQFqRvvZ7vr3A==}
@@ -20041,18 +20198,6 @@ snapshots:
     dependencies:
       tinyexec: 1.5.1
 
-  '@pulumi/aws@7.57.0-alpha.1796847373(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
-    dependencies:
-      '@pulumi/pulumi': 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-      mime: 2.6.0
-    transitivePeerDependencies:
-      - '@types/opentelemetry__api'
-      - '@types/ts-node'
-      - '@types/typescript'
-      - supports-color
-      - ts-node
-      - typescript
-
   '@pulumi/cloudflare@6.26.0-alpha.1796884685(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
@@ -20143,17 +20288,6 @@ snapshots:
       - supports-color
 
   '@pulumi/tailscale@1.0.0-alpha.1796887079(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
-    dependencies:
-      '@pulumi/pulumi': 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
-    transitivePeerDependencies:
-      - '@types/opentelemetry__api'
-      - '@types/ts-node'
-      - '@types/typescript'
-      - supports-color
-      - ts-node
-      - typescript
-
-  '@pulumiverse/doppler@0.9.0(@typescript/typescript6@6.0.2)(supports-color@10.2.2)':
     dependencies:
       '@pulumi/pulumi': 3.281.0-alpha.x8623edb(@typescript/typescript6@6.0.2)(supports-color@10.2.2)
     transitivePeerDependencies:
@@ -23849,8 +23983,6 @@ snapshots:
   mime-types@3.0.2:
     dependencies:
       mime-db: 1.54.0
-
-  mime@2.6.0: {}
 
   mime@3.0.0: {}
 

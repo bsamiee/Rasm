@@ -1,5 +1,6 @@
 use core::error::Error;
 use core::net::SocketAddr;
+use core::num::NonZero;
 use core::pin::pin;
 use core::time::Duration;
 use core::{fmt, iter};
@@ -280,7 +281,7 @@ impl Proxy {
     }
 
     async fn serve(&self) -> Result<(), NEVec<Cause>> {
-        const BUFFER: usize = 256 << 10;
+        const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
         const TAIL: usize = 8;
         const LINE: u64 = 4 << 10;
         let relay = self.hub.service();

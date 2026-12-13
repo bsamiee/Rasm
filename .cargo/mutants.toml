@@ -1,6 +1,7 @@
 # --- [MUTANTS] --------------------------------------------------------------------------
 
 test_tool                  = "nextest"
+gitignore                  = true
 exclude_globs              = ["tests/libs/**", "tests/products/**", "tests/tools/**"]
 cap_lints                  = true
 additional_cargo_test_args = ["--no-tests=warn"]

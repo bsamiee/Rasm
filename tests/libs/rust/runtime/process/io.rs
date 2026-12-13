@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::runtime::Builder;
 use tokio::time::timeout;
 
-use crate::{BOUND, Failure, GRACE, Missing, peer};
+use crate::{BOUND, BUFFER, Failure, GRACE, Missing, peer};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -79,7 +79,7 @@ async fn a_record_larger_than_the_internal_buffer_does_not_create_extra_records(
 #[tokio::test]
 async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (mut child, mut reader, mut writer) = spawn(peer(folder.path(), "echo"), 4096, GRACE)?;
+    let (mut child, mut reader, mut writer) = spawn(peer(folder.path(), "echo"), BUFFER, GRACE)?;
     let payload = (0_u32..150_000).flat_map(u32::to_be_bytes).collect::<Vec<_>>();
     let mut received = Vec::new();
     let sending = async {
@@ -95,18 +95,10 @@ async fn sized_stream_exchanges_more_than_buffer_and_half_closes() -> Result<(),
 }
 
 #[tokio::test]
-async fn zero_buffer_reports_invalid_input() -> Result<(), Failure> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let result = spawn(peer(folder.path(), "echo"), 0, GRACE);
-    assert_eq!(result.err().map(|error| (error.program, error.source.kind())), Some((env!("CARGO_BIN_EXE_proc-peer").into(), io::ErrorKind::InvalidInput)));
-    Ok(())
-}
-
-#[tokio::test]
 async fn stream_spawn_reports_missing_executable_and_io_cause() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let absent = folder.path().join("absent");
-    let result = spawn(tokio::process::Command::new(&absent), 4096, GRACE);
+    let result = spawn(tokio::process::Command::new(&absent), BUFFER, GRACE);
     assert_eq!(result.err().map(|error| (error.program, error.source.kind())), Some((absent.into(), io::ErrorKind::NotFound)));
     Ok(())
 }
@@ -115,7 +107,7 @@ async fn stream_spawn_reports_missing_executable_and_io_cause() -> Result<(), Fa
 #[tokio::test]
 async fn standard_over_socket() -> Result<(), Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let (mut child, mut read, mut write) = spawn(peer(folder.path(), "standard"), 4096, GRACE)?;
+    let (mut child, mut read, mut write) = spawn(peer(folder.path(), "standard"), BUFFER, GRACE)?;
     let input = b"socket\0payload\xff\n";
     write.write_all(input).await?;
     write.shutdown().await?;

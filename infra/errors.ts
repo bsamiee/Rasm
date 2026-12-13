@@ -4,7 +4,7 @@ import { Schema } from 'effect';
 // --- [ERRORS] --------------------------------------------------------------------------
 
 class InfraError extends ReasonError.tagged<InfraError>()('InfraError', {
-    Missing: { available: Schema.String.pipe(Schema.Array, Schema.optionalKey) },
+    Missing: {},
     Unloadable: {},
     InvalidExport: {},
     DirtyCheckout: {},

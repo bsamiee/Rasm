@@ -198,8 +198,5 @@
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.Rhino/buildTransitive/Rasm.Rhino.targets" Condition="'$(RhinoHost)' == 'true'" />
-    <PropertyGroup>
-        <_ClangSharpTargetsImported Condition="'$(_ClangSharpTargetsImported)' == ''">false</_ClangSharpTargetsImported>
-    </PropertyGroup>
     <Import Project=".config/dotnet/ClangSharp.targets" Condition="'$(_ClangSharpTargetsImported)' != 'true'" />
 </Project>

@@ -14,7 +14,7 @@ const HUB = Schema.Struct(Struct.Record(['DOCKERHUB_USERNAME', 'DOCKERHUB_TOKEN'
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const hostingStack = Effect.fnUntraced(function* (config: string, released: Option.Option<{ readonly published: boolean; readonly rows: Record.ReadonlyRecord<string, string> }>) {
+const hostingStack = Effect.fnUntraced(function* (config: string, published: Option.Option<boolean>, rows: Record.ReadonlyRecord<string, string>) {
     const project = dirname(config);
     const app = yield* Effect.tryPromise({ try: () => import(pathToFileURL(config).href), catch: InfraError.from({ _tag: 'Unloadable' }, config) }).pipe(
         Effect.map(Struct.get('default')),
@@ -23,12 +23,13 @@ const hostingStack = Effect.fnUntraced(function* (config: string, released: Opti
             (declared) => InfraError.of({ _tag: 'InvalidExport' }, config, declared),
         ),
     );
-    const environment = Option.exists(released, Struct.get('published')) ? 'production' : 'preview';
+    const environment = Option.getOrElse(published, () => false) ? 'production' : 'preview';
+    const provided = Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true }));
     const name = app.resourceName(environment);
-    return yield* Option.match(released, {
-        onSome: Effect.fnUntraced(function* ({ rows }) {
+    return yield* Option.match(published, {
+        onSome: Effect.fnUntraced(function* () {
             const { deployCloudflare } = yield* Effect.tryPromise({ try: () => import('@rasm/web-hosting/deploy/cloudflare.node'), catch: InfraError.from({ _tag: 'Unloadable' }, 'Cloudflare deployment program') });
-            return { stackName: `${name}.cloudflare`, program: deployCloudflare({ app, environment, root: project }).pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(rows), { asPrimary: true }))) };
+            return { stackName: `${name}.cloudflare`, program: deployCloudflare({ app, environment, root: project }).pipe(provided) };
         }),
         onNone: Effect.fnUntraced(function* () {
             const { Machine } = yield* Effect.tryPromise({ try: () => import('#/machine'), catch: InfraError.from({ _tag: 'Unloadable' }, 'machine program') });
@@ -54,8 +55,7 @@ const hostingStack = Effect.fnUntraced(function* (config: string, released: Opti
                     const machine = Machine.connect({ network: reference.requireOutput('network').apply(Schema.decodeUnknownPromise(Schema.NonEmptyString)), hub: Option.getOrUndefined(hub) });
                     const hasAccess = app.access !== undefined;
                     const identityEnv = yield* hasAccess ? Effect.orDie(Identity.encodeEnv({ _tag: 'ForwardAuth', ...Machine.forwarded, logout: `https://${Machine.guard}.${machine.zone}/logout` }, [owner])) : Effect.succeed({});
-                    const storage = Record.isEmptyRecord(projected.buckets) ? undefined : reference.requireOutput('storage').apply(Schema.decodeUnknownPromise(Machine.Storage));
-                    const { env, ...bucketOptions } = storage === undefined ? { env: {} } : Machine.createBuckets(name, storage, projected.buckets);
+                    const { env, ...bucketOptions } = yield* Machine.createBuckets(name, projected.buckets);
                     const { address, labels } = machine.route(name, port, {
                         [`traefik.http.services.${name}.loadbalancer.healthcheck.path`]: projected.readiness.path,
                         ...(hasAccess ? { [`traefik.http.routers.${name}.middlewares`]: Machine.guard } : {}),
@@ -79,7 +79,7 @@ const hostingStack = Effect.fnUntraced(function* (config: string, released: Opti
                         bucketOptions,
                     );
                     return { url: serving.id.apply(() => `https://${address}`) };
-                }),
+                }).pipe(provided),
             };
         }),
     });

@@ -54,7 +54,8 @@ mapfile -t devs < <({ ip -j -4 route get 8.8.8.8; ip -j -6 route get 2001:4860:4
 printf '%s\0' "${devs[@]}" | xargs -0 -I '{}' sudo ethtool -K '{}' rx-udp-gro-forwarding on rx-gro-list off
 ```
 
-Persistence order across Linux network managers, read back through `ethtool -k <nic>`:
+Persistence order across Linux network managers, read back through `ethtool -k <nic>` or an empty `tailscale status --json` `.Health`:
+- `systemd-networkd` -> `99-default.link.d/*.conf` drop-in, `GenericReceiveOffloadUDPForwarding=yes`, `GenericReceiveOffloadList=no`
 - `NetworkManager` enabled (over `networkd-dispatcher`) -> set `ethtool.feature-rx-udp-gro-forwarding on` and `rx-gro-list off` via `nmcli`
 - `networkd-dispatcher` enabled -> executable `/etc/networkd-dispatcher/routable.d/50-tailscale` applying `ethtool -K`
 - Neither enabled -> `systemd` `Type=oneshot` unit ordered `After=network-online.target`
@@ -118,20 +119,9 @@ MagicDNS and Split DNS (`100.100.100.100` and `fd7a:115c:a1e0::53`):
 
 ## [04]-[TRANSFERS_AND_EXPOSURE]
 
-Transfer selection depends on file size, incrementality, and interactive mounting needs:
-
-| [INDEX] | [METHOD]           | [TRANSPORT]              | [FIT]                                         |
-| :-----: | :----------------- | :----------------------- | :-------------------------------------------- |
-|  [01]   | `tailscale file`   | Taildrop peer API        | Ad-hoc single-file or stdin pushes            |
-|  [02]   | `rsync` over `ssh` | Direct kernel-TUN TCP    | Fastest verified bulk and incremental sync    |
-|  [03]   | Taildrive          | WebDAV `100.100.100.100` | Finder and desktop remote volumes over WAN    |
-|  [04]   | `rclone`           | Parallel SFTP or WebDAV  | Multi-stream directory sync and remote stores |
-
-Transfer tuning and operational traps:
-- Taildrop -> `tailscale file cp <files...> <target>:` (`--targets`, `--name` stdin), received via `tailscale file get <dir>` (`--conflict=rename`)
-- Bulk sync -> `rsync -aHXS --info=progress2 -e "ssh -c aes128-gcm@openssh.com -o Compression=no -o IPQoS=throughput" <src> <peer>:<dst>`
+Bulk and incremental copies over the tailnet follow `tool:storage` (`references/transfer.md`). Tailscale's own transports:
+- Taildrop -> `tailscale file cp <files...> <target>:` (`--targets`, `--name` stdin), `tailscale file get <dir>`, untagged nodes alone
 - Plain `ssh` over kernel TUN avoids `tailscale ssh` userspace `ProxyCommand` pipe copies
-- Omit `rsync -N` (macOS crtimes) on Linux targets, and omit `rsync -z` with SSH `Compression=no` on compressed media
 - Taildrive mounts at `http://100.100.100.100:8080` (encrypted in WireGuard, avoiding WAN SMB chatter) via `drive:share`/`drive:access` and `grants`
 - GUI Tailscale on macOS rejects `tailscale drive` CLI commands, add shares in Tailscale menu bar Settings or via `tailscale drive share` on Linux
 
@@ -142,11 +132,12 @@ Service exposure (`serve` vs `funnel`) and Tailscale SSH:
 - `tailscale funnel` exposes targets publicly, omit `"funnel"` from `nodeAttrs` to block Funnel tailnet-wide and run `tailscale funnel reset` to clear
 - Tailscale SSH (`tailscale set --ssh`) authenticates via WireGuard identity and verifies host keys automatically without static authorized keys
 - Tailscale SSH requires both a network `grants` rule on `tcp:22` and a matching top-level `ssh` rule
-- Set `action: "check"` with `checkPeriod` on privileged `ssh` rules (`root`, prod tags), `users: ["autogroup:nonroot"]` and `acceptEnv` elsewhere
+- `action: "accept"` admits at once, `"check"` reauthenticates every `checkPeriod` (12h default), rules from tags take `accept` alone
+- Only Linux and open-source macOS `tailscaled` serve Tailscale SSH, the Standalone and App Store Mac apps connect as clients
 
 ## [05]-[GOVERNANCE_AND_AUDIT]
 
-Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastructure ownership, Tailnet Lock signing, and live API preview before writes.
+Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastructure ownership, and live API preview before writes. This fleet's policy, settings, and device keys live in Rasm `infra/repository.ts` (Pulumi, overwriting console edits) and host wiring in Forge `modules/system/tailscale.nix`, so edits land there, never through `tscli set policy`.
 
 | [INDEX] | [CAPABILITY]                   | [POLICY_SECTION]  | [PURPOSE]                                           |
 | :-----: | :----------------------------- | :---------------- | :-------------------------------------------------- |
@@ -158,7 +149,7 @@ Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastr
 
 ```json
 {
-  "tagOwners": { "tag:infra": ["autogroup:admin"], "tag:relay": ["autogroup:admin"], "tag:connector": ["autogroup:admin"] },
+  "tagOwners": { "tag:infra": [], "tag:site": [], "tag:connector": [] },
   "autoApprovers": {
     "exitNode": ["tag:infra"],
     "routes": {
@@ -174,26 +165,27 @@ Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastr
   "grants": [
     { "src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"] },
     { "src": ["autogroup:member"], "dst": ["tag:infra"], "ip": ["tcp:22", "tcp:443"] },
-    { "src": ["autogroup:member"], "dst": ["tag:relay"], "app": { "tailscale.com/cap/relay": [] } },
+    { "src": ["tag:site"], "dst": ["tag:infra"], "app": { "tailscale.com/cap/relay": [] } },
     { "src": ["autogroup:member"], "dst": ["tag:infra"], "app": { "tailscale.com/cap/drive": [{ "shares": ["media"], "access": "rw" }] } },
     { "src": ["autogroup:member"], "dst": ["autogroup:internet"], "via": ["tag:connector"], "ip": ["tcp:443"] },
     { "src": ["autogroup:member"], "dst": ["autogroup:internet"], "via": ["tag:infra"], "ip": ["*"] }
   ],
   "ssh": [
-    { "action": "check", "checkPeriod": "12h", "src": ["autogroup:admin"], "dst": ["tag:infra"], "users": ["autogroup:nonroot", "root"] }
+    { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:infra"], "users": ["autogroup:nonroot", "root"] }
   ]
 }
 ```
 
 Ownership, autogroups, and host hardening:
 - Tag servers, subnet routers, NAS, exit nodes, Peer Relays, and App Connectors via `--advertise-tags=tag:<role>` to decouple services from users
-- Disable key expiry on tagged infrastructure alone and keep key expiry enabled on user laptops and phones
+- `tagOwners` value `[]` means `autogroup:admin`, and relay `src` holds stable NATed nodes needing reach (`tag:site`), never roaming laptops or phones
+- Tagged nodes skip key expiry, user-owned nodes expire after `devicesKeyDurationDays` unless `tscli set device key --disable-expiry`
 - Scope policy with `autogroup:member`, `autogroup:self`, `autogroup:tagged`, `autogroup:internet` (`via`), and `autogroup:nonroot`
 - `autogroup:danger-all` admits external and shared nodes outside the tailnet, keep rules scoped to tailnet groups and tags
-- Tailnet Lock (`tailscale lock status --json`, `init`, `sign`, `revoke-keys`) signs node keys locally against control-plane compromise
 - Linux `--stateful-filtering` drops unsolicited inbound forwarded packets on routers and exit nodes, test Docker or netfilter rules before toggling
 - `--shields-up` blocks incoming tailnet connections on roaming or untrusted hosts while preserving outbound tailnet access
-- Provision headless nodes via OAuth clients (`--client-secret=file:<path>`) or single-use and ephemeral auth keys (`--auth-key=file:<path>`)
+- Provision headless nodes via OAuth clients (`--client-secret=file:<path>`) or OAuth-minted auth keys (`--auth-key=file:<path>`), both tagged
+- Enroll servers with one role tag through Forge `tailnet-key`, personal devices untagged through device-provisioning consent
 - Container nodes persist `TS_STATE_DIR` with `/dev/net/tun` and `NET_ADMIN`, reserving `TS_USERSPACE=true` for hosts lacking kernel TUN
 
 Declarative audit, validation, and policy preview:
@@ -222,7 +214,7 @@ Finding codes from `network.py tailscale`, `diagnose`, and `audit`:
 |  [05]   | `tailscale_ssh_enabled`       | Host runs Tailscale SSH server           | Audit `grants` `tcp:22` and top-level `ssh`      |
 |  [06]   | `tailscale_health_warning`    | Daemon reports active health warnings    | Read `tailscale status`, fix UDP buffers or NAT  |
 |  [07]   | `tailscale_packet_drops`      | Inbound drops or outbound send errors    | Check `tailscale metrics print`, buffers, MSS    |
-|  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | Sign in user node or tag persistent infra        |
+|  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | `tscli set device key --disable-expiry`          |
 |  [09]   | `tailscale_unapproved_routes` | Advertised routes pending approval       | Approve route or add `autoApprovers.routes`      |
 |  [10]   | `tailscale_legacy_acls`       | Policy uses deprecated `acls` syntax     | Replace `acls` with `grants` and validate policy |
 |  [11]   | `tailscale_permissive_policy` | Wildcard grant or `autogroup:danger-all` | Scope `grants` to `autogroup:member` and tags    |

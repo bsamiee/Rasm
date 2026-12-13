@@ -1,7 +1,6 @@
 {
     // --- [CLANGD] ----------------------------------------------------------------------
 
-    // Bootstrap the workspace editor binaries with `nix run .#editor-setup`.
     "clangd.arguments": ["--background-index-priority=background", "--query-driver=/usr/bin/clang,/usr/bin/clang++", "-j=1"],
     "clangd.path": "${workspaceFolder}/.cache/editor-tools/bin/clangd",
 
@@ -32,12 +31,11 @@
         "*.py": "${capture}.py.lock",
         "*.toml": "${capture}.lock",
         ".gitignore": ".git*",
-        "c-family.json": "ClangSharp.*",
         "Cargo.toml": "rust-toolchain.toml",
+        "ClangSharp.targets": "ClangSharp.*",
         "CLAUDE.md": "AGENTS.md",
-        "clippy.toml": "deny.toml, nextest.toml, rustfmt.toml",
+        "clippy.toml": "nextest.toml, rustfmt.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
-        "config.toml": "config.*.toml",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
         "hk.pkl": "*.config.ts, .globalconfig, jscpd.json, pmd.xml, ryl.toml, swift*",
         "nx.json": ".editorconfig, sgconfig.yml",

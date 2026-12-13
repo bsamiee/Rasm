@@ -7,9 +7,9 @@ use bounded_integer::BoundedU32;
 use itertools::Either;
 use nalgebra::{DVector, dvector};
 use nlopt::Algorithm;
-use nonempty_collections::{nebtm, nev};
+use nonempty_collections::{NEBTreeMap, nebtm, nev};
 use rasm_optimization::{Constraint, Input, OptimizeError, Optimizer, Relation, Settings, Target, optimize};
-use rasm_stats::{Bounds, Space};
+use rasm_stats::Bounds;
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
@@ -21,7 +21,7 @@ fn settings(algorithm: Algorithm) -> Result<Settings<'static>, Failure> {
     Ok(Settings { optimizer: Optimizer { algorithm, maxeval: BoundedU32::const_new::<5_000>(), xtol_rel: Some(StrictlyPositiveFinite::try_from(1.0e-9)?), .. }, seed: 17, .. })
 }
 
-fn plane() -> Result<Space<usize>, Failure> {
+fn plane() -> Result<NEBTreeMap<usize, Bounds>, Failure> {
     let bounds = Bounds::try_new(RangeInclusive { start: -5.0, last: 5.0 })?;
     Ok(nebtm![0 => bounds, 1 => bounds])
 }
@@ -111,7 +111,7 @@ fn equality_constrained_minimum_is_orthogonal_projection() -> Result<(), Failure
 
 #[test]
 fn bounded_global_search_escapes_inferior_local_well() -> Result<(), Failure> {
-    let space = Space::new(0, Bounds::try_new(RangeInclusive { start: -2.0, last: 2.0 })?);
+    let space = NEBTreeMap::new(0, Bounds::try_new(RangeInclusive { start: -2.0, last: 2.0 })?);
     let solution = optimize(
         &space,
         dvector![-1.0],

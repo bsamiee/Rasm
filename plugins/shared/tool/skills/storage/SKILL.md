@@ -1,6 +1,6 @@
 ---
 name: storage
-description: "Use when measuring or freeing space on the Mac, folders, cloud drives, VPS machines, or Docker engines, covering APFS clones, duplicates, litter, and cleans"
+description: "Use when measuring, freeing, or moving data on the Mac, cloud drives, VPS machines, guests, or Docker engines, covering APFS clones, duplicates, litter, and transfers"
 argument-hint: "[analyze|clean] [targets] [threshold]"
 ---
 
@@ -10,11 +10,12 @@ Arguments `$ARGUMENTS` name a mode (`analyze` by default, or `clean`), targets, 
 - Targets: paths by [01] and [02], cloud remotes by `references/cloud.md`, and hosts by `references/machines.md`. Default target is the Mac
 - Threshold: a size (`2G`) cutting folder rows of cloud and machine listings, 1 GiB when absent
 
-Targets naming a cloud drive send your next call to Read `references/cloud.md`, and targets naming a VPS machine or its rclone sftp remote, a Docker engine, a Colima VM, CI runners, or a cache store to Read `references/machines.md` before any `ssh` or `docker` call, its steps replacing [STEPS]; Read each again after a compaction.
+Targets naming a cloud drive send your next call to Read `references/cloud.md`, and targets naming a VPS machine or its rclone sftp remote, a Docker engine, a Colima VM, CI runners, or a cache store to Read `references/machines.md` before any `ssh` or `docker` call, and copies or moves to Read `references/transfer.md`, the steps of each replacing [STEPS]; Read each again after a compaction.
 
 [REFERENCES]:
 - [01]-[CLOUD](references/cloud.md): Cloud drives and rclone remotes with their versions, trash, and duplicates
 - [02]-[MACHINES](references/machines.md): VPS machines with their runners and cache store, and Docker engines with the Mac's Colima VMs
+- [03]-[TRANSFER](references/transfer.md): Copies and moves between Mac disks, VPS machines, guests, and cloud drives
 
 [SCRIPTS]:
 - [01]-[USAGE](scripts/usage.py): Measures a local path by [01] and clones duplicates with `--clone` by [03]
@@ -107,8 +108,7 @@ Cases:
 - Tool caches -> `swift package clean`, `xcodebuild clean`, `dotnet nuget locals all --clear`, `pixi clean`, `vitest --clearCache`
 - Tool installs -> `pulumi plugin rm`, `uv python uninstall`, `dotnet dev-certs https --clean`
 - Cargo caches -> `cargo clean -n` and `cargo -Zgc clean gc -n --max-download-age=<age>`
-- Transfers -> Preview APFS copies with `rsync -aHAXNS -n -i <src>/ <dst>/`. For a VPS use `-aHXS` with the same preview flags
-- Transferred originals -> Keep paths and exclusions, delete once `rsync -aHAXNS -cni` (APFS) or `rsync -aHXS -cni` (VPS) reports no changes
+- Transferred originals -> deletion once the `references/transfer.md` comparison passes
 - Rust toolchains -> Check `rust-toolchain.toml` in each checkout. `rustup toolchain list -v` inventories Rustup installations
 - Unused Rust toolchains -> `rustup toolchain uninstall <toolchain>` with its `~/.dylint_drivers/<toolchain>` folder
 - Homebrew cache -> `brew cleanup -n -s --prune=all` previews cleanup, and a pruned nightly cask downloads again on its next update

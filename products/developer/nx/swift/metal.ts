@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, se
 import process from 'node:process';
 import { text } from 'node:stream/consumers';
 import { debuglog, parseArgs } from 'node:util';
-import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,19 +19,14 @@ interface CompilerGroup {
     readonly units: readonly string[];
     readonly includes: readonly string[];
     readonly headers: readonly string[];
-    readonly inputs: readonly string[];
-    readonly response?: string;
 }
 
 type CompilerEnvironment = Record.ReadonlyRecord<(typeof ENVIRONMENT)[number], string | undefined>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RESPONSE = 'metal.rsp';
 const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'] as const;
-const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', 'TOOLCHAINS', 'XCODE_XCCONFIG_FILE'] as const;
-const INCLUDE = /^\s*#include\??\s+"(?<path>[^"]+)"/u;
-const DEPLOYMENT = /^\s*MACOSX_DEPLOYMENT_TARGET\s*=\s*(?<version>\d+(?:\.\d+)*)(?=\s|$)/u;
+const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', 'TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
 const debug = debuglog('metal');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -45,12 +40,6 @@ const encodeOverlay = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const mutableSearch = (environment: CompilerEnvironment) => INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name]));
 const ordered = <A>(values: readonly A[]) => [...new Set(values)];
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
-const lines = (at: string) =>
-    existsSync(at)
-        ? readFileSync(at, 'utf-8')
-              .split(/\r\n?|\n/u)
-              .filter(Boolean)
-        : [];
 
 const paths = (value: string) =>
     value
@@ -95,48 +84,26 @@ const shadow = (removed: readonly string[]) => {
     return Object.assign(stack.move(), { path });
 };
 
-const settings = (workspace: string, config: string, environment: CompilerEnvironment) => {
-    const read = (file: string, parents: ReadonlySet<string> = new Set()): readonly (readonly [file: string, version: string | undefined])[] =>
-        parents.has(file)
-            ? []
-            : [
-                  [file, undefined],
-                  ...lines(resolve(workspace, file)).flatMap((line) =>
-                      UndefinedOr.match(INCLUDE.exec(line)?.groups?.['path'], {
-                          onDefined: (quoted) => read(relative(workspace, resolve(workspace, dirname(file), quoted)), new Set([...parents, file])),
-                          onUndefined: () => Array.fromNullishOr(DEPLOYMENT.exec(line)?.groups?.['version']).map((version) => [file, version] as const),
-                      }),
-                  ),
-              ];
-    const override = environment.XCODE_XCCONFIG_FILE;
-    const fallback = read(relative(workspace, resolve(workspace, dirname(config), 'xcode.xcconfig')));
-    const chosen = override === undefined || override === '' ? [] : read(relative(workspace, resolve(workspace, override)));
-    const last = (entries: typeof fallback) => entries.findLast(([, version]) => version !== undefined)?.[1];
-    return { files: ordered([...fallback, ...chosen].map(([file]) => file)), version: last(chosen) ?? last(fallback) };
-};
-
-const select = (group: CompilerGroup, { changes, config, triggers, environment }: { readonly changes: ReadonlySet<string> | null; readonly config: string; readonly triggers: readonly string[]; readonly environment: CompilerEnvironment }) => {
-    const effective = settings(process.cwd(), config, environment);
-    const options = [config, ...group.inputs, ...effective.files, ...triggers];
+const select = (group: CompilerGroup, { changes, config, triggers }: { readonly changes: ReadonlySet<string> | null; readonly config: string; readonly triggers: readonly string[] }) => {
+    const options = [config, ...triggers];
     const changed = changes ?? new Set<string>();
     const all = changes === null || options.some((file) => changed.has(file));
-    const headers = all ? [] : [...changed].filter((file) => !file.endsWith('.metal') && basename(file) !== RESPONSE && group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
+    const headers = all ? [] : [...changed].filter((file) => !file.endsWith('.metal') && group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
     const direct = group.units.filter((file) => all || changed.has(file));
     const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
-    return { group, version: effective.version, options, changed, headers, direct, indirect };
+    return { group, options, changed, headers, direct, indirect };
 };
 
 const plan = (
-    { group, version: stated, options, changed, headers, direct, indirect }: ReturnType<typeof select>,
-    { config, deployment, environment, cacheDirectory }: { readonly config: string; readonly deployment: string | undefined; readonly environment: CompilerEnvironment; readonly cacheDirectory: string | undefined },
+    { group, options, changed, headers, direct, indirect }: ReturnType<typeof select>,
+    { config, environment, cacheDirectory }: { readonly config: string; readonly environment: CompilerEnvironment; readonly cacheDirectory: string | undefined },
 ) => {
-    const version = stated ?? deployment;
-    const args = ['xcrun', '--sdk', 'macosx', 'metal', ...Array.fromNullishOr(version).map((minimum) => `-mmacosx-version-min=${minimum}`), '--config', config, ...Array.fromNullishOr(group.response).map((at) => `@${at}`), ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
+    const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
     const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
         Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
         Option.map((directory) => {
             const inputs = globSync([...group.headers], { withFileTypes: true })
-                .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal') && entry.name !== RESPONSE)
+                .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal'))
                 .map((entry) => join(entry.parentPath, entry.name))
                 .toSorted();
             const hashes = new Map<string, string | undefined>();
@@ -201,13 +168,12 @@ const Metal = {
         const root = realpathSync(workspace);
         return (
             !mutableSearch(environment) &&
-            [config, ...settings(workspace, config, environment).files, ...group.includes, ...group.inputs, ...group.units, ...group.headers].every((file) => {
+            [config, ...group.includes, ...group.units, ...group.headers].every((file) => {
                 const at = resolve(root, file);
                 return under(existsSync(at) ? realpathSync(at) : at, root);
             })
         );
     },
-    settings,
     groups: (workspace: string, packages: readonly { readonly file: string; readonly decoded: SwiftPackage }[], { probes, includes: probeIncludes, headers: probeHeaders }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly CompilerGroup[] => {
         const absolute = (at: string) => resolve(workspace, at);
         const isDirectory = (at: string) => statSync(absolute(at), { throwIfNoEntry: false })?.isDirectory() === true;
@@ -229,36 +195,29 @@ const Metal = {
                 .filter((target) => declared.get(target.name)?.pluginUsages?.some(({ plugin }) => plugin?.[0] === 'MetalShaderPlugin') === true)
                 .map((target): CompilerGroup => {
                     const root = metalRoot(target);
-                    const listing = join(root, 'Inputs.xcfilelist');
-                    const response = join(root, RESPONSE);
-                    const listed = lines(absolute(listing)).map((at) => relative(workspace, resolve(workspace, root, at)));
-                    const listedRoots = listed.filter(isDirectory);
-                    const listedFiles = listed.filter((at) => !isDirectory(at));
-                    const roots = [root, ...listedRoots];
+                    const native = (dependencies: readonly (typeof target)[]) => dependencies.filter(({ module_type }) => module_type === 'ClangTarget' || module_type === 'SystemLibraryTarget');
+                    const linked = native(direct(target)).map(pathOf);
                     const sourceFiles = target.sources.map((at) => join(pathOf(target), at)).filter((at) => at.endsWith('.metal'));
-                    const units = ordered([...roots.flatMap((at) => globSync('**/*.metal', { cwd: absolute(at) }).map((shader) => join(at, shader))), ...listedFiles.filter((at) => at.endsWith('.metal')), ...sourceFiles])
+                    const units = ordered([...[root, ...linked].flatMap((at) => globSync('**/*.metal', { cwd: absolute(at) }).map((shader) => join(at, shader))), ...sourceFiles])
                         .filter((at) => existsSync(absolute(at)))
                         .toSorted();
                     const imported = walk(target).filter((dependency) => dependency.module_type === 'SwiftTarget' && isDirectory(metalRoot(dependency)));
-                    const native = [target, ...imported].flatMap(direct).filter((dependency) => dependency.module_type === 'ClangTarget' || dependency.module_type === 'SystemLibraryTarget');
-                    const modules = ordered([target, ...native, ...native.flatMap(walk)]);
+                    const reached = native([target, ...imported].flatMap(direct));
+                    const modules = ordered([target, ...reached, ...reached.flatMap(walk)]);
                     const publicRoots = modules.flatMap((dependency) => Array.fromNullishOr(headerRoots.get(dependency.name)));
-                    const sourceRoots = sourceFiles.map(dirname);
-                    const includeRoots = [...sourceRoots, ...publicRoots, ...imported.map(metalRoot)];
+                    const includeRoots = [...sourceFiles.map(dirname), ...publicRoots, ...imported.map(metalRoot)];
                     const search = modules.flatMap(({ name }) => searchPaths.get(name) ?? []);
-                    const owned = ordered([...roots, ...includeRoots, ...listedFiles.map(dirname)]);
-                    const headers = [...owned.map((at) => join(at, '**/*')), ...search.filter((at) => !owned.includes(at)).map((at) => join(at, owned.some((child) => under(child, at)) ? '*' : '**/*')), ...listedFiles];
-                    return { name: target.name, root: pathOf(target), units, includes: ordered([...roots.filter(isDirectory), ...includeRoots, ...search]), headers: ordered(headers), inputs: [listing, response], ...(existsSync(absolute(response)) && { response }) };
+                    const owned = ordered([root, ...includeRoots]);
+                    const headers = [...owned.map((at) => join(at, '**/*')), ...search.filter((at) => !owned.includes(at)).map((at) => join(at, owned.some((child) => under(child, at)) ? '*' : '**/*'))];
+                    return { name: target.name, root: pathOf(target), units, includes: ordered([...Array.filter([root], isDirectory), ...includeRoots, ...search]), headers: ordered(headers) };
                 });
         });
         const assigned = new Set(libraries.flatMap(({ units }) => units));
         const units = ordered(probes)
             .filter((unit) => !assigned.has(unit))
             .toSorted();
-        const supplied = libraries.flatMap(({ inputs }) => inputs.filter((at) => basename(at) === RESPONSE).map(dirname));
-        const includes = probeIncludes.filter((at) => !supplied.includes(at));
-        const headers = ordered([...probeHeaders.filter((pattern) => !supplied.some((root) => under(pattern, root))), ...units.map((unit) => join(dirname(unit), '**/*'))]);
-        return [...libraries, ...(units.length === 0 ? [] : [{ units, includes, headers, inputs: [] }])];
+        const headers = ordered([...probeHeaders, ...units.map((unit) => join(dirname(unit), '**/*'))]);
+        return [...libraries, ...(units.length === 0 ? [] : [{ units, includes: probeIncludes, headers }])];
     },
 } as const;
 
@@ -267,19 +226,16 @@ const Metal = {
 if (import.meta.main) {
     Effect.gen(function* () {
         const {
-            values: { config, trigger = [], deployment, manifest = [], include = [], header = [], input = [], response },
+            values: { config, trigger = [], manifest = [], include = [], header = [] },
             positionals,
         } = parseArgs({
             allowPositionals: true,
             options: {
                 config: { type: 'string' },
                 trigger: { type: 'string', multiple: true },
-                deployment: { type: 'string' },
                 manifest: { type: 'string', multiple: true },
                 include: { type: 'string', multiple: true },
                 header: { type: 'string', multiple: true },
-                input: { type: 'string', multiple: true },
-                response: { type: 'string' },
             },
         });
         assert.ok(config !== undefined);
@@ -296,7 +252,7 @@ if (import.meta.main) {
                   );
         const eligible = new Set([...paths(selection), ...paths(related)].filter((file) => file.endsWith('.metal') && existsSync(file)));
         const catalog: readonly CompilerGroup[] = yield* Array.match(manifest, {
-            onEmpty: () => Effect.succeed([{ units: positionals.filter(existsSync), includes: include, headers: header, inputs: input, ...(response === undefined ? {} : { response }) }]),
+            onEmpty: () => Effect.succeed([{ units: positionals.filter(existsSync), includes: include, headers: header }]),
             onNonEmpty: (manifests) =>
                 Array.match([...eligible], {
                     onEmpty: () => Effect.succeed([]),
@@ -314,9 +270,9 @@ if (import.meta.main) {
         });
         const triggers = [...trigger, ...manifest, relative('.', Metal.file)];
         const selected = catalog
-            .map((group) => select(group, { changes, config, triggers, environment }))
+            .map((group) => select(group, { changes, config, triggers }))
             .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0)
-            .map((chosen) => plan(chosen, { config, deployment, environment, cacheDirectory }));
+            .map((chosen) => plan(chosen, { config, environment, cacheDirectory }));
         debug(
             'selected %j',
             selected.flatMap(({ files }) => files),

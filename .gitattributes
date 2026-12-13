@@ -9,7 +9,7 @@
 # --- [DIFF] -----------------------------------------------------------------------------
 
 *.sh diff=bash
-# C-family patterns restate `.config/c-family.json`, as gitattributes reads no other file
+# C-family patterns restate `nativeExtensions` of `.config/hk.pkl`, as gitattributes reads no other file
 *.c diff=cpp
 *.cc diff=cpp
 *.cpp diff=cpp

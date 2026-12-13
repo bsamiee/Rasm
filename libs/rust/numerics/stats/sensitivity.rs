@@ -12,7 +12,7 @@ use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 
 use crate::descriptive::symmetric;
 use crate::sampling::{Window, place, sobol};
-use crate::{Moment, Sample, Space, StatsError};
+use crate::{Bounds, Moment, Sample, StatsError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,14 +35,14 @@ pub struct Indices {
 
 #[derive(Debug, derive_more::AsRef)]
 pub struct Saltelli<'space, K> {
-    space: &'space Space<K>,
+    space: &'space NEBTreeMap<K, Bounds>,
     #[as_ref]
     points: DMatrix<f64>,
 }
 
 impl<'space, K> Saltelli<'space, K> {
     #[must_use]
-    pub fn new(space: &'space Space<K>, window: Window, seed: u32) -> Self {
+    pub fn new(space: &'space NEBTreeMap<K, Bounds>, window: Window, seed: u32) -> Self {
         let dimensions = space.len().get();
         let width = dimensions + 2;
         let pairs = sobol(dimensions * 2, window, seed);
@@ -100,7 +100,7 @@ pub struct Levels(u16);
 
 #[derive(Debug, derive_more::AsRef)]
 pub struct Morris<'space, K> {
-    space: &'space Space<K>,
+    space: &'space NEBTreeMap<K, Bounds>,
     #[as_ref]
     points: DMatrix<f64>,
     steps: Box<[(usize, f64)]>,
@@ -108,7 +108,7 @@ pub struct Morris<'space, K> {
 
 impl<'space, K> Morris<'space, K> {
     #[must_use]
-    pub fn new<R>(space: &'space Space<K>, trajectories: NonZero<u16>, surplus: Option<NonZero<u16>>, levels: Levels, rng: &mut R) -> Self
+    pub fn new<R>(space: &'space NEBTreeMap<K, Bounds>, trajectories: NonZero<u16>, surplus: Option<NonZero<u16>>, levels: Levels, rng: &mut R) -> Self
     where R: Rng + ?Sized {
         let dimensions = space.len().get();
         let grid = levels.into_inner();

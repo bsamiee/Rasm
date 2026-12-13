@@ -504,7 +504,6 @@ catalog:
     # --- [INFRASTRUCTURE]
 
     '@grafana/grafana-foundation-sdk': 0.0.22
-    '@pulumi/aws': 7.57.0-alpha.1796847373
     '@pulumi/awsx': '3.16.0-alpha.1796451428'
     '@pulumi/cloudflare': '6.26.0-alpha.1796884685'
     '@pulumi/cloudinit': '1.7.0-alpha.1796449069'
@@ -524,7 +523,6 @@ catalog:
     '@pulumi/tailscale': '1.0.0-alpha.1796887079'
     '@pulumi/tls': '5.7.0-alpha.1796455460'
     '@pulumiverse/acme': '0.21.0-alpha.1796203573'
-    '@pulumiverse/doppler': '0.9.0' # Newest published Doppler SDK, `@dopplerhq/pulumi-doppler` replaces it once on npm
     '@pulumiverse/grafana': 2.46.0
 
     # --- [COMPILERS]
@@ -760,22 +758,21 @@ overrides:
 
 # --- [BUILDS] ---------------------------------------------------------------------------
 
-allowBuilds:
-    '@pulumi/docker': false
-    '@pulumi/docker-build': false
-    core-js: true
-    cpu-features: false
-    esbuild: true
-    nx: true
-    onnxruntime-node: false
-    protobufjs: true
-    ssh2: false
-    tree-sitter-c-sharp: false
-    tree-sitter-javascript: false
-    tree-sitter-typescript: false
-    workerd: true
-
-# --- [SKILLS] ---------------------------------------------------------------------------
-
 skills:
     dirs: []
+allowBuilds:
+  '@pulumi/docker': false
+  '@pulumi/docker-build': false
+  '@pulumi/doppler@file:sdks/doppler': true
+  '@pulumi/onepassword@file:sdks/onepassword': true
+  core-js: true
+  cpu-features: false
+  esbuild: true
+  nx: true
+  onnxruntime-node: false
+  protobufjs: true
+  ssh2: false
+  tree-sitter-c-sharp: false
+  tree-sitter-javascript: false
+  tree-sitter-typescript: false
+  workerd: true

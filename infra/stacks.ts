@@ -68,7 +68,7 @@ const cloudRepository = Effect.gen(function* () {
 
 const localMachine = Effect.gen(function* () {
     const { Machine } = yield* Effect.tryPromise({ try: () => import('#/machine'), catch: InfraError.from({ _tag: 'Unloadable' }, 'machine program') });
-    const rows = yield* Effect.flatMap(read('dev'), Schema.decodeEffect(Rows(Machine.secrets.installed)));
+    const rows = yield* Effect.flatMap(read('dev'), Schema.decodeEffect(Rows(Machine.secrets)));
     return { stackName: Machine.local.host, program: Machine.install(rows), env: yield* localBackend };
 });
 
@@ -90,15 +90,16 @@ const stacks = Command.make(
         const { stackName, program, env } = yield* Option.match(config, {
             onNone: () => infrastructureStacks[action],
             onSome: Effect.fnUntraced(function* (file) {
-                const [{ hostingStack }, released] = yield* Effect.all(
+                const [{ hostingStack }, published, rows] = yield* Effect.all(
                     [
                         Effect.tryPromise({ try: () => import('#/hosting'), catch: InfraError.from({ _tag: 'Unloadable' }, 'hosting program') }),
-                        deploy ? Effect.all({ published: readPublished, rows: Effect.flatMap(read('deploy'), Schema.decodeEffect(Hosted)) }, { concurrency: 'unbounded' }).pipe(Effect.asSome) : Effect.succeedNone,
+                        deploy ? Effect.asSome(readPublished) : Effect.succeedNone,
+                        deploy ? Effect.flatMap(read('deploy'), Schema.decodeEffect(Hosted)).pipe(Effect.map(cloudEnv)) : Effect.flatMap(read('dev'), Schema.decodeEffect(Rows([]))),
                     ],
                     { concurrency: 'unbounded' },
                 );
-                const plan = yield* hostingStack(resolve(file), released);
-                return { ...plan, env: yield* Option.match(released, { onNone: () => localBackend, onSome: ({ rows }) => Effect.succeed(cloudEnv(rows)) }) };
+                const plan = yield* hostingStack(resolve(file), published, rows);
+                return { ...plan, env: deploy ? rows : yield* localBackend };
             }),
         });
         const services = yield* Effect.context<Effect.Services<typeof program>>();

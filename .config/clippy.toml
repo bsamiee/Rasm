@@ -68,7 +68,6 @@ disallowed-methods          = [
     { path = "std::env::var", reason = "Parse variables through `#[arg(env)]`" },
     { path = "std::env::var_os", reason = "Parse variables through `#[arg(env)]`" },
     { path = "std::env::vars", replacement = "std::env::vars_os", reason = "Panics on a non-Unicode variable" },
-    # Forward the full environment with `std::env::vars_os` without naming parser-declared variables
     { path = "tracing_subscriber::filter::EnvFilter::from_default_env", reason = "Drops unparsable directives, parse `RUST_LOG` through `#[arg(env = EnvFilter::DEFAULT_ENV)]`" },
     { path = "tracing_subscriber::filter::EnvFilter::try_from_default_env", reason = "Parse `RUST_LOG` through `#[arg(env = EnvFilter::DEFAULT_ENV)]`" },
     { path = "tracing_subscriber::filter::EnvFilter::from_env", reason = "Drops unparsable directives, parse variable through `#[arg(env)]`" },
@@ -79,7 +78,6 @@ disallowed-methods          = [
     { path = "std::env::current_dir", reason = "Pass paths as arguments" },
     { path = "std::env::home_dir", reason = "Pass paths as arguments" },
     { path = "std::env::temp_dir", reason = "Pass paths as arguments" },
-    # Read the OS-reported executable path once at process entry with `std::env::current_exe` and pass it on
     { path = "std::env::set_current_dir", reason = "Changes working directory of every thread, pass paths as arguments" },
     { path = "std::env::args", reason = "Read OS arguments through a native parser" },
     { path = "std::env::args_os", reason = "Read OS arguments through a native parser" },

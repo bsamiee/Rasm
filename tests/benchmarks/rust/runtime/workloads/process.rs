@@ -1,4 +1,5 @@
 use core::future::pending;
+use core::num::NonZero;
 use core::time::Duration;
 use std::process::Stdio;
 
@@ -32,7 +33,7 @@ impl Streams {
     async fn echo(&self, payload: &[u8]) -> Outcome<Vec<u8>> {
         const GRACE: Duration = Duration::from_secs(2);
         const BOUND: Duration = Duration::from_secs(12);
-        const BUFFER: usize = 4096;
+        const BUFFER: NonZero<usize> = NonZero::new(4096).unwrap();
         let mut command = Command::new(self.peer);
         command.env_clear().stderr(Stdio::null());
         let (child, mut reader, mut writer) = rasm_process::spawn(command, BUFFER, GRACE)?;

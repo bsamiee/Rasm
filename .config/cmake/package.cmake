@@ -241,7 +241,6 @@ function(set_member_options)
     if(shared_abi)
         install(PACKAGE_INFO ${PROJECT_NAME} EXPORT ${PROJECT_NAME})
     else()
-        # CMake exports retain the public language levels and named Metal source sets.
         include(CMakePackageConfigHelpers)
         set(destination "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")
         set(config "${PROJECT_NAME}Config")

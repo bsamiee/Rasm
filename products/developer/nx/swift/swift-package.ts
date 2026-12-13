@@ -68,13 +68,20 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
 ) {
     // --- [READING]
 
-    static readonly scratch = (folder: string) => join('.cache', 'swiftpm', folder, '.build');
+    static readonly scratch = Config.option(Config.NonEmptyString('CACHE_DIR')).pipe(
+        Config.map((cache) => (folder: string) =>
+            Option.match(cache, {
+                onNone: () => join(folder, '.build'),
+                onSome: (root) => join(root, 'swiftpm', folder, '.build'),
+            }),
+        ),
+    );
 
-    static readonly products = (folder: string, configuration: 'Debug' | 'Release') => join(SwiftPackage.scratch(folder), 'out', 'Products', configuration);
+    static readonly products = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
 
     static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
-        const [developer, swift, toolchains, sources] = yield* Effect.all(
+        const [developer, swift, toolchains, scratch, sources] = yield* Effect.all(
             [
                 Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(run(['xcode-select', '--print-path'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim())]).pipe(
                     Effect.tap(fs.access),
@@ -82,6 +89,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
                 ),
                 Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.map(Option.fromNullOr)),
                 Config.option(Config.NonEmptyString('TOOLCHAINS')),
+                SwiftPackage.scratch,
                 Effect.tryPromise({
                     try: () =>
                         hashMultiGlobWithWorkspaceContext(
@@ -99,7 +107,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
         const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', installedStamp]);
         const cache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
-        const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--scratch-path', SwiftPackage.scratch(dirname(file)), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
+        const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--scratch-path', scratch(dirname(file)), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
         const dump = (file: string) => dumps.read({ file }, stampOf(file), invoke(file, 'package', 'dump-package'));
         return {
             developer,

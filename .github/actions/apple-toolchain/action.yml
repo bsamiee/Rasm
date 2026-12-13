@@ -1,17 +1,7 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
-name: Verify Apple toolchain
-description: Report the selected Xcode SDK and provision Metal when compilation requires it
-
-# --- [INPUTS] ---------------------------------------------------------------------------
-
-inputs:
-    select:
-        description: Select the newest Xcode on the hosted image
-        default: 'false'
-    metal:
-        description: Whether this job compiles Metal sources
-        default: 'false'
+name: Apple toolchain
+description: Select the newest hosted Xcode, report its SDK, and provision the Metal toolchain Nix cannot supply
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
@@ -26,31 +16,15 @@ runs:
     using: composite
     steps:
         - name: Select newest Xcode
-          if: ${{ inputs.select == 'true' }}
-          uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+          if: ${{ runner.environment == 'github-hosted' }}
+          uses: maxim-lobanov/setup-xcode@v1.7.0
           with:
               xcode-version: latest
         - id: xcode
-          name: Report Xcode and verify Metal
+          name: Report Xcode and provision Metal
           shell: bash
-          env:
-              METAL: ${{ inputs.metal }}
           run: |-
-              xcode-select --print-path
-              version="$(xcodebuild -version)"
-              printf '%s\n' "${version}"
-              xcrun --sdk macosx --show-sdk-version
-              xcode="$(awk '/^Build version / { print $3 }' <<< "${version}")"
-              sdk="$(xcrun --sdk macosx --show-sdk-build-version)"
-              [[ -n "${xcode}" && -n "${sdk}" ]]
-              if [[ "${METAL}" == 'true' ]]; then
-                  source="${RUNNER_TEMP}/metal-probe.metal"
-                  printf 'kernel void probe() {}\n' > "${source}"
-                  if ! xcrun --sdk macosx metal -c "${source}" -o "${RUNNER_TEMP}/metal-probe.air"; then
-                      xcodebuild -downloadComponent MetalToolchain
-                      xcrun --sdk macosx metal -c "${source}" -o "${RUNNER_TEMP}/metal-probe.air"
-                  fi
-                  xcrun --sdk macosx --find metal
-                  xcrun --sdk macosx metal --version
-              fi
+              xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
+              sdk="$(xcrun --show-sdk-build-version)"
               printf 'identity=%s-%s\n' "${xcode}" "${sdk}" >> "${GITHUB_OUTPUT}"
+              xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }

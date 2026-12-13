@@ -38,6 +38,7 @@
                 "CLANG_TIDY_MODE": ""
             },
             "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
                 "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}",
                 "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}",
                 "CMAKE_OBJC_CLANG_TIDY": "$env{CLANG_TIDY}",
@@ -83,8 +84,8 @@
                 "VCPKG_TARGET_TRIPLET": "llvm-tsan"
             }
         },
-        { "name": "lint", "inherits": ["llvm", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-        { "name": "fix", "inherits": ["llvm", "tidy-fix"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+        { "name": "lint", "inherits": ["tidy", "llvm"] },
+        { "name": "fix", "inherits": ["tidy-fix", "llvm"] },
         {
             "name": "unreal",
             "inherits": "tree",
@@ -133,8 +134,8 @@
                 "VCPKG_TARGET_TRIPLET": "xcode-tsan"
             }
         },
-        { "name": "xcode-lint", "inherits": ["xcode", "tidy"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-        { "name": "xcode-fix", "inherits": ["xcode", "tidy-fix"], "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } }
+        { "name": "xcode-lint", "inherits": ["tidy", "xcode"] },
+        { "name": "xcode-fix", "inherits": ["tidy-fix", "xcode"] }
     ],
     "buildPresets": [
         { "name": "report", "hidden": true, "nativeToolOptions": ["-k", "0"] },

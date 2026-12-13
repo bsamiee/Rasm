@@ -138,22 +138,9 @@ def mode_flags(mode: RunMode, gpu_backend: GpuBackend | None, *, debug_cycles: b
             window = ("--enable-event-simulate", "--no-window-focus")
         case RunMode.VIEWPORT:
             window = ("--no-window-focus",)
-    gpu = ("--gpu-backend", gpu_backend.value) if gpu_backend is not None else ()
+    gpu = ("--gpu-backend", gpu_backend.value, "--debug-gpu-backend-no-fallback") if gpu_backend is not None else ()
     cycles = ("--debug-cycles", "--verbose", "2") if debug_cycles else ()
     return (*window, *gpu, *cycles)
-
-
-def default_pytest_args(mode: RunMode, pytest_args: tuple[str, ...], /) -> tuple[str, ...]:
-    """Prepends default marker or discovery filters for `mode` unless caller supplied `-m`."""
-    if any(arg == "-m" or arg.startswith("-m") for arg in pytest_args):
-        return pytest_args
-    match mode:
-        case RunMode.HEADLESS:
-            return ("-m", "not blender_ui", *pytest_args)
-        case RunMode.UI:
-            return ("-m", "blender_ui", *pytest_args)
-        case RunMode.BENCH | RunMode.VIEWPORT:
-            return ("-o", "python_files=bench_*.py", *pytest_args)
 
 
 def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
@@ -214,10 +201,10 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     binary = Path(found).resolve()
     expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
     extra_env = _BENCH_PINNED_ENV if options.mode in {RunMode.BENCH, RunMode.VIEWPORT} else MappingProxyType({})
-    base_flags = ("--offline-mode", "--factory-startup", "-noaudio", "--python-exit-code", "1")
+    base_flags = ("--offline-mode", "--factory-startup", "-noaudio", "--console-crash-handler", "--python-exit-code", "1")
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
     site_paths = tuple(dict.fromkeys(str(resolved) for raw in site_candidates if (resolved := Path(raw).resolve()).is_dir()))
-    configured_args = default_pytest_args(options.mode, options.pytest_args)
+    configured_args = options.pytest_args
     if not any(arg == "-c" or (arg.startswith("-c") and not arg.startswith("--")) or arg == "--config-file" or arg.startswith("--config-file=") for arg in options.pytest_args):
         config = (
             options.config_file.resolve()
@@ -335,4 +322,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BlenderProfile", "GpuBackend", "RunMode", "SessionOptions", "SessionResult", "SessionVerdict", "collect_profile_faults", "default_pytest_args", "main", "mode_flags", "run_blender_pytest"]
+__all__ = ["BlenderProfile", "GpuBackend", "RunMode", "SessionOptions", "SessionResult", "SessionVerdict", "collect_profile_faults", "main", "mode_flags", "run_blender_pytest"]

@@ -31,25 +31,33 @@ def lane_tasks($nodes; $family; $targets; $configuration):
 def batches:
     group_by(.name, .configuration)
     | map({project: .[0].name, configuration: .[0].configuration, targets: map(.target) | unique})
-    | group_by((IN("check"; .targets[]) | not), .targets, .configuration)
-    | map(.[0] as {$targets, $configuration}
-        | ["--targets=\($targets | join(","))", "--projects=\(map(.project) | join(","))",
-            ($configuration | strings | "--configuration=\(.)")]);
+    | group_by((IN("check"; .targets[]) | not), .targets, .configuration)[]
+    | .[0] as {$targets, $configuration}
+    | ["--targets=\($targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)")];
 
-def members($lane; $affected; $family):
+# --- [LANES]
+
+def affected($lane):
+    $lane as {$targets, $root, $runtime, $configuration}
+    | ["affected", "--targets=\([$targets[], $root[]?, $runtime[]?] | join(","))", ($configuration | strings | "--configuration=\(.)"), "--explain=\($ENV.RUNNER_TEMP)/affected.json"]
+    | @sh;
+
+def runs($lane; $affected; $family):
     $lane as {$targets, $root, $runtime, $configuration}
     | .graph.nodes as $nodes
     | INDEX($affected[]; split(":")[:2] | join(":")) as $changed
-    | def affected: select($changed["\(.name):\(.target)"]);
+    | def touched: select($changed["\(.name):\(.target)"]);
     [$nodes[].data | select(.root != "." and qualified($lane))] as $eligible
-    | {
-        tasks: [($eligible | lane_tasks($nodes; $family; $targets; $configuration)),
+    | [([($eligible | lane_tasks($nodes; $family; $targets; $configuration)),
             ($runtime[]? as $target | $eligible[] | select(.targets[$target] and (.root | startswith("tests/libs/rust/runtime/"))) | {name, $target})
-            | affected] | batches,
-        root: [$nodes[].data | select(.root == ".") | . as {$name, targets: $declared}
-            | $root[]? as $target | select($declared[$target]) | {$name, $target} | affected] | batches
-    }
-    | to_entries[] | "\(.key)=\(.value | tojson)";
+            | touched] | batches),
+        ([$nodes[].data | select(.root == ".") | . as {$name, targets: $declared}
+            | $root[]? as $target | select($declared[$target]) | {$name, $target} | touched] | batches)]
+    | to_entries[] as {key: $n, value: $argv}
+    | [($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"), "nx", "run-many", $argv[]]
+    | @sh;
+
+# --- [HOSTS]
 
 def host_projects:
     $ENV as {TEST_HOST: $host, CONFIGURATION: $configuration}

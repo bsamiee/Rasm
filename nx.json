@@ -33,11 +33,10 @@
             "plugin": "@rasm/nx-swift",
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
-                "exportOptions": ".config/xcode/ExportOptions.plist",
-                "metalConfig": ".config/xcode/metal.cfg",
+                "metalConfig": ".config/metal.cfg",
                 "swiftlintConfig": ".config/swiftlint.yml",
-                "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/Rendering/Metal", "libs/swift/ui/Effects/Metal"],
-                "metalHeaders": ["libs/cpp/graphics/{imaging,shading,vector}/**/*", "libs/swift/graphics/ShaderLayout/include/**/*", "libs/swift/graphics/Rendering/Metal/**/*", "libs/swift/ui/Effects/Metal/**/*"],
+                "metalIncludes": ["libs/cpp"],
+                "metalHeaders": ["libs/cpp/graphics/{imaging,shading,vector}/**/*"],
                 "metalChecks": ["**/*.metal"],
                 "metalCheckHeaders": ["tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,metalh,tpp}"]
             }

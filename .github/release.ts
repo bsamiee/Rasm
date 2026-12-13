@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { argv, env } from 'node:process';
+import { env } from 'node:process';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { createProjectGraphAsync, readCachedProjectGraph, type ProjectGraph } from '@nx/devkit';
 import { expandDependencyConfigSyntaxSugar, normalizeTargetDependencyWithStringProjects, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, PathFilter, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { release, releaseChangelog, releaseVersion } from 'nx/release';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { isGlobPattern } from 'nx/src/utils/globs';
@@ -23,7 +22,6 @@ const writeNote = Schema.encodeSync(noteJson);
 const readDispatch = Schema.decodeUnknownSync(Dispatch);
 const writePlan = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const readNames = Schema.decodeUnknownSync(Schema.NonEmptyArray(Schema.NonEmptyString));
-const readRetention = Schema.decodeUnknownSync(Schema.Struct({ ...Struct.Record(['RELEASE_PAYLOAD', 'RUNNER_TEMP'], Schema.NonEmptyString), PACK_OUTPUTS: Schema.NonEmptyString.pipe(Schema.NonEmptyArray, Schema.fromJsonString) }));
 const readCredentials = Schema.decodeUnknownSync(Schema.Struct({ credentials: Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }));
 const readDraft = Schema.decodeUnknownSync(
     Schema.fromJsonString(
@@ -35,7 +33,7 @@ const readDraft = Schema.decodeUnknownSync(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const command = (program: 'git' | 'gh' | 'tar', args: readonly string[], input: string | readonly string[] = []) => run([program, ...args], { stdin: Stream.fromIterable(Array.ensure(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
+const command = (program: 'git' | 'gh', args: readonly string[], input?: string) => run([program, ...args], { stdin: Stream.fromIterable(Array.fromNullishOr(input)).pipe(Stream.encodeText), stderr: 'inherit' }).pipe(Effect.map(({ stdout }) => stdout.trimEnd()));
 const git = (...args: readonly string[]) => command('git', args);
 const append = (file: string, contents: string) => FileSystem.FileSystem.use((fs) => fs.writeFileString(file, contents, { flag: 'a' }));
 
@@ -105,16 +103,6 @@ const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: 
 const deliveryTargets = { attach: 'attach', publish: 'nx-release-publish' } as const;
 const lanes = { unreal: 'unreal', chrome: 'browser' } as const;
 const signs = (technology: string) => technology === 'swift' || technology === 'xcode';
-const stageReleasePayload = Effect.gen(function* () {
-    const { PACK_OUTPUTS, RELEASE_PAYLOAD, RUNNER_TEMP } = readRetention(env);
-    const fs = yield* FileSystem.FileSystem;
-    const paths = Array.dedupe((yield* Effect.forEach(PACK_OUTPUTS, (pattern) => fs.glob(PathFilter.select(pattern, { dot: true })).pipe(Effect.tap((files) => Effect.sync(() => assert.ok(files.length > 0, `Release package is missing for ${pattern}`)))))).flat());
-    yield* command(
-        'tar',
-        ['-cf', join(RUNNER_TEMP, RELEASE_PAYLOAD), '--null', '-T', '-'],
-        paths.map((path) => `${path}\0`),
-    );
-});
 
 const route = (graph: ProjectGraph, notes: readonly Note[]) => {
     const rows = notes.map(({ project }) => {
@@ -222,7 +210,4 @@ const dispatch = Effect.gen(function* () {
     });
 });
 
-const operation = argv.at(2);
-assert.ok(operation === undefined || operation === 'stage-payload', `Unknown release operation ${operation}`);
-const versionRelease = DRY_RUN === 'false' ? dispatch : Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true }));
-runMain((operation === 'stage-payload' ? stageReleasePayload : versionRelease).pipe(Effect.provide(layer)));
+runMain((DRY_RUN === 'false' ? dispatch : Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true }))).pipe(Effect.provide(layer)));

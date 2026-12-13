@@ -8,7 +8,7 @@ use nonempty_collections::NEBTreeMap;
 use nuts_rs::DiagNutsSettings;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_stats::{Bounds, Fit, Moment, Sample, Space, StatsError, Trace, calibrate, calibrated, convergence, fit};
+use rasm_stats::{Bounds, Fit, Moment, Sample, StatsError, Trace, calibrate, calibrated, convergence, fit};
 use rstest::rstest;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
@@ -16,7 +16,7 @@ use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn space() -> Result<Space<&'static str>, Failure> { Ok(NEBTreeMap::new("x", Bounds::try_new(RangeInclusive { start: -200.0, last: 200.0 })?)) }
+fn space() -> Result<NEBTreeMap<&'static str, Bounds>, Failure> { Ok(NEBTreeMap::new("x", Bounds::try_new(RangeInclusive { start: -200.0, last: 200.0 })?)) }
 
 #[rstest]
 #[case::same(2.0)]

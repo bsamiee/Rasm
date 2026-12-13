@@ -66,7 +66,7 @@ GOOD:
 
 ### [01.3]-[AP-03]-[ERROR]-[GLOBAL_PROPERTY_REASSIGNED_IN_PROJECT_XML]
 
-- SMELL: Project XML assigns a property the command line, `Directory.Build.rsp`, or an `<MSBuild>` task can supply
+- SMELL: Project XML assigns a property the command line or an `<MSBuild>` task can supply
 - WHY:
     - Global properties are read-only in evaluation, MSBuild skips the assignment under `-p:`
     - `$(ToolRoot)bin/` reads `/usr/toolbin/` under `-p:ToolRoot=/usr/tool`
@@ -160,15 +160,20 @@ OK in `Directory.Packages.props`:
 </ItemGroup>
 ```
 
-### [02.4]-[AP-07]-[ERROR]-[ARTIFACTSPATH_IN_A_PROJECT_FILE]
+### [02.4]-[AP-07]-[ERROR]-[PROPERTY_THE_SDK_READS_BEFORE_THE_PROJECT_BODY]
 
-- SMELL: `ArtifactsPath`, `UseArtifactsOutput`, `ArtifactsProjectName`, `BaseIntermediateOutputPath`, or `MSBuildProjectExtensionsPath` in a project
+- SMELL:
+    - `ArtifactsPath`, `UseArtifactsOutput`, `ArtifactsProjectName`, `BaseIntermediateOutputPath`, or `MSBuildProjectExtensionsPath` in a project
+    - `Configuration` default, `SuppressImplicitGitSourceLink`, or `ImportDirectoryPackagesProps` in a project body or an import inside it
 - WHY:
     - SDK reads them before the project body, `ArtifactsPath` and `UseArtifactsOutput` fail `NETSDK1199`
     - `BaseIntermediateOutputPath` warns `MSB3539` after restore used the default
     - `MSBuildProjectExtensionsPath` fails `MSB3540`, the top import read the default and the bottom import reads the body value
     - `ArtifactsProjectName` reaches `bin/` and `publish/` while `obj/` keeps the project name
-- RULE: `ArtifactsPivots` and output name properties stay project-level
+    - `Microsoft.NET.Sdk.props` derives `Optimize` and `DebugSymbols` from the `Configuration` it sees, a body default renames the configuration and keeps the `Debug` settings
+- RULE:
+    - Set them in `Directory.Build.props`, a project-specific default in a `Directory.Build.props` beside the project that imports its parent first
+    - `ArtifactsPivots` and output name properties stay project-level
 
 BAD in `MyProject.csproj`:
 
@@ -215,26 +220,31 @@ GOOD in a `netstandard2.0` analyzer project:
     - Fix each diagnostic at its source or dependency cause
     - Required `NoWarn` assignments preserve inherited values through `$(NoWarn);`
 
-### [02.7]-[AP-10]-[ERROR]-[RSP_OR_SOLUTION_PROPS_FOR_A_PROJECT_SETTING]
+### [02.7]-[AP-10]-[ERROR]-[PROJECT_SETTING_PASSED_AS_A_SWITCH]
 
-- SMELL: `-p:Name=Value` in `Directory.Build.rsp`, or a project value in `Directory.Solution.props`
+- SMELL:
+    - `-p:Name=Value` on a task runner's or pipeline's argv for a value every build of the project needs
+    - A switch restating a property the project states (`-warnaserror` beside `TreatWarningsAsErrors`, `--locked-mode` beside `RestoreLockedMode`)
+    - Any `.rsp` file, or a project value in a solution-level props file
 - WHY:
-    - `-p:` switches in the response file are global properties no project overrides
-    - `Directory.Solution.props` imports into the solution project alone, its properties reach no project under any entry point
+    - `-p:` values are global properties that win over every project assignment, and editors, design-time builds, and a bare `dotnet build` never pass them
+    - Response files load silently into command-line builds alone, so the same project evaluates differently in each entry point
+    - Solution-level props import into the generated solution project, which passes none of its properties to the projects it builds
 - RULE:
-    - Project settings go in `Directory.Build.props`, `Directory.Build.rsp` holds command-line switches
-    - `Directory.Solution.props` holds solution project settings
+    - Project values go in `Directory.Build.props` or the project, where every entry point evaluates them
+    - Engine switches with no property form (`-check`, `-mt`, `-bl`, `-nodeReuse`) go on the invoking tool's argv, a task runner's executor or a pipeline step
 
-BAD in `Directory.Build.rsp`:
+BAD on a pipeline step:
 
-```text
--p:Configuration=Release
+```bash
+dotnet build Product.slnx -p:TreatWarningsAsErrors=true -warnaserror
 ```
 
-GOOD in `Directory.Build.props`:
+GOOD in `Directory.Build.props`, with the step passing `dotnet build Product.slnx -check -mt`:
 
 ```xml
-<Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+<MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
 ```
 
 ## [03]-[ITEMS_AND_REFERENCES]
@@ -481,7 +491,7 @@ GOOD:
 ### [04.4]-[AP-21]-[ERROR]-[WRITELINESTOFILE_WITHOUT_OVERWRITE]
 
 - SMELL: `WriteLinesToFile` without `Overwrite="true"` and `WriteOnlyWhenDifferent="true"`
-- WHY: Task appends, the file grows by one copy of `Lines` per build
+- WHY: Task appends, the file grows by one copy of `Lines` per build, `-check` reports `BC0303` once `.editorconfig` raises its severity
 - RULE:
     - Set `Overwrite="true"` and `WriteOnlyWhenDifferent="true"`, the timestamp then holds for the next incremental check
     - Appends after a same-target task writing the file, and targets with `Outputs`, are OK

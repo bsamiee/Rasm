@@ -17,7 +17,7 @@
         },
         "requirements": {
             "type": "array",
-            "description": "Remote requirements with a range up to the next major",
+            "description": "Remote requirements with a range up to the next major or minor",
             "default": [],
             "items": {
                 "type": "object",
@@ -82,5 +82,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
+    "description": "Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
 }

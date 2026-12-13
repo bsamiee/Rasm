@@ -3,7 +3,6 @@
 GitHub Actions workflows, runner setup, and cache boundaries.
 
 - Use [CI selectors](../.github/ci.jq) for paths, matrix rows, and project groups
-- Use [Deploy selectors](../.github/deploy.jq) for cloud input paths
 - Use [Release planning](../.github/release.ts) for tag routing, retries, and asset selection
 
 ## [01]-[CI]
@@ -31,23 +30,23 @@ Runner setup follows the toolchain each job uses.
 
 Use [Infrastructure](Infrastructure.md) for cache services and CI download caches.
 
-- Host tests skip Nx task caches, and Release skips the remote cache and starts each attempt with an empty local cache
+- `test-host` targets never cache, and Release skips the remote cache and starts each attempt with an empty local cache
 
 ## [04]-[HOST_TESTS]
 
-Dispatch Host tests on `main` with a suite name.
+Dispatch Host tests with the Nx test host (`rhino`, `blender`, `metal`) or `rhino-windows`.
 
-- `rhino-windows` installs the matching Rhino release on `windows-2025` with licensed access
-- `rhino-macos`, `metal`, and `blender-ui` use Apple silicon runners labeled `rhino-licensed`, `metal`, and `blender-ui`
-- `rhino-macos` and `blender-ui` require the active Aqua session. The Blender UI job resolves the installed app before entering the Nix shell
-- `blender` job uses the Blender shell’s pinned Linux host and runs extension and Darkroom suites headless
+- Mac suites run on Forge's login-session runner, labeled by Nx host name, beside licensed Rhino, Blender windows, and the GPU
+- `blender` runs the headless suites, then the `ui` configuration, and `metal` restores the .NET workloads its projects declare
+- `rhino-windows` installs the matching Rhino release on `windows-2025` and licenses it with the core-hour billing token
+- Mac runs keep untracked caches between runs, and each suite waits for its earlier run
 
 ## [05]-[DEPLOY]
 
 Deploy applies `@rasm/infra` from the verified current `main` revision.
 
 - CI calls Deploy after the gate, and the Doppler config `deploy` webhook and manual dispatch call it directly
-- Runs exit once `main` passes their revision. Main pushes skip revisions with cloud inputs unchanged since the last converged deployment
+- Runs exit once `main` passes their revision. Main pushes skip a revision `nx show projects --affected -t deploy` omits `@rasm/infra` from
 - Manual dispatch defaults to preview, and a manual apply requires a successful CI gate on its revision
 - Applies run `pulumi up` in environment `deploy` with Google federation, and a no-change preview gates the recorded GitHub deployment
 

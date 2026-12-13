@@ -51,14 +51,12 @@ Import rules:
 - `Directory.Build.props` can set `$(CustomBeforeDirectoryBuildTargets)` and `$(CustomAfterDirectoryBuildTargets)`
 
 Files outside the chain:
-- `global.json` selects the SDK, `rollForward: disable` requires an exact match of the listed version
-- `dotnet` muxer searches for `global.json` upward from the current directory, the SDK resolver from the solution or else the project directory
+- SDK comes from the environment's locked toolchain, and `global.json` holds only `test.runner`, which `dotnet test` reads
+- `global.json` `msbuild-sdks` versions project SDKs (`Microsoft.Build.NoTargets`) for every project below it, a second version source beside the package catalog
 - Solution builds, `.slnx` included, evaluate a generated project importing `Directory.Solution.props` first and `Directory.Solution.targets` last
 - Generated solution projects import no `Directory.Build.*` file and pass no `Directory.Solution.props` property to the projects they build
 - `$(MSBuildProjectFullPath).user` imports when it exists, after the project body and before `Directory.Build.targets`, in inner and outer builds
-- Nearest `Directory.Build.rsp` above the project or solution directory holds default switches, one per line, for every command-line build
-- `-noAutoResponse` on the command line skips `Directory.Build.rsp`, inside it fails `MSB1027`, a `dotnet` switch inside it fails `MSB1001`
-- `%MSBuildThisFileDirectory%` inside `Directory.Build.rsp` expands to its folder
+- Generated projects below a project folder (BenchmarkDotNet writes `<project>/.bdn/<id>/gen.csproj`) import every `Directory.Build.*` above them
 
 ## [02]-[CONDITIONS]
 
@@ -199,8 +197,8 @@ Each declaration has one owning file, chosen by what it reads and who overrides 
 |  [02]   | `BaseIntermediateOutputPath`, `MSBuildProjectExtensionsPath`                                         | `Directory.Build.props`          |
 |  [03]   | Defaults a project overrides: `Nullable`, `ImplicitUsings`, `TreatWarningsAsErrors`, `AnalysisLevel` | `Directory.Build.props`          |
 |  [04]   | Properties every project under one folder shares                                                     | Nested `Directory.Build.props`   |
-|  [05]   | Analyzer `PackageReference` every project gets                                                       | `Directory.Build.props`          |
-|  [06]   | `GlobalAnalyzerConfigFiles` items managed core targets read before `Directory.Build.targets`         | `Directory.Build.props`          |
+|  [05]   | Analyzer every project gets, as `GlobalPackageReference`                                             | `Directory.Packages.props`       |
+|  [06]   | `GlobalAnalyzerConfigFiles` items for a global config outside the source tree or not `.globalconfig` | `Directory.Build.props`          |
 |  [07]   | Values derived from `TargetFramework`, `OutputType`, or another body property                        | `Directory.Build.targets`        |
 |  [08]   | `Using` items, conditioned on `@(PackageReference)` or not, `Update` on SDK glob items               | `Directory.Build.targets`        |
 |  [09]   | Custom targets and `DependsOn` extensions                                                            | `Directory.Build.targets`        |
@@ -212,7 +210,12 @@ Each declaration has one owning file, chosen by what it reads and who overrides 
 |  [15]   | Properties and targets a package gives its consumers                                                 | Package `build/` files           |
 
 - MSBuild imports the nearest `Directory.Build.props` and `.targets` above a project, a nested file imports the outer one
-- Nested `.props` files set properties the outer file's conditions read before the import, every other property after it
+- Nested `.props` files set a property the outer `.props` reads during its own evaluation before the import, every other property after it
+- Flags only `.targets` files read (an opt-in a root `Directory.Build.targets` keys on) sit after the import with the rest
+- Project-specific defaults the SDK reads before the body (`Configuration`) go in a `Directory.Build.props` beside the project, which imports its parent first
+- Shared harness `.props` files join the same way, the project folder's `Directory.Build.props` imports its parent, then the harness
+- Core targets discover every `.globalconfig` in the source files' folders and above, at `global_level` 100, other global config names default to 0
+- Generated projects below the tree take a guard keyed on their folder (`$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))))` equal to `.bdn`), set right after the parent import
 
 ## [06]-[TROUBLESHOOTING]
 

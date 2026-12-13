@@ -1,25 +1,21 @@
-import aws from '@pulumi/aws';
+import { Provider as Cloudflare, R2Bucket, R2BucketCors, R2BucketLifecycle } from '@pulumi/cloudflare';
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
-import minio from '@pulumi/minio';
-import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, type Output, output, secret } from '@pulumi/pulumi';
+import { all, type CustomResourceOptions, getProject, type Input, interpolate, jsonStringify, output, secret } from '@pulumi/pulumi';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
-import { Array, Data, Duration, Effect, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { R2Credentials } from '@rasm/web-hosting/deploy/r2-credentials.node';
+import { Array, Config, Data, Duration, Effect, Record, Redacted, String, Struct, UndefinedOr } from 'effect';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Secrets<K extends keyof typeof Machine.secrets> = Readonly<Record<(typeof Machine.secrets)[K][number], string>>;
+type Secrets = Readonly<Record<(typeof Machine.secrets)[number], string>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENTRYPOINTS = { web: 80, websecure: 443 } as const;
 const { images } = manifest.nx.metadata.docker;
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-class Storage extends Schema.Opaque<Storage>()(Schema.Struct(Struct.Record(['server', 'within', 'origin', 'region', 'user', 'key'], Schema.NonEmptyString))) {}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,7 +29,6 @@ class Machine extends Data.Class<{
     // --- [IDENTITY]
 
     static readonly local = { host: 'local.rasm.localhost', owner: 'owner@rasm.localhost' } as const;
-    static readonly Storage = Storage;
 
     // --- [CONSTRUCTION]
 
@@ -129,27 +124,6 @@ class Machine extends Data.Class<{
             ],
         });
     };
-    static readonly #createStorage = (machine: Machine, rows: Secrets<'installed'>, options: CustomResourceOptions) => {
-        const user = secret(rows.RUSTFS_ACCESS_KEY);
-        const key = secret(rows.RUSTFS_SECRET_KEY);
-        const ports = { internal: 9000, external: 7412, health: '/health/ready' } as const;
-        const hostIp = '127.0.0.1';
-        const { address, labels } = machine.route('storage', ports.internal);
-        const serving = machine.runContainer(
-            'storage',
-            {
-                tests: ['CMD', 'curl', '--fail', '--silent', `http://${hostIp}:${ports.internal}${ports.health}`],
-                image: machine.pull(images.rustfs),
-                envs: [interpolate`RUSTFS_ACCESS_KEY=${user}`, interpolate`RUSTFS_SECRET_KEY=${key}`, 'RUSTFS_CONSOLE_ENABLE=false', 'RUSTFS_OBS_LOG_DIRECTORY='],
-                ports: [{ internal: ports.internal, external: ports.external, ip: hostIp }],
-                ulimits: [{ name: 'nofile', soft: 1_048_576, hard: 1_048_576 }],
-                mounts: [{ type: 'volume', source: machine.createVolume('storage'), target: '/data' }],
-                labels,
-            },
-            options,
-        );
-        return output({ server: serving.urn.apply(() => `${hostIp}:${ports.external}`), within: `http://storage:${ports.internal}`, origin: `https://${address}`, region: 'us-east-1', user, key } satisfies Record<keyof typeof Storage.fields, Input<string>>);
-    };
     static readonly #office = (machine: Machine, options: CustomResourceOptions) => {
         const name = 'office';
         const port = 3000;
@@ -157,9 +131,8 @@ class Machine extends Data.Class<{
         const serving = machine.runContainer(name, { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${port}/health`], image: machine.pull(images.gotenberg), labels }, options);
         return serving.urn.apply(() => `https://${address}`);
     };
-    static readonly #hostApps = (machine: Machine, owner: string, rows: Secrets<'installed'>) => {
+    static readonly #hostApps = (machine: Machine, owner: string, rows: Secrets) => {
         const routed = { dependsOn: [Machine.#proxy(machine)] };
-        const storage = Machine.#createStorage(machine, rows, routed);
         const { guard, forwarded } = Machine;
         const port = 9091;
         const { address, labels } = machine.route(guard, port, {
@@ -190,47 +163,32 @@ class Machine extends Data.Class<{
             },
             routed,
         );
-        return { network: output(machine.network), storage, office: Machine.#office(machine, routed) };
+        return { network: output(machine.network), office: Machine.#office(machine, routed) };
     };
 
-    static readonly createBuckets = (name: string, storage: Output<Storage>, buckets: Effect.Success<ReturnType<typeof planContainer>>['buckets']) => {
-        const provider = new minio.Provider(name, { minioServer: storage.server, minioUser: storage.user, minioPassword: storage.key });
-        const shared = Record.map(buckets, ({ cors }) => cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({ allowedOrigins: [...origins], allowedMethods: [...methods], allowedHeaders: [...headers], exposeHeaders: [...exposeHeaders], maxAgeSeconds: Duration.toSeconds(maxAge) })));
-        const allowed = Record.filter(shared, Array.isArrayNonEmpty);
-        const s3 = Option.map(
-            Option.liftPredicate(allowed, Predicate.not(Record.isEmptyRecord)),
-            () =>
-                new aws.Provider(name, {
-                    region: storage.region,
-                    accessKey: storage.user,
-                    secretKey: storage.key,
-                    endpoints: [{ s3: interpolate`http://${storage.server}` }],
-                    s3UsePathStyle: true,
-                    ...Struct.Record(['skipCredentialsValidation', 'skipMetadataApiCheck', 'skipRegionValidation', 'skipRequestingAccountId'], true),
-                }),
-        );
-        const created = Record.collect(buckets, (bucket, { protect, abortMultipartUpload, expire }) => {
-            const made = new minio.S3Bucket(bucket, { bucket, forceDestroy: !protect }, { provider, protect });
-            const rules = [
-                { id: 'abort', abortIncompleteMultipartUpload: { daysAfterInitiation: Math.ceil(Duration.toDays(abortMultipartUpload)) } },
-                ...Record.collect(expire, (prefix, age) => ({ id: `expire ${prefix}*`, ...(prefix === '' ? {} : { filter: { prefix } }), expiration: { days: Math.ceil(Duration.toDays(age)) } })),
-            ];
-            const cors = Option.zipWith(s3, Record.get(allowed, bucket), (s3Provider, corsRules) => new aws.s3.BucketCorsConfiguration(bucket, { bucket: made.bucket, corsRules }, { provider: s3Provider })).pipe(Option.toArray);
-            return { arn: made.arn, configured: [new minio.S3BucketLifecycle(bucket, { bucket: made.bucket, rules }, { provider }), ...cors] };
+    static readonly createBuckets = (name: string, buckets: Effect.Success<ReturnType<typeof planContainer>>['buckets']) =>
+        Array.match(Record.toEntries(buckets), {
+            onEmpty: () => Effect.succeed({ env: {}, dependsOn: [] }),
+            onNonEmpty: Effect.fnUntraced(function* (entries) {
+                const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
+                const provider = new Cloudflare(name, { apiToken: Redacted.value(yield* Config.Redacted('CLOUDFLARE_API_TOKEN')) });
+                const age = (maxAge: Duration.Duration) => ({ condition: { type: 'Age' as const, maxAge: Math.ceil(Duration.toSeconds(maxAge)) } });
+                const created = Array.map(entries, ([bucket, { protect, abortMultipartUpload, expire, cors }]) => {
+                    const store = new R2Bucket(bucket, { accountId, name: bucket, forceDestroy: !protect }, { provider, protect });
+                    const rules = [{ id: 'abort', enabled: true, conditions: { prefix: '' }, abortMultipartUploadsTransition: age(abortMultipartUpload) }, ...Record.collect(expire, (prefix, after) => ({ id: `expire ${prefix}*`, enabled: true, conditions: { prefix }, deleteObjectsTransition: age(after) }))];
+                    const allowed = cors.map(({ origins, methods, headers, exposeHeaders, maxAge }) => ({ allowed: { origins: [...origins], methods: [...methods], headers: [...headers] }, exposeHeaders: [...exposeHeaders], maxAgeSeconds: Math.ceil(Duration.toSeconds(maxAge)) }));
+                    const lifecycle = new R2BucketLifecycle(bucket, { accountId, bucketName: store.name, rules }, { provider });
+                    return { store, configured: [lifecycle, ...Array.match(allowed, { onEmpty: () => [], onNonEmpty: (corsRules) => [new R2BucketCors(bucket, { accountId, bucketName: store.name, rules: corsRules }, { provider })] })] };
+                });
+                const { endpoint, accessKeyId, secretAccessKey } = R2Credentials(name, { buckets: Array.map(created, Struct.get('store')), access: ['Write'] }, { provider });
+                return { env: { AWS_ENDPOINT_URL_S3: endpoint.origin, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: accessKeyId, AWS_SECRET_ACCESS_KEY: secretAccessKey }, dependsOn: created.flatMap(Struct.get('configured')) };
+            }),
         });
-        const account = new minio.IamServiceAccount(name, { targetUser: storage.user, policy: jsonStringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['s3:*'], Resource: created.flatMap(({ arn }) => [arn, interpolate`${arn}/*`]) }] }) }, { provider });
-        return {
-            env: { AWS_ENDPOINT_URL_S3: storage.within, AWS_REGION: storage.region, AWS_ACCESS_KEY_ID: account.accessKey, AWS_SECRET_ACCESS_KEY: account.secretKey, S3_PUBLIC_ENDPOINT_URL: storage.origin },
-            dependsOn: created.flatMap(Struct.get('configured')),
-        };
-    };
 
     // --- [STACKS]
 
-    static readonly secrets = {
-        installed: ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME', 'RUSTFS_ACCESS_KEY', 'RUSTFS_SECRET_KEY'],
-    } as const;
-    static readonly install = (rows: Secrets<'installed'>) => Effect.sync(() => Machine.#hostApps(Machine.connect({ hub: rows }), Machine.local.owner, rows));
+    static readonly secrets = ['AUTHELIA_OWNER_PASSWORD_HASH', 'AUTHELIA_SESSION_SECRET', 'AUTHELIA_STORAGE_ENCRYPTION_KEY', 'DOCKERHUB_TOKEN', 'DOCKERHUB_USERNAME'] as const;
+    static readonly install = (rows: Secrets) => Effect.sync(() => Machine.#hostApps(Machine.connect({ hub: rows }), Machine.local.owner, rows));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

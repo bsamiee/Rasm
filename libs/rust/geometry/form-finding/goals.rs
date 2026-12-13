@@ -6,9 +6,9 @@ use faer::sparse::linalg::matmul::sparse_dense_matmul;
 use faer::sparse::{SparseColMat, Triplet};
 use faer::{Accum, Mat, MatMut, MatRef, get_global_parallelism};
 use nalgebra::{DMatrixView, DVector, Isometry3, Point3, Unit, Vector3};
-use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeMap, NEVec, NonEmptyIterator as _};
 use rasm_optimization::{Settings, Solution, Target, optimize};
-use rasm_stats::Space;
+use rasm_stats::Bounds;
 use rayon::iter::{Either, ParallelIterator as _};
 use validated::Validated;
 
@@ -42,7 +42,7 @@ pub struct Optimum {
 pub fn optima<K>(
     network: &Network,
     goals: &[Goal],
-    space: &Space<K>,
+    space: &NEBTreeMap<K, Bounds>,
     groups: &[K],
     starts: DMatrixView<'_, f64>,
     settings: &Settings<'_>,

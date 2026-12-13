@@ -1,67 +1,62 @@
-import { existsSync, globSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { vitestConfig } from '@rasm/testing/vitest';
-import { defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
+import { Schema } from 'effect';
+import { configDefaults, defaultExclude, defineConfig, type TestProjectInlineConfiguration } from 'vitest/config';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ISOLATED = ['nx', '@nx/devkit'] as const;
-const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance', 'selenium-webdriver'] as const;
+const ISOLATED = ['nx', '@nx/devkit'];
+const LONG = ['testcontainers', '@testcontainers/postgresql', '@testcontainers/clickhouse', '@modelcontextprotocol/conformance', 'selenium-webdriver'];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const field = (record: Readonly<Record<string, unknown>>, key: string): Readonly<Record<string, unknown>> => {
-    const held = record[key];
-    return isRecord(held) ? held : {};
-};
+const Dependencies = Schema.Record(Schema.String, Schema.String);
+const decodeManifest = Schema.decodeSync(
+    Schema.fromJsonString(
+        Schema.Struct({
+            name: Schema.String,
+            dependencies: Schema.optionalKey(Dependencies),
+            devDependencies: Schema.optionalKey(Dependencies),
+            peerDependencies: Schema.optionalKey(Dependencies),
+            nx: Schema.optionalKey(Schema.Struct({ metadata: Schema.optionalKey(Schema.Struct({ vitestIsolate: Schema.optionalKey(Schema.Boolean), vitestLong: Schema.optionalKey(Schema.Boolean) })) })),
+        }),
+    ),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const projects = await Promise.all(
-    globSync('tests/**/package.json', { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] }).map((file): Promise<readonly TestProjectInlineConfiguration[]> => {
-        const root = dirname(file);
-        const cwd = join(import.meta.dirname, root);
-        return import(pathToFileURL(join(cwd, 'package.json')).href, { with: { type: 'json' } }).then((loaded: unknown) => {
-            const manifest = field(isRecord(loaded) ? loaded : {}, 'default');
-            const name = typeof manifest['name'] === 'string' ? manifest['name'] : root;
-            const dependencies = field(manifest, 'dependencies');
-            const devDependencies = field(manifest, 'devDependencies');
-            const peerDependencies = field(manifest, 'peerDependencies');
-            const metadata = field(field(manifest, 'nx'), 'metadata');
-            const globalSetup = join(cwd, 'global-setup.ts');
-            const hasGlobalSetup = existsSync(globalSetup);
-            const hasDep = (dep: string) => dep in dependencies || dep in devDependencies;
-            const isolated = ISOLATED.some(hasDep) || hasGlobalSetup || metadata['vitestIsolate'] === true;
-            const long = LONG.some(hasDep) || hasGlobalSetup || metadata['vitestLong'] === true;
-            return existsSync(join(cwd, 'vitest.config.ts')) || !('vitest' in devDependencies) || 'vitest' in peerDependencies
-                ? []
-                : [
-                      {
-                          test: {
-                              name,
-                              dir: root,
-                              env: { CI: 'false', ...(('nx' in devDependencies || '@nx/devkit' in devDependencies) && { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' }) },
-                              exclude: [...defaultExclude, '**/*.spec.ts', '**/*.browser.test.ts', '**/*.workers.test.ts'],
-                              ...(hasGlobalSetup && { globalSetup: [globalSetup] }),
-                              ...(long && vitestConfig.long),
-                              pool: isolated ? 'forks' : 'threads',
-                              isolate: isolated,
-                          },
-                      },
-                  ];
-        });
-    }),
-);
 
 export default defineConfig({
     plugins: [vitestConfig.bounded],
     test: {
         ...vitestConfig.base,
         fsModuleCachePath: '.cache/vitest',
-        forceRerunTriggers: ['**/global-setup.ts'],
-        projects: projects.flat(),
+        forceRerunTriggers: [...configDefaults.forceRerunTriggers, '**/global-setup.ts'],
+        projects: globSync('tests/**/package.json', { cwd: import.meta.dirname, exclude: ['**/node_modules/**', '**/.*/**'] }).flatMap((file): TestProjectInlineConfiguration[] => {
+            const dir = dirname(file);
+            const at = (name: string) => join(import.meta.dirname, dir, name);
+            const { name, dependencies = {}, devDependencies = {}, peerDependencies = {}, nx } = decodeManifest(readFileSync(at('package.json'), 'utf-8'));
+            const declares = (dependency: string) => dependency in dependencies || dependency in devDependencies;
+            const nxDriven = ISOLATED.some(declares);
+            const setup = existsSync(at('global-setup.ts'));
+            const isolated = nxDriven || setup || nx?.metadata?.vitestIsolate === true;
+            return existsSync(at('vitest.config.ts')) || !('vitest' in devDependencies) || 'vitest' in peerDependencies
+                ? []
+                : [
+                      {
+                          extends: true,
+                          test: {
+                              name,
+                              dir,
+                              exclude: [...defaultExclude, '**/*.spec.ts', '**/*.browser.test.ts', '**/*.workers.test.ts'],
+                              pool: isolated ? 'forks' : 'threads',
+                              isolate: isolated,
+                              ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.nx/workspace-data' } }),
+                              ...(setup && { globalSetup: [at('global-setup.ts')] }),
+                              ...((LONG.some(declares) || setup || nx?.metadata?.vitestLong === true) && vitestConfig.long),
+                          },
+                      },
+                  ];
+        }),
     },
 });

@@ -1,6 +1,6 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Runs one host suite per dispatch on the runner holding its host application
+# Runs one Nx test host's suites, on the owner's Mac session or on hosted Windows for Rhino
 name: Host tests
 
 run-name: Host tests (${{ inputs.suite }})
@@ -9,33 +9,24 @@ on:
     workflow_dispatch:
         inputs:
             suite:
-                description: Host suite to run
+                description: Nx test host to run, its name doubling as the Mac runner label
                 type: choice
                 required: true
                 options:
+                    - rhino
                     - blender
-                    - blender-ui
-                    - rhino-windows
-                    - rhino-macos
                     - metal
+                    - rhino-windows
             rhino-download-url:
-                description: Exact Rhino installer for a reproducible Windows host run
+                description: Exact Rhino installer for a reproducible Windows run
                 type: string
 
+# Each suite waits for its earlier run, since every Mac suite shares one runner session
 concurrency:
-    group: ${{ format('{0}-{1}', github.workflow, case(inputs.suite == 'rhino-windows' || inputs.suite == 'blender', inputs.suite, 'macos')) }}
+    group: ${{ github.workflow }}-${{ inputs.suite }}-caller
     queue: max
 
 cache-mode: none
-
-env:
-    GIT_CONFIG_COUNT: '1'
-    GIT_CONFIG_KEY_0: advice.defaultBranchName
-    GIT_CONFIG_VALUE_0: 'false'
-    NX_SKIP_NX_CACHE: 'true'
-    NET_TIMEOUT_MINUTES: '5'
-    TEST_HOST: ${{ case(startsWith(inputs.suite, 'blender'), 'blender', inputs.suite == 'metal', 'metal', 'rhino') }}
-    CONFIGURATION: ${{ case(inputs.suite == 'rhino-windows', 'headless', inputs.suite == 'blender-ui', 'ui', '') }}
 
 defaults:
     run:
@@ -44,148 +35,55 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
-    # --- [WINDOWS]
+    # --- [MACOS]
 
-    toolchain:
-        name: Windows toolchain
-        if: ${{ github.ref == 'refs/heads/main' && inputs.suite == 'rhino-windows' }}
-        uses: $/.github/workflows/windows-toolchain.yml
-
-    # --- [DOTNET_HOST]
-
-    # Runs .NET host suites for Rhino for Windows, Rhino for macOS, and Metal
-    dotnet-host:
-        name: .NET host tests
-        needs: toolchain
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && !startsWith(inputs.suite, 'blender') && (inputs.suite != 'rhino-windows' || needs.toolchain.result == 'success') }}
-        runs-on: ${{ fromJSON(case(inputs.suite == 'rhino-windows', '["windows-2025"]', inputs.suite == 'rhino-macos', '["self-hosted","macOS","ARM64","rhino-licensed"]', '["self-hosted","macOS","ARM64","metal"]')) }}
+    # Forge's login-session runner holds the licensed Rhino, Blender windows, and the Metal GPU hosted Macs lack
+    macos:
+        name: ${{ inputs.suite }} host tests
+        if: ${{ inputs.suite != 'rhino-windows' }}
+        runs-on: [self-hosted, macOS, ARM64, '${{ inputs.suite }}']
         timeout-minutes: 120
         permissions:
             contents: read
-            id-token: write # exchanges for the niks3 OIDC token
         env:
-            NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
+            TEST_HOST: ${{ inputs.suite }}
+            BLENDER_TEST_ARTIFACTS: .artifacts/blender
         steps:
             - &checkout
               name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+              uses: actions/checkout@v7.0.1
               with:
                   persist-credentials: false
-            - &desktop-session
-              name: Verify active desktop session
-              if: ${{ inputs.suite == 'rhino-macos' || inputs.suite == 'blender-ui' }}
-              run: |-
-                  console="$(stat -f %u /dev/console)"
-                  session="$(launchctl managername)"
-                  [[ "${console}" == "${UID}" && "${session}" == Aqua ]] || { printf '::error title=No desktop session::Run the runner agent in the active Aqua session\n'; exit 1; }
-            - name: Verify the selected Apple SDK and Metal
-              if: ${{ runner.os == 'macOS' }}
+                  # Mac runs keep the untracked vcpkg, Nx, and pnpm caches of earlier runs
+                  clean: false
+            - name: Report Xcode and provision Metal
               uses: $/.github/actions/apple-toolchain
-              with:
-                  metal: true
-            - name: Setup Nix environment ci-dotnet
-              if: ${{ inputs.suite != 'rhino-windows' }}
+            - name: Setup Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
-                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
+                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   install: skip
-                  dev-shell: ci-dotnet
-            - name: Set up a writable SDK for the Metal workload
+                  dev-shell: ${{ case(inputs.suite == 'blender', 'blender', 'ci-dotnet') }}
+            - name: Restore the .NET workloads Metal tests declare
               if: ${{ inputs.suite == 'metal' }}
-              uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+              run: dotnet workload restore
+            - name: Prepare host test workspace
+              run: dev-setup
+            - name: Run host tests
+              run: &host-tests |-
+                  nx graph --file="${RUNNER_TEMP}/graph.json"
+                  projects=$(jq -er -L .github 'include "ci"; host_projects' "${RUNNER_TEMP}/graph.json")
+                  nx run-many --projects="${projects#PROJECTS=}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
+            - name: Run Blender UI tests
+              if: ${{ inputs.suite == 'blender' }}
               env:
-                  DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
-              with:
-                  dotnet-version: 11.0.101
-            - name: Prepare the Metal workload
-              if: ${{ inputs.suite == 'metal' }}
-              run: dotnet workload install macos --version 11.0.100.1
-            - name: Prepare macOS host test workspace
-              if: ${{ inputs.suite != 'rhino-windows' }}
-              env:
-                  ANALYZER: ${{ case(inputs.suite == 'metal', '', 'msbuild-analyzer') }}
-              run: dev-setup pnpm vcpkg ${ANALYZER:+"${ANALYZER}"}
-            - name: Build the graph analyzer with the writable SDK
-              if: ${{ inputs.suite == 'metal' }}
-              run: dotnet publish products/developer/nx/dotnet/analyzer --output products/developer/nx/dotnet/analyzer/dist
-            - name: Install Windows toolchain
-              if: ${{ inputs.suite == 'rhino-windows' }}
-              uses: $/.github/actions/windows-toolchain
-              with:
-                  env: ci-dotnet
-                  versions: ${{ needs.toolchain.outputs.versions }}
-            - id: rhino
-              name: Read Rhino for Windows major version
-              if: ${{ inputs.suite == 'rhino-windows' }}
-              shell: pwsh
-              env:
-                  RHINO_TOKEN_SET: ${{ secrets.RHINO_TOKEN != '' }}
-              run: |-
-                  if ($env:RHINO_TOKEN_SET -ne 'true') { '::error title=Missing secret::Rhino for Windows tests need secret RHINO_TOKEN'; exit 1 }
-                  $PSNativeCommandUseErrorActionPreference = $true
-                  [version] $sdk = dotnet msbuild Directory.Build.props -getProperty:RhinoSdkBuild -nologo
-                  "major=$($sdk.Major)" >> $env:GITHUB_OUTPUT
-                  "sdk=$sdk" >> $env:GITHUB_OUTPUT
-            - name: Install Rhino for Windows
-              if: ${{ inputs.suite == 'rhino-windows' }}
-              uses: mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af # v4.0.0
-              with:
-                  email-address: ${{ secrets.RHINO_EMAIL }}
-                  major-version: ${{ steps.rhino.outputs.major }}
-                  release-version: rc
-                  download-url: ${{ inputs.rhino-download-url }}
-            - name: Verify installed Windows Rhino runtime
-              if: ${{ inputs.suite == 'rhino-windows' }}
-              shell: pwsh
-              env:
-                  RHINO_SDK: ${{ steps.rhino.outputs.sdk }}
-              run: |-
-                  $sdk = [version]$env:RHINO_SDK
-                  $key = "HKLM:\SOFTWARE\McNeel\Rhinoceros\$($sdk.Major).0\Install"
-                  $core = Get-ItemPropertyValue -Path $key -Name CoreDllPath
-                  $runtime = (Get-Item $core).VersionInfo.FileVersionRaw
-                  if ($runtime -lt $sdk -or $runtime.Major -ne $sdk.Major) {
-                      throw "Rhino runtime $runtime must match major $($sdk.Major) and meet SDK $sdk"
-                  }
-                  "Rhino runtime $runtime · SDK $sdk" >> $env:GITHUB_STEP_SUMMARY
-            - name: Verify installed macOS Rhino frameworks
-              if: ${{ inputs.suite == 'rhino-macos' }}
-              run: |-
-                  settings="$(dotnet msbuild tests/Directory.Build.props -getProperty:RhinoSdkBuild,RhinoApplication -nologo)"
-                  rhino="$(jq -er .Properties.RhinoApplication <<< "${settings}")"
-                  test -d "${rhino}/Contents/Frameworks/RhCore.framework/Resources"
-                  version="$(plutil -extract CFBundleVersion raw "${rhino}/Contents/Info.plist")"
-                  jq -er --arg runtime "${version}" '
-                      def version: split(".") | map(tonumber);
-                      .Properties.RhinoSdkBuild as $sdk | ($sdk | version) as $min | ($runtime | version) as $app
-                      | (select($app[0] == $min[0] and $app >= $min) | "Rhino runtime \($runtime) · SDK \($sdk)")
-                        // error("Rhino \($runtime) must match major \($min[0]) and meet SDK \($sdk)")
-                  ' <<< "${settings}" >> "${GITHUB_STEP_SUMMARY}"
-            - name: Verify Metal device and .NET workload
-              if: ${{ inputs.suite == 'metal' }}
-              run: |-
-                  system_profiler SPDisplaysDataType
-                  xcrun swift -e 'import Metal; precondition(MTLCreateSystemDefaultDevice() != nil, "No Metal device")'
-                  dotnet workload list
-                  framework="$(dotnet msbuild tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj -getProperty:TargetFramework -nologo)"
-                  [[ "${framework}" == *-macos ]]
-            - name: Configure native dependencies
-              if: ${{ runner.os == 'macOS' }}
-              run: pnpm exec nx run-many --targets=configure --configuration=xcode
-            - &suites
-              name: Select host suites from the native project graph
-              run: |-
-                  pnpm exec nx graph --file="${RUNNER_TEMP}/host-graph.json"
-                  jq -er -L .github 'include "ci"; host_projects' "${RUNNER_TEMP}/host-graph.json" >> "${GITHUB_ENV}"
-            - name: Run .NET host tests
-              env:
-                  RHINO_TOKEN: ${{ case(inputs.suite == 'rhino-windows', secrets.RHINO_TOKEN, '') }}
-              run: &run-host-tests pnpm exec nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
-            - name: Upload .NET host test reports
-              if: ${{ failure() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+                  CONFIGURATION: ui
+              run: *host-tests
+            - &reports
+              name: Upload host test reports
+              if: ${{ !cancelled() }}
+              uses: actions/upload-artifact@v7.0.2
               with:
                   name: ${{ inputs.suite }}-${{ github.run_attempt }}-reports
                   if-no-files-found: ignore
@@ -193,52 +91,46 @@ jobs:
                   path: |-
                       .artifacts/dotnet/test
                       .artifacts/dotnet/**/*.dmp
+                      ${{ env.BLENDER_TEST_ARTIFACTS }}
 
-    # --- [BLENDER]
+    # --- [WINDOWS]
 
-    # Runs Blender extension suites headless on Linux or interactive on macOS
-    blender:
-        name: Blender host tests
-        if: ${{ github.ref == 'refs/heads/main' && startsWith(inputs.suite, 'blender') }}
-        runs-on: ${{ fromJSON(case(inputs.suite == 'blender-ui', '["self-hosted","macOS","ARM64","blender-ui"]', '["ubuntu-26.04"]')) }}
-        timeout-minutes: 60
+    toolchain:
+        name: Windows toolchain
+        if: ${{ inputs.suite == 'rhino-windows' }}
+        uses: $/.github/workflows/windows-toolchain.yml
+
+    # Windows Server licenses Rhino through the core-hour billing token alone
+    windows:
+        name: rhino host tests on Windows
+        needs: toolchain
+        runs-on: windows-2025
+        timeout-minutes: 120
         permissions:
             contents: read
-            id-token: write # exchanges for the niks3 OIDC token
         env:
-            BLENDER_TEST_ARTIFACTS: &blender-reports .artifacts/blender
+            TEST_HOST: rhino
+            CONFIGURATION: headless
         steps:
             - *checkout
-            - *desktop-session
-            - name: Resolve the Blender UI executable
-              if: ${{ inputs.suite == 'blender-ui' }}
-              run: |-
-                  binary="$(command -v "${BLENDER_BIN:-blender}" || :)"
-                  if [[ -z "${binary}" ]]; then
-                      binary="${HOME}/Applications/Blender.app/Contents/MacOS/Blender"
-                      [[ -x "${binary}" ]] || binary=/Applications/Blender.app/Contents/MacOS/Blender
-                  fi
-                  [[ -x "${binary}" ]] || { echo '::error::No Blender executable on the UI runner'; exit 1; }
-                  printf 'BLENDER_BIN=%s\n' "${binary}" >> "${GITHUB_ENV}"
-            - name: Setup Nix environment blender
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
-              timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
+            - name: Install Windows toolchain
+              uses: $/.github/actions/windows-toolchain
               with:
-                  server-url: ${{ vars.NIKS3_SERVER_URL }}
-                  install: ${{ case(inputs.suite == 'blender-ui', 'skip', 'auto') }}
-                  dev-shell: blender
-            - name: Prepare Blender host test workspace
-              run: dev-setup pnpm
-            - name: Report the Blender runtime
-              run: '"${BLENDER_BIN:-blender}" --version'
-            - *suites
-            - name: Run Blender host tests
-              run: *run-host-tests
-            - name: Upload Blender host test reports
-              if: ${{ !cancelled() }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+                  env: ci-dotnet
+                  versions: ${{ needs.toolchain.outputs.versions }}
+            - id: rhino
+              name: Read the Rhino major version
+              shell: pwsh
+              run: '"major=$(([version] (dotnet msbuild Directory.Build.props -getProperty:RhinoSdkBuild -nologo)).Major)" >> $env:GITHUB_OUTPUT'
+            - name: Install Rhino for Windows
+              uses: mcneel/setup-rhino3d@v4.0.0
               with:
-                  name: ${{ inputs.suite }}-${{ github.run_attempt }}-reports
-                  if-no-files-found: ${{ case(job.status == 'success', 'error', 'ignore') }}
-                  include-hidden-files: true
-                  path: *blender-reports
+                  email-address: ${{ secrets.RHINO_EMAIL }}
+                  major-version: ${{ steps.rhino.outputs.major }}
+                  release-version: rc
+                  download-url: ${{ inputs.rhino-download-url }}
+            - name: Run host tests
+              env:
+                  RHINO_TOKEN: ${{ secrets.RHINO_TOKEN }}
+              run: *host-tests
+            - *reports

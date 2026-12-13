@@ -35,16 +35,16 @@ const upgrade = executor(
             .annotate({ description: 'Package folders, each passed as --package-path', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         requirements: Schema.Array(Requirement)
-            .annotate({ description: 'Remote requirements with a range up to the next major', default: [] })
+            .annotate({ description: 'Remote requirements with a range up to the next major or minor', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         containers: Schema.Array(ContainerUpgrade)
             .annotate({ description: 'Xcode containers whose Package.resolved files are relinked and resolved after SwiftPM updates', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     }).annotate({
-        description: 'Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
+        description: 'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),
     function* ({ packages, requirements, containers, dryRun }, { root }) {
-        const fs = yield* FileSystem.FileSystem;
+        const [fs, scratch] = yield* Effect.all([FileSystem.FileSystem, SwiftPackage.scratch]);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
         const tagCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,
@@ -85,7 +85,7 @@ const upgrade = executor(
                 ),
             { discard: true },
         );
-        yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', SwiftPackage.scratch(folder), 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach(packages, (folder) => runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratch(folder), 'update', ...(dryRun ? ['--dry-run'] : [])], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         yield* Effect.forEach(
             containers,
             Effect.fnUntraced(function* ({ lock, cloned, seed, resolve }) {

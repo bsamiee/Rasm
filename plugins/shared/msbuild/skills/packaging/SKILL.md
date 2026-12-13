@@ -34,7 +34,7 @@ Files with no place in the project set:
 |  [02]   | `AssemblyInfo.cs`                               | `GenerateAssemblyInfo` writes the attributes from `Version` and `Description`  |
 |  [03]   | `packages.config`                               | SDK projects restore `PackageReference` items                                  |
 |  [04]   | `app.config` in a library                       | Binding redirects belong to the executable                                     |
-|  [05]   | `Directory.Build.rsp` with `-p:` switches       | Global properties no project overrides, defaults go in `Directory.Build.props` |
+|  [05]   | `.rsp` response files                           | Global properties no project overrides, defaults go in `Directory.Build.props` |
 |  [06]   | `Directory.Solution.props` with a project value | Imported by the solution build alone, no project reads the value               |
 |  [07]   | Committed `.nupkg` files                        | `dotnet pack` writes them under `PackageOutputPath`, which `.gitignore` covers |
 |  [08]   | `bin/` or `obj/` under the tree                 | `UseArtifactsOutput` moves both, a stray copy means a project set its own path |
@@ -71,6 +71,8 @@ Files with no place in the project set:
 ```
 
 - `GlobalPackageReference` restores in every project with `PrivateAssets=all` and no compile asset, its `Version` sits on the element
+- Packages released in lockstep share one element, `Include="Contoso.Common;Contoso.Core;Contoso.Workspaces"`, so one edit moves the family
+- `Version` takes a property `Directory.Build.props` sets (`Version="$(HostSdkLine)"` with a range `[9.2.0, 9.3)`), as `NuGet.props` imports the catalog after it
 
 | [INDEX] | [PROPERTY]                               | [DEFAULT] | [MEANING]                                                              |
 | :-----: | :--------------------------------------- | :-------- | :--------------------------------------------------------------------- |
@@ -163,13 +165,12 @@ Restore resolves requested ranges through NuGet's lowest applicable version and 
 - `globalPackagesFolder` in a repository `<config>` splits its packages from outside restores
 - Relative `globalPackagesFolder` and `repositoryPath` values resolve against the directory of the `NuGet.config` that sets them
 - `globalPackagesFolder` applies to `PackageReference`, `repositoryPath` applies to `packages.config`
-- `NUGET_PACKAGES` overrides `globalPackagesFolder` alone, a relative value fails restore
+- `NUGET_PACKAGES` wins over every `globalPackagesFolder`, so a repository folder applies only in a shell with the variable unset, a relative value fails restore
 - `RestoreSources` replaces the configured sources for one restore, `RestoreAdditionalProjectSources` adds to them
 - `RestoreIgnoreFailedSources` turns an unreachable source into a warning
-- `maxHttpRequestsPerSource` in `<config>` bounds concurrent requests to each source, NuGet on .NET sets no bound without it
 - `RestoreUseStaticGraphEvaluation` in `Directory.Build.props` applies to a project restore
-- Solution restores read `RestoreUseStaticGraphEvaluation` from `-p:` or from `Directory.Solution.props`
-- `NuGetAudit=false` skips the vulnerability fetch
+- Solution restores read `RestoreUseStaticGraphEvaluation` from a global property alone, as the solution project imports no `Directory.Build.props`
+- `NuGetAudit=false` in `Directory.Build.props` skips the vulnerability fetch and the `NU1900`-`NU1904` codes
 - `RestoreEnablePackagePruning` is on for every framework of a project targeting `net10.0` or later
 - Pruning removes framework-supplied packages from the graph
 - Pruned direct references get `PrivateAssets=all` and `IncludeAssets=none`, `NU1510` asks for removal when every framework prunes the reference
@@ -282,27 +283,33 @@ Restore resolves requested ranges through NuGet's lowest applicable version and 
 - `dotnet build Library/Library.csproj` builds one project and its references
 - Duplicate `Project` rows fail every solution command with an error naming the duplicate path
 
-## [06]-[CI_BUILD_PROPERTIES]
+## [06]-[BUILD_PROPERTIES_AND_SWITCHES]
 
-Every CI property sits in one `PropertyGroup` in root `Directory.Build.props` under a condition on a property the pipeline passes with `-p:CI=true` or exports as environment variable `CI`, switches sit on pipeline command lines.
+Properties that decide outputs sit unconditioned in root `Directory.Build.props`, so a local build, a pipeline build, and a cached task result from either hold one output. Switches with no property form sit on the argv of the tool invoking `dotnet`, a task runner's executor or a pipeline step.
 
 ```xml
-<PropertyGroup Label="Continuous integration" Condition="'$(CI)' == 'true'">
+<PropertyGroup Label="Source Control">
+    <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink>
+    <EmbedAllSources>true</EmbedAllSources>
+    <DebugType>embedded</DebugType>
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
 </PropertyGroup>
 ```
 
-- `ContinuousIntegrationBuild` enables `DeterministicSourcePaths`
+- `ContinuousIntegrationBuild` enables `DeterministicSourcePaths`, every PDB names `/_/` in place of the checkout path, and `SourceRoot` items map it
+- `SuppressImplicitGitSourceLink` stops the SDK's Git and Source Link imports in place of `EnableSourceLink` and `EnableSourceControlManagerQueries`, so no output reads the commit
+- `EmbedAllSources` with an embedded PDB lets a debugger read sources with no Source Link URL, the form for outputs a task cache restores
+- `CI`-conditioned groups make pipeline outputs differ from local ones, a shared task cache then serves neither
 - `TreatWarningsAsErrors` covers compiler and NuGet warnings, `MSBuildTreatWarningsAsErrors` covers warnings MSBuild tasks and BuildCheck log
+- `RestoreLockedMode` fails a restore that would change a lock file on every machine, `--locked-mode` restates it
 - `SatelliteResourceLanguages=en` keeps named satellite assemblies, `GenerateDocumentationFile=true` writes the XML file and enables `CS1591`
-- Warning, satellite, and documentation properties belong to the unconditioned group
 - Projects a non-Windows runner builds for a `-windows` framework set `EnableWindowsTargeting` against `NETSDK1100`, others leave it unset
-- `global.json` without `sdk.version` selects the newest installed SDK, `DOTNET_ROLL_FORWARD` governs which runtime an application host selects
-- Use `msbuild:diagnostics` for BuildCheck on the pipeline build
+- `DOTNET_ROLL_FORWARD` governs which runtime an application host selects
+- Use `msbuild:diagnostics` for BuildCheck and binary logs on the pipeline build
 
 ```bash
-dotnet restore Product.slnx -p:CI=true
-dotnet build Product.slnx --no-restore -p:CI=true -warnaserror -nodeReuse:false
+dotnet restore Product.slnx
+dotnet build Product.slnx --no-restore -check -mt -bl:<dir>/build.binlog
 dotnet test --solution Product.slnx --no-build --report-trx
 ```
 
@@ -313,6 +320,9 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [03]   | `-m`, `-maxCpuCount`            | One node per processor, `dotnet build` passes it                                         |
 |  [04]   | `-nodeReuse:false`              | Worker nodes exit with the build and no MSBuild server starts, both otherwise outlive it |
 |  [05]   | `-p:UseSharedCompilation=false` | `csc` runs as a child process, the Roslyn server otherwise idles 10 minutes past a build |
+|  [06]   | `-check`                        | BuildCheck reports as build diagnostics, no property enables it                          |
+|  [07]   | `-mt`                           | Projects build on threads of one process, tasks without the opt-in run in a TaskHost     |
+|  [08]   | `-bl:<file>.binlog`             | Binary log, a task runner keeps a failed run's log under `<ArtifactsPath>/logs/`        |
 
 | [INDEX] | [VARIABLE]                             | [EFFECT]                                                                 |
 | :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
@@ -337,3 +347,5 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [08]   | Packed `build/` props setting a property unconditionally    | `Condition="'$(Name)' == ''"`, the consumer keeps its own value          |
 |  [09]   | Native libraries under `contentFiles`                       | `runtimes/<rid>/native/`, the one layout with RID selection              |
 |  [10]   | `SuppressDependenciesWhenPacking` with a `lib/<tfm>/` entry | Dependency group stays                                                   |
+|  [11]   | `-warnaserror` or `--locked-mode` on a pipeline step        | `TreatWarningsAsErrors` and `RestoreLockedMode` in `Directory.Build.props` |
+|  [12]   | One `PackageVersion` element per member of a lockstep family | One element with every id in `Include` and one `Version`                 |

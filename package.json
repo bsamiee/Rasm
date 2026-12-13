@@ -78,8 +78,11 @@
         "vite": "catalog:",
         "vitest": "catalog:"
     },
-    "engines": {
-        "node": ">=27.0.0-0"
+    "devEngines": {
+        "packageManager": {
+            "name": "pnpm",
+            "version": "12.x"
+        }
     },
     "nx": {
         "includedScripts": []

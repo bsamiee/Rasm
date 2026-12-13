@@ -21,11 +21,7 @@ recheck_after_fix = true
 // --- [STEPS] ---------------------------------------------------------------------------
 
 steps {
-  local nativeExtensionsConfig = ".config/c-family.json"
-  local nativeExtensions =
-    (new json.Parser {}.parse(read("../\(nativeExtensionsConfig)").text) as Listing<String>).join(
-      ",",
-    )
+  local nativeExtensions = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
 
   // --- [CROSS_PLATFORM]
 
@@ -37,7 +33,6 @@ steps {
         "sgconfig.yml",
         "tools/ast-grep/{rules,utils}/**/*.{yml,yaml}",
         "tools/ast-grep/grammars/**/*.js",
-        nativeExtensionsConfig,
       )
     check = new CommandSpec {
       command = new Command {
@@ -51,7 +46,7 @@ steps {
   local clangFormatConfig = "**/{.clang-format,_clang-format}"
   ["clang-format"] = new RecheckStep {
     glob = "**/*.{\(nativeExtensions)}"
-    recheck_on = List(clangFormatConfig, nativeExtensionsConfig)
+    recheck_on = List(clangFormatConfig)
     batch = true
     check = new CommandSpec {
       command = new Command {
@@ -168,8 +163,16 @@ steps {
   ["file-names"] {
     glob = "**/*.cs"
     check = new CommandSpec {
-      command =
-        "for file in {{files}}; do [ \"${file##*/}\" != \"$(basename \"${file%/*}\").cs\" ] || { printf '%s:1:1: error: file name matches folder name, rename it for its contents\\n' \"$file\"; failed=1; }; done; [ -z \"${failed:-}\" ]"
+      command = new Command {
+        argv =
+          List(
+            "jq",
+            "-nr",
+            "--args",
+            #"[$ARGS.positional[] | select(split("/")[-2:] | "\(.[0]).cs" == .[1])] | (.[] | "\(.):1:1: error: file name matches folder name, rename it for its contents"), if length > 0 then "" | halt_error(1) else empty end"#,
+            "{{files}}",
+          )
+      }
       effect = "read"
     }
     diagnostic_format = "gcc"
@@ -319,9 +322,6 @@ steps {
       effect = "write"
     }
   }
-  ["ruff"] = (Builtins.ruff)
-  ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
-  ["rustfmt"] = (Builtins.rustfmt) {
   ["psscriptanalyzer"] = new RecheckStep {
     local settings = ".config/PSScriptAnalyzerSettings.psd1"
     glob = "**/*.{ps1,psm1,psd1}"
@@ -352,6 +352,9 @@ steps {
     }
     diagnostic_format = "gcc"
   }
+  ["ruff"] = (Builtins.ruff)
+  ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
+  ["rustfmt"] = (Builtins.rustfmt) {
     local rustfmt =
       List("rustfmt", "--config-path", ".config/rustfmt.toml", "--config", "skip_children=true")
     batch = true
@@ -453,9 +456,7 @@ steps {
         #"""
         {
           rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
-          for file in {{files}}; do
-            case "$file" in *.py.lock) printf '%s\0' "${file%.lock}" ;; esac
-          done
+          printf '%s\0' {{files}} | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [ "$?" -eq 1 ]
         } | sort -zu | xargs -0 -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --error-on-warning --output-format concise "$0"'
         """#
       effect = "read"

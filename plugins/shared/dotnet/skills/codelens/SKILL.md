@@ -129,7 +129,7 @@ Solutions named on the server's command line are trusted for the session, every 
 
 Analyzers run under `.editorconfig` severities with no analyzer option values. Style analyzers that read an option (`IDE0055` formatting) report against Roslyn defaults, their `get_diagnostics` items are no finding. `dotnet format style <project> --verify-no-changes` decides style findings and `dotnet format whitespace <project> --verify-no-changes` formatting findings, each without `--verify-no-changes` writes its fixes.
 
-Analyzer assemblies built against a newer Roslyn than the server bundles do not load, and `unreliable.loadDiagnostics` in a `get_diagnostics` summary names each one as `ReferencesNewerCompiler`. Under a preview SDK, `get_diagnostics` omits `CodeStyle` (`IDE*`) diagnostics, the build reports them until a server release bundles the SDK's Roslyn.
+Analyzer assemblies built against a newer Roslyn than the server bundles do not load, and `unreliable.loadDiagnostics` in a `get_diagnostics` summary names each one as `ReferencesNewerCompiler`. Under a preview SDK, `get_diagnostics` omits `CodeStyle` (`IDE*`) diagnostics until a server release bundles the SDK's Roslyn, and `dotnet format style --verify-no-changes` reports them, as a build reports `IDE*` rules only under `EnforceCodeStyleInBuild=true`, which the SDK defaults to `false`.
 
 When a call returns `SolutionNotTrusted`, confirm with the user that analyzer DLLs can run in-process, then call `trust_solution` and rerun the call. `scope` `persistent` writes the path to the trust store, and `addRoot` with a directory trusts every solution below it.
 

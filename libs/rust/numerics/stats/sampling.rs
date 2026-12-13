@@ -4,11 +4,12 @@ use core::range::RangeInclusive;
 
 use itertools::Itertools as _;
 use nalgebra::DMatrix;
+use nonempty_collections::NEBTreeMap;
 use rand::seq::SliceRandom as _;
 use rand::{Rng, RngExt as _};
 use sobol_burley::NUM_DIMENSION_SETS_4D;
 
-use crate::{Space, StatsError};
+use crate::{Bounds, StatsError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -25,7 +26,7 @@ pub enum Design {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn sample<K, R>(space: &Space<K>, design: Design, rng: &mut R) -> Result<DMatrix<f64>, StatsError>
+pub fn sample<K, R>(space: &NEBTreeMap<K, Bounds>, design: Design, rng: &mut R) -> Result<DMatrix<f64>, StatsError>
 where R: Rng + ?Sized {
     let dimensions = space.len();
     Ok(place(
@@ -71,7 +72,7 @@ pub(crate) fn sobol(dimensions: usize, window: Window, seed: u32) -> DMatrix<f64
 }
 
 #[must_use]
-pub(crate) fn place<K>(space: &Space<K>, mut unit: DMatrix<f64>) -> DMatrix<f64> {
+pub(crate) fn place<K>(space: &NEBTreeMap<K, Bounds>, mut unit: DMatrix<f64>) -> DMatrix<f64> {
     unit.row_iter_mut().zip(space.values()).for_each(|(mut row, bounds)| row.apply(|coordinate| *coordinate = coordinate.mul_add(bounds.last, (1.0 - *coordinate) * bounds.start)));
     unit
 }

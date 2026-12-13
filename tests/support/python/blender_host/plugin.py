@@ -320,17 +320,11 @@ def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Selects background or viewport cases and excludes GPU-only cases on CPU profiles."""
-    mode = config.getoption("--blender-mode")
-    if mode not in {"bench", "viewport"}:
-        return
+    """Selects the cases of the mode's window kind unless `-m` chooses, and excludes GPU-only cases without a hardware backend."""
+    windowed = config.getoption("--blender-mode") in {"ui", "viewport"}
     explicit_marker = bool(config.getoption("-m"))
     gpu = config.getoption("--blender-gpu-backend")
-    selected = [
-        item
-        for item in items
-        if (explicit_marker or (item.get_closest_marker("blender_ui") is not None) == (mode == "viewport")) and (gpu is not None or item.get_closest_marker("blender_gpu") is None)
-    ]
+    selected = [item for item in items if (explicit_marker or (item.get_closest_marker("blender_ui") is not None) == windowed) and (gpu is not None or item.get_closest_marker("blender_gpu") is None)]
     deselected = [item for item in items if item not in selected]
     items[:] = selected
     config.hook.pytest_deselected(items=deselected)

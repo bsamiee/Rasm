@@ -15,13 +15,13 @@ on:
 jobs:
     versions:
         name: Resolve Windows SDK versions
-        runs-on: ubuntu-26.04
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 10
         outputs:
             versions: ${{ steps.versions.outputs.versions }}
         steps:
             - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              uses: actions/checkout@v7.0.1
               with:
                   persist-credentials: false
             - name: Set up Nix
@@ -29,6 +29,4 @@ jobs:
             - id: versions
               name: Evaluate the windows-toolchain flake output
               shell: bash
-              run: |-
-                  versions="$(nix eval --json .#windows-toolchain)"
-                  printf 'versions=%s\n' "${versions}" >> "${GITHUB_OUTPUT}"
+              run: '{ printf versions=; nix eval --json .#windows-toolchain; } >> "${GITHUB_OUTPUT}"'

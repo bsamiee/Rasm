@@ -5,6 +5,7 @@ import { pid } from 'node:process';
 import { workspaceRoot, writeJsonFile } from '@nx/devkit';
 import { globWithWorkspaceContext, hashFile } from '@nx/devkit/internal';
 import { Array, Record, String } from 'effect';
+import { Analyzer } from '#/analyzer';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -13,9 +14,9 @@ const sources = ['Package.swift', 'Package.resolved', 'Sources/**/*'].map((patte
 const inputs = await globWithWorkspaceContext(workspaceRoot, sources);
 const files = Record.fromIterableWith(Array.sort(inputs, String.Order), (file) => [file, hashFile(join(workspaceRoot, file))]);
 
-execFileSync('swift', ['build', '--configuration', 'release', '--scratch-path', '.build', '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store'], { cwd: root, stdio: 'inherit' });
+execFileSync('swift', ['build', '--configuration', 'release', '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store'], { cwd: root, stdio: 'inherit' });
 
-const binary = join(root, '.build/out/Products/Release/nx-swift-analyzer');
+const binary = Analyzer.binary(root);
 accessSync(binary);
 const stamp = `${binary}.hash`;
 const pending = `${stamp}.${pid}`;

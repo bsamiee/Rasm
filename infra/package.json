@@ -12,16 +12,15 @@
         "@cloudflare/build-output-utils": "catalog:",
         "@effect/platform-node": "catalog:",
         "@nx/devkit": "catalog:",
-        "@pulumi/aws": "catalog:",
         "@pulumi/cloudflare": "catalog:",
         "@pulumi/docker": "catalog:",
         "@pulumi/docker-build": "catalog:",
+        "@pulumi/doppler": "link:sdks/doppler/nodejs",
         "@pulumi/gcp": "catalog:",
         "@pulumi/github": "catalog:",
-        "@pulumi/minio": "link:sdks/minio/nodejs",
+        "@pulumi/onepassword": "link:sdks/onepassword/nodejs",
         "@pulumi/pulumi": "catalog:",
         "@pulumi/tailscale": "catalog:",
-        "@pulumiverse/doppler": "catalog:",
         "@rasm/errors": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
@@ -42,10 +41,9 @@
             },
             "docker": {
                 "images": {
-                    "traefik": "traefik:v3.8.0",
+                    "traefik": "traefik:v3.8.2",
                     "authelia": "authelia/authelia:4.39.28",
-                    "gotenberg": "gotenberg/gotenberg:9.12.0-libreoffice",
-                    "rustfs": "rustfs/rustfs:1.0.7"
+                    "gotenberg": "gotenberg/gotenberg:9.13.0-libreoffice"
                 }
             }
         },

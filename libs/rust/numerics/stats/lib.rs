@@ -4,13 +4,10 @@ use core::num::NonZero;
 use core::range::RangeInclusive;
 
 use datasketches::error::Error;
-use nonempty_collections::NEBTreeMap;
 use nuts_rs::LogpError;
 use statrs::distribution::StudentsTError;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-pub type Space<K> = NEBTreeMap<K, Bounds>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]

@@ -19,33 +19,35 @@ runs:
     using: composite
     steps:
         - name: Set up Node.js
-          uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          uses: actions/setup-node@v7.2.0
           with:
               node-version: ${{ fromJSON(inputs.versions).node }}
         - name: Set up pnpm
-          uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+          uses: pnpm/action-setup@v6.1.1
           with:
               version: ${{ fromJSON(inputs.versions).pnpm }}
         - name: Set up uv
-          uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+          uses: astral-sh/setup-uv@v10.4.2
           with:
               version: ${{ fromJSON(inputs.versions).uv }}
               enable-cache: false
         - name: Set up MSVC and Windows SDK
-          uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+          uses: TheMrMilchmann/setup-msvc-dev@v4.1.1
+          with:
+              arch: x64
         - name: Resolve the workspace Rust toolchain
           if: ${{ inputs.env == 'ci-rust' }}
           shell: pwsh
           run: cargo clippy --version
         - name: Install the Rust test runner
           if: ${{ inputs.env == 'ci-rust' }}
-          uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+          uses: taiki-e/install-action@v2.91.1
           with:
               tool: cargo-nextest@${{ fromJSON(inputs.versions)['cargo-nextest'] }}
               fallback: none
         - name: Set up .NET SDKs
           if: ${{ inputs.env == 'ci-dotnet' }}
-          uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+          uses: actions/setup-dotnet@v6.1.0
           with:
               dotnet-version: ${{ join(fromJSON(inputs.versions).dotnet, fromJSON('"\n"')) }}
               check-latest: false

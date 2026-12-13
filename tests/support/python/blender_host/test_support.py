@@ -8,7 +8,7 @@ import pytest
 
 from rasm.blender_host.archive import ArchiveManifest, read_manifest, verify_archive_members
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr, write_exr
-from rasm.blender_host.runner import BlenderProfile, collect_profile_faults, default_pytest_args, GpuBackend, mode_flags, run_blender_pytest, RunMode, SessionOptions
+from rasm.blender_host.runner import BlenderProfile, collect_profile_faults, GpuBackend, mode_flags, run_blender_pytest, RunMode, SessionOptions
 from rasm.records import Reason
 from rasm.testing import refused, settled
 
@@ -118,7 +118,7 @@ def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tm
 
 
 def test_profile_sanitizes_environment_and_mode_flags_cover_all_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`BlenderProfile.create` isolates resources/env and `_mode_flags`/`_with_default_markers` route headless, UI, bench, and viewport modes."""
+    """`BlenderProfile.create` isolates resources and environment, and `mode_flags` routes headless, UI, bench, and viewport modes."""
     monkeypatch.setenv("BLENDER_USER_SCRIPTS", "/leaked/scripts")
     monkeypatch.setenv("PYTHONPATH", "/leaked/python")
     monkeypatch.setenv("VIRTUAL_ENV", "/leaked/venv")
@@ -133,14 +133,9 @@ def test_profile_sanitizes_environment_and_mode_flags_cover_all_modes(tmp_path: 
     assert "VIRTUAL_ENV" not in profile.environment
 
     assert mode_flags(RunMode.HEADLESS, None, debug_cycles=False) == ("--background",)
-    assert mode_flags(RunMode.UI, GpuBackend.METAL, debug_cycles=False) == ("--enable-event-simulate", "--no-window-focus", "--gpu-backend", "metal")
-    assert mode_flags(RunMode.BENCH, GpuBackend.VULKAN, debug_cycles=True) == ("--background", "--gpu-backend", "vulkan", "--debug-cycles", "--verbose", "2")
-    assert mode_flags(RunMode.VIEWPORT, GpuBackend.METAL, debug_cycles=False) == ("--no-window-focus", "--gpu-backend", "metal")
-
-    assert default_pytest_args(RunMode.HEADLESS, ("suite.py",)) == ("-m", "not blender_ui", "suite.py")
-    assert default_pytest_args(RunMode.UI, ("suite.py",)) == ("-m", "blender_ui", "suite.py")
-    assert default_pytest_args(RunMode.BENCH, ("suite.py",)) == ("-o", "python_files=bench_*.py", "suite.py")
-    assert default_pytest_args(RunMode.HEADLESS, ("-m", "custom", "suite.py")) == ("-m", "custom", "suite.py")
+    assert mode_flags(RunMode.UI, GpuBackend.METAL, debug_cycles=False) == ("--enable-event-simulate", "--no-window-focus", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
+    assert mode_flags(RunMode.BENCH, GpuBackend.VULKAN, debug_cycles=True) == ("--background", "--gpu-backend", "vulkan", "--debug-gpu-backend-no-fallback", "--debug-cycles", "--verbose", "2")
+    assert mode_flags(RunMode.VIEWPORT, GpuBackend.METAL, debug_cycles=False) == ("--no-window-focus", "--gpu-backend", "metal", "--debug-gpu-backend-no-fallback")
 
 
 def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: Path) -> None:

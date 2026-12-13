@@ -1,4 +1,3 @@
-#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 use core::num::NonZero;
 use core::time::Duration;
 use std::io::Error;
@@ -13,6 +12,7 @@ use tokio::process::Command;
 
 const GRACE: Duration = Duration::from_millis(100);
 const BOUND: Duration = Duration::from_secs(8);
+const BUFFER: NonZero<usize> = NonZero::new(4096).unwrap();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

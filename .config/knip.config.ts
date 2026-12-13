@@ -101,7 +101,7 @@ const knip = () =>
                 Option.toArray,
             );
         return {
-            exclude: ['catalog'],
+            include: ['files', 'subpaths', 'dependencies', 'unlisted', 'binaries', 'unresolved', 'exports', 'types', 'enumMembers', 'namespaceMembers', 'duplicates', 'catalogReferences', 'cycles'],
             treatConfigHintsAsErrors: true,
             treatTagHintsAsErrors: true,
             ignoreBinaries: ['uv'],

@@ -40,12 +40,14 @@ Repository with a root `Directory.Build.props`, a nested `tests/Directory.Build.
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
     <PropertyGroup>
-        <OutputType>Exe</OutputType>
+        <IsTestApplication>$(MSBuildProjectName.EndsWith('.Tests'))</IsTestApplication>
+        <IsTestProject>$(IsTestApplication)</IsTestProject>
+        <OutputType Condition="'$(IsTestApplication)' == 'true' or $(MSBuildProjectName.EndsWith('.Benchmarks'))">Exe</OutputType>
     </PropertyGroup>
 </Project>
 ```
 
-`Library.Tests` evaluates `Stage` to `library` and `OutputType` to `Exe`.
+`Library.Tests` evaluates `Stage` to `library`, `IsTestProject` to `true`, and `OutputType` to `Exe`. A support library in the same tree keeps the SDK's `Library` with no override, as the name states each project's kind. `IsTestApplication` stays the compile-time kind when an inner build for a framework the host cannot run lowers `IsTestProject` in `.targets`.
 
 ## [04]-[ROOT_DIRECTORY_BUILD_TARGETS]
 

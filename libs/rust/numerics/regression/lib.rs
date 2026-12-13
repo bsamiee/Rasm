@@ -15,11 +15,11 @@ use faer::linalg::svd::SvdError;
 use faer::{MatRef, Side};
 use itertools::{Itertools as _, izip};
 use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView, convert};
-use nonempty_collections::NEVec;
+use nonempty_collections::{NEBTreeMap, NEVec};
 use num_dual::{Dual2DVec64, DualDVec64, DualNum, gradient, hessian, jacobian};
 use rasm_numerical_analysis::roots::minimum;
 use rasm_numerical_analysis::{AnalysisError, Input, Observations, Placement, Polynomial, Prediction, RootSource, SearchHooks, design};
-use rasm_stats::{Bounds, OpenUnitInterval, Space};
+use rasm_stats::{Bounds, OpenUnitInterval};
 use rayon::iter::{Either, IndexedParallelIterator as _, ParallelIterator as _};
 use serde::{Deserialize, Serialize};
 use statrs::distribution::{ContinuousCDF as _, Normal, StudentsT, StudentsTError};
@@ -493,7 +493,7 @@ where M: Model {
     values.iter().position(|residual| !residual.is_finite()).map_or(Ok(values), |index| Err(RegressionError::Model { point: index }))
 }
 
-fn minima<K, R, J>(space: &Space<K>, starts: DMatrixView<'_, f64>, options: Options, residual: &R, jacobian: &J) -> Result<(NEVec<Minimum>, Vec<RegressionError>), NEVec<RegressionError>>
+fn minima<K, R, J>(space: &NEBTreeMap<K, Bounds>, starts: DMatrixView<'_, f64>, options: Options, residual: &R, jacobian: &J) -> Result<(NEVec<Minimum>, Vec<RegressionError>), NEVec<RegressionError>>
 where
     K: Sync,
     R: Fn(&DVector<f64>) -> Result<DVector<f64>, RegressionError> + Sync,
@@ -556,11 +556,18 @@ where M: Model {
     estimate(&scaled(&slopes, &reweights), &scaled(&target, &reweights), options.regularization, Some(point), hooks).map_err(NEVec::new)
 }
 
-fn active<K>(space: &Space<K>, point: &DVector<f64>) -> Vec<usize> {
+fn active<K>(space: &NEBTreeMap<K, Bounds>, point: &DVector<f64>) -> Vec<usize> {
     iter::zip(point.iter(), space.values()).positions(|(&value, bounds)| almost::equal(value, bounds.start) || almost::equal(value, bounds.last)).collect()
 }
 
-pub fn least_squares<K, M>(model: &M, observations: &Observations, space: &Space<K>, starts: DMatrixView<'_, f64>, options: Options, hooks: SearchHooks<'_>) -> Result<Fit, NEVec<RegressionError>>
+pub fn least_squares<K, M>(
+    model: &M,
+    observations: &Observations,
+    space: &NEBTreeMap<K, Bounds>,
+    starts: DMatrixView<'_, f64>,
+    options: Options,
+    hooks: SearchHooks<'_>,
+) -> Result<Fit, NEVec<RegressionError>>
 where
     K: Sync,
     M: Model,
@@ -576,7 +583,14 @@ where
     Ok(Fit { estimate: linearized(model, observations, &scales, options, point, hooks)?, active: active(space, point), minima: distinct, failures })
 }
 
-pub fn separable<K, S>(model: &S, observations: &Observations, space: &Space<K>, starts: DMatrixView<'_, f64>, options: Options, hooks: SearchHooks<'_>) -> Result<Fit, NEVec<RegressionError>>
+pub fn separable<K, S>(
+    model: &S,
+    observations: &Observations,
+    space: &NEBTreeMap<K, Bounds>,
+    starts: DMatrixView<'_, f64>,
+    options: Options,
+    hooks: SearchHooks<'_>,
+) -> Result<Fit, NEVec<RegressionError>>
 where
     K: Sync,
     S: Separable,

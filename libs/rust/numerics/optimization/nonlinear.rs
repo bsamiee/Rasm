@@ -6,8 +6,8 @@ use bounded_integer::BoundedU32;
 use itertools::{Either, Itertools as _};
 use nalgebra::DVector;
 use nlopt::{Algorithm, FailState, MObjFn, Nlopt, ObjFn, OptResult, Target};
-use nonempty_collections::NEVec;
-use rasm_stats::{Bounds, Space};
+use nonempty_collections::{NEBTreeMap, NEVec};
+use rasm_stats::Bounds;
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
 use validated::Validated;
 
@@ -62,7 +62,7 @@ pub struct Settings<'problem> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn optimize<K, F, E>(space: &Space<K>, start: DVector<f64>, target: Target, objective: F, settings: &Settings<'_>) -> Result<Solution, Either<E, NEVec<OptimizeError>>>
+pub fn optimize<K, F, E>(space: &NEBTreeMap<K, Bounds>, start: DVector<f64>, target: Target, objective: F, settings: &Settings<'_>) -> Result<Solution, Either<E, NEVec<OptimizeError>>>
 where F: Objective<E> {
     fn configure<O, U>(nlopt: &mut Nlopt<O, U>, optimizer: &Optimizer) -> Result<(), FailState>
     where O: ObjFn<U> {

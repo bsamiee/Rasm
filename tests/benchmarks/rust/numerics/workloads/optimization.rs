@@ -7,10 +7,10 @@ use clarabel::solver::{DefaultSettings, SolverStatus};
 use good_lp::{Expression, SolutionStatus, highs};
 use nalgebra::{DMatrix, DVector, convert};
 use nlopt::Algorithm;
-use nonempty_collections::{IntoNonEmptyIterator as _, NonEmptyIterator as _};
+use nonempty_collections::{IntoNonEmptyIterator as _, NEBTreeMap, NonEmptyIterator as _};
 use rasm_bench::{digest_chunks, must};
 use rasm_optimization::{Block, Coverage, Integrality, Optimizer, Resource, Settings, Target, allocation, optimize, rank, solve};
-use rasm_stats::{Bounds, Space};
+use rasm_stats::Bounds;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
 use super::{Case, Failure};
@@ -118,7 +118,7 @@ fn linear_case(variables: usize, coupling: Coupling) -> Case {
 
 fn nonlinear_case(dimensions: usize) -> Case {
     let bounds = must(Bounds::try_new(RangeInclusive { start: -5.0, last: 5.0 }));
-    let space = must(Space::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).ok_or("nonempty Rosenbrock space"));
+    let space = must(NEBTreeMap::try_from_map((0..dimensions).map(|dimension| (dimension, bounds)).collect()).ok_or("nonempty Rosenbrock space"));
     let start = DVector::from_fn(dimensions, |index, _| match index % 2 {
         0 => -1.2 + convert::<usize, f64>(index % 10) / 20.0,
         _ => 1.0,

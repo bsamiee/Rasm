@@ -35,12 +35,13 @@ Diagnosing a build from its binary log, from capture through the `binlog` MCP se
 |  [11]   | `-t:X -getTargetResult:X`                            | Runs `X` and prints its returned items as JSON                       |
 |  [12]   | `-profileEvaluation:<file>.md`                       | Evaluation time per element, `.md` gives a markdown table            |
 |  [13]   | `MSBuildDebugEngine=1` with `MSBUILDDEBUGPATH=<dir>` | Every MSBuild process writes a binlog under `<dir>/.MSBuild_Logs/`   |
+|  [14]   | `-mt`                                                | Projects build on threads of one process, `-maxCpuCount` threads     |
 
 - `-bl` values without a `.binlog` extension fail `MSB1029` before the build
 - `ProjectImports=None` leaves `binlog_files` and `binlog_search_files` empty
 - `-f` and `-p:TargetFramework=` run restore as a separate invocation with its own log, a fixed name keeps the last one
 - `--no-restore` needs an assets file, `NETSDK1004` without one
-- Failed builds keep the log
+- Failed builds keep the log, a task runner batching projects into one invocation copies it to `<ArtifactsPath>/logs/<task>.binlog` per failed task and deletes a passing one
 - `MSBuildDebugEngine` covers a build a tool starts without `-bl`. Start it with `--disable-build-servers` to give the new process the debug path
 - `MSBuildDebugEngine` and `MSBUILDDEBUGPATH` are case-sensitive on macOS
 - Without `MSBUILDDEBUGPATH`, logs go under `.MSBuild_Logs/` in the current directory
@@ -166,7 +167,7 @@ Failed restores stop every project, failed references block their dependents. St
 
 ## [04]-[BUILDCHECK]
 
-`-check` runs every inbox check and reports each finding as a build diagnostic with a `BC` code. Checks belong to MSBuild. A build target, `dotnet msbuild`, and a replay run one set.
+`-check` runs every inbox check and reports each finding as a build diagnostic with a `BC` code. Checks belong to MSBuild. A build target, `dotnet msbuild`, and a replay run one set. `-check` has no property form, so the build argv of the invoking tool (task runner executor, pipeline step) carries it beside `-mt`.
 
 | [INDEX] | [CODE]   | [REPORTS]                                                            | [DEFAULT]           |
 | :-----: | :------- | :------------------------------------------------------------------- | :------------------ |
@@ -183,6 +184,7 @@ Failed restores stop every project, failed references block their dependents. St
 |  [11]   | `BC0203` | Properties declared in the project and never read                    | None, project       |
 |  [12]   | `BC0301` | Project under the Downloads folder or another untrusted directory    | Error, project      |
 |  [13]   | `BC0302` | `Exec` that runs `dotnet`, `msbuild`, or `nuget` to build a project  | Warning             |
+|  [14]   | `BC0303` | `WriteLinesToFile` without an explicit `Overwrite`                   | None                |
 
 - `BC0201` and `BC0202` skip self-references and emptiness checks, report `Condition` reads at every `AllowUninitializedPropertiesInConditions` value
 - `BC0201`, `BC0202`, and `BC0203` report project-file reads alone under every `scope` value

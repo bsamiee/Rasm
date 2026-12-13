@@ -29,7 +29,7 @@ jobs:
     deploy:
         name: ${{ case(inputs.preview == true, 'Preview cloud stack', 'Apply cloud stack') }}
         if: ${{ github.ref == 'refs/heads/main' }}
-        runs-on: ubuntu-26.04
+        runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
         environment:
             name: deploy
@@ -37,16 +37,18 @@ jobs:
         permissions:
             contents: read
             actions: read # finds the last passing CI run on main
-            id-token: write # authenticates with Google Cloud and the Nix cache
+            id-token: write # authenticates with Google Cloud
+        env:
+            DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
         steps:
             - name: Check out main with its history
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              uses: actions/checkout@v7.0.1
               with:
                   fetch-depth: 0
                   filter: tree:0
                   persist-credentials: false
             - name: Derive the last revision CI passed
-              uses: nrwl/nx-set-shas@e602fada7ad5987b0f7b1905e7a99ea1c661514c # v5.1.0
+              uses: nrwl/nx-set-shas@v5.1.0
               with:
                   workflow-id: ci.yml
             - name: Require a passing CI run at the selected revision
@@ -56,30 +58,25 @@ jobs:
                   exit 1
             - name: Set up Nix environment
               uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
-              timeout-minutes: 15
               with:
-                  server-url: ${{ vars.NIKS3_SERVER_URL }}
+                  cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
+                  cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   dev-shell: ci-deploy
             - name: Install JavaScript packages
               run: dev-setup pnpm
+            - id: cloud
+              name: Select cloud changes since CI last passed
+              if: ${{ github.event_name == 'push' }}
+              run: '{ printf projects=; nx show projects --affected -t deploy -p @rasm/infra; } >> "${GITHUB_OUTPUT}"'
             - name: Authenticate to Google Cloud
-              uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+              if: &changed ${{ steps.cloud.outcome == 'skipped' || steps.cloud.outputs.projects != '' }}
+              uses: google-github-actions/auth@v3.0.0
               with:
                   workload_identity_provider: ${{ vars.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
-            - name: Operate on the cloud stack
-              env:
-                  DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-                  PREVIEW: ${{ inputs.preview }}
-              run: |-
-                  if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
-                      affected="$(pnpm exec nx show projects --affected -t deploy -p @rasm/infra)"
-                      if [[ -z "${affected}" ]]; then
-                          printf 'Cloud inputs unchanged since CI passed at %s.\n' "${NX_BASE}" >> "${GITHUB_STEP_SUMMARY}"
-                          exit 0
-                      fi
-                  fi
-                  if [[ "${PREVIEW}" != true ]]; then
-                      pnpm exec nx deploy @rasm/infra
-                  fi
-                  pnpm exec nx dry-run @rasm/infra
+            - name: Apply the cloud stack
+              if: ${{ !inputs.preview && (steps.cloud.outcome == 'skipped' || steps.cloud.outputs.projects != '') }}
+              run: nx deploy @rasm/infra
+            - name: Preview the cloud stack
+              if: *changed
+              run: nx dry-run @rasm/infra

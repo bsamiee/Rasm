@@ -17,7 +17,7 @@ rules:
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 
 self-hosted-runner:
-    labels: [ubuntu-slim, ubuntu-26.04, xcode-27, windows-2025, self-hosted, unreal, macOS, ARM64, rhino-licensed, metal, blender-ui]
+    labels: [ubuntu-slim, windows-2025, self-hosted, unreal, macOS, ARM64, rhino-licensed, metal, blender-ui]
     strict-labels: true
 
 # --- [SHELLCHECK] -----------------------------------------------------------------------
@@ -44,8 +44,3 @@ ignores:
     - rule: shellcheck
       file: plugins/*/*/skills/*/templates/action.yml
       reason: Skill templates hold <placeholder> commands
-
-# --- [UPDATE] ---------------------------------------------------------------------------
-
-update:
-    freeze: true

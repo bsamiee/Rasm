@@ -4,7 +4,7 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 
 ## [01]-[CLOUD]
 
-[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources of Rasm, Parametric Forge, and zirbana. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program reads Forge's `lib.infrastructure` from the input `flake.lock` pins for host addresses, route hostnames, runner temporary directories, and tailnet tags.
+[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources of Rasm, Parametric Forge, and zirbana. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program reads Forge's `lib.infrastructure` and inventory from the input `flake.lock` pins for host addresses, route hostnames, runner temporary directories, tailnet tags, the Nx cache URL, Forge's Doppler config, and repositories that use the Nix cache.
 
 - `nx dry-run @rasm/infra` previews the stack with Doppler config `deploy` and Google credentials from `gcloud auth login --update-adc`
 - Apps with `hosting.config.ts` deploy their own Cloudflare stack, `nx deploy <project>` as a preview and `-c release` to production
@@ -34,8 +34,8 @@ Forge owns installation, activation, services, ports, Traefik routes, Tailscale 
 
 ## [04]-[CACHES]
 
-- Niks3 on Lucky serves signed Nix paths from R2, and Pulumi publishes `NIKS3_SERVER_URL` to Rasm, Forge, and zirbana
-- Forge's `nix-env` action attaches Niks3 to each job, and CI passes no server URL on fork pull requests
+- R2 bucket `nix-cache` holds signed Nix paths as an `s3://` store, and Pulumi syncs its keys to each repository using the cache
+- Forge's `nix-env` action reads and writes the cache with those keys, and a job without them, a fork pull request among them, runs with no cache
 - Nx Cache on Derby stores task results in RustFS
 - Rasm CI restores pnpm store, NuGet downloads, and vcpkg binary archives from GitHub Actions caches in parallel with Nix setup
 - Zirbana's RunsOn cache uses R2 bucket `rasm-ci-cache`, with bucket variables in zirbana's Actions and keys in its Doppler config `ci`
