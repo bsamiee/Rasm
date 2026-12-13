@@ -27,7 +27,7 @@ defaults:
 
 jobs:
     deploy:
-        name: ${{ case(inputs.preview, 'Preview cloud stack', 'Apply cloud stack') }}
+        name: ${{ case(inputs.preview == true, 'Preview cloud stack', 'Apply cloud stack') }}
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ubuntu-26.04
         timeout-minutes: 45
@@ -72,9 +72,12 @@ jobs:
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
                   PREVIEW: ${{ inputs.preview }}
               run: |-
-                  if [[ "${GITHUB_EVENT_NAME}" == push && -z "$(pnpm exec nx show projects --affected -t deploy -p @rasm/infra)" ]]; then
-                      printf 'Cloud inputs unchanged since CI passed at %s.\n' "${NX_BASE}" >> "${GITHUB_STEP_SUMMARY}"
-                      exit 0
+                  if [[ "${GITHUB_EVENT_NAME}" == push ]]; then
+                      affected="$(pnpm exec nx show projects --affected -t deploy -p @rasm/infra)"
+                      if [[ -z "${affected}" ]]; then
+                          printf 'Cloud inputs unchanged since CI passed at %s.\n' "${NX_BASE}" >> "${GITHUB_STEP_SUMMARY}"
+                          exit 0
+                      fi
                   fi
                   if [[ "${PREVIEW}" != true ]]; then
                       pnpm exec nx deploy @rasm/infra
