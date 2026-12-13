@@ -22,12 +22,11 @@ const plugin = Plugin({
         Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem;
             const [text, { UxpPackage }] = yield* Effect.all([fs.readFileString(join(context.workspaceRoot, file)), Effect.promise(() => import('@rasm/uxp/package.node'))]);
-            const undecodable = NxError.from({ _tag: 'Undecodable', files: [file] }, file);
-            const parsed = yield* Schema.decodeEffect(Json)(text).pipe(
-                Effect.mapError(undecodable),
+            const { id } = yield* Schema.decodeEffect(Json)(text).pipe(
                 Effect.filterOrFail(isMarker, () => new Cause.NoSuchElementError(`${file} lacks manifestVersion or host`)),
+                Effect.flatMap(Schema.decodeUnknownEffect(UxpManifest.Package.to)),
+                Effect.catchTag('SchemaError', (error) => Effect.fail(NxError.of({ _tag: 'Undecodable', files: [file] }, file, error))),
             );
-            const { id } = yield* Schema.decodeUnknownEffect(UxpManifest.Package.to)(parsed).pipe(Effect.mapError(undecodable));
             const root = posix.dirname(file);
             const name = context.readProjectName(root, id);
             const outputPath = context.resolveOutput(context.options.outputPath, root, name);

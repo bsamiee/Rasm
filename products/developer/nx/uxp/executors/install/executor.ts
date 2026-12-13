@@ -16,7 +16,9 @@ const install = executor(
                 const [{ target, registries, earlier }, staged] = yield* Effect.all([UxpPackage.planInstall(manifest), fs.makeTempDirectoryScoped()]);
                 const packageName = path.basename(target);
                 const payload = path.join(staged, packageName);
-                yield* fs.makeDirectory(payload);
+                const copies = entries.map(([relative, source]) => [source, path.join(payload, relative)] as const);
+                yield* Effect.forEach(new Set([payload, ...copies.map(([, file]) => path.dirname(file))]), (parent) => fs.makeDirectory(parent, { recursive: true }), { concurrency: 'unbounded', discard: true });
+                yield* Effect.forEach(copies, ([source, file]) => fs.copyFile(source, file), { concurrency: 'unbounded', discard: true });
                 const written = yield* Effect.forEach(
                     registries,
                     ({ file, text }) => {
@@ -25,17 +27,7 @@ const install = executor(
                     },
                     { concurrency: 'unbounded' },
                 );
-                yield* delivery.install(
-                    [[payload, target], ...written],
-                    Effect.fnUntraced(function* (destination) {
-                        const copies = entries.map(([relative, source]) => [source, path.join(destination, relative)] as const);
-                        yield* path.basename(destination) === packageName
-                            ? Effect.forEach(new Set(copies.map(([, file]) => path.dirname(file))), (parent) => fs.makeDirectory(parent, { recursive: true }), { concurrency: 'unbounded', discard: true }).pipe(
-                                  Effect.andThen(Effect.forEach(copies, ([source, file]) => fs.copyFile(source, file), { concurrency: 'unbounded', discard: true })),
-                              )
-                            : Effect.void;
-                    }),
-                );
+                yield* delivery.install([[payload, target], ...written]);
                 yield* Effect.forEach(earlier, (at) => fs.remove(at, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true });
                 yield* Console.log(`installed: ${folder} -> ${target}`);
             }, Effect.scoped),
