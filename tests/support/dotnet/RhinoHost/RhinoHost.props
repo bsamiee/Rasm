@@ -1,0 +1,47 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Host">
+        <RhinoInProcess Condition="'$(RhinoInProcess)' == ''">true</RhinoInProcess> <!-- False drives the installed Rhino from outside, so the project neither boots Rhino.Inside nor compiles against RhinoCommon through the harness -->
+        <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
+        <RhinoApplication Condition="Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
+        <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Windows`))">
+        <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">
+        <RhinoHost>true</RhinoHost>
+        <Configurations>Interface;Headless;Debug</Configurations>
+        <Configurations Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(Configurations);guard-malloc</Configurations>
+        <Configuration>Headless</Configuration>
+        <Configuration Condition="'$(IsTestApplication)' == 'true'">Interface</Configuration>
+        <RhinoMode>Interface</RhinoMode>
+        <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
+        <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize> <!-- Only the plain mode configurations, so Debug and the checker configurations keep unoptimized code -->
+        <DebugSymbols>true</DebugSymbols> <!-- Host output never packs, so every configuration copies each native library's dSYM beside it for LLDB and crash reports -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Benchmark Selection" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true' and '$(RhinoMode)' == 'Interface'">
+        <NxBenchArguments>--anyCategories Interface</NxBenchArguments>
+        <NxBenchSuite>Interface</NxBenchSuite>
+    </PropertyGroup>
+
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
+    <ItemDefinitionGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true' and ('$(Configuration)' == '$(RhinoMode)' or '$(Configuration)' == 'guard-malloc')">
+        <ProjectReference SetConfiguration="Configuration=Release" /> <!-- Host modes share Release binaries of workspace libraries instead of building a separate copy per host configuration -->
+    </ItemDefinitionGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''"> <!-- The outer build of a multi-targeting project imports this file and no RhinoHost.targets, and Nx reads native dependencies from that build -->
+        <NativeLibrary Include="rasm-background" Member="tests/support/cpp/background/" Inserted="true" />
+    </ItemGroup>
+</Project>

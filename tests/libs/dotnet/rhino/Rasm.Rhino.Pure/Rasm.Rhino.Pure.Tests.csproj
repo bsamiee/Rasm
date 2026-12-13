@@ -13,10 +13,6 @@
 
     <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
-        <Reference Include="System.Windows.Forms" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll')">
-            <HintPath>$(RhinoApplication)/Contents/Frameworks/RhCore.framework/Resources/System.Windows.Forms.dll</HintPath>
-            <Private>true</Private>
-        </Reference>
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
@@ -37,8 +33,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

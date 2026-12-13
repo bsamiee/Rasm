@@ -15,9 +15,6 @@
 
     <ItemGroup Label="Rhino">
         <PackageReference Include="Grasshopper2" />
-        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
-            <_Parameter1>76927872-5de6-4d12-9cf5-1a2ef482cac1</_Parameter1>
-        </AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
@@ -29,7 +26,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 </Project>
