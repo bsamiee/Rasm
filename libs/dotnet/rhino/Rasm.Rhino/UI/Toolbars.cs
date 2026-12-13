@@ -1,5 +1,6 @@
 using System.Globalization;
 using Eto.Drawing;
+using Rasm.Rhino.Commands;
 using Rasm.Rhino.Document.Files;
 using Rasm.Rhino.Persistence;
 using Rasm.Rhino.PlugIns;
@@ -23,9 +24,12 @@ public sealed partial class ButtonDisplay {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class RuiPlatforms {
-    public static readonly RuiPlatforms Both = new("Both");
-    public static readonly RuiPlatforms Mac = new("Mac");
-    public static readonly RuiPlatforms Windows = new("Win");
+    public static readonly RuiPlatforms Both = new("Both", "", "");
+    public static readonly RuiPlatforms Mac = new("Mac", "macos", "_mac");
+    public static readonly RuiPlatforms Windows = new("Win", "windows", "_win");
+
+    internal string PlatformName { get; }
+    internal string ResourceSuffix { get; }
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -80,8 +84,11 @@ public abstract partial record ScriptStep {
 }
 
 public sealed record Macro(string Command, Seq<ScriptStep> Steps) {
+    public Macro(PlugInCommand command, Seq<ScriptStep> steps) : this(command.EnglishName, steps) => Registered = command;
+
     public MacroEntry Entry { get; init; } = MacroEntry.Cancelling;
     public bool Scripted { get; init; }
+    internal Option<PlugInCommand> Registered { get; private init; }
 
     public string Text => string.Join(' ', Seq(Scripted ? $"{Entry.Prefix}_-{Command}" : $"{Entry.Prefix}_{Command}") + Steps.Map(static step => step.Text));
 
@@ -132,6 +139,16 @@ public sealed record RuiFile {
     public Seq<Command<Macro>.Menu> Menus { get; init; }
 }
 
+[SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
+[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+internal sealed partial class MenuMark {
+    public static readonly MenuMark Check = new("check", static (ui, held) => ui.Checked = held);
+    public static readonly MenuMark Radio = new("radio", static (ui, held) => ui.RadioChecked = held);
+
+    public Action<RuiUpdateUi, bool> Apply { get; }
+}
+
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 internal abstract partial record MenuEntry {
     private MenuEntry(Guid id) => Id = id;
@@ -146,7 +163,7 @@ internal abstract partial record MenuEntry {
 
     public sealed record Separator(Guid Id) : MenuEntry(Id);
 
-    public sealed record Item(Guid Menu, Guid Id, Command<Macro>.Run Run, Action<RuiUpdateUi, bool> Mark) : MenuEntry(Id);
+    public sealed record Item(Guid Menu, Guid Id, Command<Macro>.Run Run, MenuMark Mark) : MenuEntry(Id);
 
     public sealed record Submenu(Guid Id, Command<Macro>.Menu Menu, Seq<MenuEntry> Children) : MenuEntry(Id);
 }
@@ -174,8 +191,8 @@ public static class Toolbars {
     private static Seq<MenuEntry> Entries(Guid menu, Seq<Seq<Command<Macro>>> groups, Func<Command<Macro>.Run, Command<Macro>.Run> within, string scope = "menu_item") =>
         groups.Map(group => group.Bind(command => command.Switch(
             (Menu: menu, Within: within),
-            run: static (at, run) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Item(at.Menu, id, at.Within(run), static (ui, held) => ui.Checked = held)),
-            choice: static (at, choice) => choice.Members.Map<Func<Guid, MenuEntry>>(member => id => new MenuEntry.Item(at.Menu, id, at.Within(member.Within(choice.Enabled)), static (ui, held) => ui.RadioChecked = held)),
+            run: static (at, run) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Item(at.Menu, id, at.Within(run), MenuMark.Check)),
+            choice: static (at, choice) => choice.Members.Map<Func<Guid, MenuEntry>>(member => id => new MenuEntry.Item(at.Menu, id, at.Within(member.Within(choice.Enabled)), MenuMark.Radio)),
             menu: static (at, sub) => Seq<Func<Guid, MenuEntry>>(id => new MenuEntry.Submenu(id, sub, Entries(id, sub.Groups, run => at.Within(run.Within(sub.Enabled))))))))
             .Intersperse(Seq<Func<Guid, MenuEntry>>(static id => new MenuEntry.Separator(id)))
             .Flatten()
@@ -211,7 +228,7 @@ public static class Toolbars {
             from marked in item.Run.Marked.Traverse(rule => rule.Holds(scope)).As()
             from written in IO.lift(() => {
                 (ui.Enabled, ui.Text) = (enabled, item.Run.Appearance.Text);
-                marked.Iter(held => item.Mark(ui, held));
+                marked.Iter(held => item.Mark.Apply(ui, held));
             })
             select unit).As());
 

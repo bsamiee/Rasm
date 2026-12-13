@@ -35,10 +35,6 @@ public sealed class FixturePlugIn : IDefined<PlugInDefinition> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[CollectionDefinition(nameof(RuiCliGlobals), DisableParallelization = true)]
-public sealed class RuiCliGlobals;
-
-[Collection(nameof(RuiCliGlobals))]
 public sealed class RuiFilesTests(Fixtures fixtures) {
 
     // --- [TRANSLATIONS]
@@ -96,8 +92,8 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
             Menus = [subMenu],
         };
 
-        XDocument first = RuiFiles.Document(assembly, declared).ThrowIfFail();
-        XDocument second = RuiFiles.Document(assembly, declared).ThrowIfFail();
+        XDocument first = RuiFiles.Document(assembly, declared, []).ThrowIfFail();
+        XDocument second = RuiFiles.Document(assembly, declared, []).ThrowIfFail();
         Assert.True(XNode.DeepEquals(first, second));
 
         XElement root = Assert.IsType<XElement>(first.Root);
@@ -106,7 +102,6 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         Assert.Equal("0", root.Attribute("minor_ver")?.Value);
         Assert.Equal(plugInId.ToString("D"), root.Attribute("guid")?.Value);
         Assert.Equal(plugInId.ToString("D"), root.Attribute("plug_in_guid")?.Value);
-        Assert.Equal("1033", root.Attribute("default_language_id")?.Value);
 
         const string ExpectedBarId = "2b13b34c-b1c7-5564-ac52-e9b3b2fbca3e";
         XElement mainBarXml = Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], static e => string.Equals(e.Attribute("guid")?.Value, ExpectedBarId, StringComparison.Ordinal));
@@ -160,9 +155,9 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         Command<Macro>.Run markedRun = new(new CommandAppearance("MarkedCmd", "Marked"), new Macro("Cmd", [])) { Marked = Some(rule) };
         Command<Macro>.Run alternateMarked = new(new CommandAppearance("OuterCmd", "Outer"), new Macro("Cmd", [])) { Alternate = Some(markedRun) };
 
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar1", "Bar"), [[enabledRun]])] }), RhinoReason.Unsupported);
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar2", "Bar"), [[markedRun]])] }), RhinoReason.Unsupported);
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar3", "Bar"), [[alternateMarked]])] }), RhinoReason.Unsupported);
+        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar1", "Bar"), [[enabledRun]])] }, []), RuiReason.Unsupported);
+        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar2", "Bar"), [[markedRun]])] }, []), RuiReason.Unsupported);
+        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar3", "Bar"), [[alternateMarked]])] }, []), RuiReason.Unsupported);
     }
 
     [Fact]
@@ -176,15 +171,15 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
                 new(new CommandAppearance("SameKey", "Caption Two"), [[run]]),
             ],
         };
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, duplicateBars), RhinoReason.Repeated);
+        _ = Expect.FailedReason(RuiFiles.Document(assembly, duplicateBars, []), RuiReason.Repeated);
 
         Command<Macro>.Run missingIconRun = new(
             new CommandAppearance("BadIcon", "Bad Icon") { Icon = Some(new IconResource(typeof(IconResource).Assembly, "does_not_exist.svg")) },
             new Macro("Cmd", []));
-        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar", "Bar"), [[missingIconRun]])] }), RhinoReason.Missing);
+        _ = Expect.FailedReason(RuiFiles.Document(assembly, new RuiFile { Toolbars = [new(new CommandAppearance("Bar", "Bar"), [[missingIconRun]])] }, []), RuiReason.Missing);
     }
 
-    // --- [FILES_AND_CLI]
+    // --- [FILES]
 
     [Theory]
     [InlineData(false)]
@@ -195,7 +190,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         string ruiPath = Path.Combine(parent, "toolbarless.rui");
         await (parentExists ? File.WriteAllTextAsync(ruiPath, "<RhinoUI />", TestContext.Current.CancellationToken) : Task.CompletedTask);
 
-        Fin<Unit> result = await RuiFiles.Write(typeof(Fixtures).Assembly.Location, ruiPath, []).RunSafeAsync(EnvIO.New(token: TestContext.Current.CancellationToken));
+        Fin<Unit> result = await RuiFiles.Write(typeof(Fixtures).Assembly.Location, ruiPath).RunSafeAsync(EnvIO.New(token: TestContext.Current.CancellationToken));
 
         Assert.True(result.IsSucc, result.ToString());
         Assert.False(File.Exists(ruiPath));
@@ -203,31 +198,23 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task CliWritesValidRuiForPlugInWithToolbarsAndRejectsMalformedArguments() {
+    public async Task WriterWritesValidRuiForPlugInWithToolbarsAndRejectsMalformedArguments() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string ruiPath = Path.Combine(folder.FullName, "sample.rui");
         string refsPath = Path.Combine(folder.FullName, "sample.rui.references");
         await File.WriteAllTextAsync(refsPath, "", TestContext.Current.CancellationToken);
 
-        string outputKey = $"{AppDomain.CurrentDomain.FriendlyName.ToUpperInvariant().Replace('.', '_').Replace('-', '_')}_OUTPUT_DIR";
-        string? priorOutput = Environment.GetEnvironmentVariable(outputKey);
-        try {
-            Environment.SetEnvironmentVariable(outputKey, folder.FullName);
+        int ok = Program.Main([Path.Combine(folder.FullName, "Sample.csproj"), typeof(FixturePlugIn).Assembly.Location, ruiPath, refsPath]);
+        Assert.Equal(0, ok);
 
-            int ok = Program.Main([typeof(FixturePlugIn).Assembly.Location, ruiPath, refsPath]);
-            Assert.Equal(0, ok);
+        XDocument written = XDocument.Load(ruiPath);
+        XElement root = Assert.IsType<XElement>(written.Root);
+        Assert.Equal("RhinoUI", root.Name.LocalName);
+        Assert.Equal(typeof(FixturePlugIn).Assembly.GetCustomAttribute<GuidAttribute>()?.Value, root.Attribute("guid")?.Value);
+        Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], static bar => bar.Element("text")?.Element("locale_1033")?.Value is "Sample Bar");
+        Assert.Single(root.Element("macros")?.Elements("macro_item") ?? [], static macro => macro.Element("text")?.Element("locale_1033")?.Value is "Sample Run");
 
-            XDocument written = XDocument.Load(ruiPath);
-            XElement root = Assert.IsType<XElement>(written.Root);
-            Assert.Equal("RhinoUI", root.Name.LocalName);
-            Assert.Equal(typeof(FixturePlugIn).Assembly.GetCustomAttribute<GuidAttribute>()?.Value, root.Attribute("guid")?.Value);
-            Assert.Single(root.Element("tool_bars")?.Elements("tool_bar") ?? [], static bar => bar.Element("text")?.Element("locale_1033")?.Value is "Sample Bar");
-            Assert.Single(root.Element("macros")?.Elements("macro_item") ?? [], static macro => macro.Element("text")?.Element("locale_1033")?.Value is "Sample Run");
-
-            int badArgs = Program.Main(["missing-args"]);
-            Assert.Equal(1, badArgs);
-        } finally {
-            Environment.SetEnvironmentVariable(outputKey, priorOutput);
-        }
+        int badArgs = Program.Main(["missing-args"]);
+        Assert.Equal(1, badArgs);
     }
 }

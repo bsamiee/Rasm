@@ -23,7 +23,7 @@ Files of the .NET workspace and the change each owns:
 |  [13]   | `.config/licenses/sixlabors.lic`                              | ImageSharp license `Rasm.Imaging` reads                               |
 |  [14]   | `libs/dotnet/Directory.Build.props`                           | Libraries packable, `PackageTags` from category folder                |
 |  [15]   | `libs/dotnet/rhino/Directory.Build.props`                     | `RhinoHost` on Rhino SDK libraries                                    |
-|  [16]   | `products/apps/rhino/Directory.Build.{props,targets}`         | Plug-ins: `.rhp`, publishable, Grasshopper shell, toolbar, Yak folder |
+|  [16]   | `products/apps/rhino/Directory.Build.{props,targets}`         | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder  |
 |  [17]   | `products/developer/roslyn/Directory.Build.props`             | Roslyn components: `netstandard2.0`, Roslyn references, no pinning    |
 |  [18]   | `tests/Directory.Build.{props,targets}`                       | Kind from name, runner packages and arguments, Verify, plug-in bodies |
 |  [19]   | `tests/benchmarks/dotnet/Directory.Build.props`               | BenchmarkDotNet references, portable PDBs, generated-project settings |
@@ -33,11 +33,12 @@ Files of the .NET workspace and the change each owns:
 |  [23]   | `libs/dotnet/rhino/Rasm.Rhino/buildTransitive/`               | Plug-in layout, icons, Yak manifest, `Rasm.Rhino.globalconfig`        |
 |  [24]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`         | Grasshopper shell of plug-ins referencing it                          |
 |  [25]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`            | Metal library compile, embed, and `AnalyzeMetal`                      |
-|  [26]   | `products/developer/roslyn/Rasm.Analyzers/buildTransitive/`   | Plug-in properties the shell generator reads                          |
-|  [27]   | `products/developer/roslyn/Rasm.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
-|  [28]   | `<project>/<Name>.csproj`                                     | `Version`, `Description`, references, settings of one project         |
-|  [29]   | `<project>/packages.lock.json`                                | Resolved package graph, written by restore alone                      |
-|  [30]   | `products/developer/nx/dotnet/`                               | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
+|  [26]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`    | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
+|  [27]   | `products/developer/roslyn/Rasm.Analyzers/buildTransitive/`   | Plug-in properties the shell generator reads                          |
+|  [28]   | `products/developer/roslyn/Rasm.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
+|  [29]   | `<project>/<Name>.csproj`                                     | `Version`, `Description`, references, settings of one project         |
+|  [30]   | `<project>/packages.lock.json`                                | Resolved package graph, written by restore alone                      |
+|  [31]   | `products/developer/nx/dotnet/`                               | `@rasm/nx-dotnet` plugin, executors, `MsbuildAnalyzer`                |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets

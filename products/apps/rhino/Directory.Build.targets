@@ -1,32 +1,13 @@
 <Project>
     <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
-    <Import Project="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" />
-
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
-    <PropertyGroup Label="Toolbars">
-        <_PlugInRui>$(IntermediateOutputPath)$(TargetName).rui</_PlugInRui>
-        <_PlugInRuiReferences>$(IntermediateOutputPath)$(TargetName).rui.references</_PlugInRuiReferences>
-        <_PlugInRuiStamp>$(IntermediateOutputPath)$(TargetName).rui.stamp</_PlugInRuiStamp>
-    </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Toolbars">
-        <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RuiWriter" ReferenceOutputAssembly="false" Private="false" />
+        <ProjectReference Include="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" OutputItemType="RhinoToolbarWriter" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="BuildPlugInRui" AfterTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferenceCopyLocalPaths);@(ReferencePath);@(RuiWriter);$(MSBuildThisFileFullPath);$(MSBuildProjectFullPath)" Outputs="$(_PlugInRuiStamp)">
-        <WriteLinesToFile File="$(_PlugInRuiReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;@(RuiWriter->'%(FullPath)')&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_PlugInRui)&quot; &quot;$(_PlugInRuiReferences)&quot;" StandardOutputImportance="low" LogStandardErrorAsError="true" />
-        <Touch Files="$(_PlugInRuiStamp)" AlwaysCreate="true" />
-        <ItemGroup>
-            <FileWrites Include="$(_PlugInRui);$(_PlugInRuiReferences);$(_PlugInRuiStamp)" />
-            <ContentWithTargetPath Include="$(_PlugInRui)" TargetPath="$(TargetName).rui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(_PlugInRui)')" />
-        </ItemGroup>
-    </Target>
 
     <Target Name="PrepareYakPackage" AfterTargets="Publish">
         <PropertyGroup>
@@ -40,4 +21,9 @@
         <Error Condition="'@(_YakExtra)' != '' and '$(_YakPublishDir)' != '$(_YakArtifactsPublishDir)'" Text="Publish directory $(_YakPublishDir) holds files outside the current publish, which Yak packaging would pack: @(_YakExtra). Publish to an empty directory." />
         <Delete Files="@(_YakExtra)" />
     </Target>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/Rasm.Grasshopper.targets" />
+    <Import Project="$(RepositoryRoot)products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/Rasm.Rhino.Rui.targets" />
 </Project>

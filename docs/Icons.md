@@ -35,7 +35,7 @@ Each host form, its build owner, and files it writes:
 | :-----: | :------------ | :---------------------------------------------- | :----------------------------------------------------- |
 |  [01]   | Apple         | `@rasm/nx-swift:codegen`, `actool`              | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
 |  [02]   | Adobe UXP     | `@rasm/uxp/vite.node`                           | Plugin and panel PNGs per theme and scale              |
-|  [03]   | Rhino         | `Rasm.Rhino.targets`, `Directory.Build.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
+|  [03]   | Rhino         | `Rasm.Rhino.targets`, `Rasm.Rhino.Rui.targets`  | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
 |  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                      | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
 |  [05]   | Blender       | `rasm.blender.ui` at load and draw              | Previews tinted per place, turned variants             |
 |  [06]   | Chrome        | `@rasm/web-extension/vite.node`                 | Manifest PNG sizes                                     |
@@ -81,6 +81,7 @@ Rhino plug-ins draw on transparency in Rhino 9's toolbar language, Open Color gr
 - Rhino reads PNG frames at every size and requires the 256 px frame as a 32-bit PNG
 - Yak icons are a 64 px `icon.png` of the mid-tone mark, as Package Manager draws one PNG on both themes
 - Plug-ins declaring toolbars write `<TargetName>.rui` beside the `.rhp`, every toolbar inside a toolbar group so it shows on first load
+- `.rui` icons embed the `_mac` or `_win` variant of a face for a plug-in supporting one platform, and the base face otherwise
 - Library buttons read Rhino's stock glyph through `ResourceIds` where one names the action, at rest, as `_hot` marks hover and `_gray` disabled
 - Pages without an icon draw `PlugIn.ico` through `PlugIn.Icon`
 

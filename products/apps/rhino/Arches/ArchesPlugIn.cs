@@ -23,7 +23,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                     from family in toSeq(ArchFamily.Items)
                     select (from type in family.Types
                             let button = new CommandAppearance(type.Key, type.Caption) { Help = type.Help, Icon = new IconResource(typeof(ArchesPlugIn).Assembly, $"{type.Key}.svg") }
-                            let macro = new Macro(ArchCommand.Definition.EnglishName, [new ScriptStep.Assign(nameof(ArchChoice.Type), new ScriptValue.Named(type.Key))])
+                            let macro = new Macro(ArchCommand.Definition, [new ScriptStep.Assign(nameof(ArchChoice.Type), new ScriptValue.Named(type.Key))])
                             select (Command<Macro>)new Command<Macro>.Run(button, macro) {
                                 Alternate = new Command<Macro>.Run(
                                     button with { Help = $"{type.Help}, from midpoint" },

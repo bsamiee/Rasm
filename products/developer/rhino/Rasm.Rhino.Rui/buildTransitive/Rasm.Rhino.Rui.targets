@@ -1,0 +1,27 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Toolbars" Condition="'$(TargetExt)' == '.rhp'">
+        <_RhinoToolbarFile>$(IntermediateOutputPath)$(TargetName).rui</_RhinoToolbarFile>
+        <_RhinoToolbarReferences>$(IntermediateOutputPath)$(TargetName).rui.references</_RhinoToolbarReferences>
+        <_RhinoToolbarStamp>$(IntermediateOutputPath)$(TargetName).rui.stamp</_RhinoToolbarStamp>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino Toolbars" Condition="'$(TargetExt)' == '.rhp' and '@(ProjectReference->WithMetadataValue('OutputItemType', 'RhinoToolbarWriter'))' == ''">
+        <RhinoToolbarWriter Include="$(MSBuildThisFileDirectory)../tools/$(MSBuildThisFileName).dll" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarStamp)">
+        <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;@(RhinoToolbarWriter->'%(FullPath)')&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_RhinoToolbarFile)&quot; &quot;$(_RhinoToolbarReferences)&quot;" StandardOutputImportance="low" />
+        <Touch Files="$(_RhinoToolbarStamp)" AlwaysCreate="true" />
+        <ItemGroup>
+            <FileWrites Include="$(_RhinoToolbarFile);$(_RhinoToolbarReferences);$(_RhinoToolbarStamp)" />
+            <ContentWithTargetPath Include="$(_RhinoToolbarFile)" TargetPath="$(TargetName).rui" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(_RhinoToolbarFile)')" />
+        </ItemGroup>
+    </Target>
+</Project>
