@@ -226,7 +226,7 @@ public final class ImagingQueue: Sendable {
             }
         let destination = CIRenderDestination(mtlTexture: destinationTexture, commandBuffer: commandBuffer)
         try colorContract.configureDestination(destination, for: role, dithered: dithered)
-        _ = try RenderingError.bridging(as: { error in .renderFailed(error) }) { try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero) }
+        _ = try RenderingError.bridging(as: RenderingError.Reason.renderFailed, { try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero) })
         return commandBuffer
     }
 
@@ -306,7 +306,7 @@ public final class ImagingQueue: Sendable {
             default: throw .init(.unavailable(.bitmapContext(width: width, height: height)))
             }
         var bytes = Data(count: length)
-        try RenderingError.bridging(as: { error in .renderFailed(error) }) {
+        try RenderingError.bridging(as: RenderingError.Reason.renderFailed, {
             try unsafe bytes.withUnsafeMutableBytes { storage in
                 switch storage.baseAddress {
                 case let base?:
@@ -316,7 +316,7 @@ public final class ImagingQueue: Sendable {
                 case nil: throw RenderingError(.unavailable(.bitmapContext(width: width, height: height)))
                 }
             }
-        }
+        })
         let bitmap = CGDataProvider(data: bytes as CFData).flatMap { provider in
             unsafe CGImage(
                 width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(alpha: .none),
