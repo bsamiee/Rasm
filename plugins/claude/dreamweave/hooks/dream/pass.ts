@@ -86,11 +86,9 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                     const changed = Memories.changedStems(before, yield* memories.listSnapshot(folder));
                     const failures = [
                         ...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]),
-                        ...indexed.pipe(
-                            Option.filter(Struct.get('failed')),
-                            Option.map(({ report }) => ['index failed', ...Option.toArray(report)].join(': ')),
-                            Option.toArray,
-                        ),
+                        ...Option.toArray(indexed)
+                            .filter(Struct.get('failed'))
+                            .map(({ report }) => ['index failed', ...Option.toArray(report)].join(': ')),
                     ];
                     const summary = reason === 'answer' ? answer.replaceAll(/\s+/gu, ' ').trim() : '';
                     const notes = [...(Array.isReadonlyArrayNonEmpty(changed) ? [`${changed.length} changed (${changed.join(', ')})`] : []), ...(summary === '' ? [] : [summary]), ...failures];
