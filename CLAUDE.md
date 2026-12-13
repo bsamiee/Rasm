@@ -4,7 +4,7 @@
 - Run `fd . docs/functional` before writing or reviewing code and read each touched language file in full for functional, expression-oriented design
 - Read `docs/FileOrganization.md` for source file sections, member groups, and section dividers
 
-- Every language is functional: pure expression-oriented domain logic over few, rich algebraic types, imperative code at system boundaries alone
+- Every language is functional: pure expression-oriented code over few, rich algebraic types
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
