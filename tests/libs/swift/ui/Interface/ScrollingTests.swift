@@ -125,6 +125,9 @@ internal import Testing
 
         let clip = scrollView.contentView
         expectNoDifference(clip.frame, CGRect(x: 40, y: 0, width: 260, height: 220))
+        clip.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(clip)
+        expectNoDifference(clip.bounds.origin, .zero)
         let bottom = CGPoint(x: 0, y: 280)
         let token = ScrollToken()
         scrollView.attachToken(token)
