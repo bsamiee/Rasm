@@ -53,9 +53,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let representation = adt.repr();
             let record = tcx.type_of(adt.did()).instantiate_identity().skip_normalization();
             if adt.did().as_local().is_some_and(|local| exported(cx, local))
-                || representation.c()
-                || representation.transparent()
-                || representation.pack.is_some()
+                || !representation.rust()
+                || representation.packed()
                 || representation.align.is_some()
                 || tcx
                     .get_diagnostic_item(sym::Default)

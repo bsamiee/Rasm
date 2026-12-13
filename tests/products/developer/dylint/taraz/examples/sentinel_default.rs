@@ -107,6 +107,14 @@ fn matched(value: Option<char>) -> bool {
 
 fn custom_default(value: Option<CopyDefault>) -> bool { value.unwrap_or_default() == CopyDefault::default() }
 
+fn qualified(value: Option<u32>) -> bool { Option::unwrap_or(value, 0) != 0 } //~ sentinel_default
+
+fn absent(value: Option<&str>) -> bool { Option::unwrap_or_default(value).is_empty() } //~ empty_string_default
+
+fn lazy(value: Option<u32>) -> bool { value.unwrap_or_else(u32::default) != 0 } //~ sentinel_default
+
+fn enabled(value: Option<bool>, authorized: bool) -> bool { value.unwrap_or_default() && authorized } //~ sentinel_default
+
 fn compared_default(value: Option<u32>) -> bool { value.unwrap_or_default() == CopyDefault::default() }
 
 fn destruction(value: Option<Vec<Tracked<'_>>>, drops: &Cell<usize>) -> (bool, usize) { black_box((value.unwrap_or_default().is_empty(), drops.get())) }
@@ -119,6 +127,7 @@ fn main() {
     black_box(&(paged(None, &[1]), pending(None), next(&names), counted_zero(None), listed_empty(None), both(None, Some("a")), changed(None), captured(None), prefixed(None), labeled(None).name));
     black_box((hashed(None), hashed_set(None), allocated(None), allocated_set(None), map_empty(None), set_empty(None), suffixed(String::new(), "b"), pushed(String::new(), None), valued(None)));
     black_box((numeric(None), textual(None), borrowed(None), mapped_test(None), mapped_default_test(None), matched(None), custom_default(None), compared_default(None), spanned(None), rendered(None)));
+    black_box((qualified(None), absent(None), lazy(None), enabled(None, false)));
     let drops = Cell::new(0);
     black_box(destruction(Some(vec![Tracked(&drops)]), &drops));
 }

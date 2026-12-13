@@ -215,7 +215,7 @@ CustomChecks:
           let read declRefExpr(to(varDecl(hasType(errorPointer)).bind("error"))).bind("read")
           let input ignoringParenImpCasts(expr(equalsBoundNode("read")))
           let address unaryOperator(hasOperatorName("&"), hasUnaryOperand(ignoringParenImpCasts(declRefExpr(to(varDecl(equalsBoundNode("error")))))))
-          let argument expr(hasType(qualType(pointsTo(qualType(unless(isConstQualified()))))), ignoringParenImpCasts(expr(anyOf(address, has(expr(ignoringParenImpCasts(address)))))))
+          let argument expr(hasType(qualType(pointsTo(qualType(errorPointer, unless(isConstQualified()))))), ignoringParenImpCasts(expr(anyOf(address, allOf(unless(callExpr()), has(expr(ignoringParenImpCasts(address))))))))
           let output ignoringParenImpCasts(objcMessageExpr(hasAnyArgument(argument)))
           let call callExpr(hasAnyArgument(input), hasAnyArgument(output), unless(cxxOperatorCallExpr(unless(hasOverloadedOperatorName("()")))))
           let construct cxxConstructExpr(hasAnyArgument(input), hasAnyArgument(output), unless(isListInitialization()))

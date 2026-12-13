@@ -144,14 +144,15 @@ extension AutomationRequest {
     }
 
     fileprivate func perform(
-        claim: ServerClaim?, sessions: SessionRegistry, watchTurns: TurnQueue<ProcessInstance>, listeningPortLifetime: Duration, clock: some Clock<Duration> & Sendable = ContinuousClock()
+        claim: ServerClaim?, sessions: SessionRegistry, watchTurns: TurnQueue<ProcessInstance>, configuration: AutomationServer.Configuration,
+        clock: some Clock<Duration> & Sendable = ContinuousClock()
     ) async throws(AutomationError) -> JSONRPC::Server.Response {
         try AutomationError.checkCancellation()
         _ = try requiresConsole ? LoginSession.require() : nil
         let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
         let predicate = matching()
         return switch self {
-        case .subscribe: await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: listeningPortLifetime, clock: clock)
+        case .subscribe: await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
         case .installations(let name):
             switch await Installation.search(
                 NSCompoundPredicate(andPredicateWithSubpredicates: [
@@ -198,7 +199,7 @@ extension AutomationRequest {
                 ).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
             try await { () async throws(AutomationError) -> JSONRPC::Server.Response in
-                var policy = ActionPolicy()
+                var policy = configuration.actionPolicy
                 policy.observations = observe ?? policy.observations
                 policy.through = through
                 policy.batch = batch ?? policy.batch
@@ -277,22 +278,44 @@ extension AutomationRequest {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public enum AutomationServer: Sendable {
-    @MainActor public static func main(cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }, listeningPortLifetime: Duration = .seconds(2)) -> Never {
+    public struct Configuration: Sendable {
+        public static func defaultSessionPolicy() -> SessionPolicy {
+            var policy = SessionPolicy()
+            policy.accessibility = .allApplications
+            return policy
+        }
+
+        public var cachedDefinition: @Sendable (Installation) -> URL?
+        public var listeningPortLifetime: Duration
+        public var sessionPolicy: SessionPolicy
+        public var actionPolicy: ActionPolicy
+
+        public init(
+            cachedDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }, listeningPortLifetime: Duration = .seconds(2),
+            sessionPolicy: SessionPolicy = defaultSessionPolicy(), actionPolicy: ActionPolicy = ActionPolicy()
+        ) {
+            (self.cachedDefinition, self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy) = (
+                cachedDefinition, listeningPortLifetime, sessionPolicy, actionPolicy
+            )
+        }
+    }
+
+    @MainActor public static func main(configuration: Configuration = Configuration()) -> Never {
         let serving = Result { () throws(Errno) in try FileDescriptor.standardInput.stat() }.map { stat in [FileType.fifo, .socket].contains(stat.type) } == .success(true)
         let service = ClosureService {
-            var policy = SessionPolicy()
-            policy.cachedDefinition = cachedDefinition
-            policy.accessibility = .allApplications
+            var policy = configuration.sessionPolicy
+            policy.cachedDefinition = configuration.cachedDefinition
             let claim = try ServerClaim.declared(by: Installation(at: Bundle.main.bundleURL))
             let watchTurns = TurnQueue<ProcessInstance>()
             let logger = Logger(label: String(reflecting: AutomationRequest.self))
+            let onDrop: @Sendable (JSONRPCError) -> Void = { failure in logger.debug("dropped", error: failure) }
             do throws(JSONRPCError) {
                 try await SessionRegistry.withSessions(policy: policy) { sessions throws(JSONRPCError) in
-                    try await JSONRPC::Server(on: .standardStreams, onDrop: { failure in logger.debug("dropped", error: failure) }) { (request: AutomationRequest) in
-                        try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, listeningPortLifetime: listeningPortLifetime)
+                    try await JSONRPC::Server(on: .standardStreams, onDrop: onDrop) { (request: AutomationRequest) in
+                        try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, configuration: configuration)
                     }.run()
                 }
-            } catch  where error.reason == .cancelled { logger.info("canceled") }
+            } catch where error.reason == .cancelled { logger.info("canceled") }
         }
         AppLifecycle.main(scopes: [AutomationRequest.self], registering: { serving ? [] : $0 }, disclaimingResponsibility: serving, { serving ? [service] : [] })
     }

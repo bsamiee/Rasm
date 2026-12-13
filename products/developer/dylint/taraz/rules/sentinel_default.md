@@ -1,6 +1,6 @@
 # [SENTINEL_DEFAULT]
 
-Reports `Option::unwrap_or_default`, `unwrap_or`, `map_or`, and `map_or_default` calls producing a native `Copy` number, flag, character, or slice default tested immediately.
+Reports `Option` fallbacks producing a native number, flag, character, or borrowed slice default tested immediately.
 
 ## [01]-[REASON]
 

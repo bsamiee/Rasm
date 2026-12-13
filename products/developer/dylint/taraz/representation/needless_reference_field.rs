@@ -67,7 +67,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let ItemKind::Struct(ident, ..) = item.kind else { continue };
             let Node::Field(field_def) = cx.tcx.hir_node_by_def_id(field) else { continue };
             let representation = cx.tcx.adt_def(item.owner_id).repr();
-            if expanded_externally(cx, field_def.span) || exported(cx, field) || representation.c() || representation.transparent() || representation.pack.is_some() || representation.align.is_some() {
+            if expanded_externally(cx, field_def.span) || exported(cx, field) || !representation.rust() || representation.packed() || representation.align.is_some() {
                 continue;
             }
             let TyKind::Ref(lifetime, _, Mutability::Not) = field_def.ty.kind else { continue };

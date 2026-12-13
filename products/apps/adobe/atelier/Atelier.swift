@@ -1,6 +1,6 @@
-import Applications
+internal import Applications
 internal import Automation
-import Foundation
+internal import Foundation
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,5 +23,5 @@ import Foundation
 
     // --- [ENTRY]
 
-    @MainActor static func main() { AutomationServer.main(cachedDefinition: cachedDefinition) }
+    @MainActor static func main() { AutomationServer.main(configuration: .init(cachedDefinition: cachedDefinition)) }
 }

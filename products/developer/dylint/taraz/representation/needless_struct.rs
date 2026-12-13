@@ -35,7 +35,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let candidate = || {
             let adt = cx.tcx.adt_def(item.owner_id);
             let representation = adt.repr();
-            !representation.c() && !representation.transparent() && representation.pack.is_none() && representation.align.is_none() && !adt.non_enum_variant().is_field_list_non_exhaustive()
+            representation.rust() && !representation.packed() && representation.align.is_none() && !adt.non_enum_variant().is_field_list_non_exhaustive()
         };
         match item.kind {
             ItemKind::Struct(_, _, VariantData::Struct { fields: [_], .. }) if !expanded_externally(cx, item.span) && !exported(cx, item.owner_id.def_id) && candidate() => {

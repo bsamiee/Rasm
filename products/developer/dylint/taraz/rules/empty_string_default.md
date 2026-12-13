@@ -16,5 +16,5 @@ fn labeled(name: Option<String>) -> Labeled { Labeled { name: name.unwrap_or_def
 fn labeled(name: Option<String>) -> Labeled { Labeled { name, rank: 1 } }
 ```
 
-- Readers keep the `Option`, or `match` `Some` and `None` to choose a foreign call, and arguments and fields of external non-standard crates stay unreported
+- Keep the `Option` or `Result` through to the reader. Arguments and fields whose external type requires text stay unreported
 - Diagnostics state the rewrite in their help, with no automatic fix
